@@ -215,7 +215,7 @@ test("hosted gates require full pins, frozen checksum and identical partitions",
         { GITHUB_RUN_ID: "123", GITHUB_RUN_ATTEMPT: "0" },
     ])
         assert.throws(() => hostedExecution(env));
-    for (const value of ["main", "v0.46.0", "abc", compiler.toUpperCase()])
+    for (const value of ["main", "v0.40.0", "abc", compiler.toUpperCase()])
         assert.throws(() => exactSHA(value));
     assert.equal(exactSHA(compiler), compiler);
     const plan = fixture(),

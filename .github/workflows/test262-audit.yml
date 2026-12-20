@@ -18,7 +18,7 @@ on:
                 options: [validate, freeze-selection, execute-candidate]
                 default: validate
             compiler_sha:
-                description: Exact approved v0.46.0 candidate compiler commit (40 lowercase hex)
+                description: Exact approved v0.40.0 candidate compiler commit (40 lowercase hex)
                 type: string
             test262_sha:
                 description: Pinned Test262 commit (must match the tooling contract)

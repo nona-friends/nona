@@ -311,12 +311,13 @@ unmeasured; bounded PR observations identify their own compiler revision.
 
 ### Deferred execution checklist
 
-1. After preceding changes land, obtain the owner's actual **v0.46.0 candidate**
-   SHA; do not substitute this advance implementation branch or a package number.
+1. After the other compiler changes required by the consolidated v0.40.0 scope
+   land, obtain the owner's actual **v0.40.0 candidate** SHA. Do not substitute
+   this advance implementation branch or a package number.
    Keep current-release validation first. This implementation authorizes neither
    dependent issue work, merging later work into main nor release publication.
 2. Have the harness publish this partial branch using **Part of #739**, preserving
-   its `enhancement`, `complex` and v0.46.0 milestone. Before the CI-triggering push,
+   its `enhancement`, `complex` and v0.40.0 milestone. Before the CI-triggering push,
    verify applicable labels (`full-ci`/`gc-stress` if runtime/codegen scope expands).
    This infrastructure-only step changes no collector or native runtime. Obtain
    bounded audit validation, hosted site build and all applicable PR checks at
@@ -386,7 +387,7 @@ The [machine-readable status](evidence/test262/739/status.json) and
 [execution index](evidence/test262/739/README.md) record the blockers:
 the required preceding infrastructure was absent from that historical checkout.
 Steps 1–3 now provide the infrastructure; its focused checks do not measure
-conformance. The actual v0.46.0 candidate has not been identified, and no hosted
+conformance. The actual v0.40.0 candidate has not been identified, and no hosted
 audit was dispatched. The [owner's candidate instruction](https://github.com/nona-friends/nona/issues/739#issuecomment-7888242065)
 requires preceding changes to land and forbids competing with v0.39.0 validation
 by running the full audit now. Advance documentation work does not supply these

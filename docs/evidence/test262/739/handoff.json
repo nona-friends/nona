@@ -3,7 +3,7 @@
     "issue": 739,
     "issueReference": "Part of #739",
     "keepIssueOpen": true,
-    "plannedCandidate": "v0.46.0",
+    "plannedCandidate": "v0.40.0",
     "historicalInspection": "status.json",
     "infrastructure": {
         "selectionAndExecutionCommit": "998762cf",
@@ -61,7 +61,7 @@
     },
     "remaining": [
         "Obtain bounded hosted validation, site build and applicable PR CI at the harness-pushed head.",
-        "Identify the actual v0.46.0 candidate after preceding changes land; freeze and review the exact selection.",
+        "Identify the actual v0.40.0 candidate after the other required changes in the consolidated release scope land; freeze and review the exact selection.",
         "Explicitly authorize and finish both complete hosted audits, preserving missing/cancelled attempts as incomplete coverage.",
         "Recover or compatibly rerun the complete v0.8.0 baseline without rewriting historical raw bytes.",
         "Investigate every equivalent regression; distinguish Intl data gaps from algorithm defects.",

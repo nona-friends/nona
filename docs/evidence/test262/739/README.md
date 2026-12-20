@@ -18,7 +18,10 @@ evidence preservation and the deferred execution procedure. It does not
 complete #739. The harness-generated pull request must use the standalone issue
 reference above and leave #739 open when merged; it must not use a closing keyword.
 There is no existing pull request for this branch as of this review correction.
-The issue remains open with its existing harness claim and v0.46.0 milestone.
+The issue remains open. The owner subsequently consolidated its v0.46.0
+planning milestone into v0.40.0. The earlier claim and milestone recorded below
+are historical evidence. The approved v0.40.0 candidate must include the other
+required compiler changes in the consolidated release scope before the audit.
 
 The remaining work is hosted validation after the harness push, approved
 candidate pinning, complete Linux/Windows audits with separate Intl
@@ -47,7 +50,9 @@ At that historical inspection, execution could not proceed:
 - The [owner's candidate instruction](https://github.com/nona-friends/nona/issues/739#issuecomment-7888242065)
   requires the actual v0.46.0 candidate after preceding changes land, and says not
   to compete with v0.39.0 validation by running a full audit now. The issue's
-  milestone is v0.46.0; this checkout is not an identified candidate.
+  milestone was v0.46.0 at inspection; this checkout is not an identified
+  candidate. The later consolidation changes the target candidate to v0.40.0,
+  while the preceding-change and no-competing-audit requirements still apply.
 - This session cannot publish missing workflow code because pushing is explicitly
   prohibited. No hosted audit was dispatched and no local audit was substituted.
 
@@ -136,7 +141,7 @@ An interrupted/missing artifact remains an incomplete audit.
 
 The 17 Node/native witness pairs live outside Test262 totals and retain source
 modes, phases, completion kinds, ordered effects and identity assertions. Bounded
-PR validation will measure its own compiler; the actual v0.46.0 candidate appendix
+PR validation will measure its own compiler; the actual v0.40.0 candidate appendix
 remains pending. Known #742 is linked for investigation without implementing it.
 
 Preserve the original `raw/` bytes and `status.json`. Future measured evidence
