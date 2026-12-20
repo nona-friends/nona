@@ -134,6 +134,9 @@ export type Operation =
           intrinsic?: "imul" | "promiseThen" | "jsonStringify";
           /** Index into the module's immutable templates. The ordinary invoke remains the fallback. */
           jsonTemplate?: number;
+          /** On a miss only, define arguments[0] from these operands before invoking.
+           * The object slot is private scratch, never an incoming argument. */
+          jsonMaterialize?: Extract<Operation, { kind: "newObject" }>;
           /**
            * `string.charCodeAt(position)` or `string.charAt(position)` with at most one argument:
            * when the callee is the intrinsic %String.prototype.charCodeAt% / %String.prototype.charAt%,
@@ -467,13 +470,14 @@ export interface FfiDeclarationIR {
     signature: string;
     span: { start: number; end: number };
 }
+export type JsonMode = "generic" | "retained-template" | "elided-template";
 export interface JsonTemplateIR {
     readonly encoding: "utf16";
     readonly fragments: readonly string[];
 }
 export interface ModuleIR {
     jsonSpecialization?: {
-        mode: "generic" | "retained-template";
+        mode: JsonMode;
         candidates: number;
         sites: number;
         estimatedInstructions: number;

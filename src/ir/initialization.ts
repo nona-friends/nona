@@ -147,6 +147,10 @@ function step(
     }
     if (operation.kind === "iteratorStep") state.add(operation.done);
     if (operation.kind === "yieldDelegated") state.delete(operation.mode);
+    if (operation.kind === "invoke" && operation.jsonMaterialize) {
+        state.delete(operation.jsonMaterialize.dest);
+        state.delete(cell(operation.jsonMaterialize.dest));
+    }
     if ("dest" in operation) {
         if (producesValue.has(operation.kind)) state.add(operation.dest);
         else state.delete(operation.dest);

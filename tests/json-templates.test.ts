@@ -2,6 +2,10 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { compile, compileToIR, hostTarget } from "../src/compiler.js";
 import { generate } from "../src/backend/x64/codegen.js";
+import { specializeJson } from "../src/ir/json-templates.js";
+import { assignLocations } from "../src/ir/locations.js";
+import { analyzeLiveness, operationUses } from "../src/ir/liveness.js";
+import { definitions, propagateCopies } from "../src/ir/copies.js";
 import { runNative } from "./helpers/native.js";
 import { runOnHost } from "./helpers/host.js";
 import { runOracle } from "./helpers/oracle.js";
@@ -67,6 +71,122 @@ JSON.stringify({x:5,"a\"\n\\\ud800":6});
     );
 });
 
+test("elided templates keep the original literal only as a rooted cold definition", () => {
+    const source =
+        "function stringify(x,y,z){return JSON.stringify({x:0,y,z,x})}";
+    const ir = withMode("elided-template", () => compileToIR(source));
+    assert.deepEqual(ir.jsonSpecialization?.templates[0]?.fragments, [
+        '"x":',
+        '"y":',
+        '"z":',
+    ]);
+    const fn = ir.functions.find((f) => f.name === "stringify")!;
+    assert.ok(fn.maxArguments >= 3);
+    // Check forwarding into the nested literal and removal of a dead copy.
+    const copied = structuredClone(fn);
+    const block = copied.blocks[0]!;
+    const i = block.operations.findIndex((op) => op.kind === "invoke");
+    const invoke = block.operations[i];
+    assert.ok(invoke?.kind === "invoke" && invoke.jsonMaterialize?.literal);
+    const temp = copied.slotCount++;
+    block.operations.splice(i, 0, { kind: "copy", dest: temp, source: 1 });
+    invoke.jsonMaterialize.literal.values[1] = temp;
+    const forwarded = propagateCopies(copied);
+    assert.ok(
+        !forwarded.blocks[0]!.operations.some(
+            (op) => op.kind === "copy" && op.dest === temp,
+        ),
+    );
+    for (const snapshot of [fn, forwarded]) {
+        const operations = snapshot.blocks.flatMap((b) => b.operations);
+        assert.ok(!operations.some((o) => o.kind === "newObject"));
+        const call = operations.find(
+            (o) => o.kind === "invoke" && o.jsonTemplate === 0,
+        );
+        assert.ok(call?.kind === "invoke" && call.jsonMaterialize?.literal);
+        const object = call.jsonMaterialize;
+        assert.deepEqual(call.arguments, [object.dest]);
+        assert.deepEqual(definitions(call), [call.dest, object.dest]);
+        const uses = operationUses(call);
+        assert.ok(!uses.includes(object.dest));
+        const { location } = assignLocations(
+            snapshot,
+            analyzeLiveness(snapshot),
+        );
+        for (const n of [...uses, call.dest])
+            assert.notEqual(location[n], location[object.dest]);
+        const { keys, values } = object.literal!;
+        assert.deepEqual(values, [0, 1, 2]);
+        for (const input of [call.callee, call.receiver!, ...keys, ...values])
+            assert.ok(uses.includes(input));
+    }
+});
+
+test("a handler, arguments alias or extra use keeps the allocation", () => {
+    for (const source of [
+        "try{JSON.stringify({x:1})}catch(e){}",
+        "function f(x){return JSON.stringify({x:arguments[0]})}",
+    ]) {
+        const ir = withMode("elided-template", () => compileToIR(source));
+        const ops = ir.functions.flatMap((f) =>
+            f.blocks.flatMap((b) => b.operations),
+        );
+        assert.ok(ops.some((op) => op.kind === "newObject"));
+        assert.ok(
+            ops.some(
+                (op) =>
+                    op.kind === "invoke" &&
+                    op.jsonTemplate === 0 &&
+                    !op.jsonMaterialize,
+            ),
+        );
+    }
+    // Reintroduce non-SSA and escape hazards after lowering, before admission.
+    for (const hazard of [
+        "copy",
+        "overwrite",
+        "return",
+        "receiver",
+        "capture",
+    ]) {
+        const ir = withMode("generic", () =>
+            compileToIR("JSON.stringify({x:1})"),
+        );
+        const fn = ir.functions[0]!,
+            block = fn.blocks[0]!;
+        const call = block.operations.find((o) => o.kind === "invoke");
+        assert.ok(call?.kind === "invoke");
+        call.intrinsic = "jsonStringify";
+        const slot = call.arguments[0]!;
+        if (hazard === "copy")
+            block.operations.push({
+                kind: "copy",
+                source: slot,
+                dest: fn.slotCount++,
+            });
+        if (hazard === "overwrite")
+            block.operations.push({ kind: "constant", dest: slot, value: 0 });
+        if (hazard === "return")
+            block.terminator = { kind: "return", value: slot };
+        if (hazard === "receiver") call.receiver = slot;
+        if (hazard === "capture")
+            block.operations.push({
+                kind: "newFunction",
+                dest: fn.slotCount++,
+                target: "closure",
+                captures: [slot],
+            });
+        const result = specializeJson(ir, "elided-template");
+        assert.equal(result.jsonSpecialization?.sites, 1);
+        assert.ok(
+            result.functions[0]!.blocks[0]!.operations.some(
+                (o) => o.kind === "newObject",
+            ),
+            hazard,
+        );
+    }
+});
+
 test("unsupported syntax, shadowed bindings and excessive costs stay generic", () => {
     const sites = (source: string) =>
         withMode(
@@ -123,8 +243,9 @@ show(JSON.stringify({"a\"\n\\\ud800":1,"é中😀":"\\\t","k\u0000":true}));
 show(JSON.stringify({a:effect(1),b:effect(2),a:effect(3)}));
 show(JSON.stringify({[effect("computed")]:effect("value"),...{b:effect("spread")},get c(){return effect("getter")}}));
 const original=JSON.stringify;
+function attempt(f){try{f()}catch(e){show(e.name || e)}}
 JSON.stringify=0;
-try{JSON.stringify({a:effect("before TypeError")})}catch(e){show(e.name)}
+attempt(()=>JSON.stringify({a:effect("before TypeError")}));
 JSON.stringify=original;
 function replace(){JSON.stringify=function(o){events.push(this===JSON,o.a,o.b);return "replacement"};return effect("replace")}
 show(JSON.stringify({a:replace(),b:effect("second")}));
@@ -145,30 +266,50 @@ delete Object.prototype.toJSON;
 const nested={toJSON(k){effect("nested "+k);return undefined}};
 show(JSON.stringify({a:nested,b:effect("after"),c:()=>0}));
 function fail(){throw effect("failed")}
-try{JSON.stringify({a:effect("first"),b:nested,c:fail(),d:effect("never")})}catch(e){show(e)}
-try{JSON.stringify({a:nested,b:1n,c:effect("last")})}catch(e){show(e.name)}
+attempt(()=>JSON.stringify({a:effect("first"),b:nested,c:fail(),d:effect("never")}));
+attempt(()=>JSON.stringify({a:nested,b:1n,c:effect("last")}));
+const seen=[];
+function observe(o){
+    events.push(this===JSON,seen.indexOf(o),Object.keys(o).join(","),o.a,o.b);
+    seen.push(o);return o;
+}
+function allocate(i){return ["value",i].join(":")}
+for(let i=0;i<4;i++){
+    JSON.stringify=i%2 ? observe : original;
+    const result=JSON.stringify({a:effect(i),b:allocate(i),a:effect(allocate(i+1)),c:allocate(i+2)});
+    show(i%2 ? result===seen[seen.length-1] : result);
+}
+JSON.stringify=original;
+show(original(seen));
+show(JSON.stringify({before:allocate(7),inner:JSON.stringify({x:allocate(8)}),after:allocate(9)}));
 const response={end(t){effect("override");return typeof t+" "+t}};
 show(response.end(JSON.stringify({a:effect(1)})));
 function shadow(JSON){return JSON.stringify({a:effect(2)})}
 show(shadow({stringify(o){return o.a}}));
 `;
 
-for (const gcStress of [false, true])
-    test(
-        "retained JSON matches Node including lookup, exceptions and fallback effects, gcStress=" +
-            gcStress,
-        () => {
-            const expected = runOracle(program).stdout;
-            const result = withMode("retained-template", () =>
-                runOnHost(program, { gcStress }),
-            );
-            assert.equal(result.status, 0, result.stderr);
-            assert.equal(result.stdout, expected);
-        },
-    );
+for (const mode of ["retained-template", "elided-template"])
+    for (const gcStress of [false, true])
+        test(
+            mode +
+                " matches Node including lookup, exceptions and fallback effects, gcStress=" +
+                gcStress,
+            () => {
+                const expected = runOracle(program).stdout;
+                const result = withMode(mode, () =>
+                    runOnHost(program, { gcStress }),
+                );
+                assert.equal(result.status, 0, result.stderr);
+                assert.equal(result.stdout, expected);
+            },
+        );
 
-test("native diagnostics distinguish successful serialization and guard misses", () => {
-    const source = `
+for (const mode of ["retained-template", "elided-template"])
+    test(
+        mode +
+            " native diagnostics distinguish successful serialization and guard misses",
+        () => {
+            const source = `
 JSON.stringify({x:1});
 JSON.stringify({x:undefined});
 JSON.stringify({x:{}});
@@ -183,18 +324,29 @@ globalThis.JSON=saved;
 JSON.stringify=()=>42;
 JSON.stringify({x:5});
 `;
-    const result = withMode("retained-template", () =>
-        compile(source, {
-            fileName: "/app.js",
-            target: hostTarget,
-            callStats: true,
-        }),
+            const result = withMode(mode, () =>
+                compile(source, {
+                    fileName: "/app.js",
+                    target: hostTarget,
+                    callStats: true,
+                }),
+            );
+            assert.ok(
+                result.ok,
+                result.ok ? "" : JSON.stringify(result.diagnostics),
+            );
+            const run = runNative(result.image);
+            const report = run.stderr.toString();
+            assert.equal(run.status, 0, report);
+            if (mode === "elided-template")
+                assert.match(
+                    report,
+                    /^\s*4  event\.jsonTemplate\.materialize\r?$/m,
+                );
+            else
+                assert.doesNotMatch(report, /event\.jsonTemplate\.materialize/);
+            assert.match(report, /^\s*7  event\.jsonTemplate\.attempt\r?$/m);
+            assert.match(report, /^\s*3  event\.jsonTemplate\.hit\r?$/m);
+            assert.match(report, /^\s*4  event\.jsonTemplate\.fallback\r?$/m);
+        },
     );
-    assert.ok(result.ok, result.ok ? "" : JSON.stringify(result.diagnostics));
-    const run = runNative(result.image);
-    const report = run.stderr.toString();
-    assert.equal(run.status, 0, report);
-    assert.match(report, /^\s*7  event\.jsonTemplate\.attempt\r?$/m);
-    assert.match(report, /^\s*3  event\.jsonTemplate\.hit\r?$/m);
-    assert.match(report, /^\s*4  event\.jsonTemplate\.fallback\r?$/m);
-});

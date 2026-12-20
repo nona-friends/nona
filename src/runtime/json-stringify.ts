@@ -51,7 +51,6 @@ export function emitJsonStringify(b: RuntimeBuilder): void {
     b.data("rt.json.protoEpoch", new Uint8Array(8), ".data");
     b.fn("rt.jsonNoToJSON", 72, (a) => {
         const no = a.unique("no"),
-            yes = a.unique("yes"),
             haveBit = a.unique("haveBit"),
             protoOk = a.unique("protoOk"),
             done = a.unique("done"),
@@ -135,6 +134,18 @@ export function emitJsonStringify(b: RuntimeBuilder): void {
         a.cmp("r10", "r11");
         a.jcc("ne", no);
         a.label(protoOk);
+        a.call("rt.jsonPrototypesClear");
+        a.jmp(done);
+        a.label(no);
+        a.mov("rax", 0);
+        a.label(done);
+    });
+    // Shared with unmaterialized literals whose own keys exclude toJSON.
+    // Check only the intrinsic prototype chains, without invoking getters.
+    b.fn("rt.jsonPrototypesClear", 40, (a) => {
+        const no = a.unique("no"),
+            yes = a.unique("yes"),
+            done = a.unique("done");
         a.load("rax", { rip: "rt.json.protoEpoch" });
         a.load("r10", { rip: "rt.shapeEpoch" });
         a.cmp("rax", "r10");
@@ -1125,8 +1136,9 @@ function emitJsonPrimitive(
 }
 
 /**
- * RCX output, RDX retained literal Value, R8 key table, R9 literal site
- * shape. Return zero without touching the output on a miss. This helper is
+ * RCX output, R8 key table. RDX is a retained literal Value with its site
+ * shape in R9, or a nonempty span of caller-rooted Values with R9 = -1.
+ * Return zero without touching the output on a miss. This helper is
  * emitted once per image with admitted sites, outside the cached prelude.
  */
 export function emitJsonTemplate(b: RuntimeBuilder): void {
@@ -1158,6 +1170,14 @@ export function emitJsonTemplate(b: RuntimeBuilder): void {
             };
             a.store(slot(40), "rcx");
             a.store(slot(56), "r8");
+            const retained = a.unique("retained"),
+                checked = a.unique("checked");
+            a.cmp("r9", -1);
+            a.jcc("ne", retained);
+            a.store(slot(48), "rdx");
+            a.call("rt.jsonPrototypesClear");
+            a.jmp(checked);
+            a.label(retained);
             // The final literal shape proves that all keys are own enumerable
             // data properties in the inline slots, in template order.
             a.cmp("r9", literalSiteGeneric);
@@ -1166,8 +1186,10 @@ export function emitJsonTemplate(b: RuntimeBuilder): void {
             a.load("rax", { base: "rcx", disp: O.shape });
             a.cmp("rax", "r9");
             a.jcc("ne", miss);
-            a.store(slot(48), "rcx");
+            a.lea("rax", { base: "rcx", disp: O.size });
+            a.store(slot(48), "rax");
             a.call("rt.jsonNoToJSON");
+            a.label(checked);
             a.test("rax", "rax");
             a.jcc("e", miss);
 
@@ -1179,7 +1201,7 @@ export function emitJsonTemplate(b: RuntimeBuilder): void {
             a.load("rax", { base: "r8" });
             a.test("rax", "rax");
             a.jcc("e", ready);
-            a.load("rax", { base: "rdx", disp: O.size });
+            a.load("rax", { base: "rdx" });
             a.cmp("rax", ValueTag.String);
             a.jcc("be", safe);
             a.cmp("rax", ValueTag.Symbol);
@@ -1200,13 +1222,13 @@ export function emitJsonTemplate(b: RuntimeBuilder): void {
             a.test("rax", "rax");
             a.jcc("e", finish);
             a.load("rdx", slot(48));
-            a.load("rax", { base: "rdx", disp: O.size });
+            a.load("rax", { base: "rdx" });
             a.test("rax", "rax");
             a.jcc("e", next);
             a.cmp("rax", ValueTag.Symbol);
             a.jcc("e", next);
             a.store(slot(64), "rax");
-            a.load("rax", { base: "rdx", disp: O.size + 8 });
+            a.load("rax", { base: "rdx", disp: 8 });
             a.store(slot(72), "rax");
             a.load("rax", slot(96));
             a.test("rax", "rax");

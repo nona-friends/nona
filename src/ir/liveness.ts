@@ -220,11 +220,14 @@ function transfer(operation: Operation, live: Set<number>): void {
             for (const argument of operation.arguments) live.add(argument);
             return;
         case "invoke":
+            if (operation.jsonMaterialize)
+                transfer(operation.jsonMaterialize, live);
             live.add(operation.callee);
             if (operation.receiver !== undefined) live.add(operation.receiver);
             if (operation.newTarget !== undefined)
                 live.add(operation.newTarget);
-            for (const argument of operation.arguments) live.add(argument);
+            if (!operation.jsonMaterialize)
+                for (const argument of operation.arguments) live.add(argument);
             return;
         case "constructForward":
             live.add(operation.callee);

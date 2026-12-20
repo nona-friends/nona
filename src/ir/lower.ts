@@ -3,6 +3,7 @@ import type { BoundProgram } from "../frontend/bound.js";
 import type {
     FfiDeclarationIR,
     FunctionIR,
+    JsonMode,
     ModuleIR,
     Operation,
 } from "./model.js";
@@ -18,7 +19,7 @@ export { importMetaFields } from "./lower/expressions.js";
 
 export interface LowerOptions {
     /** Keep cached runtime preludes independent of application JSON experiments. */
-    jsonMode?: "generic" | "retained-template";
+    jsonMode?: JsonMode;
     /** Inline small known callees (src/ir/inline.ts); off for coverage and call statistics, which count calls. */
     inline?: boolean;
     /** Fuse proven numeric array pipelines; disabled when calls are observed. */

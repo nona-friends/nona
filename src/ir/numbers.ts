@@ -139,6 +139,8 @@ export function stepNumbers(operation: Operation, state: Set<number>): void {
     }
     if (operation.kind === "iteratorStep") state.delete(operation.done);
     if (operation.kind === "yieldDelegated") state.delete(operation.mode);
+    if (operation.kind === "invoke" && operation.jsonMaterialize)
+        state.delete(operation.jsonMaterialize.dest);
     if ("dest" in operation) state.delete(operation.dest);
 }
 

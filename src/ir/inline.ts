@@ -176,6 +176,14 @@ function remap(op: Operation, f: Frame): Operation | undefined {
                 dest: s(op.dest),
                 callee: s(op.callee),
                 arguments: op.arguments.map(s),
+                ...(op.jsonMaterialize
+                    ? {
+                          jsonMaterialize: remap(
+                              op.jsonMaterialize,
+                              f,
+                          ) as typeof op.jsonMaterialize,
+                      }
+                    : {}),
                 ...(op.receiver !== undefined
                     ? { receiver: s(op.receiver) }
                     : {}),
