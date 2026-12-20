@@ -1,0 +1,60 @@
+name: Fast 6 comparison
+on:
+    pull_request:
+        branches: [main]
+        paths-ignore: ["**/*.md"]
+    push:
+        branches: [main]
+    workflow_dispatch:
+permissions:
+    contents: read
+concurrency:
+    group: fast6-${{ github.event.pull_request.number || github.run_id }}
+    cancel-in-progress: true
+jobs:
+    mixed-50:
+        name: Nona Fast 6 vs Rust and C++ (50 algorithms, 1.5x)
+        runs-on: ubuntu-24.04
+        timeout-minutes: 25
+        env:
+            RUSTUP_TOOLCHAIN: "1.85.1"
+            PYTHONDONTWRITEBYTECODE: "1"
+        steps:
+            - uses: actions/checkout@v4
+              with:
+                  persist-credentials: false
+            - uses: actions/setup-node@v4
+              with:
+                  node-version: "26.9.0"
+                  cache: npm
+            - name: Record host and prepare compilers
+              run: |
+                  mkdir -p work/fast6
+                  git rev-parse HEAD | tee work/fast6/commit.txt
+                  lscpu | tee work/fast6/cpu.txt
+                  grep -qw avx2 /proc/cpuinfo
+                  rustup toolchain install 1.85.1 --profile minimal
+                  rustc -Vv
+                  g++-13 --version
+                  npm ci
+                  npm run build
+            - name: Verify the gate and compiler guards
+              working-directory: bench/fast6
+              run: |
+                  python3 -m unittest -v test_gate
+                  python3 check6.py
+            - name: Compare all 50 algorithms
+              run: python3 bench/fast6/compare.py
+            - uses: actions/upload-artifact@v4
+              if: always()
+              with:
+                  name: fast6-${{ github.sha }}-${{ github.run_attempt }}
+                  path: |
+                      work/fast6/*.json
+                      work/fast6/*.txt
+                      work/fast6/*.md
+                      work/fast6/*.cpp
+                      work/fast6/*.vec
+                      bench/fast6/*/suite.*
+                  if-no-files-found: error
+                  retention-days: 30

@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Add the [experimental Fast 6 comparison](bench/fast6/README.md) against Rust
+  and C++ on 50 mixed workloads. Hosted CI checks each median against both
+  baselines with a 1.5× limit (#782). The shipping compiler is unchanged.
+
 - Fuse eligible dense Number `map` → `filter` → `reduce` pipelines after a
   bounded callback-effect proof and inert intrinsic/storage guards. Keep the
   original stages for observable callbacks, intermediate identity and exotic
