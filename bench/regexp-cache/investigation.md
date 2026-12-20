@@ -59,7 +59,10 @@ pushes to `nona/issue-744` by the owner. It checks out three revisions.
 - [4fdcedcc](https://github.com/nona-friends/nona/commit/4fdcedcce9a754920ad0d3e57cdf78fd38fe359e)
   integrates #713 and #714 and builds the baseline timing images.
 - [305c780e](https://github.com/nona-friends/nona/commit/305c780edb8991ab9264befed8ced23fadf574b5)
-  builds the protected timing images and both policies' diagnostic images.
+  provides the two-policy compiler. Both jobs [update its generated VM](pin-candidate.mjs)
+  with the driver's diagnostic slice wrapper and verify the full VM's SHA-256
+  before use. The manifest records this pin as `candidateVmSha256`.
+  The compiler builds the protected timing images and both policies' diagnostic images.
   The [driver](run.mjs) checks clear-all against the integrated VM after
   accounting for diagnostic removal, whitespace and the last-hit braces.
 - The exact triggering commit provides the driver, tests and single shared
@@ -68,9 +71,15 @@ pushes to `nona/issue-744` by the owner. It checks out three revisions.
   for the inputs, Lodash 4.17.21, Marked 12.0.2 and native images.
 
 One GitHub-hosted Linux x64 runner builds all images with Node 26.9.0.
-After `npm ci` and `npm run build` in each checkout and
-`node bench/real/fetch.mjs` in the driver, the measurement command is
-`SCALE=1 node bench/regexp-cache/run.mjs ../baseline ../candidate`.
+After `npm ci` and `npm run build` in each checkout, run these commands
+from the driver directory.
+
+```sh
+node bench/regexp-cache/pin-candidate.mjs ../candidate
+node bench/real/fetch.mjs
+SCALE=1 node bench/regexp-cache/run.mjs ../baseline ../candidate
+```
+
 The driver refuses local full runs.
 
 Each case uses one discarded warm-up per runtime and ten measured rounds.

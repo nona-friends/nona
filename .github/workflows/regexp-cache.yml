@@ -50,6 +50,7 @@ jobs:
                   for dir in baseline candidate driver; do
                     (cd "$dir" && npm ci --no-audit --no-fund && npm run build)
                   done
+                  node driver/bench/regexp-cache/pin-candidate.mjs candidate
                   cd driver
                   node --test --test-concurrency=1 bench/regexp-cache/*.test.mjs
                   node bench/real/fetch.mjs
@@ -111,6 +112,7 @@ jobs:
                   for dir in candidate driver; do
                     (cd "$dir" && git rev-parse HEAD && npm ci --no-audit --no-fund && npm run build)
                   done
+                  node driver/bench/regexp-cache/pin-candidate.mjs candidate
                   (cd candidate && node --test --test-concurrency=1 --test-name-pattern='#744|cache diagnostics' dist/tests/regexp-match-fast.test.js dist/tests/regexp-exec-captures.test.js) 2>&1 | tee logs/policies.log
                   (cd driver && node --test --test-concurrency=1 dist/tests/regexp*.test.js) 2>&1 | tee logs/regexp.log
             - uses: actions/upload-artifact@v4

@@ -2374,12 +2374,12 @@
   search=diagnosticWrap(search,'search');run=diagnosticWrap(run,'run');
   digitCaptureSearch=diagnosticWrap(digitCaptureSearch,'search');
   exec=diagnosticWrap(exec,'exec');indices=diagnosticWrap(indices,'indices');
-  // Time substrings in parsing/assembly within those phases. Substring counts
-  // continue to cover every phase.
+  // Count all slices, but time only result strings separately. Parsing and
+  // matching (including case folding and backreferences) keep their slice time.
   var diagnosticSlice=slice;
   slice=function(string,start,end){
     var parent=diagnosticStack[diagnosticStack.length-1];
-    if(parent&&(parent.name==='compileUncached'||parent.name==='assemble'||parent.name==='pikeCompile'))return diagnosticSlice(string,start,end);
+    if(!parent||parent.name!=='resultMaterialization')return diagnosticSlice(string,start,end);
     var frame=diagnosticEnter('substring');try{return diagnosticSlice(string,start,end)}finally{diagnosticLeave(frame)}
   };
   pikeCompile=diagnosticWrap(pikeCompile,'pikeCompile');pikeSearch=diagnosticWrap(pikeSearch,'pikeSearch');

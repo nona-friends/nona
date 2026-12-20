@@ -13,6 +13,36 @@ import {
 import { syntheticSource } from "./probe.mjs";
 import { boundaryWorkload } from "./workload.mjs";
 
+for (const policy of ["clear", "protect"]) {
+    test(`${policy} times only result slices as materialization`, () => {
+        let tick = 0;
+        const vm = new Function(
+            "performance",
+            "return " + regexpVmCacheSource(policy, "counts"),
+        )({ now: () => ++tick });
+
+        assert.equal(vm.exec({}, "DEF", 0, false, "abc", "i"), null);
+        const miss = vm.diagnostics.snapshot();
+        const costs = validateProfile(miss, 1, 1);
+        assert.ok(miss.counts.substrings > 0);
+        assert.equal(miss.counts.publicResults, 0);
+        assert.equal(miss.calls.substring, undefined);
+        assert.equal(costs.materialization, 0);
+        assert.ok(costs.matching > 0);
+
+        vm.diagnostics.reset();
+        const re = /(a)\1/i;
+        assert.deepEqual(
+            vm.exec({}, "aA", 0, false, re.source, re.flags),
+            re.exec("aA"),
+        );
+        const hit = vm.diagnostics.snapshot();
+        assert.ok(hit.counts.substrings > 2);
+        assert.equal(hit.calls.substring, 2); // Full match and capture.
+        assert.ok(hit.exclusiveMs.substring > 0);
+    });
+}
+
 test("synthetic driver uses the same receipt on Node and both diagnostic VMs", () => {
     const trace = boundaryWorkload(257, "hot-plus-one-off", true).trace;
     for (const mode of ["compile", "exec"]) {

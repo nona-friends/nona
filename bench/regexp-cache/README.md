@@ -47,7 +47,10 @@ The existing exclusive timings now distinguish `compile` (lookup/insert and
 diagnostic accounting), `compileUncached` (parsing and analysis), `assemble`
 (lazy bytecode), `prepare`, `execute`, `search`, and `run`. Capture copying,
 result construction (`resultMaterialization`), indices and result substrings
-have separate phases; parser substrings are included in compilation time.
+have separate phases. Only slices made during result construction enter the
+`substring` phase. Parsing and matching keep their own slice time, including
+case-insensitive comparisons and backreferences. The `substrings` and
+`substringUnits` counters cover all phases.
 The `matchStrings` phase covers global collection overhead. The fused native
 digit-exec path, when available, has an opaque `nativeDigitExec` phase. A
 diagnostic profile includes instrumentation overhead. Use separate timing

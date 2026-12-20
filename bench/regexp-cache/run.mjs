@@ -83,6 +83,12 @@ for (const [pkg, version, entry] of [
 const vmFile = "dist/src/runtime/regexp-vm-source.js";
 const original = await import(pathToFileURL(join(baseline, vmFile)));
 const experiment = await import(pathToFileURL(join(candidate, vmFile)));
+const { runtimeRegexpVm } = await import(
+    pathToFileURL(join(candidate, "dist/src/lib/sources.generated.js"))
+);
+manifest.candidateVmSha256 = createHash("sha256")
+    .update(runtimeRegexpVm)
+    .digest("hex");
 // The diagnostic baseline uses the instrumentable clear policy. Check it
 // against the integrated implementation before attributing costs to it.
 const normalize = (s) =>
