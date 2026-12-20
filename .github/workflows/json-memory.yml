@@ -15,6 +15,45 @@ env:
     NODE_VERSION: "26.9.0"
     BEFORE_SHA: ef9583026ca2e8d3a7711ebc92959e4f84ad934b
 jobs:
+    parse-layouts:
+        if: github.event_name == 'pull_request' && contains(github.head_ref, 'issue-736')
+        runs-on: ubuntu-24.04
+        timeout-minutes: 180
+        steps:
+            - uses: actions/checkout@v4
+              with:
+                  ref: ${{ github.event.pull_request.head.sha }}
+                  persist-credentials: false
+            - uses: actions/checkout@v4
+              with:
+                  # Step 1 includes the same parser counters and key cache.
+                  ref: 2aef697f7ab0bcde2d1e6bb0bea98dd311172288
+                  path: work/layout-before
+                  persist-credentials: false
+            - uses: actions/setup-node@v4
+              with:
+                  node-version: ${{ env.NODE_VERSION }}
+                  cache: npm
+            - name: Build both compilers and check layout fixtures
+              run: |
+                  npm ci
+                  npm run build
+                  node --test --test-concurrency=1 bench/json-memory.test.mjs
+                  (cd work/layout-before && npm ci && npm run build)
+            - name: Measure cold parses sequentially on the same runner
+              shell: bash
+              run: |
+                  node bench/json-memory.mjs --parse-layouts --compiler-root work/layout-before --out work/layouts/before
+                  node bench/json-memory.mjs --parse-layouts --out work/layouts/after
+                  node bench/json-parse-layout-report.mjs work/layouts/before work/layouts/after | tee work/layouts/report.md
+                  cat work/layouts/report.md >> "$GITHUB_STEP_SUMMARY"
+            - uses: actions/upload-artifact@v4
+              if: always()
+              with:
+                  name: json-layouts-${{ github.event.pull_request.head.sha }}-${{ github.run_attempt }}
+                  path: work/layouts/
+                  retention-days: 90
+                  if-no-files-found: error
     comparison:
         if: github.event_name == 'workflow_dispatch' || contains(github.head_ref, 'issue-718')
         runs-on: ubuntu-24.04

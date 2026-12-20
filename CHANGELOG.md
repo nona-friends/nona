@@ -2,8 +2,9 @@
 
 ## Unreleased
 
-- Add opt-in JSON.parse key-cache and shape diagnostics and a cold-process
-  benchmark for repeated object layouts
+- Reuse validated object shapes for repeated key sequences in `JSON.parse`.
+  Add opt-in key-cache and prediction diagnostics and a cold-process benchmark
+  for repeated object layouts
   ([#736](https://github.com/nona-friends/nona/issues/736)).
 
 - Stabilize the fetch memory CI witness across allocator startup growth without

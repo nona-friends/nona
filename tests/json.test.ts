@@ -187,6 +187,49 @@ test("JSON.parse handles layout changes and visits only final own properties", (
     assert.equal(run.stdout, runOracle(source).stdout);
 });
 
+test("JSON.parse keeps only initialized slots during nested and out-of-line transitions", () => {
+    const row = (id: number, length = 16) =>
+        JSON.stringify(
+            Object.fromEntries(
+                Array.from({ length }, (_, i) => [
+                    "漢😀" + i,
+                    i === 4
+                        ? { a: { a: { a: { a: { a: id } } } }, b: id }
+                        : [id, i],
+                ]),
+            ),
+        );
+    const short = row(3, 10);
+    const input = `[${row(1)},${row(2)},${short},${short.slice(0, -1)},"漢😀5":"again","__proto__":true}]`;
+    const source = `
+        const rows = JSON.parse(${JSON.stringify(input)});
+        for (const row of rows) {
+            console.log(Object.keys(row).join("|"), JSON.stringify(row));
+        }
+    `;
+    const run = runOnHost(source, { gcStress: true });
+    assert.equal(run.status, 0, run.stderr);
+    assert.equal(run.stdout, runOracle(source).stdout);
+});
+
+test("JSON.parse validates raw keys even when learned from escaped names", () => {
+    const inputs = [
+        String.raw`[{"a":1,"x\\n":2},{"a":3,"x\n":4}]`,
+        String.raw`[{"a":1,"x\"y":2},{"a":3,"x"y":4}]`,
+        '[{"a":1,"x\\t":2},{"a":3,"x\t":4}]',
+        '[{"a":1,"long":2},{"a":3,"lo',
+    ];
+    const source = `
+        for (const text of ${JSON.stringify(inputs)}) {
+            try { console.log(JSON.stringify(JSON.parse(text))); }
+            catch (error) { console.log(error.name); }
+        }
+    `;
+    const run = runOnHost(source, { gcStress: true });
+    assert.equal(run.status, 0, run.stderr);
+    assert.equal(run.stdout, runOracle(source).stdout);
+});
+
 test("JSON.parse preserves error offsets after a repeated key prefix without calling the reviver", () => {
     const prefix = '[{"😀":1,"b":2},{"😀":3,"b":4},{"😀":5,';
     const inputs = [

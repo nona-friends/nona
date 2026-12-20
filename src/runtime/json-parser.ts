@@ -1,6 +1,6 @@
 import { RuntimeBuilder, slot } from "./abi.js";
 import { minimumGcThreshold } from "./memory.js";
-import { emptyLiteralCapacity } from "./shapes.js";
+import { emptyLiteralCapacity, ShapeLayout as S } from "./shapes.js";
 import { ObjectLayout as O } from "./object-layout.js";
 import { collectAtArrayComma, countJsonParse } from "./memory-diagnostics.js";
 import { rootedFn } from "./root-scope.js";
@@ -12,6 +12,181 @@ const keyCacheEntries = 64,
 export const jsonKeyCacheBytes = 8 * (1 + keyCacheEntries),
     jsonValueCacheBytes = 8 * (1 + valueCacheEntries);
 export const largeJsonInputUnits = minimumGcThreshold / 2;
+
+// After the string caches: current object depth (in bytes), then two
+// null-terminated vectors of immutable child shapes per depth.
+const depthOffset = jsonKeyCacheBytes + jsonValueCacheBytes;
+const plansOffset = depthOffset + 8;
+const maxKeys = 16;
+const planBytes = 8 * (maxKeys + 1);
+const levelBytes = 2 * planBytes;
+export const jsonPlanBytes = 4 * levelBytes;
+
+export function initJsonPlans(a: Assembler, cache: number): void {
+    a.mov("rax", 0);
+    a.store(slot(cache + depthOffset), "rax");
+    for (let i = 0; i < jsonPlanBytes; i += planBytes)
+        a.store(slot(cache + plansOffset + i), "rax");
+}
+
+// Object-only locals in rt.jsonParseAt. The cursor points at the next
+// predicted child, or is zero for the entire remaining ordinary suffix.
+const plan = slot(144),
+    members = slot(152),
+    cursor = slot(160),
+    caches = slot(168);
+
+function beginObject(a: Assembler, diagnostics: boolean): void {
+    const selected = a.unique("selected"),
+        done = a.unique("noPlan");
+    a.mov("rax", 0);
+    a.store(members, "rax");
+    a.store(cursor, "rax");
+    a.store(plan, "rax");
+    a.load("r9", caches);
+    a.load("rcx", { base: "r9", disp: depthOffset });
+    a.lea("rdx", { base: "rcx", disp: levelBytes });
+    a.store({ base: "r9", disp: depthOffset }, "rdx");
+    a.cmp("rcx", jsonPlanBytes);
+    a.jcc("ae", done);
+    a.add("r9", "rcx");
+    a.add("r9", plansOffset);
+    // Select a bucket by the first two units after the presumed quote.
+    // This is only a hint. The parser still checks the entire key.
+    a.load("rax", slot(56));
+    a.add("rax", 2);
+    a.cmpMemory("rax", slot(64));
+    a.jcc("ae", selected);
+    a.shl("rax", 1);
+    a.load("rcx", slot(72));
+    a.add("rcx", "rax");
+    a.load("rdx", { base: "rcx", disp: 6 }, 16);
+    a.load("rax", { base: "rcx", disp: 8 }, 16);
+    a.add("rax", "rdx");
+    a.and("rax", 1);
+    a.test("rax", "rax");
+    a.jcc("e", selected);
+    a.add("r9", planBytes);
+    a.label(selected);
+    a.store(plan, "r9");
+    a.load("rax", { base: "r9" });
+    a.test("rax", "rax");
+    a.jcc("e", done);
+    a.store(cursor, "r9");
+    if (diagnostics) countJsonParse(a, "sequencePredictions");
+    a.label(done);
+}
+
+// The caller has checked the opening quote. Never commit a speculative
+// position: the normal decoder must see it unchanged on every mismatch.
+function predictKey(a: Assembler, diagnostics: boolean): void {
+    const ordinary = a.unique("ordinaryKey"),
+        mismatch = a.unique("mismatch"),
+        compare = a.unique("compareKey"),
+        quote = a.unique("closingQuote"),
+        ready = a.unique("keyReady");
+    a.load("rax", cursor);
+    a.test("rax", "rax");
+    a.jcc("e", ordinary);
+    a.load("rax", { base: "rax" });
+    a.test("rax", "rax");
+    a.jcc("e", mismatch);
+    a.load("rcx", slot(88));
+    a.load("rdx", { base: "rax", disp: S.parent });
+    a.cmpMemory("rdx", { base: "rcx", disp: O.shape });
+    a.jcc("ne", mismatch);
+    a.load("r8", { base: "rax", disp: S.key });
+    a.load("rcx", { base: "r8" });
+    a.load("rax", slot(56));
+    a.add("rax", 1);
+    a.mov("rdx", "rax");
+    a.add("rdx", "rcx");
+    a.cmpMemory("rdx", slot(64));
+    a.jcc("ae", mismatch);
+    a.shl("rax", 1);
+    a.load("r9", slot(72));
+    a.add("r9", "rax");
+    a.label(compare);
+    a.test("rcx", "rcx");
+    a.jcc("e", quote);
+    a.load("r10", { base: "r9", disp: 8 }, 16);
+    a.load("r11", { base: "r8", disp: 8 }, 16);
+    a.cmp("r10", "r11");
+    a.jcc("ne", mismatch);
+    // The learned key may itself have been decoded from escapes.
+    a.cmp("r10", 32);
+    a.jcc("b", mismatch);
+    a.cmp("r10", 34);
+    a.jcc("e", mismatch);
+    a.cmp("r10", 92);
+    a.jcc("e", mismatch);
+    a.add("r8", 2);
+    a.add("r9", 2);
+    a.sub("rcx", 1);
+    a.jmp(compare);
+    a.label(quote);
+    a.load("r10", { base: "r9", disp: 8 }, 16);
+    a.cmp("r10", 34);
+    a.jcc("ne", mismatch);
+    if (diagnostics) countJsonParse(a, "sequenceMatchedKeys");
+    a.lea("rax", { base: "rdx", disp: 1 });
+    a.jmp(ready);
+    a.label(mismatch);
+    if (diagnostics) countJsonParse(a, "sequenceMismatches");
+    a.mov("rax", 0);
+    a.store(cursor, "rax");
+    a.label(ordinary);
+    a.lea("rcx", slot(96));
+    a.load("rdx", slot(48));
+    a.load("r8", slot(56));
+    a.load("r9", caches);
+    a.call("rt.jsonParseKeyAt");
+    a.label(ready);
+    a.store(slot(56), "rax");
+}
+
+function finishObject(a: Assembler, diagnostics: boolean): void {
+    const learn = a.unique("learn"),
+        copy = a.unique("copyPlan"),
+        done = a.unique("planDone");
+    a.load("r9", caches);
+    a.load("rax", { base: "r9", disp: depthOffset });
+    a.sub("rax", levelBytes);
+    a.store({ base: "r9", disp: depthOffset }, "rax");
+    a.load("rax", cursor);
+    a.test("rax", "rax");
+    a.jcc("e", learn);
+    a.load("rax", { base: "rax" });
+    a.test("rax", "rax");
+    a.jcc("e", done); // Exact match, keep the existing vector.
+    if (diagnostics) countJsonParse(a, "sequenceMismatches");
+    a.label(learn);
+    a.load("r9", plan);
+    a.test("r9", "r9");
+    a.jcc("e", done);
+    a.load("rcx", members);
+    a.cmp("rcx", maxKeys);
+    a.jcc("a", done);
+    a.load("rax", slot(88));
+    a.load("rax", { base: "rax", disp: O.shape });
+    a.test("rax", "rax");
+    a.jcc("e", done);
+    // Each unique shaped key adds exactly one child. A duplicate overwrites
+    // its old slot, leaving fewer children than parsed members.
+    a.cmpMemory("rcx", { base: "rax", disp: S.count });
+    a.jcc("ne", done);
+    a.shl("rcx", 3);
+    a.add("rcx", "r9");
+    a.mov("rdx", 0);
+    a.store({ base: "rcx" }, "rdx");
+    a.label(copy);
+    a.sub("rcx", 8);
+    a.store({ base: "rcx" }, "rax");
+    a.load("rax", { base: "rax", disp: S.parent });
+    a.cmp("rcx", "r9");
+    a.jcc("ne", copy);
+    a.label(done);
+}
 
 /**
  * JSON.parse as a recursive-descent parser over the source text.
@@ -130,7 +305,7 @@ export function emitJsonParser(b: RuntimeBuilder): void {
     // position -> RAX position after the value. Throws a SyntaxError.
     // Frame: 40 out, 48 source Value*, 56 position, 64 length, 72 record, 80
     // current composite Value, 96 key Value, 112 element Value, 128 index key
-    // Value, 144 scratch, 152 scratch, 160 scratch.
+    // Value, 144..160 scratch, 168 per-call caches, 176 diagnostic shape.
     rootedFn(
         b,
         "rt.jsonParseAt",
@@ -278,10 +453,13 @@ export function emitJsonParser(b: RuntimeBuilder): void {
             {
                 const member = a.unique("member"),
                     first = a.unique("firstMember"),
+                    ordinary = a.unique("ordinaryWrite"),
+                    result = a.unique("objectResult"),
                     close = a.unique("objectClose");
                 skipWhitespace();
                 a.cmp("r11", 125);
-                a.jcc("e", close);
+                a.jcc("e", result);
+                beginObject(a, b.memoryDiagnostics);
                 a.jmp(first);
                 a.label(member);
                 skipWhitespace();
@@ -298,12 +476,7 @@ export function emitJsonParser(b: RuntimeBuilder): void {
                 peek();
                 a.cmp("r11", 34);
                 a.jcc("ne", invalid);
-                a.lea("rcx", slot(96));
-                a.load("rdx", slot(48));
-                a.load("r8", slot(56));
-                a.load("r9", slot(168));
-                a.call("rt.jsonParseKeyAt");
-                a.store(slot(56), "rax");
+                predictKey(a, b.memoryDiagnostics);
                 skipWhitespace();
                 a.cmp("r11", 58);
                 a.jcc("ne", invalid);
@@ -314,11 +487,29 @@ export function emitJsonParser(b: RuntimeBuilder): void {
                 a.load("r9", slot(168));
                 a.call("rt.jsonParseAt");
                 a.store(slot(56), "rax");
+                a.load("rax", members);
+                a.add("rax", 1);
+                a.store(members, "rax");
+                a.load("rax", cursor);
+                a.test("rax", "rax");
+                a.jcc("e", ordinary);
+                // Parsing the value cannot mutate this private object or
+                // overwrite the active vector at its parent's depth.
+                a.load("rdx", { base: "rax" });
+                a.add("rax", 8);
+                a.store(cursor, "rax");
+                a.load("rcx", slot(88));
+                a.lea("r8", slot(112));
+                a.call("rt.shapeApplyTransition");
+                if (b.memoryDiagnostics)
+                    countJsonParse(a, "reusedShapeTransitions");
+                a.jmp(member);
+                a.label(ordinary);
                 if (b.memoryDiagnostics) {
                     // Save the immutable shape, not a managed pointer, across the call.
                     a.load("rax", slot(88));
                     a.load("rax", { base: "rax", disp: O.shape });
-                    a.store(slot(144), "rax");
+                    a.store(slot(176), "rax");
                 }
                 a.lea("rcx", slot(80));
                 a.lea("rdx", slot(96));
@@ -332,13 +523,15 @@ export function emitJsonParser(b: RuntimeBuilder): void {
                     a.load("rax", { base: "rax", disp: O.shape });
                     a.test("rax", "rax");
                     a.jcc("e", skip);
-                    a.cmpMemory("rax", slot(144));
+                    a.cmpMemory("rax", slot(176));
                     a.jcc("e", skip);
                     countJsonParse(a, "ordinaryShapeTransitions");
                     a.label(skip);
                 }
                 a.jmp(member);
                 a.label(close);
+                finishObject(a, b.memoryDiagnostics);
+                a.label(result);
                 advance();
                 a.load("rcx", slot(40));
                 for (const n of [0, 8]) {

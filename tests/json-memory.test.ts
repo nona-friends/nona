@@ -114,7 +114,7 @@ for (const [growth, reservation] of jsonBufferStrategies)
     });
 
 diagnosticTest(
-    "JSON.parse invalidates cached keys at a forced collection between records",
+    "JSON.parse keeps shape keys but invalidates cache probes across a forced collection",
     () => {
         const previous = process.env.NONA_MEMORY_DIAGNOSTICS;
         configureDiagnostics();
@@ -153,26 +153,83 @@ diagnosticTest(
                 },
             );
             assert.equal(output, runOracle(source).stdout);
-            const baseline = {
-                keyCacheHits: 5,
+            // Two matched rows, then the duplicate goes through the cache
+            // and the escaped key goes directly to the decoder.
+            const normal = {
+                keyCacheHits: 1,
                 keyCacheMisses: 2,
                 keyCacheBypasses: 1,
-                sequencePredictions: 0,
-                sequenceMatchedKeys: 0,
-                sequenceMismatches: 0,
-                ordinaryShapeTransitions: 6,
-                reusedShapeTransitions: 0,
+                sequencePredictions: 2,
+                sequenceMatchedKeys: 4,
+                sequenceMismatches: 1,
+                ordinaryShapeTransitions: 2,
+                reusedShapeTransitions: 4,
                 forcedCollections: 0,
             };
             assert.deepEqual(counts, [
-                baseline,
+                normal,
                 {
-                    ...baseline,
-                    keyCacheHits: 3,
-                    keyCacheMisses: 4,
+                    ...normal,
+                    keyCacheHits: 0,
+                    keyCacheMisses: 3,
                     forcedCollections: 1,
                 },
-                baseline,
+                normal,
+            ]);
+        } finally {
+            if (previous === undefined)
+                delete process.env.NONA_MEMORY_DIAGNOSTICS;
+            else process.env.NONA_MEMORY_DIAGNOSTICS = previous;
+        }
+    },
+);
+diagnosticTest(
+    "JSON.parse learns only complete eligible layouts and stops at the first mismatch",
+    () => {
+        const previous = process.env.NONA_MEMORY_DIAGNOSTICS;
+        configureDiagnostics();
+        try {
+            const wide = (n: number) =>
+                JSON.stringify(
+                    Object.fromEntries(
+                        Array.from({ length: n }, (_, i) => ["p" + i, i]),
+                    ),
+                );
+            const inputs = [
+                '[{"a":1,"a":2},{"a":3}]',
+                '[{"a":1,"__proto__":2},{"a":3,"__proto__":4}]',
+                `[${wide(17)},${wide(17)}]`,
+                `[${wide(16)},${wide(16)}]`,
+                '[{"a":1,"b":2,"c":3},{"a":4,"bb":5,"c":6}]',
+                '[{"a":1,"b":2,"c":3},{"a":4,"b":5}]',
+                String.raw`[{"a":1,"b":2,"c":3},{"a":4,"\u0062":5,"c":6}]`,
+                '[{"a":{"k":1},"b":2},{"a":{"k":3},"b":4}]',
+                '[{"a":1},{"b":2},{"a":3},{"b":4}]',
+            ];
+            const source = `
+            const snap = globalThis.__nonaMemoryDiagnostic;
+            const out = new Uint32Array(${fields.length * 2});
+            for (const text of ${JSON.stringify(inputs)}) {
+                snap(out, 1);
+                JSON.parse(text);
+                snap(out, 4);
+                console.log(out[${parserFields.indexOf("sequencePredictions") * 2}],
+                    out[${parserFields.indexOf("reusedShapeTransitions") * 2}],
+                    out[${parserFields.indexOf("sequenceMismatches") * 2}]);
+            }
+        `;
+            const run = runOnHost(source, { gcStress: false });
+            assert.equal(run.status, 0, run.stderr);
+            assert.deepEqual(run.stdout.trim().split("\n"), [
+                "0 0 0",
+                "0 0 0",
+                "0 0 0",
+                "1 16 0",
+                "1 1 1",
+                "1 2 1",
+                "1 1 1",
+                "2 3 0",
+                "2 2 0",
             ]);
         } finally {
             if (previous === undefined)

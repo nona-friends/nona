@@ -54,9 +54,10 @@ and invalid scans that go straight to the decoder count as bypasses. Short
 string values never contribute. An ordinary transition advances the object's
 shape through the normal property setter, even if the shape tree already
 contains the edge. Overwriting a property or switching to a dictionary does
-not count. The sequence counters reserve separate counts for object predictions,
-validated keys, failed predictions and transitions supplied by a sequence.
-All four are zero in the unoptimized parser. The diagnostic fields and probe
+not count. A prediction starts when a nonempty object selects a populated
+layout. Each fully validated key counts as a match. The first divergent or
+extra key, or closing early, counts as one mismatch. A reused transition
+counts only after storing the parsed value. The diagnostic fields and probe
 flag are fixed-size native integers and retain no keys, objects or source text.
 Production builds omit the probe, counters and their update instructions.
 
@@ -82,6 +83,36 @@ persistent slots. [Module tests](../tests/modules.test.ts) cover the frame
 storage, dead-zone checks and later access through exports and closures.
 
 ## JSON parsing and input retention
+
+Each `JSON.parse` call starts with empty layout predictions. The
+[parser](../src/runtime/json-parser.ts) reserves two vectors at each of the
+first four object depths. Arrays do not consume a level. The eight vectors
+hold up to 16 shape pointers and a null terminator each (1,088 stack bytes
+in total), plus one shared eight-byte depth offset. The low bit of the sum
+of the two UTF-16 units after the first opening quote selects a vector.
+Collisions only affect prediction accuracy. Deeper objects use ordinary
+parsing, so recursion cannot overwrite an active parent vector.
+
+At a nonempty object's closing brace, the parser can learn its layout if
+it still has a shape and the shape count equals the number of members
+read, at most 16. This excludes dictionaries and duplicate keys. The parser
+walks immutable parent links backwards to record the child shape for each
+slot. [Shapes](../src/runtime/shapes.ts) live outside the collected heap
+and `rt.gcMarkShapes` marks their keys on every collection. The vectors
+hold no separate managed pointers, values or source slices and disappear
+on return or unwind. They require no prior serialization.
+
+For each prediction, the current shape must be the child's parent. The
+parser checks the source bounds, unescaped key units and closing quote
+before advancing. At the first mismatch it resumes the ordinary key decoder
+and own-property definition path at the opening quote for the remaining
+members. The rooted parser frame protects the object and parsed value
+through recursive calls and slot growth. `rt.shapeApplyTransition` writes
+the inline or out-of-line slot before publishing its shape. Only initialized
+prefixes are visible to the collector and subsequent definitions. The
+[reviver](../src/runtime/json-reviver.ts) still runs after the complete parse.
+See the [layout and syntax regressions](../tests/json.test.ts) and
+[forced collection checks](../tests/json-memory.test.ts).
 
 Large JSON inputs use a separate 256-entry cache for unescaped string values
 of up to eight UTF-16 code units. A hit shares the immutable string record.

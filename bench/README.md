@@ -391,7 +391,15 @@ node bench/json-memory.mjs --parse-layouts --smoke --out work/layout-smoke
 # GitHub-hosted Linux x64 only, sequentially on the same machine
 node bench/json-memory.mjs --parse-layouts --compiler-root work/layout-before --out work/layout-baseline
 node bench/json-memory.mjs --parse-layouts --out work/layout-candidate
+node bench/json-parse-layout-report.mjs work/layout-baseline work/layout-candidate
 ```
+
+The [JSON memory workflow](../.github/workflows/json-memory.yml) runs this
+pair on pull requests from the issue-736 branch. It checks out the step 1
+baseline `2aef697f7ab0bcde2d1e6bb0bea98dd311172288`, retains both sets of raw
+measurements in the `json-layouts` artifact and writes the comparison to the
+job summary. The report checks the runner, tooling and fixture identities
+before pairing the measurements.
 
 Each input is a compact ASCII array just under 1, 10, 20 or 100 decimal MB
 (16 KiB in smoke). Every row contributes 106 bytes including its separator.
