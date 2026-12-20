@@ -38,6 +38,7 @@ import {
 } from "nona:internal/gui-virtual";
 export { Element, VirtualList, createVirtualLog, createVirtualTable };
 export const capabilities = Object.freeze({
+    sceneStacking: true,
     controlAppearance: true,
     controlAppearanceStates: appearanceStates,
     controlAppearanceFields: appearanceFields,
@@ -565,6 +566,14 @@ export class Window {
     constructor(options = {}) {
         if (!options || typeof options !== "object")
             throw new TypeError("Expected GUI window options");
+        const stacking = options.stacking;
+        if (
+            stacking !== undefined &&
+            stacking !== "native" &&
+            stacking !== "scene"
+        )
+            throw new TypeError("Expected GUI stacking 'native' or 'scene'");
+        this._layered = stacking === "scene";
         this._title = title(
             options.title === undefined ? "Nona" : options.title,
         );
@@ -868,7 +877,8 @@ export class Window {
         if (this._deferGuiRender || !this._session) return;
         // Empty windows need no drawing widget until their first root.
         if (!this._root && !this._hasScene) return;
-        geometryOnly = geometryOnly && this._scenePacket !== null;
+        geometryOnly =
+            geometryOnly && !this._layered && this._scenePacket !== null;
         serviceScene();
         let result =
             !fresh &&
@@ -888,7 +898,7 @@ export class Window {
                 this._height,
                 null,
                 null,
-                fresh
+                fresh || this._layered
                     ? null
                     : createSceneWriter(
                           this._scenePacket ? this._scene : null,
@@ -898,6 +908,7 @@ export class Window {
                           this._spareScene,
                           this._sceneProps,
                       ),
+                this._layered,
             );
         const prepared =
             result.attachments && result.attachmentsSource === this._attached;
@@ -950,20 +961,14 @@ export class Window {
                             : null;
                     continue;
                 }
-                const clip = bounds.clip,
-                    x = Math.max(bounds.x, clip.x),
-                    y = Math.max(bounds.y, clip.y);
-                const width = Math.max(
-                        0,
-                        Math.min(bounds.x + bounds.width, clip.x + clip.width) -
-                            x,
-                    ),
-                    height = Math.max(
-                        0,
-                        Math.min(
-                            bounds.y + bounds.height,
-                            clip.y + clip.height,
-                        ) - y,
+                const { x, y, width, height } =
+                    bounds.visible ||
+                    sceneClip(
+                        bounds.clip,
+                        bounds.x,
+                        bounds.y,
+                        bounds.width,
+                        bounds.height,
                     );
                 const args = [
                     s.id,
@@ -1097,7 +1102,7 @@ export class Window {
         // It contains only previously committed work, never hidden pre-rendering.
         // Rotate the override map on full success: retained edits may mutate
         // only the new current map, never a source archived for future reuse.
-        if (!geometryOnly && this._scenePacket)
+        if (!this._layered && !geometryOnly && this._scenePacket)
             this._spareScene = {
                 retained: this._scene,
                 previous: this._scenePacket,
@@ -1283,6 +1288,14 @@ export class Window {
             x < r[0] + r[2] &&
             y < r[1] + r[3];
         const hit = () => {
+            if (scene.hitOrder) {
+                for (let i = scene.hitOrder.length - 1; i >= 0; i--) {
+                    const { element, region: r } = scene.hitOrder[i];
+                    if (inside([r.x, r.y, r.width, r.height], event.x, event.y))
+                        return element;
+                }
+                return null;
+            }
             let element = null;
             for (let i = scene.bounds.length - 1; i >= 0; i--) {
                 const b = scene.bounds[i],
@@ -1343,11 +1356,11 @@ export class Window {
             move(hit(), dx * unit, dy * unit);
         } else if (event.code === 16) {
             this._scrollDrag = null;
-            const element = hit();
-            this._scrollFocus = element;
-            if (!element) return;
-            const b = frameFor(element),
-                v = b.viewport,
+            const element = hit(),
+                b = element && frameFor(element);
+            this._scrollFocus = b ? element : null;
+            if (!b) return;
+            const v = b.viewport,
                 bars = scrollBars(b);
             for (let axis = 0; axis < 2; axis++) {
                 const track = bars[axis * 2],

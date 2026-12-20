@@ -891,6 +891,9 @@ function inputControls(b: RuntimeBuilder) {
     });
     b.fn("gui.input.destroy", 88, (a) => {
         a.store(slot(48), "rcx");
+        a.mov("rdx", 0);
+        a.call("gui.layers.commit");
+        a.load("rcx", slot(48));
         a.call("gui.a11y.destroy");
         a.load("rcx", slot(48));
         a.call("gui.pointer.destroy");

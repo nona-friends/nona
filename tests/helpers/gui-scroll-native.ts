@@ -101,6 +101,7 @@ export function guiScrollProbe(source: string, stress: boolean) {
         a.mov("rax", 4);
     });
     replace("gtk_native_get_surface", (a) => a.mov("rax", 3));
+    replace("gdk_event_get_surface", (a) => a.mov("rax", 3));
     replace("gdk_surface_get_device_position", (a) => {
         const wrongDevice = a.unique("wrongDevice"),
             done = a.unique("done");

@@ -369,6 +369,61 @@ test("wheel and surface deltas select the innermost movable owner and Shift scro
     window.dispose();
 });
 
+test("layered scroll tracks, wheel ownership and control clips follow nested paint order", () => {
+    const m = managed(),
+        entry = new m.Element("entry", { width: 200, height: 120 }),
+        content = new m.Element("text", { height: 300 }),
+        scroll = new m.Element(
+            "column",
+            { scroll: true, width: 200, height: 100 },
+            [entry, content],
+        ),
+        cover = new m.Element("stack", {
+            width: 200,
+            height: 100,
+            pointerEvents: true,
+        }),
+        root = new m.Element("stack", {}, [scroll, cover]),
+        w = new m.Window({ width: 200, height: 100, stacking: "scene" })
+            .setRoot(root)
+            .open();
+    const wheel = () =>
+        m.deliverEvent({
+            session: w._session,
+            code: 15,
+            x: 20,
+            y: 20,
+            dx: 0,
+            dy: 25,
+            value: 1,
+            modifiers: 0,
+        });
+    wheel();
+    assert.equal(scroll.viewport.scrollY, 0);
+    cover.update({ pointerEvents: false });
+    wheel();
+    assert.equal(scroll.viewport.scrollY, 25);
+    const inspect = (width: number) => {
+        const p = w._scenePacket,
+            ops = Array.from({ length: p[10] }, (_, i) => p[160 + i * 32]);
+        assert.ok(ops.indexOf(19) > ops.indexOf(11));
+        assert.equal(p[12], 0);
+        assert.equal(p[16], width);
+        assert.deepEqual(
+            Array.from(
+                new Float64Array(p.buffer, 720 + 128 * ops.indexOf(11), 4),
+            ),
+            [0, 0, width, 95],
+        );
+    };
+    inspect(200);
+    m.deliverEvent({ session: w._session, code: 2, width: 198, height: 100 });
+    inspect(198);
+    m.deliverEvent({ session: w._session, code: 16, x: 195, y: 85 });
+    assert.ok(scroll.viewport.scrollY > 25);
+    w.dispose();
+});
+
 test("scrollbar drags, paging and focused keyboard scrolling clamp both axes", () => {
     const m = managed(),
         child = new m.Element("text", { width: 500, height: 600 }),

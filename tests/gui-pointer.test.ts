@@ -68,6 +68,64 @@ function hits(packet: Uint32Array) {
     return out;
 }
 
+test(
+    "layered pointer capture survives control reorder and failed staging",
+    { skip: !canRunGuiProbe },
+    () => {
+        const source =
+            guiWrapper +
+            `
+function check(v,label){if(!v)throw Error(label);}
+const entry=new Element('entry',{width:90,height:45,text:'keep'});
+const cover=new Element('drawing',{width:40,height:40,pointerEvents:true,dragCapture:true,background:'#ff0000'});
+const passive=new Element('drawing',{width:90,height:45,background:'#00000080'});
+const disabled=new Element('button',{width:90,height:45,enabled:false});
+const root=new Element('stack',{width:90,height:45},[entry,cover,passive]);
+const w=new Window({stacking:'scene'}).setRoot(root).open();
+const sets=guiControlStat(8);
+check(guiStat(8)===2 && guiControlStat(256)===2 && guiControlStat(248)===entry.id,'layer anchor');
+check(!guiPointer(1,50,5,0,0),'passive over entry');
+check(!guiPointer(2,10,5,9,0),'popup owns input');
+check(guiPointer(2,10,5,1,0),'active over entry');
+const invalid=new Uint32Array(w._scenePacket),live=guiPointerState(${P.table});
+for(let i=0;i<invalid[10];i++)if(invalid[160+i*32]===15)
+    new DataView(invalid.buffer).setFloat64(648+128*i,0,true);
+check(native(invalid)<0 && guiPointerState(${P.table})===live,'late hit validation');
+check(guiStat(8)-guiStat(9)===2 && guiControlStat(256)===2,'discard candidate layers');
+guiPointerSignal(3);
+let failed=false;
+try {root.setChildren([cover,entry,disabled,passive]);} catch(e) {failed=true;}
+check(failed && guiPointerState(${P.capture})===cover.id && guiControlStat(256)===2,'rollback');
+root.setChildren([cover,entry,disabled,passive]);
+check(guiControlStat(248)===disabled.id && guiControlStat(8)===sets,'identity');
+check(guiPointer(3,10,5,1,0),'captured release');
+check(!guiPointer(2,10,5,1,0),'disabled blocker');
+root.setChildren([entry,disabled,cover,passive]);
+check(guiPointer(2,10,5,1,0),'reordered overlay');
+guiPointer(3,10,5,1,0);
+const recordings=guiStat(8);
+root.setChildren([entry,cover,disabled,passive]);
+check(guiStat(8)===recordings+3 && guiControlStat(248)===entry.id,'alternating layers');
+check(!guiPointer(2,10,5,1,0),'passive paint above disabled');
+root.setChildren([entry,cover,passive]);
+cover.update({width:90,height:100});
+root.update({scroll:true});
+check(!guiPointer(2,85,5,1,0),'ancestor track above pointer region');
+const track=new Uint32Array(w._scenePacket),before=guiStat(8);
+for(let i=0;i<track[10];i++)if(track[160+i*32]===19)
+    new DataView(track.buffer).setFloat64(664+128*i,-1,true);
+check(native(track)<0 && guiStat(8)===before,'invalid track rejected before recording');
+w.close();
+check(guiStat(8)===guiStat(9) && guiStat(10)===guiStat(11),'recording ownership');
+console.log('layered ok');`;
+        const r = runGuiProbe(
+            guiPointerProbe(source, false, { layered: true }),
+        );
+        assert.equal(r.status, 0, r.stderr + r.stdout);
+        assert.equal(r.stdout.trim(), "layered ok");
+    },
+);
+
 test("scene pointer eligibility and capture are explicit validated properties", () => {
     const { Element } = managed();
     assert.equal(new Element("stack").properties.pointerEvents, false);

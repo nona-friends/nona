@@ -115,7 +115,10 @@ export function guiScrolling(
             done = a.unique("done");
         a.test("rax", "rax");
         a.jcc("e", no);
-        call(a, "gdk_event_get_seat", ["rax"]);
+        a.store(slot(120), "rax");
+        call(a, "gdk_event_get_surface", ["rax"]);
+        a.store(slot(128), "rax");
+        call(a, "gdk_event_get_seat", [slot(120)]);
         a.test("rax", "rax");
         a.jcc("e", no);
         call(a, "gdk_seat_get_pointer", ["rax"]);
@@ -126,6 +129,9 @@ export function guiScrolling(
         call(a, "gtk_native_get_surface", [{ base: "r10" }]);
         a.test("rax", "rax");
         a.jcc("e", no);
+        a.load("r11", slot(128));
+        a.cmp("rax", "r11");
+        a.jcc("ne", no);
         a.lea("r8", slot(64));
         a.lea("r9", slot(72));
         call(a, "gdk_surface_get_device_position", [
@@ -276,7 +282,12 @@ export function guiScrolling(
                     a.cmp("rax", "r11");
                     a.jcc("e", background);
                 }
-                a.jmp(done);
+                a.mov("rcx", "r10");
+                a.mov("rdx", "rax");
+                a.call("gui.layers.isTrack");
+                a.test("rax", "rax");
+                a.jcc("e", done);
+                a.load("r10", slot(72));
                 a.label(background);
                 a.load("rcx", { base: "r10", disp: 64 });
                 call(a, "gtk_widget_grab_focus", ["rcx"]);

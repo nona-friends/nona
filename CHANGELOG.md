@@ -4,7 +4,9 @@
 
 - Add opt-in `appearance` for native GUI controls, with per-widget GTK
   background, foreground, border, radius and font overrides while retaining
-  the native control and its event/accessibility behavior
+  the native control and its event/accessibility behavior. Set a window's
+  `stacking` to `"scene"` to interleave native controls and Cairo content
+  in retained paint and pointer order
   ([#786](https://github.com/nona-friends/nona/issues/786)).
 
 - Stabilize the fetch memory CI witness across allocator startup growth without

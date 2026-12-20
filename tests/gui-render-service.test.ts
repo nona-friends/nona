@@ -3314,6 +3314,46 @@ test("GUI rendering never calls a replaced public clock inside candidate constru
     );
 });
 
+test("layered text, scroll and resize rebuild all layers and roll back rejected candidates", () => {
+    const app = application(),
+        w = new app.window.constructor({ stacking: "scene" }),
+        entry = new app.Element("entry", { width: 140, height: 36 }),
+        text = new app.Element("text", {
+            text: "first",
+            width: 150,
+            height: 200,
+        }),
+        scroll = new app.Element("column", { scroll: true, height: 80 }, [
+            text,
+        ]);
+    app.window.close();
+    w.setRoot(new app.Element("stack", {}, [entry, scroll])).open();
+    const packet = w._scenePacket,
+        bytes = packet.slice(),
+        attached = w._attached;
+    app.fail(true);
+    assert.throws(() => app.edit(text, { text: "second" }), /scene update/);
+    assert.equal(w._scenePacket, packet);
+    assert.deepEqual(packet, bytes);
+    assert.equal(w._attached, attached);
+    assert.equal(text.properties.text, "first");
+    app.fail(false);
+    app.edit(text, { text: "second\nline" });
+    const edited = w._scenePacket;
+    scroll.scrollTo(0, 35);
+    const scrolled = w._scenePacket;
+    assert.equal(scroll.viewport.scrollY, 35);
+    w._render(true);
+    for (const p of [edited, scrolled, w._scenePacket]) {
+        assert.equal(p[12], 0);
+        assert.ok(p[16] > 0);
+        const ops = Array.from({ length: p[10] }, (_, i) => p[160 + i * 32]);
+        assert.ok(ops.indexOf(6) > ops.indexOf(11));
+    }
+    assert.equal(w._attached.get(entry.id).epoch, 1);
+    w.dispose();
+});
+
 test("GUI native service failure rolls back the private growing-log candidate", () => {
     const app = application(),
         packet = app.window._scenePacket,

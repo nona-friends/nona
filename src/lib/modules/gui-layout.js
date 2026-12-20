@@ -893,6 +893,7 @@ export function scene(
     retained = null,
     previous = null,
     writer = null,
+    layered = false,
 ) {
     const rootState = root && state(root),
         features = rootState ? rootState.layoutFeatures : 0;
@@ -900,10 +901,14 @@ export function scene(
     // Existing geometry-only certificates describe draw/control records only.
     if (
         retained &&
-        (features || retained.pointerCount || retained.hasSelection)
+        (layered ||
+            retained.layered ||
+            features ||
+            retained.pointerCount ||
+            retained.hasSelection)
     )
         return null;
-    if (features) writer = null;
+    if (features || layered) writer = null;
     if (retained && retained.layoutPlan) {
         const result = plannedScene(root, width, height, retained, previous);
         if (result) return result;
@@ -915,6 +920,7 @@ export function scene(
         scrollRecords = new Map(),
         structure = retained ? retained.structure : new Map();
     const committedProps = writer ? new Map() : null;
+    const hitOrder = layered ? [] : null;
     let count = 0,
         elements = 0,
         layoutPlan = null;
@@ -1109,6 +1115,12 @@ export function scene(
             frame.clip = clip;
             controlBounds.push(frame);
         }
+        if (layered) {
+            frame.visible = sceneClip(inheritedClip, x, y, w, h);
+            if (frame.control || p.pointerEvents || p.scroll)
+                hitOrder.push({ element, region: frame.visible });
+            if (p.pointerEvents) push(15);
+        }
         push(1);
         if (p.background !== "#00000000") {
             if (packet) move(4, x, y, w, h);
@@ -1144,6 +1156,7 @@ export function scene(
             kind !== "drawing"
         ) {
             push(2);
+            if (layered && frame.control) push(10);
             if (retained) return null;
             frame.after = count;
             frame.end = bounds.length;
@@ -1455,6 +1468,16 @@ export function scene(
             frame.viewport = scrollGeometry(frame, p, children, xs, ys);
         if (p.scroll && children.length) {
             const bars = scrollBars(frame);
+            if (layered) {
+                for (let i = 0; i < bars.length; i += 2) {
+                    const r = bars[i],
+                        track = sceneClip(clip, r[0], r[1], r[2], r[3]);
+                    if (track.width && track.height) {
+                        hitOrder.push({ element, region: track });
+                        push(19, [track.x, track.y, track.width, track.height]);
+                    }
+                }
+            }
             for (let i = 0; i < bars.length; i++) {
                 const r = bars[i],
                     thumb = i % 2;
@@ -1539,6 +1562,10 @@ export function scene(
     }
     return {
         commands,
+        layered,
+        hitOrder,
+        width,
+        height,
         bounds,
         controlBounds,
         textRecords,

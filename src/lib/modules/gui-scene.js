@@ -206,16 +206,22 @@ function buildAccessibleScenePacket(
         // Write the clipped coordinates directly into the trailer. A full
         // resize needs no temporary rectangle for each accessible peer.
         const clip = frame.inheritedClip,
-            x = Math.max(clip.x, frame.x),
-            y = Math.max(clip.y, frame.y),
-            width = Math.max(
-                0,
-                Math.min(clip.x + clip.width, frame.x + frame.width) - x,
-            ),
-            height = Math.max(
-                0,
-                Math.min(clip.y + clip.height, frame.y + frame.height) - y,
-            );
+            visible = frame.visible,
+            x = visible ? visible.x : Math.max(clip.x, frame.x),
+            y = visible ? visible.y : Math.max(clip.y, frame.y),
+            width = visible
+                ? visible.width
+                : Math.max(
+                      0,
+                      Math.min(clip.x + clip.width, frame.x + frame.width) - x,
+                  ),
+            height = visible
+                ? visible.height
+                : Math.max(
+                      0,
+                      Math.min(clip.y + clip.height, frame.y + frame.height) -
+                          y,
+                  );
         // Role containers may have overflowing visible descendants even when
         // their own box is empty. Keep the parent needed by those descendants.
         if (
@@ -510,24 +516,73 @@ function controlAppearanceCss(kind, appearance) {
     }
     return css;
 }
+function appendControl(commands, c) {
+    commands.push(c);
+    if (c.appearance) {
+        const text = controlAppearanceCss(c.kind, c.appearance);
+        if (text)
+            commands.push({
+                op: 18,
+                args: [c.args[0], c.args[1]],
+                text,
+            });
+    }
+}
+
+// Resolve layout's preorder placeholders after attachment epochs are known.
+// A recording ends at a native child. Reopen only the active ancestor clips
+// (including rounded corners) when the next paint actually needs them.
+function layeredCommands(result) {
+    const commands = [],
+        clips = [];
+    let opened = 0,
+        control = 0,
+        pointer = 0;
+    for (const c of result.commands) {
+        serviceScene();
+        if (c.op === 1) clips.push(null);
+        else if (c.op === 2) {
+            if (opened === clips.length) {
+                commands.push(c);
+                opened--;
+            }
+            clips.pop();
+        } else if (c.op === 3) {
+            clips[clips.length - 1] = c;
+            if (opened === clips.length) commands.push(c);
+        } else if (c.op === 10) {
+            while (opened > 0) {
+                commands.push({ op: 2, args: [] });
+                opened--;
+            }
+            appendControl(commands, result.controls[control++]);
+        } else if (c.op === 15) commands.push(result.pointers[pointer++]);
+        else if (c.op === 19) commands.push(c);
+        else {
+            while (opened < clips.length) {
+                commands.push({ op: 1, args: [] });
+                const clip = clips[opened++];
+                if (clip) commands.push(clip);
+            }
+            if (c.op === 6 && c.args) c.index = commands.length;
+            commands.push(c);
+        }
+        if (commands.length > 16384)
+            throw new RangeError("GUI scene command capacity exceeded");
+    }
+    return commands;
+}
 export function scenePacket(result, session) {
     if (result.writer) return result.writer.finish(result, session);
     const assets = { executable: null };
     serviceScene();
-    for (const c of result.controls || []) {
-        result.commands.push(c);
-        if (c.appearance) {
-            const text = controlAppearanceCss(c.kind, c.appearance);
-            if (text)
-                result.commands.push({
-                    op: 18,
-                    args: [c.args[0], c.args[1]],
-                    text,
-                });
-        }
+    if (result.layered) result.commands = layeredCommands(result);
+    else {
+        for (const c of result.controls || [])
+            appendControl(result.commands, c);
+        if (result.pointers)
+            for (const c of result.pointers) result.commands.push(c);
     }
-    if (result.pointers)
-        for (const c of result.pointers) result.commands.push(c);
     if (result.commands.length > 16384)
         throw new RangeError("GUI scene command capacity exceeded");
     const recordsEnd = 640 + result.commands.length * 128;
@@ -547,6 +602,7 @@ export function scenePacket(result, session) {
     // Font strings are shared only inside this leaf's span, as in text edits.
     for (const text of result.textRecords.values()) {
         serviceScene();
+        if (result.layered) text.index = text.records[0].index;
         const encoded = sceneEncoder.encode(text.props.text),
             start = bytes,
             family = text.props.fontFamily
@@ -624,6 +680,10 @@ export function scenePacket(result, session) {
     packet[2] = session.generation;
     packet[10] = result.commands.length;
     packet[11] = packet.byteLength;
+    if (result.layered) {
+        packet[16] = result.width;
+        packet[17] = result.height;
+    }
     const raw = new Uint8Array(packet.buffer),
         stringRanges = [],
         // The private backend is little-endian x64; the record area is aligned
@@ -717,6 +777,8 @@ export function scenePacket(result, session) {
             bounds: result.bounds,
             executable: assets.executable,
             controlCount: (result.controls || []).length,
+            layered: result.layered,
+            hitOrder: result.hitOrder,
             pointerCount: result.pointers ? result.pointers.length : 0,
             hasSelection: result.hasSelection,
             stringRanges,
@@ -761,7 +823,10 @@ export function createSceneWriter(
     spare = null,
     props = null,
 ) {
-    if (retained && (retained.hasTextLayout || retained.hasSelection))
+    if (
+        retained &&
+        (retained.layered || retained.hasTextLayout || retained.hasSelection)
+    )
         return null;
     const assets = { executable: null };
     let records = new Uint32Array(2048),
@@ -1004,7 +1069,10 @@ export function createSceneWriter(
         previous,
         width,
         height,
-        spare: spare && !spare.retained.hasSelection ? spare : null,
+        spare:
+            spare && !spare.retained.layered && !spare.retained.hasSelection
+                ? spare
+                : null,
         props,
         assets,
     };
@@ -1017,6 +1085,8 @@ export function createSceneWriter(
 export function reflowScenePacket(result, retained, previous, session) {
     const controls = result.controls;
     if (
+        result.layered ||
+        retained.layered ||
         result.hasSelection ||
         retained.hasSelection ||
         (retained.executable !== null &&
@@ -1198,7 +1268,12 @@ export function reflowScenePacket(result, retained, previous, session) {
 // every control record stay byte-identical. Each translated leaf gets its full
 // paint range, new logical bounds and effective clip, including offscreen leaves.
 export function scrollScenePacket(result, previous, element, props) {
-    if (result.hasTextLayout || result.pointerCount || result.hasSelection)
+    if (
+        result.layered ||
+        result.hasTextLayout ||
+        result.pointerCount ||
+        result.hasSelection
+    )
         return null;
     const region = result.scrollRecords.get(element);
     if (!region) return null;
@@ -1393,6 +1468,7 @@ export function textScenePacket(result, previous, element, props) {
     // The caller only changes text. An ordinary committed scene already
     // rules out layout properties and spans on this element.
     if (
+        result.layered ||
         result.hasTextLayout ||
         result.hasSelection ||
         hasPangoSeparators(props.text)

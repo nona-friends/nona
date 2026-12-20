@@ -823,13 +823,15 @@ export function sceneInputBounds(result, clip, checkpoint) {
                     (pointers ||= []).push({
                         element: frame.element,
                         state: s,
-                        clip: clip(
-                            frame.inheritedClip,
-                            frame.x,
-                            frame.y,
-                            frame.width,
-                            frame.height,
-                        ),
+                        clip:
+                            frame.visible ||
+                            clip(
+                                frame.inheritedClip,
+                                frame.x,
+                                frame.y,
+                                frame.width,
+                                frame.height,
+                            ),
                     });
             }
         }

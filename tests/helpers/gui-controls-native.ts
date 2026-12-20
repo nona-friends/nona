@@ -14,6 +14,7 @@ export function guiControlProbe(
     stress: boolean,
     options: {
         appearanceFailAt?: number;
+        layered?: boolean;
         failArea?: boolean;
         failImage?: boolean;
         poisonScene?: boolean;
@@ -49,7 +50,7 @@ export function guiControlProbe(
         });
     }
     const m = (offset: number) => ({ rip: "gui.test.input", addend: offset });
-    b.data("gui.test.input", new Uint8Array(248), ".data");
+    b.data("gui.test.input", new Uint8Array(264), ".data");
     b.data("gui.test.objects", new Uint8Array(65536), ".data");
     b.data(
         "gui.test.text",
@@ -211,6 +212,17 @@ export function guiControlProbe(
         a.add("r10", C.size);
         a.sub("r11", 1);
         a.jcc("ne", scan);
+        if (options.layered) {
+            const wrapper = a.unique("wrapper");
+            a.test("r8", "r8");
+            a.jcc("ne", wrapper);
+            a.test("r9", "r9");
+            failIf(a, "e");
+            a.store(m(248), "r9");
+            bump(a, 256);
+            a.jmp("gui.test.insertEnd");
+            a.label(wrapper);
+        }
         a.test("r8", "r8");
         failIf(a, "e");
         for (const [offset, reg] of [
@@ -223,6 +235,7 @@ export function guiControlProbe(
             a.add("rax", reg);
             a.store(m(offset), "rax");
         }
+        if (options.layered) a.label("gui.test.insertEnd");
     });
     for (const name of [
         "gtk_button_new",

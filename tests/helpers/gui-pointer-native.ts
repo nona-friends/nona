@@ -9,12 +9,14 @@ export function guiPointerProbe(
     stress: boolean,
     options: {
         failSecondRecording?: boolean;
+        layered?: boolean;
         transform?: [number, number];
         canvasOffset?: [number, number];
     } = {},
 ) {
     const program = guiControlProbe(source, stress, {
         fixedClock: true,
+        layered: options.layered,
         failSecondRecording: options.failSecondRecording,
     });
     const b = new RuntimeBuilder();
@@ -72,6 +74,19 @@ export function guiPointerProbe(
     replace("gdk_device_get_modifier_state", (a) => a.mov("rax", 5));
 
     replace("gdk_event_get_event_type", (a) => a.load("rax", { base: "rdi" }));
+    replace("gtk_native_get_surface", (a) => a.mov("rax", 3));
+    replace("gdk_event_get_surface", (a) => {
+        // The layered probe uses a synthetic extra button on a popup surface.
+        a.mov("rax", 3);
+        if (options.layered) {
+            const canvas = a.unique("canvas");
+            a.load("r10", { base: "rdi", disp: 24 });
+            a.cmp("r10", 9);
+            a.jcc("ne", canvas);
+            a.mov("rax", 4);
+            a.label(canvas);
+        }
+    });
     replace("gdk_button_event_get_button", (a) =>
         a.load("rax", { base: "rdi", disp: 24 }),
     );

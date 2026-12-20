@@ -883,8 +883,10 @@ and every ancestor clip/scroll viewport. Empty regions cannot be hit. Radius,
 transparent paint, drawing paths and image alpha do not alter hit testing.
 The last eligible element in scene paint order wins, including an eligible
 descendant over its ancestor; ineligible elements do not intercept input.
-Native-control clipping viewports take precedence over every scene element,
-including an eligible ancestor of a native control and disabled controls.
+By default native-control clipping viewports take precedence over every scene
+element. With [scene stacking](#scene-stacking), a later eligible scene element
+can cover a control. In both modes even a disabled control blocks hits on
+elements behind it, including its own interactive ancestors.
 Events target one element with no bubbling to ancestors.
 
 On uncaptured input, a target change queues old `pointerleave`, then new
@@ -1071,8 +1073,8 @@ masks to GTK's displayed editable; see the
 Default control extent is 120 by 36 logical pixels (entry/password width
 240), constrained by the available width; explicit sizing uses the retained
 layout. Native GTK minimums can exceed the content allocation and are clipped
-by the control viewport. Controls form an overlay above the Cairo scene, in
-retained traversal order; Cairo content does not paint over native controls.
+by the control viewport. By default controls form an overlay above the Cairo
+scene in retained traversal order.
 Ancestor scroll offsets and rectangular clipping apply to the control viewport.
 Native widgets use the system theme by default. Set the optional `appearance`
 object to override supported presentation properties on a native control.
@@ -1122,6 +1124,29 @@ tree. A disabled control and its clipping wrapper stay out of keyboard focus
 traversal. The hosted input probe queries AT-SPI and exercises native Tab
 navigation.
 
+### Scene stacking
+
+When `capabilities.sceneStacking` is true, `new Window({ stacking: "scene" })`
+opts the entire window into retained paint order. The default is
+`stacking: "native"`. Both modes support themed and styled native controls.
+
+In scene order a container paints its background and border, its children in
+array order, then its scroll tracks. Nested stacks follow the same rule.
+For example, in `[entry, drawing, button]` the drawing covers the entry and the
+button covers both. The drawing passes pointer input through unless it has
+`pointerEvents: true`. Visible tracks own input above their descendants.
+Wheel targeting starts at the topmost eligible element and follows its scrolling
+ancestors. An existing drag capture still owns the gesture. Native popups keep
+their own surface.
+
+Layout intersects rectangular control viewports, hit regions and accessible
+bounds with the same inherited clip. Rounded Cairo clips affect paint only.
+The renderer rebuilds layered packets even for resize, text and scroll edits.
+It stages the recordings and hit regions before publishing them together with
+the controls. Reordering keeps the same attached GTK widgets and editing state.
+Paint layers cannot take keyboard focus. The [pointer transaction
+probe](../tests/gui-pointer.test.ts) checks reorder, capture and rollback.
+
 ### Image-and-label buttons
 
 `button` also accepts an optional `src` image path. Set `src: null` to return
@@ -1161,8 +1186,7 @@ Buttons remain leaf elements: **all** scene children are rejected, including
 passive text/images, containers and other interactive controls. Describe the
 button with properties rather than nesting elements. An interactive scene
 ancestor does not receive a second activation or pointer notification for a
-native button hit. Native controls take precedence over scene hit regions even
-when disabled, so a disabled button cannot activate an interactive ancestor.
+native button hit. A disabled button also blocks its interactive ancestor.
 
 Captured pointer notifications (`pointerdown`, then `pointerup` on release)
 precede the button's semantic `activate` in GTK signal order. Nona does not
@@ -1585,7 +1609,7 @@ remains the visual source. Native controls receive no duplicate scene peers;
 GTK's single composite button remains the semantic image-and-label control.
 Its explicit `accessibleName` remains authoritative when an image is removed
 and GTK replaces the composite child with a plain visual label.
-The existing native overlay precedence, nested scene hit testing and FIFO event
+The selected stacking order, nested scene hit testing and FIFO event
 ordering therefore continue to apply. Scene press/motion/release notifications
 do not add bubbling or synchronous JS propagation decisions.
 
