@@ -6,7 +6,7 @@
 Nona 0.38.0 — JavaScript subset to native executables
 Usage: nona build <input.js|package directory> -o <output> [--target win32-x64|linux-x64|linux-arm64|win32-arm64|darwin-x64|darwin-arm64|freebsd-x64|openbsd-x64] [--module]
        [--conditions name]... [--full-runtime] [--link part,...] [--print-link]
-       [--call-stats] [--coverage dir] [--print-asm]
+       [--intl-locales=en,ru] [--call-stats] [--coverage dir] [--print-asm]
        [--subsystem console|windows] [--icon app.ico] [--manifest app.manifest]
        [--version-info version.json]
        (.mjs inputs are compiled as modules)
@@ -25,6 +25,7 @@ Usage: nona build <input.js|package directory> -o <output> [--target win32-x64|l
 | `--conditions`, `-C` | имя                                      | Добавить условие `exports`/`imports` из package.json; оно проверяется раньше собственных условий Nona (`nona`, `node`, `import` или `require`, `default`). Можно писать и `--conditions=name`. Параметр можно повторять. См. [пакеты npm](/reference/npm#resolution).                    |
 | `--print-asm`        | —                                        | Вывести в stdout ассемблер x86-64, сгенерированный для собственных функций программы (без рантайма и прелюдий): метка функции, затем по строке на инструкцию — смещение, закодированные байты и текст в синтаксисе Intel. С этим параметром `-o` можно не указывать. Только цели x86-64. |
 | `--link`             | части через запятую                      | Также подключить эти необязательные части (например, `--link proxy,regexp`) для программы, которая обращается к ним только через имена, вычисленные во время исполнения. Дешевле, чем `--full-runtime`; имена частей показывает `--print-link`.                                          |
+| `--intl-locales`     | `en`, `ru`, `en,ru`                      | Включить выбранные таблицы CLDR, только если подключён Intl. По умолчанию они не включаются даже с `--full-runtime`. Параметр добавляет только данные. Существующие форматтеры по-прежнему поддерживают только английский язык.                                                          |
 | `--print-link`       | —                                        | Вывести подключённые необязательные части рантайма и причину для каждой: имя в исходном коде, которое её выбрало, `--link` или часть, которой она нужна. `-o` тогда можно не указывать.                                                                                                  |
 | `--subsystem`        | `console` (по умолчанию), `windows`      | GUI-программа Windows без консольного окна. Только `win32-x64`. GUI-программа без `--manifest` получает манифест по умолчанию.                                                                                                                                                           |
 | `--icon`             | файл `.ico`                              | Встроить все изображения из файла иконки. Только `win32-x64`.                                                                                                                                                                                                                            |

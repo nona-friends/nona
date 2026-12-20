@@ -6,6 +6,7 @@ import {
     optionalPreludes,
     preludeDependencies,
     requiredSyntaxParts,
+    type IntlLocale,
     type OptionalPrelude,
     type RuntimeLink,
 } from "../../link.js";
@@ -81,12 +82,14 @@ export function lowerRuntimePrelude(
     rejectionPolicy: "throw" | "ignore",
     regexpLink: RegExpLink,
     linked: readonly OptionalPrelude[],
+    intlLocales: readonly IntlLocale[] = [],
 ): ModuleIR {
     const preludeKey = JSON.stringify({
         target: currentNativeTarget(),
         rejectionPolicy,
         regexpLink,
         linked,
+        intlLocales,
     });
     let prelude = cachedRuntimePreludes.get(preludeKey);
     if (!prelude) {
@@ -111,7 +114,10 @@ export function lowerRuntimePrelude(
             ["setMethods", setMethodsPreludeSource],
             ["wellFormed", wellFormedPreludeSource],
             // After binaryData: it replaces BigInt.prototype.toLocaleString.
-            ["intl", linked.includes("intl") ? intlPreludeSource() : ""],
+            [
+                "intl",
+                linked.includes("intl") ? intlPreludeSource(intlLocales) : "",
+            ],
             [null, promiseSource],
             ["arrayFromAsync", arrayFromAsyncPreludeSource],
             ["weakRef", weakRefPreludeSource],

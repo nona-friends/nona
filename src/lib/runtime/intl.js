@@ -1,6 +1,6 @@
-// Intl (ECMA-402) for the en locale (#300): Nona's own implementation, without
-// ICU and without data for other locales. en and en-US are the available
-// locales; any other request resolves to the default locale en-US, and
+// Intl (ECMA-402) for the en locale (#300): Nona's own implementation without
+// ICU. The formatters support en and en-US regardless of the selected CLDR
+// tables. Any other request resolves to the default locale en-US, and
 // resolvedOptions().locale reports that fallback. The formats and the
 // collation order follow ICU's en data as Node.js uses it. DateTimeFormat
 // knows the Gregorian calendar, UTC (Nona's local time zone) and fixed UTC
@@ -8,6 +8,7 @@
 // runs; the hot paths call string methods directly, like the other preludes.
 (function () {
     "use strict";
+    // @@INTL_LOCALE_DATA@@
     var defineProperty = Object.defineProperty,
         objectCreate = Object.create,
         getOwnPropertyDescriptor = Object.getOwnPropertyDescriptor,

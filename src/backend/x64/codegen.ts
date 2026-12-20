@@ -210,6 +210,8 @@ function generateImage(
     const linked = linkedPreludes(link);
     const regexpLink = runtimeRegExpLink(link, linked);
     const hasPrelude = !!module.runtimePrelude;
+    const intlLocales =
+        hasPrelude && linked.includes("intl") ? (link.intlLocales ?? []) : [];
     const regexpEngine = hasPrelude && regexpLink.regexp;
     const regexpReplaceAll =
         hasPrelude && (regexpLink.regexp || linked.includes("regexpProtocol"));
@@ -226,6 +228,7 @@ function generateImage(
         memoryDiagnostics: memoryDiagnosticsEnabled(),
         jsonBuffers: jsonBufferOptions(),
         linked,
+        intlLocales,
         propertyCache: options.propertyCache ?? {},
     });
     // A call-statistics build counts the runtime's calls too: it is generated afresh.
@@ -243,6 +246,7 @@ function generateImage(
             rejectionPolicy,
             regexpLink,
             linked,
+            intlLocales,
         );
         if (prelude.globalCount !== 2)
             throw new Error("Runtime prelude must have two global bindings");

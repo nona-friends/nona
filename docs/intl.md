@@ -55,9 +55,23 @@ zones; data for any locale other than `en`.
 [ECMA-402, 13th edition (June 2026)](https://402.ecma-international.org/13.0/)
 with [Unicode CLDR 48.2](https://cldr.unicode.org/downloads/cldr-48)
 ([CLDR JSON 48.2.0](https://github.com/unicode-org/cldr-json/tree/48.2.0/cldr-json)).
-This section defines the subset for the new tables. **Only the data is
-present.** The constructors and build selection are pending. The support
-matrix above describes the current runtime.
+The compiler can embed the tables. **The constructors are still pending.**
+The support matrix above describes the current runtime.
+
+### Build selection
+
+Use `--intl-locales=en`, `--intl-locales=ru` or `--intl-locales=en,ru`
+(compiler option `intlLocales: ["en", "ru"]`). A space can replace the
+equals sign. Specify the option once. The compiler trims entries, ignores
+case, removes duplicates and uses a fixed order of `en` then `ru`. An empty
+list, an empty entry or any other name, including `en-US`, is invalid.
+
+The option alone leaves Intl unlinked. When source usage, reflection,
+`--link intl` or `--full-runtime` selects the Intl prelude, the executable
+includes the requested name tables and one copy of the shared metadata.
+Without the option all these paths omit the new tables. Existing formatters
+keep their current locale support. Use `--print-link` to see the effective
+selection beside the reason for linking `intl`.
 
 ### Display names
 

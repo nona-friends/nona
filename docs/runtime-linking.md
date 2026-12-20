@@ -56,6 +56,12 @@ selection of #438; the options and `--link`/`--print-link` stand); option 2 as t
   `--full-runtime`, or the part that needs it (`preludeDependencies`). This
   makes over-linking visible: a program that reads the free name `globalThis`
   links `timers`.
+- [Intl locale tables](intl.md#build-selection) require both the `intl`
+  prelude and explicit `--intl-locales` selection, even with `--full-runtime`.
+  The compiler normalizes the selection before generating prelude source.
+  That source, the lowered prelude and the base image in memory and on disk
+  are cached by the effective locale set, which is empty when Intl is absent.
+  [Link and cache tests](../tests/intl-link.test.ts) check the emitted bytes.
 - Option 2 is how [#265](https://github.com/40oleg/nona/issues/265)
   continues: the built-ins form a static object graph (the global object's
   property chain, GC root arrays, realm tables), so function-level dead-code

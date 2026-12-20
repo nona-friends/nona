@@ -51,6 +51,7 @@ import { validateRegExp } from "./regexp-validator.js";
 import {
     fullRuntimeLink,
     linkReport,
+    normalizeIntlLocales,
     requestLink,
     requiredSyntaxParts,
     runtimePartNames,
@@ -96,6 +97,8 @@ export interface CompileOptions {
     agents?: string[];
     /** Link the whole runtime, including parts the program does not appear to use (the RegExp engine, Unicode tables). */ fullRuntime?: boolean;
     /** Also link these optional parts (names from runtimePartNames in src/link.ts), for a program that reaches them only through names built at run time. */ link?: readonly string[];
+    /** Embed these CLDR tables (en, ru) only if Intl is linked. Omit for none. */
+    intlLocales?: readonly string[];
     /** Return the linked optional parts and why each was linked as `linked`. */ reportLink?: boolean;
     /** A store that keeps the compiled runtime and preludes between processes (see fileBaseImageCache in src/cache.ts). */ baseCache?: BaseImageCache;
     /** Count every call by target and print the counts to stderr when the program ends. */ callStats?: boolean;
@@ -478,6 +481,17 @@ function compileOnTarget(
                         "The subsystem option requires --target win32-x64 and is console or windows",
                 },
             ]);
+        const intlLocales = normalizeIntlLocales(options.intlLocales);
+        if (!intlLocales)
+            throw new CompileError([
+                {
+                    code: "E_OPTION",
+                    file: options.fileName,
+                    span: { start: 0, end: 0 },
+                    message:
+                        "--intl-locales requires a nonempty list of en or ru",
+                },
+            ]);
         // Test262 agents: each source becomes its own thread program in the image.
         // Every source lexed by the frontend (the program, its modules, agents and
         // compile-time eval/Function sources) decides which optional runtime
@@ -552,8 +566,8 @@ function compileOnTarget(
             reasons[part] ??= "a helper the compiled program calls";
         }
         const link = options.fullRuntime
-            ? fullRuntimeLink
-            : requestLink(usage, options.link ?? []);
+            ? { ...fullRuntimeLink, intlLocales }
+            : { ...requestLink(usage, options.link ?? []), intlLocales };
         const agentPrograms = agentIRs.map((agentIR) =>
             inPhase("codegen", () =>
                 generate(agentIR, {

@@ -637,6 +637,50 @@ test("CLI --full-runtime links the parts a program does not mention", () =>
         );
         assert.match(cli(["--help"]).stdout, /--full-runtime/);
     }));
+test("CLI --intl-locales validates selections and reports only linked data", () =>
+    fixture((dir) => {
+        assert.match(cli(["--help"]).stdout, /--intl-locales/);
+        const input = join(dir, "in.js");
+        writeFileSync(input, "");
+        const args = ["build", input, "--target", "linux-x64", "--print-link"];
+        for (const flags of [
+            ["--intl-locales"],
+            ["--intl-locales="],
+            ["--intl-locales=en,,ru"],
+            ["--intl-locales", "fr"],
+            ["--intl-locales=en", "--intl-locales", "ru"],
+        ]) {
+            const invalid = cli([...args, ...flags]);
+            assert.equal(invalid.status, 1);
+            assert.match(invalid.stderr, /--intl-locales/);
+        }
+        const output = join(dir, "app");
+        const unused = cli([...args, "--intl-locales=en,ru", "-o", output]);
+        assert.equal(unused.status, 0, unused.stderr);
+        assert.equal(unused.stdout, "No optional runtime parts are linked.\n");
+        const markers = [
+            "likelySubtags",
+            "United Arab Emirates Dirham",
+            "дирхам ОАЭ",
+        ].map((text) => Buffer.from(text, "utf16le"));
+        const plain = readFileSync(output);
+        for (const marker of markers) assert.ok(!plain.includes(marker));
+        const linked = cli([
+            ...args,
+            "--intl-locales",
+            "RU,en",
+            "--link=intl",
+            "-o",
+            output,
+        ]);
+        assert.equal(linked.status, 0, linked.stderr);
+        assert.match(
+            linked.stdout,
+            /intl +requested with --link \(--intl-locales=en,ru\)/,
+        );
+        const bilingual = readFileSync(output);
+        for (const marker of markers) assert.ok(bilingual.includes(marker));
+    }));
 test("CLI --link adds single parts and --print-link explains the link", () =>
     fixture((dir) => {
         const input = join(dir, "in.js");

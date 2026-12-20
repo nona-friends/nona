@@ -6,7 +6,7 @@
 Nona 0.38.0 — JavaScript subset to native executables
 Usage: nona build <input.js|package directory> -o <output> [--target win32-x64|linux-x64|linux-arm64|win32-arm64|darwin-x64|darwin-arm64|freebsd-x64|openbsd-x64] [--module]
        [--conditions name]... [--full-runtime] [--link part,...] [--print-link]
-       [--call-stats] [--coverage dir] [--print-asm]
+       [--intl-locales=en,ru] [--call-stats] [--coverage dir] [--print-asm]
        [--subsystem console|windows] [--icon app.ico] [--manifest app.manifest]
        [--version-info version.json]
        (.mjs inputs are compiled as modules)
@@ -25,6 +25,7 @@ Usage: nona build <input.js|package directory> -o <output> [--target win32-x64|l
 | `--conditions`, `-C` | اسم                                             | إضافة شرط `exports`/`imports` من package.json يُجرَّب قبل شروط Nona نفسها (`nona` و`node` و`import` أو `require` و`default`)؛ وتعمل الصيغة `--conditions=name` أيضًا. يمكن تكراره. راجع [حزم npm](/reference/npm#resolution).        |
 | `--print-asm`        | —                                               | طباعة شيفرة التجميع x86-64 المولَّدة لدوال البرنامج نفسه (دون بيئة التشغيل ومقدماتها) على stdout: وسم كل دالة، ثم سطر لكل تعليمة يضم إزاحتها وبايتاتها المرمَّزة ونصها بصياغة Intel. مع هذا الخيار يمكن حذف `-o`. لأهداف x86-64 فقط. |
 | `--link`             | أجزاء مفصولة بفواصل                             | اربط أيضًا هذه الأجزاء الاختيارية (مثل `--link proxy,regexp`) لبرنامج لا يصل إليها إلا عبر أسماء تُبنى وقت التشغيل. أرخص من `--full-runtime`؛ يعرض `--print-link` أسماء الأجزاء.                                                     |
+| `--intl-locales`     | `en`, `ru`, `en,ru`                             | تضمين جداول CLDR المحددة فقط عند ربط Intl. تُستبعد الجداول افتراضيًا حتى مع `--full-runtime`. يضيف الخيار البيانات فقط. ما زالت أدوات التنسيق الحالية تدعم الإنجليزية وحدها.                                                         |
 | `--print-link`       | —                                               | اطبع أجزاء بيئة التشغيل الاختيارية المربوطة وسبب ربط كل منها: الاسم في الشيفرة المصدرية الذي اختاره، أو `--link`، أو الجزء الذي يحتاجه. يمكن عندها حذف `-o`.                                                                         |
 | `--subsystem`        | `console` (الافتراضي)، `windows`                | برنامج Windows رسومي بلا نافذة طرفية. للمنصة `win32-x64` فقط. البرنامج الرسومي بلا `--manifest` يحصل على بيان افتراضي.                                                                                                               |
 | `--icon`             | ملف `.ico`                                      | تضمين كل صور ملف الأيقونة. للمنصة `win32-x64` فقط.                                                                                                                                                                                   |

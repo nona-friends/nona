@@ -1,8 +1,27 @@
 import type { ModuleIR } from "./ir/model.js";
+
+const intlLocaleNames = ["en", "ru"] as const;
+export type IntlLocale = (typeof intlLocaleNames)[number];
+
+/** A stable table order for code generation and all runtime caches. */
+export function normalizeIntlLocales(
+    locales: readonly string[] | undefined,
+): IntlLocale[] | undefined {
+    if (locales === undefined) return [];
+    if (!Array.isArray(locales) || !locales.length) return undefined;
+    const selected = new Set<string>();
+    for (const name of locales) {
+        if (typeof name !== "string") return undefined;
+        selected.add(name.trim().toLowerCase());
+    }
+    const result = intlLocaleNames.filter((name) => selected.has(name));
+    return result.length === selected.size ? result : undefined;
+}
+
 /**
  * Optional parts of the runtime. The compiler links a part only when the
  * program's sources can reach it (see collectSourceUsage in the lexer);
- * `fullRuntimeLink` links everything.
+ * `fullRuntimeLink` links every part, without opting into extra locale data.
  */
 export interface RuntimeLink {
     /** The RegExp engine: pattern compiler, matcher and case folding. */
@@ -17,6 +36,8 @@ export interface RuntimeLink {
     unicodeNormalization: boolean;
     /** Half-precision conversions: Math.f16round and DataView get/setFloat16. */
     float16: boolean;
+    /** Explicit data selection, independent of what triggers the intl prelude. */
+    intlLocales?: readonly IntlLocale[];
     /** Optional JavaScript preludes (see preludeTriggers). */
     preludes: Record<OptionalPrelude, boolean>;
 }
@@ -419,7 +440,12 @@ export function linkReport(
     if (link.float16) present.add("float16");
     return runtimePartNames
         .filter((part) => present.has(part))
-        .map((part) => ({ part, reason: why.get(part)! }));
+        .map((part) => {
+            let reason = why.get(part)!;
+            if (part === "intl" && link.intlLocales?.length)
+                reason += ` (--intl-locales=${link.intlLocales.join(",")})`;
+            return { part, reason };
+        });
 }
 
 /**

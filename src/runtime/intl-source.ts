@@ -1,4 +1,9 @@
 import { runtimeIntl, runtimeIntlSegmenter } from "../lib/sources.generated.js";
+import type { IntlLocale } from "../link.js";
+import { patchSource } from "../source-patch.js";
+import { intlEnData } from "./data/intl-en-data.js";
+import { intlRuData } from "./data/intl-ru-data.js";
+import { intlSharedData } from "./data/intl-shared-data.js";
 import { regexpUnicodeData } from "./data/regexp-unicode-data.js";
 // Intl (ECMA-402) for the en locale (#300): getCanonicalLocales,
 // DateTimeFormat, NumberFormat, Collator and PluralRules, and the
@@ -169,14 +174,30 @@ function graphemeTable(): string {
     return result.map(([s, e, letter]) => hex(s) + hex(e) + letter).join("");
 }
 
-let source: string | undefined;
-/** The Intl prelude, with its grapheme break table. */
-export function intlPreludeSource(): string {
-    source ??=
-        runtimeIntl +
-        "\n" +
-        runtimeIntlSegmenter.replace('"@@GRAPHEME_TABLE@@"', () =>
-            JSON.stringify(graphemeTable()),
+const sources = new Map<string, string>();
+let segmenter: string | undefined;
+/** Keep the selected JSON private to the Intl closure, ready for lazy decoding. */
+export function intlPreludeSource(locales: readonly IntlLocale[] = []): string {
+    const key = locales.join(",");
+    const cached = sources.get(key);
+    if (cached !== undefined) return cached;
+    let intl = runtimeIntl;
+    if (locales.length) {
+        const data = JSON.stringify({
+            shared: intlSharedData,
+            en: locales.includes("en") ? intlEnData : undefined,
+            ru: locales.includes("ru") ? intlRuData : undefined,
+        });
+        intl = patchSource(
+            intl,
+            "// @@INTL_LOCALE_DATA@@",
+            `var intlLocaleData = ${JSON.stringify(data)};`,
         );
+    }
+    segmenter ??= runtimeIntlSegmenter.replace('"@@GRAPHEME_TABLE@@"', () =>
+        JSON.stringify(graphemeTable()),
+    );
+    const source = intl + "\n" + segmenter;
+    sources.set(key, source);
     return source;
 }
