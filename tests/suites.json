@@ -351,6 +351,7 @@
                 "harness",
                 "has-cache",
                 "http",
+                "http-timeouts",
                 "http-backpressure",
                 "http-backpressure-source",
                 "http-keepalive",

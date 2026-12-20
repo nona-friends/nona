@@ -250,6 +250,57 @@ server has a `clientError` listener; parse errors carry the llhttp codes
 
 `https:` requests are made with [`node:https`](#nodehttps), which runs this client over TLS.
 
+### Server receive deadlines
+
+HTTP/1.1 servers enforce `requestTimeout` (default 300000 ms) for reception of
+the complete request and `headersTimeout` (default `min(60000, requestTimeout)`)
+for reception of its headers. Each zero disables that deadline independently;
+setting only `requestTimeout: 0` also makes the default `headersTimeout` zero.
+Constructor values must be nonnegative safe integers, and a nonzero
+`headersTimeout` must not exceed a nonzero `requestTimeout`. The behavior follows
+[Node 26.9.0's server](https://github.com/nodejs/node/blob/v26.9.0/lib/_http_server.js)
+and [parser lifecycle](https://github.com/nodejs/node/blob/v26.9.0/src/node_http_parser.cc).
+
+The server checks active receptions every `connectionsCheckingInterval`
+(default 30000 ms), so expiration can lag the configured deadline by a checker
+turn and event-loop delay. The interval is captured when listening starts;
+changing it takes effect on the next listen. Changes to `headersTimeout` and
+`requestTimeout` affect active receptions at subsequent checks. As in Node 26,
+invalid nonfinite, negative or nonnumeric property assignments disable that
+deadline; the parser consumes finite milliseconds as unsigned 32-bit integers.
+
+An initial silent connection starts its deadline at acceptance. Its first data
+starts a new reception timestamp. Subsequent sequential or pipelined requests
+start when their first bytes are parsed; an idle keep-alive connection has no
+receive deadline. Incoming bytes do not extend an active reception deadline.
+Header completion disables only the header deadline. The last Content-Length
+byte, a bodyless request, or the complete chunked terminator including trailers
+removes reception tracking immediately. Finishing an early response does not
+cancel an unread body's deadline; a complete request waiting for a response
+cannot expire. Socket inactivity and keep-alive timeouts remain independent.
+
+Expiration reports an error with code `ERR_HTTP_REQUEST_TIMEOUT` and message
+`Request timeout` through `clientError`. Without a listener, the server writes
+`408 Request Timeout` with `Connection: close` when the current response has
+not started, then destroys the connection. Earlier keep-alive responses do not
+prevent the 408; a response already in flight prevents writing a second status.
+A `clientError` listener owns writing and closing the socket. The expired
+reception is removed before calling it and cannot report a second timeout.
+If that listener keeps the connection open, the partial request can finish;
+subsequent messages receive fresh deadlines.
+
+The HTTP parser owns deadline tracking; callers need no per-request timers.
+One unreferenced checker per listening server cannot keep the process alive.
+Completion, parse failure, EOF, socket error/destruction and Upgrade/CONNECT
+handoff remove active tracking. Closing the server cancels the checker; failed
+listen does not start one, and listen after close creates a fresh checker.
+[Timeout fixtures](../tests/http-timeouts.test.ts) compare Node/native event
+order and completion flags, assert single terminal events and bounded exit,
+and inspect private native bookkeeping (public resource inventories omit
+unreferenced timers). The hosted
+[HTTP workflow](../.github/workflows/http-keepalive.yml) also runs keep-alive,
+backpressure and Agent regressions on Linux and Windows.
+
 Agent limits count both active and idle keep-alive connections: `maxSockets`
 applies to each origin (including TLS options for HTTPS), and `maxTotalSockets`
 applies across origins. When a socket closes or is detached for CONNECT/Upgrade,
@@ -381,8 +432,7 @@ saturation is 0.6–0.9 of Node's. Windows x64 has not been measured (no load
 generator is available there). `bench/http/profile.sh CASE` counts a case's
 instructions per request under QEMU.
 
-Not supported: HTTP/2, `headersTimeout` and
-`requestTimeout` (the values exist but are not enforced), `insecureHTTPParser`,
+Not supported: HTTP/2, `insecureHTTPParser`,
 `maxHeadersCount`, Unix domain sockets (`socketPath`).
 
 ## `node:net`

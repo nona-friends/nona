@@ -77,9 +77,13 @@ jobs:
               run: >-
                   node --test --test-concurrency=1
                   dist/tests/http.test.js
+                  dist/tests/http-timeouts.test.js
                   dist/tests/http-responses.test.js
                   dist/tests/http-json-bytes.test.js
                   dist/tests/http-keepalive.test.js
+                  dist/tests/http-agent.test.js
+                  dist/tests/http-agent-fixtures.test.js
+                  dist/tests/http-agent-retained-control.test.js
                   dist/tests/net.test.js
                   dist/tests/net-native.test.js
                   dist/tests/net-send-source.test.js

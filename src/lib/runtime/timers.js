@@ -273,6 +273,9 @@ __nonaPromiseDrainJobs = (function (fullDrain) {
     __nonaRegexpVm.scheduleUnreferencedTimeout = function (callback, delay) {
         return schedule(callback, delay, [], false, true);
     };
+    __nonaRegexpVm.scheduleUnreferencedInterval = function (callback, delay) {
+        return schedule(callback, delay, [], true, true);
+    };
     function queueMicrotask(callback) {
         if (typeof callback !== "function")
             throw new TypeError(

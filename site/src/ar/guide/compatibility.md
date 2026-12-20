@@ -1,5 +1,7 @@
 # التوافق والقيود
 
+HTTP/1.1 servers enforce `headersTimeout` and `requestTimeout`, with independent zero disabling, keep-alive reception resets and `clientError` ownership. See [server receive deadlines](/reference/network#server-receive-deadlines).
+
 يتوفر `fetch` العام دون استيراد وحدات الشبكة على Windows x64 وLinux x64 في البرامج النصية وCommonJS ووحدات ES. يدعم JSON والأجسام الثنائية وإعادة التوجيه والإلغاء والقراءة التدريجية بطوابير بايتات حجمها 16 KiB. يجب استهلاك كل جسم استجابة أو إلغاؤه، بما في ذلك 401؛ ويتحكم التطبيق في إعادة المصادقة. راجع [مجموعة Fetch المدعومة وملكية الاستجابة](/reference/network#global-fetch) (بالإنجليزية).
 
 ## النطاق

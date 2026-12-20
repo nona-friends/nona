@@ -11,7 +11,8 @@ export const parse = g.__nonaNetParse,
     rememberHeaders = g.__nonaNetHeadersRemember,
     jsonBytes = g.__nonaJsonStringifyBytes,
     // Registers node:http's JSON response path (#155, the network prelude).
-    registerHttpJson = g.__nonaHttpJson;
+    registerHttpJson = g.__nonaHttpJson,
+    receiveInterval = g.__nonaHttpReceiveInterval;
 delete g.__nonaNetParse;
 delete g.__nonaNetLatin1;
 delete g.__nonaNetWrite;
@@ -24,3 +25,4 @@ delete g.__nonaNetHeaders;
 delete g.__nonaNetHeadersRemember;
 delete g.__nonaJsonStringifyBytes;
 delete g.__nonaHttpJson;
+delete g.__nonaHttpReceiveInterval;
