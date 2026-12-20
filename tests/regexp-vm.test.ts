@@ -4,6 +4,8 @@ import { expectProgram } from "./helpers/program.js";
 import {
     regexpVmSource,
     regexpVmDiagnosticSource,
+    regexpVmPrelude,
+    regexpVmDiagnosticPrelude,
 } from "../src/runtime/regexp-vm-source.js";
 import { runOnHost } from "./helpers/host.js";
 import { lex, setRegExpValidator } from "../src/frontend/lexer.js";
@@ -13,6 +15,78 @@ import { validateRegExp } from "../src/regexp-validator.js";
 test("capture diagnostics are absent from ordinary RegExp sources", () => {
     assert.doesNotMatch(regexpVmSource, /diagnostic|@@DIAGNOSTICS/);
     assert.match(regexpVmDiagnosticSource, /diagnosticCounts/);
+    const link = {
+        regexp: true,
+        unicodeProperties: false,
+        unicodeSets: false,
+        unicodeStringProperties: false,
+    };
+    const cacheHooks =
+        /diagnosticHistory|diagnosticCompiled|lastPatternHits|verifiedGlobalBypasses|resultMaterialization|@@DIAGNOSTICS/;
+    assert.doesNotMatch(regexpVmPrelude(link), cacheHooks);
+    assert.match(regexpVmDiagnosticPrelude(link), cacheHooks);
+    assert.equal(
+        new Function(`return ${regexpVmSource}`)().diagnostics,
+        undefined,
+    );
+});
+
+test("cache diagnostics count exact pairs, failed attempts and exclusive phases", () => {
+    const vm = new Function(`return ${regexpVmDiagnosticSource}`)();
+    const plain = vm.compile("(a+)", "");
+    assert.equal(vm.compile("(a+)", ""), plain);
+    const global = vm.compile("(a+)", "g");
+    assert.notEqual(global, plain);
+    assert.equal(vm.compile("(a+)", ""), plain);
+    for (let i = 0; i < 2; i++) {
+        assert.throws(() => vm.compile("(", ""), SyntaxError);
+    }
+    assert.equal(vm.compile("(a+)", ""), plain);
+    const initial = vm.diagnostics.snapshot();
+    const counts = initial.counts;
+    assert.equal(counts.lastPatternHits, 2);
+    assert.equal(counts.mapHits, 1);
+    assert.equal(counts.cacheMisses, 4);
+    assert.equal(counts.firstCompilations, 2);
+    assert.equal(counts.recompilations, 0);
+    assert.equal(counts.failedCompilations, 2);
+    assert.equal(counts.cacheClears, 0);
+    assert.equal(counts.cacheEvictions, 0);
+    assert.equal(counts.residentPairs, 2);
+    assert.equal(counts.peakResidentPairs, 2);
+    assert.equal(counts.verifiedGlobalBypasses, 0);
+    assert.equal(initial.calls.compile, 7);
+    assert.equal(initial.calls.compileUncached, 4);
+    assert.equal(initial.calls.assemble, undefined);
+
+    vm.diagnostics.reset();
+    const reset = vm.diagnostics.snapshot();
+    for (const key of Object.keys(reset.counts)) {
+        assert.equal(
+            reset.counts[key],
+            key === "residentPairs" || key === "peakResidentPairs" ? 2 : 0,
+            key,
+        );
+    }
+    assert.deepEqual(Object.keys(reset.calls), []);
+    assert.deepEqual(Object.keys(reset.exclusiveMs), []);
+    const re = { lastIndex: 0 };
+    for (let i = 0; i < 2; i++) {
+        assert.deepEqual(
+            vm.exec(re, "aa", 0, false, "(a+)", "g"),
+            /(a+)/g.exec("aa"),
+        );
+    }
+    const warm = vm.diagnostics.snapshot();
+    assert.equal(warm.counts.mapHits, 1);
+    assert.equal(warm.counts.lastPatternHits, 1);
+    assert.equal(warm.counts.cacheMisses, 0);
+    assert.equal(warm.calls.compileUncached, undefined);
+    assert.equal(warm.calls.assemble, 1);
+    assert.equal(warm.calls.execute, 2);
+    assert.equal(warm.calls.search, 2);
+    assert.equal(warm.calls.resultMaterialization, 2);
+    assert.equal(initial.counts.lastPatternHits, 2);
 });
 
 const diagnosticCases: [string, string, string, number][] = [
