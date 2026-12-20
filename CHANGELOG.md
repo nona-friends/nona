@@ -9,6 +9,15 @@
   hosted baseline/optimized benchmark protocol
   ([#719](https://github.com/nona-friends/nona/issues/719)).
 
+- Eliminate local records returned by guarded inlined helpers while preserving
+  fallback property effects, aliases and observable materialization
+  ([#717](https://github.com/nona-friends/nona/issues/717)).
+
+- Add opt-in scalar-replacement rejection diagnostics, completed-allocation
+  probes and an investigation of guarded inlined records, with unchanged-workload
+  baseline evidence and a hosted measurement workflow
+  ([#717](https://github.com/nona-friends/nona/issues/717)).
+
 - Add a hosted three-arm GC profiling benchmark for GC churn, json-big and
   sustained HTTP, with controlled exit/drain, paired overhead/size reports,
   retained raw evidence and focused evidence/cleanup tests. Document the

@@ -1,0 +1,320 @@
+{
+    "date": "2026-12-16T13:48:28.390Z",
+    "baseCommit": "228a644c4af8544b6e5f1094e669f06c27f3e986",
+    "description": "Dirty step-2 implementation verified locally; exact source hashes below. Only tiny fixtures, no workload timing/RSS measurements. Baseline fixture sources match the retained step-1 receipt byte-for-byte.",
+    "machine": {
+        "platform": "win32 10.0.26300 x64",
+        "cpu": "AMD Ryzen 9 9950X3D 16-Core Processor",
+        "cpus": 32,
+        "memoryGB": 31.1,
+        "governor": null
+    },
+    "versions": {
+        "nona": "0.38.0",
+        "commit": "228a644c",
+        "node": "v26.9.0",
+        "deno": null,
+        "bun": null,
+        "hyperfine": null,
+        "valgrind": null
+    },
+    "optimizationEnvironment": {
+        "NONA_NO_INLINE": null,
+        "NONA_GC_STRESS": null
+    },
+    "inputs": {
+        "src/ir/scalar-replacement.ts": "a047f190e2c64140be38c6d2321f60994f981f377ee8b44c35b39a08f850185c",
+        "src/ir/inline.ts": "55e27d96de1c673e9f5ba489b935f04770d8fdd49069380120485cc4b240fac4",
+        "tests/inlining.test.ts": "cf8475b528f00ecb2ba2d01b5e0860b945aa959f63fcdd5892268d46e6409610",
+        "tests/scalar-replacement.test.ts": "57fd568825fbfd431bdcf4d46dea632ee470b92d8b0e0040f457a14393edb427",
+        "tests/scalar-replacement-diagnostics.test.ts": "65d19ef1f44f5523f0867a7e18a5f57ad4426bf41e4cd536a9647c52aa0e2760",
+        "tests/object-allocation-counter.test.ts": "61bed9ebf40b6dc42a628bda6baedcdc0d03ba55c9da0f2c048d485a5a950f9a",
+        "tests/helpers/object-allocation-cases.ts": "2ed9379248fa9563776b7038d566d360632cbb9f3287bc86f8beb450b170c2d0",
+        "tests/helpers/object-allocation-counter.ts": "5959e7fbaccb391ddfafb596f0213e2b8b4f50eb1ec1ce4fa0f734be4f2de7b3",
+        "tests/helpers/gui-allocation-counter.ts": "6000d7431045fc83f081a4253a56d0fe2abe1ad85594249525d16b0c8ff7cf3f",
+        "bench/real/sales-summary.js": "2b5c1f6a94bcbda9cf7d1fdff7a3129d1386cfe73820ba868ec00aafb0e0c382",
+        "package-lock.json": "de8aab68fb0b5061f660fe8066a1f42ce0de50390b7a72fbf0905202ef4f131e"
+    },
+    "fixtures": {
+        "record": {
+            "source": "\nfunction pair(x) { return { x, y: x + 1 }; }\nfunction work(n) { let sum = 0; for (let i = 0; i < n; i++) { const p = pair(i); sum += p.x + p.y; } return sum; }\nconsole.log(work(20));",
+            "sha256": "e7ad687a1ea7d6b7e326da39518edc133222368b7445c28471108c3b5e7230d3"
+        },
+        "scalar": {
+            "source": "\nfunction work(n) { let sum = 0; for (let i = 0; i < n; i++) { const x = i, y = i + 1; sum += x + y; } return sum; }\nconsole.log(work(20));",
+            "sha256": "894e419d0ef1df37a6186d9e4aa066d782837e096dcba318bbb2ddfc0924d8df"
+        },
+        "alias": {
+            "source": "\nfunction pair(x) { return { x, y: x + 1 }; }\nfunction work(n) { let sum = 0; for (let i = 0; i < n; i++) { const p = pair(i); const q = p; q.x = 100; sum += p.x + p.y; } return sum; }\nconsole.log(work(20));",
+            "sha256": "18de0ae11d66a14e2480ea3a7f27fdedb2210b99456be1d51826214462ede01a"
+        },
+        "exceptional": {
+            "source": "\nfunction pair(x) { return { x, y: x + 1 }; }\nfunction work(n) { let sum = 0, previous; for (let i = 0; i < n; i++) { try { const p = pair(i); previous = p; if (i % 2) throw 0; sum += p.x + p.y; } catch (e) { sum += previous.x + previous.y; } } return sum; }\nconsole.log(work(20));",
+            "sha256": "beb731f32fd95459563552b69f752b8b2df0189236cc0623ef77e89cf38d9a49"
+        }
+    },
+    "baselineReceipt": "local-fixtures.json",
+    "receipts": [
+        {
+            "name": "record",
+            "gcStress": false,
+            "output": "400\n",
+            "allocations": 1070
+        },
+        {
+            "name": "scalar",
+            "gcStress": false,
+            "output": "400\n",
+            "allocations": 1064
+        },
+        {
+            "name": "alias",
+            "gcStress": false,
+            "output": "2210\n",
+            "allocations": 1090
+        },
+        {
+            "name": "exceptional",
+            "gcStress": false,
+            "output": "400\n",
+            "allocations": 1090
+        },
+        {
+            "name": "record0",
+            "gcStress": false,
+            "output": "0\n",
+            "allocations": 1070
+        },
+        {
+            "name": "scalar0",
+            "gcStress": false,
+            "output": "0\n",
+            "allocations": 1064
+        },
+        {
+            "name": "sales",
+            "gcStress": false,
+            "output": "620\n",
+            "allocations": 8386
+        },
+        {
+            "name": "salesAlias",
+            "gcStress": false,
+            "output": "620\n",
+            "allocations": 8396
+        },
+        {
+            "name": "sales1",
+            "gcStress": false,
+            "output": "0\n",
+            "allocations": 8375
+        },
+        {
+            "name": "salesAlias1",
+            "gcStress": false,
+            "output": "0\n",
+            "allocations": 8382
+        },
+        {
+            "name": "sales0",
+            "gcStress": false,
+            "output": "0\n",
+            "allocations": 8371
+        },
+        {
+            "name": "salesAlias0",
+            "gcStress": false,
+            "output": "0\n",
+            "allocations": 8376
+        },
+        {
+            "name": "record",
+            "gcStress": true,
+            "output": "400\n",
+            "allocations": 1070
+        },
+        {
+            "name": "scalar",
+            "gcStress": true,
+            "output": "400\n",
+            "allocations": 1064
+        },
+        {
+            "name": "alias",
+            "gcStress": true,
+            "output": "2210\n",
+            "allocations": 1090
+        },
+        {
+            "name": "exceptional",
+            "gcStress": true,
+            "output": "400\n",
+            "allocations": 1090
+        },
+        {
+            "name": "record0",
+            "gcStress": true,
+            "output": "0\n",
+            "allocations": 1070
+        },
+        {
+            "name": "scalar0",
+            "gcStress": true,
+            "output": "0\n",
+            "allocations": 1064
+        },
+        {
+            "name": "sales",
+            "gcStress": true,
+            "output": "620\n",
+            "allocations": 8386
+        },
+        {
+            "name": "salesAlias",
+            "gcStress": true,
+            "output": "620\n",
+            "allocations": 8396
+        },
+        {
+            "name": "sales1",
+            "gcStress": true,
+            "output": "0\n",
+            "allocations": 8375
+        },
+        {
+            "name": "salesAlias1",
+            "gcStress": true,
+            "output": "0\n",
+            "allocations": 8382
+        },
+        {
+            "name": "sales0",
+            "gcStress": true,
+            "output": "0\n",
+            "allocations": 8371
+        },
+        {
+            "name": "salesAlias0",
+            "gcStress": true,
+            "output": "0\n",
+            "allocations": 8376
+        }
+    ],
+    "optimizedIR": {
+        "record": {
+            "id": "js.fn.1",
+            "name": "work",
+            "allocations": [],
+            "guards": [
+                {
+                    "kind": "isFunctionCode",
+                    "dest": 38,
+                    "callee": 12,
+                    "target": "js.fn.0"
+                }
+            ],
+            "fallbacks": [
+                {
+                    "kind": "invoke",
+                    "dest": 14,
+                    "callee": 12,
+                    "arguments": [2],
+                    "construct": false,
+                    "notCallableMessage": "pair is not a function",
+                    "direct": "js.fn.0",
+                    "directStrict": false,
+                    "directNoThis": true,
+                    "directEntry": true
+                }
+            ],
+            "gets": [
+                {
+                    "object": 14,
+                    "key": "x"
+                },
+                {
+                    "object": 14,
+                    "key": "y"
+                }
+            ]
+        },
+        "sales": {
+            "id": "js.fn.1",
+            "name": "summarize",
+            "allocations": [],
+            "guards": [
+                {
+                    "kind": "isFunctionCode",
+                    "dest": 77,
+                    "callee": 24,
+                    "target": "js.fn.0"
+                }
+            ],
+            "fallbacks": [
+                {
+                    "kind": "invoke",
+                    "dest": 28,
+                    "callee": 24,
+                    "arguments": [27],
+                    "construct": false,
+                    "notCallableMessage": "parseSale is not a function",
+                    "direct": "js.fn.0",
+                    "directStrict": false,
+                    "directNoThis": true,
+                    "directEntry": true
+                }
+            ],
+            "gets": [
+                {
+                    "object": 0,
+                    "key": "length"
+                },
+                {
+                    "object": 0
+                },
+                {
+                    "object": 27,
+                    "key": "split"
+                },
+                {
+                    "object": 63
+                },
+                {
+                    "object": 63
+                },
+                {
+                    "object": 28,
+                    "key": "quantity"
+                },
+                {
+                    "object": 28,
+                    "key": "quantity"
+                },
+                {
+                    "object": 28,
+                    "key": "cents"
+                }
+            ]
+        }
+    },
+    "checks": [
+        {
+            "command": "node --test --test-concurrency=1 dist/tests/scalar-replacement.test.js dist/tests/inlining.test.js dist/tests/scalar-replacement-diagnostics.test.js dist/tests/object-allocation-counter.test.js",
+            "passedGroups": [
+                "all 10 scalar-replacement tests",
+                "all 21 then-existing inlining tests"
+            ],
+            "note": "This run exposed an incorrect zero-row allocation attribution assertion (5 vs 4); the first-use accounting assertion was corrected and re-run below. No behavioral or IR regression failed."
+        },
+        {
+            "command": "node --test --test-concurrency=1 dist/tests/scalar-replacement-diagnostics.test.js dist/tests/object-allocation-counter.test.js",
+            "pass": 6,
+            "fail": 0
+        },
+        {
+            "command": "node --test --test-concurrency=1 --test-name-pattern=\"managed fields stay rooted\" dist/tests/inlining.test.js",
+            "log": "✔ inlined record: managed fields stay rooted across allocating calls (13374.1064ms)\r\nℹ tests 1\r\nℹ suites 0\r\nℹ pass 1\r\nℹ fail 0\r\nℹ cancelled 0\r\nℹ skipped 0\r\nℹ todo 0\r\nℹ duration_ms 13940.8979\r\n"
+        }
+    ],
+    "hosted": "Pending publication by the harness; no hosted before/after performance claim."
+}

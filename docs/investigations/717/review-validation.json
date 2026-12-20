@@ -1,0 +1,267 @@
+{
+    "checkedAt": "2026-12-16T13:59:10.7763441Z",
+    "issue": 717,
+    "sourceCommit": "00d3a8a755998e3ed954deb58ee8f4004df85b01",
+    "compilerChanges": false,
+    "hostedFindingResolved": false,
+    "limitation": "No push or PR creation authorized; object-allocation workflow is not registered on the default branch.",
+    "remoteRef": {
+        "command": "gh api repos/40oleg/nona/git/ref/heads/nona/issue-717",
+        "exitCode": 0,
+        "response": {
+            "ref": "refs/heads/nona/issue-717",
+            "node_id": "REF_kwDOUqC2A7lyZWZzL2hlYWRzL25vbmEvaXNzdWUtNzE3",
+            "url": "https://api.github.com/repos/40oleg/nona/git/refs/heads/nona/issue-717",
+            "object": {
+                "sha": "00d3a8a755998e3ed954deb58ee8f4004df85b01",
+                "type": "commit",
+                "url": "https://api.github.com/repos/40oleg/nona/git/commits/00d3a8a755998e3ed954deb58ee8f4004df85b01"
+            }
+        }
+    },
+    "dispatch": {
+        "command": "gh api --method POST repos/40oleg/nona/actions/workflows/object-allocation-investigation.yml/dispatches -f ref=nona/issue-717",
+        "exitCode": 1,
+        "response": "gh: Not Found (HTTP 404)\r\n{\"message\":\"Not Found\",\"documentation_url\":\"https://docs.github.com/rest/actions/workflows#create-a-workflow-dispatch-event\",\"status\":\"404\"}"
+    },
+    "sourceRuns": {
+        "command": "gh api repos/40oleg/nona/actions/runs?head_sha=00d3a8a755998e3ed954deb58ee8f4004df85b01&per_page=100",
+        "exitCode": 0,
+        "response": {
+            "total_count": 0,
+            "workflow_runs": []
+        }
+    },
+    "registeredWorkflows": {
+        "command": "gh api repos/40oleg/nona/actions/workflows?per_page=100 --jq [.workflows[]|{id,name,path,state}]",
+        "exitCode": 0,
+        "response": [
+            {
+                "id": 403617427,
+                "name": "AbortSignal timeout investigation",
+                "path": ".github/workflows/abort-timeout-investigation.yml",
+                "state": "active"
+            },
+            {
+                "id": 456591586,
+                "name": "call-benchmark",
+                "path": ".github/workflows/call-benchmark.yml",
+                "state": "active"
+            },
+            {
+                "id": 388087292,
+                "name": "cancel closed pull request runs",
+                "path": ".github/workflows/cancel-closed.yml",
+                "state": "active"
+            },
+            {
+                "id": 367527971,
+                "name": "check",
+                "path": ".github/workflows/check.yml",
+                "state": "active"
+            },
+            {
+                "id": 452270866,
+                "name": "CI timing report",
+                "path": ".github/workflows/ci-metrics.yml",
+                "state": "active"
+            },
+            {
+                "id": 433833737,
+                "name": "compiler-benchmark",
+                "path": ".github/workflows/compiler-benchmark.yml",
+                "state": "active"
+            },
+            {
+                "id": 377805416,
+                "name": "formal-verification",
+                "path": ".github/workflows/formal-verification.yml",
+                "state": "active"
+            },
+            {
+                "id": 433204085,
+                "name": "GUI window bridge",
+                "path": ".github/workflows/gui-bridge.yml",
+                "state": "active"
+            },
+            {
+                "id": 433204089,
+                "name": "GUI desktop acceptance",
+                "path": ".github/workflows/gui-desktop.yml",
+                "state": "active"
+            },
+            {
+                "id": 437469531,
+                "name": "GUI fetch discard comparison (diagnostic only)",
+                "path": ".github/workflows/gui-fetch-discard-comparison.yml",
+                "state": "active"
+            },
+            {
+                "id": 403583931,
+                "name": "HTTP Agent retained-context controls",
+                "path": ".github/workflows/http-agent-retained-control.yml",
+                "state": "active"
+            },
+            {
+                "id": 403787010,
+                "name": "HTTP crash diagnostic",
+                "path": ".github/workflows/http-crash-diagnostic.yml",
+                "state": "active"
+            },
+            {
+                "id": 402730666,
+                "name": "HTTP keep-alive regression",
+                "path": ".github/workflows/http-keepalive.yml",
+                "state": "active"
+            },
+            {
+                "id": 403601077,
+                "name": "http soak control",
+                "path": ".github/workflows/http-soak-control.yml",
+                "state": "active"
+            },
+            {
+                "id": 404170488,
+                "name": "http soak",
+                "path": ".github/workflows/http-soak.yml",
+                "state": "active"
+            },
+            {
+                "id": 407897768,
+                "name": "Issue 646 candidate GC and original HTTP witness",
+                "path": ".github/workflows/issue646-gc-witness.yml",
+                "state": "active"
+            },
+            {
+                "id": 407828306,
+                "name": "Issue 646 mapping-only existing partial Windows capture",
+                "path": ".github/workflows/issue646-profile.yml",
+                "state": "active"
+            },
+            {
+                "id": 407781198,
+                "name": "Issue 646 bounded native GC diagnosis",
+                "path": ".github/workflows/native-gc-diagnosis.yml",
+                "state": "active"
+            },
+            {
+                "id": 374848002,
+                "name": "native-platforms",
+                "path": ".github/workflows/native-platforms.yml",
+                "state": "active"
+            },
+            {
+                "id": 373282446,
+                "name": "pages",
+                "path": ".github/workflows/pages.yml",
+                "state": "active"
+            },
+            {
+                "id": 433693971,
+                "name": "PGlite offline oracle",
+                "path": ".github/workflows/pglite-oracle.yml",
+                "state": "active"
+            },
+            {
+                "id": 452270870,
+                "name": "Admitted PR suites",
+                "path": ".github/workflows/pr-suites.yml",
+                "state": "active"
+            },
+            {
+                "id": 451030200,
+                "name": "PR validation",
+                "path": ".github/workflows/pr.yml",
+                "state": "active"
+            },
+            {
+                "id": 404711115,
+                "name": "Process environment startup 638",
+                "path": ".github/workflows/process-environment-startup.yml",
+                "state": "active"
+            },
+            {
+                "id": 375250344,
+                "name": "program corpus",
+                "path": ".github/workflows/program-corpus.yml",
+                "state": "active"
+            },
+            {
+                "id": 402770794,
+                "name": "release-benchmark",
+                "path": ".github/workflows/release-benchmark.yml",
+                "state": "active"
+            },
+            {
+                "id": 381099161,
+                "name": "release",
+                "path": ".github/workflows/release.yml",
+                "state": "active"
+            },
+            {
+                "id": 386891421,
+                "name": "runner smoke",
+                "path": ".github/workflows/runner-smoke.yml",
+                "state": "active"
+            },
+            {
+                "id": 376503725,
+                "name": "self-hosting",
+                "path": ".github/workflows/self-hosting.yml",
+                "state": "active"
+            },
+            {
+                "id": 403732091,
+                "name": "public compile semantic replay",
+                "path": ".github/workflows/semantic-replay.yml",
+                "state": "active"
+            }
+        ]
+    },
+    "localValidation": {
+        "platform": "win32",
+        "arch": "x64",
+        "node": "v26.9.0",
+        "temporaryDirectory": "work/review-717/tmp",
+        "environment": {
+            "NONA_GC_STRESS_SCOPE": "all"
+        },
+        "build": {
+            "exitCode": 0,
+            "command": "npm run build"
+        },
+        "tests": [
+            {
+                "command": "node --test --test-concurrency=1 --test-name-pattern='guarded|record-return|completed allocation|scalar diagnostics|scalar replacement' dist/tests/scalar-replacement.test.js dist/tests/inlining.test.js dist/tests/scalar-replacement-diagnostics.test.js dist/tests/object-allocation-counter.test.js",
+                "failed": 0,
+                "passed": 17,
+                "exitCode": 0
+            },
+            {
+                "command": "node --test --test-concurrency=1 --test-name-pattern='^inlined record:' dist/tests/inlining.test.js",
+                "failed": 0,
+                "passed": 6,
+                "exitCode": 0
+            }
+        ],
+        "rawOutput": "review-local-tests.txt",
+        "documentationLinks": {
+            "documents": 331,
+            "links": 2296,
+            "command": "npm run check:doc-links",
+            "exitCode": 0
+        },
+        "formatting": {
+            "exitCode": 0,
+            "command": "node node_modules/prettier/bin/prettier.cjs --check docs/object-allocation-investigation-717.md docs/investigations/717/review-validation.json"
+        }
+    },
+    "commit": {
+        "created": false,
+        "stagingCommand": "git add docs/object-allocation-investigation-717.md docs/investigations/717/review-validation.json docs/investigations/717/review-local-tests.txt",
+        "stagingResult": "fatal: Unable to create C:/Users/helgus/Documents/ChatGPT/nona/harness/.nona/repos/40oleg__nona/clone/.git/worktrees/issue-717/index.lock: Permission denied",
+        "reason": "Shared Git metadata is outside the writable checkout; approval is unavailable.",
+        "suggestedSubject": "Document blocked hosted validation and revalidate #717"
+    },
+    "completedAt": "2026-12-16T14:04:24.8527726Z"
+}
