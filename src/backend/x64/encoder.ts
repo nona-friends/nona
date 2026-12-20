@@ -17,6 +17,35 @@ export type Reg =
     | "r15";
 export type Xmm =
     `xmm${0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15}`;
+/** Only volatile vector registers are available to packed JS loops. */
+export type Ymm = `ymm${0 | 1 | 2 | 3 | 4 | 5}`;
+/** Three-byte VEX. No indexed operands, W=0, 66 prefix except for VMOVDQU. */
+export function vex256(
+    map: number,
+    reg: number,
+    base: number,
+    left = 0,
+    prefix = 1,
+): number[] {
+    return [
+        0xc4,
+        (0xe0 ^ ((reg & 8) << 4) ^ ((base & 8) << 2)) | map,
+        ((15 ^ left) << 3) | 4 | prefix,
+    ];
+}
+export const packedOpcodes = {
+    vpaddd: [1, 0xfe],
+    vpsubd: [1, 0xfa],
+    vpmulld: [2, 0x40],
+    vpand: [1, 0xdb],
+    vpor: [1, 0xeb],
+    vpxor: [1, 0xef],
+    vpcmpgtd: [1, 0x66],
+    vaddpd: [1, 0x58],
+    vsubpd: [1, 0x5c],
+    vmulpd: [1, 0x59],
+    vdivpd: [1, 0x5e],
+} as const;
 export type Mem =
     { base: Reg; disp?: number } | { rip: string; addend?: number };
 export type Condition =
@@ -54,10 +83,11 @@ const regs: Reg[] = [
     "r14",
     "r15",
 ];
-export function regCode(reg: Reg | Xmm): number {
-    const n = reg.startsWith("xmm")
-        ? Number(reg.slice(3))
-        : regs.indexOf(reg as Reg);
+export function regCode(reg: Reg | Xmm | Ymm): number {
+    const n =
+        reg.startsWith("xmm") || reg.startsWith("ymm")
+            ? Number(reg.slice(3))
+            : regs.indexOf(reg as Reg);
     if (n < 0 || n > 15 || !Number.isInteger(n))
         throw Error("Invalid register");
     return n;

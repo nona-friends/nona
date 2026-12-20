@@ -178,3 +178,27 @@ console.log(parts.join(","));`;
     assert.equal(run.status, 0, run.stderr);
     assert.equal(run.stdout, oracle.stdout);
 });
+
+test("782: x64 VEX prefixes, addressing, operand order and state transitions", () => {
+    const a = new Assembler("packed");
+    a.cpuid();
+    a.xgetbv();
+    a.vmovdqu("ymm2", { base: "r11", disp: -28 });
+    a.packed("vpmulld", "ymm1", "ymm2", "ymm3");
+    a.packed("vsubpd", "ymm3", "ymm1", "ymm0");
+    a.vcmppd("ymm4", "ymm3", "ymm2", 17);
+    a.vpblendvb("ymm0", "ymm1", "ymm2", "ymm4");
+    a.vmovdqu({ base: "rcx" }, "ymm0");
+    a.vzeroupper();
+    assert.equal(
+        Buffer.from(a.finish().bytes).toString("hex"),
+        "0fa20f01d0" +
+            "c4c17e6f53e4" +
+            "c4e26d40cb" +
+            "c4e1755cd8" +
+            "c4e165c2e211" +
+            "c4e3754cc240" +
+            "c4e17e7f01" +
+            "c5f877",
+    );
+});

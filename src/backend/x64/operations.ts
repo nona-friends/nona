@@ -1,6 +1,7 @@
 import { appendReadCache } from "./read-cache-report.js";
 import type { ReadCacheOptions } from "../../runtime/read-cache-layout.js";
 import { createAssembler } from "../machine/context.js";
+import { emitPackedPrefix } from "./packed-loops.js";
 import {
     HandlerLayout as H,
     preservedGp,
@@ -1226,6 +1227,8 @@ export function emitFunction(context: EmitContext, fn: FunctionIR): void {
                 a.jcc("l", generic);
             }
         }
+        if (loop.packed)
+            emitPackedPrefix(a, fragments, loop, loop.packed, payload);
         saveRegisters(loop);
         for (const [n, reg] of loop.bounds) {
             a.movsd("xmm0", payload(n));

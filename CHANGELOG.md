@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Vectorize independent typed array loops on AVX2-capable x64 systems
+  with checked scalar fallback and ordered floating-point operations
+  ([#782](https://github.com/nona-friends/nona/issues/782)).
+
 - Stream eligible numeric and record-building array maps into reductions,
   check fixed views for heap rises and tiled loops, and pack eight-byte
   ASCII comparison keys ([#782](https://github.com/nona-friends/nona/issues/782)).

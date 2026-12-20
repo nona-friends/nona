@@ -7,6 +7,8 @@ import {
 import { isLive, type BlockLiveness } from "../../ir/liveness.js";
 import { destinations } from "../../ir/locations.js";
 import type { Reg, Xmm } from "./assembler.js";
+import { canEmitAvx2 } from "../machine/context.js";
+import { planPackedLoop } from "./packed-loops.js";
 
 /**
  * Register-resident Numbers in loops (#424, roadmap item 15): the plan the
@@ -50,6 +52,7 @@ import type { Reg, Xmm } from "./assembler.js";
 
 export type IntegerKind = "int32" | "uint32" | "int53";
 export interface RegisterLoop {
+    packed?: ReturnType<typeof planPackedLoop>;
     header: number;
     /** The loop's blocks, in the function's order with the header first. */
     blocks: number[];
@@ -103,7 +106,19 @@ export function planRegisterLoops(
     if (disabled || !loops?.length || fn.generator) return [];
     const byId = new Map(fn.blocks.map((b) => [b.id, b]));
     const handlerTargets = new Set<number>();
+    const guarded = new Map<number, number>();
+    const vectorize = canEmitAvx2();
     for (const block of fn.blocks) {
+        const call = block.operations.at(-1),
+            t = block.terminator;
+        if (
+            vectorize &&
+            t.kind === "branch" &&
+            call?.kind === "call" &&
+            call.target === "rt.typedLoopGuard" &&
+            call.dest === t.condition
+        )
+            guarded.set(t.yes, call.arguments[1]!);
         if (block.exceptionTarget !== undefined)
             handlerTargets.add(block.exceptionTarget);
         for (const op of block.operations) {
@@ -155,6 +170,15 @@ export function planRegisterLoops(
             constantOf,
         );
         if (!plan) continue;
+        const counter = guarded.get(loop.header);
+        if (counter !== undefined)
+            plan.packed = planPackedLoop(
+                loopBlocks,
+                plan,
+                counter,
+                liveness.get(loop.header)!.liveIn,
+                floor,
+            );
         for (const id of members) taken.add(id);
         plans.push(plan);
     }

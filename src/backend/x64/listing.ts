@@ -78,6 +78,8 @@ export function formatInstruction(
 ): string {
     const [x, y, z] = args;
     switch (name) {
+        case "packed":
+            return x + " " + args.slice(1).map(operand).join(", ");
         case "label":
             return `${x as string}:`;
         case "emit":

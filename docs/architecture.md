@@ -514,6 +514,36 @@ and [nested GC-stress cases](../tests/unboxed-numbers.test.ts) cover the
 production path. These scalar optimizations require no new instruction set
 or external library.
 
+### Packed loop prefixes (#782)
+
+On x64 the register planner passes the successful edge of
+`rt.typedLoopGuard` and its induction slot to
+[`packed-loops.ts`](../src/backend/x64/packed-loops.ts). The planner
+matches the header and a single unit update by binding, follows a straight
+chain of blocks back to that header, and rejects handlers and any other
+written slot live at the header. Only one store is allowed. Every view is
+invariant, with a checked unit-slope access and constant displacement.
+The [affine guard](#affine-typed-array-loops-782) establishes complete spans
+and independence before entry. Identical lane aliases are safe because
+every chunk reads all operands before its store.
+
+The prefix checks integral int32 endpoints and element kinds. It uses the
+same exact interval operations as scalar narrowing, with signed zero
+discarded only where word semantics permit it. A bounded expression tree
+may contain `selectNumber`. A failed proof, excessive register demand or
+more than four views leaves the scalar implementation in place. The
+[SIMD reference](simd.md#automatic-vectorization-of-typed-loops) lists
+supported operations and CPU dispatch checks.
+
+The frame is current at dispatch. The probe saves RBX across CPUID and
+restores it on both outcomes. Raw pointers and volatile YMM0–YMM5 live
+only in a call-free, allocation-free region. After the last whole chunk,
+`vzeroupper` precedes scalar SSE instructions and the only frame update
+is the Number payload of the next counter. The normal register entry
+reloads it and handles the tail, exit, polls and GC stress. A failed
+feature or lane check reaches that entry without advancing the counter.
+The outer guard still selects the generic loop on unsupported data.
+
 ### Inlining budgets and measured effect
 
 The inliner is bounded by these constants in `src/ir/inline.ts`:
