@@ -3,6 +3,8 @@ import {
     selectionKind,
     selectionOrdinal,
     selectionPayload,
+    appearanceStates,
+    appearanceFields,
     setWindowRoot,
     disposeWindowElements,
     state,
@@ -35,6 +37,11 @@ import {
     createVirtualTable,
 } from "nona:internal/gui-virtual";
 export { Element, VirtualList, createVirtualLog, createVirtualTable };
+export const capabilities = Object.freeze({
+    controlAppearance: true,
+    controlAppearanceStates: appearanceStates,
+    controlAppearanceFields: appearanceFields,
+});
 export function measureText(text, options = {}) {
     return measureGuiText(text, options, measureTextProperties);
 }
@@ -985,9 +992,11 @@ export class Window {
                             (s.kind === "password" ? "" : p.text),
                         s.kind === "button" ? p.src || "" : "",
                     );
-                else
+                else {
                     result.controls.push({
                         op: 10 + kind,
+                        appearance: p.appearance,
+                        kind: s.kind,
                         args,
                         text: p.text,
                         family:
@@ -1000,6 +1009,7 @@ export class Window {
                                   ? p.src || ""
                                   : "",
                     });
+                }
             }
         const { pointers, accessibleBounds, viewportCount } = sceneInputBounds(
             result,

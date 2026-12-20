@@ -314,8 +314,44 @@ test("GUI selection, text controls and scene pointers keep distinct records in a
             .sort((a, b) => a - b);
     };
     assert.deepEqual(opcodes(), [13, 14, 15, 16, 17]);
+    const appearance = {
+        normal: { fontSize: 15, color: "#334455" },
+        focus: { background: "#102030" },
+        checked: { color: "#aabbcc" },
+    };
+    for (const control of [dropdown, password, textview, list])
+        control.update({ appearance });
+    assert.equal(w._scene.controlCount, 4);
+    assert.equal(w._scene.pointerCount, 1);
+    assert.equal(w._attached.size, 5);
+    assert.deepEqual(opcodes(), [13, 14, 15, 16, 17, 18, 18, 18, 18]);
+    const packet = w._scenePacket as Uint32Array,
+        bytes = Buffer.from(packet.buffer);
+    const css = new Map<number, string>();
+    for (let at = 160; at < 160 + 32 * packet[10]!; at += 32) {
+        if (packet[at] !== 18) continue;
+        const start = packet[at + 1]!;
+        css.set(
+            packet[at - 32]!,
+            bytes.toString("utf8", start, bytes.indexOf(0, start)),
+        );
+    }
+    assert.match(
+        css.get(13)!,
+        /textview:focus-within text\{background-color:#102030/,
+    );
+    assert.match(
+        css.get(14)!,
+        /entry:focus-within text\{background-color:#102030/,
+    );
+    assert.match(css.get(16)!, /menubutton > button label\{/);
+    for (const op of [16, 17])
+        assert.match(css.get(op)!, /list > row:selected label\{color:#aabbcc/);
     m.fail();
     assert.throws(() => root.setChildren(ordinary));
+    assert.equal(w._scenePacket, packet);
+    for (const control of [dropdown, password, textview, list])
+        control.update({ appearance: null });
     assert.deepEqual(opcodes(), [13, 14, 15, 16, 17]);
     m.queue(dropdown, 2);
     m.drain();
@@ -370,10 +406,12 @@ test(
                 guiWrapper +
                     `
 const first={id:'a',label:'A'}, second={id:'b',label:'B'};
-const dropdown=new Element('dropdown',{items:[first]});
+const dropdown=new Element('dropdown',{items:[first],appearance:{hover:{background:'#102030'},checked:{fontWeight:600}}});
 const window=new Window().setRoot(dropdown).open();
 const policy=()=>globalThis.guiControlStat(192);
 if(policy()!==1)throw new Error('fitting popup lost the automatic scrollbar');
+dropdown.update({appearance:{padding:10}});
+if(policy()!==0)throw new Error('styled rows were not remeasured');
 dropdown.update({items:[first,second]});
 if(policy()!==0)throw new Error('overflowing popup did not reserve scrollbar width');
 let rejected=false;
@@ -389,7 +427,7 @@ console.log('popup scrollbar policy');
                 {
                     selection: true,
                     selectionFailRowAt: 3,
-                    popupHeights: [320, 321, 320],
+                    popupHeights: [320, 321, 321, 320],
                 },
             ),
         );
@@ -408,13 +446,13 @@ for (const stress of [false, true]) {
                     guiWrapper +
                         `
 let selectionPoller; globalThis.__nonaIoLoop=p=>{selectionPoller=p};
-const c=new Element('list',{items:[{id:'a',label:'A'},{id:'б',label:'Бета'}]});
+const c=new Element('list',{appearance:{checked:{color:'#123456'}},items:[{id:'a',label:'A'},{id:'б',label:'Бета'}]});
 const w=new Window().setRoot(c).open();
 const row=globalThis.guiSelectionRow, select=globalThis.guiSelect;
 const first=row(17,0), survivor=row(17,1), props=c.properties, revision=state(c).revision;
 select(17,2);
 let rejected=false;
-try {c.update({items:[{id:'б',label:'renamed'},{id:'new',label:'New'},{id:'fail',label:'Fail'}]});}
+try {c.update({appearance:{padding:3},items:[{id:'б',label:'renamed'},{id:'new',label:'New'},{id:'fail',label:'Fail'}]});}
 catch(error) {rejected=true;}
 if(!rejected)throw new Error('expected replacement preparation failure');
 if(c.properties!==props || state(c).revision!==revision)throw new Error('managed rollback changed state');

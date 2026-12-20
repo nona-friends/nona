@@ -13,6 +13,7 @@ export function guiControlProbe(
     source: string,
     stress: boolean,
     options: {
+        appearanceFailAt?: number;
         failArea?: boolean;
         failImage?: boolean;
         poisonScene?: boolean;
@@ -48,7 +49,7 @@ export function guiControlProbe(
         });
     }
     const m = (offset: number) => ({ rip: "gui.test.input", addend: offset });
-    b.data("gui.test.input", new Uint8Array(200), ".data");
+    b.data("gui.test.input", new Uint8Array(248), ".data");
     b.data("gui.test.objects", new Uint8Array(65536), ".data");
     b.data(
         "gui.test.text",
@@ -85,6 +86,62 @@ export function guiControlProbe(
         a.load("rax", m(offset));
         a.add("rax", 1);
         a.store(m(offset), "rax");
+    }
+    if (options.appearanceFailAt) {
+        // A widget and one internal child have distinct style contexts.
+        // Count provider references independently of context attachments.
+        replace("gtk_widget_get_first_child", (a) => {
+            a.mov("rax", 0);
+            a.mov("r10", 1);
+            a.test("rdi", "r10");
+            const done = a.unique("leaf");
+            a.jcc("ne", done);
+            a.mov("rax", "rdi");
+            a.add("rax", 1);
+            a.label(done);
+        });
+        replace("gtk_widget_get_style_context", (a) => a.mov("rax", "rdi"));
+        replace("gtk_css_provider_new", (a) => {
+            bump(a, 200);
+            a.add("rax", 0x10000);
+        });
+        replace("g_signal_connect_data", (a) => {
+            const other = a.unique("other"),
+                done = a.unique("done");
+            a.lea("rax", { rip: "gui.appearance.signal" });
+            a.cmp("rsi", "rax");
+            a.jcc("ne", other);
+            a.store(m(232), "rdx");
+            a.store(m(240), "rcx");
+            a.mov("rax", 12);
+            a.jmp(done);
+            a.label(other);
+            a.mov("rax", 11);
+            a.label(done);
+        });
+        replace("gtk_css_provider_load_from_data", (a) => {
+            const done = a.unique("done");
+            a.cmp("rdi", 0x10000 + options.appearanceFailAt!);
+            a.jcc("ne", done);
+            a.load("rcx", m(240));
+            a.load("rax", m(232));
+            a.lea("r10", { rip: "gui.appearance.error" });
+            a.cmp("rax", "r10");
+            failIf(a, "ne");
+            a.call("gui.appearance.error");
+            a.label(done);
+        });
+        replace("gtk_style_context_add_provider", (a) => bump(a, 208));
+        replace("gtk_style_context_remove_provider", (a) => bump(a, 216));
+        replace("g_object_unref", (a) => {
+            const done = a.unique("done");
+            a.cmp("rdi", 0x10000);
+            a.jcc("be", done);
+            a.cmp("rdi", 0x11000);
+            a.jcc("a", done);
+            bump(a, 224);
+            a.label(done);
+        });
     }
     if (options.failArea)
         replace("gtk_drawing_area_new", (a) => a.mov("rax", 0));

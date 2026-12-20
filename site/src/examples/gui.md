@@ -5,6 +5,10 @@ Ubuntu 24.04 x86-64 with GTK 4.14. Its executable uses the system graphics libra
 without a browser, DOM, WebView, Electron or Node.js. Stock Ubuntu 20.04 and 22.04
 do not meet the supported library floor. Native acceptance receipts are pending.
 
+The [GUI element reference](../reference/gui-elements.md) documents the
+optional `appearance` overrides for native controls, including colors, borders,
+radii and font size/weight.
+
 The sample has a service list and scrolling stdout log, a settings page with a
 toggle and system folder chooser, local image/font assets, custom drawing, native
 text entry, focus navigation, shortcuts and application-state updates. A real

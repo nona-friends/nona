@@ -676,7 +676,7 @@ function sceneRenderer(b: RuntimeBuilder) {
         a.label(notText);
         a.cmp("rax", 1);
         a.jcc("b", invalid);
-        a.cmp("rax", 17);
+        a.cmp("rax", 18);
         a.jcc("a", invalid);
         const notSave = a.unique("notSave"),
             notRestore = a.unique("notRestore");
@@ -729,6 +729,43 @@ function sceneRenderer(b: RuntimeBuilder) {
             a.label(empty);
         }
         a.load("rax", { base: "r10" }, 32);
+        // Styles are metadata on exactly one adjacent native control. Validate
+        // even on recording-only submissions, which skip input preparation.
+        const noStyle = a.unique("noStyle");
+        a.cmp("rax", 18);
+        a.jcc("ne", noStyle);
+        a.load("rdx", slot(72));
+        a.add("rdx", 640);
+        a.cmp("r10", "rdx");
+        a.jcc("e", invalid);
+        a.load("rax", { base: "r10", disp: -128 }, 32);
+        a.cmp("rax", 10);
+        a.jcc("b", invalid);
+        a.cmp("rax", 15);
+        a.jcc("e", invalid);
+        a.cmp("rax", 17);
+        a.jcc("a", invalid);
+        for (const offset of [8, 16]) {
+            a.load("rax", { base: "r10", disp: offset });
+            a.load("r11", { base: "r10", disp: offset - 128 });
+            a.cmp("rax", "r11");
+            a.jcc("ne", invalid);
+        }
+        a.load("rax", { base: "r10", disp: 4 }, 32);
+        a.test("rax", "rax");
+        a.jcc("e", invalid);
+        a.load("rdx", slot(72));
+        a.add("rax", "rdx");
+        a.load("rax", { base: "rax" }, 8);
+        a.test("rax", "rax");
+        a.jcc("e", invalid);
+        for (let offset = 24; offset < 128; offset += 8) {
+            a.load("rax", { base: "r10", disp: offset });
+            a.test("rax", "rax");
+            a.jcc("ne", invalid);
+        }
+        a.jmp(checked);
+        a.label(noStyle);
         const noSelection = a.unique("noSelection");
         a.cmp("rax", 16);
         a.jcc("b", noSelection);

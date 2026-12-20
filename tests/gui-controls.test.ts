@@ -2558,3 +2558,46 @@ globalThis.guiFoldersComplete();globalThis.guiConfirmComplete(0,1);drain();a.dis
         assert.match(result.stdout, /released true/);
     },
 );
+
+test(
+    "GUI native appearance rollback, replacement and theme reset preserve live widgets",
+    { skip: !canRunGuiProbe },
+    () => {
+        const result = runGuiProbe(
+            guiControlProbe(
+                guiWrapper +
+                    `
+const look={normal:{fontFamily:'Sans',padding:2},focus:{color:'#112233'}};
+const entry=new Element('entry',{text:'kept',appearance:look});
+const toggle=new Element('toggle',{checked:true});
+const w=new Window().setRoot(new Element('column',{},[entry,toggle])).open();
+const stat=globalThis.guiControlStat,epoch=state(entry).epoch,props=toggle.properties;
+const widgets=stat(0),texts=stat(8);
+function verify(made,added,removed,released){
+ if(stat(200)!==made||stat(208)!==added||stat(216)!==removed||stat(224)!==released)
+    throw Error('providers '+stat(200)+' '+stat(208)+' '+stat(216)+' '+stat(224));
+}
+verify(1,2,0,0);
+let failed=false;
+try{ toggle.update({appearance:look}); }catch(e){failed=true;}
+if(!failed||toggle.properties!==props)throw Error('parse rollback');
+verify(3,2,0,2);
+toggle.update({appearance:{checked:{background:'#ffaa00'}}});
+verify(5,6,2,3);
+entry.update({appearance:null});
+verify(6,8,6,5);
+if(stat(0)!==widgets||stat(8)!==texts||state(entry).epoch!==epoch)throw Error('widget replaced');
+toggle.update({appearance:null});
+verify(6,8,8,6);
+entry.update({appearance:look});
+w.dispose();verify(7,10,10,7);
+console.log('restored');
+`,
+                false,
+                { appearanceFailAt: 3 },
+            ),
+        );
+        assert.equal(result.status, 0, result.stderr + result.stdout);
+        assert.equal(result.stdout, "restored\n");
+    },
+);

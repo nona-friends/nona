@@ -61,7 +61,7 @@ function managed() {
     };
     runInNewContext(
         guiManagedSource +
-            "\nglobalThis.api = {Window, Element, state, scene, deviceBounds};",
+            "\nglobalThis.api = {Window, Element, state, scene, deviceBounds, capabilities};",
         context,
     );
     return {
@@ -131,6 +131,44 @@ test("GUI element defaults remain immutable own properties and updates are isola
     a.update({ text: "Run", padding: 8 });
     assert.equal(b.properties.text, "");
     assert.deepEqual(json(b.properties.padding), [0, 0, 0, 0]);
+});
+
+test("GUI native control appearance is immutable and has a separate scene record", () => {
+    const m = managed();
+    const appearance = { background: "#526ed3", color: "#ffffff", radius: 12 };
+    const button = new m.Element("button", { text: "Save", appearance });
+    const window = new m.Window().setRoot(button).open();
+    appearance.radius = 99;
+    assert.equal(button.properties.appearance.radius, 12);
+    assert.ok(Object.isFrozen(button.properties.appearance));
+    const packet = m.current!;
+    const view = new DataView(packet.buffer);
+    const offset = Array.from(
+        { length: packet[10]! },
+        (_, index) => 640 + index * 128,
+    ).find((start) => view.getUint32(start, true) === 18)!;
+    assert.ok(offset);
+    const start = view.getUint32(offset + 4, true);
+    const bytes = new Uint8Array(packet.buffer);
+    const css = new TextDecoder().decode(
+        bytes.subarray(start, bytes.indexOf(0, start)),
+    );
+    assert.match(css, /background-color:#526ed3/);
+    assert.match(css, /border-radius:12px/);
+    assert.throws(
+        () => button.update({ appearance: { color: "red;" } }),
+        /GUI color/,
+    );
+    button.update({ appearance: null });
+    assert.equal(button.properties.appearance, null);
+    assert.equal(
+        Array.from(
+            { length: m.current![10]! },
+            (_, index) => m.current![160 + index * 32],
+        ).includes(18),
+        false,
+    );
+    window.dispose();
 });
 
 test("GUI constructor getters normalize once and publish stable frozen snapshots before rollback", () => {
@@ -904,3 +942,80 @@ w.close();w.open();cap(2);console.log('reopen',pixel(-1)>40);w.dispose();cap(0);
             );
         },
     );
+
+test("GUI appearance snapshots validate nested fields and order simultaneous states", () => {
+    const m = managed(),
+        padding = [2, 3, 4, 5],
+        normal = { padding, color: "#010203", minHeight: 52 },
+        appearance = {
+            disabled: { color: "#dddddd" },
+            hover: { color: "#333333" },
+            pressed: { color: "#444444" },
+            focus: { borderColor: "#222222" },
+            checked: { color: "#111111" },
+            normal,
+            fontStyle: "italic",
+            fontFamily: "Noto Sans",
+            color: "#abcdef",
+        },
+        control = new m.Element("toggle", { appearance }),
+        w = new m.Window()
+            .setRoot(new m.Element("column", {}, [control]))
+            .open(),
+        props = control.properties,
+        current = m.current!;
+    assert.equal(m.capabilities.controlAppearance, true);
+    assert.ok(Object.isFrozen(m.capabilities.controlAppearanceStates));
+    assert.ok(m.capabilities.controlAppearanceFields.includes("padding"));
+    assert.ok(Object.isFrozen(props.appearance.normal));
+    assert.ok(Object.isFrozen(props.appearance.normal.padding));
+    padding[0] = 99;
+    normal.color = "#badbad";
+    assert.equal(control.bounds.height, 58);
+    assert.equal(props.appearance.normal.padding[0], 2);
+    const css = new TextDecoder().decode(new Uint8Array(current.buffer));
+    assert.match(css, /font-family:"Noto Sans"/);
+    assert.match(css, /padding:2px 3px 4px 5px/);
+    assert.match(css, /checkbutton:checked > check\{color:#111111/);
+    assert.doesNotMatch(css, /#abcdef|outline/);
+    let previous = -1;
+    for (const selector of [
+        "checkbutton{",
+        "checkbutton:checked{",
+        "checkbutton:focus-within{",
+        "checkbutton:hover{",
+        "checkbutton:active{",
+        "checkbutton:disabled{",
+    ]) {
+        const at = css.indexOf(selector);
+        assert.ok(at > previous, selector);
+        previous = at;
+    }
+    for (const invalid of [
+        [],
+        false,
+        { normal: null },
+        { disabled: { hover: {} } },
+        { pressed: [] },
+        { focus: { color: "blue" } },
+        { checked: { fontWeight: 0 } },
+        { hover: { fontSize: NaN } },
+        { padding: [1, 2] },
+        { normal: { padding: [1, 2, 3, -1] } },
+        { fontFamily: 'a";} button {' },
+        { fontFamily: "a\\b" },
+        { fontStyle: "bold" },
+        { minHeight: Infinity },
+        { css: "*{}" },
+    ]) {
+        assert.throws(() => control.update({ appearance: invalid }));
+        assert.equal(control.properties, props);
+        assert.equal(m.current, current);
+    }
+    m.fail();
+    assert.throws(() => control.update({ appearance: null }));
+    assert.equal(control.properties, props);
+    control.update({ enabled: false });
+    assert.equal(control.bounds.height, 58);
+    w.dispose();
+});

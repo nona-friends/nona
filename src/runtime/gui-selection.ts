@@ -304,6 +304,7 @@ function callbacks(b: RuntimeBuilder) {
         a.label(done);
     });
     b.fn("gui.selection.caption", 72, (a) => {
+        a.store(slot(48), "rcx");
         a.mov("r10", "rcx");
         a.load("rax", f(C.kind));
         const done = a.unique("done"),
@@ -324,7 +325,23 @@ function callbacks(b: RuntimeBuilder) {
         a.label(none);
         a.lea("rdx", { rip: "gui.input.empty" });
         a.label(ready);
-        call(a, "gtk_menu_button_set_label", ["rcx", "rdx"]);
+        // User selection may replace the label outside a scene transaction.
+        // During commit the old provider is already detached.
+        a.store(slot(56), "rdx");
+        a.store(slot(64), "rcx");
+        a.load("rdx", f(C.appearance));
+        const plain = a.unique("plain");
+        a.test("rdx", "rdx");
+        a.jcc("e", plain);
+        a.call("gui.appearance.detachTree");
+        a.label(plain);
+        call(a, "gtk_menu_button_set_label", [slot(64), slot(56)]);
+        load(a, 48);
+        a.load("rdx", f(C.appearance));
+        a.test("rdx", "rdx");
+        a.jcc("e", done);
+        a.load("rcx", slot(64));
+        a.call("gui.appearance.attachTree");
         a.label(done);
     });
 }
@@ -834,6 +851,16 @@ function reconciliation(b: RuntimeBuilder) {
         a.call("gui.selection.applySelected");
         a.load("rcx", slot(48));
         a.call("gui.selection.caption");
+        a.load("rcx", slot(72));
+        a.call("gui.selection.release");
+        a.label(done);
+    });
+    // Measure after installing the provider on the committed rows, including
+    // style-only changes and restoration of the system theme.
+    b.fn("gui.selection.measurePopup", 152, (a) => {
+        a.store(slot(48), "rcx");
+        a.load("rax", { base: "rcx", disp: C.selectionList });
+        a.store(slot(80), "rax");
         // GTK adds a non-overlay scrollbar to its horizontal requisition
         // only with GTK_POLICY_ALWAYS. Reserve that width when the committed
         // rows need a scrollbar at the popup's height cap.
@@ -858,9 +885,6 @@ function reconciliation(b: RuntimeBuilder) {
         a.label(policyReady);
         call(a, "gtk_scrolled_window_set_policy", [slot(128), 2, "r8"]);
         a.label(noPopup);
-        a.load("rcx", slot(72));
-        a.call("gui.selection.release");
-        a.label(done);
     });
 }
 

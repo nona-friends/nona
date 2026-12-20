@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Add opt-in `appearance` for native GUI controls, with per-widget GTK
+  background, foreground, border, radius and font overrides while retaining
+  the native control and its event/accessibility behavior
+  ([#786](https://github.com/nona-friends/nona/issues/786)).
+
 - Stabilize the fetch memory CI witness across allocator startup growth without
   changing its growth limit or retain-all control. Synchronize GTK file-filter
   navigation with popup visibility and verify the selected label. Allow bounded

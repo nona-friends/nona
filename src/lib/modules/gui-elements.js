@@ -48,7 +48,8 @@ export function sceneRole(role) {
     return sceneRoles[role || "label"];
 }
 export const advancedTextLayout = 1,
-    selectionControlsLayout = 2;
+    selectionControlsLayout = 2,
+    styledControlsLayout = 4;
 export function selectionKind(kind) {
     return kind === "dropdown" || kind === "list";
 }
@@ -258,6 +259,82 @@ function color(value) {
         )
             throw new TypeError("GUI color must be #RRGGBB or #RRGGBBAA");
     return value;
+}
+function guiPadding(value) {
+    if (typeof value === "number") {
+        const padding = finite(value);
+        return Object.freeze([padding, padding, padding, padding]);
+    }
+    if (!Array.isArray(value) || value.length !== 4)
+        throw new TypeError(
+            "GUI padding is a number or [top,right,bottom,left]",
+        );
+    return Object.freeze([
+        finite(value[0]),
+        finite(value[1]),
+        finite(value[2]),
+        finite(value[3]),
+    ]);
+}
+// Low to high priority. Each override only replaces the fields it supplies.
+export const appearanceStates = Object.freeze([
+    "normal",
+    "checked",
+    "focus",
+    "hover",
+    "pressed",
+    "disabled",
+]);
+export const appearanceFields = Object.freeze([
+    "background",
+    "color",
+    "borderColor",
+    "radius",
+    "borderWidth",
+    "fontSize",
+    "fontWeight",
+    "fontFamily",
+    "fontStyle",
+    "padding",
+    "minWidth",
+    "minHeight",
+]);
+function nativeAppearance(value, override = false) {
+    if (!override && value === null) return null;
+    if (!value || typeof value !== "object" || Array.isArray(value))
+        throw new TypeError("Expected GUI native control appearance object");
+    const out = {};
+    for (const key of Object.keys(value)) {
+        const item = value[key];
+        if (!override && appearanceStates.includes(key))
+            out[key] = nativeAppearance(item, true);
+        else if (!appearanceFields.includes(key))
+            throw new TypeError("Unknown GUI appearance property: " + key);
+        else if (["background", "color", "borderColor"].includes(key))
+            out[key] = color(item);
+        else if (key === "padding") out.padding = guiPadding(item);
+        else if (key === "fontFamily") {
+            unicodeText(item, 256);
+            // One literal family name, never a selector, fallback list or escape.
+            if (!item.trim())
+                throw new TypeError("Empty GUI appearance fontFamily");
+            for (let i = 0; i < item.length; i++) {
+                const code = item.charCodeAt(i);
+                if (code < 32 || code === 34 || code === 92 || code === 127)
+                    throw new TypeError("Invalid GUI appearance fontFamily");
+            }
+            out.fontFamily = item;
+        } else if (key === "fontStyle") {
+            if (item !== "normal" && item !== "italic")
+                throw new TypeError("Invalid GUI appearance fontStyle");
+            out.fontStyle = item;
+        } else if (key === "fontWeight") {
+            if (!Number.isInteger(item) || item < 100 || item > 1000)
+                throw new RangeError("Invalid GUI appearance fontWeight");
+            out.fontWeight = item;
+        } else out[key] = finite(item, key === "fontSize" ? 1 : 0);
+    }
+    return Object.freeze(out);
 }
 // LF-only text can use separate single-line records. Pango needs the complete
 // string to size and place other line and paragraph separators.
@@ -499,6 +576,10 @@ function properties(kind, input, previous, keys) {
                     "GUI selected state must be boolean or null",
                 );
             out.selected = value;
+        } else if (key === "appearance") {
+            if (!controlRoles[kind])
+                throw new TypeError("GUI appearance requires a native control");
+            out.appearance = nativeAppearance(value);
         } else if (key === "checked" || key === "enabled") {
             if (
                 !controlRoles[kind] ||
@@ -520,26 +601,7 @@ function properties(kind, input, previous, keys) {
         )
             out[key] = color(value);
         else if (key === "padding") {
-            if (typeof value === "number") {
-                const padding = finite(value);
-                out.padding = Object.freeze([
-                    padding,
-                    padding,
-                    padding,
-                    padding,
-                ]);
-                continue;
-            }
-            if (!Array.isArray(value) || value.length !== 4)
-                throw new TypeError(
-                    "GUI padding is a number or [top,right,bottom,left]",
-                );
-            out.padding = Object.freeze([
-                finite(value[0]),
-                finite(value[1]),
-                finite(value[2]),
-                finite(value[3]),
-            ]);
+            out.padding = guiPadding(value);
         } else if (key === "align" || key === "justify") {
             if (
                 !["start", "center", "end", "stretch"].includes(value) ||
@@ -805,6 +867,12 @@ function childLayoutFeatures(children) {
         features |= state(children[i]).layoutFeatures;
     return features;
 }
+function ownLayoutFeatures(kind, props) {
+    return kind === "text" && textLayoutOptions(props)
+        ? advancedTextLayout
+        : (selectionKind(kind) ? selectionControlsLayout : 0) |
+              (props.appearance ? styledControlsLayout : 0);
+}
 function setLayoutFeatures(s, features) {
     while (s.layoutFeatures !== features) {
         s.layoutFeatures = features;
@@ -816,8 +884,8 @@ function setLayoutFeatures(s, features) {
 // Invalidate the edited subtree and its private ancestor certificates. The
 // immutable sizing rules stay usable when their exact inputs still match.
 export function invalidateLayout(s) {
-    if (s.kind === "text") {
-        const features = textLayoutOptions(s.props) ? advancedTextLayout : 0;
+    if (s.kind === "text" || controlRoles[s.kind]) {
+        const features = ownLayoutFeatures(s.kind, s.props);
         if (s.layoutFeatures !== features) setLayoutFeatures(s, features);
     }
     for (;;) {
@@ -948,12 +1016,7 @@ export class Element {
             bounds: null,
             viewport: null,
             layout: null,
-            layoutFeatures:
-                kind === "text" && textLayoutOptions(normalized)
-                    ? advancedTextLayout
-                    : kind === "dropdown" || kind === "list"
-                      ? selectionControlsLayout
-                      : 0,
+            layoutFeatures: ownLayoutFeatures(kind, normalized),
             version: 0,
             listeners: null,
             epoch: 0,

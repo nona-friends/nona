@@ -3,6 +3,7 @@ import {
     scrollBars,
     advancedTextLayout,
     selectionControlsLayout,
+    styledControlsLayout,
 } from "nona:internal/gui-elements";
 import {
     serviceScene,
@@ -57,6 +58,23 @@ export function scrollGeometry(frame, props, children, xs, ys) {
         maxScrollX,
         maxScrollY,
     });
+}
+// Only normal-state content minima affect auto sizing. GTK interaction
+// states must never move the scene hit box under the pointer or keyboard.
+function controlMinimum(p, axis) {
+    const a = p.appearance;
+    if (!a) return 0;
+    const normal = a.normal || a,
+        padding = normal.padding || a.padding,
+        border = normal.borderWidth ?? a.borderWidth ?? 0;
+    return (
+        2 * border +
+        (axis === 0
+            ? (normal.minWidth ?? a.minWidth ?? 0) +
+              (padding ? padding[1] + padding[3] : 0)
+            : (normal.minHeight ?? a.minHeight ?? 0) +
+              (padding ? padding[0] + padding[2] : 0))
+    );
 }
 function extent(s, axis, available, availableWidth) {
     if (s.layoutFeatures & advancedTextLayout && axis === 1)
@@ -130,6 +148,7 @@ function extent(s, axis, available, availableWidth) {
         }
         if (along) value += Math.max(0, s.children.length - 1) * p.gap;
     }
+    if (p.appearance) value = Math.max(value, controlMinimum(p, axis));
     value += before + after;
     return clamp(
         value,
@@ -229,7 +248,10 @@ function measureRule(s, children, axis, lines) {
     ) {
         if (axis === 1)
             return clamp(
-                (s.kind === "list" ? 180 : s.kind === "textview" ? 120 : 36) +
+                Math.max(
+                    controlMinimum(p, axis),
+                    s.kind === "list" ? 180 : s.kind === "textview" ? 120 : 36,
+                ) +
                     (before + after),
                 min,
                 max,
@@ -247,6 +269,7 @@ function measureRule(s, children, axis, lines) {
             before + after,
             min,
             max,
+            controlMinimum(p, axis),
         );
     }
     if (s.kind === "text")
@@ -270,8 +293,13 @@ function fillMeasureRule(min, max) {
 function constrainedFillMeasureRule(min, max) {
     return (available) => clamp(available, min, max);
 }
-function controlMeasureRule(limit, padding, min, max) {
-    return (available) => clamp(Math.min(available, limit) + padding, min, max);
+function controlMeasureRule(limit, padding, min, max, minimum) {
+    return (available) =>
+        clamp(
+            Math.max(minimum, Math.min(available, limit)) + padding,
+            min,
+            max,
+        );
 }
 function textMeasureRule(before, after, min, max) {
     return before === 0 &&
@@ -1527,7 +1555,10 @@ export function scene(
               ? retained.layoutPlan
               : layoutPlan,
         hasTextLayout: !!(features & advancedTextLayout),
-        hasSelection: !!(features & selectionControlsLayout),
+        hasSelection: !!(
+            features &
+            (selectionControlsLayout | styledControlsLayout)
+        ),
         writer,
         committedProps,
     };

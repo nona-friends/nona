@@ -486,3 +486,41 @@ check(()=>{window._width=301.125;window._height=220.25;window._render(true);});
         );
     },
 );
+
+test(
+    "GUI native appearance records must follow one matching control even on repaint",
+    { skip: !canRunGuiProbe },
+    () => {
+        const result = runGuiProbe(
+            guiControlProbe(
+                guiWrapper +
+                    `
+const entry=new Element('entry',{appearance:{color:'#abcdef'}});
+const w=new Window().setRoot(new Element('column',{},[entry,new Element('button')])).open();
+const packet=w._scenePacket;
+let style=160;
+while(style<packet.length&&packet[style]!==18)style+=32;
+if(style>=packet.length||packet[style-32]!==11||packet[style+32]!==10)throw Error('order');
+function reject(p){
+ for(const repaint of [0,1]){
+   p[12]=repaint;
+   if(globalThis.guiNative(p)!==-3)throw Error('malformed style');
+ }
+}
+for(const prev of [3,15,18]){
+ const p=packet.slice();p[style-32]=prev;reject(p);
+}
+for(const field of [1,2,4,6,30]){
+ const p=packet.slice();p[style+field]=field===1?0:1;reject(p);
+}
+const first=packet.slice();first.copyWithin(160,style,style+32);reject(first);
+const duplicate=packet.slice();duplicate.copyWithin(style+32,style,style+32);reject(duplicate);
+w.dispose();console.log('validated');
+`,
+                false,
+            ),
+        );
+        assert.equal(result.status, 0, result.stderr + result.stdout);
+        assert.equal(result.stdout, "validated\n");
+    },
+);

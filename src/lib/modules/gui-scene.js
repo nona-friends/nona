@@ -1,6 +1,7 @@
 import {
     state,
     sceneRole,
+    appearanceStates,
     scrollBars,
     hasPangoSeparators,
     textLayoutFlags,
@@ -413,11 +414,118 @@ export function editAccessibleScenePacket(candidate, previous, element, props) {
     sceneAccessibility.set(packet, { submission: result, indices, end: bytes });
     return result;
 }
+// Lower the validated appearance snapshot at the GTK packet boundary. Each
+// state has the same selector specificity on each target, so source order
+// resolves simultaneous states per property without enumerating combinations.
+const gtkAppearanceNames = {
+    background: "background-color",
+    color: "color",
+    borderColor: "border-color",
+    radius: "border-radius",
+    borderWidth: "border-width",
+    fontSize: "font-size",
+    fontWeight: "font-weight",
+    fontFamily: "font-family",
+    fontStyle: "font-style",
+    minWidth: "min-width",
+    minHeight: "min-height",
+    padding: "padding",
+};
+const gtkAppearanceStates = {
+    normal: "",
+    checked: ":checked",
+    focus: ":focus-within",
+    hover: ":hover",
+    pressed: ":active",
+    disabled: ":disabled",
+};
+function controlAppearanceCss(kind, appearance) {
+    let css = "";
+    const root =
+        kind === "toggle"
+            ? "checkbutton"
+            : kind === "dropdown"
+              ? "menubutton > button"
+              : kind === "password"
+                ? "entry"
+                : kind;
+    for (const stateName of appearanceStates) {
+        const style =
+            stateName === "normal"
+                ? { ...appearance, ...appearance.normal }
+                : appearance[stateName];
+        if (!style) continue;
+        let box = "",
+            ink = "",
+            fill = "",
+            edge = "";
+        for (const key of Object.keys(style)) {
+            if (appearanceStates.includes(key)) continue;
+            let value = style[key];
+            if (key === "fontFamily") value = '"' + value + '"';
+            else if (key === "padding") value = value.join("px ") + "px";
+            else if (
+                [
+                    "radius",
+                    "borderWidth",
+                    "fontSize",
+                    "minWidth",
+                    "minHeight",
+                ].includes(key)
+            )
+                value += "px";
+            const declaration = gtkAppearanceNames[key] + ":" + value + ";";
+            if (key === "background")
+                fill += declaration + "background-image:none;";
+            else if (key === "color" || key.startsWith("font"))
+                ink += declaration;
+            else if (key === "borderWidth")
+                edge += declaration + "border-style:solid;";
+            else if (key === "borderColor" || key === "radius")
+                edge += declaration;
+            else box += declaration;
+        }
+        const suffix = gtkAppearanceStates[stateName],
+            target = root + suffix,
+            surface = fill + edge + ink + box;
+        // Don't restyle selection, caret, check glyphs or focus outlines.
+        // Keep editable descendants free of the outer border and padding.
+        if (kind !== "list" && surface) css += target + "{" + surface + "}";
+        if (kind === "toggle" && (fill || edge || ink))
+            css += target + " > check{" + fill + edge + ink + "}";
+        if (kind === "entry" || kind === "password" || kind === "textview") {
+            if (fill || ink) css += target + " text{" + fill + ink + "}";
+        } else if (kind !== "list" && ink) {
+            css += target + " label{" + ink + "}";
+            if (kind === "dropdown") css += target + " arrow{" + ink + "}";
+        }
+        if (kind === "dropdown" || kind === "list") {
+            const row =
+                "list > row" + (stateName === "checked" ? ":selected" : suffix);
+            if (surface) css += row + "{" + surface + "}";
+            if (ink) css += row + " label{" + ink + "}";
+            if (stateName === "normal" && (fill || ink))
+                css += "list, popover > contents{" + fill + ink + "}";
+        }
+    }
+    return css;
+}
 export function scenePacket(result, session) {
     if (result.writer) return result.writer.finish(result, session);
     const assets = { executable: null };
     serviceScene();
-    for (const c of result.controls || []) result.commands.push(c);
+    for (const c of result.controls || []) {
+        result.commands.push(c);
+        if (c.appearance) {
+            const text = controlAppearanceCss(c.kind, c.appearance);
+            if (text)
+                result.commands.push({
+                    op: 18,
+                    args: [c.args[0], c.args[1]],
+                    text,
+                });
+        }
+    }
     if (result.pointers)
         for (const c of result.pointers) result.commands.push(c);
     if (result.commands.length > 16384)

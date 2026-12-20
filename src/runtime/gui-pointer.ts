@@ -127,6 +127,8 @@ function pointerTables(b: RuntimeBuilder, C: typeof GuiControl) {
         a.load("rax", { base: "rdx" }, 32);
         a.cmp("rax", 10);
         a.jcc("b", next);
+        a.cmp("rax", 18);
+        a.jcc("e", next);
         a.add("r8", 1);
         a.cmp("rax", 15);
         a.jcc("ne", next);
@@ -174,6 +176,8 @@ function pointerTables(b: RuntimeBuilder, C: typeof GuiControl) {
         a.load("rax", f(0), 32);
         a.cmp("rax", 10);
         a.jcc("b", skip);
+        a.cmp("rax", 18);
+        a.jcc("e", skip);
         a.load("r11", slot(80));
         a.cmp("rax", 15);
         a.jcc("ne", control);

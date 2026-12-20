@@ -1074,9 +1074,41 @@ layout. Native GTK minimums can exceed the content allocation and are clipped
 by the control viewport. Controls form an overlay above the Cairo scene, in
 retained traversal order; Cairo content does not paint over native controls.
 Ancestor scroll offsets and rectangular clipping apply to the control viewport.
-Native widgets retain the system theme, fonts and corner treatment; the precise
-text/font/drawing properties documented above apply to rendered text/drawing
-elements. Rounded ancestor clipping of native controls is rectangular for now.
+Native widgets use the system theme by default. Set the optional `appearance`
+object to override supported presentation properties on a native control.
+Consumers can detect this API via `capabilities.controlAppearance` from
+`nona:gui`.
+The frozen `capabilities.controlAppearanceFields` and
+`capabilities.controlAppearanceStates` arrays list the supported fields and
+states. An appearance can supply any of the following fields directly or in
+a state object.
+
+- `background`, `color`, `borderColor` accept GUI hex colors.
+- `radius`, `borderWidth`, `minWidth`, `minHeight` and `padding` use nonnegative
+  logical pixels. Padding accepts a number or four values in top, right,
+  bottom, left order. Normal content minima plus padding and borders set a
+  floor for automatic control sizes within the element's constraints.
+  Explicit bounds still clip. Interaction states never move scene hit boxes.
+- `fontSize` starts at one logical pixel. `fontWeight` accepts integers from
+  100 through 1000. `fontStyle` is `normal` or `italic`. `fontFamily` names one
+  installed family (up to 256 UTF-16 units, excluding control characters,
+  double quotes and backslashes). GTK resolves missing fonts.
+
+For each property the last applicable value wins in this order — direct
+fields, `normal`, `checked`, `focus`, `hover`, `pressed`, `disabled`. For example,
+`appearance: { color: "#223344", hover: { color: "#112233" }, pressed: { radius: 4 } }`
+keeps the hover color while pressed under the pointer. GTK supplies the native
+states, including focus within an editor, checked toggles and selected rows.
+A widget that never enters a state ignores that override. The GTK backend
+targets native descendants including indicators, editable text, dropdown
+triggers and rows. It leaves native focus outlines and text selection intact.
+Adapters translate framework styles into these values outside Nona.
+
+The object and its nested values are copied and frozen. Each update replaces
+the complete appearance atomically with the scene. A failed update retains
+the previous appearance and `appearance: null` restores the theme.
+See the [appearance example](../site/samples/gui-appearance.linux.mjs).
+Rounded ancestor clipping of native controls is rectangular for now.
 
 Control properties add `text`, `enabled` (default true), `accessibleName` and,
 for toggles, `checked` (default false). `role` may assert the kind's native role:
