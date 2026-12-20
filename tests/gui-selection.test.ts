@@ -398,6 +398,44 @@ test("GUI dependent repository/branch replacement preserves only surviving ident
 });
 
 test(
+    "GUI dropdown final item uses only the live caption provider with and without styling",
+    { skip: !canRunGuiProbe },
+    () => {
+        const result = runGuiProbe(
+            guiControlProbe(
+                guiWrapper +
+                    `
+let selectionPoller; globalThis.__nonaIoLoop=p=>{selectionPoller=p};
+const items=[];
+for(let i=1;i<=256;i++)items.push({id:'id'+i,label:'Choice '+i});
+const dropdown=new Element('dropdown',{items});
+const w=new Window().setRoot(dropdown).open();
+const stat=globalThis.guiControlStat;
+function selectLast(styled){
+    const added=stat(208), removed=stat(216);
+    globalThis.guiSelect(16,256);
+    const count=styled?2:0;
+    if(stat(216)-removed!==count || stat(208)-added!==count)throw Error('wrong caption provider count');
+    const n=selectionPoller.poll(0);
+    for(let i=0;i<n;i++)selectionPoller.run(i);
+    if(dropdown.properties.selectedId!=='id256')throw Error('last choice lost');
+}
+selectLast(false);
+dropdown.update({selectedId:null,appearance:{color:'#123456'}});
+selectLast(true);
+w.dispose();
+console.log('final caption');
+`,
+                false,
+                { selection: true, appearanceFailAt: 2 },
+            ),
+        );
+        assert.equal(result.status, 0, result.stderr + result.stdout);
+        assert.equal(result.stdout, "final caption\n");
+    },
+);
+
+test(
     "GUI dropdown reserves native scrollbar width only when committed rows exceed the height cap",
     { skip: !canRunGuiProbe },
     () => {

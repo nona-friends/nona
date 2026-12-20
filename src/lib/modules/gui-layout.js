@@ -76,6 +76,17 @@ function controlMinimum(p, axis) {
               (padding ? padding[0] + padding[2] : 0))
     );
 }
+function stretchMinimum(p, axis) {
+    const min = axis === 0 ? p.minWidth : p.minHeight;
+    if (!p.appearance) return min;
+    const padding =
+        axis === 0 ? p.padding[3] + p.padding[1] : p.padding[0] + p.padding[2];
+    return clamp(
+        controlMinimum(p, axis) + padding,
+        min,
+        axis === 0 ? p.maxWidth : p.maxHeight,
+    );
+}
 function extent(s, axis, available, availableWidth) {
     if (s.layoutFeatures & advancedTextLayout && axis === 1)
         return textTreeHeight(s, availableWidth, available);
@@ -187,7 +198,7 @@ function textTreeHeight(s, width, available) {
                 : !row &&
                     p.align === "stretch" &&
                     (q.width === undefined || q.width === "auto")
-                  ? clamp(cw, q.minWidth, q.maxWidth)
+                  ? clamp(cw, stretchMinimum(q, 0), q.maxWidth)
                   : extent(c, 0, cw);
         widths.push(w);
         if (row && q.width === "fill") fills++;
@@ -376,7 +387,6 @@ function placementRule(s, children, axis, initial, available) {
     const p = s.props,
         along = axis === 0 ? s.kind === "row" : s.kind === "column",
         name = axis === 0 ? "width" : "height",
-        minName = axis === 0 ? "minWidth" : "minHeight",
         maxName = axis === 0 ? "maxWidth" : "maxHeight";
     let fills = 0,
         variable = along
@@ -397,7 +407,7 @@ function placementRule(s, children, axis, initial, available) {
             !along &&
             p.align === "stretch" &&
             (q[name] === undefined || q[name] === "auto")
-                ? fillMeasureRule(q[minName], q[maxName])
+                ? fillMeasureRule(stretchMinimum(q, axis), q[maxName])
                 : axis === 0
                   ? c.width
                   : c.height;
@@ -1116,7 +1126,12 @@ export function scene(
             controlBounds.push(frame);
         }
         if (layered) {
-            frame.visible = sceneClip(inheritedClip, x, y, w, h);
+            // Clip before covering logical pixels so disjoint regions stay
+            // empty. GTK, the pointer packet and managed routing share it.
+            frame.visible = deviceBounds(
+                sceneClip(inheritedClip, x, y, w, h),
+                1,
+            );
             if (frame.control || p.pointerEvents || p.scroll)
                 hitOrder.push({ element, region: frame.visible });
             if (p.pointerEvents) push(15);
@@ -1353,7 +1368,7 @@ export function scene(
                             : !row &&
                                 p.align === "stretch" &&
                                 (q.width === undefined || q.width === "auto")
-                              ? clamp(cw, q.minWidth, q.maxWidth)
+                              ? clamp(cw, stretchMinimum(q, 0), q.maxWidth)
                               : extent(childState, 0, cw),
                     sh =
                         column && q.height === "fill"
@@ -1361,7 +1376,7 @@ export function scene(
                             : !column &&
                                 p.align === "stretch" &&
                                 (q.height === undefined || q.height === "auto")
-                              ? clamp(ch, q.minHeight, q.maxHeight)
+                              ? clamp(ch, stretchMinimum(q, 1), q.maxHeight)
                               : extent(childState, 1, ch, sw);
                 // One flat scratch array retains each validated state and size;
                 // later passes need neither a WeakMap lookup nor a pair per child.
@@ -1471,9 +1486,12 @@ export function scene(
             if (layered) {
                 for (let i = 0; i < bars.length; i += 2) {
                     const r = bars[i],
-                        track = sceneClip(clip, r[0], r[1], r[2], r[3]);
+                        track = deviceBounds(
+                            sceneClip(clip, r[0], r[1], r[2], r[3]),
+                            1,
+                        );
                     if (track.width && track.height) {
-                        hitOrder.push({ element, region: track });
+                        hitOrder.push({ element, region: track, axis: i / 2 });
                         push(19, [track.x, track.y, track.width, track.height]);
                     }
                 }
@@ -1604,7 +1622,13 @@ export function deviceBounds(bounds, scale) {
     return {
         x,
         y,
-        width: Math.ceil((bounds.x + bounds.width) * scale) - x,
-        height: Math.ceil((bounds.y + bounds.height) * scale) - y,
+        width:
+            bounds.width > 0
+                ? Math.ceil((bounds.x + bounds.width) * scale) - x
+                : 0,
+        height:
+            bounds.height > 0
+                ? Math.ceil((bounds.y + bounds.height) * scale) - y
+                : 0,
     };
 }

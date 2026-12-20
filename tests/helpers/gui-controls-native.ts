@@ -50,7 +50,7 @@ export function guiControlProbe(
         });
     }
     const m = (offset: number) => ({ rip: "gui.test.input", addend: offset });
-    b.data("gui.test.input", new Uint8Array(264), ".data");
+    b.data("gui.test.input", new Uint8Array(288), ".data");
     b.data("gui.test.objects", new Uint8Array(65536), ".data");
     b.data(
         "gui.test.text",
@@ -133,7 +133,14 @@ export function guiControlProbe(
             a.label(done);
         });
         replace("gtk_style_context_add_provider", (a) => bump(a, 208));
-        replace("gtk_style_context_remove_provider", (a) => bump(a, 216));
+        replace("gtk_style_context_remove_provider", (a) => {
+            // Only a handle issued by gtk_css_provider_new can be detached.
+            a.sub("rsi", 0x10001);
+            a.load("rax", m(200));
+            a.cmp("rsi", "rax");
+            failIf(a, "ae");
+            bump(a, 216);
+        });
         replace("g_object_unref", (a) => {
             const done = a.unique("done");
             a.cmp("rdi", 0x10000);
@@ -260,6 +267,8 @@ export function guiControlProbe(
             a.shl("rax", 4);
             a.lea("r10", { rip: "gui.test.objects" });
             a.add("rax", "r10");
+            if (options.layered && name === "gtk_fixed_new")
+                a.store(m(264), "rax");
         });
     replace("g_object_ref_sink", (a) => a.mov("rax", "rdi"));
     replace("g_utf8_validate", (a) => a.mov("rax", 1));
@@ -314,6 +323,14 @@ export function guiControlProbe(
             a.cmp("rdi", guiProbeAccessibilityObject);
             a.jcc("e", peer);
             bump(a, 104);
+            if (options.layered && name === "gtk_widget_set_size_request") {
+                // A transparent blocker is sized immediately after creation.
+                a.load("rax", m(264));
+                a.cmp("rax", "rdi");
+                a.jcc("ne", peer);
+                a.store(m(272), "rsi");
+                a.store(m(280), "rdx");
+            }
             a.label(peer);
         });
     if (options.verifyTextPlacement) {

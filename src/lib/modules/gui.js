@@ -17,7 +17,7 @@ import {
     publishBounds,
     sceneInputBounds,
 } from "nona:internal/gui-elements";
-import { scene } from "nona:internal/gui-layout";
+import { scene, deviceBounds } from "nona:internal/gui-layout";
 import {
     scenePacket,
     createSceneWriter,
@@ -970,13 +970,16 @@ export class Window {
                         bounds.width,
                         bounds.height,
                     );
+                const allocation = result.layered
+                    ? deviceBounds(bounds, 1)
+                    : bounds;
                 const args = [
                     s.id,
                     epoch,
-                    bounds.x,
-                    bounds.y,
-                    bounds.width,
-                    bounds.height,
+                    allocation.x,
+                    allocation.y,
+                    allocation.width,
+                    allocation.height,
                     kind >= 6 ? selectionOrdinal(p) : p.checked ? 1 : 0,
                     p.enabled ? 1 : 0,
                     s.revision,
@@ -1287,12 +1290,17 @@ export class Window {
             y >= r[1] &&
             x < r[0] + r[2] &&
             y < r[1] + r[3];
+        let trackAxis;
         const hit = () => {
             if (scene.hitOrder) {
                 for (let i = scene.hitOrder.length - 1; i >= 0; i--) {
-                    const { element, region: r } = scene.hitOrder[i];
-                    if (inside([r.x, r.y, r.width, r.height], event.x, event.y))
+                    const { element, region: r, axis } = scene.hitOrder[i];
+                    if (
+                        inside([r.x, r.y, r.width, r.height], event.x, event.y)
+                    ) {
+                        trackAxis = axis;
                         return element;
+                    }
                 }
                 return null;
             }
@@ -1366,8 +1374,20 @@ export class Window {
                 const track = bars[axis * 2],
                     thumb = bars[axis * 2 + 1],
                     coordinate = axis === 0 ? event.x : event.y;
-                if (!inside(track, event.x, event.y)) continue;
-                if (inside(thumb, event.x, event.y))
+                if (
+                    scene.hitOrder
+                        ? trackAxis !== axis
+                        : !inside(track, event.x, event.y)
+                )
+                    continue;
+                // The winning track already covers the cross axis. Keep drag
+                // travel fractional even when the thumb owns an edge pixel.
+                if (
+                    scene.hitOrder
+                        ? coordinate >= Math.floor(thumb[axis]) &&
+                          coordinate < Math.ceil(thumb[axis] + thumb[axis + 2])
+                        : inside(thumb, event.x, event.y)
+                )
                     this._scrollDrag = {
                         element,
                         axis,

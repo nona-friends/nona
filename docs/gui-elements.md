@@ -1095,8 +1095,9 @@ directly or in a state object.
 - `radius`, `borderWidth`, `minWidth`, `minHeight` and `padding` use nonnegative
   logical pixels. Padding accepts a number or four values in top, right,
   bottom, left order. Normal content minima plus padding and borders set a
-  floor for automatic control sizes within the element's constraints.
-  Explicit bounds still clip. Interaction states never move scene hit boxes.
+  floor for automatic control sizes, including cross-axis stretch, within
+  the element's minimum and maximum constraints. Explicit bounds still clip.
+  Interaction states never move scene hit boxes.
 - `fontSize` starts at one logical pixel. `fontWeight` accepts integers from
   100 through 1000. `fontStyle` is `normal` or `italic`. `fontFamily` names one
   installed family (up to 256 UTF-16 units, excluding control characters,
@@ -1156,6 +1157,11 @@ their own surface.
 
 Layout intersects rectangular control viewports, hit regions and accessible
 bounds with the same inherited clip. Rounded Cairo clips affect paint only.
+In scene order GTK and scene input share whole logical pixels. After clipping,
+layout rounds the left and top edges down and the right and bottom edges up.
+Empty intersections stay empty. Right and bottom edges are exclusive, and
+paint order resolves overlaps in a shared pixel. Public layout bounds and
+Cairo drawing coordinates retain their fractional values.
 The renderer rebuilds layered packets even for resize, text and scroll edits.
 It stages the recordings and hit regions before publishing them together with
 the controls. Reordering keeps the same attached GTK widgets and editing state.

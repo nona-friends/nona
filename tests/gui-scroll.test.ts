@@ -369,6 +369,68 @@ test("wheel and surface deltas select the innermost movable owner and Shift scro
     window.dispose();
 });
 
+test("fractional scene targets share clipped pixel edges with wheel and track routing", () => {
+    const m = managed(),
+        entry = new m.Element("entry", { x: -0.5, width: 110, height: 200 }),
+        scroll = new m.Element(
+            "column",
+            {
+                x: 0.75,
+                y: 0.25,
+                scroll: true,
+                width: 100.5,
+                height: 80.5,
+            },
+            [entry],
+        ),
+        cover = new m.Element("drawing", {
+            x: 10.25,
+            y: 9.75,
+            width: 0.5,
+            height: 4.5,
+            pointerEvents: true,
+        }),
+        root = new m.Element("stack", {}, [scroll, cover]),
+        w = new m.Window({ stacking: "scene" }).setRoot(root).open();
+    const rect = (op: number, slot: number) => {
+        const p = w._scenePacket;
+        for (let i = 0; i < p[10]; i++)
+            if (p[160 + 32 * i] === op)
+                return Array.from(
+                    new Float64Array(p.buffer, 648 + 128 * i + 8 * slot, 4),
+                );
+        assert.fail("missing opcode " + op);
+    };
+    const input = (code: number, x: number, y: number) =>
+        m.deliverEvent({
+            session: w._session,
+            code,
+            x,
+            y,
+            dx: 0,
+            dy: 5,
+            value: 1,
+        });
+    assert.equal(cover.bounds.width, 0.5);
+    assert.deepEqual(rect(15, 2), [10, 9, 1, 6]);
+    assert.deepEqual(rect(11, 2), [0, 0, 111, 201]);
+    assert.deepEqual(rect(11, 9), [0, 0, 102, 81]);
+    assert.deepEqual(rect(19, 0), [0, 70, 92, 11]);
+    input(15, 10, 9);
+    input(15, 10.9, 14.9);
+    assert.equal(scroll.viewport.scrollY, 0);
+    input(15, 11, 10);
+    input(15, 10, 15);
+    assert.equal(scroll.viewport.scrollY, 10);
+    cover.update({ width: 0 });
+    assert.equal(rect(15, 2)[2], 0);
+    input(15, 10, 10);
+    assert.equal(scroll.viewport.scrollY, 15);
+    input(16, 101.75, 60);
+    assert.ok(scroll.viewport.scrollY > 15);
+    w.dispose();
+});
+
 test("layered scroll tracks, wheel ownership and control clips follow nested paint order", () => {
     const m = managed(),
         entry = new m.Element("entry", { width: 200, height: 120 }),

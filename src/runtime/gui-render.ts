@@ -726,6 +726,15 @@ function sceneRenderer(b: RuntimeBuilder) {
         a.jcc("ne", invalid);
         a.lea("r11", command(11));
         a.label(checkDimensions);
+        // Layered targets are clipped and rounded outwards by layout. Never
+        // let a fractional packet give GTK a smaller target than the hit table.
+        for (const disp of [-16, -8, 0, 8]) {
+            a.movsd("xmm0", { base: "r11", disp });
+            a.cvttsd2si("rdx", "xmm0");
+            a.cvtsi2sd("xmm1", "rdx");
+            a.ucomisd("xmm0", "xmm1");
+            a.jcc("ne", invalid);
+        }
         for (const disp of [0, 8]) {
             a.load("rdx", { base: "r11", disp });
             a.test("rdx", "rdx");

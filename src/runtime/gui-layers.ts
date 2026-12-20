@@ -67,6 +67,8 @@ export function guiLayers(b: RuntimeBuilder) {
         a.jcc("e", fail);
         a.store(slot(88), "rax");
         a.load("r10", slot(72));
+        // gui.render validated integral extents from the covered edges.
+        // These conversions are exact for every target in the hit table.
         a.movsd("xmm0", f(24));
         a.cvttsd2si("rdx", "xmm0");
         a.movsd("xmm0", f(32));

@@ -943,6 +943,48 @@ w.close();w.open();cap(2);console.log('reopen',pixel(-1)>40);w.dispose();cap(0);
         },
     );
 
+test("GUI cross-axis stretch respects automatic appearance minima and element constraints", () => {
+    const m = managed();
+    for (const [kind, axis, max] of [
+        ["row", "height", "maxHeight"],
+        ["column", "width", "maxWidth"],
+    ] as const) {
+        const appearance = {
+                normal: {
+                    minHeight: 60,
+                    minWidth: 60,
+                    padding: 5,
+                    borderWidth: 2,
+                },
+                hover: { minHeight: 120, minWidth: 120 },
+            },
+            auto = new m.Element("button", { appearance }),
+            capped = new m.Element("button", {
+                appearance,
+                [axis]: "auto",
+                [max]: 50,
+            }),
+            fixed = new m.Element("button", { appearance, [axis]: 30 }),
+            root = new m.Element(kind, { align: "stretch", [axis]: 40 }, [
+                auto,
+                capped,
+                fixed,
+            ]),
+            w = new m.Window().setRoot(root).open();
+        assert.equal(auto.bounds[axis], 74);
+        assert.equal(capped.bounds[axis], 50);
+        assert.equal(fixed.bounds[axis], 30);
+        const plan = m.state(root).layout;
+        const place = axis === "width" ? plan.xs : plan.ys;
+        assert.deepEqual(Array.from(place(35)), [74, 0, 50, 0, 30, 0]);
+        root.update({ [axis]: 85 });
+        assert.equal(auto.bounds[axis], 85);
+        assert.equal(capped.bounds[axis], 50);
+        assert.equal(fixed.bounds[axis], 30);
+        w.dispose();
+    }
+});
+
 test("GUI appearance snapshots validate nested fields and order simultaneous states", () => {
     const m = managed(),
         padding = [2, 3, 4, 5],

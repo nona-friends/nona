@@ -329,6 +329,7 @@ function callbacks(b: RuntimeBuilder) {
         // During commit the old provider is already detached.
         a.store(slot(56), "rdx");
         a.store(slot(64), "rcx");
+        load(a, 48); // R10 was advanced into the selection snapshot.
         a.load("rdx", f(C.appearance));
         const plain = a.unique("plain");
         a.test("rdx", "rdx");

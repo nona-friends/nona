@@ -256,7 +256,7 @@ test("layered accessible text and pointer bounds follow the same nested clip acr
         }),
         root = new m.Element(
             "stack",
-            { clip: true, x: 5, width: 60, height: 20 },
+            { clip: true, x: 5.75, width: 60.5, height: 20.25 },
             [entry, text],
         ),
         w = new m.Window({ stacking: "scene" }).setRoot(root).open();
@@ -269,7 +269,7 @@ test("layered accessible text and pointer bounds follow the same nested clip acr
             list = peers(p);
         assert.equal(list.length, 1);
         const { x, y, width, height } = list[0]!;
-        assert.deepEqual([x, y, width, height], [5, 0, 60, 20]);
+        assert.deepEqual([x, y, width, height], [5, 0, 62, 21]);
         const index = Array.from(
             { length: p[10]! },
             (_, i) => p[160 + i * 32],
