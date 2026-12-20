@@ -1,0 +1,73 @@
+Source: 00d3a8a755998e3ed954deb58ee8f4004df85b01
+Windows x64; Node v26.9.0; NONA_GC_STRESS_SCOPE=all
+TEMP and TMP: checkout-local work/review-717/tmp
+Build: npm run build (exit 0)
+
+node --test --test-concurrency=1 --test-name-pattern='guarded|record-return|completed allocation|scalar diagnostics|scalar replacement' dist/tests/scalar-replacement.test.js dist/tests/inlining.test.js dist/tests/scalar-replacement-diagnostics.test.js dist/tests/object-allocation-counter.test.js
+
+✔ this, arguments and new.target of inlined and guarded callees (10947.7217ms)
+✔ record-return witness and alias/exception controls agree with Node in both GC modes (61040.0871ms)
+ℹ {"name":"record","gcStress":false,"output":"400\n","allocations":1070}
+ℹ {"name":"scalar","gcStress":false,"output":"400\n","allocations":1064}
+ℹ {"name":"alias","gcStress":false,"output":"2210\n","allocations":1090}
+ℹ {"name":"exceptional","gcStress":false,"output":"400\n","allocations":1090}
+ℹ {"name":"record0","gcStress":false,"output":"0\n","allocations":1070}
+ℹ {"name":"scalar0","gcStress":false,"output":"0\n","allocations":1064}
+ℹ {"name":"sales","gcStress":false,"output":"620\n","allocations":8404}
+ℹ {"name":"salesAlias","gcStress":false,"output":"620\n","allocations":8414}
+ℹ {"name":"sales1","gcStress":false,"output":"0\n","allocations":8393}
+ℹ {"name":"salesAlias1","gcStress":false,"output":"0\n","allocations":8400}
+ℹ {"name":"sales0","gcStress":false,"output":"0\n","allocations":8389}
+ℹ {"name":"salesAlias0","gcStress":false,"output":"0\n","allocations":8394}
+ℹ {"name":"record","gcStress":true,"output":"400\n","allocations":1070}
+ℹ {"name":"scalar","gcStress":true,"output":"400\n","allocations":1064}
+ℹ {"name":"alias","gcStress":true,"output":"2210\n","allocations":1090}
+ℹ {"name":"exceptional","gcStress":true,"output":"400\n","allocations":1090}
+ℹ {"name":"record0","gcStress":true,"output":"0\n","allocations":1070}
+ℹ {"name":"scalar0","gcStress":true,"output":"0\n","allocations":1064}
+ℹ {"name":"sales","gcStress":true,"output":"620\n","allocations":8404}
+ℹ {"name":"salesAlias","gcStress":true,"output":"620\n","allocations":8414}
+ℹ {"name":"sales1","gcStress":true,"output":"0\n","allocations":8393}
+ℹ {"name":"salesAlias1","gcStress":true,"output":"0\n","allocations":8400}
+ℹ {"name":"sales0","gcStress":true,"output":"0\n","allocations":8389}
+ℹ {"name":"salesAlias0","gcStress":true,"output":"0\n","allocations":8394}
+✔ completed allocation counter: alloc, raw slow and raw fast each count once (502.4342ms)
+✔ scalar diagnostics and rewriting agree on a raw guarded record join (2.2693ms)
+✔ scalar diagnostics classify surviving sites and preserve default compilation (31.0803ms)
+✔ scalar diagnostics inspect the optimized caller after guarded scalar replacement (10.0544ms)
+✔ scalar diagnostics include handler flow without blanket rejection of try (3.9995ms)
+✔ scalar replacement: guarded inline records lose only the caller allocation (28.6835ms)
+✔ scalar replacement: guarded records keep observable materialization (62.9312ms)
+✔ scalar replacement: guarded negative fixtures agree with Node in both GC modes (82539.3418ms)
+✔ scalar replacement: non-escaping literals lose their allocation (6.1641ms)
+✔ scalar replacement: replaced literals compute the same values (6961.6882ms)
+✔ scalar replacement: escaping literals keep their allocation (12.4988ms)
+✔ scalar replacement: escaping literals behave as before (7000.9065ms)
+✔ scalar replacement: missing keys read inherited getters (6491.364ms)
+✔ scalar replacement: initializers keep their order and exceptions (6963.5449ms)
+✔ scalar replacement: with and direct eval (6609.5466ms)
+ℹ tests 17
+ℹ suites 0
+ℹ pass 17
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 191592.9509
+
+node --test --test-concurrency=1 --test-name-pattern='^inlined record:' dist/tests/inlining.test.js
+
+✔ inlined record: allocation disappears while guard, fallback and deferred reads remain (15019.5673ms)
+✔ inlined record: rebound getter fallback stays at each read, after intervening effects (7485.3701ms)
+✔ inlined record: initializer order and throwing fallback are preserved (6943.8904ms)
+✔ inlined record: aliases at joins and alternating fallback generations (7517.5977ms)
+✔ inlined record: managed fields stay rooted across allocating calls (7642.3136ms)
+✔ inlined record: CSV application removes the parseSale allocation only in summarize (9905.3469ms)
+ℹ tests 6
+ℹ suites 0
+ℹ pass 6
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 55466.2984

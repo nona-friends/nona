@@ -231,6 +231,61 @@ and Node/native behavior with GC stress. Post-generation test instrumentation
 counts fast admissions and completed array/backing allocations independently
 of elapsed time; see the [benchmark protocol](../bench/README.md#numeric-array-pipelines).
 
+### Guarded record scalar replacement (#717)
+
+[`scalar-replacement.ts`](../src/ir/scalar-replacement.ts) also handles the
+measured case of a small record-returning helper inlined into local own-key
+reads. Its producer is the guarded inliner; its consumers are the ordinary
+copy/liveness passes and every native backend. The fallback `invoke` and the
+original callable helper retain materialization. See the
+[investigation and measurement protocol](object-allocation-investigation-717.md).
+
+The additional preconditions are deliberately narrow:
+
+- The allocation has static own data keys and a combined `literal` value table;
+  its initializers have already run in source order. Arrays and incremental
+  literal construction use only the existing scalar-replacement rules.
+- The copy-closed alias set has exactly one additional definition: an `invoke`
+  in the false successor of its matching `isFunctionCode` guard. The true
+  successor reaches the allocation without passing through that fallback.
+  Other allocations, constants, arbitrary calls and conflicting joins reject it.
+- Every object use is a constant own-key get, literal initialization, copy or
+  TDZ check. At most eight property reads qualify, bounding added CFG growth.
+  Escape, capture, identity observation, alias mutation, missing/inherited keys
+  and dynamic keys retain materialization. Getter literals never qualify.
+- The containing function has no handlers, exceptional successors or generator
+  suspension. The original scalar pass can still optimize proven local literals
+  inside a try; this extension excludes even apparently harmless handlers.
+
+The forward analysis distinguishes current virtual objects, stale generations,
+materialized fallback results, uninitialized bindings and other definitions.
+At each allocation it invalidates aliases of the previous virtual generation;
+every read must contain only current/fallback states. Copies snapshot both the
+Value and a fresh Boolean provenance slot. Field slots are refreshed at each
+allocation, after its initializer expressions. Virtual reads copy the matching
+field; materialized reads execute the **original property operation at its
+original point**, behind a provenance branch. Thus fallback getters, proxies,
+external mutation, repeated reads and throws are never eagerly projected at a
+join. A fallback result may be a primitive or undefined; its original get still
+throws or boxes normally. No object is materialized from virtual fields later.
+
+The inliner previews small consumers of literal-returning helpers. When their
+own inlining/cleanup removes an allocation, it retains calls to those consumers
+rather than copying their older body into a caller. This keeps inline depth one
+and existing growth budgets: otherwise `main` could execute an old consumer
+snapshot that still calls the allocating helper, despite a removed allocation
+in the separately optimized consumer. Allocation-count regressions check that
+the optimized path actually executes.
+
+[`tests/scalar-replacement.test.ts`](../tests/scalar-replacement.test.ts),
+[`tests/inlining.test.ts`](../tests/inlining.test.ts) and the
+[completed-allocation tests](../tests/object-allocation-counter.test.ts) check
+IR removal, retained materialization and Node agreement in ordinary/GC-stress
+modes. These are production tests, **not a Lean proof of escape analysis**.
+[`ProductionMoves.lean`](../verification/Nona/ProductionMoves.lean) covers the
+unchanged downstream copy/liveness contracts; it does not model the heap,
+provenance CFG fixed point, allocation elimination or operational exceptions.
+
 ### Numeric IR guarantee
 
 The binary operation's optional `numeric` annotation in

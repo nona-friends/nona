@@ -1,0 +1,103 @@
+name: Object allocation investigation
+on:
+    workflow_dispatch:
+    pull_request:
+        types: [opened, synchronize, reopened]
+        paths:
+            - "scripts/object-allocation-*.mjs"
+            - "bench/real/sales-summary.js"
+            - "tests/scalar-replacement.test.ts"
+            - "tests/inlining.test.ts"
+            - "tests/object-allocation-counter.test.ts"
+            - "tests/scalar-replacement-diagnostics.test.ts"
+            - "tests/helpers/object-allocation-counter.ts"
+            - "tests/helpers/object-allocation-cases.ts"
+            - "tests/helpers/gui-allocation-counter.ts"
+            - "src/ir/scalar-replacement.ts"
+            - "src/ir/inline.ts"
+            - ".github/workflows/object-allocation-investigation.yml"
+permissions:
+    contents: read
+concurrency:
+    group: object-allocation-${{ github.event.pull_request.number || github.ref }}
+    cancel-in-progress: false
+jobs:
+    comparison:
+        if: github.event_name == 'workflow_dispatch' || contains(github.head_ref, 'issue-717')
+        strategy:
+            max-parallel: 1
+            fail-fast: false
+            matrix:
+                os: [ubuntu-24.04, windows-latest]
+        runs-on: ${{ matrix.os }}
+        timeout-minutes: 60
+        steps:
+            - uses: actions/checkout@v4
+              with:
+                  ref: ${{ github.event.pull_request.head.sha || github.sha }}
+                  persist-credentials: false
+            - uses: actions/setup-node@v4
+              with:
+                  node-version: "26.9.0"
+            - run: npm ci
+            - run: npm run build
+            - name: Compare semantic regressions to Node in both GC modes
+              run: node --test --test-concurrency=1 dist/tests/scalar-replacement.test.js dist/tests/inlining.test.js dist/tests/scalar-replacement-diagnostics.test.js dist/tests/object-allocation-counter.test.js
+              env:
+                  NONA_GC_STRESS_SCOPE: all
+            - uses: actions/checkout@v4
+              with:
+                  ref: 228a644c4af8544b6e5f1094e669f06c27f3e986
+                  path: work/717-baseline
+                  persist-credentials: false
+            - name: Use identical measurement tooling and application input with the baseline compiler
+              shell: pwsh
+              run: |
+                  $files = @('scripts/object-allocation-investigation.mjs', 'tests/helpers/object-allocation-cases.ts', 'bench/real/sales-summary.js')
+                  foreach ($file in $files) {
+                      Copy-Item -LiteralPath $file -Destination (Join-Path 'work/717-baseline' $file)
+                  }
+            - run: npm ci
+              working-directory: work/717-baseline
+            - run: npm run build
+              working-directory: work/717-baseline
+            - name: Measure baseline on this runner
+              run: node scripts/object-allocation-investigation.mjs measure 1 ../object-allocation-before
+              working-directory: work/717-baseline
+            - name: Measure optimized compiler on the same unchanged workloads
+              run: node scripts/object-allocation-investigation.mjs measure 1 work/object-allocation
+            - name: Verify allocation attribution and retain timing/RSS distributions
+              run: node scripts/object-allocation-comparison.mjs work/object-allocation-before work/object-allocation work/object-allocation-comparison.json
+            - name: Write comparison medians to the job log
+              shell: pwsh
+              run: |
+                  $report = Get-Content work/object-allocation-comparison.json -Raw | ConvertFrom-Json
+                  foreach ($name in @('09_gc', 'log-scan', 'sales-summary', 'sales-summary-alias')) {
+                      $case = $report.workloads.$name
+                      [pscustomobject]@{
+                          workload = $name
+                          check = $case.after.check
+                          allocationsBefore = $case.before.allocations
+                          allocationsAfter = $case.after.allocations
+                          medianSecondsBefore = $case.before.runtimes.nona.wallSeconds.median
+                          medianSecondsAfter = $case.after.runtimes.nona.wallSeconds.median
+                          peakRssMiBBefore = $case.before.runtimes.nona.peakRssMiB.median
+                          peakRssMiBAfter = $case.after.runtimes.nona.peakRssMiB.median
+                      } | ConvertTo-Json -Compress
+                  }
+            - uses: actions/upload-artifact@v4
+              with:
+                  name: object-allocation-summary-${{ matrix.os }}-${{ github.sha }}
+                  path: work/object-allocation-comparison.json
+                  retention-days: 90
+                  if-no-files-found: error
+            - uses: actions/upload-artifact@v4
+              if: always()
+              with:
+                  name: object-allocation-${{ matrix.os }}-${{ github.sha }}
+                  path: |
+                      work/object-allocation
+                      work/object-allocation-before
+                      work/object-allocation-comparison.json
+                  retention-days: 90
+                  if-no-files-found: error
