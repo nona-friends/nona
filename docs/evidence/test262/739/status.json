@@ -3,6 +3,17 @@
     "issue": "https://github.com/nona-friends/nona/issues/739",
     "recordedAt": "2026-12-20T14:40:36.614Z",
     "status": "blocked-before-dispatch",
+    "deliveryScope": {
+        "kind": "partial",
+        "issueComplete": false,
+        "pullRequestIssueReference": "Part of #739",
+        "keepIssueOpen": true,
+        "includedWork": [
+            "Preserve recovered filtered v0.8.0 reports and their provenance and checksums.",
+            "Document unmeasured current status, historical comparison limits and the future audit procedure."
+        ],
+        "remainingWorkField": "remaining"
+    },
     "step2Complete": false,
     "test262Revision": "7ab7fafa0003f73fc85c1b95d88094d33f7eb8bd",
     "releaseCandidateCommit": null,
@@ -428,8 +439,10 @@
         "Reconcile raw evidence and summaries and document every regression disposition before step 3 publishes measured status."
     ],
     "commitStatus": {
-        "committed": false,
-        "reason": "git add failed: Permission denied creating clone/.git/worktrees/issue-739/index.lock outside the writable checkout.",
+        "committed": true,
+        "evidenceCommit": "92ec12d4d3b556799e8988ae124cf10f5609ab5a",
+        "documentationCommit": "0b499c1c3d9af72b80b37d7a6d185ef720cf4e0b",
+        "initialStagingFailure": "The evidence session initially could not create clone/.git/worktrees/issue-739/index.lock; the harness subsequently committed the evidence.",
         "bypassAttempted": false
     }
 }

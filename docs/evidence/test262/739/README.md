@@ -4,6 +4,27 @@
 checks and historical evidence recovery on 2026-12-20. It contains no current
 release-candidate conformance measurement and establishes no regression claims.
 
+## Partial delivery and pull request scope
+
+Part of #739
+
+This branch delivers historical evidence preservation and documentation of the
+unfinished audit status, comparison limits and future procedure. It does not
+complete #739. The harness-generated pull request must use the standalone issue
+reference above and leave #739 open when merged; it must not use a closing keyword.
+There is no existing pull request for this branch as of this review correction.
+The issue remains open with its existing harness claim and v0.46.0 milestone.
+
+The remaining work is the coverage/accounting infrastructure and hosted workflow,
+approved candidate pinning, complete Linux/Windows audits with separate Intl
+results, equivalent historical comparison, regression investigations, confirmed
+defect follow-ups, the separate Node/native witness appendix and final measured
+publication. The complete checklist remains in [status.json](status.json).
+Candidate execution must follow the owner's instruction below. This partial
+delivery does not authorize dependent issue work or release publication.
+
+## Prerequisite checks and retained evidence
+
 The inspected checkout is `efde1bc0bc163b0a9415a40b385638f5e59c4cc4`
 (`nona/issue-739`, package version `0.38.0`). The retained Test262 pin is
 `7ab7fafa0003f73fc85c1b95d88094d33f7eb8bd`. No release-candidate compiler SHA
@@ -24,10 +45,13 @@ Execution cannot proceed from this checkout:
 - This session cannot publish missing workflow code because pushing is explicitly
   prohibited. No hosted audit was dispatched and no local audit was substituted.
 
-The evidence could not be committed in this session: `git add` was denied when
-creating `clone/.git/worktrees/issue-739/index.lock` in the shared Git metadata
-outside the writable checkout. The files remain uncommitted. No permission or
-branch state was changed to bypass this filesystem restriction.
+The initial evidence session could not stage the files because `git add` was
+denied when creating `clone/.git/worktrees/issue-739/index.lock` in the shared Git
+metadata outside the writable checkout. The harness subsequently committed the
+evidence in `92ec12d4d3b556799e8988ae124cf10f5609ab5a` and the documentation
+in `0b499c1c3d9af72b80b37d7a6d185ef720cf4e0b`. That initial staging failure is
+historical, not a current uncommitted-file status. No permission or branch state
+was changed in the evidence session to bypass the restriction.
 
 The existing harness claim (`blocked`, `nona-agent:wip`), `enhancement` type,
 `complex`, `nona-agent` queue label and milestone were read back and preserved.
@@ -90,5 +114,5 @@ escaped-identifier, newline/parenthesis, receiver, sparse `findLast` and named
 RegExp-indices examples. Reference [#742](https://github.com/nona-friends/nona/issues/742)
 without implementing it or making it an audit prerequisite. Keep missing Intl
 locale/time-zone/calendar data separate from algorithm failures. Only confirmed
-unresolved defects warrant deduplicated follow-up issues. Step 3's publication of
-measured status remains pending.
+unresolved defects warrant deduplicated follow-up issues. Publication of measured
+results remains pending; this partial branch publishes prerequisite status only.

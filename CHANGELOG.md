@@ -2,9 +2,10 @@
 
 ## Unreleased
 
-- Publish the unfinished Test262 audit status, recovered filtered v0.8.0 evidence,
-  comparison limits and repeatable audit procedure; current Linux/Windows and
-  separate Intl measurements remain unavailable
+- Preserve filtered v0.8.0 Test262 evidence and document the unfinished audit
+  status, comparison limits and future audit procedure as partial work; #739
+  remains open, and current Linux/Windows and separate Intl measurements remain
+  unavailable
   ([#739](https://github.com/nona-friends/nona/issues/739)).
 
 - Fuse eligible dense Number `map` → `filter` → `reduce` pipelines after a

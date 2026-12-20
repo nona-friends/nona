@@ -2,6 +2,19 @@
 
 ## Current audit status — unfinished
 
+This branch is **partial work** for the audit:
+
+Part of #739
+
+Its scope is historical evidence preservation and documentation of the unfinished
+status, comparison limits and future procedure. It does not complete the issue.
+The pull request must retain this non-closing reference and leave #739 open.
+Coverage/accounting infrastructure, the hosted workflow, candidate pinning, both
+full platform audits, regression comparison and investigations, confirmed-defect
+follow-ups, the separate witness appendix and final measured publication remain
+outstanding. See the [integration scope](evidence/test262/739/README.md#partial-delivery-and-pull-request-scope)
+and the machine-readable `deliveryScope` and `remaining` fields in the status.
+
 As of 2026-12-20, [#739](https://github.com/nona-friends/nona/issues/739)
 has **no measured current release-candidate audit**. The preceding execution
 record is `blocked-before-dispatch`, not a successful audit. No candidate compiler
