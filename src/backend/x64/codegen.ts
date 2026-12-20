@@ -35,6 +35,12 @@ import {
 import { RootLayout as R } from "../../runtime/heap-layout.js";
 import { StackBudget } from "../../runtime/context-switch.js";
 import { FunctionLayout, FunctionKind } from "../../runtime/functions.js";
+import {
+    addProfile,
+    indexProfile,
+    profileOptionError,
+    type ProfileOptions,
+} from "./profile.js";
 import { addCoverage, type CoverageOptions } from "./coverage.js";
 import { renderListing } from "./listing.js";
 import {
@@ -98,11 +104,21 @@ export function generate(
         baseCache?: BaseImageCache;
         callStats?: boolean;
         coverage?: CoverageOptions;
+        profile?: ProfileOptions;
         listing?: boolean;
     } = {},
 ): NativeProgram {
     if (options.gcStress && gcStressDisabled)
         options = { ...options, gcStress: false };
+    if (options.profile) {
+        const error = profileOptionError(options);
+        if (error || !module.profile)
+            throw new Error(error ?? "Missing optimized profile map");
+        return addReadCacheReport(
+            addProfile(module, generateImage(module, options), options.profile),
+            options.propertyCache ?? {},
+        );
+    }
     if (!options.callStats && !options.coverage)
         return addReadCacheReport(
             generateImage(module, options),
@@ -199,6 +215,7 @@ function generateImage(
         baseCache?: BaseImageCache;
         callStats?: boolean;
         coverage?: CoverageOptions;
+        profile?: ProfileOptions;
         listing?: boolean;
     } = {},
 ): NativeProgram {
@@ -444,6 +461,7 @@ function generateImage(
         });
         return name;
     };
+    const profiles = options.profile ? indexProfile(module) : undefined;
     const globalProperties = module.globalProperties ?? [];
     if (!base) {
         preludeFunctions().forEach((fn) => emitFunction(fn));
@@ -526,6 +544,7 @@ function generateImage(
                 constantValue,
                 sourceRange,
                 finish,
+                profile: profiles?.get(fn),
                 options,
                 sourceName:
                     module.scripts?.[fn.source?.script ?? 0] ||
@@ -728,7 +747,16 @@ function generateImage(
             hostGlobal("__nonaFfiLastError", "rt.ffiLastError.code", 0);
         const host = emitFfi(
             hostFfi.map((h) => h.declaration),
-            { prefix: "hostffi", support: false },
+            {
+                prefix: "hostffi",
+                support: false,
+                runExitHook: options.profile
+                    ? (index) =>
+                          ["ExitProcess", "sys_exit"].includes(
+                              hostFfi[index]!.name,
+                          )
+                    : undefined,
+            },
         ).bundle;
         const internal = hostFfi.filter(
             (h) => h.declaration.dll === "nona.internal",

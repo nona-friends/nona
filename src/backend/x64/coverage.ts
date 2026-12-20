@@ -152,8 +152,70 @@ export function addCoverage(
         fixups: tableFixups,
         symbols: {},
     });
+    program.fragments.push(...fragments);
+    return addExitFile(
+        program,
+        options.directory,
+        "cov",
+        "coverage-",
+        "-0.json",
+        (a, write, digits) => {
+            const loop = a.unique("entry"),
+                last = a.unique("last");
+            a.lea("r10", { rip: "cov.table" });
+            a.load("rax", { base: "r10" });
+            a.store(slot(64), "rax");
+            a.add("r10", 8);
+            a.store(slot(56), "r10");
+            a.label(loop);
+            a.load("rax", slot(64));
+            a.test("rax", "rax");
+            a.jcc("e", last);
+            a.load("r10", slot(56));
+            a.load("r10", { base: "r10" });
+            a.load("r8", { base: "r10" });
+            a.lea("rdx", { base: "r10", disp: 8 });
+            write(a);
+            a.load("r10", slot(56));
+            a.load("r10", { base: "r10", disp: 8 });
+            a.load("rax", { base: "r10" });
+            digits(a);
+            a.mov("rdx", "r11");
+            a.mov("r8", "r9");
+            write(a);
+            a.load("r10", slot(56));
+            a.add("r10", 16);
+            a.store(slot(56), "r10");
+            a.load("rax", slot(64));
+            a.sub("rax", 1);
+            a.store(slot(64), "rax");
+            a.jmp(loop);
+            a.label(last);
+            a.load("r10", slot(56));
+            a.load("r10", { base: "r10" });
+            a.load("r8", { base: "r10" });
+            a.lea("rdx", { base: "r10", disp: 8 });
+            write(a);
+        },
+    );
+}
+
+/** Shared best-effort exit writer. The body uses slots 56..111 after the file opens. */
+export function addExitFile(
+    program: NativeProgram,
+    path: string,
+    name: string,
+    stem: string,
+    suffix: string,
+    body: (
+        a: Assembler,
+        write: (a: Assembler) => void,
+        digits: (a: Assembler) => void,
+        close: string,
+    ) => void,
+): NativeProgram {
     // The file name prefix as UTF-16 code units (length, then units).
-    const prefix = options.directory.replace(/[\\/]+$/, "") + "/coverage-",
+    const prefix = path.replace(/[\\/]+$/, "") + "/" + stem,
         directory = new Uint8Array(8 + 2 * prefix.length);
     new DataView(directory.buffer).setBigUint64(0, BigInt(prefix.length), true);
     for (let i = 0; i < prefix.length; i++)
@@ -162,8 +224,8 @@ export function addCoverage(
             prefix.charCodeAt(i),
             true,
         );
-    fragments.push({
-        name: "cov.directory",
+    program.fragments.push({
+        name: name + ".directory",
         section: ".rdata",
         alignment: 8,
         bytes: directory,
@@ -225,14 +287,15 @@ export function addCoverage(
     };
     // Slots: 40 handle, 48 written, 56 path cursor / table cursor, 64 entries
     // left, 72 counter value, 80..111 digits, 128.. the path (UTF-16).
-    b.fn("cov.write", 2200, (a) => {
+    b.fn(name + ".write", 2200, (a) => {
         const done = a.unique("done"),
             copy = a.unique("copy"),
             copied = a.unique("copied"),
-            loop = a.unique("entry"),
-            last = a.unique("last");
+            close = a.unique("close");
+        // Leave space for two 20-digit numbers, a dash and the suffix.
+        if (prefix.length + 42 + suffix.length > (2200 - 128) / 2) return;
         a.lea("r11", slot(128));
-        a.lea("r10", { rip: "cov.directory" });
+        a.lea("r10", { rip: name + ".directory" });
         a.load("rcx", { base: "r10" });
         a.add("r10", 8);
         a.label(copy);
@@ -255,7 +318,7 @@ export function addCoverage(
         a.callImport("QueryPerformanceCounter");
         a.load("rax", slot(72));
         appendNumber(a);
-        appendText(a, "-0.json\0");
+        appendText(a, suffix + "\0");
         // CreateFileW(path, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL)
         a.lea("rcx", slot(128));
         a.mov("rdx", 0x40000000);
@@ -271,50 +334,20 @@ export function addCoverage(
         a.cmp("rax", -1);
         a.jcc("e", done);
         a.store(slot(40), "rax");
-        a.lea("r10", { rip: "cov.table" });
-        a.load("rax", { base: "r10" });
-        a.store(slot(64), "rax");
-        a.add("r10", 8);
-        a.store(slot(56), "r10");
-        a.label(loop);
-        a.load("rax", slot(64));
-        a.test("rax", "rax");
-        a.jcc("e", last);
-        a.load("r10", slot(56));
-        a.load("r10", { base: "r10" });
-        a.load("r8", { base: "r10" });
-        a.lea("rdx", { base: "r10", disp: 8 });
-        write(a);
-        a.load("r10", slot(56));
-        a.load("r10", { base: "r10", disp: 8 });
-        a.load("rax", { base: "r10" });
-        digits(a);
-        a.mov("rdx", "r11");
-        a.mov("r8", "r9");
-        write(a);
-        a.load("r10", slot(56));
-        a.add("r10", 16);
-        a.store(slot(56), "r10");
-        a.load("rax", slot(64));
-        a.sub("rax", 1);
-        a.store(slot(64), "rax");
-        a.jmp(loop);
-        a.label(last);
-        a.load("r10", slot(56));
-        a.load("r10", { base: "r10" });
-        a.load("r8", { base: "r10" });
-        a.lea("rdx", { base: "r10", disp: 8 });
-        write(a);
+        body(a, write, digits, close);
+        a.label(close);
         a.load("rcx", slot(40));
         a.callImport("CloseHandle");
         a.label(done);
     });
-    program.fragments.push(...fragments, ...b.bundle.fragments);
+    program.fragments.push(...b.bundle.fragments);
     program.functions.push(...b.bundle.functions);
     for (const name of imports)
         if (!program.imports.some((i) => i.symbol === name))
             program.imports.push({ dll: "KERNEL32.dll", name, symbol: name });
     const hook = program.fragments.find((f) => f.name === "rt.exitHook")!;
-    hook.fixups = [{ offset: 0, kind: "va64", target: "cov.write", addend: 0 }];
+    hook.fixups = [
+        { offset: 0, kind: "va64", target: name + ".write", addend: 0 },
+    ];
     return program;
 }

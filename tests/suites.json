@@ -41,6 +41,8 @@
                 "semantic-replay-selector",
                 "hashbang",
                 "lowering",
+                "profile-sites",
+                "profile",
                 "scalar-replacement",
                 "scalar-replacement-diagnostics",
                 "object-allocation-counter",

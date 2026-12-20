@@ -10,6 +10,10 @@ import { lower, type LowerOptions } from "./ir/lower.js";
 import type { FfiDeclarationIR, ModuleIR } from "./ir/model.js";
 import { checkFfiNames } from "./ffi.js";
 import type { Program } from "./frontend/ast.js";
+import {
+    profileOptionError,
+    type ProfileOptions,
+} from "./backend/x64/profile.js";
 import { generate } from "./backend/x64/codegen.js";
 import type { BaseImageCache } from "./backend/x64/base-image.js";
 import { linkPe } from "./backend/pe/writer.js";
@@ -98,6 +102,7 @@ export interface CompileOptions {
     /** Also link these optional parts (names from runtimePartNames in src/link.ts), for a program that reaches them only through names built at run time. */ link?: readonly string[];
     /** Return the linked optional parts and why each was linked as `linked`. */ reportLink?: boolean;
     /** A store that keeps the compiled runtime and preludes between processes (see fileBaseImageCache in src/cache.ts). */ baseCache?: BaseImageCache;
+    /** Collect optimized site counts in an existing directory. */ profile?: ProfileOptions;
     /** Count every call by target and print the counts to stderr when the program ends. */ callStats?: boolean;
     /** Tests: collect garbage on every allocation and poison freed cells, so a missing GC root fails at once. */ gcStress?: boolean;
     /** Write V8-format per-function coverage to `directory` when the program ends; `url` names the program's script (file:// URL). */ coverage?: {
@@ -188,10 +193,11 @@ function prunedModuleGraph(
 }
 /** Call-counting modes need the original calls. Attribution alone never changes these decisions. */
 export function loweringOptions(
-    options: Pick<CompileOptions, "coverage" | "callStats">,
+    options: Pick<CompileOptions, "coverage" | "callStats" | "profile">,
 ): LowerOptions {
     const optimizeCalls = !options.coverage && !options.callStats;
     return {
+        ...(options.profile ? { profile: true } : {}),
         arrayPipelines: optimizeCalls && !process.env.NONA_NO_ARRAY_PIPELINES,
         inline: optimizeCalls && !process.env.NONA_NO_INLINE,
     };
@@ -480,6 +486,16 @@ function compileOnTarget(
                 },
             ]);
         const descriptor = getTarget(options.target)!;
+        const profileError = profileOptionError(options);
+        if (profileError)
+            throw new CompileError([
+                {
+                    code: "E_OPTION",
+                    file: options.fileName,
+                    span: { start: 0, end: 0 },
+                    message: profileError,
+                },
+            ]);
         if (
             options.subsystem !== undefined &&
             ((options.subsystem !== "console" &&
@@ -605,6 +621,7 @@ function compileOnTarget(
                 agentPrograms,
                 link,
                 ...(options.callStats ? { callStats: true } : {}),
+                profile: options.profile,
                 ...(options.gcStress ? { gcStress: true } : {}),
                 ...(options.printAsm ? { listing: true } : {}),
                 ...(options.coverage

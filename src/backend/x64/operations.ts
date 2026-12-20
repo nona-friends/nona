@@ -77,6 +77,8 @@ import {
     NewCacheLayout,
 } from "../../runtime/functions.js";
 import { TailCallTag, ConstructErrorTag } from "../../runtime/tail-calls.js";
+import type { ProfileSite } from "../../ir/profile.js";
+import { emitProfileEvent, type FunctionProfile } from "./profile.js";
 import type { CoverageOptions } from "./coverage.js";
 import {
     beginPromiseCallStats,
@@ -179,6 +181,7 @@ export interface EmitContext {
         allocationCodeOffset?: number,
         savedRegisters?: UnwindFunction["savedRegisters"],
     ) => void;
+    profile?: FunctionProfile;
     options: {
         gcStress?: boolean;
         coverage?: CoverageOptions;
@@ -203,6 +206,7 @@ export function emitFunction(context: EmitContext, fn: FunctionIR): void {
         sourceRange,
         finish,
         options,
+        profile,
         globalProperties,
         realmCodeTables,
     } = context;
@@ -361,6 +365,8 @@ export function emitFunction(context: EmitContext, fn: FunctionIR): void {
     // For the unwind information the frame exists once the stub has returned.
     const allocated = a.offset,
         prologSize = a.offset;
+    // Normal and .direct paths converge here with the frame established.
+    if (profile) emitProfileEvent(a, a.call.bind(a), profile.entry);
     const stringConstant = (n: number): boolean =>
         definitions.get(n) === 1 && typeof constants.get(n) === "string";
     const value = (n: number): Mem => {
@@ -1128,7 +1134,7 @@ export function emitFunction(context: EmitContext, fn: FunctionIR): void {
         });
         return label;
     };
-    const blockLabel = (id: number): string => {
+    const destinationLabel = (id: number): string => {
         const plain = fn.id + ".block." + id;
         if (!emitting || emitting.copy === "plain") return plain;
         if (!emitting.loop.members.has(id))
@@ -1460,6 +1466,12 @@ export function emitFunction(context: EmitContext, fn: FunctionIR): void {
         }
         return undefined;
     };
+    // Counter leaves never reach a safepoint. Use the original call emitter
+    // so they need no stack-map entry or register-loop spills.
+    const countEvents = (events: readonly ProfileSite[] | undefined) => {
+        if (events)
+            for (const site of events) emitProfileEvent(a, originalCall, site);
+    };
     for (const [emissionIndex, emission] of emissions.entries()) {
         if ("stub" in emission) {
             emitting = undefined;
@@ -1475,6 +1487,7 @@ export function emitFunction(context: EmitContext, fn: FunctionIR): void {
         spill = [];
         view = false;
         a.label(startLabel(emission));
+        const points = profile?.blocks.get(block.id);
         let fusedInteger: IntegerFusion | undefined;
         let fused: Extract<Operation, { kind: "binary" }> | undefined;
         let fusedEquality:
@@ -1482,6 +1495,7 @@ export function emitFunction(context: EmitContext, fn: FunctionIR): void {
         let fusedGuard:
             Extract<Operation, { kind: "isFunctionCode" }> | undefined;
         for (const [index, op] of block.operations.entries()) {
+            if (points) countEvents(points.before.get(index));
             if (promiseDiagnostic)
                 emitPromiseAllocation(a, promiseDiagnostic, op);
             const live = liveness.get(block.id)!.before[index]!,
@@ -1557,6 +1571,11 @@ export function emitFunction(context: EmitContext, fn: FunctionIR): void {
                 writeBack(operationUses(op).filter((n) => n !== key));
                 reloads = destinations(op).filter(held);
             }
+            // Read the callee only after any register-resident operands
+            // have been written back, before dispatch selects a fast path.
+            const call = points?.calls.get(index);
+            if (call && "callee" in op)
+                emitProfileEvent(a, originalCall, call, value(op.callee));
             switch (op.kind) {
                 case "globalObject":
                     copy(value(op.dest), { rip: "rt.globalValue" });
@@ -2832,6 +2851,7 @@ export function emitFunction(context: EmitContext, fn: FunctionIR): void {
             }
             for (const n of reloads) reloadSlot(n);
         }
+        if (points) countEvents(points.before.get(block.operations.length));
         const term = block.terminator;
         currentMap = mapOf(liveness.get(block.id)!.beforeTerminator);
         // In the register copy the terminator reads its operand from the
@@ -2851,6 +2871,23 @@ export function emitFunction(context: EmitContext, fn: FunctionIR): void {
             }
             view = true;
         }
+        // Redirect only selected transfers, including fallthroughs, fused
+        // comparisons, switch tables and both register-loop copies.
+        let blockLabel = destinationLabel;
+        if (points?.edges.size) {
+            const redirects = new Map<number, string>();
+            for (const [id, events] of points.edges) {
+                const label = a.unique("profileEdge"),
+                    target = destinationLabel(id);
+                redirects.set(id, label);
+                pushCold(() => {
+                    a.label(label);
+                    countEvents(events);
+                    a.jmp(target);
+                });
+            }
+            blockLabel = (id) => redirects.get(id) ?? destinationLabel(id);
+        }
         // A jump to the block emitted next falls through (#146).
         const goto = (target: number) => {
             const label = blockLabel(target);
@@ -2861,10 +2898,18 @@ export function emitFunction(context: EmitContext, fn: FunctionIR): void {
                 goto(term.target);
                 break;
             case "switch":
-                emitSwitchTable(a, fragments, fn.id, block.id, term, {
-                    tag: value(term.value),
-                    payload: payload(term.value),
-                });
+                emitSwitchTable(
+                    a,
+                    fragments,
+                    fn.id,
+                    block.id,
+                    term,
+                    {
+                        tag: value(term.value),
+                        payload: payload(term.value),
+                    },
+                    blockLabel,
+                );
                 break;
             case "branch": {
                 if (fusedGuard) {

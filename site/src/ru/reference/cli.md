@@ -6,7 +6,7 @@
 Nona 0.38.0 — JavaScript subset to native executables
 Usage: nona build <input.js|package directory> -o <output> [--target win32-x64|linux-x64|linux-arm64|win32-arm64|darwin-x64|darwin-arm64|freebsd-x64|openbsd-x64] [--module]
        [--conditions name]... [--full-runtime] [--link part,...] [--print-link]
-       [--call-stats] [--coverage dir] [--print-asm]
+       [--call-stats] [--coverage dir] [--profile dir] [--print-asm]
        [--subsystem console|windows] [--icon app.ico] [--manifest app.manifest]
        [--version-info version.json]
        (.mjs inputs are compiled as modules)
@@ -23,6 +23,7 @@ Usage: nona build <input.js|package directory> -o <output> [--target win32-x64|l
 | `--target`           | [Платформы](/reference/native-platforms) | PE32+, ELF64 или Mach-O64; по умолчанию ОС и CPU хоста.                                                                                                                                                                                                                                  |
 | `--module`           | —                                        | Компилировать вход как ES-модуль. Файлы с окончанием `.mjs` — модули автоматически.                                                                                                                                                                                                      |
 | `--conditions`, `-C` | имя                                      | Добавить условие `exports`/`imports` из package.json; оно проверяется раньше собственных условий Nona (`nona`, `node`, `import` или `require`, `default`). Можно писать и `--conditions=name`. Параметр можно повторять. См. [пакеты npm](/reference/npm#resolution).                    |
+| `--profile`          | `dir`                                    | Записывает профиль оптимизированной программы в существующий каталог. Встраивание функций сохраняется. Несовместим с `--coverage` и `--call-stats`.                                                                                                                                      |
 | `--print-asm`        | —                                        | Вывести в stdout ассемблер x86-64, сгенерированный для собственных функций программы (без рантайма и прелюдий): метка функции, затем по строке на инструкцию — смещение, закодированные байты и текст в синтаксисе Intel. С этим параметром `-o` можно не указывать. Только цели x86-64. |
 | `--link`             | части через запятую                      | Также подключить эти необязательные части (например, `--link proxy,regexp`) для программы, которая обращается к ним только через имена, вычисленные во время исполнения. Дешевле, чем `--full-runtime`; имена частей показывает `--print-link`.                                          |
 | `--print-link`       | —                                        | Вывести подключённые необязательные части рантайма и причину для каждой: имя в исходном коде, которое её выбрало, `--link` или часть, которой она нужна. `-o` тогда можно не указывать.                                                                                                  |

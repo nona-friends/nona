@@ -83,7 +83,11 @@ function argumentKind(type: FfiType): NativeArgumentKind {
  */
 export function emitFfi(
     declarations: FfiDeclaration[],
-    options: { prefix?: string; support?: boolean } = {},
+    options: {
+        prefix?: string;
+        support?: boolean;
+        runExitHook?: (index: number) => boolean;
+    } = {},
 ): RuntimeBuilder {
     const b = new RuntimeBuilder(),
         prefix = options.prefix ?? "ffi";
@@ -163,6 +167,7 @@ export function emitFfi(
             signature.parameters,
             signature.result,
             convention,
+            options.runExitHook?.(index),
         );
     });
     return b;
@@ -293,6 +298,7 @@ function thunk(
     parameters: FfiType[],
     result: FfiType,
     convention: Convention,
+    runExitHook = false,
 ): void {
     const n = parameters.length;
     // Outgoing stack arguments (at least four for WideCharToMultiByte), then locals.
@@ -412,6 +418,8 @@ function thunk(
             a.store(slot(ARGS + 8 * i), "rax");
             a.label(store + ".done");
         });
+        // The process prelude can terminate without returning to entry. The converted exit code is safe in ARGS.
+        if (runExitHook) a.call("rt.runExitHook");
         // Pass 2: NUL-terminated copies of string arguments.
         parameters.forEach((type, i) => {
             if (type === "wstr") wideCopy(a, ARGS + 8 * i, TEMPS + 8 * i);

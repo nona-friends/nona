@@ -204,6 +204,55 @@ that changes block or operation positions afterwards must rebuild the map.
 See [the planner](../src/ir/profile.ts) and
 [IR equivalence tests](../tests/profile-sites.test.ts).
 
+### Native profile counters
+
+`nona build app.js -o app --profile dir` embeds the optimized map and a
+bounded table in the program. The directory must already exist. The CLI
+resolves it at build time. The compiler API takes
+`profile: { directory, capacity? }`. Profiling requires a single agent
+and excludes `--coverage` and `--call-stats`. Those two modes can still
+run together. Ordinary images and cached runtime bases omit the map,
+counter code, table and writer.
+
+The [native emitter](../src/backend/x64/profile.ts) counts a physical
+entry once after either prologue establishes the frame. An inline hit
+counts at its successful guard or fused callback position. A call counts
+the attempted invocation before dispatch, even if it throws. It uses the
+callee's code identity, following bound functions without invoking user
+code. Closures sharing code share a target. Each selected backedge or
+fallback counts once. A loop's initial header visit contributes nothing.
+The counter leaves allocate nothing, retain no heap pointers and run
+only where flags and volatile integer registers are dead.
+
+On normal completion, `process.exit()` or a runtime error, the exit hook
+attempts to write `profile-<pid>-<timer>.bin`. Missing directories,
+oversized paths, failed writes or abrupt termination can leave no file
+or an incomplete one. Output is best effort and preserves exit status.
+Readers must check the exact length and the map's `buildId` before using
+any counters. Version 1 uses unsigned little-endian integers, with no
+padding between these fields.
+
+1. Eight ASCII bytes `NONAPRF1`, then the UTF-8 map length and table
+   capacity (two u32 values).
+2. The JSON profile map described above, in UTF-8.
+3. Dropped events and a sticky overflow flag (two u64 values).
+4. Exactly `capacity` rows, each containing target (u32), site ID plus
+   one (u32) and count (u64). All-zero rows are empty. Row order has no
+   meaning. An absent pair has no recorded hits.
+
+Entry, inline and mapped call targets use function indices. Builtin and
+prelude code uses opaque IDs with the high bit set, local to the linked
+image. Compare those IDs only across runs of that executable.
+`0xffffffff` marks edges without a target and unresolved calls, including
+proxies and non-callable values. No code addresses are serialized.
+
+Capacity defaults to four times the site count rounded up to a power
+of two and clamped to 256–65,536. Explicit capacities are powers of two
+from 1 through 65,536. A probe examines at most 16 rows. Probe exhaustion
+or a saturated count sets overflow to one and increments dropped events.
+All counts saturate at the u64 maximum. See the
+[native profile tests](../tests/profile.test.ts).
+
 ### Numeric array pipelines
 
 [`src/ir/array-pipelines.ts`](../src/ir/array-pipelines.ts) owns the callback
