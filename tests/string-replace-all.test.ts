@@ -6,6 +6,27 @@ import { runOracle } from "./helpers/oracle.js";
 import { compileToIR } from "../src/compiler.js";
 import { collectSourceUsage } from "../src/frontend/lexer.js";
 
+test("replaceAll preserves callback coercion, order and empty matches (#714)", () => {
+    const source = String.raw`
+let events = '';
+const receiver = {toString() { events += 'input;'; return 'a😀a'; }};
+const search = {toString() { events += 'search;'; return 'a'; }};
+console.log(JSON.stringify(String.prototype.replaceAll.call(receiver, search, function(m, at, input) {
+  events += [m, at, input, arguments.length].join(':') + ';';
+  return {toString() { events += 'return;'; return 'ß'.toUpperCase() + 'x-x'.replaceAll('-', '+'); }};
+})), events);
+console.log(JSON.stringify('😀\ud800'.replaceAll('', (m, at) => '[' + at + ']')));
+console.log(JSON.stringify('a😀a'.replaceAll('a', "[$$][$&][$\x60][$'][$1][$<x>]")));
+for (const callback of [() => Symbol('return'), () => {throw new RangeError('callback');},
+  () => ({toString() {throw new SyntaxError('coercion');}})]) {
+  try { 'aa'.replaceAll('a', callback); } catch (error) { console.log(error.name); }
+}
+`;
+    const result = runOnHost(source, { gcStress: true });
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(result.stdout, runOracle(source).stdout);
+});
+
 test("String.replaceAll handles string and RegExp searches", () =>
     expectProgram(
         `

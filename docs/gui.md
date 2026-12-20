@@ -443,7 +443,9 @@ packets, Unicode, kind-scoped cancellation, errors, focus and stale completions.
 The independent [file chooser desktop scenarios](../tests/fixtures/gui/file_choice.py)
 observe matching/nonmatching files, pattern/MIME switching, Unicode selection,
 Escape/API cancellation, application-driven owner close/disposal/reopen, detached invokers and timer/
-Promise/I/O progress. Required hosted `gui-desktop` rows cover X11/Wayland, scales
+Promise/I/O progress. Filter navigation waits for a showing popup option, and the
+driver records the switch only after observing the selected combo-box label.
+Required hosted `gui-desktop` rows cover X11/Wayland, scales
 1/2 and compiler GC off/on. The pending-owner-close driver first observes the native
 chooser and event-loop progress, then signals stdin EOF for the application's
 `Window.close()`; its receipt requires the application close before null completion.

@@ -94,6 +94,13 @@ OS/TLS transport state, fixed HTTP header storage and bytes retained by callers.
 `text()`, `json()` and `arrayBuffer()` intentionally collect the consumed result;
 use a body reader and discard chunks for bounded-memory processing.
 
+The hosted Linux x64 [native memory witness](../tests/fetch.test.ts) compares
+8 MiB and 30 MiB responses (each plus 37 bytes), so the smaller run exercises
+the allocator's initial growth. Medians of three fresh processes must stay within
+8 MiB of growth for both peak RSS and backing storage. A matched retain-all
+control must exceed half the 22 MiB response-size difference for both metrics.
+These are workload checks, not exact live-heap limits.
+
 The caller must **consume or cancel each body**, including error responses.
 One idempotent cleanup path handles EOF, transport errors, reader cancellation
 and AbortSignal cancellation. It unsubscribes the protected native signal

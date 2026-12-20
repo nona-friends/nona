@@ -15,6 +15,7 @@ import { emitUtf8 } from "./utf8.js";
 import { emitHttpNative } from "./http-native.js";
 import { emitHttpHeadersNative } from "./http-headers-native.js";
 import { emitHttpFieldCache } from "./http-field-cache.js";
+import { emitRegExpAscii } from "./regexp-ascii.js";
 import { emitRegExpScan } from "./regexp-scan.js";
 import { emitRegExpDigitExec } from "./regexp-digit-exec.js";
 import { emitSuperProperties } from "./super-properties.js";
@@ -271,6 +272,7 @@ export function emitRuntime(
     emitHttpFieldCache(b);
     if (request.regexpEngine !== false) {
         emitRegExpScan(b);
+        emitRegExpAscii(b);
         emitRegExpDigitExec(b);
     }
     emitArrayBuiltins(b);
