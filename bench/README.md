@@ -662,6 +662,25 @@ The artifact is named `release-benchmark-<commit>-<attempt>` (90-day retention).
 Record its run URL and exact source commit when publishing results; do not
 substitute local smoke measurements for hosted evidence.
 
+For #728, hosted validation and results publication remain blocking review
+requirements. The coordinator must first push the selected branch, then dispatch
+the workflow on that branch (this does not prepare or publish a release):
+
+```sh
+gh workflow run release-benchmark.yml --repo nona-friends/nona --ref nona/issue-728 -f application_only=true
+```
+
+Record the pushed commit before dispatch and verify the completed run's `headSha`
+and the artifact's `source-sha.txt` and application report `source` all match it.
+Download the retained artifact and review `http-application/report.json`,
+`http-application/report.md`, raw samples and process logs. Account for all 156
+cells, including errors, unsupported workloads, incomplete responses and cleanup
+failures; a successful dispatch alone is not completed validation. Publish the
+measured table, exact runtime versions, source SHA and durable run/artifact link
+in `PERFORMANCE.md`. Keep #728 unresolved until that evidence is reviewed and
+published. If the run fails, retain its evidence and fix the cause before
+repeating on the new pushed commit; do not present smoke timings as a substitute.
+
 Timer drift reads include an overdue interval even before its callback executes,
 then reset both the maximum and time boundary. A stall belongs to the interval
 being read, rather than leaking into the next measurement. This coarse metric
