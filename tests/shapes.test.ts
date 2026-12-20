@@ -194,9 +194,13 @@ class Fields extends Base {
 }
 function read(o) { return [o.a, o.b, o.c, o.tail].join(':'); }
 function construct(o) { return new Fields(o); }
-const proto = {a: 1, b: 2};
+// Inherited read caches need property nodes on the holder. Keep the
+// receiver and its child shaped so both fast paths can run.
+const proto = Object.create(null);
+proto.a = 1;
+proto.b = 2;
 function receiver(mode) {
-  const o = Object.create(proto);
+  const o = Object.setPrototypeOf({}, proto);
   if (mode === 0) { o.x = 1; o.y = 2; }
   if (mode === 1) { o.y = 2; o.x = 1; }
   if (mode === 2) {
@@ -209,11 +213,13 @@ function receiver(mode) {
 }
 for (const mode of [0, 0, 0, 1, 2, 3, 4, 1, 2, 0]) {
   const o = receiver(mode);
-  const child = Object.create(o);
-  // Warm both inherited and absent lookups through the receiver before fields
-  // become own properties. Use the same reads after its shape changes.
-  console.log(mode, read(o), read(child), read(child));
-  console.log(construct(o) === o, read(o), read(child));
+  const child = Object.setPrototypeOf({}, o);
+  // Keep one child read site even when read() is inlined. Warm inherited
+  // a and b twice, then check that the new fields shadow the cached nodes.
+  for (let i = 0; i < 3; i++) {
+    const result = i === 2 ? construct(o) : o;
+    console.log(mode, result === o, read(child), read(o));
+  }
   console.log(Object.keys(o).join(), o.p39,
     JSON.stringify(Object.getOwnPropertyDescriptor(o, 'a')),
     JSON.stringify(Object.getOwnPropertyDescriptor(o, 'c')));
@@ -224,10 +230,30 @@ for (const mode of [0, 0, 0, 1, 2, 3, 4, 1, 2, 0]) {
 }
 `;
         const oracle = runOracle(source);
-        const run = runOnHost(source, { gcStress });
+        const run = runOnHost(source, {
+            gcStress,
+            propertyCache: { diagnostics: true },
+        });
         assert.equal(run.error, undefined);
         assert.equal(run.status, 0, run.stderr);
         assert.equal(run.stdout, oracle.stdout);
+        const events = new Set<string>();
+        for (const line of run.stderr.split(/\r?\n/)) {
+            const match = /^\s*[1-9]\d*\s+ic fc\.\d+ .* key=(\w+ \w+)$/.exec(
+                line,
+            );
+            if (match) events.add(match[1]!);
+        }
+        for (const key of ["a", "b", "c"]) {
+            assert.ok(
+                events.has(`${key} hit`),
+                `no cached transition for ${key}`,
+            );
+            assert.ok(
+                events.has(`${key} dictionary`),
+                `no dictionary fallback for ${key}`,
+            );
+        }
     });
 
 test("a five-property object fits in 200 bytes with its heap header", () => {
