@@ -1,5 +1,6 @@
 import {
     runtimeIntl,
+    runtimeIntlDisplayNames,
     runtimeIntlLocale,
     runtimeIntlSegmenter,
 } from "../lib/sources.generated.js";
@@ -196,7 +197,7 @@ export function intlPreludeSource(locales: readonly IntlLocale[] = []): string {
         intl = patchSource(
             intl,
             "// @@INTL_LOCALE_DATA@@",
-            `var intlLocaleData = ${JSON.stringify(data)};\n${runtimeIntlLocale}`,
+            `var intlLocaleData = ${JSON.stringify(data)};\n${runtimeIntlLocale}\n${runtimeIntlDisplayNames}`,
         );
     }
     segmenter ??= runtimeIntlSegmenter.replace('"@@GRAPHEME_TABLE@@"', () =>

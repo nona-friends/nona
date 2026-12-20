@@ -8,9 +8,6 @@
         if (shared === undefined) shared = parseJSON(intlLocaleData.shared);
         return shared;
     }
-    function lookup(table, key) {
-        if (call(hasOwnProperty, table, key)) return table[key];
-    }
 
     // CLDR Add Likely Subtags. Try the most specific key first and retain
     // explicit components. An omitted language mapping is not a match for und.

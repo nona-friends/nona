@@ -115,6 +115,9 @@
             if (list[i] === value) return true;
         return false;
     }
+    function lookup(table, key) {
+        if (call(hasOwnProperty, table, key)) return table[key];
+    }
     function split(text, separator) {
         var parts = [],
             start = 0;
@@ -274,9 +277,11 @@
             text += "-" + join(sortStrings(id.variants), "-");
         return text;
     }
+    function titleCaseScript(script) {
+        return upper(slice(script, 0, 1)) + slice(script, 1);
+    }
     function canonicalizeId(id) {
-        if (id.script !== undefined)
-            id.script = upper(slice(id.script, 0, 1)) + slice(id.script, 1);
+        if (id.script !== undefined) id.script = titleCaseScript(id.script);
         if (id.region !== undefined) id.region = upper(id.region);
         if (applyLocaleAliases !== undefined) {
             applyLocaleAliases(id);
@@ -475,12 +480,13 @@
 
     // ---- Locale negotiation (ECMA-402 9.2.2-9.2.10) -----------------------
 
-    // ICU has en-US data for formats and collation; plural rules exist for en only.
-    var defaultLocale = "en-US";
-    function bestAvailableLocale(candidate, enOnly) {
+    // Each service lists its default first. Display names have independent
+    // data, so adding a language there never changes formatter negotiation.
+    var formatLocales = ["en-US", "en"],
+        pluralLocales = ["en"];
+    function bestAvailableLocale(candidate, available) {
         for (;;) {
-            if (candidate === "en" || (candidate === "en-US" && !enOnly))
-                return candidate;
+            if (contains(available, candidate)) return candidate;
             var pos = call(stringLastIndexOf, candidate, "-");
             if (pos < 0) return undefined;
             if (pos >= 2 && candidate[pos - 2] === "-") pos -= 2;
@@ -534,16 +540,16 @@
         options,
         relevantKeys,
         localeData,
-        enOnly,
+        available,
     ) {
         var found, keywords;
         for (var i = 0; i < requested.length && found === undefined; i++) {
             var parts = splitUnicodeExtension(requested[i]);
-            found = bestAvailableLocale(parts.base, enOnly);
+            found = bestAvailableLocale(parts.base, available);
             keywords = parts.keywords;
         }
         if (found === undefined) {
-            found = bestAvailableLocale(defaultLocale, enOnly);
+            found = available[0];
             keywords = undefined;
         }
         var result = { dataLocale: found },
@@ -585,22 +591,15 @@
         result.locale = found;
         return result;
     }
-    function supportedLocales(locales, options) {
+    function supportedLocales(locales, options, available) {
         var requested = canonicalizeLocaleList(locales);
-        options = coerceOptions(options);
-        getOption(
-            options,
-            "localeMatcher",
-            "string",
-            ["lookup", "best fit"],
-            "best fit",
-        );
+        localeMatcherOption(coerceOptions(options));
         var result = [];
         for (var i = 0; i < requested.length; i++)
             if (
                 bestAvailableLocale(
                     splitUnicodeExtension(requested[i]).base,
-                    false,
+                    available,
                 ) !== undefined
             )
                 push(result, requested[i]);
@@ -1224,7 +1223,13 @@
                 "Invalid numberingSystem : " + numberingSystem,
             );
         opt.nu = numberingSystem;
-        var r = resolveLocale(requested, opt, ["nu"], { nu: ["latn"] });
+        var r = resolveLocale(
+            requested,
+            opt,
+            ["nu"],
+            { nu: ["latn"] },
+            formatLocales,
+        );
         slots.locale = r.locale;
         slots.dataLocale = r.dataLocale;
         slots.numberingSystem = r.nu;
@@ -1800,11 +1805,17 @@
             ["upper", "lower", "false"],
             undefined,
         );
-        var r = resolveLocale(requested, opt, ["co", "kf", "kn"], {
-            co: [null],
-            kf: ["false", "lower", "upper"],
-            kn: ["false", "true"],
-        });
+        var r = resolveLocale(
+            requested,
+            opt,
+            ["co", "kf", "kn"],
+            {
+                co: [null],
+                kf: ["false", "lower", "upper"],
+                kn: ["false", "true"],
+            },
+            formatLocales,
+        );
         slots.locale = r.locale;
         slots.collation = r.co === null ? "default" : r.co;
         slots.numeric = r.kn === "true";
@@ -3022,11 +3033,17 @@
             undefined,
         );
         opt.hc = hour12 !== undefined ? undefined : hourCycle;
-        var r = resolveLocale(requested, opt, ["ca", "hc", "nu"], {
-            ca: ["gregory"],
-            hc: [null, "h11", "h12", "h23", "h24"],
-            nu: ["latn"],
-        });
+        var r = resolveLocale(
+            requested,
+            opt,
+            ["ca", "hc", "nu"],
+            {
+                ca: ["gregory"],
+                hc: [null, "h11", "h12", "h23", "h24"],
+                nu: ["latn"],
+            },
+            formatLocales,
+        );
         slots.locale = r.locale;
         slots.calendar = r.ca;
         slots.numberingSystem = r.nu;
@@ -3927,14 +3944,14 @@
             },
         }.supportedValuesOf,
     );
-    function installSupportedLocalesOf(constructor) {
+    function installSupportedLocalesOf(constructor, available) {
         method(
             constructor,
             "supportedLocalesOf",
             1,
             {
                 supportedLocalesOf(locales) {
-                    return supportedLocales(locales, arguments[1]);
+                    return supportedLocales(locales, arguments[1], available);
                 },
             }.supportedLocalesOf,
         );
@@ -3965,7 +3982,7 @@
         DateTimeFormatPrototype,
         "Intl.DateTimeFormat",
     );
-    installSupportedLocalesOf(DateTimeFormat);
+    installSupportedLocalesOf(DateTimeFormat, formatLocales);
     // Every output prints U+202F as a space, like V8 (for web compatibility).
     function spaceParts(parts) {
         for (var i = 0; i < parts.length; i++) {
@@ -4146,7 +4163,7 @@
         NumberFormatPrototype,
         "Intl.NumberFormat",
     );
-    installSupportedLocalesOf(NumberFormat);
+    installSupportedLocalesOf(NumberFormat, formatLocales);
     method(
         NumberFormatPrototype,
         "resolvedOptions",
@@ -4262,7 +4279,7 @@
         CollatorPrototype,
         "Intl.Collator",
     );
-    installSupportedLocalesOf(Collator);
+    installSupportedLocalesOf(Collator, formatLocales);
     method(
         CollatorPrototype,
         "resolvedOptions",
@@ -4358,7 +4375,13 @@
         );
         if (notation === "compact") slots.compactDisplay = compactDisplay;
         setDigitOptions(slots, options, 0, 3, notation);
-        slots.locale = resolveLocale(requested, opt, [], {}, true).locale;
+        slots.locale = resolveLocale(
+            requested,
+            opt,
+            [],
+            {},
+            pluralLocales,
+        ).locale;
         call(weakMapSet, pluralRulesSlots, object, slots);
         return object;
     }
@@ -4368,7 +4391,7 @@
         PluralRulesPrototype,
         "Intl.PluralRules",
     );
-    installSupportedLocalesOf(PluralRules);
+    installSupportedLocalesOf(PluralRules, pluralLocales);
     method(
         PluralRulesPrototype,
         "resolvedOptions",
