@@ -157,8 +157,7 @@ export function nodeModuleHost(
     onReadFile?: FileReadObserver,
     onResolution?: CompileOptions["onResolution"],
 ): NodeModuleHost {
-    const builtins = builtinSpecifiers(target),
-        nodeModules = process.getBuiltinModule?.("module");
+    const builtins = builtinSpecifiers(target);
     return new NodeModuleHost(
         hostFileSystem(
             {
@@ -171,8 +170,6 @@ export function nodeModuleHost(
         ),
         {
             onResolution,
-            isUnavailableBuiltin: (specifier) =>
-                nodeModules?.isBuiltin(specifier) ?? false,
             isBuiltin: (specifier) => builtins.has(specifier),
             ...(entry
                 ? {

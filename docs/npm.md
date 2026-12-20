@@ -34,7 +34,10 @@ Node.js 26.9.0 in CI. Nona resolves specifiers at build time.
 - **Bare specifiers** (`pkg`, `pkg/sub/path`, `@scope/pkg`) are looked up in
   `node_modules` from the importing file up to the root. A transitive
   dependency can load a different installed version from the application.
-  Supported builtins such as `path` take precedence over installed packages.
+  Both compiler builds reserve the bare builtin names from Node.js 26.9.0.
+  A request for an unsupported builtin fails even when a package with that
+  name is installed. Names that require the `node:` prefix, such as
+  `node:test`, leave the bare package name available.
 - **Package entry points** follow `"exports"` when present. An absent or
   top-level `null` field allows legacy lookup through `"main"` or `index.js`
   and direct access to subpaths. Both Node and Nona ignore the bundler
@@ -83,7 +86,10 @@ discover its named exports follows the same boundary. A syntax error rejects
 the dynamic import or throws from the guarded ES module load. An unused load
 has no effect.
 
-A missing CommonJS dependency throws when its `require()` runs.
+A missing CommonJS dependency throws when its `require()` runs. If a required
+CommonJS file fails to parse, the call throws a catchable `SyntaxError`.
+This applies to transitive loads too. `require.resolve()` can still return
+the file name. A static import of the malformed file fails at build time.
 Computed requests can use targets already compiled into the program.
 For example, a literal `require("pkg")` in a file makes that name available
 to `require(name)` in the same file even if the literal call never runs.
@@ -96,9 +102,10 @@ module graph. Unlike Node, Nona never searches the installed packages at
 run time. A missing target rejects `import()` with `ERR_MODULE_NOT_FOUND`.
 Literal `import()`, `require()` and `require.resolve()` preserve the resolver's
 specific codes for blocked exports (`ERR_PACKAGE_PATH_NOT_EXPORTED`),
-undefined package imports (`ERR_PACKAGE_IMPORT_NOT_DEFINED`) and invalid
-configuration (`ERR_INVALID_PACKAGE_CONFIG`). Error messages and stack
-traces can differ from Node.
+undefined package imports (`ERR_PACKAGE_IMPORT_NOT_DEFINED`), invalid targets
+(`ERR_INVALID_PACKAGE_TARGET`) and invalid configuration
+(`ERR_INVALID_PACKAGE_CONFIG`), including mixed subpath and condition keys.
+Error messages and stack traces can differ from Node.
 
 ## Embedded resources
 
@@ -128,7 +135,8 @@ directory probing for resources. Package roots, absolute paths, `#` aliases,
 queries and globs are unsupported.
 
 Only static declarations opt in. An ordinary `require()`, `import()` or
-filesystem call cannot add resources. JSON imports with `with` or `assert`
+filesystem call cannot add resources. A dynamic import rejects even when
+the same module statically imports that resource. JSON imports with `with` or `assert`
 and `require("./config.json")` still share parsed JSON. Import attributes
 alone never select a resource loader. Use `nona:text:./config.json` to read
 the original text separately.

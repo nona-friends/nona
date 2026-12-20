@@ -63,9 +63,14 @@ test("package resources and JSON survive removal of the entire source tree", (t)
         import old from "./config.json" assert { type: "json" };
         import required from "./config.cjs";
         import raw from "nona:text:./config.json";
-        undeclared().catch(error => {
+        function rejected() { return import("nona:text:./config.json"); }
+        function computed(name) { return import(name); }
+        undeclared().catch(async error => {
+            let code, computedCode;
+            try { await rejected(); } catch (e) { code = e.code; }
+            try { await computed("nona:bytes:assets/bytes"); } catch (e) { computedCode = e.code; }
             console.log(JSON.stringify([text, bytes.toString("hex"), bytes === data,
-                empty.length, config.answer, config === old, config === required, raw, error.code]));
+                empty.length, config.answer, config === old, config === required, raw, error.code, code, computedCode]));
         });
     `,
     );
@@ -128,6 +133,8 @@ test("package resources and JSON survive removal of the entire source tree", (t)
         true,
         true,
         '{"answer":42}',
+        "ERR_MODULE_NOT_FOUND",
+        "ERR_MODULE_NOT_FOUND",
         "ERR_MODULE_NOT_FOUND",
     ]);
 });

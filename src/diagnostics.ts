@@ -64,6 +64,10 @@ export function resolutionErrorCode(
     switch (failure) {
         case "invalid-config":
             return "ERR_INVALID_PACKAGE_CONFIG";
+        case "invalid-target":
+            return "ERR_INVALID_PACKAGE_TARGET";
+        case "invalid-specifier":
+            return "ERR_INVALID_MODULE_SPECIFIER";
         case "blocked-exports":
             return "ERR_PACKAGE_PATH_NOT_EXPORTED";
         case "undefined-import":

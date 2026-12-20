@@ -13,6 +13,7 @@ import {
 import { tmpdir } from "node:os";
 import { join, dirname, resolve } from "node:path";
 import { compile, modulePath, nodeModuleHost } from "../src/compiler.js";
+import { resolutionErrorCode } from "../src/diagnostics.js";
 import { requireHostTarget, type Target } from "../src/target.js";
 import { withBuiltinModules } from "../src/frontend/builtin-modules.js";
 import {
@@ -285,6 +286,7 @@ test("package targets match Node for import and require, including rejected requ
                 "#dep/*": "dep/*",
                 "#self": "app/public",
                 "#blocked": { node: null, default: ok },
+                "#invalid": "../outside.cjs",
                 "#missing": ["dep/missing", ok],
                 "#external": ["nona-absent-fixture-777", ok],
                 "#file/*": "./lib/*.cjs",
@@ -304,6 +306,13 @@ test("package targets match Node for import and require, including rejected requ
                 "./empty": { node: [], default: ok },
                 "./unmatched": { node: [{ browser: null }], default: ok },
                 "./invalid": { node: "../outside.cjs", default: ok },
+                "./invalid-array": [null, "../outside.cjs", { browser: ok }],
+                "./blocked-array": ["../outside.cjs", null],
+                "./invalid-type": 42,
+                "./invalid-path": "./lib/../ok.cjs",
+                "./encoded-dot": "./%2e%2e/ok.cjs",
+                "./encoded-modules": "./%6eode_modules/ok.cjs",
+                "./encoded-separator": "./lib%2fok.cjs",
                 "./missing": { node: "./absent.cjs", default: ok },
                 "./array": ["./absent.cjs", ok],
                 "./fallback": ["../outside.cjs", null, { browser: null }, ok],
@@ -352,6 +361,13 @@ test("package targets match Node for import and require, including rejected requ
         "dep/empty",
         "dep/unmatched",
         "dep/invalid",
+        "dep/invalid-array",
+        "dep/blocked-array",
+        "dep/invalid-type",
+        "dep/invalid-path",
+        "dep/encoded-dot",
+        "dep/encoded-modules",
+        "dep/encoded-separator",
         "dep/missing",
         "dep/array",
         "dep/fallback",
@@ -365,6 +381,7 @@ test("package targets match Node for import and require, including rejected requ
         "#self",
         "app/private",
         "#blocked",
+        "#invalid",
         "#missing",
         "#external",
         "#file/a",
@@ -382,11 +399,8 @@ for (const id of ${JSON.stringify(requests)}) {
             const file = kind === "import" ? (await import(id)).default : require(id);
             console.log("/app/" + relative(process.cwd(), file).split(sep).join("/"));
         } catch (error) {
-            if (id === "dep/numeric" && error.code !== "ERR_INVALID_PACKAGE_CONFIG") throw error;
-            if (!["ERR_MODULE_NOT_FOUND", "MODULE_NOT_FOUND", "ERR_PACKAGE_PATH_NOT_EXPORTED",
-                "ERR_PACKAGE_IMPORT_NOT_DEFINED", "ERR_INVALID_PACKAGE_TARGET",
-                "ERR_INVALID_MODULE_SPECIFIER", "ERR_INVALID_PACKAGE_CONFIG"].includes(error.code)) throw error;
-            console.log("unresolved");
+            if (!error.code) throw error;
+            console.log(error.code);
         }
     }
 }`;
@@ -419,10 +433,8 @@ for (const id of ${JSON.stringify(requests)}) {
                     "/app/oracle.mjs",
                     kind,
                 );
-                if (id === "dep/numeric")
-                    assert.equal(result.failure, "invalid-config");
                 assert.equal(
-                    result.path ?? "unresolved",
+                    result.path ?? resolutionErrorCode(result.failure, kind),
                     expected.shift(),
                     `${kind} ${id}`,
                 );
@@ -590,12 +602,17 @@ test("package errors match Node for require, require.resolve, direct and nested 
         "package.json": JSON.stringify({ name: "app", imports: {} }),
         "node_modules/pkg/package.json": JSON.stringify({
             name: "pkg",
-            exports: { "./hidden": null },
+            exports: { "./hidden": null, "./invalid": "../outside.js" },
+        }),
+        "node_modules/mixed/package.json": JSON.stringify({
+            exports: { ".": "./index.js", default: "./index.js" },
         }),
         "node_modules/broken/package.json": "{",
     };
     const cases = [
         ["pkg/hidden", "ERR_PACKAGE_PATH_NOT_EXPORTED"],
+        ["pkg/invalid", "ERR_INVALID_PACKAGE_TARGET"],
+        ["mixed", "ERR_INVALID_PACKAGE_CONFIG"],
         ["#undefined", "ERR_PACKAGE_IMPORT_NOT_DEFINED"],
         ["broken", "ERR_INVALID_PACKAGE_CONFIG"],
     ] as const;
@@ -620,6 +637,39 @@ try { await import("./lazy${i}.mjs"); } catch (e) { console.log(e.code); }
     );
     assert.equal(native, oracle);
 });
+
+test("guarded and unused CommonJS loads defer syntax errors to require()", () =>
+    agree(
+        {
+            "app.cjs": `
+function unused() { return require("./unused.cjs"); }
+console.log(require.resolve("./bad.cjs").endsWith("bad.cjs"));
+try { require("./bad.cjs"); } catch (e) { console.log("direct", e.name); }
+try { require("plugin"); } catch (e) { console.log("transitive", e.name); }
+console.log(require("./guarded.cjs"));
+`,
+            "unused.cjs": "const = ;",
+            "bad.cjs": "const = ;",
+            "node_modules/plugin/index.js":
+                "module.exports = require('./peer.cjs');",
+            "node_modules/plugin/peer.cjs": "exports.a = @;",
+            "guarded.cjs":
+                "try { module.exports = require('./bad.cjs'); } catch (e) { module.exports = e.name; }",
+        },
+        "app.cjs",
+    ));
+
+test("a static facade can re-export a guarded CommonJS fallback", () =>
+    agree(
+        {
+            "app.mjs":
+                "import result from './plugin.cjs'; console.log(result);",
+            "plugin.cjs":
+                "try { module.exports = require('./bad.cjs'); } catch (e) { module.exports = e.name; }",
+            "bad.cjs": "const = ;",
+        },
+        "app.mjs",
+    ));
 
 test("malformed CommonJS facades fail only when their deferred graph loads", () =>
     agree(
@@ -1240,6 +1290,30 @@ module.exports = exports.alias + '/' + exports.optional;
         "main.mjs",
     ));
 
+test("the resolver reserves bare builtins without a host inventory", () => {
+    const resolver = new NodeResolver(
+        virtualFs({
+            "/app/package.json": JSON.stringify({
+                imports: { "#diag": "diagnostics_channel" },
+            }),
+            "/app/node_modules/diagnostics_channel/index.js": "",
+            "/app/node_modules/test/index.js": "",
+        }),
+    );
+    for (const id of ["diagnostics_channel", "#diag"]) {
+        for (const kind of ["import", "require"] as const) {
+            const result = resolver.resolveRequest(id, "/app/main.js", kind);
+            assert.equal(result.failure, "unsupported-builtin");
+            assert.equal(result.path, undefined);
+        }
+    }
+    // node:test requires the prefix. The bare name is an ordinary package.
+    assert.equal(
+        resolver.resolve("test", "/app/main.js", "import"),
+        "/app/node_modules/test/index.js",
+    );
+});
+
 test("imports aliases cannot load packages shadowing supported or unsupported builtins", () => {
     const directory = mkdtempSync(join(tmpdir(), "nona-npm-alias-"));
     try {
@@ -1266,16 +1340,18 @@ test("imports aliases cannot load packages shadowing supported or unsupported bu
                 /Unsupported builtin 'diagnostics_channel'/,
             );
         }
-        const result = compile("import '#diag';", {
-            fileName,
-            module: true,
-            target,
-        });
-        if (result.ok) assert.fail("alias must not load the installed package");
-        assert.equal(
-            result.diagnostics[0]!.resolution?.failure,
-            "unsupported-builtin",
-        );
+        for (const name of ["diagnostics_channel", "#diag"]) {
+            const result = compile(`import "${name}";`, {
+                fileName,
+                module: true,
+                target,
+            });
+            if (result.ok) assert.fail(`${name} loaded the shadow package`);
+            assert.equal(
+                result.diagnostics[0]!.resolution?.failure,
+                "unsupported-builtin",
+            );
+        }
     } finally {
         removeTemporaryDirectory(directory);
     }
@@ -1386,12 +1462,13 @@ test("compile errors in packages name the file and the line", () => {
     const directory = mkdtempSync(join(tmpdir(), "nona-npm-"));
     try {
         writeTree(directory, {
-            "index.js": `require('broken');`,
+            "index.mjs": `import 'broken';`,
             "node_modules/broken/index.js": `exports.a = 1;\nexports.b = ;\n`,
         });
-        const entry = join(directory, "index.js");
+        const entry = join(directory, "index.mjs");
         const result = compile(readFileSync(entry, "utf8"), {
             fileName: entry,
+            module: true,
             target: requireHostTarget(),
         });
         assert.equal(result.ok, false);

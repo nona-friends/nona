@@ -75,6 +75,26 @@ function buildArgs(input, output) {
         ? ["build", input, "-o", output, "--target", target]
         : [input, output, target];
 }
+function checkBuiltinShadowing(image) {
+    const root = join(directory, "builtin-shadowing");
+    const shadow = join(root, "node_modules", "diagnostics_channel");
+    mkdirSync(shadow, { recursive: true });
+    writeFileSync(join(shadow, "index.js"), "module.exports = 42;");
+    writeFileSync(
+        join(root, "package.json"),
+        JSON.stringify({ imports: { "#diag": "diagnostics_channel" } }),
+    );
+    const input = join(root, "app.mjs");
+    for (const name of ["diagnostics_channel", "#diag"]) {
+        writeFileSync(input, `import "${name}";`);
+        const result = invoke(image, buildArgs(input, join(root, "app")));
+        assert.notEqual(result.status, 0, name);
+        assert.match(
+            result.stderr,
+            /Unsupported builtin 'diagnostics_channel'/,
+        );
+    }
+}
 function checkOutputProtection(image) {
     const root = join(directory, "output-protection");
     mkdirSync(root);
@@ -412,6 +432,7 @@ if (cliMode) {
         NONA_CACHE_DIR: cacheDirectory,
     });
     sameImage(readFileSync(cached), first, "native CLI warm cache differs");
+    checkBuiltinShadowing(validated);
     checkOutputProtection(validated);
     if (process.platform !== "win32")
         assert.equal(statSync(cached).mode & 0o777, 0o755);

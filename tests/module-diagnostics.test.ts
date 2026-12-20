@@ -182,7 +182,7 @@ test("nested resolution failures keep package identity and the original specifie
     }
 });
 
-test("CommonJS re-exports retain original package locations for source and binding errors", () => {
+test("re-exports retain original CommonJS package locations for source and binding errors", () => {
     const directory = mkdtempSync(join(tmpdir(), "nona-cjs-error-"));
     try {
         const entry = join(directory, "app.mjs"),
@@ -194,11 +194,18 @@ test("CommonJS re-exports retain original package locations for source and bindi
         );
         const index = join(pkg, "index.js"),
             leaf = join(pkg, "leaf.cjs");
-        writeFileSync(index, "module.exports = require('./leaf.cjs');");
         for (const [code, source, token] of [
             ["E_LEX", "exports.x = 1;\n  @", "@"],
             ["E_BIND", "'use strict';\nwith ({}) {}", "with"],
         ] as const) {
+            // Lexical errors on a require edge are deferred until the call.
+            // Use a static re-export to test the compile-time diagnostic.
+            writeFileSync(
+                index,
+                code === "E_LEX"
+                    ? "export * from './leaf.cjs';"
+                    : "module.exports = require('./leaf.cjs');",
+            );
             writeFileSync(leaf, source);
             const result = compile("import 'broken';", {
                 fileName: entry,

@@ -1,7 +1,7 @@
 import { lowerDynamicFunctions } from "./dynamic-functions.js";
 import { lowerLiteralEval } from "./eval-aot.js";
 import { boundNames, collectDeclarations } from "./declarations.js";
-import type { Resolution } from "./node-resolution.js";
+import { resourceKind, type Resolution } from "./node-resolution.js";
 import type { Span } from "../source.js";
 import {
     CompileError,
@@ -27,8 +27,10 @@ export interface ModuleRecord {
     /** Deferred parse or resolution error, reported before evaluation. */
     loadError?: string;
     loadErrorCode?: string;
-    /** Specifier text -> index of the resolved module, for static and literal dynamic requests. */
+    /** Static imports and re-exports used by binding and pruning. */
     requests: Map<string, number>;
+    /** Runtime lookups can reject a specifier that has a valid static binding. */
+    runtimeRequests: Map<string, number>;
     /** Modules this one imports statically, in source order (for evaluation). */
     staticRequests: number[];
     /** Exact registry names for an implemented builtin; absent for user modules. */
@@ -951,6 +953,7 @@ export function loadModuleGraph(
             path,
             ast,
             requests: new Map(),
+            runtimeRequests: new Map(),
             staticRequests: [],
             dynamicRequests: [],
         };
@@ -1090,7 +1093,11 @@ export function loadModuleGraph(
                 if (isStatic) break;
                 continue;
             }
-            record.requests.set(specifier, target.index);
+            if (isStatic) record.requests.set(specifier, target.index);
+            // Computed imports can reuse ordinary static targets. Resources
+            // are static-only, even if the same file is already embedded.
+            if (!isStatic || !resourceKind(specifier))
+                record.runtimeRequests.set(specifier, target.index);
             if (isStatic && !record.staticRequests.includes(target.index))
                 record.staticRequests.push(target.index);
             if (!isStatic && !record.dynamicRequests.includes(target.index))

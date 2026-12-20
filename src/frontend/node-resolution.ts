@@ -38,6 +38,81 @@ export interface NodeFileSystem {
 /** `import`/`import()` versus `require()`: they select different `exports` conditions. */
 export type ResolutionKind = "import" | "require";
 
+export const resourceKind = (specifier: string) =>
+    specifier.startsWith("nona:text:")
+        ? "nona:text:"
+        : specifier.startsWith("nona:bytes:")
+          ? "nona:bytes:"
+          : undefined;
+
+// Node 26.9.0 module.builtinModules, excluding node:-only names. Reserve
+// these bare specifiers even when the compiler itself runs under Nona,
+// whose node:module lists only the builtins it implements.
+const nodeBuiltins = new Set([
+    "_http_agent",
+    "_http_client",
+    "_http_common",
+    "_http_incoming",
+    "_http_outgoing",
+    "_http_server",
+    "_tls_common",
+    "_tls_wrap",
+    "assert",
+    "assert/strict",
+    "async_hooks",
+    "buffer",
+    "child_process",
+    "cluster",
+    "console",
+    "constants",
+    "crypto",
+    "dgram",
+    "diagnostics_channel",
+    "dns",
+    "dns/promises",
+    "domain",
+    "events",
+    "fs",
+    "fs/promises",
+    "http",
+    "http2",
+    "https",
+    "inspector",
+    "inspector/promises",
+    "module",
+    "net",
+    "os",
+    "path",
+    "path/posix",
+    "path/win32",
+    "perf_hooks",
+    "process",
+    "punycode",
+    "querystring",
+    "readline",
+    "readline/promises",
+    "repl",
+    "stream",
+    "stream/consumers",
+    "stream/promises",
+    "stream/web",
+    "string_decoder",
+    "sys",
+    "timers",
+    "timers/promises",
+    "tls",
+    "trace_events",
+    "tty",
+    "url",
+    "util",
+    "util/types",
+    "v8",
+    "vm",
+    "wasi",
+    "worker_threads",
+    "zlib",
+]);
+
 /** Conditions Nona matches in `exports`/`imports`, in addition to "import" or "require". */
 export const nodeConditions = [
     "nona",
@@ -68,6 +143,8 @@ export interface Resolution {
         | "blocked-exports"
         | "undefined-import"
         | "invalid-config"
+        | "invalid-target"
+        | "invalid-specifier"
         | "unavailable-builtin"
         | "unsupported-builtin"
         | "invalid-resource"
@@ -135,7 +212,6 @@ export class NodeResolver {
         readonly fs: NodeFileSystem,
         readonly extraConditions: readonly string[] = [],
         private readonly isBuiltin?: (specifier: string) => boolean,
-        private readonly isUnavailableBuiltin?: (specifier: string) => boolean,
     ) {}
 
     /** The package.json in this directory, if any. */
@@ -366,6 +442,13 @@ export class NodeResolver {
         result: Resolution,
         exactFile = false,
     ): string | undefined {
+        // The host already handled supported builtins. Neither direct
+        // requests nor imports aliases may fall through to shadow packages.
+        if (!exactFile && nodeBuiltins.has(specifier)) {
+            result.failure = "unsupported-builtin";
+            result.reason = `Unsupported builtin '${specifier}' for this target`;
+            return undefined;
+        }
         result.package = undefined;
         result.failure = "missing-package";
         result.reason = `Package '${specifier}' was not found. Check the installed dependencies`;
@@ -468,7 +551,10 @@ export class NodeResolver {
             const keys = Object.keys(exports);
             if (keys.some((key) => key.startsWith("."))) {
                 // A subpath map cannot also be a conditions object.
-                if (keys.some((key) => !key.startsWith("."))) return undefined;
+                if (keys.some((key) => !key.startsWith(".")))
+                    throw new PackageConfigError(
+                        `Invalid package configuration ${result.package!.path}: exports cannot mix subpaths and conditions`,
+                    );
                 return this.resolveMap(
                     packageDirectory,
                     subpath,
@@ -527,7 +613,6 @@ export class NodeResolver {
         if (best === undefined) return undefined;
         const star = best.indexOf("*"),
             match = key.slice(star, key.length - (best.length - star - 1));
-        if (invalidSegments(match)) return undefined;
         return this.resolveTarget(
             packageDirectory,
             map[best],
@@ -551,18 +636,28 @@ export class NodeResolver {
         // reopens the search for a later condition or array element.
         const selected = this.selectTarget(target, kind, imports);
         if (selected == null) return undefined;
+        if (typeof selected !== "string") {
+            result.failure = "invalid-target";
+            result.reason = `Invalid package ${imports ? "imports" : "exports"} target ${JSON.stringify(selected.invalid)}`;
+            return undefined;
+        }
+        if (match !== undefined && invalidSegments(match)) {
+            result.failure = "invalid-specifier";
+            result.reason = `Invalid package pattern match '${match}'`;
+            return undefined;
+        }
         const name =
             match === undefined ? selected : selected.split("*").join(match);
+        if (/%2f|%5c/i.test(name)) {
+            result.failure = "invalid-specifier";
+            result.reason = `Encoded path separator in package target '${name}'`;
+            return undefined;
+        }
         if (!name.startsWith("./")) {
             // Only imports can select another package. Node's ESM loader can
             // also load a bare builtin here, but require rejects its node: URL.
             if (this.isBuiltin?.(name))
                 return kind === "import" ? "node:" + name : undefined;
-            if (this.isUnavailableBuiltin?.(name)) {
-                result.failure = "unsupported-builtin";
-                result.reason = `Unsupported builtin '${name}' for this target`;
-                return undefined;
-            }
             return this.resolvePackage(
                 name,
                 result.package!.path,
@@ -576,35 +671,39 @@ export class NodeResolver {
         return this.fs.isFile(resolved) ? resolved : undefined;
     }
 
-    /** Undefined means no condition matched. Null stops conditions (blocked
-     * or invalid target), but an array can still try the next alternative. */
+    /** Undefined skips unmatched conditions. Null blocks a target. Arrays
+     * can skip both blocked and invalid targets, retaining the last failure. */
     private selectTarget(
         target: unknown,
         kind: ResolutionKind,
         imports: boolean,
-    ): string | null | undefined {
+    ): string | { invalid: unknown } | null | undefined {
         if (typeof target === "string") {
             if (target.startsWith("./"))
-                return invalidSegments(target.slice(2)) ? null : target;
+                return invalidSegments(target.slice(2))
+                    ? { invalid: target }
+                    : target;
             if (
                 !imports ||
                 target.startsWith("../") ||
                 target.startsWith("/") ||
                 /^[a-z][a-z\d+.-]*:/i.test(target)
             )
-                return null;
+                return { invalid: target };
             return target;
         }
         if (Array.isArray(target)) {
-            let fallback: null | undefined = target.length ? undefined : null;
+            let fallback: { invalid: unknown } | null | undefined =
+                target.length ? undefined : null;
             for (const item of target) {
                 const found = this.selectTarget(item, kind, imports);
                 if (typeof found === "string") return found;
-                if (found === null) fallback = null;
+                if (found !== undefined) fallback = found;
             }
             return fallback;
         }
-        if (target === null || typeof target !== "object") return null;
+        if (target === null) return null;
+        if (typeof target !== "object") return { invalid: target };
         // Array-index keys would be enumerated before the declared conditions.
         const entries = Object.entries(target);
         for (const [key] of entries) {
@@ -625,14 +724,18 @@ export class NodeResolver {
 
 /** Check both the target template and the wildcard capture before normalization. */
 function invalidSegments(path: string): boolean {
-    return path
-        .split(/[\\/]/)
-        .some(
-            (segment) =>
-                segment === ".." ||
-                segment === "." ||
-                segment.toLowerCase() === "node_modules",
+    return path.split(/[\\/]/).some((segment) => {
+        // Percent-encoded ASCII counts when checking reserved segments.
+        if (segment.includes("%"))
+            segment = segment.replace(/%([0-9a-f]{2})/gi, (_, hex) =>
+                String.fromCharCode(parseInt(hex, 16)),
+            );
+        return (
+            segment === ".." ||
+            segment === "." ||
+            segment.toLowerCase() === "node_modules"
         );
+    });
 }
 
 /** PATTERN_KEY_COMPARE: a positive number when `b` is the more specific pattern. */

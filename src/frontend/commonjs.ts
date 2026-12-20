@@ -15,6 +15,7 @@ import {
 import {
     NodeResolver,
     PackageConfigError,
+    resourceKind,
     type Resolution,
     type PackageIdentity,
     type NodeFileSystem,
@@ -65,13 +66,6 @@ export const factorySuffix = "?commonjs";
 const requireSuffix = "?require";
 const synthesized = (path: string): boolean =>
     path.endsWith(factorySuffix) || path.endsWith(requireSuffix);
-
-const resourceKind = (specifier: string) =>
-    specifier.startsWith("nona:text:")
-        ? "nona:text:"
-        : specifier.startsWith("nona:bytes:")
-          ? "nona:bytes:"
-          : undefined;
 
 const physicalPath = (path: string) =>
     synthesized(path) || path.endsWith("?main")
@@ -521,7 +515,6 @@ export function hostFileSystem(
 
 export interface NodeHostOptions {
     onResolution?(event: ResolutionEvent): void;
-    isUnavailableBuiltin?(specifier: string): boolean;
     /** Whether a specifier names a builtin module this target provides (`fs`, `node:path`, ...). */
     isBuiltin?(specifier: string): boolean;
     /** Text of files that need not exist on disk (the entry of a compile from source). */
@@ -547,7 +540,6 @@ export class NodeModuleHost implements ModuleHost {
             fs,
             options.conditions,
             options.isBuiltin,
-            options.isUnavailableBuiltin,
         );
     }
 
@@ -673,11 +665,7 @@ export class NodeModuleHost implements ModuleHost {
                       };
         else if (builtin || this.options.isBuiltin?.(specifier))
             result = builtin ?? { path: specifier };
-        else if (
-            specifier.startsWith("node:") ||
-            specifier.startsWith("nona:") ||
-            this.options.isUnavailableBuiltin?.(specifier)
-        )
+        else if (specifier.startsWith("node:") || specifier.startsWith("nona:"))
             result = {
                 failure: "unsupported-builtin",
                 reason: `Unsupported builtin '${specifier}' for this target`,
@@ -908,6 +896,23 @@ export class NodeModuleHost implements ModuleHost {
         return cached;
     }
 
+    /** Valid factories can be registered eagerly. For a malformed required
+     * file keep the error on the getter, so even require.resolve still works.
+     * Entry points and static facades parse through wrapper() directly. */
+    private requiredSyntaxError(path: string): string | undefined {
+        try {
+            this.wrapper(path);
+        } catch (error) {
+            if (!(error instanceof CompileError)) throw error;
+            const d = error.diagnostics[0];
+            if (!d || (d.code !== "E_SYNTAX" && d.code !== "E_LEX"))
+                throw error;
+            const where = position(this.text(path)!, d.span.start);
+            return `${nativePath(path)}:${where.line}:${where.column}: ${d.message}`;
+        }
+        return undefined;
+    }
+
     /** Names a facade exports besides default: the file's own and those of the modules it re-exports. */
     private exportNames(path: string, seen = new Set<string>()): string[] {
         if (seen.has(path) || seen.size > 16) return [];
@@ -925,7 +930,8 @@ export class NodeModuleHost implements ModuleHost {
             if (target === undefined) continue;
             this.remember(path, target, resolution.package);
             const format = this.format(target);
-            if (format === "commonjs")
+            // A re-export scan must not execute a guarded require's failure.
+            if (format === "commonjs" && !this.requiredSyntaxError(target))
                 for (const name of this.exportNames(target, seen))
                     if (!names.includes(name)) names.push(name);
         }
@@ -1076,6 +1082,16 @@ export class NodeModuleHost implements ModuleHost {
                     `[${JSON.stringify(specifier)}, [${JSON.stringify(found.native)}, () => import(${JSON.stringify(found.path)}), 1]]`,
                 );
                 return;
+            }
+            if (found.kind === 0) {
+                const file = physicalPath(found.path);
+                const error = this.requiredSyntaxError(file);
+                if (error !== undefined) {
+                    entries.push(
+                        `[${JSON.stringify(specifier)}, [${JSON.stringify(found.native)}, () => { throw new SyntaxError(${JSON.stringify(error)}); }, 0]]`,
+                    );
+                    return;
+                }
             }
             const local = `__nona_cjs_d${index}`;
             imports.push(

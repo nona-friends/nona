@@ -84,12 +84,12 @@ export abstract class EntryLowerer extends AssignmentCallLowerer {
                 ),
             );
             const specifiers = this.arrayOf(
-                [...module.record.requests.keys()].map((key) =>
+                [...module.record.runtimeRequests.keys()].map((key) =>
                     this.constant(key),
                 ),
             );
             const targets = this.arrayOf(
-                [...module.record.requests.values()].map((index) =>
+                [...module.record.runtimeRequests.values()].map((index) =>
                     this.constant(index),
                 ),
             );
