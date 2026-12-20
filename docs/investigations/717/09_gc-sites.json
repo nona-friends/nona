@@ -1,0 +1,154 @@
+[
+    {
+        "inline": false,
+        "sites": [
+            {
+                "function": "js.main",
+                "name": "<main>",
+                "block": 4,
+                "operation": 5,
+                "slot": 40,
+                "array": true,
+                "aliases": [40],
+                "rejections": [
+                    {
+                        "cause": "mutation-or-escape",
+                        "block": 4,
+                        "operation": 8,
+                        "detail": "Alias slot 40 used by newObject"
+                    }
+                ]
+            },
+            {
+                "function": "js.main",
+                "name": "<main>",
+                "block": 4,
+                "operation": 7,
+                "slot": 43,
+                "keys": ["d"],
+                "array": false,
+                "aliases": [43],
+                "rejections": [
+                    {
+                        "cause": "mutation-or-escape",
+                        "block": 4,
+                        "operation": 8,
+                        "detail": "Alias slot 43 used by newObject"
+                    }
+                ]
+            },
+            {
+                "function": "js.main",
+                "name": "<main>",
+                "block": 4,
+                "operation": 8,
+                "slot": 44,
+                "keys": ["a", "b", "c"],
+                "array": false,
+                "aliases": [1, 44],
+                "rejections": [
+                    {
+                        "cause": "mutation-or-escape",
+                        "block": 7,
+                        "operation": 1,
+                        "detail": "Alias slot 1 used by storeGlobal"
+                    }
+                ]
+            },
+            {
+                "function": "js.main",
+                "name": "<main>",
+                "block": 6,
+                "operation": 21,
+                "slot": 90,
+                "keys": ["alloc5M", "check"],
+                "array": false,
+                "aliases": [90],
+                "rejections": [
+                    {
+                        "cause": "unknown-call",
+                        "block": 6,
+                        "operation": 22,
+                        "detail": "Alias slot 90 used by invoke"
+                    }
+                ]
+            }
+        ]
+    },
+    {
+        "inline": true,
+        "sites": [
+            {
+                "function": "js.main",
+                "name": "<main>",
+                "block": 4,
+                "operation": 5,
+                "slot": 40,
+                "array": true,
+                "aliases": [40],
+                "rejections": [
+                    {
+                        "cause": "mutation-or-escape",
+                        "block": 4,
+                        "operation": 8,
+                        "detail": "Alias slot 40 used by newObject"
+                    }
+                ]
+            },
+            {
+                "function": "js.main",
+                "name": "<main>",
+                "block": 4,
+                "operation": 7,
+                "slot": 43,
+                "keys": ["d"],
+                "array": false,
+                "aliases": [43],
+                "rejections": [
+                    {
+                        "cause": "mutation-or-escape",
+                        "block": 4,
+                        "operation": 8,
+                        "detail": "Alias slot 43 used by newObject"
+                    }
+                ]
+            },
+            {
+                "function": "js.main",
+                "name": "<main>",
+                "block": 4,
+                "operation": 8,
+                "slot": 44,
+                "keys": ["a", "b", "c"],
+                "array": false,
+                "aliases": [1, 44],
+                "rejections": [
+                    {
+                        "cause": "mutation-or-escape",
+                        "block": 7,
+                        "operation": 1,
+                        "detail": "Alias slot 1 used by storeGlobal"
+                    }
+                ]
+            },
+            {
+                "function": "js.main",
+                "name": "<main>",
+                "block": 6,
+                "operation": 21,
+                "slot": 90,
+                "keys": ["alloc5M", "check"],
+                "array": false,
+                "aliases": [90],
+                "rejections": [
+                    {
+                        "cause": "unknown-call",
+                        "block": 6,
+                        "operation": 22,
+                        "detail": "Alias slot 90 used by invoke"
+                    }
+                ]
+            }
+        ]
+    }
+]

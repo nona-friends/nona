@@ -2,6 +2,7 @@ import {
     terminatorTargets,
     terminatorUse,
     type Constant,
+    type BlockIR,
     type FunctionIR,
     type Operation,
 } from "./model.js";
@@ -33,6 +34,8 @@ import { operationUses } from "./liveness.js";
  * fresh slot, set to undefined where the object was created. Copies between
  * the object's slots become `undefined` constants (dead-zone markers and
  * checks keep working) that later passes drop. Initializers run as before.
+ * The narrow guarded-record extension below instead retains materialized
+ * fallback Values and dispatches reads using per-alias provenance slots (#717).
  *
  * Functions with a mapped `arguments` object are left alone. Captured
  * bindings, `with` and direct eval reach locals through cells and calls,
@@ -45,6 +48,10 @@ const current = 1;
 const other = 2;
 /** The dead-zone marker. */
 const uninit = 4;
+/** Diagnostic mode distinguishes a prior instance from other definitions. */
+const stale = 8;
+/** The materialized result of the recognized guarded call fallback. */
+const fallbackObject = 16;
 /** Array literals with more elements keep their allocation. */
 const maxElements = 32;
 
@@ -59,6 +66,10 @@ interface Candidate {
     tracked: Set<number>;
     /** Slots of the properties (keys or elements), filled when replaced. */
     fields: number[];
+    /** Own fields resolved before CFG rewriting can separate a read from its key. */
+    reads: Map<Operation, number | "length">;
+    /** Only the guarded extension admits this additional reaching definition. */
+    fallback?: Extract<Operation, { kind: "invoke" }>;
 }
 /** Where each slot is defined and read, built once per function. */
 interface Index {
@@ -66,6 +77,128 @@ interface Index {
     uses: Map<number, Site[]>;
     /** Slots read by a terminator or written by a handler. */
     pinned: Set<number>;
+}
+
+export type ScalarRejectionCause =
+    | "unsupported-literal-metadata"
+    | "mapped-arguments"
+    | "unknown-call"
+    | "conflicting-definition"
+    | "stale-loop-alias"
+    | "non-current-alias"
+    | "capture"
+    | "identity-observation"
+    | "missing-own-key"
+    | "dynamic-key"
+    | "exceptional-path"
+    | "mutation-or-escape";
+export interface ScalarRejection {
+    cause: ScalarRejectionCause;
+    block: number;
+    /** Zero-based operation index; operations.length denotes a terminator. */
+    operation: number;
+    detail: string;
+}
+export interface ScalarSiteDiagnostic {
+    function: string;
+    name: string;
+    block: number;
+    operation: number;
+    slot: number;
+    keys?: string[];
+    array: boolean;
+    aliases: number[];
+    rejections: ScalarRejection[];
+}
+type Reject = (site: Site, cause: ScalarRejectionCause, detail: string) => void;
+
+function supported(op: NewObject): boolean {
+    return !!(
+        (op.keys && !op.array) ||
+        (op.array && op.elements && op.length <= maxElements)
+    );
+}
+
+/** Read-only, opt-in inventory of a particular IR snapshot. Uses the production
+ * eligibility checks; it neither rewrites IR nor changes compilation options.
+ * A site with no rejections qualifies on this snapshot (it may have become
+ * eligible during the last cleanup round). Locations are snapshot-local.
+ */
+export function diagnoseScalarReplacement(
+    fn: FunctionIR,
+): ScalarSiteDiagnostic[] {
+    const index: Index = {
+        definitions: new Map(),
+        uses: new Map(),
+        pinned: new Set(),
+    };
+    const sites: Site[] = [];
+    let argumentsSite: Site | undefined;
+    for (const [block, b] of fn.blocks.entries()) {
+        for (const [i, op] of b.operations.entries()) {
+            const site = { block, index: i, op };
+            for (const d of definitions(op)) push(index.definitions, d, site);
+            for (const u of operationUses(op)) push(index.uses, u, site);
+            if (op.kind === "pushHandler") index.pinned.add(op.error);
+            if (op.kind === "newArguments") argumentsSite = site;
+            if (op.kind === "newObject") sites.push(site);
+        }
+        index.pinned.add(terminatorUse(b.terminator));
+    }
+    const canGuard = hasGuardedFallbacks(fn);
+    return sites.map((site) => {
+        const op = site.op as NewObject;
+        const c: Candidate = {
+            op,
+            tracked: new Set(),
+            fields: [],
+            reads: new Map(),
+        };
+        const rejections: ScalarRejection[] = [];
+        const reject: Reject = (at, cause, detail) => {
+            const entry = {
+                cause,
+                block: fn.blocks[at.block]!.id,
+                operation: at.index,
+                detail,
+            };
+            if (
+                !rejections.some(
+                    (r) => JSON.stringify(r) === JSON.stringify(entry),
+                )
+            )
+                rejections.push(entry);
+        };
+        if (!supported(op))
+            reject(
+                site,
+                "unsupported-literal-metadata",
+                "Requires static own data keys or a dense array of at most 32 elements",
+            );
+        if (argumentsSite)
+            reject(
+                argumentsSite,
+                "mapped-arguments",
+                "newArguments disables this pass for the whole function",
+            );
+        if (supported(op)) {
+            if (!qualifies(fn, index, c) && canGuard)
+                c.fallback = guardedFallback(fn, index, c);
+            c.tracked.clear();
+            qualifies(fn, index, c, reject);
+        }
+        return {
+            function: fn.id,
+            name: fn.name,
+            block: fn.blocks[site.block]!.id,
+            operation: site.index,
+            slot: op.dest,
+            keys: op.keys,
+            array: op.array,
+            aliases: [...c.tracked].sort((a, b) => a - b),
+            rejections,
+        };
+    });
 }
 
 function push(map: Map<number, Site[]>, slot: number, site: Site): void {
@@ -121,44 +254,215 @@ export function replaceScalars(fn: FunctionIR): FunctionIR {
             for (const d of definitions(op)) push(index.definitions, d, site);
             for (const u of operationUses(op)) push(index.uses, u, site);
             if (op.kind === "pushHandler") index.pinned.add(op.error);
-            if (
-                op.kind === "newObject" &&
-                ((op.keys && !op.array) ||
-                    (op.array && op.elements && op.length <= maxElements))
-            )
-                candidates.push({ op, tracked: new Set(), fields: [] });
+            if (op.kind === "newObject" && supported(op))
+                candidates.push({
+                    op,
+                    tracked: new Set(),
+                    fields: [],
+                    reads: new Map(),
+                });
         }
         index.pinned.add(terminatorUse(block.terminator));
     }
     const replaced = candidates.filter((c) => qualifies(fn, index, c));
-    return replaced.length ? rewrite(fn, replaced) : fn;
+    if (replaced.length) return rewrite(fn, replaced);
+    if (!hasGuardedFallbacks(fn)) return fn;
+    // A joined inline result is not an ordinary nonescaping literal: its
+    // fallback may return getters, a Proxy, a primitive or a shared object.
+    // Keep that value, and dispatch at each original read instead of projecting
+    // fields eagerly at the join. Handler-visible records remain materialized.
+    const guarded: Candidate[] = [],
+        occupied = new Set<number>();
+    for (const c of candidates) {
+        const fallback = guardedFallback(fn, index, c);
+        if (!fallback || [...c.tracked].some((s) => occupied.has(s))) continue;
+        c.fallback = fallback;
+        c.tracked.clear();
+        if (!qualifies(fn, index, c)) continue;
+        guarded.push(c);
+        for (const s of c.tracked) occupied.add(s);
+    }
+    return guarded.reduce(rewriteGuarded, fn);
 }
 
-function qualifies(fn: FunctionIR, index: Index, c: Candidate): boolean {
+function hasGuardedFallbacks(fn: FunctionIR): boolean {
+    return (
+        !fn.generator &&
+        !fn.handlerCount &&
+        fn.blocks.some(
+            (block) =>
+                block.terminator.kind === "branch" &&
+                block.operations.at(-1)?.kind === "isFunctionCode",
+        ) &&
+        !fn.blocks.some(
+            (block) =>
+                block.exceptionTarget !== undefined ||
+                block.operations.some((op) => op.kind === "pushHandler"),
+        )
+    );
+}
+
+/** Recognize just the measured class, not arbitrary conflicting definitions. */
+function guardedFallback(fn: FunctionIR, index: Index, c: Candidate) {
+    if (
+        c.op.array ||
+        !c.op.literal ||
+        [...c.tracked].some((s) => index.pinned.has(s))
+    )
+        return undefined;
+    const conflicts = new Set<Site>();
+    let reads = 0;
+    for (const s of c.tracked) {
+        for (const site of index.definitions.get(s) ?? []) {
+            const op = site.op;
+            if (
+                op !== c.op &&
+                op.kind !== "uninitialized" &&
+                !(op.kind === "copy" && c.tracked.has(op.source))
+            )
+                conflicts.add(site);
+        }
+        for (const site of index.uses.get(s) ?? [])
+            if (site.op.kind === "property") reads++;
+    }
+    // Bound branch/code growth; ordinary scalar replacement has no such cap.
+    if (conflicts.size !== 1 || reads > 8) return undefined;
+    const site = [...conflicts][0]!,
+        op = site.op;
+    if (op.kind !== "invoke" || !op.direct || op.construct || op.tail)
+        return undefined;
+    const allocation = fn.blocks.find((b) => b.operations.includes(c.op))!;
+    const reachable = (start: number): boolean => {
+        const seen = new Set<number>(),
+            work = [start];
+        while (work.length) {
+            const id = work.pop()!;
+            if (id === allocation.id) return true;
+            if (seen.has(id) || id === fn.blocks[site.block]!.id) continue;
+            seen.add(id);
+            work.push(
+                ...terminatorTargets(
+                    fn.blocks.find((b) => b.id === id)!.terminator,
+                ),
+            );
+        }
+        return false;
+    };
+    return fn.blocks.some((b) => {
+        const guard = b.operations.at(-1),
+            t = b.terminator;
+        return (
+            guard?.kind === "isFunctionCode" &&
+            guard.target === op.direct &&
+            guard.callee === op.callee &&
+            t.kind === "branch" &&
+            t.condition === guard.dest &&
+            t.no === fn.blocks[site.block]!.id &&
+            reachable(t.yes)
+        );
+    })
+        ? op
+        : undefined;
+}
+
+function qualifies(
+    fn: FunctionIR,
+    index: Index,
+    c: Candidate,
+    reject?: Reject,
+): boolean {
     const { tracked, op: literal } = c;
+    c.reads.clear();
+    let valid = true;
     // The slots that may hold the object: closed under copies.
     const work = [literal.dest];
     while (work.length) {
         const slot = work.pop()!;
         if (tracked.has(slot)) continue;
-        if (index.pinned.has(slot)) return false;
+        if (index.pinned.has(slot)) {
+            if (!reject) return false;
+            valid = false;
+            for (const [b, block] of fn.blocks.entries()) {
+                if (terminatorUse(block.terminator) === slot)
+                    reject(
+                        {
+                            block: b,
+                            index: block.operations.length,
+                            op: literal,
+                        },
+                        block.terminator.kind === "throw"
+                            ? "exceptional-path"
+                            : "identity-observation",
+                        `Slot ${slot} observed by ${block.terminator.kind} terminator`,
+                    );
+                for (const [i, op] of block.operations.entries())
+                    if (op.kind === "pushHandler" && op.error === slot)
+                        reject(
+                            { block: b, index: i, op },
+                            "exceptional-path",
+                            `Handler overwrites slot ${slot}`,
+                        );
+            }
+        }
         tracked.add(slot);
         for (const { op } of index.uses.get(slot) ?? [])
             if (op.kind === "copy" && op.source === slot) work.push(op.dest);
     }
     // Every definition and use of them is one the rewrite understands.
     for (const slot of tracked) {
-        for (const { op } of index.definitions.get(slot)!)
+        for (const site of index.definitions.get(slot) ?? []) {
+            const { op } = site;
             if (
                 op !== literal &&
+                op !== c.fallback &&
                 !(op.kind === "copy" && tracked.has(op.source)) &&
                 op.kind !== "uninitialized"
-            )
-                return false;
+            ) {
+                if (!reject) return false;
+                valid = false;
+                reject(
+                    site,
+                    "conflicting-definition",
+                    `Alias slot ${slot} also defined by ${op.kind}${op.kind === "invoke" ? " (including guarded fallback/join results)" : ""}`,
+                );
+            }
+        }
         for (const site of index.uses.get(slot) ?? [])
-            if (!allowedUse(fn, site, c)) return false;
+            if (!allowedUse(fn, site, c)) {
+                if (!reject) return false;
+                valid = false;
+                const op = site.op;
+                let cause: ScalarRejectionCause = "mutation-or-escape";
+                if (
+                    op.kind === "invoke" ||
+                    op.kind === "invokeArray" ||
+                    op.kind === "call"
+                )
+                    cause = "unknown-call";
+                else if (
+                    op.kind === "newCell" ||
+                    op.kind === "writeCell" ||
+                    op.kind === "newFunction"
+                )
+                    cause = "capture";
+                else if (
+                    op.kind === "binary" ||
+                    op.kind === "unary" ||
+                    op.kind === "isFunctionCode"
+                )
+                    cause = "identity-observation";
+                else if (op.kind === "property" && op.operation === "get")
+                    cause = constantKey(fn, site)
+                        ? "missing-own-key"
+                        : "dynamic-key";
+                reject(site, cause, `Alias slot ${slot} used by ${op.kind}`);
+            }
     }
-    return everyReadSeesCurrent(fn, index, c);
+    // Diagnostic mode also follows conflicting definitions as 'other', to
+    // expose non-current loop aliases hidden by an earlier structural rejection.
+    const flow =
+        valid || reject ? everyReadSeesCurrent(fn, index, c, reject) : false;
+    return valid && flow;
 }
 
 function allowedUse(fn: FunctionIR, site: Site, c: Candidate): boolean {
@@ -182,7 +486,11 @@ function allowedUse(fn: FunctionIR, site: Site, c: Candidate): boolean {
         case "property": {
             if (op.operation !== "get" || tracked.has(op.key)) return false;
             const key = constantKey(fn, site);
-            return key !== undefined && field(literal, key.key) !== undefined;
+            if (key === undefined) return false;
+            const ownField = field(literal, key.key);
+            if (ownField === undefined) return false;
+            c.reads.set(op, ownField);
+            return true;
         }
         default:
             return false;
@@ -199,6 +507,7 @@ function everyReadSeesCurrent(
     fn: FunctionIR,
     index: Index,
     c: Candidate,
+    reject?: Reject,
 ): boolean {
     const slots = [...c.tracked],
         position = new Map(slots.map((s, i) => [s, i])),
@@ -233,14 +542,23 @@ function everyReadSeesCurrent(
     const step = (state: number[], op: Operation): boolean => {
         switch (op.kind) {
             case "newObject":
+                if (op !== c.op) {
+                    if (position.has(op.dest)) state[at(op.dest)] = other;
+                    return true;
+                }
                 // Slots holding the previous object now hold an older one.
                 for (let i = 0; i < state.length; i++)
                     if (state[i]! & current)
-                        state[i] = (state[i]! & ~current) | other;
+                        state[i] =
+                            (state[i]! & ~current) |
+                            (reject || c.fallback ? stale : other);
                 state[at(op.dest)] = current;
                 return true;
             case "copy":
-                state[at(op.dest)] = state[at(op.source)]!;
+                if (position.has(op.dest))
+                    state[at(op.dest)] = position.has(op.source)
+                        ? state[at(op.source)]!
+                        : other;
                 return true;
             case "uninitialized":
                 state[at(op.dest)] = uninit;
@@ -250,9 +568,26 @@ function everyReadSeesCurrent(
                 return true;
             case "setProperty":
             case "property":
-                return state[at(op.object)] === current;
+                if (position.has(op.object)) {
+                    const bits = state[at(op.object)]!;
+                    const allowed =
+                        op.kind === "property" && c.fallback
+                            ? current | fallbackObject
+                            : current;
+                    if (!bits || bits & ~allowed) return false;
+                }
+                for (const d of definitions(op))
+                    if (position.has(d)) state[at(d)] = other;
+                return true;
             default:
-                return false;
+                if (op === c.fallback) {
+                    state[at(op.dest)] = fallbackObject;
+                    return true;
+                }
+                if (!reject) return false;
+                for (const d of definitions(op))
+                    if (position.has(d)) state[at(d)] = other;
+                return true;
         }
     };
     const first = fn.blocks[0]!;
@@ -261,21 +596,117 @@ function everyReadSeesCurrent(
         slots.map(() => other),
     );
     const work = [first.id];
+    let valid = true;
     while (work.length) {
         const b = blockIndex.get(work.pop()!)!,
             block = fn.blocks[b]!,
             state = [...entry.get(block.id)!],
             handler = block.exceptionTarget;
-        for (const { op } of relevant.get(b) ?? []) {
+        for (const site of relevant.get(b) ?? []) {
+            const { op } = site;
+            const observed = "object" in op ? (state[at(op.object)] ?? 0) : 0;
             if (handler !== undefined && merge(handler, state))
                 work.push(handler);
-            if (!step(state, op)) return false;
+            if (!step(state, op)) {
+                if (!reject) return false;
+                valid = false;
+                reject(
+                    site,
+                    observed & stale ? "stale-loop-alias" : "non-current-alias",
+                    observed & stale
+                        ? "Read may see an object from a previous execution of this allocation site"
+                        : "Read may see initial undefined or a conflicting definition (including a guarded fallback result)",
+                );
+                if (
+                    fn.blocks.some(
+                        (block) => block.exceptionTarget !== undefined,
+                    )
+                )
+                    reject?.(
+                        site,
+                        "exceptional-path",
+                        "Flow proof includes exceptional edges before definitions; handler paths may see the previous value",
+                    );
+            }
         }
         if (handler !== undefined && merge(handler, state)) work.push(handler);
         for (const target of terminatorTargets(block.terminator))
             if (merge(target, state)) work.push(target);
     }
-    return true;
+    return valid;
+}
+
+/** A true tag means this slot holds the virtual current generation; false
+ * means its actual Value is used. The flow proof excludes stale/uninitialized
+ * reads, while copies snapshot both the Value and its tag. No handler edges
+ * are admitted here. Existing copy/liveness passes see ordinary CFG and slots.
+ */
+function rewriteGuarded(fn: FunctionIR, c: Candidate): FunctionIR {
+    let slotCount = fn.slotCount,
+        nextBlock = 1 + Math.max(...fn.blocks.map((b) => b.id));
+    c.fields = c.op.keys!.map(() => slotCount++);
+    const tags = new Map([...c.tracked].map((s) => [s, slotCount++])),
+        bySlot = new Map([...c.tracked].map((s) => [s, c])),
+        blocks: BlockIR[] = [];
+    const tag = (slot: number, value: boolean): Operation => ({
+        kind: "constant",
+        dest: tags.get(slot)!,
+        value,
+    });
+    for (const [b, original] of fn.blocks.entries()) {
+        let block: BlockIR = { ...original, operations: [] };
+        if (b === 0)
+            for (const s of c.tracked) block.operations.push(tag(s, false));
+        for (const op of original.operations) {
+            if (op.kind === "property" && c.tracked.has(op.object)) {
+                const yes = nextBlock++,
+                    no = nextBlock++,
+                    join = nextBlock++;
+                block.terminator = {
+                    kind: "branch",
+                    condition: tags.get(op.object)!,
+                    yes,
+                    no,
+                };
+                blocks.push(
+                    block,
+                    {
+                        id: yes,
+                        operations: [replace(op, bySlot) as Operation],
+                        terminator: { kind: "jump", target: join },
+                    },
+                    {
+                        id: no,
+                        operations: [op],
+                        terminator: { kind: "jump", target: join },
+                    },
+                );
+                block = { ...original, id: join, operations: [] };
+            } else if (op === c.op) {
+                block.operations.push(
+                    ...(replace(op, bySlot) as Operation[]),
+                    tag(op.dest, true),
+                );
+            } else if (op.kind === "setProperty" && c.tracked.has(op.object)) {
+                block.operations.push(replace(op, bySlot) as Operation);
+            } else {
+                block.operations.push(op);
+                if (op.kind === "copy" && c.tracked.has(op.dest))
+                    block.operations.push({
+                        kind: "copy",
+                        dest: tags.get(op.dest)!,
+                        source: tags.get(op.source)!,
+                    });
+                else if (
+                    op === c.fallback ||
+                    (op.kind === "uninitialized" && c.tracked.has(op.dest))
+                )
+                    block.operations.push(tag(op.dest, false));
+            }
+        }
+        blocks.push(block);
+    }
+    return { ...fn, slotCount, blocks, representations: undefined };
 }
 
 function rewrite(fn: FunctionIR, replaced: Candidate[]): FunctionIR {
@@ -286,30 +717,28 @@ function rewrite(fn: FunctionIR, replaced: Candidate[]): FunctionIR {
         for (let i = 0; i < count; i++) c.fields.push(slotCount++);
         for (const s of c.tracked) bySlot.set(s, c);
     }
-    const blocks = fn.blocks.map((block, b) => {
+    const blocks = fn.blocks.map((block) => {
         let changed = false;
         const operations: Operation[] = [];
-        block.operations.forEach((op, index) => {
-            const out = replace(fn, { block: b, index, op }, bySlot);
+        for (const op of block.operations) {
+            const out = replace(op, bySlot);
             if (out !== op) changed = true;
             operations.push(...(Array.isArray(out) ? out : [out]));
-        });
+        }
         return changed ? { ...block, operations } : block;
     });
     return { ...fn, slotCount, blocks };
 }
 
 function replace(
-    fn: FunctionIR,
-    site: Site,
+    op: Operation,
     bySlot: ReadonlyMap<number, Candidate>,
 ): Operation | Operation[] {
-    const op = site.op,
-        undefinedIn = (dest: number): Operation => ({
-            kind: "constant",
-            dest,
-            value: undefined,
-        });
+    const undefinedIn = (dest: number): Operation => ({
+        kind: "constant",
+        dest,
+        value: undefined,
+    });
     switch (op.kind) {
         case "newObject": {
             const c = bySlot.get(op.dest);
@@ -343,7 +772,7 @@ function replace(
         case "property": {
             const c = bySlot.get(op.object);
             if (!c) return op;
-            const at = field(c.op, constantKey(fn, site)!.key)!;
+            const at = c.reads.get(op)!;
             return at === "length"
                 ? { kind: "constant", dest: op.dest, value: c.op.length }
                 : { kind: "copy", dest: op.dest, source: c.fields[at]! };

@@ -1,0 +1,39 @@
+Source: 609de689f46375c331f775c9794d6cc3873ccddc
+Windows x64; Node v26.9.0; NONA_GC_STRESS_SCOPE=all
+TEMP and TMP: checkout-local work/review2-717/tmp
+Build: npm run build (exit 0)
+
+node --test --test-concurrency=1 --test-name-pattern='scalar diagnostics|guarded inline records lose|guarded records keep|completed allocation counter' dist/tests/scalar-replacement-diagnostics.test.js dist/tests/scalar-replacement.test.js dist/tests/object-allocation-counter.test.js
+
+✔ completed allocation counter: alloc, raw slow and raw fast each count once (596.4107ms)
+✔ scalar diagnostics and rewriting agree on a raw guarded record join (2.4783ms)
+✔ scalar diagnostics classify surviving sites and preserve default compilation (42.1921ms)
+✔ scalar diagnostics inspect the optimized caller after guarded scalar replacement (16.546ms)
+✔ scalar diagnostics include handler flow without blanket rejection of try (5.3926ms)
+✔ scalar replacement: guarded inline records lose only the caller allocation (39.9567ms)
+✔ scalar replacement: guarded records keep observable materialization (85.1566ms)
+ℹ tests 7
+ℹ suites 0
+ℹ pass 7
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 2502.46
+
+node --test --test-concurrency=1 --test-name-pattern='^inlined record:' dist/tests/inlining.test.js
+
+✔ inlined record: allocation disappears while guard, fallback and deferred reads remain (13938.7008ms)
+✔ inlined record: rebound getter fallback stays at each read, after intervening effects (6324.4802ms)
+✔ inlined record: initializer order and throwing fallback are preserved (5960.8059ms)
+✔ inlined record: aliases at joins and alternating fallback generations (6430.503ms)
+✔ inlined record: managed fields stay rooted across allocating calls (6675.6382ms)
+✔ inlined record: CSV application removes the parseSale allocation only in summarize (9135.4921ms)
+ℹ tests 6
+ℹ suites 0
+ℹ pass 6
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 48927.002

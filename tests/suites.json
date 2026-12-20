@@ -42,6 +42,8 @@
                 "hashbang",
                 "lowering",
                 "scalar-replacement",
+                "scalar-replacement-diagnostics",
+                "object-allocation-counter",
                 "liveness",
                 "object-annexb",
                 "with",

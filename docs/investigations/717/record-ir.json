@@ -1,0 +1,778 @@
+[
+    {
+        "name": "record",
+        "source": "\nfunction pair(x) { return { x, y: x + 1 }; }\nfunction work(n) { let sum = 0; for (let i = 0; i < n; i++) { const p = pair(i); sum += p.x + p.y; } return sum; }\nconsole.log(work(20));",
+        "inline": false,
+        "sites": [
+            {
+                "function": "js.fn.0",
+                "name": "pair",
+                "block": 0,
+                "operation": 4,
+                "slot": 7,
+                "keys": ["x", "y"],
+                "array": false,
+                "aliases": [7],
+                "rejections": [
+                    {
+                        "cause": "identity-observation",
+                        "block": 0,
+                        "operation": 5,
+                        "detail": "Slot 7 observed by return terminator"
+                    }
+                ]
+            }
+        ],
+        "caller": {
+            "id": "js.fn.1",
+            "name": "work",
+            "origin": {
+                "script": "",
+                "start": 46
+            },
+            "parameterCount": 1,
+            "simpleParameters": true,
+            "localCount": 4,
+            "slotCount": 30,
+            "maxArguments": 1,
+            "handlerCount": 0,
+            "derivedConstructor": false,
+            "generator": false,
+            "blocks": [
+                {
+                    "id": 0,
+                    "operations": [
+                        {
+                            "kind": "constant",
+                            "dest": 1,
+                            "value": 0
+                        },
+                        {
+                            "kind": "constant",
+                            "dest": 2,
+                            "value": 0
+                        }
+                    ],
+                    "terminator": {
+                        "kind": "jump",
+                        "target": 1
+                    }
+                },
+                {
+                    "id": 1,
+                    "operations": [
+                        {
+                            "kind": "binary",
+                            "dest": 10,
+                            "operator": "<",
+                            "left": 2,
+                            "right": 0
+                        }
+                    ],
+                    "terminator": {
+                        "kind": "branch",
+                        "condition": 10,
+                        "yes": 2,
+                        "no": 4
+                    }
+                },
+                {
+                    "id": 2,
+                    "operations": [
+                        {
+                            "kind": "loadGlobal",
+                            "dest": 12,
+                            "index": 0
+                        },
+                        {
+                            "kind": "invoke",
+                            "dest": 14,
+                            "callee": 12,
+                            "arguments": [2],
+                            "construct": false,
+                            "notCallableMessage": "pair is not a function",
+                            "direct": "js.fn.0",
+                            "directStrict": false,
+                            "directNoThis": true,
+                            "directEntry": true
+                        },
+                        {
+                            "kind": "constant",
+                            "dest": 17,
+                            "value": "x"
+                        },
+                        {
+                            "kind": "property",
+                            "operation": "get",
+                            "dest": 18,
+                            "object": 14,
+                            "key": 17,
+                            "keyName": "x"
+                        },
+                        {
+                            "kind": "constant",
+                            "dest": 20,
+                            "value": "y"
+                        },
+                        {
+                            "kind": "property",
+                            "operation": "get",
+                            "dest": 21,
+                            "object": 14,
+                            "key": 20,
+                            "keyName": "y"
+                        },
+                        {
+                            "kind": "binary",
+                            "dest": 22,
+                            "operator": "+",
+                            "left": 18,
+                            "right": 21
+                        },
+                        {
+                            "kind": "binary",
+                            "dest": 23,
+                            "operator": "+",
+                            "left": 1,
+                            "right": 22
+                        },
+                        {
+                            "kind": "copy",
+                            "dest": 1,
+                            "source": 23
+                        },
+                        {
+                            "kind": "unary",
+                            "dest": 2,
+                            "operator": "increment",
+                            "argument": 2,
+                            "numeric": true
+                        }
+                    ],
+                    "terminator": {
+                        "kind": "jump",
+                        "target": 1
+                    }
+                },
+                {
+                    "id": 4,
+                    "operations": [],
+                    "terminator": {
+                        "kind": "return",
+                        "value": 1
+                    }
+                }
+            ],
+            "source": {
+                "script": 0,
+                "name": "work",
+                "start": 46,
+                "end": 160
+            },
+            "representations": [
+                {
+                    "header": 1,
+                    "blocks": [1, 2],
+                    "induction": [
+                        {
+                            "slot": 2,
+                            "operator": "<",
+                            "bound": 0,
+                            "step": 1,
+                            "int32": false,
+                            "entryCheck": {
+                                "max": 2147483647
+                            }
+                        }
+                    ],
+                    "unboxed": [
+                        {
+                            "slot": 2,
+                            "read": true,
+                            "written": true,
+                            "liveIn": true
+                        }
+                    ],
+                    "escapes": [
+                        {
+                            "slot": 2,
+                            "kind": "generic",
+                            "block": 1,
+                            "index": 0,
+                            "box": true
+                        },
+                        {
+                            "slot": 2,
+                            "kind": "call",
+                            "block": 2,
+                            "index": 1,
+                            "box": true
+                        }
+                    ]
+                }
+            ],
+            "directEntry": true
+        }
+    },
+    {
+        "name": "record",
+        "source": "\nfunction pair(x) { return { x, y: x + 1 }; }\nfunction work(n) { let sum = 0; for (let i = 0; i < n; i++) { const p = pair(i); sum += p.x + p.y; } return sum; }\nconsole.log(work(20));",
+        "inline": true,
+        "sites": [
+            {
+                "function": "js.fn.0",
+                "name": "pair",
+                "block": 0,
+                "operation": 4,
+                "slot": 7,
+                "keys": ["x", "y"],
+                "array": false,
+                "aliases": [7],
+                "rejections": [
+                    {
+                        "cause": "identity-observation",
+                        "block": 0,
+                        "operation": 5,
+                        "detail": "Slot 7 observed by return terminator"
+                    }
+                ]
+            },
+            {
+                "function": "js.fn.1",
+                "name": "work",
+                "block": 6,
+                "operation": 4,
+                "slot": 37,
+                "keys": ["x", "y"],
+                "array": false,
+                "aliases": [14, 37],
+                "rejections": [
+                    {
+                        "cause": "conflicting-definition",
+                        "block": 7,
+                        "operation": 0,
+                        "detail": "Alias slot 14 also defined by invoke (including guarded fallback/join results)"
+                    },
+                    {
+                        "cause": "non-current-alias",
+                        "block": 8,
+                        "operation": 1,
+                        "detail": "Read may see initial undefined or a conflicting definition (including a guarded fallback result)"
+                    },
+                    {
+                        "cause": "non-current-alias",
+                        "block": 8,
+                        "operation": 3,
+                        "detail": "Read may see initial undefined or a conflicting definition (including a guarded fallback result)"
+                    }
+                ]
+            }
+        ],
+        "caller": {
+            "id": "js.fn.1",
+            "name": "work",
+            "origin": {
+                "script": "",
+                "start": 46
+            },
+            "parameterCount": 1,
+            "simpleParameters": true,
+            "localCount": 4,
+            "slotCount": 39,
+            "maxArguments": 1,
+            "handlerCount": 0,
+            "derivedConstructor": false,
+            "generator": false,
+            "blocks": [
+                {
+                    "id": 0,
+                    "operations": [
+                        {
+                            "kind": "constant",
+                            "dest": 1,
+                            "value": 0
+                        },
+                        {
+                            "kind": "constant",
+                            "dest": 2,
+                            "value": 0
+                        }
+                    ],
+                    "terminator": {
+                        "kind": "jump",
+                        "target": 1
+                    }
+                },
+                {
+                    "id": 1,
+                    "operations": [
+                        {
+                            "kind": "binary",
+                            "dest": 10,
+                            "operator": "<",
+                            "left": 2,
+                            "right": 0
+                        }
+                    ],
+                    "terminator": {
+                        "kind": "branch",
+                        "condition": 10,
+                        "yes": 2,
+                        "no": 4
+                    }
+                },
+                {
+                    "id": 2,
+                    "operations": [
+                        {
+                            "kind": "loadGlobal",
+                            "dest": 12,
+                            "index": 0
+                        },
+                        {
+                            "kind": "isFunctionCode",
+                            "dest": 38,
+                            "callee": 12,
+                            "target": "js.fn.0"
+                        }
+                    ],
+                    "terminator": {
+                        "kind": "branch",
+                        "condition": 38,
+                        "yes": 6,
+                        "no": 7
+                    }
+                },
+                {
+                    "id": 6,
+                    "operations": [
+                        {
+                            "kind": "constant",
+                            "dest": 31,
+                            "value": "x"
+                        },
+                        {
+                            "kind": "constant",
+                            "dest": 32,
+                            "value": "y"
+                        },
+                        {
+                            "kind": "constant",
+                            "dest": 35,
+                            "value": 1
+                        },
+                        {
+                            "kind": "binary",
+                            "dest": 36,
+                            "operator": "+",
+                            "left": 2,
+                            "right": 35,
+                            "numeric": true
+                        },
+                        {
+                            "kind": "newObject",
+                            "dest": 37,
+                            "array": false,
+                            "length": 0,
+                            "slots": 2,
+                            "keys": ["x", "y"],
+                            "literal": {
+                                "keys": [31, 32],
+                                "values": [2, 36],
+                                "strict": false
+                            }
+                        },
+                        {
+                            "kind": "copy",
+                            "dest": 14,
+                            "source": 37
+                        }
+                    ],
+                    "terminator": {
+                        "kind": "jump",
+                        "target": 8
+                    }
+                },
+                {
+                    "id": 8,
+                    "operations": [
+                        {
+                            "kind": "constant",
+                            "dest": 17,
+                            "value": "x"
+                        },
+                        {
+                            "kind": "property",
+                            "operation": "get",
+                            "dest": 18,
+                            "object": 14,
+                            "key": 17,
+                            "keyName": "x"
+                        },
+                        {
+                            "kind": "constant",
+                            "dest": 20,
+                            "value": "y"
+                        },
+                        {
+                            "kind": "property",
+                            "operation": "get",
+                            "dest": 21,
+                            "object": 14,
+                            "key": 20,
+                            "keyName": "y"
+                        },
+                        {
+                            "kind": "binary",
+                            "dest": 22,
+                            "operator": "+",
+                            "left": 18,
+                            "right": 21
+                        },
+                        {
+                            "kind": "binary",
+                            "dest": 23,
+                            "operator": "+",
+                            "left": 1,
+                            "right": 22
+                        },
+                        {
+                            "kind": "copy",
+                            "dest": 1,
+                            "source": 23
+                        },
+                        {
+                            "kind": "unary",
+                            "dest": 2,
+                            "operator": "increment",
+                            "argument": 2,
+                            "numeric": true
+                        }
+                    ],
+                    "terminator": {
+                        "kind": "jump",
+                        "target": 1
+                    }
+                },
+                {
+                    "id": 4,
+                    "operations": [],
+                    "terminator": {
+                        "kind": "return",
+                        "value": 1
+                    }
+                },
+                {
+                    "id": 7,
+                    "operations": [
+                        {
+                            "kind": "invoke",
+                            "dest": 14,
+                            "callee": 12,
+                            "arguments": [2],
+                            "construct": false,
+                            "notCallableMessage": "pair is not a function",
+                            "direct": "js.fn.0",
+                            "directStrict": false,
+                            "directNoThis": true,
+                            "directEntry": true
+                        }
+                    ],
+                    "terminator": {
+                        "kind": "jump",
+                        "target": 8
+                    }
+                }
+            ],
+            "source": {
+                "script": 0,
+                "name": "work",
+                "start": 46,
+                "end": 160
+            },
+            "directEntry": true,
+            "representations": [
+                {
+                    "header": 1,
+                    "blocks": [1, 2, 6, 8, 7],
+                    "induction": [
+                        {
+                            "slot": 2,
+                            "operator": "<",
+                            "bound": 0,
+                            "step": 1,
+                            "int32": false,
+                            "entryCheck": {
+                                "max": 2147483647
+                            }
+                        }
+                    ],
+                    "unboxed": [
+                        {
+                            "slot": 2,
+                            "read": true,
+                            "written": true,
+                            "liveIn": true
+                        },
+                        {
+                            "slot": 35,
+                            "read": true,
+                            "written": true,
+                            "liveIn": false
+                        },
+                        {
+                            "slot": 36,
+                            "read": true,
+                            "written": true,
+                            "liveIn": false
+                        }
+                    ],
+                    "escapes": [
+                        {
+                            "slot": 2,
+                            "kind": "generic",
+                            "block": 1,
+                            "index": 0,
+                            "box": true
+                        },
+                        {
+                            "slot": 2,
+                            "kind": "store",
+                            "block": 6,
+                            "index": 4,
+                            "box": true
+                        },
+                        {
+                            "slot": 36,
+                            "kind": "store",
+                            "block": 6,
+                            "index": 4,
+                            "box": true
+                        },
+                        {
+                            "slot": 2,
+                            "kind": "call",
+                            "block": 7,
+                            "index": 0,
+                            "box": true
+                        }
+                    ]
+                }
+            ]
+        }
+    },
+    {
+        "name": "alias",
+        "source": "\nfunction pair(x) { return { x, y: x + 1 }; }\nfunction work(n) { let sum = 0; for (let i = 0; i < n; i++) { const p = pair(i); const q = p; q.x = 100; sum += p.x + p.y; } return sum; }\nconsole.log(work(20));",
+        "inline": false,
+        "sites": [
+            {
+                "function": "js.fn.0",
+                "name": "pair",
+                "block": 0,
+                "operation": 4,
+                "slot": 7,
+                "keys": ["x", "y"],
+                "array": false,
+                "aliases": [7],
+                "rejections": [
+                    {
+                        "cause": "identity-observation",
+                        "block": 0,
+                        "operation": 5,
+                        "detail": "Slot 7 observed by return terminator"
+                    }
+                ]
+            }
+        ]
+    },
+    {
+        "name": "alias",
+        "source": "\nfunction pair(x) { return { x, y: x + 1 }; }\nfunction work(n) { let sum = 0; for (let i = 0; i < n; i++) { const p = pair(i); const q = p; q.x = 100; sum += p.x + p.y; } return sum; }\nconsole.log(work(20));",
+        "inline": true,
+        "sites": [
+            {
+                "function": "js.fn.0",
+                "name": "pair",
+                "block": 0,
+                "operation": 4,
+                "slot": 7,
+                "keys": ["x", "y"],
+                "array": false,
+                "aliases": [7],
+                "rejections": [
+                    {
+                        "cause": "identity-observation",
+                        "block": 0,
+                        "operation": 5,
+                        "detail": "Slot 7 observed by return terminator"
+                    }
+                ]
+            },
+            {
+                "function": "js.fn.1",
+                "name": "work",
+                "block": 6,
+                "operation": 4,
+                "slot": 43,
+                "keys": ["x", "y"],
+                "array": false,
+                "aliases": [16, 43],
+                "rejections": [
+                    {
+                        "cause": "conflicting-definition",
+                        "block": 7,
+                        "operation": 0,
+                        "detail": "Alias slot 16 also defined by invoke (including guarded fallback/join results)"
+                    },
+                    {
+                        "cause": "mutation-or-escape",
+                        "block": 8,
+                        "operation": 2,
+                        "detail": "Alias slot 16 used by setProperty"
+                    },
+                    {
+                        "cause": "non-current-alias",
+                        "block": 8,
+                        "operation": 2,
+                        "detail": "Read may see initial undefined or a conflicting definition (including a guarded fallback result)"
+                    },
+                    {
+                        "cause": "non-current-alias",
+                        "block": 8,
+                        "operation": 4,
+                        "detail": "Read may see initial undefined or a conflicting definition (including a guarded fallback result)"
+                    },
+                    {
+                        "cause": "non-current-alias",
+                        "block": 8,
+                        "operation": 6,
+                        "detail": "Read may see initial undefined or a conflicting definition (including a guarded fallback result)"
+                    }
+                ]
+            }
+        ]
+    },
+    {
+        "name": "exceptional",
+        "source": "\nfunction pair(x) { return { x, y: x + 1 }; }\nfunction work(n) { let sum = 0, previous; for (let i = 0; i < n; i++) { try { const p = pair(i); previous = p; if (i % 2) throw 0; sum += p.x + p.y; } catch (e) { sum += previous.x + previous.y; } } return sum; }\nconsole.log(work(20));",
+        "inline": false,
+        "sites": [
+            {
+                "function": "js.fn.0",
+                "name": "pair",
+                "block": 0,
+                "operation": 4,
+                "slot": 7,
+                "keys": ["x", "y"],
+                "array": false,
+                "aliases": [7],
+                "rejections": [
+                    {
+                        "cause": "identity-observation",
+                        "block": 0,
+                        "operation": 5,
+                        "detail": "Slot 7 observed by return terminator"
+                    }
+                ]
+            }
+        ]
+    },
+    {
+        "name": "exceptional",
+        "source": "\nfunction pair(x) { return { x, y: x + 1 }; }\nfunction work(n) { let sum = 0, previous; for (let i = 0; i < n; i++) { try { const p = pair(i); previous = p; if (i % 2) throw 0; sum += p.x + p.y; } catch (e) { sum += previous.x + previous.y; } } return sum; }\nconsole.log(work(20));",
+        "inline": true,
+        "sites": [
+            {
+                "function": "js.fn.0",
+                "name": "pair",
+                "block": 0,
+                "operation": 4,
+                "slot": 7,
+                "keys": ["x", "y"],
+                "array": false,
+                "aliases": [7],
+                "rejections": [
+                    {
+                        "cause": "identity-observation",
+                        "block": 0,
+                        "operation": 5,
+                        "detail": "Slot 7 observed by return terminator"
+                    }
+                ]
+            },
+            {
+                "function": "js.fn.1",
+                "name": "work",
+                "block": 12,
+                "operation": 4,
+                "slot": 58,
+                "keys": ["x", "y"],
+                "array": false,
+                "aliases": [2, 4, 19, 58],
+                "rejections": [
+                    {
+                        "cause": "conflicting-definition",
+                        "block": 13,
+                        "operation": 0,
+                        "detail": "Alias slot 19 also defined by invoke (including guarded fallback/join results)"
+                    },
+                    {
+                        "cause": "conflicting-definition",
+                        "block": 0,
+                        "operation": 1,
+                        "detail": "Alias slot 2 also defined by constant"
+                    },
+                    {
+                        "cause": "non-current-alias",
+                        "block": 10,
+                        "operation": 1,
+                        "detail": "Read may see initial undefined or a conflicting definition (including a guarded fallback result)"
+                    },
+                    {
+                        "cause": "exceptional-path",
+                        "block": 10,
+                        "operation": 1,
+                        "detail": "Flow proof includes exceptional edges before definitions; handler paths may see the previous value"
+                    },
+                    {
+                        "cause": "non-current-alias",
+                        "block": 10,
+                        "operation": 3,
+                        "detail": "Read may see initial undefined or a conflicting definition (including a guarded fallback result)"
+                    },
+                    {
+                        "cause": "exceptional-path",
+                        "block": 10,
+                        "operation": 3,
+                        "detail": "Flow proof includes exceptional edges before definitions; handler paths may see the previous value"
+                    },
+                    {
+                        "cause": "stale-loop-alias",
+                        "block": 5,
+                        "operation": 1,
+                        "detail": "Read may see an object from a previous execution of this allocation site"
+                    },
+                    {
+                        "cause": "exceptional-path",
+                        "block": 5,
+                        "operation": 1,
+                        "detail": "Flow proof includes exceptional edges before definitions; handler paths may see the previous value"
+                    },
+                    {
+                        "cause": "stale-loop-alias",
+                        "block": 5,
+                        "operation": 3,
+                        "detail": "Read may see an object from a previous execution of this allocation site"
+                    },
+                    {
+                        "cause": "exceptional-path",
+                        "block": 5,
+                        "operation": 3,
+                        "detail": "Flow proof includes exceptional edges before definitions; handler paths may see the previous value"
+                    }
+                ]
+            }
+        ]
+    }
+]

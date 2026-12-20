@@ -5,6 +5,8 @@ import { runOracle } from "./helpers/oracle.js";
 import { compileToIR } from "../src/compiler.js";
 import { requireHostTarget } from "../src/target.js";
 import type { FunctionIR, ModuleIR, Operation } from "../src/ir/model.js";
+import { record } from "./helpers/object-allocation-cases.js";
+import { readFileSync } from "node:fs";
 import {
     inlineDepthLimit,
     maxInlineCalleeSize,
@@ -26,6 +28,148 @@ const operations = (fn: FunctionIR): Operation[] =>
     fn.blocks.flatMap((block) => block.operations);
 const guards = (fn: FunctionIR) =>
     operations(fn).filter((op) => op.kind === "isFunctionCode");
+
+test("inlined record: allocation disappears while guard, fallback and deferred reads remain", () => {
+    const ir = compileToIR(record);
+    assert.ok(
+        operations(main(ir)).some(
+            (op) => op.kind === "invoke" && op.direct === "js.fn.1",
+        ),
+        "call the optimized consumer instead of inlining its older allocating body",
+    );
+    const fn = ir.functions.find((f) => f.name === "work")!;
+    const ops = operations(fn);
+    assert.equal(ops.filter((op) => op.kind === "newObject").length, 0);
+    assert.equal(guards(fn).length, 1);
+    assert.ok(
+        ops.some((op) => op.kind === "invoke" && op.direct === "js.fn.0"),
+    );
+    for (const key of ["x", "y"])
+        assert.ok(
+            ops.some((op) => op.kind === "property" && op.keyName === key),
+            key,
+        );
+    for (const gcStress of [false, true]) agree(record, { gcStress });
+});
+
+test("inlined record: rebound getter fallback stays at each read, after intervening effects", () => {
+    const source = `
+let events = '';
+function pair(x) { return {x, y: x + 1}; }
+function work(n) {
+    let sum = 0;
+    for (let i = 0; i < n; i++) {
+        const p = pair(i), q = p;
+        const x = q.x;
+        events += '|';
+        sum += x + p.x + q.y;
+    }
+    return sum;
+}
+console.log(work(3));
+globalThis.pair = function(x) { return {get x(){events += 'x'; return events.length + x}, get y(){events += 'y'; return events.length + x}}; };
+console.log(work(3), events);`;
+    const fn = compileToIR(source).functions.find((f) => f.name === "work")!;
+    assert.equal(guards(fn).length, 1);
+    assert.equal(
+        operations(fn).filter((op) => op.kind === "newObject").length,
+        0,
+    );
+    for (const gcStress of [false, true]) agree(source, { gcStress });
+});
+
+test("inlined record: initializer order and throwing fallback are preserved", () => {
+    const source = `
+let events = '';
+function step(x) { events += x; if (x === 7) throw x; return x; }
+function pair(x) { return {x: step(x), y: step(x + 1), x: step(x + 2)}; }
+function work(n) { const p = pair(n); return p.x + p.y; }
+try { console.log(work(1), events); work(5); } catch(e) { console.log(e, events); }
+globalThis.pair = function() { return {get x(){events += 'g'; throw 'getter'}, get y(){events += 'bad'; return 0}}; };
+try { work(0); } catch(e) { console.log(e, events); }`;
+    const fn = compileToIR(source).functions.find((f) => f.name === "work")!;
+    assert.equal(guards(fn).length, 1);
+    assert.equal(
+        operations(fn).filter((op) => op.kind === "newObject").length,
+        0,
+    );
+    for (const gcStress of [false, true]) agree(source, { gcStress });
+});
+
+test("inlined record: aliases at joins and alternating fallback generations", () => {
+    const source = `
+function pair(x) { return {x, y:x+1}; }
+globalThis.original = pair;
+globalThis.shared = {x:100,y:200};
+globalThis.replacement = function(){return globalThis.shared};
+function work(n) {
+    let sum = 0;
+    for (let i = 0; i < n; i++) {
+        globalThis.pair = i % 2 ? globalThis.replacement : globalThis.original;
+        const p = pair(i);
+        let q;
+        if (i % 3) q = p; else q = p;
+        sum += q.x;
+        globalThis.shared.x += 1;
+        sum += p.x + q.y;
+    }
+    return sum;
+}
+console.log(work(6));`;
+    const fn = compileToIR(source).functions.find((f) => f.name === "work")!;
+    assert.equal(guards(fn).length, 1);
+    assert.equal(
+        operations(fn).filter((op) => op.kind === "newObject").length,
+        0,
+    );
+    for (const gcStress of [false, true]) agree(source, { gcStress });
+});
+
+test("inlined record: managed fields stay rooted across allocating calls", () => {
+    const source = `
+function pair(x) { return {x, y:x+1}; }
+function pressure() { const a=[]; for(let i=0;i<8;i++)a.push({value:'v'+i}); return a.length; }
+function work(text) { const p=pair(text); pressure(); return p.x+':'+p.y; }
+console.log(work(['a','b','c'].join('')));
+globalThis.pair=function(x){return {x, y:'fallback'+x};};
+console.log(work(['d','e','f'].join('')));`;
+    const fn = compileToIR(source).functions.find((f) => f.name === "work")!;
+    assert.ok(guards(fn).some((op) => op.target === "js.fn.0"));
+    assert.equal(
+        operations(fn).filter(
+            (op) => op.kind === "newObject" && op.keys?.join() === "x,y",
+        ).length,
+        0,
+    );
+    for (const gcStress of [false, true]) agree(source, { gcStress });
+});
+
+test("inlined record: CSV application removes the parseSale allocation only in summarize", () => {
+    const source = readFileSync("bench/real/sales-summary.js", "utf8");
+    const ir = compileToIR(source);
+    const summarize = ir.functions.find((f) => f.name === "summarize")!;
+    assert.equal(guards(summarize).length, 1, "parseSale is actually inlined");
+    assert.equal(
+        operations(summarize).filter((op) => op.kind === "newObject").length,
+        0,
+    );
+    assert.equal(
+        operations(ir.functions.find((f) => f.name === "parseSale")!).filter(
+            (op) => op.kind === "newObject",
+        ).length,
+        1,
+    );
+    // Keep the native regression tiny. Full, unchanged input runs hosted.
+    const tiny = source
+        .replace("i < 2000", "i < 4")
+        .replace("100 * SCALE", "1 * SCALE");
+    const expected = JSON.parse(runOracle(tiny).stdout).check;
+    for (const gcStress of [false, true]) {
+        const result = runOnHost(tiny, { gcStress });
+        assert.equal(result.status, 0, result.stderr);
+        assert.equal(JSON.parse(result.stdout).check, expected);
+    }
+});
 
 test("greet('from Nona') folds to its string on the inlined path; the call is only the guard's fallback", () => {
     const fn = main(
