@@ -12,7 +12,17 @@ import {
     transferBufferFixture,
     invalidViewsFixture,
     transferOrderFixture,
+    propertyMutationFixture,
+    proxyRejectionFixture,
+    regexpFlagsFixture,
 } from "./helpers/structured-clone.js";
+
+test("structuredClone snapshots keys and rechecks own properties after getters (#729)", () =>
+    expectOracle(propertyMutationFixture));
+test("structuredClone rejects proxies without invoking traps (#729)", () =>
+    expectOracle(proxyRejectionFixture));
+test("structuredClone reads intrinsic RegExp flags without overrides (#729)", () =>
+    expectOracle(regexpFlagsFixture));
 
 test("structuredClone preserves resizable ArrayBuffer intrinsic metadata (#729)", () =>
     expectOracle(resizableBufferFixture));
@@ -46,6 +56,9 @@ for (const gcStress of [false, true])
             transferBufferFixture,
             invalidViewsFixture,
             transferOrderFixture,
+            propertyMutationFixture,
+            proxyRejectionFixture,
+            regexpFlagsFixture,
         ]
             .map((fixture) => `(function () { ${fixture} })();`)
             .join("\n");
@@ -62,6 +75,9 @@ test("structuredClone buffer fixtures with source-selected ordinary linking (#72
         transferBufferFixture,
         invalidViewsFixture,
         transferOrderFixture,
+        propertyMutationFixture,
+        proxyRejectionFixture,
+        regexpFlagsFixture,
     ]
         .map((fixture) => `(function () { ${fixture} })();`)
         .join("\n");

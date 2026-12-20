@@ -3,8 +3,10 @@
 ## Unreleased
 
 - Preserve resizable buffer metadata, fixed and tracking view graphs, shared
-  wrapper identity and transfer ordering in `structuredClone`. Reclaim shared
-  backing stores and their allocation accounting after the final wrapper owner
+  wrapper identity and transfer ordering in `structuredClone`. Respect getter-driven
+  property deletion and replacement, reject proxies without invoking traps, and
+  clone intrinsic RegExp source and flags without calling overridden getters.
+  Reclaim shared backing stores and their allocation accounting after the final wrapper owner
   is released; reject shared-storage aliases returned by slice species
   ([#729](https://github.com/nona-friends/nona/issues/729)).
 

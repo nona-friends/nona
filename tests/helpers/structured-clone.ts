@@ -1,4 +1,58 @@
 // Worker-independent source fixtures: keep graph construction usable by #730.
+export const propertyMutationFixture = `
+for (var array of [false, true]) {
+    var events = [], source = array ? [] : {};
+    var first = array ? "0" : "first", later = array ? "1" : "later";
+    var replaced = array ? "2" : "replaced", last = array ? "3" : "last";
+    var proto = Object.create(Object.getPrototypeOf(source));
+    Object.defineProperty(proto, later, { get() { events.push("inherited"); return 99; } });
+    Object.setPrototypeOf(source, proto);
+    Object.defineProperty(source, first, { enumerable: true, get() {
+        events.push("first"); delete source[later]; source[replaced] = 42;
+        source.added = 100; return 1;
+    } });
+    Object.defineProperty(source, later, { enumerable: true, configurable: true,
+        get() { events.push("deleted"); return 2; } });
+    source[replaced] = 3;
+    Object.defineProperty(source, last, { enumerable: true, get() { events.push("last"); return 4; } });
+    var c = structuredClone(source);
+    console.log(array, Object.keys(c).join(), Object.hasOwn(c, later), c[replaced],
+        Object.hasOwn(c, "added"), c[first], c[last], events.join(), array ? c.length : 0);
+}
+`;
+
+export const proxyRejectionFixture = `
+var traps = [];
+function trap() { traps.push("trap"); throw new Error("trap executed"); }
+var handler = { get: trap, ownKeys: trap, getOwnPropertyDescriptor: trap,
+    getPrototypeOf: trap, has: trap, apply: trap };
+var revoked = Proxy.revocable({}, handler); revoked.revoke();
+var revokedFunction = Proxy.revocable(function () {}, handler); revokedFunction.revoke();
+for (var value of [new Proxy({}, handler), new Proxy([], handler),
+    { nested: new Proxy({}, handler) }, revoked.proxy,
+    new Proxy(function () {}, handler), revokedFunction.proxy]) {
+    var b = new ArrayBuffer(2);
+    try { structuredClone(value, { transfer: [b] }); console.log("accepted"); }
+    catch (e) { console.log(e.name, e.code, e instanceof DOMException); }
+    console.log(traps.length, b.detached, b.byteLength);
+}
+`;
+
+export const regexpFlagsFixture = `
+for (var throwing of [false, true]) {
+    for (var flags of ["", "dgimsuy", "dv"]) {
+        var calls = 0, r = new RegExp("a(b)", flags); r.lastIndex = 7;
+        for (var key of ["flags", "source", "hasIndices", "global", "ignoreCase", "multiline",
+            "dotAll", "unicode", "unicodeSets", "sticky"])
+            Object.defineProperty(r, key, { get() {
+                calls++; if (throwing) throw new Error("override"); return "overridden";
+            } });
+        var c = structuredClone({ r: r, again: r });
+        console.log(c.r.source, c.r.flags, c.r.lastIndex, c.r !== r, c.r === c.again, calls);
+    }
+}
+`;
+
 export const bufferGraphFixture = `
 function bufferGraph(buffer) {
     var graph = {

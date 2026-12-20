@@ -1,6 +1,6 @@
 // structuredClone (HTML structured serialize/deserialize within one thread),
 // linked only when a source names structuredClone. Class instances clone as
-// plain objects; Proxy objects cannot be told apart from their targets.
+// plain objects; Proxy objects are rejected without invoking their traps.
 (function () {
     "use strict";
     var call = Function.prototype.call.bind(Function.prototype.call),
@@ -17,6 +17,7 @@
         hasOwn = Object.prototype.hasOwnProperty,
         objectToString = Object.prototype.toString,
         isArray = Array.isArray,
+        isProxy = __nonaRegexpVm.isProxy,
         mapSet = Map.prototype.set,
         mapForEach = Map.prototype.forEach,
         setAdd = Set.prototype.add,
@@ -25,7 +26,6 @@
         mapSize = getOwnPropertyDescriptor(Map.prototype, "size").get,
         setSize = getOwnPropertyDescriptor(Set.prototype, "size").get,
         regexpSource = getOwnPropertyDescriptor(RegExp.prototype, "source").get,
-        regexpFlags = getOwnPropertyDescriptor(RegExp.prototype, "flags").get,
         bufferLength = getOwnPropertyDescriptor(
             ArrayBuffer.prototype,
             "byteLength",
@@ -89,6 +89,24 @@
         bigintValue = BigInt.prototype.valueOf,
         symbolValue = Symbol.prototype.valueOf,
         DOMExceptionConstructor = globalThis.DOMException;
+    // The generic flags getter reads public properties. Capture the branded
+    // per-flag accessors instead, in the canonical serialization order.
+    var regexpFlagNames = [
+        "hasIndices",
+        "global",
+        "ignoreCase",
+        "multiline",
+        "dotAll",
+        "unicode",
+        "unicodeSets",
+        "sticky",
+    ];
+    var regexpFlagLetters = "dgimsuvy",
+        regexpFlagGetters = [];
+    for (var f = 0; f < regexpFlagNames.length; f++)
+        regexpFlagGetters.push(
+            getOwnPropertyDescriptor(RegExp.prototype, regexpFlagNames[f]).get,
+        );
     var typedConstructors = {};
     [
         "Int8Array",
@@ -156,12 +174,13 @@
     function copyProperties(source, target, state) {
         var keys = ObjectKeys(source);
         for (var i = 0; i < keys.length; i++)
-            defineProperty(target, keys[i], {
-                value: clone(source[keys[i]], state),
-                writable: true,
-                enumerable: true,
-                configurable: true,
-            });
+            if (call(hasOwn, source, keys[i]))
+                defineProperty(target, keys[i], {
+                    value: clone(source[keys[i]], state),
+                    writable: true,
+                    enumerable: true,
+                    configurable: true,
+                });
     }
     function copyData(source, target, key, state, convert) {
         var descriptor = getOwnPropertyDescriptor(source, key);
@@ -190,6 +209,8 @@
     }
     function clone(value, state) {
         var type = typeof value;
+        if ((type === "object" || type === "function") && isProxy(value))
+            fail("Proxy could not be cloned.");
         if (type === "symbol" || type === "function")
             fail(
                 (type === "symbol" ? "Symbol" : "Function") +
@@ -210,11 +231,12 @@
             memo.set(value, result);
             return result;
         }
-        if (brand(regexpSource, value) && brand(regexpFlags, value)) {
-            result = new RegExp(
-                call(regexpSource, value),
-                call(regexpFlags, value),
-            );
+        if (brand(regexpSource, value)) {
+            var flags = "";
+            for (i = 0; i < regexpFlagGetters.length; i++)
+                if (call(regexpFlagGetters[i], value))
+                    flags += regexpFlagLetters[i];
+            result = new RegExp(call(regexpSource, value), flags);
             memo.set(value, result);
             return result;
         }
