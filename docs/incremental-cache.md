@@ -1,10 +1,79 @@
 # Persistent stage-cache contracts
 
-Issue [#740](https://github.com/nona-friends/nona/issues/740), step 1, establishes
-storage and contracts. Application compilation does not use these entries yet.
-Parsing/resolution integration, dependency-aware binding and IR reuse, fragment
-integration, CLI reporting and benchmark acceptance belong to the following steps.
-No incremental build speedup or executable equivalence is claimed by this step.
+Issue [#740](https://github.com/nona-friends/nona/issues/740), steps 1–2, establishes
+storage, contracts and opt-in application parsing/resolution reuse. Binding, IR,
+optimization and emitted fragments are still rebuilt. CLI integration and project
+benchmarks belong to later steps; no project-level speedup is claimed here.
+
+## Frontend producers
+
+An embedding host enables reuse through `CompileOptions.frontendCache`, or
+`NodeHostOptions.frontendCache` for an explicitly constructed `NodeModuleHost`:
+
+```ts
+import { compile } from "./dist/src/compiler.js";
+import { fileStageCache } from "./dist/src/incremental-cache-store.js";
+import { sourceContentHash } from "./dist/src/incremental-cache-keys.js";
+import { compilerFingerprint } from "./dist/src/cache.js";
+import { nonaVersion } from "./dist/src/version.js";
+
+const store = fileStageCache();
+const frontendCache = {
+    store,
+    compiler: { version: nonaVersion, build: compilerFingerprint() },
+    hash: sourceContentHash,
+};
+const result = compile(source, { fileName, target, frontendCache });
+const statistics = store.statistics();
+```
+
+The host supplies a stable content hash and complete compiler identity; frontend
+code imports neither Node crypto nor the disk store. Parsing keys include source
+content and script/module mode, independently of conditions, target and future
+profile/code-generation assumptions. Payloads contain pristine, unbound ASTs and
+references identifying computed members, whose parser metadata otherwise lives
+in a WeakSet. Every consumer gets a fresh mutable graph before eval/Function
+lowering, pruning or binding. Replaying the AST usage walk restores candidate
+strings and dynamic-key interactions across sources; cached usage booleans would
+lose this information. Builtin replay runs inside the existing detached usage
+collection so unused exports do not eagerly select runtime parts.
+
+Source-only payloads also retain ordered static/dynamic requests, CommonJS
+require/resolve/export/reexport analysis, createRequire analysis and JSON syntax
+validation. CommonJS facades, factories and createRequire tables are synthesized
+again from the current dependency graph. Their dependency-sensitive ASTs and
+request analysis are not reused under raw-source keys. Generated facade text may
+reuse parsing under its own complete content hash. Module paths, source text and
+CommonJS wrapper span adjustments retain their existing attribution behavior.
+
+The Node resolver persists an ordered receipt for each requester/specifier,
+import-versus-require kind, ordered conditions and filesystem namespace. Before
+accepting a hit it replays every observed file/directory probe, package-content
+hash (including absent package files) and realpath result or failure. This
+detects package edits, new higher-priority extensions/directories, removed files
+and changed symlink targets. A mismatch is a `resolution-changed` miss and the
+receipt is replaced best effort. Every request records its own package reads,
+independently of earlier requests' package memoization. `NodeResolver.receipts`
+exposes validated evidence with a content identity for later dependency-sensitive
+manifests: consumers must use that identity, not the stable receipt lookup key.
+
+`NodeFileSystem.cacheIdentity` opts a custom filesystem into this contract: its
+read, isFile, isDirectory and realpath operations must reliably describe the
+named namespace, and the identity must change when its semantics change. Without
+it, persistent dependency-sensitive resolution is bypassed. Arbitrary
+`ModuleHost.resolve`/`program` hooks are always called afresh; source parsing can
+still be reused. The physical adapter implements the probe contract. Source
+files and package metadata are still read and hashed; read observers run after
+successful physical reads, including receipt validation, and their failures
+propagate. Entry overrides and synthesized IDs are never physical reads.
+
+[`tests/incremental-frontend.test.ts`](../tests/incremental-frontend.test.ts),
+[`tests/compiler-inputs.test.ts`](../tests/compiler-inputs.test.ts) and
+[`tests/modules.test.ts`](../tests/modules.test.ts) check fresh-process hits,
+condition changes without reparsing unchanged source, cycles, JSON, dynamic
+imports, createRequire, metadata/negative probes/realpaths, deferred builtin and
+computed-property linking, repeat-build isolation, diagnostic equality and
+byte-identical cached/uncached ELF output under the same build conditions.
 
 ## Ownership and key inputs
 
@@ -62,7 +131,7 @@ Reads validate the envelope, storage/stage schema, exact requested descriptor,
 payload checksum and graph structure. A mandatory consumer predicate additionally
 validates the stage-specific payload before a hit is returned; a thrown predicate
 also yields a miss. Unsupported graph versions are discarded as corrupt graph
-payloads. Corrupt and incompatible entries are removed best effort so a producer
+payloads. Corrupt, incompatible, invalid-payload and stale-resolution entries are removed best effort so a producer
 can repopulate them. Missing, inaccessible, oversized or malformed entries and
 failed writes affect reuse only. Cache data must never be needed for correctness.
 The default serialized entry limit is 64 MiB, configurable by the Node host.
@@ -126,5 +195,5 @@ assumption/profile separation, invalidations, counters, corruption, incompatible
 schemas, interrupted writes, inaccessible storage, disabling, entry limits,
 immutable publication and reader/writer/cleanup races in independent processes.
 The existing [`tests/base-cache.test.ts`](../tests/base-cache.test.ts) remains the
-check for legacy runtime image behavior. Later integrations must additionally
-compare deterministic cold and incremental executable bytes.
+check for legacy runtime image behavior. Later stage integrations must extend the
+frontend's deterministic cold/incremental executable comparisons.

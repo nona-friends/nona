@@ -115,6 +115,8 @@ export interface StageCache {
         request: StageRequest,
         validate: (value: unknown) => value is T,
         previous?: StageRequest,
+        /** A receipt can be well formed but disagree with current host facts. */
+        validationFailure?: "payload-invalid" | "resolution-changed",
     ): CacheLookup<T>;
     set(request: StageRequest, value: unknown): boolean;
     /** Producers account for actual input reads; the store counts only its own reads. */

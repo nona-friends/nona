@@ -3,8 +3,7 @@ import type { Diagnostic } from "./diagnostics.js";
 import { lowerDynamicFunctions } from "./frontend/dynamic-functions.js";
 import { lowerLiteralEval } from "./frontend/eval-aot.js";
 import { CompileError, inPhase, internalError } from "./diagnostics.js";
-import { lex } from "./frontend/lexer.js";
-import { parse } from "./frontend/parser.js";
+import { parseSource, type FrontendCache } from "./frontend/parse-cache.js";
 import { bind } from "./frontend/binder.js";
 import { lower, type LowerOptions } from "./ir/lower.js";
 import type { FfiDeclarationIR, ModuleIR } from "./ir/model.js";
@@ -79,6 +78,8 @@ export type { Target } from "./target.js";
 /** The native target of the machine running the compiler (used by tests that compile to IR only). */
 export const hostTarget = detectHostTarget();
 export interface CompileOptions {
+    /** Opt-in persistent frontend stages; supplied separately from the runtime base cache. */
+    frontendCache?: FrontendCache;
     /** Own-read cache diagnostics and capacity controls (#715). */ propertyCache?: ReadCacheOptions;
     fileName: string;
     target: Target | undefined;
@@ -117,12 +118,10 @@ export function modulePath(fileName: string): string {
     return absolute.startsWith("/") ? absolute : "/" + absolute;
 }
 /** Whether script source uses import/export declarations or import.meta (then it is compiled as an ES module). */
-function entryHasModuleSyntax(source: string): boolean {
+function entryHasModuleSyntax(source: string, cache?: FrontendCache): boolean {
     if (!/\b(import|export)\b/.test(source)) return false;
     try {
-        return hasModuleSyntax(
-            parse(lex(source, { module: true }), { module: true }),
-        );
+        return hasModuleSyntax(parseSource(source, true, cache));
     } catch {
         return false;
     }
@@ -152,11 +151,13 @@ export function nodeModuleHost(
     entry?: { fileName: string; source: string },
     conditions?: readonly string[],
     onReadFile?: FileReadObserver,
+    frontendCache?: FrontendCache,
 ): NodeModuleHost {
     const builtins = builtinSpecifiers(target);
     return new NodeModuleHost(
         hostFileSystem({ readFileSync, statSync, realpathSync }, onReadFile),
         {
+            frontendCache,
             isBuiltin: (specifier) => builtins.has(specifier),
             ...(entry
                 ? {
@@ -194,16 +195,25 @@ export function compileModuleToIR(
     scriptPrelude = "",
     target: Target = requireHostTarget(),
     lowering: LowerOptions = { inline: true },
+    frontendCache: FrontendCache | undefined = host?.frontendCache,
 ): ModuleIR {
-    host ??= nodeModuleHost(target, { fileName, source });
+    host ??= nodeModuleHost(
+        target,
+        { fileName, source },
+        undefined,
+        undefined,
+        frontendCache,
+    );
     // The entry's createRequire table, as for the modules it imports.
     if (host instanceof NodeModuleHost)
         source = host.moduleSource(modulePath(fileName), source);
-    host = withBuiltinModules(host, target);
+    host = withBuiltinModules(host, target, frontendCache);
     // An optional classic script (such as a test harness) runs before the graph.
     const script = inPhase("dynamic-functions", () =>
         lowerDynamicFunctions(
-            inPhase("parse", () => parse(lex(scriptPrelude))),
+            inPhase("parse", () =>
+                parseSource(scriptPrelude, false, frontendCache),
+            ),
         ),
     );
     const entry = modulePath(fileName),
@@ -239,6 +249,7 @@ export function compileToIR(
     host?: ModuleHost,
     target: Target = requireHostTarget(),
     lowering: LowerOptions = { inline: true },
+    frontendCache: FrontendCache | undefined = host?.frontendCache,
 ): ModuleIR {
     // A script entry that is CommonJS (or an ES module by its syntax) is
     // compiled as the module graph it starts.
@@ -246,7 +257,15 @@ export function compileToIR(
         fileName !== undefined &&
         (host === undefined || host instanceof NodeModuleHost)
     ) {
-        const node = host ?? nodeModuleHost(target, { fileName, source }),
+        const node =
+                host ??
+                nodeModuleHost(
+                    target,
+                    { fileName, source },
+                    undefined,
+                    undefined,
+                    frontendCache,
+                ),
             path = modulePath(fileName);
         const format = node.format(path);
         if (format === "commonjs" || format === "json")
@@ -257,10 +276,12 @@ export function compileToIR(
                 "",
                 target,
                 lowering,
+                frontendCache,
             );
         if (
             format === "module" &&
-            (fileName.endsWith(".mjs") || entryHasModuleSyntax(source))
+            (fileName.endsWith(".mjs") ||
+                entryHasModuleSyntax(source, frontendCache))
         )
             return compileModuleToIR(
                 source,
@@ -269,11 +290,14 @@ export function compileToIR(
                 "",
                 target,
                 lowering,
+                frontendCache,
             );
         host = node;
     }
-    host = withBuiltinModules(host ?? fileModuleHost, target);
-    const parsed = inPhase("parse", () => parse(lex(source)));
+    host = withBuiltinModules(host ?? fileModuleHost, target, frontendCache);
+    const parsed = inPhase("parse", () =>
+        parseSource(source, false, frontendCache),
+    );
     const script = inPhase("eval", () =>
         lowerLiteralEval(
             inPhase("dynamic-functions", () => lowerDynamicFunctions(parsed)),
@@ -489,6 +513,7 @@ function compileOnTarget(
                 { fileName: options.fileName, source },
                 options.conditions,
                 options.onReadFile,
+                options.frontendCache,
             );
         // Coverage and call statistics count every call: no call is inlined.
         // NONA_NO_INLINE=1 disables the inliner (#235) to measure its effect.
@@ -514,6 +539,7 @@ function compileOnTarget(
                     undefined,
                     options.target,
                     lowering,
+                    options.frontendCache,
                 ),
             ),
             ir: options.module
@@ -524,6 +550,7 @@ function compileOnTarget(
                       options.scriptPrelude,
                       options.target,
                       lowering,
+                      options.frontendCache,
                   )
                 : compileToIR(
                       source,
@@ -531,6 +558,7 @@ function compileOnTarget(
                       moduleHost,
                       options.target,
                       lowering,
+                      options.frontendCache,
                   ),
         }));
         const unknownParts = (options.link ?? []).filter(

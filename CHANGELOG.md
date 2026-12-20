@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Add opt-in persistent reuse of pristine frontend syntax and ordered module
+  request analysis, with revalidated Node resolution receipts, isolated mutable
+  ASTs and stage statistics. Binding and code generation still run for each build
+  ([#740](https://github.com/nona-friends/nona/issues/740), step 2).
+
 - Establish versioned persistent stage-cache contracts, dependency manifests,
   identity-preserving graph serialization, immutable publication, bounded cleanup
   and stage-level statistics. Application module reuse follows in later steps

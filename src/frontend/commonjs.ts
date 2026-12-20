@@ -6,6 +6,13 @@ import { lowerLiteralEval } from "./eval-aot.js";
 import { CompileError } from "../diagnostics.js";
 import { NodeResolver, type NodeFileSystem } from "./node-resolution.js";
 import type { ModuleHost } from "./modules.js";
+import {
+    parseSource,
+    cloneParsedProgram,
+    sourceAnalysis,
+    stringLists,
+    type FrontendCache,
+} from "./parse-cache.js";
 
 /**
  * CommonJS modules and npm packages (issue #249).
@@ -161,6 +168,7 @@ export function moduleFormat(
     path: string,
     text: string,
     resolver: NodeResolver,
+    cache?: FrontendCache,
 ): ModuleFormat {
     if (path.endsWith(".json")) return "json";
     if (path.endsWith(".mjs")) return "module";
@@ -168,18 +176,17 @@ export function moduleFormat(
     const type = resolver.packageScope(path)?.type;
     if (type === "module") return "module";
     if (type === "commonjs") return "commonjs";
-    return detectFormat(text);
+    return detectFormat(text, cache);
 }
 
 /** The format of source text by its syntax alone. */
-export function detectFormat(text: string): "module" | "commonjs" {
+export function detectFormat(
+    text: string,
+    cache?: FrontendCache,
+): "module" | "commonjs" {
     if (/\b(import|export)\b/.test(text)) {
         try {
-            if (
-                hasModuleSyntax(
-                    parse(lex(text, { module: true }), { module: true }),
-                )
-            )
+            if (hasModuleSyntax(parseSource(text, true, cache)))
                 return "module";
         } catch {
             /* Not valid module code: decided below. */
@@ -188,7 +195,9 @@ export function detectFormat(text: string): "module" | "commonjs" {
     if (!/\b(require|module|exports|__filename|__dirname)\b/.test(text))
         return "module";
     try {
-        return usesCommonJs(parse(lex(text))) ? "commonjs" : "module";
+        return usesCommonJs(parseSource(text, false, cache))
+            ? "commonjs"
+            : "module";
     } catch {
         return "commonjs";
     }
@@ -456,6 +465,7 @@ export function hostFileSystem(
         }
     };
     return {
+        cacheIdentity: "nona:physical-files-v1",
         read: (path) => {
             const file = native(path);
             let text: string;
@@ -475,6 +485,7 @@ export function hostFileSystem(
 }
 
 export interface NodeHostOptions {
+    frontendCache?: FrontendCache;
     /** Whether a specifier names a builtin module this target provides (`fs`, `node:path`, ...). */
     isBuiltin?(specifier: string): boolean;
     /** Text of files that need not exist on disk (the entry of a compile from source). */
@@ -488,6 +499,9 @@ export interface NodeHostOptions {
  * JSON (see the comment at the top of this file).
  */
 export class NodeModuleHost implements ModuleHost {
+    get frontendCache(): FrontendCache | undefined {
+        return this.options.frontendCache;
+    }
     readonly resolver: NodeResolver;
     private formats = new Map<string, ModuleFormat>();
     private analyses = new Map<string, CommonJsAnalysis>();
@@ -495,11 +509,24 @@ export class NodeModuleHost implements ModuleHost {
         readonly fs: NodeFileSystem,
         readonly options: NodeHostOptions = {},
     ) {
-        this.resolver = new NodeResolver(fs, options.conditions);
+        this.resolver = new NodeResolver(
+            fs,
+            options.conditions,
+            options.frontendCache,
+        );
     }
 
     private text(path: string): string | undefined {
-        return this.options.overrides?.get(path) ?? this.fs.read(path);
+        const override = this.options.overrides?.get(path);
+        if (override !== undefined) return override;
+        const text = this.fs.read(path);
+        if (text !== undefined)
+            this.frontendCache?.store.recordRead(
+                "parsing",
+                "source",
+                new TextEncoder().encode(text).length,
+            );
+        return text;
     }
 
     format(path: string): ModuleFormat {
@@ -509,7 +536,12 @@ export class NodeModuleHost implements ModuleHost {
             format =
                 text === undefined
                     ? "module"
-                    : moduleFormat(path, text, this.resolver);
+                    : moduleFormat(
+                          path,
+                          text,
+                          this.resolver,
+                          this.frontendCache,
+                      );
             this.formats.set(path, format);
         }
         return format;
@@ -558,8 +590,20 @@ export class NodeModuleHost implements ModuleHost {
         let analysis = this.moduleRequires.get(path);
         if (!analysis) {
             try {
-                analysis = analyzeCreateRequire(
-                    parse(lex(text, { module: true }), { module: true }),
+                analysis = sourceAnalysis(
+                    text,
+                    "create-require-requests",
+                    this.frontendCache,
+                    () =>
+                        analyzeCreateRequire(
+                            parseSource(text, true, this.frontendCache),
+                        ),
+                    (
+                        value,
+                    ): value is Pick<
+                        CommonJsAnalysis,
+                        "requires" | "resolves"
+                    > => stringLists(value, ["requires", "resolves"]),
                 );
             } catch {
                 // A syntax error is reported when the module itself is parsed.
@@ -588,7 +632,19 @@ export class NodeModuleHost implements ModuleHost {
                           exportNames: [],
                           reexports: [],
                       }
-                    : analyzeCommonJs(this.wrapper(path).program);
+                    : sourceAnalysis(
+                          this.text(path)!,
+                          "commonjs-requests",
+                          this.frontendCache,
+                          () => analyzeCommonJs(this.wrapper(path).program),
+                          (value): value is CommonJsAnalysis =>
+                              stringLists(value, [
+                                  "requires",
+                                  "resolves",
+                                  "exportNames",
+                                  "reexports",
+                              ]),
+                      );
             this.analyses.set(path, analysis);
         }
         return analysis;
@@ -601,13 +657,23 @@ export class NodeModuleHost implements ModuleHost {
     /** The file inside Node's module wrapper, parsed as sloppy script code. */
     private wrapper(path: string): { program: A.Program; prefix: number } {
         let cached = this.wrapperCache.get(path);
-        if (cached) return cached;
+        if (cached)
+            return { ...cached, program: cloneParsedProgram(cached.program) };
         const text = this.text(path);
         if (text === undefined) fail(`Cannot read module ${path}`, path);
         let body = text!;
         if (this.format(path) === "json") {
             try {
-                JSON.parse(body);
+                sourceAnalysis(
+                    body,
+                    "json-validation",
+                    this.frontendCache,
+                    () => {
+                        JSON.parse(body);
+                        return true as const;
+                    },
+                    (value): value is true => value === true,
+                );
             } catch (error) {
                 fail(
                     `Invalid JSON in ${path}: ${(error as Error).message}`,
@@ -622,7 +688,7 @@ export class NodeModuleHost implements ModuleHost {
         const source = prefix + body + "\n})";
         let program: A.Program;
         try {
-            program = parse(lex(source));
+            program = parseSource(source, false, this.frontendCache);
         } catch (error) {
             if (!(error instanceof CompileError)) throw error;
             throw new CompileError(
@@ -638,7 +704,7 @@ export class NodeModuleHost implements ModuleHost {
         }
         cached = { program, prefix: prefix.length };
         this.wrapperCache.set(path, cached);
-        return cached;
+        return { ...cached, program: cloneParsedProgram(cached.program) };
     }
 
     /** Names a facade exports besides default: the file's own and those of the modules it re-exports. */
@@ -693,7 +759,7 @@ export class NodeModuleHost implements ModuleHost {
             if (text === undefined) return false;
             let program: A.Program;
             try {
-                program = parse(lex(text, { module: true }), { module: true });
+                program = parseSource(text, true, this.frontendCache);
             } catch {
                 // The error is reported when the module itself is compiled.
                 return false;

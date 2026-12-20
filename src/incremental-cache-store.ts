@@ -146,12 +146,21 @@ export function fileStageCache(
             request: StageRequest,
             validate: (value: unknown) => value is T,
             previous?: StageRequest,
+            validationFailure:
+                "payload-invalid" | "resolution-changed" = "payload-invalid",
         ): CacheLookup<T> {
             const descriptor = stageDescriptor(request),
                 key = sourceContentHash(descriptor),
                 stats = statistics[request.stage];
             const miss = (reason: InvalidationReason): CacheLookup<T> => {
-                if (reason === "corrupt" || reason === "incompatible") {
+                if (
+                    [
+                        "corrupt",
+                        "incompatible",
+                        "payload-invalid",
+                        "resolution-changed",
+                    ].includes(reason)
+                ) {
                     // A concurrent cleanup/republication may turn this into an extra
                     // miss, but can never expose a partial or mismatched payload.
                     try {
@@ -204,7 +213,7 @@ export function fileStageCache(
                     return miss("corrupt");
                 const value = decodeStageValue(entry.payload);
                 try {
-                    if (!validate(value)) return miss("payload-invalid");
+                    if (!validate(value)) return miss(validationFailure);
                 } catch {
                     return miss("payload-invalid");
                 }
