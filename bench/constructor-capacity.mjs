@@ -5,6 +5,7 @@ import { cpus, release } from "node:os";
 import { join, resolve } from "node:path";
 import { compile } from "../dist/src/compiler.js";
 import { requireHostTarget } from "../dist/src/target.js";
+import { constructorCapacityOptions } from "../dist/src/runtime/abi.js";
 import {
     constructorDiagnosticBytes,
     constructorDiagnosticFields as fields,
@@ -48,6 +49,7 @@ const report = {
     tail,
     scale,
     repetitions,
+    constructorCapacity: constructorCapacityOptions(),
     propertyCache: "adaptive",
     builds: [],
     runs: [],

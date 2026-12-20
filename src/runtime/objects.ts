@@ -116,6 +116,17 @@ export function emitObjects(b: RuntimeBuilder): void {
     // The cell is not cleared by rt.alloc (rt.allocRaw): every header field
     // and slot is written here, before anything can trigger a collection.
     b.fn("rt.newShapedObject", 56, (a) => {
+        const done = a.unique("done");
+        if (b.constructorCapacity.policy === "repeated") {
+            // Both constructor paths pass zero when private roots run out.
+            const shaped = a.unique("shaped");
+            a.test("rdx", "rdx");
+            a.jcc("ne", shaped);
+            a.mov("r8", 0);
+            a.call("rt.newObject");
+            a.jmp(done);
+            a.label(shaped);
+        }
         a.store(slot(40), "rcx");
         a.store(slot(48), "rdx");
         a.load("rcx", { base: "rdx", disp: ShapeLayout.capacity });
@@ -153,6 +164,7 @@ export function emitObjects(b: RuntimeBuilder): void {
         }
         a.mov("rax", 5);
         a.store({ base: "rcx" }, "rax");
+        a.label(done);
     });
     for (const withSlots of [false])
         b.fn("rt.newObject", 72, (a) => {

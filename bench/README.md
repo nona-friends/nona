@@ -392,6 +392,11 @@ together. Compare clean builds at recorded commits with the same target,
 driver, pinned module, adaptive read cache and other layout options. Repeat
 both measurements if the shared shape layout changes.
 
+Set `NONA_CONSTRUCTOR_CAPACITY` to `current` (default) or `repeated` before
+invoking the runner. The report records the compiler policy and shape
+threshold under `constructorCapacity`. Leave `NONA_CONSTRUCTOR_SHAPE_LIMIT`
+unset for comparisons. See the [growth and metadata limits](../docs/object-model.md#experimental-constructor-capacity).
+
 Each case runs serially in a fresh process per build and trial. Synthetic
 cases retain 100,000 instances plus a 10,000-instance tail. The two widths
 are 4 and 24 named fields. Fixed-width and alternating sequences continue
