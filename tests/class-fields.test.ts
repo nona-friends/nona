@@ -128,6 +128,159 @@ const fromExpression = class { static self = this; };
 console.log(fromExpression.self === fromExpression);
 `));
 
+const warmFieldCases = [
+    [
+        "ordering, duplicate names, computed keys and reentrant initialization",
+        String.raw`
+const trace = [];
+const symbol = Symbol('field');
+function key() { trace.push('key'); return 'computed'; }
+let depth = 0, evaluations = 0;
+class Parent {
+  set a(v) { trace.push('setter ' + v); }
+}
+class Fields extends Parent {
+  static first = (trace.push('static first'), 1);
+  static { trace.push('block ' + this.first); }
+  static last = (trace.push('static last'), 2);
+  a = (trace.push('a ' + depth), ++evaluations);
+  a = (trace.push('duplicate ' + this.a), ++evaluations);
+  b = (trace.push('b ' + depth), depth ? this.a : nested());
+  [key()] = (trace.push('computed ' + depth), ++evaluations);
+  [symbol] = (trace.push('symbol ' + depth), this.b);
+  empty;
+  constructor() { super(); trace.push('body ' + depth); }
+}
+function nested() {
+  depth++;
+  const result = new Fields().a;
+  depth--;
+  return result;
+}
+function descriptor(o, k) {
+  const d = Object.getOwnPropertyDescriptor(o, k);
+  return [d.value, d.writable, d.enumerable, d.configurable].join(':');
+}
+for (let i = 0; i < 5; i++) {
+  const o = new Fields();
+  console.log(Object.keys(o).join(), Object.getOwnPropertySymbols(o)[0] === symbol,
+    descriptor(o, 'a'), descriptor(o, 'b'), descriptor(o, 'computed'),
+    descriptor(o, symbol), descriptor(o, 'empty'));
+}
+console.log(evaluations, trace.join());
+// Re-evaluating the same class expression repeats static block initialization.
+function staticClass(i) {
+  return class {
+    static a = (trace.push('static a ' + i), i);
+    static { Object.defineProperty(this, 'b', {value: 99, configurable: true}); }
+    static b = (trace.push('static b ' + this.a), this.a + 1);
+  };
+}
+trace.length = 0;
+for (let i = 0; i < 5; i++) {
+  const C = staticClass(i);
+  console.log(descriptor(C, 'a'), descriptor(C, 'b'));
+}
+console.log(trace.join());
+`,
+    ],
+    [
+        "receiver changes during earlier and current initializers",
+        String.raw`
+const trace = [];
+let mode = 0;
+class Base { constructor(o) { trace.push('super'); return o; } }
+class Fields extends Base {
+  first = (trace.push('first'), prepare(this), 1);
+  later = (trace.push('later'), redefine(this), 2);
+  last = (trace.push('last'), 3);
+  constructor(o) { super(o); trace.push('body'); }
+}
+function prepare(o) {
+  if (mode === 1) Object.defineProperty(o, 'later', {
+    get() { trace.push('getter'); return 7; }, configurable: true
+  });
+  if (mode === 2) Object.defineProperty(o, 'later', {value: 8});
+  if (mode === 3) Object.preventExtensions(o);
+  if (mode === 4) throw new Error('earlier');
+}
+function redefine(o) {
+  if (mode === 5) Object.defineProperty(o, 'later', {value: 9, configurable: true});
+  if (mode === 6) Object.defineProperty(o, 'later', {value: 10});
+  if (mode === 7 || mode === 9) Object.preventExtensions(o);
+  if (mode === 8) throw new Error('current');
+}
+for (const next of [0, 0, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 0]) {
+  mode = next;
+  const o = mode === 7 ? {later: 0} : {};
+  try { console.log('same', new Fields(o) === o); }
+  catch (e) { console.log(e.constructor.name); }
+  console.log(mode, trace.join(), Object.isExtensible(o), Object.keys(o).join());
+  for (const k of ['first', 'later', 'last']) {
+    const d = Object.getOwnPropertyDescriptor(o, k);
+    console.log(k, d && d.value, d && d.writable, d && d.enumerable, d && d.configurable);
+  }
+  trace.length = 0;
+}
+// A receiver may already be non-extensible before the first initializer.
+const locked = Object.preventExtensions({});
+try { new Fields(locked); } catch (e) { console.log(e.constructor.name, trace.join()); }
+`,
+    ],
+    [
+        "replacement proxies and private brands at warm sites",
+        String.raw`
+const trace = [];
+class Base { constructor(o) { return o; } }
+class Fields extends Base {
+  #method() { return 4; }
+  a = (trace.push('a ' + (#method in this)), 1);
+  #value = (trace.push('private'), 2);
+  b = (trace.push('b ' + this.#method()), this.#value);
+  static branded(o) { return #method in o && #value in o; }
+}
+for (let i = 0; i < 6; i++) {
+  const target = {};
+  const proxy = new Proxy(target, {
+    set() { trace.push('set'); return false; },
+    defineProperty(t, k, d) {
+      trace.push(k + ':' + [d.value, d.writable, d.enumerable, d.configurable].join(':'));
+      if (i === 4 && k === 'b') return false;
+      return Reflect.defineProperty(t, k, d);
+    }
+  });
+  const receiver = i < 3 ? target : proxy;
+  try { console.log(new Fields(receiver) === receiver); }
+  catch (e) { console.log(e.constructor.name); }
+  console.log(JSON.stringify(target), Fields.branded(receiver), Fields.branded(target));
+  try { new Fields(receiver); } catch (e) { console.log('duplicate method', e.constructor.name); }
+  console.log(trace.join());
+  trace.length = 0;
+}
+// A repeated private field evaluates its initializer before the duplicate check.
+class Stamp extends Base {
+  first = (trace.push('first'), 1);
+  #mark = (trace.push('mark'), 2);
+  last = (trace.push('last'), 3);
+}
+const o = {};
+new Stamp(o);
+try { new Stamp(o); } catch (e) { console.log(e.constructor.name); }
+console.log(trace.join(), JSON.stringify(o));
+`,
+    ],
+] as const;
+
+for (const [name, source] of warmFieldCases)
+    for (const gcStress of [false, true])
+        test(`warm class fields: ${name} (gcStress=${gcStress})`, () => {
+            const oracle = runOracle(source);
+            const run = runOnHost(source, { gcStress });
+            assert.equal(run.error, undefined);
+            assert.equal(run.status, 0, run.stderr);
+            assert.equal(run.stdout, oracle.stdout);
+        });
+
 test("a class with thousands of private names compiles and runs", () => {
     const count = 3000,
         names = Array.from({ length: count }, (_, i) => "#p" + i);

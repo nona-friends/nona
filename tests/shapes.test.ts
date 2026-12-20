@@ -183,6 +183,53 @@ console.log(out.join(' '));`,
 for (const [name, source] of cases)
     test(`shapes: ${name}`, () => expectProgram(source));
 
+for (const gcStress of [false, true])
+    test(`shapes: public field definitions on mixed warm receivers (gcStress=${gcStress})`, () => {
+        const source = String.raw`
+class Base { constructor(o) { return o; } }
+class Fields extends Base {
+  a = 17;
+  b = this.a + 1;
+  c = this.b + 1;
+}
+function read(o) { return [o.a, o.b, o.c, o.tail].join(':'); }
+function construct(o) { return new Fields(o); }
+const proto = {a: 1, b: 2};
+function receiver(mode) {
+  const o = Object.create(proto);
+  if (mode === 0) { o.x = 1; o.y = 2; }
+  if (mode === 1) { o.y = 2; o.x = 1; }
+  if (mode === 2) {
+    for (let i = 0; i < 40; i++) o['p' + i] = i;
+    o.tail = 40;
+  }
+  if (mode === 3) { o.x = 1; o.y = 2; delete o.x; o.x = 3; }
+  if (mode === 4) Object.defineProperty(o, 'a', {value: 8, configurable: true});
+  return o;
+}
+for (const mode of [0, 0, 0, 1, 2, 3, 4, 1, 2, 0]) {
+  const o = receiver(mode);
+  const child = Object.create(o);
+  // Warm both inherited and absent lookups through the receiver before fields
+  // become own properties. Use the same reads after its shape changes.
+  console.log(mode, read(o), read(child), read(child));
+  console.log(construct(o) === o, read(o), read(child));
+  console.log(Object.keys(o).join(), o.p39,
+    JSON.stringify(Object.getOwnPropertyDescriptor(o, 'a')),
+    JSON.stringify(Object.getOwnPropertyDescriptor(o, 'c')));
+  delete o.b;
+  console.log(read(child), read(o));
+  construct(o);
+  console.log(read(child), Object.keys(o).join());
+}
+`;
+        const oracle = runOracle(source);
+        const run = runOnHost(source, { gcStress });
+        assert.equal(run.error, undefined);
+        assert.equal(run.status, 0, run.stderr);
+        assert.equal(run.stdout, oracle.stdout);
+    });
+
 test("a five-property object fits in 200 bytes with its heap header", () => {
     // A shaped object is its header and one 16-byte slot per property.
     assert.ok(
