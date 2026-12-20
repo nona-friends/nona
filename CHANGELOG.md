@@ -4,7 +4,9 @@
 
 - Read only complete newline-terminated JSON records from the GTK clipboard
   test peer while it appends large UTF-8 payloads; verify split characters and
-  malformed complete records ([#722](https://github.com/nona-friends/nona/issues/722)).
+  malformed complete records. Allow bounded observation time for forced-GC
+  resize receipts and asynchronous GTK file-filter list refreshes
+  ([#722](https://github.com/nona-friends/nona/issues/722)).
 
 - Fuse eligible dense Number `map` → `filter` → `reduce` pipelines after a
   bounded callback-effect proof and inert intrinsic/storage guards. Keep the
