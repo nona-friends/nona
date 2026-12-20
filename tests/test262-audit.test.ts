@@ -14,7 +14,54 @@ import { spawnSync } from "node:child_process";
 const audit = await import(
     pathToFileURL(resolve("scripts/test262-audit-helpers.mjs")).href
 );
+const runner = await import(
+    pathToFileURL(resolve("scripts/test262-audit-runner.mjs")).href
+);
 const metadata = (text = "") => audit.parseMetadata(`/*---\n${text}\n---*/\n`);
+
+test("audit children cannot inherit unrecorded compiler switches or disable requested GC stress", () => {
+    const env = runner.auditEnvironment({
+        ...process.env,
+        NONA_PINNED_LOCALS: "0",
+        NONA_REGISTER_LOOPS: "off",
+        NONA_GC_STRESS: "off",
+        NONA_MEMORY_DIAGNOSTICS: "1",
+        NONA_JSON_BUFFER: "segmented",
+        NONA_FUTURE_SWITCH: "1",
+        nona_future_switch: "1",
+        NONA_NO_INLINE: "1",
+        NONA_CACHE: "1",
+        NODE_V8_COVERAGE: "external-coverage",
+        TZ: "Europe/Moscow",
+        LANG: "ru_RU",
+        LC_ALL: "ru_RU",
+        TEST262_GC_STRESS: "1",
+    });
+    const child = spawnSync(
+        process.execPath,
+        [
+            "-e",
+            `console.log(JSON.stringify({
+                switches: Object.fromEntries(Object.entries(process.env).filter(([key]) => /^NONA_/i.test(key))),
+                coverage: process.env.NODE_V8_COVERAGE ?? null,
+                timeZone: process.env.TZ,
+                locale: process.env.LANG,
+                allLocales: process.env.LC_ALL,
+                gcStress: process.env.TEST262_GC_STRESS
+            }))`,
+        ],
+        { env, encoding: "utf8", windowsHide: true },
+    );
+    assert.equal(child.status, 0, child.stderr);
+    assert.deepEqual(JSON.parse(child.stdout), {
+        switches: { NONA_NO_INLINE: "1", NONA_CACHE: "0" },
+        coverage: null,
+        timeZone: "UTC",
+        locale: "C",
+        allLocales: "C",
+        gcStress: "1",
+    });
+});
 
 test("frontmatter handles YAML block/flow lists, comments and reordered negatives", () => {
     const m = metadata(
