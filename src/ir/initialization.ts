@@ -1,6 +1,6 @@
 import { terminatorTargets, type FunctionIR, type Operation } from "./model.js";
 import {
-    analyzeLiveness,
+    analyzeBlockLiveness,
     isLive,
     liveFloor,
     pinnedLocalThreshold,
@@ -305,7 +305,7 @@ function analyze(
         for (const op of block.operations)
             if (op.kind === "loadGlobal" && !op.prelude)
                 readGlobals.add(op.index);
-    const liveness = analyzeLiveness(fn),
+    const liveness = analyzeBlockLiveness(fn),
         floor = liveFloor(fn);
     const liveAt = (j: number, state: ReadonlySet<number>): Set<number> => {
         const liveIn = liveness.get(fn.blocks[j]!.id)!.liveIn,

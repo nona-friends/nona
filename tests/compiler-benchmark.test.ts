@@ -1711,7 +1711,7 @@ test("real compiler diagnostics preserve executable bytes and expose nested pass
         import {emitFunction} from './dist/src/backend/x64/operations.js';
         import {analyzeLiveness} from './dist/src/ir/liveness.js';
         import {emitFunction as plainEmit} from ${JSON.stringify(pathToFileURL(resolve("dist/src/backend/x64/operations.js")).href)};
-        const source='function add(x){ return x+1; } let n=0; for(let i=0;i<3;i++) n=add(n); console.log(n);';
+        const source='function add(x){ return x+1; } function pick(x){ return x?.value ?? 1; } function sum(a){ let s=0; for(let i=0;i<a.length;i++) s+=a[i]; return s; } let n=0; for(let i=0;i<3;i++) n=add(n); console.log(pick({value:n}),sum(new Float64Array(3)));';
         const options={target:'linux-x64',fileName:'diagnostic-real.js'};
         const plain=original(source,options), measured=compile(source,options);
         assert.equal(plain.ok,true); assert.equal(measured.ok,true);
@@ -1781,6 +1781,23 @@ test("real compiler diagnostics preserve executable bytes and expose nested pass
     const spans = new Map<number, any>(
         profile.spans.map((s: any) => [s.id, s]),
     );
+    for (const parent of [
+        "analyze",
+        "solveForwardMust",
+        "foldNullishTests",
+        "analyzeLoop",
+    ]) {
+        const analyses = profile.spans.filter(
+            (s: any) =>
+                ["analyzeLiveness", "analyzeBlockLiveness"].includes(s.phase) &&
+                spans.get(s.parent)?.phase === parent,
+        );
+        assert.ok(analyses.length > 0, `${parent} requests liveness`);
+        assert.ok(
+            analyses.every((s: any) => s.phase === "analyzeBlockLiveness"),
+            `${parent} avoids unused operation snapshots`,
+        );
+    }
     assert.ok(
         profile.spans.some(
             (s: any) =>
@@ -1801,15 +1818,19 @@ test("real compiler diagnostics preserve executable bytes and expose nested pass
         ),
     );
     const sites = receipt.changes.flatMap((c: any) => c.sites);
-    const minimal = profile.spans.find(
+    const snapshots = profile.spans.find(
         (s: any) =>
             s.phase === "analyzeLiveness" &&
             s.identity?.id === "hand-counted-liveness",
     );
+    const minimal = profile.spans.find(
+        (s: any) =>
+            s.phase === "analyzeBlockLiveness" && s.parent === snapshots.id,
+    );
     assert.equal(minimal.input.operations, 2);
     for (const [kind, want] of [
         ["rounds", [1]],
-        ["operation-visits", [2, 2]],
+        ["operation-visits", [2]],
         ["block-visits", [1, 1, 1]],
     ] as const) {
         const counts = sites
@@ -1822,6 +1843,19 @@ test("real compiler diagnostics preserve executable bytes and expose nested pass
             .sort();
         assert.deepEqual(counts, want, kind);
     }
+    const snapshotVisits = sites
+        .filter(
+            (s: any) =>
+                s.key.startsWith("ir/liveness.js:") &&
+                s.kind === "operation-visits",
+        )
+        .map((s: any) => snapshots.counters[s.key])
+        .filter((n: any) => n !== undefined);
+    assert.deepEqual(
+        snapshotVisits,
+        [2],
+        "full analysis adds one snapshot walk",
+    );
     assert.ok(
         profile.spans.some(
             (s: any) =>

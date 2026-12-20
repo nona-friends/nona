@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Avoid per-operation liveness snapshots in initialization, numeric, nullish
+  and typed-loop analyses. Preserve full snapshots for operation-level consumers
+  and GC root maps. A focused native captured-graph kernel shows lower analysis
+  time and allocation; hosted end-to-end compiler measurements remain pending
+  ([#738](https://github.com/nona-friends/nona/issues/738), step 2).
+
 - Check compiler executable determinism across repetitions, cold/warm caches and
   Node/native builds within each revision. Add hosted bootstrap dependency-graph
   receipts and integrate native/source compiler times, peak RSS, provenance and

@@ -1,5 +1,10 @@
 # Compiler reporting integration — 2026-12-20
 
+Follow-up: the [liveness optimization receipt](2026-12-20-liveness-optimization.md)
+records the production step added after review, focused correctness checks and
+local native allocation/time evidence. The status below describes the earlier
+reporting-only commit; hosted end-to-end acceptance is still pending.
+
 Status: reporting support implemented; **before/after performance and hosted
 acceptance evidence unavailable**. This is a dated status receipt, not a measured
 improvement report. No release metadata, version, tag or publication was changed.

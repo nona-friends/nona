@@ -373,7 +373,7 @@ const pass = (names, category = "rewrite", input = "fn") =>
 export const detailedHooks = {
     "ir/optimize.js": pass("optimizeFunction", "optimization"),
     "ir/copies.js": pass("propagateCopies coalesceMoves"),
-    "ir/liveness.js": pass("analyzeLiveness", "analysis"),
+    "ir/liveness.js": pass("analyzeLiveness analyzeBlockLiveness", "analysis"),
     "ir/locations.js": pass("assignLocations", "preparation"),
     "ir/initialization.js": {
         ...pass("removeRedundantInitializationChecks"),

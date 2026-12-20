@@ -11,8 +11,10 @@ benchmark results.
 
 This mode is separate from the pinned v0.36.0 protocol and its historical pg
 classifications below. Step 1 establishes matched speed measurements and separate
-phase/function diagnostics. Optimizing the measured bottlenecks and obtaining
-hosted reproducibility/performance receipts remain outstanding work for
+phase/function diagnostics. A [production liveness allocation optimization and
+local kernel receipt](../bench/compiler/baselines/2026-12-20-liveness-optimization.md)
+now address repeated unused operation snapshots; obtaining
+hosted end-to-end reproducibility/performance receipts remains outstanding for
 [#738](https://github.com/nona-friends/nona/issues/738).
 
 Dispatch `compiler-benchmark` with `mode: comparison`, `baseline_sha` and
