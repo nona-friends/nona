@@ -3,7 +3,9 @@ import assert from "node:assert/strict";
 import { runModulesOnHost } from "./helpers/host.js";
 import { memoryDiagnosticFields } from "../src/runtime/memory-diagnostics.js";
 import {
+    configureDiagnostics,
     jsonBufferStrategies,
+    jsonRollbackSource,
     withJsonBuffers,
 } from "./helpers/json-buffers.js";
 
@@ -17,20 +19,27 @@ const run=(...args)=>{try{console.log(show(toBytes(...args)))}catch(e){console.l
 `;
 
 function expectSameAsNode(body: string, gcStress = true) {
-    const { native, oracle: expected } = runModulesOnHost(
-        { "main.mjs": nona + prelude + body },
-        "main.mjs",
-        { gcStress, oracleSource: oracle + prelude + body },
-    );
+    const {
+        native,
+        oracle: expected,
+        oracleRun,
+    } = runModulesOnHost({ "main.mjs": nona + prelude + body }, "main.mjs", {
+        gcStress,
+        oracleSource: oracle + prelude + body,
+    });
+    assert.equal(oracleRun.status, 0, oracleRun.stderr);
     assert.equal(native.error, undefined);
     assert.equal(native.status, 0, native.stderr);
     assert.equal(native.stdout, expected);
 }
 
 for (const [growth, reservation] of jsonBufferStrategies)
-    test(`JSON byte buffers ${growth}/${reservation} preserve UTF-8 and cross-segment rollback`, () =>
-        withJsonBuffers(growth, reservation, () =>
-            expectSameAsNode(String.raw`
+    test(`JSON byte buffers ${growth}/${reservation} preserve UTF-8 and cross-segment rollback`, () => {
+        const previous = process.env.NONA_MEMORY_DIAGNOSTICS;
+        configureDiagnostics();
+        try {
+            withJsonBuffers(growth, reservation, () =>
+                expectSameAsNode(String.raw`
 // Buffer.equals walks the bytes in JavaScript, triggering collections before
 // every loop operation under GC stress. Use the native hex encoder and compare
 // the complete output both to the local string path and to the Node oracle.
@@ -57,9 +66,21 @@ const diagnostic=globalThis.__nonaMemoryDiagnostic,storage=new Uint32Array(${mem
 function checkStorage(){
     if(!diagnostic)return;
     diagnostic(storage,0);
-    const i=${memoryDiagnosticFields.indexOf("builderCurrent") * 2};
-    if(storage[i]!==0||storage[i+1]!==0)throw new Error('native byte builder leak');
+    for(const i of [${memoryDiagnosticFields.indexOf("builderCurrent") * 2},${memoryDiagnosticFields.indexOf("jsonStackCurrent") * 2}]){
+        if(storage[i]!==0||storage[i+1]!==0)throw new Error('native JSON storage leak');
+    }
 }
+${jsonRollbackSource}
+const rollback = rollbackValue(4084);
+checkBytes(toBytes(rollback), JSON.stringify(rollback));
+checkStorage();
+const branch = [[[[[rollback]]]]];
+rollback.tail = {toJSON(k) { console.log(k); throw new RangeError('late'); }};
+run(branch);
+checkStorage();
+rollback.tail = ['é中😀',42];
+checkBytes(toBytes(branch), JSON.stringify(branch));
+checkStorage();
 for(let i=0;i<2;i++){
     const x={s:'é😀'.repeat(1000),n:1};
     try{toBytes(x,(k,v)=>{if(k==='n')throw new RangeError('user');return v})}catch(e){console.log(e.name)}
@@ -76,7 +97,13 @@ console.log(b.length,b.toString().endsWith('"TypeError"\n}'));
 checkStorage();
 for(const v of [undefined,Symbol(),()=>1]){run(v);checkStorage();}
 `),
-        ));
+            );
+        } finally {
+            if (previous === undefined)
+                delete process.env.NONA_MEMORY_DIAGNOSTICS;
+            else process.env.NONA_MEMORY_DIAGNOSTICS = previous;
+        }
+    });
 
 test("nona:json stringifyToBuffer matches Buffer.from(JSON.stringify()) under GC stress", () =>
     expectSameAsNode(`

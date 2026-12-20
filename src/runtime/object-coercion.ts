@@ -224,9 +224,12 @@ export function emitObjectCoercion(b: RuntimeBuilder): void {
             a.or("rax", ObjectFlags.stringifying);
             a.store({ base: "r10", disp: O.flags }, "rax");
             a.load("rax", { rip: "rt.cleanupHead" });
-            a.store(slot(200), "rax");
-            a.store(slot(208), "r10");
-            a.lea("rax", slot(200));
+            // Object cleanup records are [next, object, flags mask].
+            a.store(slot(192), "rax");
+            a.store(slot(200), "r10");
+            a.mov("rax", ~ObjectFlags.stringifying);
+            a.store(slot(208), "rax");
+            a.lea("rax", slot(192));
             a.store({ rip: "rt.cleanupHead" }, "rax");
             a.mov("rax", 0);
             a.store(slot(72), "rax");
@@ -272,7 +275,7 @@ export function emitObjectCoercion(b: RuntimeBuilder): void {
             a.lea("rcx", slot(216));
             a.lea("rdx", slot(80));
             a.call("rt.builderFinish");
-            a.load("rax", slot(200));
+            a.load("rax", slot(192));
             a.store({ rip: "rt.cleanupHead" }, "rax");
             a.load("r10", slot(56));
             a.load("rax", { base: "r10", disp: O.flags });

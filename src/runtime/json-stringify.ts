@@ -1,6 +1,11 @@
 import type { Assembler } from "../backend/machine/context.js";
 import { RootLayout as R } from "./heap-layout.js";
-import { emitJsonStack, JsonFrame as F, JsonStack as S } from "./json-stack.js";
+import {
+    emitJsonStack,
+    jsonCycleMask,
+    JsonFrame as F,
+    JsonStack as S,
+} from "./json-stack.js";
 import { RuntimeBuilder, jsonBufferOptions, slot } from "./abi.js";
 import { rootedFn } from "./root-scope.js";
 import {
@@ -629,6 +634,7 @@ export function emitJsonStringify(b: RuntimeBuilder): void {
             // No observable lookup of toJSON has happened for this value.
             // Delegate just this position, including its original holder/key.
             a.label(fallback);
+            if (b.memoryDiagnostics) a.call("rt.memdiag.jsonFallbacksInc");
             top();
             const holderReady = a.unique("holderReady");
             a.lea("r9", { rip: "rt.undefinedValue" });
@@ -717,7 +723,8 @@ export function emitJsonStringify(b: RuntimeBuilder): void {
             top();
             a.load("r11", { base: "r10", disp: F.object });
             a.load("rax", { base: "r11", disp: O.flags });
-            a.and("rax", ~ObjectFlags.stringifying);
+            a.load("r8", { base: "r10", disp: F.clearMask });
+            a.and("rax", "r8");
             a.store({ base: "r11", disp: O.flags }, "rax");
             a.load("rax", { base: "r10", disp: R.next });
             a.store({ rip: "rt.gcRoots" }, "rax");
@@ -946,13 +953,10 @@ export function emitJsonStringify(b: RuntimeBuilder): void {
                 a.call("rt.throwStackOverflow");
                 a.label(fits);
             }
-            a.load("rax", { base: "r10", disp: O.flags });
-            a.and("rax", ObjectFlags.stringifying);
-            a.test("rax", "rax");
-            const enter = a.unique("enter");
-            a.jcc("e", enter);
-            a.call("rt.throwJsonCircular");
-            a.label(enter);
+            a.mov("rdx", "r10");
+            jsonCycleMask(a);
+            a.store(slot(240), "rax");
+            a.load("r10", slot(72));
             a.load("rax", { base: "r10", disp: O.flags });
             a.or("rax", ObjectFlags.stringifying);
             a.store({ base: "r10", disp: O.flags }, "rax");
@@ -1094,7 +1098,7 @@ export function emitJsonStringify(b: RuntimeBuilder): void {
             a.label(noIndent);
             a.mov("rax", 0);
             a.store(slot(200), "rax");
-            a.store(slot(240), "rax");
+            a.store(slot(280), "rax");
             const iterate = a.unique("iterate"),
                 finish = a.unique("finish"),
                 objectKey = a.unique("objectKey"),
@@ -1214,7 +1218,7 @@ export function emitJsonStringify(b: RuntimeBuilder): void {
             if (segmented) a.call("rt.jsonBuilderLength");
             else a.load("rax", { base: "rcx", disp: 8 });
             a.store(slot(320), "rax");
-            a.load("rax", slot(240));
+            a.load("rax", slot(280));
             a.test("rax", "rax");
             a.jcc("e", notFirst);
             appendLiteral("rt.str.comma");
@@ -1276,14 +1280,14 @@ export function emitJsonStringify(b: RuntimeBuilder): void {
             a.jmp(next);
             a.label(kept);
             a.mov("rax", 1);
-            a.store(slot(240), "rax");
+            a.store(slot(280), "rax");
             a.label(next);
             a.load("rax", slot(200));
             a.add("rax", 1);
             a.store(slot(200), "rax");
             a.jmp(iterate);
             a.label(finish);
-            a.load("rax", slot(240));
+            a.load("rax", slot(280));
             a.test("rax", "rax");
             const noClosingLine = a.unique("noClosingLine");
             a.jcc("e", noClosingLine);
@@ -1316,7 +1320,8 @@ export function emitJsonStringify(b: RuntimeBuilder): void {
             a.store({ rip: "rt.cleanupHead" }, "rax");
             a.load("r10", slot(72));
             a.load("rax", { base: "r10", disp: O.flags });
-            a.and("rax", ~ObjectFlags.stringifying);
+            a.load("r8", slot(240));
+            a.and("rax", "r8");
             a.store({ base: "r10", disp: O.flags }, "rax");
             a.label(produced);
             a.load("rcx", slot(40));

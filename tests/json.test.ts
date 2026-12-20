@@ -9,10 +9,13 @@ import { linkHost } from "./helpers/program.js";
 import { runOnHost } from "./helpers/host.js";
 import {
     jsonBufferStrategies,
+    jsonRollbackSource,
     withJsonBuffers,
 } from "./helpers/json-buffers.js";
 
 const bufferBoundarySource = String.raw`
+${jsonRollbackSource}
+console.log(JSON.stringify(rollbackValue(2036)));
 function hash(s){let h=0;for(let i=0;i<s.length;i++)h=(Math.imul(h,31)+s.charCodeAt(i))|0;return h}
 for(const n of [0,1,63,127,128,2047,2048,4095,8191]){
     const s='a'.repeat(n)+'é中😀\ud800x\udc00"\\\n\u0001',text=JSON.stringify({s:s});
@@ -299,8 +302,94 @@ test("JSON.stringify plain-data path agrees with Node.js under GC stress", () =>
     assert.equal(run.status, 0, run.stderr);
     assert.equal(run.stdout, runOracle(plainDataSource).stdout);
 });
+
+test("JSON.stringify resumes at the pending key after late callbacks under GC stress", () => {
+    const source = `
+    const trace = [], stop = new Error('stop');
+    const shared = {z:1, a:[-0, NaN, Infinity, -Infinity]};
+    const hook = Object.create({toJSON(key) {
+        trace.push('toJSON:' + key + ':' + typeof key);
+        delete holder.deleted;
+        holder.added = 99;
+        Object.defineProperty(holder, 'later', {get() {
+            trace.push('later');
+            return {kept:true};
+        }, enumerable:true, configurable:true});
+        list.length = 3;
+        list[2] = 'changed';
+        trace.push(JSON.stringify({nested:shared}));
+        try { JSON.stringify([[[[[[1n]]]]]]); } catch (e) { trace.push(e.name); }
+        return undefined;
+    }});
+    const list = [shared, hook, 2, 3];
+    const holder = {first:shared, list, deleted:1, later:2, right:shared};
+    const graph = [{a:[{b:[holder]}]}];
+    console.log(JSON.stringify(graph), trace.join('|'));
+    trace.length = 0;
+    const proxy = new Proxy({2:'two', 1:'one', z:0, a:1}, {
+        get(t,k) { trace.push('get:' + k); return t[k]; },
+        ownKeys(t) { trace.push('keys'); return ['2','1','z','a']; }
+    });
+    const tail = {before:shared, get late() {
+        trace.push('late');
+        list.push(9);
+        throw stop;
+    }};
+    list[1] = proxy;
+    list[2] = tail;
+    try { JSON.stringify(graph); } catch (e) { console.log(e===stop, trace.join('|')); }
+    trace.length = 0;
+    list[2] = {toJSON(k) { trace.push('replace:' + k); list.push(10); return 42; }};
+    console.log(JSON.stringify(graph), trace.join('|'));
+    trace.length = 0;
+    const edges = {z:undefined, f:()=>0, sym:Symbol(), a:[,undefined,()=>0,Symbol()], 10:1, 2:2};
+    console.log(JSON.stringify([shared, edges, shared]));
+    console.log(JSON.stringify([shared, edges], function(k,v) {
+        trace.push(k); return k==='z' ? 7 : v;
+    }, 2), trace.join('|'));
+    console.log(JSON.stringify(edges,['a','10','2','10'], ' '));
+    `;
+    const run = runOnHost(source, { gcStress: true });
+    assert.equal(run.status, 0, run.stderr);
+    assert.equal(run.stdout, runOracle(source).stdout);
+});
+
+test("nested stringify owns its ancestors across success and throw", () => {
+    const source = `
+    for (const pretty of [false,true]) {
+        const trace = [];
+        const shared = {x:1};
+        const root = {left:shared, right:shared, visit:{toJSON(k) {
+            trace.push(k);
+            root.visit = 1;
+            trace.push(JSON.stringify(root, null, pretty ? 1 : 0));
+            root.visit = 1n;
+            try { JSON.stringify(root, null, pretty ? 1 : 0); }
+            catch (e) { trace.push(e.name); }
+            root.visit = 2;
+            return root;
+        }}};
+        try { JSON.stringify([[[[[root]]]]]); }
+        catch (e) { trace.push(e.name); }
+        console.log(trace.join('|'), JSON.stringify(root));
+    }
+    `;
+    const run = runOnHost(source, { gcStress: true });
+    assert.equal(run.status, 0, run.stderr);
+    assert.equal(run.stdout, runOracle(source).stdout);
+});
+
 // Build expected text independently of the host engine's nesting limit.
 const deepSource = String.raw`
+let arrays=1, objects=1;
+for(let depth=1;depth<=10000;depth++){
+    arrays=[arrays];
+    objects={d:objects};
+    if(depth===10||depth===100||depth===1000||depth===10000){
+        if(JSON.stringify(arrays)!=='['.repeat(depth)+'1'+']'.repeat(depth))throw new Error('array '+depth);
+        if(JSON.stringify(objects)!=='{"d":'.repeat(depth)+'1'+'}'.repeat(depth))throw new Error('object '+depth);
+    }
+}
 let deep=1;
 for(let depth=2;depth<=100000;depth+=2){
     deep=[{d:deep}];

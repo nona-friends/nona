@@ -36,11 +36,52 @@ export const JsonFrame = {
     next: 80,
     emitted: 88,
     mark: 96,
-    keys: 104,
+    clearMask: 104,
+    keys: 112,
 } as const;
 const F = JsonFrame;
 
+// A callback can stringify a container that is still active in its caller.
+// Only on a mark collision, search this invocation's generic cleanup records
+// and then its iterative frames. Borrow an outer mark without clearing it.
+// RDX container -> RAX mask to apply on either normal or exceptional exit.
+export function jsonCycleMask(a: Assembler): void {
+    const ready = a.unique("maskReady");
+    a.load("r10", { base: "rdx", disp: O.flags });
+    a.mov("rax", ~ObjectFlags.stringifying);
+    a.and("r10", ObjectFlags.stringifying);
+    a.jcc("e", ready);
+    a.call("rt.jsonCheckAncestor");
+    a.label(ready);
+}
+
 export function emitJsonStack(b: RuntimeBuilder): void {
+    b.fn("rt.jsonCheckAncestor", 40, (a) => {
+        const generic = a.unique("generic"),
+            owner = a.unique("owner"),
+            frame = a.unique("frame"),
+            borrowed = a.unique("borrowed");
+        a.load("r10", { rip: "rt.cleanupHead" });
+        a.label(generic);
+        a.load("rax", { base: "r10", disp: 8 });
+        a.test("rax", "rax");
+        a.jcc("e", owner);
+        a.cmp("rax", "rdx");
+        failIf(a, "e", "rt.throwJsonCircular");
+        a.load("r10", { base: "r10" });
+        a.jmp(generic);
+        a.label(owner);
+        a.load("r10", { base: "r10", disp: jsonStackOffset + S.top });
+        a.label(frame);
+        a.test("r10", "r10");
+        a.jcc("e", borrowed);
+        a.cmpMemory("rdx", { base: "r10", disp: F.object });
+        failIf(a, "e", "rt.throwJsonCircular");
+        a.load("r10", { base: "r10", disp: F.parent });
+        a.jmp(frame);
+        a.label(borrowed);
+        a.mov("rax", -1);
+    });
     // RCX stack, RDX container payload, R8 shape or zero. No safepoints
     // between claiming the cycle mark and publishing the complete frame.
     b.fn("rt.jsonPush", 88, (a) => {
@@ -52,12 +93,14 @@ export function emitJsonStack(b: RuntimeBuilder): void {
             fits = a.unique("fits"),
             fill = a.unique("fill"),
             publish = a.unique("publish");
-        a.load("rax", { base: "rdx", disp: O.flags });
-        a.and("rax", ObjectFlags.stringifying);
-        failIf(a, "ne", "rt.throwJsonCircular");
         a.store(slot(40), "rcx");
         a.store(slot(48), "rdx");
         a.store(slot(56), "r8");
+        jsonCycleMask(a);
+        a.store(slot(32), "rax");
+        a.load("rcx", slot(40));
+        a.load("rdx", slot(48));
+        a.load("r8", slot(56));
         a.mov("r9", F.keys);
         a.test("r8", "r8");
         a.jcc("e", array);
@@ -105,6 +148,7 @@ export function emitJsonStack(b: RuntimeBuilder): void {
         a.callImport("HeapAlloc");
         a.test("rax", "rax");
         failIf(a, "e", "rt.throwRangeError");
+        if (b.memoryDiagnostics) a.call("rt.memdiag.jsonStackGrow");
         a.load("r10", slot(72));
         a.load("r9", slot(80));
         a.store({ base: "r10", disp: block.next }, "rax");
@@ -116,6 +160,8 @@ export function emitJsonStack(b: RuntimeBuilder): void {
         a.mov("r10", "rax");
         a.lea("r11", { base: "rax", disp: block.data });
         a.label(fits);
+        a.load("rax", slot(32));
+        a.store({ base: "r11", disp: F.clearMask }, "rax");
         a.store({ base: "r11", disp: F.block }, "r10");
         a.add("r9", "r11");
         a.store({ base: "r11", disp: F.cursor }, "r9");
@@ -157,6 +203,7 @@ export function emitJsonStack(b: RuntimeBuilder): void {
         a.mov("rax", 1);
         a.store({ base: "r11", disp: R.count }, "rax");
         a.store({ rip: "rt.gcRoots" }, "r11");
+        if (b.memoryDiagnostics) a.call("rt.memdiag.jsonFramesInc");
     });
 
     // RCX stack. Normal pops unlink their range. On throw, the selected
@@ -172,7 +219,8 @@ export function emitJsonStack(b: RuntimeBuilder): void {
         a.jcc("e", blocks);
         a.load("r10", { base: "r11", disp: F.object });
         a.load("rax", { base: "r10", disp: O.flags });
-        a.and("rax", ~ObjectFlags.stringifying);
+        a.load("r8", { base: "r11", disp: F.clearMask });
+        a.and("rax", "r8");
         a.store({ base: "r10", disp: O.flags }, "rax");
         a.load("r11", { base: "r11", disp: F.parent });
         a.jmp(clear);
