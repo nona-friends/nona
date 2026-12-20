@@ -24,7 +24,7 @@ artifact and report before accepting the performance portion of #733.
 ## Review follow-up: hosted evidence is still blocking
 
 The latest review check on 2026-12-20 used source commit
-`60f76daae35a0617acd5b8217d0225814e5ef2b0`. The exact-SHA Actions API query
+`d73af1f84203860cc5e0390a4a7075e28e3c7099`. The exact-SHA Actions API query
 returned `{"total_count":0,"workflow_runs":[]}`; the remote branch lookup
 returned no branch, and the all-state PR lookup for `nona/issue-733` returned
 `[]`. All three queries succeeded against `nona-friends/nona`. The issue remains
