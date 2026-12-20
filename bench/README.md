@@ -8,8 +8,14 @@ a GitHub-hosted Linux x64 runner; omit `--smoke`. The
 [hosted workflow](../.github/workflows/json-numbers.yml) runs the same protocol
 on issue-733 PR updates and retains raw samples, generated sources, binaries,
 build logs, source identity/patch and the Markdown report for 90 days. It also
-retains independent differential and Number conversion test evidence. No
-completed hosted evidence is implied by adding the workflow.
+retains independent differential and Number conversion test evidence. The
+[retained hosted comparison](../docs/evidence/json-numbers-hosted-50647385262/README.md)
+now supplies the complete archive, verified SHA-256, source/dispatch provenance,
+all measurement rows and the 17-test passing summary for clean source
+`8be709bc907f3a6ecf9eee1ffb04bd597f2b71e0` (`smoke=false`). The diagnostic
+dispatch head differs from its explicitly pinned checkout; the retained
+workflow and checkout log establish which source was measured. This supersedes
+the earlier pending-hosted statements in the local smoke record.
 
 The equivalent baseline uses the same compiler source with
 `NONA_JSON_NUMBER_OUTPUT=managed`, restoring numeric temporary-string allocation
@@ -40,8 +46,20 @@ Both variants and sinks must agree on output length and digest. The fixtures
 share their generator with the 100,000-pattern differential test. Mixed objects
 include both neighbours of notation boundaries, safe-integer/subnormal edges
 and known tie cases. Smoke results are tooling evidence only; complete hosted
-results are required before making performance or bottleneck claims. Retain
-the downloaded hosted artifact beyond its expiration when reporting results.
+results are required before making performance or bottleneck claims. The
+[full hosted report](../docs/evidence/json-numbers-hosted-50647385262/report.md)
+records all integer, float and mixed rows for both encodings, including
+allocation, selection/emission and copy columns. Float medians changed from
+22.367 to 15.994 ms (UTF-16) and 20.494 to 11.780 ms (UTF-8); mixed objects
+changed from 60.026 to 44.945 ms and 54.926 to 34.579 ms. Direct numeric
+temporary strings/copies are zero; integer controls retain zero selections
+and numeric staging copies. These are seven-sample, single-machine production
+medians with separate one-sample diagnostic costs, not evidence that selection
+is the remaining bottleneck. The complete archive is committed beyond its
+remote expiration. Production code is unchanged by evidence integration;
+fresh hosted execution is required if it changes. The coordinator must verify
+`enhancement`, `complex`, milestone `v0.43.0`, and PR `full-ci`/`gc-stress`
+before relevant CI-triggering pushes, preserving the existing harness claim.
 
 [`regexp-capture/`](regexp-capture/README.md) provides the opt-in hosted Linux x64
 capture-cost profile for #713: pinned baseline/candidate/Node comparisons, the

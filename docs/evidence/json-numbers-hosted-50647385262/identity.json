@@ -1,0 +1,56 @@
+{
+  "commit": "8be709bc907f3a6ecf9eee1ffb04bd597f2b71e0",
+  "status": "",
+  "date": "2026-12-20T16:02:21.827Z",
+  "smoke": false,
+  "node": "v26.9.0",
+  "cpus": [
+    {
+      "model": "Intel(R) Xeon(R) 6973P-C",
+      "speed": 3384,
+      "times": {
+        "user": 36800,
+        "nice": 0,
+        "sys": 3570,
+        "idle": 61670,
+        "irq": 0
+      }
+    },
+    {
+      "model": "Intel(R) Xeon(R) 6973P-C",
+      "speed": 3517,
+      "times": {
+        "user": 41740,
+        "nice": 0,
+        "sys": 3400,
+        "idle": 55700,
+        "irq": 0
+      }
+    },
+    {
+      "model": "Intel(R) Xeon(R) 6973P-C",
+      "speed": 3599,
+      "times": {
+        "user": 35060,
+        "nice": 10,
+        "sys": 3720,
+        "idle": 63210,
+        "irq": 0
+      }
+    },
+    {
+      "model": "Intel(R) Xeon(R) 6973P-C",
+      "speed": 3599,
+      "times": {
+        "user": 28900,
+        "nice": 0,
+        "sys": 3810,
+        "idle": 69870,
+        "irq": 0
+      }
+    }
+  ],
+  "run": "50647385262",
+  "attempt": "1",
+  "baseline": "same source, NONA_JSON_NUMBER_OUTPUT=managed; integer dispatch unchanged"
+}

@@ -16,74 +16,25 @@ is a single smoke sample, so no speedup or digit-selection bottleneck is claimed
 
 The 100-element float array changes from 100 temporary numeric strings to zero
 in both sinks. Integer controls have zero selections and numeric temporary
-copies. Full hosted evidence remains **pending**: the local-only task forbids
-pushing this workflow. The prepared `json-number-formatting-evidence` workflow
-must complete after the harness pushes the branch; retain its exact-commit
-artifact and report before accepting the performance portion of #733.
+copies.
 
-## Review follow-up: hosted evidence is still blocking
+## Hosted evidence supersedes the pending review statements
 
-The latest review check on 2026-12-20 used source commit
-`d73af1f84203860cc5e0390a4a7075e28e3c7099`. The exact-SHA Actions API query
-returned `{"total_count":0,"workflow_runs":[]}`; the remote branch lookup
-returned no branch, and the all-state PR lookup for `nona/issue-733` returned
-`[]`. All three queries succeeded against `nona-friends/nona`. The issue remains
-open with milestone `v0.43.0` and labels `enhancement`, `blocked`, `nona-agent`
-and `nona-agent:wip`; this follow-up continues the existing harness claim.
-There is no final-source hosted evidence to download. The requested workflow
-run requires the harness to push this branch first; the owner's no-push limit
-prevents completing that prerequisite in this task. The blocking finding remains
-unresolved. The documentation commit recording this check does not change the
-runtime or substitute for a successful hosted run of the final pushed SHA.
+The [retained hosted evidence](../json-numbers-hosted-50647385262/README.md)
+resolves the former pending hosted-performance finding. Run `50647385262`
+successfully measured clean source `8be709bc907f3a6ecf9eee1ffb04bd597f2b71e0`
+with `smoke=false`. The complete artifact `17375195803` is committed alongside
+the report, identity, raw rows, test output and provenance records, with verified
+SHA-256 `ce71cd9d8f62dc3a64e0ddfe630eeafd0348c74639247f00a65ad5e3fb508a37`.
+Both 100,000-pattern storage-strategy tests and ordinary Number conversion
+passed; all integer, float and mixed workload rows for both encodings are
+reported there with sampling and timer-overhead limitations.
 
-On 2026-12-20, the reviewed source commit was
-`91eed4c2a705db217706da5a2b01237f1547ddb1`. GitHub's Actions API returned zero
-runs for that exact SHA in `nona-friends/nona`, and `git ls-remote origin
-refs/heads/nona/issue-733` returned no branch. The owner prohibits pushing from
-this task, so a hosted run of this source cannot be dispatched here. No hosted
-results or performance acceptance are claimed. The blocking review finding
-remains unresolved.
-
-A subsequent review check on 2026-12-20 examined the full current source SHA
-`cf45eaa24a1ed7b8cb6fb725549ef1a65716c21d` with:
-
-```powershell
-git ls-remote origin refs/heads/nona/issue-733
-gh api 'repos/nona-friends/nona/actions/runs?head_sha=cf45eaa24a1ed7b8cb6fb725549ef1a65716c21d' --jq '{total_count,workflow_runs: [.workflow_runs[] | {id,name,head_sha,status,conclusion,html_url}]}'
-```
-
-Both commands succeeded. The first returned no branch; the second returned
-`{"total_count":0,"workflow_runs":[]}`. No PR exists for this branch either.
-Consequently there is still no hosted run URL or artifact to retain. Dispatching
-the workflow on another ref would not validate this source SHA. The explicit
-no-push instruction remains in force; this evidence update does not resolve
-the blocking finding or establish any of the pending acceptance results.
-
-After the harness pushes the final branch commit, use the workflow file
-`.github/workflows/json-numbers.yml` (display name
-`json-number-formatting-evidence`). Its PR trigger excludes Markdown-only
-updates, so explicitly dispatch it if no run exists for the final SHA:
-
-```powershell
-gh workflow run json-numbers.yml --repo nona-friends/nona --ref nona/issue-733
-gh run list --repo nona-friends/nona --workflow json-numbers.yml --branch nona/issue-733
-gh run view RUN_ID --repo nona-friends/nona --json headSha,status,conclusion,url
-gh run download RUN_ID --repo nona-friends/nona --dir work/json-number-hosted-RUN_ID
-```
-
-Require `headSha` to equal the final pushed branch SHA and the run to complete
-successfully. Retain the run URL and the entire `json-numbers-SHA-ATTEMPT`
-artifact before its 90-day expiry, including `identity.json`, `rows.json`,
-`report.md`, build logs, differential execution receipts and the test log.
-Check that the identity records the same SHA, a clean source tree and
-`smoke: false`. The tests must pass both 100,000-pattern sink/growth cases,
-numeric diagnostics and ordinary Number formatting. Report all before/after
-timing, allocation, selection, emission and copy columns for each workload
-and sink from the retained report; the integer rows remain the control.
-Only then can the performance finding be resolved. This handoff does not
-authorize merging, release work or dependent work.
-
-Local follow-up validation: `npm run build` passed, and
-`node --test --test-concurrency=1 dist/tests/json-number-diagnostics.test.js`
-passed its single test. These checks verify the diagnostic path, not the
-hosted performance or full differential acceptance criteria.
+Earlier no-run queries described the state before this diagnostic dispatch.
+The dispatch head `0cb9a7b3e56ffde2edef2574041e77e876aedf5e` differs from the
+explicitly pinned source checkout. Accept the measured identity only together
+with the retained workflow, checkout log and execution receipts; equality with
+the dispatch head is not required for this pinned-source diagnostic run.
+Fresh hosted validation is needed if production code changes; this evidence
+integration preserves it. Required PR CI and coordinator label/milestone checks
+remain in force. No merge, release or dependent work is authorized.

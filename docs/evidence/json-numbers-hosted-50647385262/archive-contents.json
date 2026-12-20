@@ -1,0 +1,2237 @@
+[
+    {
+        "path": "json-number-comparison/cache/63f0ef50326dc38eb0b6b73d2cb3408d6bed1a59.bin",
+        "bytes": 23685597,
+        "compressedBytes": 2467179
+    },
+    {
+        "path": "json-number-comparison/cache/6d7ed755212a38f512ecabca99eac7914cde498f.bin",
+        "bytes": 23643328,
+        "compressedBytes": 2461086
+    },
+    {
+        "path": "json-number-comparison/cache/9e1e8a9b378bf5492b4df85bdfd79013c65528dd.bin",
+        "bytes": 23643672,
+        "compressedBytes": 2460977
+    },
+    {
+        "path": "json-number-comparison/cache/f6bf87fbddf2f2cc5fea055826fc36c82be99173.bin",
+        "bytes": 23685504,
+        "compressedBytes": 2466440
+    },
+    {
+        "path": "json-number-comparison/floats-utf16-direct-diagnostic-0.json",
+        "bytes": 983,
+        "compressedBytes": 473
+    },
+    {
+        "path": "json-number-comparison/floats-utf16-direct-diagnostic-build.txt",
+        "bytes": 0,
+        "compressedBytes": 2
+    },
+    {
+        "path": "json-number-comparison/floats-utf16-direct-diagnostic.mjs",
+        "bytes": 2162,
+        "compressedBytes": 1036
+    },
+    {
+        "path": "json-number-comparison/floats-utf16-direct-diagnostic.mjs.bin",
+        "bytes": 4431872,
+        "compressedBytes": 1138729
+    },
+    {
+        "path": "json-number-comparison/floats-utf16-direct-production-0.json",
+        "bytes": 82,
+        "compressedBytes": 79
+    },
+    {
+        "path": "json-number-comparison/floats-utf16-direct-production-1.json",
+        "bytes": 82,
+        "compressedBytes": 79
+    },
+    {
+        "path": "json-number-comparison/floats-utf16-direct-production-2.json",
+        "bytes": 82,
+        "compressedBytes": 80
+    },
+    {
+        "path": "json-number-comparison/floats-utf16-direct-production-3.json",
+        "bytes": 82,
+        "compressedBytes": 79
+    },
+    {
+        "path": "json-number-comparison/floats-utf16-direct-production-4.json",
+        "bytes": 82,
+        "compressedBytes": 79
+    },
+    {
+        "path": "json-number-comparison/floats-utf16-direct-production-5.json",
+        "bytes": 82,
+        "compressedBytes": 79
+    },
+    {
+        "path": "json-number-comparison/floats-utf16-direct-production-6.json",
+        "bytes": 81,
+        "compressedBytes": 79
+    },
+    {
+        "path": "json-number-comparison/floats-utf16-direct-production-build.txt",
+        "bytes": 0,
+        "compressedBytes": 2
+    },
+    {
+        "path": "json-number-comparison/floats-utf16-direct-production.mjs",
+        "bytes": 1349,
+        "compressedBytes": 713
+    },
+    {
+        "path": "json-number-comparison/floats-utf16-direct-production.mjs.bin",
+        "bytes": 4419584,
+        "compressedBytes": 1134931
+    },
+    {
+        "path": "json-number-comparison/floats-utf16-managed-diagnostic-0.json",
+        "bytes": 1011,
+        "compressedBytes": 475
+    },
+    {
+        "path": "json-number-comparison/floats-utf16-managed-diagnostic-build.txt",
+        "bytes": 0,
+        "compressedBytes": 2
+    },
+    {
+        "path": "json-number-comparison/floats-utf16-managed-diagnostic.mjs",
+        "bytes": 2162,
+        "compressedBytes": 1036
+    },
+    {
+        "path": "json-number-comparison/floats-utf16-managed-diagnostic.mjs.bin",
+        "bytes": 4431872,
+        "compressedBytes": 1138745
+    },
+    {
+        "path": "json-number-comparison/floats-utf16-managed-production-0.json",
+        "bytes": 80,
+        "compressedBytes": 78
+    },
+    {
+        "path": "json-number-comparison/floats-utf16-managed-production-1.json",
+        "bytes": 82,
+        "compressedBytes": 79
+    },
+    {
+        "path": "json-number-comparison/floats-utf16-managed-production-2.json",
+        "bytes": 81,
+        "compressedBytes": 78
+    },
+    {
+        "path": "json-number-comparison/floats-utf16-managed-production-3.json",
+        "bytes": 82,
+        "compressedBytes": 79
+    },
+    {
+        "path": "json-number-comparison/floats-utf16-managed-production-5.json",
+        "bytes": 82,
+        "compressedBytes": 79
+    },
+    {
+        "path": "json-number-comparison/floats-utf16-managed-production-4.json",
+        "bytes": 82,
+        "compressedBytes": 79
+    },
+    {
+        "path": "json-number-comparison/floats-utf16-managed-production-6.json",
+        "bytes": 82,
+        "compressedBytes": 79
+    },
+    {
+        "path": "json-number-comparison/floats-utf16-managed-production-build.txt",
+        "bytes": 0,
+        "compressedBytes": 2
+    },
+    {
+        "path": "json-number-comparison/floats-utf16-managed-production.mjs",
+        "bytes": 1349,
+        "compressedBytes": 713
+    },
+    {
+        "path": "json-number-comparison/floats-utf16-managed-production.mjs.bin",
+        "bytes": 4419584,
+        "compressedBytes": 1134740
+    },
+    {
+        "path": "json-number-comparison/floats-utf8-direct-diagnostic-0.json",
+        "bytes": 979,
+        "compressedBytes": 462
+    },
+    {
+        "path": "json-number-comparison/floats-utf8-direct-diagnostic-build.txt",
+        "bytes": 0,
+        "compressedBytes": 2
+    },
+    {
+        "path": "json-number-comparison/floats-utf8-direct-diagnostic.mjs",
+        "bytes": 2182,
+        "compressedBytes": 1046
+    },
+    {
+        "path": "json-number-comparison/floats-utf8-direct-diagnostic.mjs.bin",
+        "bytes": 4440064,
+        "compressedBytes": 1139420
+    },
+    {
+        "path": "json-number-comparison/floats-utf8-direct-production-0.json",
+        "bytes": 82,
+        "compressedBytes": 80
+    },
+    {
+        "path": "json-number-comparison/floats-utf8-direct-production-1.json",
+        "bytes": 82,
+        "compressedBytes": 79
+    },
+    {
+        "path": "json-number-comparison/floats-utf8-direct-production-2.json",
+        "bytes": 82,
+        "compressedBytes": 79
+    },
+    {
+        "path": "json-number-comparison/floats-utf8-direct-production-3.json",
+        "bytes": 82,
+        "compressedBytes": 79
+    },
+    {
+        "path": "json-number-comparison/floats-utf8-direct-production-4.json",
+        "bytes": 82,
+        "compressedBytes": 78
+    },
+    {
+        "path": "json-number-comparison/floats-utf8-direct-production-5.json",
+        "bytes": 82,
+        "compressedBytes": 79
+    },
+    {
+        "path": "json-number-comparison/floats-utf8-direct-production-6.json",
+        "bytes": 82,
+        "compressedBytes": 79
+    },
+    {
+        "path": "json-number-comparison/floats-utf8-direct-production-build.txt",
+        "bytes": 0,
+        "compressedBytes": 2
+    },
+    {
+        "path": "json-number-comparison/floats-utf8-direct-production.mjs",
+        "bytes": 1369,
+        "compressedBytes": 725
+    },
+    {
+        "path": "json-number-comparison/floats-utf8-direct-production.mjs.bin",
+        "bytes": 4423680,
+        "compressedBytes": 1135536
+    },
+    {
+        "path": "json-number-comparison/floats-utf8-managed-diagnostic-0.json",
+        "bytes": 1008,
+        "compressedBytes": 483
+    },
+    {
+        "path": "json-number-comparison/floats-utf8-managed-diagnostic-build.txt",
+        "bytes": 0,
+        "compressedBytes": 2
+    },
+    {
+        "path": "json-number-comparison/floats-utf8-managed-diagnostic.mjs",
+        "bytes": 2182,
+        "compressedBytes": 1046
+    },
+    {
+        "path": "json-number-comparison/floats-utf8-managed-diagnostic.mjs.bin",
+        "bytes": 4440064,
+        "compressedBytes": 1139425
+    },
+    {
+        "path": "json-number-comparison/floats-utf8-managed-production-0.json",
+        "bytes": 82,
+        "compressedBytes": 79
+    },
+    {
+        "path": "json-number-comparison/floats-utf8-managed-production-1.json",
+        "bytes": 82,
+        "compressedBytes": 79
+    },
+    {
+        "path": "json-number-comparison/floats-utf8-managed-production-2.json",
+        "bytes": 82,
+        "compressedBytes": 80
+    },
+    {
+        "path": "json-number-comparison/floats-utf8-managed-production-3.json",
+        "bytes": 81,
+        "compressedBytes": 79
+    },
+    {
+        "path": "json-number-comparison/floats-utf8-managed-production-4.json",
+        "bytes": 81,
+        "compressedBytes": 79
+    },
+    {
+        "path": "json-number-comparison/floats-utf8-managed-production-5.json",
+        "bytes": 82,
+        "compressedBytes": 79
+    },
+    {
+        "path": "json-number-comparison/floats-utf8-managed-production-6.json",
+        "bytes": 82,
+        "compressedBytes": 80
+    },
+    {
+        "path": "json-number-comparison/floats-utf8-managed-production-build.txt",
+        "bytes": 0,
+        "compressedBytes": 2
+    },
+    {
+        "path": "json-number-comparison/floats-utf8-managed-production.mjs",
+        "bytes": 1369,
+        "compressedBytes": 725
+    },
+    {
+        "path": "json-number-comparison/floats-utf8-managed-production.mjs.bin",
+        "bytes": 4423680,
+        "compressedBytes": 1135313
+    },
+    {
+        "path": "json-number-comparison/identity.json",
+        "bytes": 1121,
+        "compressedBytes": 390
+    },
+    {
+        "path": "json-number-comparison/integers-utf16-direct-diagnostic-build.txt",
+        "bytes": 0,
+        "compressedBytes": 2
+    },
+    {
+        "path": "json-number-comparison/integers-utf16-direct-diagnostic-0.json",
+        "bytes": 945,
+        "compressedBytes": 448
+    },
+    {
+        "path": "json-number-comparison/integers-utf16-direct-diagnostic.mjs",
+        "bytes": 2162,
+        "compressedBytes": 1036
+    },
+    {
+        "path": "json-number-comparison/integers-utf16-direct-diagnostic.mjs.bin",
+        "bytes": 4431872,
+        "compressedBytes": 1138741
+    },
+    {
+        "path": "json-number-comparison/integers-utf16-direct-production-0.json",
+        "bytes": 81,
+        "compressedBytes": 79
+    },
+    {
+        "path": "json-number-comparison/integers-utf16-direct-production-1.json",
+        "bytes": 79,
+        "compressedBytes": 78
+    },
+    {
+        "path": "json-number-comparison/integers-utf16-direct-production-2.json",
+        "bytes": 81,
+        "compressedBytes": 78
+    },
+    {
+        "path": "json-number-comparison/integers-utf16-direct-production-3.json",
+        "bytes": 80,
+        "compressedBytes": 78
+    },
+    {
+        "path": "json-number-comparison/integers-utf16-direct-production-4.json",
+        "bytes": 80,
+        "compressedBytes": 77
+    },
+    {
+        "path": "json-number-comparison/integers-utf16-direct-production-5.json",
+        "bytes": 81,
+        "compressedBytes": 79
+    },
+    {
+        "path": "json-number-comparison/integers-utf16-direct-production-build.txt",
+        "bytes": 0,
+        "compressedBytes": 2
+    },
+    {
+        "path": "json-number-comparison/integers-utf16-direct-production-6.json",
+        "bytes": 80,
+        "compressedBytes": 78
+    },
+    {
+        "path": "json-number-comparison/integers-utf16-direct-production.mjs",
+        "bytes": 1349,
+        "compressedBytes": 713
+    },
+    {
+        "path": "json-number-comparison/integers-utf16-direct-production.mjs.bin",
+        "bytes": 4419584,
+        "compressedBytes": 1134990
+    },
+    {
+        "path": "json-number-comparison/integers-utf16-managed-diagnostic-0.json",
+        "bytes": 945,
+        "compressedBytes": 445
+    },
+    {
+        "path": "json-number-comparison/integers-utf16-managed-diagnostic-build.txt",
+        "bytes": 0,
+        "compressedBytes": 2
+    },
+    {
+        "path": "json-number-comparison/integers-utf16-managed-diagnostic.mjs",
+        "bytes": 2162,
+        "compressedBytes": 1036
+    },
+    {
+        "path": "json-number-comparison/integers-utf16-managed-diagnostic.mjs.bin",
+        "bytes": 4431872,
+        "compressedBytes": 1138726
+    },
+    {
+        "path": "json-number-comparison/integers-utf16-managed-production-0.json",
+        "bytes": 80,
+        "compressedBytes": 78
+    },
+    {
+        "path": "json-number-comparison/integers-utf16-managed-production-1.json",
+        "bytes": 81,
+        "compressedBytes": 79
+    },
+    {
+        "path": "json-number-comparison/integers-utf16-managed-production-2.json",
+        "bytes": 79,
+        "compressedBytes": 78
+    },
+    {
+        "path": "json-number-comparison/integers-utf16-managed-production-3.json",
+        "bytes": 81,
+        "compressedBytes": 79
+    },
+    {
+        "path": "json-number-comparison/integers-utf16-managed-production-4.json",
+        "bytes": 81,
+        "compressedBytes": 79
+    },
+    {
+        "path": "json-number-comparison/integers-utf16-managed-production-5.json",
+        "bytes": 81,
+        "compressedBytes": 79
+    },
+    {
+        "path": "json-number-comparison/integers-utf16-managed-production-6.json",
+        "bytes": 81,
+        "compressedBytes": 79
+    },
+    {
+        "path": "json-number-comparison/integers-utf16-managed-production-build.txt",
+        "bytes": 0,
+        "compressedBytes": 2
+    },
+    {
+        "path": "json-number-comparison/integers-utf16-managed-production.mjs",
+        "bytes": 1349,
+        "compressedBytes": 713
+    },
+    {
+        "path": "json-number-comparison/integers-utf16-managed-production.mjs.bin",
+        "bytes": 4419584,
+        "compressedBytes": 1134737
+    },
+    {
+        "path": "json-number-comparison/integers-utf8-direct-diagnostic-0.json",
+        "bytes": 944,
+        "compressedBytes": 447
+    },
+    {
+        "path": "json-number-comparison/integers-utf8-direct-diagnostic-build.txt",
+        "bytes": 0,
+        "compressedBytes": 2
+    },
+    {
+        "path": "json-number-comparison/integers-utf8-direct-diagnostic.mjs",
+        "bytes": 2182,
+        "compressedBytes": 1047
+    },
+    {
+        "path": "json-number-comparison/integers-utf8-direct-diagnostic.mjs.bin",
+        "bytes": 4440064,
+        "compressedBytes": 1139441
+    },
+    {
+        "path": "json-number-comparison/integers-utf8-direct-production-0.json",
+        "bytes": 81,
+        "compressedBytes": 78
+    },
+    {
+        "path": "json-number-comparison/integers-utf8-direct-production-1.json",
+        "bytes": 80,
+        "compressedBytes": 78
+    },
+    {
+        "path": "json-number-comparison/integers-utf8-direct-production-2.json",
+        "bytes": 81,
+        "compressedBytes": 79
+    },
+    {
+        "path": "json-number-comparison/integers-utf8-direct-production-3.json",
+        "bytes": 80,
+        "compressedBytes": 78
+    },
+    {
+        "path": "json-number-comparison/integers-utf8-direct-production-4.json",
+        "bytes": 80,
+        "compressedBytes": 78
+    },
+    {
+        "path": "json-number-comparison/integers-utf8-direct-production-5.json",
+        "bytes": 80,
+        "compressedBytes": 78
+    },
+    {
+        "path": "json-number-comparison/integers-utf8-direct-production-6.json",
+        "bytes": 81,
+        "compressedBytes": 79
+    },
+    {
+        "path": "json-number-comparison/integers-utf8-direct-production-build.txt",
+        "bytes": 0,
+        "compressedBytes": 2
+    },
+    {
+        "path": "json-number-comparison/integers-utf8-direct-production.mjs",
+        "bytes": 1369,
+        "compressedBytes": 725
+    },
+    {
+        "path": "json-number-comparison/integers-utf8-direct-production.mjs.bin",
+        "bytes": 4423680,
+        "compressedBytes": 1135554
+    },
+    {
+        "path": "json-number-comparison/integers-utf8-managed-diagnostic-0.json",
+        "bytes": 944,
+        "compressedBytes": 447
+    },
+    {
+        "path": "json-number-comparison/integers-utf8-managed-diagnostic-build.txt",
+        "bytes": 0,
+        "compressedBytes": 2
+    },
+    {
+        "path": "json-number-comparison/integers-utf8-managed-diagnostic.mjs",
+        "bytes": 2182,
+        "compressedBytes": 1047
+    },
+    {
+        "path": "json-number-comparison/integers-utf8-managed-diagnostic.mjs.bin",
+        "bytes": 4440064,
+        "compressedBytes": 1139438
+    },
+    {
+        "path": "json-number-comparison/integers-utf8-managed-production-0.json",
+        "bytes": 81,
+        "compressedBytes": 79
+    },
+    {
+        "path": "json-number-comparison/integers-utf8-managed-production-2.json",
+        "bytes": 81,
+        "compressedBytes": 79
+    },
+    {
+        "path": "json-number-comparison/integers-utf8-managed-production-1.json",
+        "bytes": 80,
+        "compressedBytes": 78
+    },
+    {
+        "path": "json-number-comparison/integers-utf8-managed-production-3.json",
+        "bytes": 81,
+        "compressedBytes": 79
+    },
+    {
+        "path": "json-number-comparison/integers-utf8-managed-production-4.json",
+        "bytes": 81,
+        "compressedBytes": 78
+    },
+    {
+        "path": "json-number-comparison/integers-utf8-managed-production-5.json",
+        "bytes": 81,
+        "compressedBytes": 78
+    },
+    {
+        "path": "json-number-comparison/integers-utf8-managed-production-6.json",
+        "bytes": 81,
+        "compressedBytes": 79
+    },
+    {
+        "path": "json-number-comparison/integers-utf8-managed-production-build.txt",
+        "bytes": 0,
+        "compressedBytes": 2
+    },
+    {
+        "path": "json-number-comparison/integers-utf8-managed-production.mjs",
+        "bytes": 1369,
+        "compressedBytes": 725
+    },
+    {
+        "path": "json-number-comparison/integers-utf8-managed-production.mjs.bin",
+        "bytes": 4423680,
+        "compressedBytes": 1135345
+    },
+    {
+        "path": "json-number-comparison/mixed-utf16-direct-diagnostic-0.json",
+        "bytes": 999,
+        "compressedBytes": 478
+    },
+    {
+        "path": "json-number-comparison/mixed-utf16-direct-diagnostic-build.txt",
+        "bytes": 0,
+        "compressedBytes": 2
+    },
+    {
+        "path": "json-number-comparison/mixed-utf16-direct-diagnostic.mjs",
+        "bytes": 2198,
+        "compressedBytes": 1057
+    },
+    {
+        "path": "json-number-comparison/mixed-utf16-direct-diagnostic.mjs.bin",
+        "bytes": 4435968,
+        "compressedBytes": 1139371
+    },
+    {
+        "path": "json-number-comparison/mixed-utf16-direct-production-0.json",
+        "bytes": 82,
+        "compressedBytes": 80
+    },
+    {
+        "path": "json-number-comparison/mixed-utf16-direct-production-1.json",
+        "bytes": 81,
+        "compressedBytes": 79
+    },
+    {
+        "path": "json-number-comparison/mixed-utf16-direct-production-2.json",
+        "bytes": 81,
+        "compressedBytes": 79
+    },
+    {
+        "path": "json-number-comparison/mixed-utf16-direct-production-3.json",
+        "bytes": 81,
+        "compressedBytes": 79
+    },
+    {
+        "path": "json-number-comparison/mixed-utf16-direct-production-4.json",
+        "bytes": 81,
+        "compressedBytes": 80
+    },
+    {
+        "path": "json-number-comparison/mixed-utf16-direct-production-5.json",
+        "bytes": 80,
+        "compressedBytes": 78
+    },
+    {
+        "path": "json-number-comparison/mixed-utf16-direct-production-6.json",
+        "bytes": 82,
+        "compressedBytes": 80
+    },
+    {
+        "path": "json-number-comparison/mixed-utf16-direct-production.mjs",
+        "bytes": 1385,
+        "compressedBytes": 733
+    },
+    {
+        "path": "json-number-comparison/mixed-utf16-direct-production.mjs.bin",
+        "bytes": 4423680,
+        "compressedBytes": 1135522
+    },
+    {
+        "path": "json-number-comparison/mixed-utf16-direct-production-build.txt",
+        "bytes": 0,
+        "compressedBytes": 2
+    },
+    {
+        "path": "json-number-comparison/mixed-utf16-managed-diagnostic-0.json",
+        "bytes": 1023,
+        "compressedBytes": 487
+    },
+    {
+        "path": "json-number-comparison/mixed-utf16-managed-diagnostic-build.txt",
+        "bytes": 0,
+        "compressedBytes": 2
+    },
+    {
+        "path": "json-number-comparison/mixed-utf16-managed-diagnostic.mjs",
+        "bytes": 2198,
+        "compressedBytes": 1057
+    },
+    {
+        "path": "json-number-comparison/mixed-utf16-managed-diagnostic.mjs.bin",
+        "bytes": 4435968,
+        "compressedBytes": 1139391
+    },
+    {
+        "path": "json-number-comparison/mixed-utf16-managed-production-0.json",
+        "bytes": 82,
+        "compressedBytes": 80
+    },
+    {
+        "path": "json-number-comparison/mixed-utf16-managed-production-1.json",
+        "bytes": 81,
+        "compressedBytes": 79
+    },
+    {
+        "path": "json-number-comparison/mixed-utf16-managed-production-2.json",
+        "bytes": 82,
+        "compressedBytes": 80
+    },
+    {
+        "path": "json-number-comparison/mixed-utf16-managed-production-3.json",
+        "bytes": 81,
+        "compressedBytes": 79
+    },
+    {
+        "path": "json-number-comparison/mixed-utf16-managed-production-4.json",
+        "bytes": 82,
+        "compressedBytes": 80
+    },
+    {
+        "path": "json-number-comparison/mixed-utf16-managed-production-5.json",
+        "bytes": 81,
+        "compressedBytes": 79
+    },
+    {
+        "path": "json-number-comparison/mixed-utf16-managed-production-6.json",
+        "bytes": 82,
+        "compressedBytes": 79
+    },
+    {
+        "path": "json-number-comparison/mixed-utf16-managed-production-build.txt",
+        "bytes": 0,
+        "compressedBytes": 2
+    },
+    {
+        "path": "json-number-comparison/mixed-utf16-managed-production.mjs",
+        "bytes": 1385,
+        "compressedBytes": 733
+    },
+    {
+        "path": "json-number-comparison/mixed-utf16-managed-production.mjs.bin",
+        "bytes": 4423680,
+        "compressedBytes": 1135318
+    },
+    {
+        "path": "json-number-comparison/mixed-utf8-direct-diagnostic-0.json",
+        "bytes": 995,
+        "compressedBytes": 478
+    },
+    {
+        "path": "json-number-comparison/mixed-utf8-direct-diagnostic-build.txt",
+        "bytes": 0,
+        "compressedBytes": 2
+    },
+    {
+        "path": "json-number-comparison/mixed-utf8-direct-diagnostic.mjs",
+        "bytes": 2218,
+        "compressedBytes": 1068
+    },
+    {
+        "path": "json-number-comparison/mixed-utf8-direct-diagnostic.mjs.bin",
+        "bytes": 4440064,
+        "compressedBytes": 1140093
+    },
+    {
+        "path": "json-number-comparison/mixed-utf8-direct-production-0.json",
+        "bytes": 81,
+        "compressedBytes": 80
+    },
+    {
+        "path": "json-number-comparison/mixed-utf8-direct-production-1.json",
+        "bytes": 82,
+        "compressedBytes": 79
+    },
+    {
+        "path": "json-number-comparison/mixed-utf8-direct-production-2.json",
+        "bytes": 82,
+        "compressedBytes": 81
+    },
+    {
+        "path": "json-number-comparison/mixed-utf8-direct-production-3.json",
+        "bytes": 81,
+        "compressedBytes": 79
+    },
+    {
+        "path": "json-number-comparison/mixed-utf8-direct-production-4.json",
+        "bytes": 81,
+        "compressedBytes": 79
+    },
+    {
+        "path": "json-number-comparison/mixed-utf8-direct-production-5.json",
+        "bytes": 81,
+        "compressedBytes": 79
+    },
+    {
+        "path": "json-number-comparison/mixed-utf8-direct-production-6.json",
+        "bytes": 81,
+        "compressedBytes": 80
+    },
+    {
+        "path": "json-number-comparison/mixed-utf8-direct-production-build.txt",
+        "bytes": 0,
+        "compressedBytes": 2
+    },
+    {
+        "path": "json-number-comparison/mixed-utf8-direct-production.mjs",
+        "bytes": 1405,
+        "compressedBytes": 745
+    },
+    {
+        "path": "json-number-comparison/mixed-utf8-direct-production.mjs.bin",
+        "bytes": 4423680,
+        "compressedBytes": 1136040
+    },
+    {
+        "path": "json-number-comparison/mixed-utf8-managed-diagnostic-0.json",
+        "bytes": 1021,
+        "compressedBytes": 485
+    },
+    {
+        "path": "json-number-comparison/mixed-utf8-managed-diagnostic-build.txt",
+        "bytes": 0,
+        "compressedBytes": 2
+    },
+    {
+        "path": "json-number-comparison/mixed-utf8-managed-diagnostic.mjs",
+        "bytes": 2218,
+        "compressedBytes": 1068
+    },
+    {
+        "path": "json-number-comparison/mixed-utf8-managed-diagnostic.mjs.bin",
+        "bytes": 4440064,
+        "compressedBytes": 1140099
+    },
+    {
+        "path": "json-number-comparison/mixed-utf8-managed-production-0.json",
+        "bytes": 82,
+        "compressedBytes": 80
+    },
+    {
+        "path": "json-number-comparison/mixed-utf8-managed-production-1.json",
+        "bytes": 82,
+        "compressedBytes": 80
+    },
+    {
+        "path": "json-number-comparison/mixed-utf8-managed-production-2.json",
+        "bytes": 82,
+        "compressedBytes": 80
+    },
+    {
+        "path": "json-number-comparison/mixed-utf8-managed-production-3.json",
+        "bytes": 82,
+        "compressedBytes": 80
+    },
+    {
+        "path": "json-number-comparison/mixed-utf8-managed-production-5.json",
+        "bytes": 81,
+        "compressedBytes": 79
+    },
+    {
+        "path": "json-number-comparison/mixed-utf8-managed-production-4.json",
+        "bytes": 81,
+        "compressedBytes": 80
+    },
+    {
+        "path": "json-number-comparison/mixed-utf8-managed-production-6.json",
+        "bytes": 82,
+        "compressedBytes": 81
+    },
+    {
+        "path": "json-number-comparison/mixed-utf8-managed-production-build.txt",
+        "bytes": 0,
+        "compressedBytes": 2
+    },
+    {
+        "path": "json-number-comparison/mixed-utf8-managed-production.mjs",
+        "bytes": 1405,
+        "compressedBytes": 745
+    },
+    {
+        "path": "json-number-comparison/mixed-utf8-managed-production.mjs.bin",
+        "bytes": 4423680,
+        "compressedBytes": 1135827
+    },
+    {
+        "path": "json-number-comparison/report.md",
+        "bytes": 2191,
+        "compressedBytes": 839
+    },
+    {
+        "path": "json-number-comparison/rows.json",
+        "bytes": 32241,
+        "compressedBytes": 3137
+    },
+    {
+        "path": "json-number-comparison/source.patch",
+        "bytes": 0,
+        "compressedBytes": 2
+    },
+    {
+        "path": "json-number-tests/host-0xJm9q/image.bin",
+        "bytes": 11358208,
+        "compressedBytes": 2996275
+    },
+    {
+        "path": "json-number-tests/host-0xJm9q/image.bin.sha256.json",
+        "bytes": 83,
+        "compressedBytes": 72
+    },
+    {
+        "path": "json-number-tests/host-0xJm9q/input.json",
+        "bytes": 770,
+        "compressedBytes": 411
+    },
+    {
+        "path": "json-number-tests/host-0xJm9q/result.json",
+        "bytes": 3440,
+        "compressedBytes": 753
+    },
+    {
+        "path": "json-number-tests/host-0xJm9q/stderr.bin",
+        "bytes": 0,
+        "compressedBytes": 2
+    },
+    {
+        "path": "json-number-tests/host-0xJm9q/stderr.bin.sha256.json",
+        "bytes": 83,
+        "compressedBytes": 72
+    },
+    {
+        "path": "json-number-tests/host-0xJm9q/stdout.bin",
+        "bytes": 1144,
+        "compressedBytes": 317
+    },
+    {
+        "path": "json-number-tests/host-0xJm9q/stdout.bin.sha256.json",
+        "bytes": 83,
+        "compressedBytes": 73
+    },
+    {
+        "path": "json-number-tests/host-0xJm9q/timings.json",
+        "bytes": 105,
+        "compressedBytes": 83
+    },
+    {
+        "path": "json-number-tests/host-6EwsdF/image.bin",
+        "bytes": 11358208,
+        "compressedBytes": 2997039
+    },
+    {
+        "path": "json-number-tests/host-6EwsdF/image.bin.sha256.json",
+        "bytes": 83,
+        "compressedBytes": 72
+    },
+    {
+        "path": "json-number-tests/host-6EwsdF/input.json",
+        "bytes": 914,
+        "compressedBytes": 469
+    },
+    {
+        "path": "json-number-tests/host-6EwsdF/result.json",
+        "bytes": 7793,
+        "compressedBytes": 2211
+    },
+    {
+        "path": "json-number-tests/host-6EwsdF/stderr.bin",
+        "bytes": 0,
+        "compressedBytes": 2
+    },
+    {
+        "path": "json-number-tests/host-6EwsdF/stderr.bin.sha256.json",
+        "bytes": 83,
+        "compressedBytes": 72
+    },
+    {
+        "path": "json-number-tests/host-6EwsdF/stdout.bin",
+        "bytes": 2776,
+        "compressedBytes": 1305
+    },
+    {
+        "path": "json-number-tests/host-6EwsdF/stdout.bin.sha256.json",
+        "bytes": 83,
+        "compressedBytes": 73
+    },
+    {
+        "path": "json-number-tests/host-6EwsdF/timings.json",
+        "bytes": 104,
+        "compressedBytes": 81
+    },
+    {
+        "path": "json-number-tests/host-8DWaqT/image.bin",
+        "bytes": 11354112,
+        "compressedBytes": 2995360
+    },
+    {
+        "path": "json-number-tests/host-8DWaqT/image.bin.sha256.json",
+        "bytes": 83,
+        "compressedBytes": 72
+    },
+    {
+        "path": "json-number-tests/host-8DWaqT/input.json",
+        "bytes": 690,
+        "compressedBytes": 404
+    },
+    {
+        "path": "json-number-tests/host-8DWaqT/result.json",
+        "bytes": 1712,
+        "compressedBytes": 537
+    },
+    {
+        "path": "json-number-tests/host-8DWaqT/stderr.bin",
+        "bytes": 0,
+        "compressedBytes": 2
+    },
+    {
+        "path": "json-number-tests/host-8DWaqT/stderr.bin.sha256.json",
+        "bytes": 83,
+        "compressedBytes": 72
+    },
+    {
+        "path": "json-number-tests/host-8DWaqT/stdout.bin",
+        "bytes": 495,
+        "compressedBytes": 149
+    },
+    {
+        "path": "json-number-tests/host-8DWaqT/stdout.bin.sha256.json",
+        "bytes": 83,
+        "compressedBytes": 72
+    },
+    {
+        "path": "json-number-tests/host-8DWaqT/timings.json",
+        "bytes": 104,
+        "compressedBytes": 83
+    },
+    {
+        "path": "json-number-tests/host-EWNvvC/image.bin",
+        "bytes": 10760192,
+        "compressedBytes": 2606279
+    },
+    {
+        "path": "json-number-tests/host-EWNvvC/image.bin.sha256.json",
+        "bytes": 83,
+        "compressedBytes": 75
+    },
+    {
+        "path": "json-number-tests/host-EWNvvC/input.json",
+        "bytes": 1572,
+        "compressedBytes": 682
+    },
+    {
+        "path": "json-number-tests/host-EWNvvC/result.json",
+        "bytes": 961648,
+        "compressedBytes": 234318
+    },
+    {
+        "path": "json-number-tests/host-EWNvvC/stderr.bin",
+        "bytes": 0,
+        "compressedBytes": 2
+    },
+    {
+        "path": "json-number-tests/host-EWNvvC/stderr.bin.sha256.json",
+        "bytes": 83,
+        "compressedBytes": 72
+    },
+    {
+        "path": "json-number-tests/host-EWNvvC/stdout.bin",
+        "bytes": 360470,
+        "compressedBytes": 62045
+    },
+    {
+        "path": "json-number-tests/host-EWNvvC/stdout.bin.sha256.json",
+        "bytes": 83,
+        "compressedBytes": 72
+    },
+    {
+        "path": "json-number-tests/host-EWNvvC/timings.json",
+        "bytes": 105,
+        "compressedBytes": 84
+    },
+    {
+        "path": "json-number-tests/host-KbA5Qj/image.bin",
+        "bytes": 11358208,
+        "compressedBytes": 2996343
+    },
+    {
+        "path": "json-number-tests/host-KbA5Qj/image.bin.sha256.json",
+        "bytes": 83,
+        "compressedBytes": 72
+    },
+    {
+        "path": "json-number-tests/host-KbA5Qj/input.json",
+        "bytes": 726,
+        "compressedBytes": 432
+    },
+    {
+        "path": "json-number-tests/host-KbA5Qj/result.json",
+        "bytes": 46167,
+        "compressedBytes": 8252
+    },
+    {
+        "path": "json-number-tests/host-KbA5Qj/stderr.bin",
+        "bytes": 0,
+        "compressedBytes": 2
+    },
+    {
+        "path": "json-number-tests/host-KbA5Qj/stderr.bin.sha256.json",
+        "bytes": 83,
+        "compressedBytes": 72
+    },
+    {
+        "path": "json-number-tests/host-KbA5Qj/stdout.bin",
+        "bytes": 17165,
+        "compressedBytes": 5472
+    },
+    {
+        "path": "json-number-tests/host-KbA5Qj/timings.json",
+        "bytes": 104,
+        "compressedBytes": 85
+    },
+    {
+        "path": "json-number-tests/host-KbA5Qj/stdout.bin.sha256.json",
+        "bytes": 83,
+        "compressedBytes": 73
+    },
+    {
+        "path": "json-number-tests/host-R8YvHf/image.bin",
+        "bytes": 10768384,
+        "compressedBytes": 2608363
+    },
+    {
+        "path": "json-number-tests/host-R8YvHf/image.bin.sha256.json",
+        "bytes": 83,
+        "compressedBytes": 72
+    },
+    {
+        "path": "json-number-tests/host-R8YvHf/input.json",
+        "bytes": 1356,
+        "compressedBytes": 671
+    },
+    {
+        "path": "json-number-tests/host-R8YvHf/result.json",
+        "bytes": 3584,
+        "compressedBytes": 1135
+    },
+    {
+        "path": "json-number-tests/host-R8YvHf/stderr.bin",
+        "bytes": 0,
+        "compressedBytes": 2
+    },
+    {
+        "path": "json-number-tests/host-R8YvHf/stderr.bin.sha256.json",
+        "bytes": 83,
+        "compressedBytes": 72
+    },
+    {
+        "path": "json-number-tests/host-R8YvHf/stdout.bin",
+        "bytes": 1195,
+        "compressedBytes": 563
+    },
+    {
+        "path": "json-number-tests/host-R8YvHf/stdout.bin.sha256.json",
+        "bytes": 83,
+        "compressedBytes": 72
+    },
+    {
+        "path": "json-number-tests/host-R8YvHf/timings.json",
+        "bytes": 105,
+        "compressedBytes": 81
+    },
+    {
+        "path": "json-number-tests/host-SxkIPG/image.bin",
+        "bytes": 10764288,
+        "compressedBytes": 2607020
+    },
+    {
+        "path": "json-number-tests/host-SxkIPG/image.bin.sha256.json",
+        "bytes": 83,
+        "compressedBytes": 73
+    },
+    {
+        "path": "json-number-tests/host-SxkIPG/input.json",
+        "bytes": 1369,
+        "compressedBytes": 684
+    },
+    {
+        "path": "json-number-tests/host-SxkIPG/result.json",
+        "bytes": 9623,
+        "compressedBytes": 2739
+    },
+    {
+        "path": "json-number-tests/host-SxkIPG/stderr.bin.sha256.json",
+        "bytes": 83,
+        "compressedBytes": 72
+    },
+    {
+        "path": "json-number-tests/host-SxkIPG/stderr.bin",
+        "bytes": 0,
+        "compressedBytes": 2
+    },
+    {
+        "path": "json-number-tests/host-SxkIPG/stdout.bin",
+        "bytes": 3462,
+        "compressedBytes": 1674
+    },
+    {
+        "path": "json-number-tests/host-SxkIPG/stdout.bin.sha256.json",
+        "bytes": 83,
+        "compressedBytes": 73
+    },
+    {
+        "path": "json-number-tests/host-SxkIPG/timings.json",
+        "bytes": 105,
+        "compressedBytes": 84
+    },
+    {
+        "path": "json-number-tests/host-V9p0bl/image.bin",
+        "bytes": 10764288,
+        "compressedBytes": 2607016
+    },
+    {
+        "path": "json-number-tests/host-V9p0bl/image.bin.sha256.json",
+        "bytes": 83,
+        "compressedBytes": 73
+    },
+    {
+        "path": "json-number-tests/host-V9p0bl/input.json",
+        "bytes": 1369,
+        "compressedBytes": 684
+    },
+    {
+        "path": "json-number-tests/host-V9p0bl/result.json",
+        "bytes": 9550,
+        "compressedBytes": 2752
+    },
+    {
+        "path": "json-number-tests/host-V9p0bl/stderr.bin",
+        "bytes": 0,
+        "compressedBytes": 2
+    },
+    {
+        "path": "json-number-tests/host-V9p0bl/stderr.bin.sha256.json",
+        "bytes": 83,
+        "compressedBytes": 72
+    },
+    {
+        "path": "json-number-tests/host-V9p0bl/stdout.bin",
+        "bytes": 3435,
+        "compressedBytes": 1667
+    },
+    {
+        "path": "json-number-tests/host-V9p0bl/stdout.bin.sha256.json",
+        "bytes": 83,
+        "compressedBytes": 73
+    },
+    {
+        "path": "json-number-tests/host-V9p0bl/timings.json",
+        "bytes": 105,
+        "compressedBytes": 86
+    },
+    {
+        "path": "json-number-tests/host-cx468k/image.bin",
+        "bytes": 11370496,
+        "compressedBytes": 3002583
+    },
+    {
+        "path": "json-number-tests/host-cx468k/image.bin.sha256.json",
+        "bytes": 83,
+        "compressedBytes": 72
+    },
+    {
+        "path": "json-number-tests/host-cx468k/input.json",
+        "bytes": 1366,
+        "compressedBytes": 685
+    },
+    {
+        "path": "json-number-tests/host-cx468k/result.json",
+        "bytes": 482,
+        "compressedBytes": 229
+    },
+    {
+        "path": "json-number-tests/host-cx468k/stderr.bin",
+        "bytes": 0,
+        "compressedBytes": 2
+    },
+    {
+        "path": "json-number-tests/host-cx468k/stderr.bin.sha256.json",
+        "bytes": 83,
+        "compressedBytes": 72
+    },
+    {
+        "path": "json-number-tests/host-cx468k/stdout.bin",
+        "bytes": 35,
+        "compressedBytes": 37
+    },
+    {
+        "path": "json-number-tests/host-cx468k/stdout.bin.sha256.json",
+        "bytes": 83,
+        "compressedBytes": 73
+    },
+    {
+        "path": "json-number-tests/host-cx468k/timings.json",
+        "bytes": 104,
+        "compressedBytes": 83
+    },
+    {
+        "path": "json-number-tests/host-i0pVc3/image.bin",
+        "bytes": 11358208,
+        "compressedBytes": 2996105
+    },
+    {
+        "path": "json-number-tests/host-i0pVc3/image.bin.sha256.json",
+        "bytes": 83,
+        "compressedBytes": 73
+    },
+    {
+        "path": "json-number-tests/host-i0pVc3/input.json",
+        "bytes": 682,
+        "compressedBytes": 387
+    },
+    {
+        "path": "json-number-tests/host-i0pVc3/result.json",
+        "bytes": 464,
+        "compressedBytes": 203
+    },
+    {
+        "path": "json-number-tests/host-i0pVc3/stderr.bin",
+        "bytes": 0,
+        "compressedBytes": 2
+    },
+    {
+        "path": "json-number-tests/host-i0pVc3/stderr.bin.sha256.json",
+        "bytes": 83,
+        "compressedBytes": 72
+    },
+    {
+        "path": "json-number-tests/host-i0pVc3/stdout.bin",
+        "bytes": 26,
+        "compressedBytes": 16
+    },
+    {
+        "path": "json-number-tests/host-i0pVc3/stdout.bin.sha256.json",
+        "bytes": 83,
+        "compressedBytes": 73
+    },
+    {
+        "path": "json-number-tests/host-i0pVc3/timings.json",
+        "bytes": 104,
+        "compressedBytes": 80
+    },
+    {
+        "path": "json-number-tests/host-j2jzot/image.bin",
+        "bytes": 11362304,
+        "compressedBytes": 2996489
+    },
+    {
+        "path": "json-number-tests/host-j2jzot/image.bin.sha256.json",
+        "bytes": 83,
+        "compressedBytes": 72
+    },
+    {
+        "path": "json-number-tests/host-j2jzot/input.json",
+        "bytes": 1049,
+        "compressedBytes": 511
+    },
+    {
+        "path": "json-number-tests/host-j2jzot/result.json",
+        "bytes": 8855,
+        "compressedBytes": 1161
+    },
+    {
+        "path": "json-number-tests/host-j2jzot/stderr.bin.sha256.json",
+        "bytes": 83,
+        "compressedBytes": 72
+    },
+    {
+        "path": "json-number-tests/host-j2jzot/stderr.bin",
+        "bytes": 0,
+        "compressedBytes": 2
+    },
+    {
+        "path": "json-number-tests/host-j2jzot/stdout.bin",
+        "bytes": 3172,
+        "compressedBytes": 442
+    },
+    {
+        "path": "json-number-tests/host-j2jzot/stdout.bin.sha256.json",
+        "bytes": 83,
+        "compressedBytes": 73
+    },
+    {
+        "path": "json-number-tests/host-j2jzot/timings.json",
+        "bytes": 104,
+        "compressedBytes": 84
+    },
+    {
+        "path": "json-number-tests/host-stRGIT/image.bin",
+        "bytes": 10743808,
+        "compressedBytes": 2603025
+    },
+    {
+        "path": "json-number-tests/host-stRGIT/image.bin.sha256.json",
+        "bytes": 83,
+        "compressedBytes": 74
+    },
+    {
+        "path": "json-number-tests/host-stRGIT/input.json",
+        "bytes": 915,
+        "compressedBytes": 470
+    },
+    {
+        "path": "json-number-tests/host-stRGIT/result.json",
+        "bytes": 75936,
+        "compressedBytes": 34416
+    },
+    {
+        "path": "json-number-tests/host-stRGIT/stderr.bin",
+        "bytes": 0,
+        "compressedBytes": 2
+    },
+    {
+        "path": "json-number-tests/host-stRGIT/stdout.bin",
+        "bytes": 28327,
+        "compressedBytes": 13780
+    },
+    {
+        "path": "json-number-tests/host-stRGIT/stderr.bin.sha256.json",
+        "bytes": 83,
+        "compressedBytes": 72
+    },
+    {
+        "path": "json-number-tests/host-stRGIT/stdout.bin.sha256.json",
+        "bytes": 83,
+        "compressedBytes": 73
+    },
+    {
+        "path": "json-number-tests/host-stRGIT/timings.json",
+        "bytes": 104,
+        "compressedBytes": 84
+    },
+    {
+        "path": "json-number-tests/host-tTFhay/image.bin",
+        "bytes": 10764288,
+        "compressedBytes": 2607020
+    },
+    {
+        "path": "json-number-tests/host-tTFhay/input.json",
+        "bytes": 1369,
+        "compressedBytes": 686
+    },
+    {
+        "path": "json-number-tests/host-tTFhay/image.bin.sha256.json",
+        "bytes": 83,
+        "compressedBytes": 73
+    },
+    {
+        "path": "json-number-tests/host-tTFhay/result.json",
+        "bytes": 9527,
+        "compressedBytes": 2752
+    },
+    {
+        "path": "json-number-tests/host-tTFhay/stderr.bin",
+        "bytes": 0,
+        "compressedBytes": 2
+    },
+    {
+        "path": "json-number-tests/host-tTFhay/stderr.bin.sha256.json",
+        "bytes": 83,
+        "compressedBytes": 72
+    },
+    {
+        "path": "json-number-tests/host-tTFhay/stdout.bin",
+        "bytes": 3424,
+        "compressedBytes": 1660
+    },
+    {
+        "path": "json-number-tests/host-tTFhay/stdout.bin.sha256.json",
+        "bytes": 83,
+        "compressedBytes": 73
+    },
+    {
+        "path": "json-number-tests/host-tTFhay/timings.json",
+        "bytes": 105,
+        "compressedBytes": 83
+    },
+    {
+        "path": "json-number-tests/host-v1JUy3/image.bin",
+        "bytes": 11354112,
+        "compressedBytes": 2996103
+    },
+    {
+        "path": "json-number-tests/host-v1JUy3/image.bin.sha256.json",
+        "bytes": 83,
+        "compressedBytes": 72
+    },
+    {
+        "path": "json-number-tests/host-v1JUy3/result.json",
+        "bytes": 5016,
+        "compressedBytes": 976
+    },
+    {
+        "path": "json-number-tests/host-v1JUy3/input.json",
+        "bytes": 1122,
+        "compressedBytes": 496
+    },
+    {
+        "path": "json-number-tests/host-v1JUy3/stderr.bin",
+        "bytes": 0,
+        "compressedBytes": 2
+    },
+    {
+        "path": "json-number-tests/host-v1JUy3/stderr.bin.sha256.json",
+        "bytes": 83,
+        "compressedBytes": 72
+    },
+    {
+        "path": "json-number-tests/host-v1JUy3/stdout.bin",
+        "bytes": 1732,
+        "compressedBytes": 391
+    },
+    {
+        "path": "json-number-tests/host-v1JUy3/stdout.bin.sha256.json",
+        "bytes": 83,
+        "compressedBytes": 72
+    },
+    {
+        "path": "json-number-tests/host-v1JUy3/timings.json",
+        "bytes": 104,
+        "compressedBytes": 82
+    },
+    {
+        "path": "json-number-tests/module-oracle-X9IKEP/input.json",
+        "bytes": 3686,
+        "compressedBytes": 1077
+    },
+    {
+        "path": "json-number-tests/module-oracle-X9IKEP/result.json",
+        "bytes": 12280,
+        "compressedBytes": 3137
+    },
+    {
+        "path": "json-number-tests/module-oracle-X9IKEP/stderr.bin",
+        "bytes": 0,
+        "compressedBytes": 2
+    },
+    {
+        "path": "json-number-tests/module-oracle-X9IKEP/stderr.bin.sha256.json",
+        "bytes": 83,
+        "compressedBytes": 72
+    },
+    {
+        "path": "json-number-tests/module-oracle-X9IKEP/stdout.bin",
+        "bytes": 4456,
+        "compressedBytes": 1702
+    },
+    {
+        "path": "json-number-tests/module-oracle-X9IKEP/stdout.bin.sha256.json",
+        "bytes": 83,
+        "compressedBytes": 72
+    },
+    {
+        "path": "json-number-tests/module-oracle-fdxK37/input.json",
+        "bytes": 723,
+        "compressedBytes": 413
+    },
+    {
+        "path": "json-number-tests/module-oracle-fdxK37/result.json",
+        "bytes": 3200,
+        "compressedBytes": 892
+    },
+    {
+        "path": "json-number-tests/module-oracle-fdxK37/stderr.bin",
+        "bytes": 1053,
+        "compressedBytes": 422
+    },
+    {
+        "path": "json-number-tests/module-oracle-fdxK37/stdout.bin",
+        "bytes": 0,
+        "compressedBytes": 2
+    },
+    {
+        "path": "json-number-tests/module-oracle-fdxK37/stderr.bin.sha256.json",
+        "bytes": 83,
+        "compressedBytes": 73
+    },
+    {
+        "path": "json-number-tests/module-oracle-fdxK37/stdout.bin.sha256.json",
+        "bytes": 83,
+        "compressedBytes": 72
+    },
+    {
+        "path": "json-number-tests/module-oracle-sYHir0/input.json",
+        "bytes": 723,
+        "compressedBytes": 413
+    },
+    {
+        "path": "json-number-tests/module-oracle-sYHir0/result.json",
+        "bytes": 3200,
+        "compressedBytes": 892
+    },
+    {
+        "path": "json-number-tests/module-oracle-sYHir0/stderr.bin",
+        "bytes": 1053,
+        "compressedBytes": 422
+    },
+    {
+        "path": "json-number-tests/module-oracle-sYHir0/stderr.bin.sha256.json",
+        "bytes": 83,
+        "compressedBytes": 73
+    },
+    {
+        "path": "json-number-tests/module-oracle-sYHir0/stdout.bin",
+        "bytes": 0,
+        "compressedBytes": 2
+    },
+    {
+        "path": "json-number-tests/module-oracle-sYHir0/stdout.bin.sha256.json",
+        "bytes": 83,
+        "compressedBytes": 72
+    },
+    {
+        "path": "json-number-tests/module-oracle-vJ0s5U/input.json",
+        "bytes": 3686,
+        "compressedBytes": 1078
+    },
+    {
+        "path": "json-number-tests/module-oracle-vJ0s5U/result.json",
+        "bytes": 12280,
+        "compressedBytes": 3139
+    },
+    {
+        "path": "json-number-tests/module-oracle-vJ0s5U/stderr.bin",
+        "bytes": 0,
+        "compressedBytes": 2
+    },
+    {
+        "path": "json-number-tests/module-oracle-vJ0s5U/stderr.bin.sha256.json",
+        "bytes": 83,
+        "compressedBytes": 72
+    },
+    {
+        "path": "json-number-tests/module-oracle-vJ0s5U/stdout.bin",
+        "bytes": 4456,
+        "compressedBytes": 1702
+    },
+    {
+        "path": "json-number-tests/module-oracle-vJ0s5U/stdout.bin.sha256.json",
+        "bytes": 83,
+        "compressedBytes": 72
+    },
+    {
+        "path": "json-number-tests/modules-0h8WDq/image.bin",
+        "bytes": 10813440,
+        "compressedBytes": 2618825
+    },
+    {
+        "path": "json-number-tests/modules-0h8WDq/image.bin.sha256.json",
+        "bytes": 83,
+        "compressedBytes": 72
+    },
+    {
+        "path": "json-number-tests/modules-0h8WDq/input.json",
+        "bytes": 3794,
+        "compressedBytes": 1134
+    },
+    {
+        "path": "json-number-tests/modules-0h8WDq/result.json",
+        "bytes": 12279,
+        "compressedBytes": 3137
+    },
+    {
+        "path": "json-number-tests/modules-0h8WDq/stderr.bin",
+        "bytes": 0,
+        "compressedBytes": 2
+    },
+    {
+        "path": "json-number-tests/modules-0h8WDq/stderr.bin.sha256.json",
+        "bytes": 83,
+        "compressedBytes": 72
+    },
+    {
+        "path": "json-number-tests/modules-0h8WDq/stdout.bin",
+        "bytes": 4456,
+        "compressedBytes": 1702
+    },
+    {
+        "path": "json-number-tests/modules-0h8WDq/stdout.bin.sha256.json",
+        "bytes": 83,
+        "compressedBytes": 72
+    },
+    {
+        "path": "json-number-tests/modules-0h8WDq/timings.json",
+        "bytes": 98,
+        "compressedBytes": 79
+    },
+    {
+        "path": "json-number-tests/modules-Bc9JpG/image.bin",
+        "bytes": 10780672,
+        "compressedBytes": 2608880
+    },
+    {
+        "path": "json-number-tests/modules-Bc9JpG/input.json",
+        "bytes": 831,
+        "compressedBytes": 468
+    },
+    {
+        "path": "json-number-tests/modules-Bc9JpG/image.bin.sha256.json",
+        "bytes": 83,
+        "compressedBytes": 73
+    },
+    {
+        "path": "json-number-tests/modules-Bc9JpG/result.json",
+        "bytes": 504,
+        "compressedBytes": 232
+    },
+    {
+        "path": "json-number-tests/modules-Bc9JpG/stderr.bin",
+        "bytes": 0,
+        "compressedBytes": 2
+    },
+    {
+        "path": "json-number-tests/modules-Bc9JpG/stdout.bin",
+        "bytes": 42,
+        "compressedBytes": 27
+    },
+    {
+        "path": "json-number-tests/modules-Bc9JpG/stderr.bin.sha256.json",
+        "bytes": 83,
+        "compressedBytes": 72
+    },
+    {
+        "path": "json-number-tests/modules-Bc9JpG/stdout.bin.sha256.json",
+        "bytes": 83,
+        "compressedBytes": 73
+    },
+    {
+        "path": "json-number-tests/modules-Bc9JpG/timings.json",
+        "bytes": 99,
+        "compressedBytes": 78
+    },
+    {
+        "path": "json-number-tests/modules-Kjw0bv/image.bin",
+        "bytes": 10813440,
+        "compressedBytes": 2618844
+    },
+    {
+        "path": "json-number-tests/modules-Kjw0bv/image.bin.sha256.json",
+        "bytes": 83,
+        "compressedBytes": 72
+    },
+    {
+        "path": "json-number-tests/modules-Kjw0bv/input.json",
+        "bytes": 3794,
+        "compressedBytes": 1133
+    },
+    {
+        "path": "json-number-tests/modules-Kjw0bv/result.json",
+        "bytes": 12279,
+        "compressedBytes": 3139
+    },
+    {
+        "path": "json-number-tests/modules-Kjw0bv/stderr.bin",
+        "bytes": 0,
+        "compressedBytes": 2
+    },
+    {
+        "path": "json-number-tests/modules-Kjw0bv/stderr.bin.sha256.json",
+        "bytes": 83,
+        "compressedBytes": 72
+    },
+    {
+        "path": "json-number-tests/modules-Kjw0bv/stdout.bin",
+        "bytes": 4456,
+        "compressedBytes": 1702
+    },
+    {
+        "path": "json-number-tests/modules-Kjw0bv/stdout.bin.sha256.json",
+        "bytes": 83,
+        "compressedBytes": 72
+    },
+    {
+        "path": "json-number-tests/modules-Kjw0bv/timings.json",
+        "bytes": 105,
+        "compressedBytes": 82
+    },
+    {
+        "path": "json-number-tests/modules-MWxv95/image.bin",
+        "bytes": 10780672,
+        "compressedBytes": 2608922
+    },
+    {
+        "path": "json-number-tests/modules-MWxv95/image.bin.sha256.json",
+        "bytes": 83,
+        "compressedBytes": 72
+    },
+    {
+        "path": "json-number-tests/modules-MWxv95/input.json",
+        "bytes": 831,
+        "compressedBytes": 468
+    },
+    {
+        "path": "json-number-tests/modules-MWxv95/result.json",
+        "bytes": 520,
+        "compressedBytes": 226
+    },
+    {
+        "path": "json-number-tests/modules-MWxv95/stderr.bin",
+        "bytes": 0,
+        "compressedBytes": 2
+    },
+    {
+        "path": "json-number-tests/modules-MWxv95/stdout.bin",
+        "bytes": 46,
+        "compressedBytes": 27
+    },
+    {
+        "path": "json-number-tests/modules-MWxv95/stderr.bin.sha256.json",
+        "bytes": 83,
+        "compressedBytes": 72
+    },
+    {
+        "path": "json-number-tests/modules-MWxv95/stdout.bin.sha256.json",
+        "bytes": 83,
+        "compressedBytes": 73
+    },
+    {
+        "path": "json-number-tests/modules-MWxv95/timings.json",
+        "bytes": 105,
+        "compressedBytes": 84
+    },
+    {
+        "path": "json-number-tests/script-oracle-15epaU/input.json",
+        "bytes": 1184,
+        "compressedBytes": 506
+    },
+    {
+        "path": "json-number-tests/script-oracle-15epaU/result.json",
+        "bytes": 46167,
+        "compressedBytes": 8252
+    },
+    {
+        "path": "json-number-tests/script-oracle-15epaU/stderr.bin",
+        "bytes": 0,
+        "compressedBytes": 2
+    },
+    {
+        "path": "json-number-tests/script-oracle-15epaU/stderr.bin.sha256.json",
+        "bytes": 83,
+        "compressedBytes": 72
+    },
+    {
+        "path": "json-number-tests/script-oracle-15epaU/stdout.bin",
+        "bytes": 17165,
+        "compressedBytes": 5472
+    },
+    {
+        "path": "json-number-tests/script-oracle-15epaU/stdout.bin.sha256.json",
+        "bytes": 83,
+        "compressedBytes": 73
+    },
+    {
+        "path": "json-number-tests/script-oracle-4knoxN/input.json",
+        "bytes": 2497,
+        "compressedBytes": 815
+    },
+    {
+        "path": "json-number-tests/script-oracle-4knoxN/result.json",
+        "bytes": 9551,
+        "compressedBytes": 2752
+    },
+    {
+        "path": "json-number-tests/script-oracle-4knoxN/stderr.bin.sha256.json",
+        "bytes": 83,
+        "compressedBytes": 72
+    },
+    {
+        "path": "json-number-tests/script-oracle-4knoxN/stderr.bin",
+        "bytes": 0,
+        "compressedBytes": 2
+    },
+    {
+        "path": "json-number-tests/script-oracle-4knoxN/stdout.bin",
+        "bytes": 3435,
+        "compressedBytes": 1667
+    },
+    {
+        "path": "json-number-tests/script-oracle-4knoxN/stdout.bin.sha256.json",
+        "bytes": 83,
+        "compressedBytes": 73
+    },
+    {
+        "path": "json-number-tests/script-oracle-6BOiU9/input.json",
+        "bytes": 2497,
+        "compressedBytes": 816
+    },
+    {
+        "path": "json-number-tests/script-oracle-6BOiU9/result.json",
+        "bytes": 9527,
+        "compressedBytes": 2753
+    },
+    {
+        "path": "json-number-tests/script-oracle-6BOiU9/stderr.bin",
+        "bytes": 0,
+        "compressedBytes": 2
+    },
+    {
+        "path": "json-number-tests/script-oracle-6BOiU9/stderr.bin.sha256.json",
+        "bytes": 83,
+        "compressedBytes": 72
+    },
+    {
+        "path": "json-number-tests/script-oracle-6BOiU9/stdout.bin",
+        "bytes": 3424,
+        "compressedBytes": 1660
+    },
+    {
+        "path": "json-number-tests/script-oracle-6BOiU9/stdout.bin.sha256.json",
+        "bytes": 83,
+        "compressedBytes": 73
+    },
+    {
+        "path": "json-number-tests/script-oracle-AI16xE/input.json",
+        "bytes": 1834,
+        "compressedBytes": 597
+    },
+    {
+        "path": "json-number-tests/script-oracle-AI16xE/result.json",
+        "bytes": 8854,
+        "compressedBytes": 1160
+    },
+    {
+        "path": "json-number-tests/script-oracle-AI16xE/stderr.bin",
+        "bytes": 0,
+        "compressedBytes": 2
+    },
+    {
+        "path": "json-number-tests/script-oracle-AI16xE/stderr.bin.sha256.json",
+        "bytes": 83,
+        "compressedBytes": 72
+    },
+    {
+        "path": "json-number-tests/script-oracle-AI16xE/stdout.bin",
+        "bytes": 3172,
+        "compressedBytes": 442
+    },
+    {
+        "path": "json-number-tests/script-oracle-AI16xE/stdout.bin.sha256.json",
+        "bytes": 83,
+        "compressedBytes": 73
+    },
+    {
+        "path": "json-number-tests/script-oracle-G4JEVl/input.json",
+        "bytes": 1572,
+        "compressedBytes": 567
+    },
+    {
+        "path": "json-number-tests/script-oracle-G4JEVl/result.json",
+        "bytes": 75935,
+        "compressedBytes": 34417
+    },
+    {
+        "path": "json-number-tests/script-oracle-G4JEVl/stderr.bin",
+        "bytes": 0,
+        "compressedBytes": 2
+    },
+    {
+        "path": "json-number-tests/script-oracle-G4JEVl/stderr.bin.sha256.json",
+        "bytes": 83,
+        "compressedBytes": 72
+    },
+    {
+        "path": "json-number-tests/script-oracle-G4JEVl/stdout.bin",
+        "bytes": 28327,
+        "compressedBytes": 13780
+    },
+    {
+        "path": "json-number-tests/script-oracle-G4JEVl/stdout.bin.sha256.json",
+        "bytes": 83,
+        "compressedBytes": 73
+    },
+    {
+        "path": "json-number-tests/script-oracle-Twz83y/input.json",
+        "bytes": 2898,
+        "compressedBytes": 815
+    },
+    {
+        "path": "json-number-tests/script-oracle-Twz83y/result.json",
+        "bytes": 961648,
+        "compressedBytes": 234316
+    },
+    {
+        "path": "json-number-tests/script-oracle-Twz83y/stderr.bin",
+        "bytes": 0,
+        "compressedBytes": 2
+    },
+    {
+        "path": "json-number-tests/script-oracle-Twz83y/stderr.bin.sha256.json",
+        "bytes": 83,
+        "compressedBytes": 72
+    },
+    {
+        "path": "json-number-tests/script-oracle-Twz83y/stdout.bin",
+        "bytes": 360470,
+        "compressedBytes": 62045
+    },
+    {
+        "path": "json-number-tests/script-oracle-Twz83y/stdout.bin.sha256.json",
+        "bytes": 83,
+        "compressedBytes": 72
+    },
+    {
+        "path": "json-number-tests/script-oracle-XzxaBL/input.json",
+        "bytes": 1099,
+        "compressedBytes": 466
+    },
+    {
+        "path": "json-number-tests/script-oracle-XzxaBL/result.json",
+        "bytes": 463,
+        "compressedBytes": 202
+    },
+    {
+        "path": "json-number-tests/script-oracle-XzxaBL/stderr.bin",
+        "bytes": 0,
+        "compressedBytes": 2
+    },
+    {
+        "path": "json-number-tests/script-oracle-XzxaBL/stderr.bin.sha256.json",
+        "bytes": 83,
+        "compressedBytes": 72
+    },
+    {
+        "path": "json-number-tests/script-oracle-XzxaBL/stdout.bin",
+        "bytes": 26,
+        "compressedBytes": 16
+    },
+    {
+        "path": "json-number-tests/script-oracle-XzxaBL/stdout.bin.sha256.json",
+        "bytes": 83,
+        "compressedBytes": 73
+    },
+    {
+        "path": "json-number-tests/script-oracle-cqC5Lv/input.json",
+        "bytes": 2497,
+        "compressedBytes": 815
+    },
+    {
+        "path": "json-number-tests/script-oracle-cqC5Lv/result.json",
+        "bytes": 9623,
+        "compressedBytes": 2737
+    },
+    {
+        "path": "json-number-tests/script-oracle-cqC5Lv/stderr.bin",
+        "bytes": 0,
+        "compressedBytes": 2
+    },
+    {
+        "path": "json-number-tests/script-oracle-cqC5Lv/stderr.bin.sha256.json",
+        "bytes": 83,
+        "compressedBytes": 72
+    },
+    {
+        "path": "json-number-tests/script-oracle-cqC5Lv/stdout.bin",
+        "bytes": 3462,
+        "compressedBytes": 1674
+    },
+    {
+        "path": "json-number-tests/script-oracle-cqC5Lv/stdout.bin.sha256.json",
+        "bytes": 83,
+        "compressedBytes": 73
+    },
+    {
+        "path": "json-number-tests/script-oracle-i7i6Oz/input.json",
+        "bytes": 1980,
+        "compressedBytes": 595
+    },
+    {
+        "path": "json-number-tests/script-oracle-i7i6Oz/result.json",
+        "bytes": 5015,
+        "compressedBytes": 979
+    },
+    {
+        "path": "json-number-tests/script-oracle-i7i6Oz/stderr.bin",
+        "bytes": 0,
+        "compressedBytes": 2
+    },
+    {
+        "path": "json-number-tests/script-oracle-i7i6Oz/stderr.bin.sha256.json",
+        "bytes": 83,
+        "compressedBytes": 72
+    },
+    {
+        "path": "json-number-tests/script-oracle-i7i6Oz/stdout.bin.sha256.json",
+        "bytes": 83,
+        "compressedBytes": 72
+    },
+    {
+        "path": "json-number-tests/script-oracle-kdJ3hT/input.json",
+        "bytes": 1570,
+        "compressedBytes": 565
+    },
+    {
+        "path": "json-number-tests/script-oracle-i7i6Oz/stdout.bin",
+        "bytes": 1732,
+        "compressedBytes": 391
+    },
+    {
+        "path": "json-number-tests/script-oracle-kdJ3hT/result.json",
+        "bytes": 7799,
+        "compressedBytes": 2211
+    },
+    {
+        "path": "json-number-tests/script-oracle-kdJ3hT/stderr.bin",
+        "bytes": 0,
+        "compressedBytes": 2
+    },
+    {
+        "path": "json-number-tests/script-oracle-kdJ3hT/stderr.bin.sha256.json",
+        "bytes": 83,
+        "compressedBytes": 72
+    },
+    {
+        "path": "json-number-tests/script-oracle-kdJ3hT/stdout.bin",
+        "bytes": 2776,
+        "compressedBytes": 1305
+    },
+    {
+        "path": "json-number-tests/script-oracle-kdJ3hT/stdout.bin.sha256.json",
+        "bytes": 83,
+        "compressedBytes": 73
+    },
+    {
+        "path": "json-number-tests/script-oracle-ocnEot/input.json",
+        "bytes": 2459,
+        "compressedBytes": 782
+    },
+    {
+        "path": "json-number-tests/script-oracle-ocnEot/result.json",
+        "bytes": 3583,
+        "compressedBytes": 1134
+    },
+    {
+        "path": "json-number-tests/script-oracle-ocnEot/stderr.bin",
+        "bytes": 0,
+        "compressedBytes": 2
+    },
+    {
+        "path": "json-number-tests/script-oracle-ocnEot/stderr.bin.sha256.json",
+        "bytes": 83,
+        "compressedBytes": 72
+    },
+    {
+        "path": "json-number-tests/script-oracle-ocnEot/stdout.bin.sha256.json",
+        "bytes": 83,
+        "compressedBytes": 72
+    },
+    {
+        "path": "json-number-tests/script-oracle-ocnEot/stdout.bin",
+        "bytes": 1195,
+        "compressedBytes": 563
+    },
+    {
+        "path": "json-number-tests/script-oracle-qW4UhE/input.json",
+        "bytes": 1273,
+        "compressedBytes": 488
+    },
+    {
+        "path": "json-number-tests/script-oracle-qW4UhE/result.json",
+        "bytes": 3447,
+        "compressedBytes": 758
+    },
+    {
+        "path": "json-number-tests/script-oracle-qW4UhE/stderr.bin",
+        "bytes": 0,
+        "compressedBytes": 2
+    },
+    {
+        "path": "json-number-tests/script-oracle-qW4UhE/stderr.bin.sha256.json",
+        "bytes": 83,
+        "compressedBytes": 72
+    },
+    {
+        "path": "json-number-tests/script-oracle-qW4UhE/stdout.bin",
+        "bytes": 1144,
+        "compressedBytes": 317
+    },
+    {
+        "path": "json-number-tests/script-oracle-qW4UhE/stdout.bin.sha256.json",
+        "bytes": 83,
+        "compressedBytes": 73
+    },
+    {
+        "path": "json-number-tests/script-oracle-qoLFgg/input.json",
+        "bytes": 2491,
+        "compressedBytes": 817
+    },
+    {
+        "path": "json-number-tests/script-oracle-qoLFgg/result.json",
+        "bytes": 487,
+        "compressedBytes": 231
+    },
+    {
+        "path": "json-number-tests/script-oracle-qoLFgg/stderr.bin",
+        "bytes": 0,
+        "compressedBytes": 2
+    },
+    {
+        "path": "json-number-tests/script-oracle-qoLFgg/stderr.bin.sha256.json",
+        "bytes": 83,
+        "compressedBytes": 72
+    },
+    {
+        "path": "json-number-tests/script-oracle-qoLFgg/stdout.bin",
+        "bytes": 35,
+        "compressedBytes": 37
+    },
+    {
+        "path": "json-number-tests/script-oracle-qoLFgg/stdout.bin.sha256.json",
+        "bytes": 83,
+        "compressedBytes": 73
+    },
+    {
+        "path": "json-number-tests/script-oracle-y3t3ig/input.json",
+        "bytes": 1115,
+        "compressedBytes": 479
+    },
+    {
+        "path": "json-number-tests/script-oracle-y3t3ig/stderr.bin",
+        "bytes": 0,
+        "compressedBytes": 2
+    },
+    {
+        "path": "json-number-tests/script-oracle-y3t3ig/result.json",
+        "bytes": 1711,
+        "compressedBytes": 537
+    },
+    {
+        "path": "json-number-tests/script-oracle-y3t3ig/stderr.bin.sha256.json",
+        "bytes": 83,
+        "compressedBytes": 72
+    },
+    {
+        "path": "json-number-tests/script-oracle-y3t3ig/stdout.bin",
+        "bytes": 495,
+        "compressedBytes": 149
+    },
+    {
+        "path": "json-number-tests/script-oracle-y3t3ig/stdout.bin.sha256.json",
+        "bytes": 83,
+        "compressedBytes": 72
+    },
+    {
+        "path": "json-number-tests.log",
+        "bytes": 1518,
+        "compressedBytes": 653
+    }
+]

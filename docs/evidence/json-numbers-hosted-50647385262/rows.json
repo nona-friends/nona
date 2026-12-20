@@ -1,0 +1,1226 @@
+[
+  {
+    "workload": "integers",
+    "sink": "utf16",
+    "mode": "managed",
+    "diagnostic": false,
+    "samples": [
+      {
+        "elapsedMs": 3.999483000006876,
+        "counters": {},
+        "length": 588891,
+        "hash": 2526625583
+      },
+      {
+        "elapsedMs": 3.8986430000077235,
+        "counters": {},
+        "length": 588891,
+        "hash": 2526625583
+      },
+      {
+        "elapsedMs": 4.00926900000195,
+        "counters": {},
+        "length": 588891,
+        "hash": 2526625583
+      },
+      {
+        "elapsedMs": 3.9102509999938775,
+        "counters": {},
+        "length": 588891,
+        "hash": 2526625583
+      },
+      {
+        "elapsedMs": 3.9031490000052145,
+        "counters": {},
+        "length": 588891,
+        "hash": 2526625583
+      },
+      {
+        "elapsedMs": 3.9643019999930402,
+        "counters": {},
+        "length": 588891,
+        "hash": 2526625583
+      },
+      {
+        "elapsedMs": 3.7664010000007693,
+        "counters": {},
+        "length": 588891,
+        "hash": 2526625583
+      }
+    ]
+  },
+  {
+    "workload": "integers",
+    "sink": "utf16",
+    "mode": "direct",
+    "diagnostic": false,
+    "samples": [
+      {
+        "elapsedMs": 3.9744039999932284,
+        "counters": {},
+        "length": 588891,
+        "hash": 2526625583
+      },
+      {
+        "elapsedMs": 3.98897200000647,
+        "counters": {},
+        "length": 588891,
+        "hash": 2526625583
+      },
+      {
+        "elapsedMs": 3.8872080000001006,
+        "counters": {},
+        "length": 588891,
+        "hash": 2526625583
+      },
+      {
+        "elapsedMs": 3.926116999995429,
+        "counters": {},
+        "length": 588891,
+        "hash": 2526625583
+      },
+      {
+        "elapsedMs": 3.885339999993448,
+        "counters": {},
+        "length": 588891,
+        "hash": 2526625583
+      },
+      {
+        "elapsedMs": 3.9496589999907883,
+        "counters": {},
+        "length": 588891,
+        "hash": 2526625583
+      },
+      {
+        "elapsedMs": 3.924595999997109,
+        "counters": {},
+        "length": 588891,
+        "hash": 2526625583
+      }
+    ]
+  },
+  {
+    "workload": "integers",
+    "sink": "utf16",
+    "mode": "managed",
+    "diagnostic": true,
+    "samples": [
+      {
+        "elapsedMs": 4.094094000000041,
+        "counters": {
+          "managedAccounted": 2053392,
+          "nativeRequested": 2264736,
+          "mapped": 3342336,
+          "managedAllocations": 1,
+          "managedRequestedTotal": 1177790,
+          "nativeAllocations": 15,
+          "builderGrowths": 14,
+          "builderCopied": 2096550,
+          "builderCurrent": 0,
+          "builderOldNewPeak": 3145728,
+          "builderFinalOverlapPeak": 3274934,
+          "finalCopied": 1177782,
+          "accountedPeak": 6415280,
+          "peakManaged": 2053392,
+          "peakNative": 4361888,
+          "peakBuilder": 2097152,
+          "mappedPeak": 3342336,
+          "graphManaged": 0,
+          "graphNative": 0,
+          "graphStrings": 0,
+          "censusScratch": 0,
+          "allocatedRequested": 1736024,
+          "allocatedRounded": 2049600,
+          "largeCacheBytes": 0,
+          "staleUnsweptRequested": 0,
+          "unreachableRequested": 0,
+          "unreachableRounded": 0,
+          "nativePrefixBytes": 3408,
+          "peakPrefixBytes": 3424,
+          "numberSelections": 0,
+          "numberSelectionTicks": 0,
+          "numberEmissionTicks": 0,
+          "numberEmittedBytes": 0,
+          "numberTemporaryStrings": 0,
+          "numberTemporaryCopied": 0,
+          "numberBuilderCopied": 0,
+          "numberClockFrequency": 0
+        },
+        "length": 588891,
+        "hash": 2526625583
+      }
+    ]
+  },
+  {
+    "workload": "integers",
+    "sink": "utf16",
+    "mode": "direct",
+    "diagnostic": true,
+    "samples": [
+      {
+        "elapsedMs": 3.962414000008721,
+        "counters": {
+          "managedAccounted": 2053392,
+          "nativeRequested": 2264736,
+          "mapped": 3342336,
+          "managedAllocations": 1,
+          "managedRequestedTotal": 1177790,
+          "nativeAllocations": 15,
+          "builderGrowths": 14,
+          "builderCopied": 2096550,
+          "builderCurrent": 0,
+          "builderOldNewPeak": 3145728,
+          "builderFinalOverlapPeak": 3274934,
+          "finalCopied": 1177782,
+          "accountedPeak": 6415280,
+          "peakManaged": 2053392,
+          "peakNative": 4361888,
+          "peakBuilder": 2097152,
+          "mappedPeak": 3342336,
+          "graphManaged": 0,
+          "graphNative": 0,
+          "graphStrings": 0,
+          "censusScratch": 0,
+          "allocatedRequested": 1736028,
+          "allocatedRounded": 2049600,
+          "largeCacheBytes": 0,
+          "staleUnsweptRequested": 0,
+          "unreachableRequested": 0,
+          "unreachableRounded": 0,
+          "nativePrefixBytes": 3408,
+          "peakPrefixBytes": 3424,
+          "numberSelections": 0,
+          "numberSelectionTicks": 0,
+          "numberEmissionTicks": 0,
+          "numberEmittedBytes": 0,
+          "numberTemporaryStrings": 0,
+          "numberTemporaryCopied": 0,
+          "numberBuilderCopied": 0,
+          "numberClockFrequency": 0
+        },
+        "length": 588891,
+        "hash": 2526625583
+      }
+    ]
+  },
+  {
+    "workload": "integers",
+    "sink": "utf8",
+    "mode": "direct",
+    "diagnostic": false,
+    "samples": [
+      {
+        "elapsedMs": 3.0549000000028173,
+        "counters": {},
+        "length": 588891,
+        "hash": 2526625583
+      },
+      {
+        "elapsedMs": 3.092742000008002,
+        "counters": {},
+        "length": 588891,
+        "hash": 2526625583
+      },
+      {
+        "elapsedMs": 3.1115960000024643,
+        "counters": {},
+        "length": 588891,
+        "hash": 2526625583
+      },
+      {
+        "elapsedMs": 3.066147000005003,
+        "counters": {},
+        "length": 588891,
+        "hash": 2526625583
+      },
+      {
+        "elapsedMs": 3.035016000008909,
+        "counters": {},
+        "length": 588891,
+        "hash": 2526625583
+      },
+      {
+        "elapsedMs": 3.083010000002105,
+        "counters": {},
+        "length": 588891,
+        "hash": 2526625583
+      },
+      {
+        "elapsedMs": 3.0786170000064885,
+        "counters": {},
+        "length": 588891,
+        "hash": 2526625583
+      }
+    ]
+  },
+  {
+    "workload": "integers",
+    "sink": "utf8",
+    "mode": "managed",
+    "diagnostic": false,
+    "samples": [
+      {
+        "elapsedMs": 3.1740520000021206,
+        "counters": {},
+        "length": 588891,
+        "hash": 2526625583
+      },
+      {
+        "elapsedMs": 3.184536000000662,
+        "counters": {},
+        "length": 588891,
+        "hash": 2526625583
+      },
+      {
+        "elapsedMs": 3.2107229999965057,
+        "counters": {},
+        "length": 588891,
+        "hash": 2526625583
+      },
+      {
+        "elapsedMs": 3.0680719999945723,
+        "counters": {},
+        "length": 588891,
+        "hash": 2526625583
+      },
+      {
+        "elapsedMs": 3.0619369999913033,
+        "counters": {},
+        "length": 588891,
+        "hash": 2526625583
+      },
+      {
+        "elapsedMs": 3.3509289999929024,
+        "counters": {},
+        "length": 588891,
+        "hash": 2526625583
+      },
+      {
+        "elapsedMs": 3.2066609999892535,
+        "counters": {},
+        "length": 588891,
+        "hash": 2526625583
+      }
+    ]
+  },
+  {
+    "workload": "integers",
+    "sink": "utf8",
+    "mode": "direct",
+    "diagnostic": true,
+    "samples": [
+      {
+        "elapsedMs": 3.1136740000074496,
+        "counters": {
+          "managedAccounted": 1464208,
+          "nativeRequested": 2266904,
+          "mapped": 2752512,
+          "managedAllocations": 5,
+          "managedRequestedTotal": 589371,
+          "nativeAllocations": 17,
+          "builderGrowths": 14,
+          "builderCopied": 1048275,
+          "builderCurrent": 0,
+          "builderOldNewPeak": 1572864,
+          "builderFinalOverlapPeak": 1637467,
+          "finalCopied": 588891,
+          "accountedPeak": 4776880,
+          "peakManaged": 1463568,
+          "peakNative": 3313312,
+          "peakBuilder": 1048576,
+          "mappedPeak": 2752512,
+          "graphManaged": 0,
+          "graphNative": 0,
+          "graphStrings": 0,
+          "censusScratch": 0,
+          "allocatedRequested": 1147605,
+          "allocatedRounded": 1461344,
+          "largeCacheBytes": 0,
+          "staleUnsweptRequested": 0,
+          "unreachableRequested": 0,
+          "unreachableRounded": 0,
+          "nativePrefixBytes": 3440,
+          "peakPrefixBytes": 3424,
+          "numberSelections": 0,
+          "numberSelectionTicks": 0,
+          "numberEmissionTicks": 0,
+          "numberEmittedBytes": 0,
+          "numberTemporaryStrings": 0,
+          "numberTemporaryCopied": 0,
+          "numberBuilderCopied": 0,
+          "numberClockFrequency": 0
+        },
+        "length": 588891,
+        "hash": 2526625583
+      }
+    ]
+  },
+  {
+    "workload": "integers",
+    "sink": "utf8",
+    "mode": "managed",
+    "diagnostic": true,
+    "samples": [
+      {
+        "elapsedMs": 3.0882260000071255,
+        "counters": {
+          "managedAccounted": 1464208,
+          "nativeRequested": 2266904,
+          "mapped": 2752512,
+          "managedAllocations": 5,
+          "managedRequestedTotal": 589371,
+          "nativeAllocations": 17,
+          "builderGrowths": 14,
+          "builderCopied": 1048275,
+          "builderCurrent": 0,
+          "builderOldNewPeak": 1572864,
+          "builderFinalOverlapPeak": 1637467,
+          "finalCopied": 588891,
+          "accountedPeak": 4776880,
+          "peakManaged": 1463568,
+          "peakNative": 3313312,
+          "peakBuilder": 1048576,
+          "mappedPeak": 2752512,
+          "graphManaged": 0,
+          "graphNative": 0,
+          "graphStrings": 0,
+          "censusScratch": 0,
+          "allocatedRequested": 1147605,
+          "allocatedRounded": 1461344,
+          "largeCacheBytes": 0,
+          "staleUnsweptRequested": 0,
+          "unreachableRequested": 0,
+          "unreachableRounded": 0,
+          "nativePrefixBytes": 3440,
+          "peakPrefixBytes": 3424,
+          "numberSelections": 0,
+          "numberSelectionTicks": 0,
+          "numberEmissionTicks": 0,
+          "numberEmittedBytes": 0,
+          "numberTemporaryStrings": 0,
+          "numberTemporaryCopied": 0,
+          "numberBuilderCopied": 0,
+          "numberClockFrequency": 0
+        },
+        "length": 588891,
+        "hash": 2526625583
+      }
+    ]
+  },
+  {
+    "workload": "floats",
+    "sink": "utf16",
+    "mode": "managed",
+    "diagnostic": false,
+    "samples": [
+      {
+        "elapsedMs": 22.3766009999963,
+        "counters": {},
+        "length": 2342666,
+        "hash": 1374167610
+      },
+      {
+        "elapsedMs": 22.229886000000988,
+        "counters": {},
+        "length": 2342666,
+        "hash": 1374167610
+      },
+      {
+        "elapsedMs": 22.20334300000104,
+        "counters": {},
+        "length": 2342666,
+        "hash": 1374167610
+      },
+      {
+        "elapsedMs": 22.373439999995753,
+        "counters": {},
+        "length": 2342666,
+        "hash": 1374167610
+      },
+      {
+        "elapsedMs": 22.577780000006896,
+        "counters": {},
+        "length": 2342666,
+        "hash": 1374167610
+      },
+      {
+        "elapsedMs": 22.366567999997642,
+        "counters": {},
+        "length": 2342666,
+        "hash": 1374167610
+      },
+      {
+        "elapsedMs": 22.333671999993385,
+        "counters": {},
+        "length": 2342666,
+        "hash": 1374167610
+      }
+    ]
+  },
+  {
+    "workload": "floats",
+    "sink": "utf16",
+    "mode": "direct",
+    "diagnostic": false,
+    "samples": [
+      {
+        "elapsedMs": 16.216534999999567,
+        "counters": {},
+        "length": 2342666,
+        "hash": 1374167610
+      },
+      {
+        "elapsedMs": 16.042697999990196,
+        "counters": {},
+        "length": 2342666,
+        "hash": 1374167610
+      },
+      {
+        "elapsedMs": 15.858802999995532,
+        "counters": {},
+        "length": 2342666,
+        "hash": 1374167610
+      },
+      {
+        "elapsedMs": 15.834287999998196,
+        "counters": {},
+        "length": 2342666,
+        "hash": 1374167610
+      },
+      {
+        "elapsedMs": 15.935375000000931,
+        "counters": {},
+        "length": 2342666,
+        "hash": 1374167610
+      },
+      {
+        "elapsedMs": 15.993560000002617,
+        "counters": {},
+        "length": 2342666,
+        "hash": 1374167610
+      },
+      {
+        "elapsedMs": 16.57145699999819,
+        "counters": {},
+        "length": 2342666,
+        "hash": 1374167610
+      }
+    ]
+  },
+  {
+    "workload": "floats",
+    "sink": "utf16",
+    "mode": "managed",
+    "diagnostic": true,
+    "samples": [
+      {
+        "elapsedMs": 94.15425400000822,
+        "counters": {
+          "managedAccounted": 7351040,
+          "nativeRequested": 2282048,
+          "mapped": 14352384,
+          "managedAllocations": 99842,
+          "managedRequestedTotal": 9965370,
+          "nativeAllocations": 19,
+          "builderGrowths": 16,
+          "builderCopied": 8388120,
+          "builderCurrent": 0,
+          "builderOldNewPeak": 12582912,
+          "builderFinalOverlapPeak": 13073940,
+          "finalCopied": 4685332,
+          "accountedPeak": 18021696,
+          "peakManaged": 7351040,
+          "peakNative": 10670656,
+          "peakBuilder": 8388608,
+          "mappedPeak": 14352384,
+          "graphManaged": 0,
+          "graphNative": 0,
+          "graphStrings": 0,
+          "censusScratch": 0,
+          "allocatedRequested": 6202634,
+          "allocatedRounded": 7317840,
+          "largeCacheBytes": 0,
+          "staleUnsweptRequested": 3154156,
+          "unreachableRequested": 0,
+          "unreachableRounded": 0,
+          "nativePrefixBytes": 3344,
+          "peakPrefixBytes": 3360,
+          "numberSelections": 99841,
+          "numberSelectionTicks": 18592866,
+          "numberEmissionTicks": 22618054,
+          "numberEmittedBytes": 4481302,
+          "numberTemporaryStrings": 99841,
+          "numberTemporaryCopied": 4481302,
+          "numberBuilderCopied": 4481302,
+          "numberClockFrequency": 1000000000
+        },
+        "length": 2342666,
+        "hash": 1374167610
+      }
+    ]
+  },
+  {
+    "workload": "floats",
+    "sink": "utf16",
+    "mode": "direct",
+    "diagnostic": true,
+    "samples": [
+      {
+        "elapsedMs": 83.67069400000037,
+        "counters": {
+          "managedAccounted": 5592336,
+          "nativeRequested": 2264736,
+          "mapped": 6881280,
+          "managedAllocations": 1,
+          "managedRequestedTotal": 4685340,
+          "nativeAllocations": 17,
+          "builderGrowths": 16,
+          "builderCopied": 8387984,
+          "builderCurrent": 0,
+          "builderOldNewPeak": 12582912,
+          "builderFinalOverlapPeak": 13073940,
+          "finalCopied": 4685332,
+          "accountedPeak": 16245680,
+          "peakManaged": 5592336,
+          "peakNative": 10653344,
+          "peakBuilder": 8388608,
+          "mappedPeak": 6881280,
+          "graphManaged": 0,
+          "graphNative": 0,
+          "graphStrings": 0,
+          "censusScratch": 0,
+          "allocatedRequested": 5243578,
+          "allocatedRounded": 5557152,
+          "largeCacheBytes": 0,
+          "staleUnsweptRequested": 0,
+          "unreachableRequested": 0,
+          "unreachableRounded": 0,
+          "nativePrefixBytes": 3408,
+          "peakPrefixBytes": 3424,
+          "numberSelections": 99841,
+          "numberSelectionTicks": 18063423,
+          "numberEmissionTicks": 22993640,
+          "numberEmittedBytes": 4481302,
+          "numberTemporaryStrings": 0,
+          "numberTemporaryCopied": 0,
+          "numberBuilderCopied": 0,
+          "numberClockFrequency": 1000000000
+        },
+        "length": 2342666,
+        "hash": 1374167610
+      }
+    ]
+  },
+  {
+    "workload": "floats",
+    "sink": "utf8",
+    "mode": "direct",
+    "diagnostic": false,
+    "samples": [
+      {
+        "elapsedMs": 11.722580999994534,
+        "counters": {},
+        "length": 2342666,
+        "hash": 1374167610
+      },
+      {
+        "elapsedMs": 11.973683000003803,
+        "counters": {},
+        "length": 2342666,
+        "hash": 1374167610
+      },
+      {
+        "elapsedMs": 11.622182000006433,
+        "counters": {},
+        "length": 2342666,
+        "hash": 1374167610
+      },
+      {
+        "elapsedMs": 11.780279999991762,
+        "counters": {},
+        "length": 2342666,
+        "hash": 1374167610
+      },
+      {
+        "elapsedMs": 11.918499999999767,
+        "counters": {},
+        "length": 2342666,
+        "hash": 1374167610
+      },
+      {
+        "elapsedMs": 11.781011999992188,
+        "counters": {},
+        "length": 2342666,
+        "hash": 1374167610
+      },
+      {
+        "elapsedMs": 11.670449000012013,
+        "counters": {},
+        "length": 2342666,
+        "hash": 1374167610
+      }
+    ]
+  },
+  {
+    "workload": "floats",
+    "sink": "utf8",
+    "mode": "managed",
+    "diagnostic": false,
+    "samples": [
+      {
+        "elapsedMs": 20.458249999996042,
+        "counters": {},
+        "length": 2342666,
+        "hash": 1374167610
+      },
+      {
+        "elapsedMs": 20.751669000004767,
+        "counters": {},
+        "length": 2342666,
+        "hash": 1374167610
+      },
+      {
+        "elapsedMs": 20.330904999995255,
+        "counters": {},
+        "length": 2342666,
+        "hash": 1374167610
+      },
+      {
+        "elapsedMs": 20.49403899999743,
+        "counters": {},
+        "length": 2342666,
+        "hash": 1374167610
+      },
+      {
+        "elapsedMs": 20.35015499999281,
+        "counters": {},
+        "length": 2342666,
+        "hash": 1374167610
+      },
+      {
+        "elapsedMs": 20.532548000002862,
+        "counters": {},
+        "length": 2342666,
+        "hash": 1374167610
+      },
+      {
+        "elapsedMs": 20.558852999994997,
+        "counters": {},
+        "length": 2342666,
+        "hash": 1374167610
+      }
+    ]
+  },
+  {
+    "workload": "floats",
+    "sink": "utf8",
+    "mode": "direct",
+    "diagnostic": true,
+    "samples": [
+      {
+        "elapsedMs": 81.37300700000196,
+        "counters": {
+          "managedAccounted": 3233680,
+          "nativeRequested": 2266904,
+          "mapped": 4521984,
+          "managedAllocations": 5,
+          "managedRequestedTotal": 2343146,
+          "nativeAllocations": 19,
+          "builderGrowths": 16,
+          "builderCopied": 4193992,
+          "builderCurrent": 0,
+          "builderOldNewPeak": 6291456,
+          "builderFinalOverlapPeak": 6536970,
+          "finalCopied": 2342666,
+          "accountedPeak": 9692080,
+          "peakManaged": 3233040,
+          "peakNative": 6459040,
+          "peakBuilder": 4194304,
+          "mappedPeak": 4521984,
+          "graphManaged": 0,
+          "graphNative": 0,
+          "graphStrings": 0,
+          "censusScratch": 0,
+          "allocatedRequested": 2901384,
+          "allocatedRounded": 3215120,
+          "largeCacheBytes": 0,
+          "staleUnsweptRequested": 0,
+          "unreachableRequested": 0,
+          "unreachableRounded": 0,
+          "nativePrefixBytes": 3440,
+          "peakPrefixBytes": 3424,
+          "numberSelections": 99841,
+          "numberSelectionTicks": 18325324,
+          "numberEmissionTicks": 23076204,
+          "numberEmittedBytes": 2240651,
+          "numberTemporaryStrings": 0,
+          "numberTemporaryCopied": 0,
+          "numberBuilderCopied": 0,
+          "numberClockFrequency": 1000000000
+        },
+        "length": 2342666,
+        "hash": 1374167610
+      }
+    ]
+  },
+  {
+    "workload": "floats",
+    "sink": "utf8",
+    "mode": "managed",
+    "diagnostic": true,
+    "samples": [
+      {
+        "elapsedMs": 90.19448700000066,
+        "counters": {
+          "managedAccounted": 4992368,
+          "nativeRequested": 2284216,
+          "mapped": 11993088,
+          "managedAllocations": 99846,
+          "managedRequestedTotal": 7623176,
+          "nativeAllocations": 21,
+          "builderGrowths": 16,
+          "builderCopied": 4193356,
+          "builderCurrent": 0,
+          "builderOldNewPeak": 6291456,
+          "builderFinalOverlapPeak": 6536970,
+          "finalCopied": 2342666,
+          "accountedPeak": 12769984,
+          "peakManaged": 8388640,
+          "peakNative": 4381344,
+          "peakBuilder": 2097152,
+          "mappedPeak": 11993088,
+          "graphManaged": 0,
+          "graphNative": 0,
+          "graphStrings": 0,
+          "censusScratch": 0,
+          "allocatedRequested": 3860436,
+          "allocatedRounded": 4975792,
+          "largeCacheBytes": 0,
+          "staleUnsweptRequested": 3111266,
+          "unreachableRequested": 0,
+          "unreachableRounded": 0,
+          "nativePrefixBytes": 3376,
+          "peakPrefixBytes": 3440,
+          "numberSelections": 99841,
+          "numberSelectionTicks": 18265377,
+          "numberEmissionTicks": 21751995,
+          "numberEmittedBytes": 4481302,
+          "numberTemporaryStrings": 99841,
+          "numberTemporaryCopied": 4481302,
+          "numberBuilderCopied": 2240651,
+          "numberClockFrequency": 1000000000
+        },
+        "length": 2342666,
+        "hash": 1374167610
+      }
+    ]
+  },
+  {
+    "workload": "mixed",
+    "sink": "utf16",
+    "mode": "managed",
+    "diagnostic": false,
+    "samples": [
+      {
+        "elapsedMs": 60.960307000001194,
+        "counters": {},
+        "length": 6482579,
+        "hash": 3236408300
+      },
+      {
+        "elapsedMs": 59.86900700000115,
+        "counters": {},
+        "length": 6482579,
+        "hash": 3236408300
+      },
+      {
+        "elapsedMs": 60.208012999995844,
+        "counters": {},
+        "length": 6482579,
+        "hash": 3236408300
+      },
+      {
+        "elapsedMs": 60.02550700001302,
+        "counters": {},
+        "length": 6482579,
+        "hash": 3236408300
+      },
+      {
+        "elapsedMs": 60.174820999993244,
+        "counters": {},
+        "length": 6482579,
+        "hash": 3236408300
+      },
+      {
+        "elapsedMs": 59.97895200000494,
+        "counters": {},
+        "length": 6482579,
+        "hash": 3236408300
+      },
+      {
+        "elapsedMs": 59.966560000000754,
+        "counters": {},
+        "length": 6482579,
+        "hash": 3236408300
+      }
+    ]
+  },
+  {
+    "workload": "mixed",
+    "sink": "utf16",
+    "mode": "direct",
+    "diagnostic": false,
+    "samples": [
+      {
+        "elapsedMs": 45.161556000006385,
+        "counters": {},
+        "length": 6482579,
+        "hash": 3236408300
+      },
+      {
+        "elapsedMs": 44.60644599999068,
+        "counters": {},
+        "length": 6482579,
+        "hash": 3236408300
+      },
+      {
+        "elapsedMs": 45.55855600000359,
+        "counters": {},
+        "length": 6482579,
+        "hash": 3236408300
+      },
+      {
+        "elapsedMs": 44.94502700000885,
+        "counters": {},
+        "length": 6482579,
+        "hash": 3236408300
+      },
+      {
+        "elapsedMs": 44.67178100001183,
+        "counters": {},
+        "length": 6482579,
+        "hash": 3236408300
+      },
+      {
+        "elapsedMs": 44.9667710000067,
+        "counters": {},
+        "length": 6482579,
+        "hash": 3236408300
+      },
+      {
+        "elapsedMs": 44.876725999987684,
+        "counters": {},
+        "length": 6482579,
+        "hash": 3236408300
+      }
+    ]
+  },
+  {
+    "workload": "mixed",
+    "sink": "utf16",
+    "mode": "managed",
+    "diagnostic": true,
+    "samples": [
+      {
+        "elapsedMs": 202.19573999999557,
+        "counters": {
+          "managedAccounted": 34991168,
+          "nativeRequested": 2356064,
+          "mapped": 46792704,
+          "managedAllocations": 198350,
+          "managedRequestedTotal": 22308850,
+          "nativeAllocations": 20,
+          "builderGrowths": 17,
+          "builderCopied": 16776626,
+          "builderCurrent": 0,
+          "builderOldNewPeak": 25165824,
+          "builderFinalOverlapPeak": 29742374,
+          "finalCopied": 12965158,
+          "accountedPeak": 57270064,
+          "peakManaged": 29821904,
+          "peakNative": 27448160,
+          "peakBuilder": 25165824,
+          "mappedPeak": 46792704,
+          "graphManaged": 0,
+          "graphNative": 0,
+          "graphStrings": 0,
+          "censusScratch": 0,
+          "allocatedRequested": 28941556,
+          "allocatedRounded": 34980256,
+          "largeCacheBytes": 0,
+          "staleUnsweptRequested": 5370668,
+          "unreachableRequested": 0,
+          "unreachableRounded": 0,
+          "nativePrefixBytes": 3392,
+          "peakPrefixBytes": 3424,
+          "numberSelections": 198349,
+          "numberSelectionTicks": 36571812,
+          "numberEmissionTicks": 43282583,
+          "numberEmittedBytes": 7756892,
+          "numberTemporaryStrings": 198349,
+          "numberTemporaryCopied": 7756892,
+          "numberBuilderCopied": 7756892,
+          "numberClockFrequency": 1000000000
+        },
+        "length": 6482579,
+        "hash": 3236408300
+      }
+    ]
+  },
+  {
+    "workload": "mixed",
+    "sink": "utf16",
+    "mode": "direct",
+    "diagnostic": true,
+    "samples": [
+      {
+        "elapsedMs": 178.51132399999187,
+        "counters": {
+          "managedAccounted": 31139760,
+          "nativeRequested": 2282336,
+          "mapped": 32702464,
+          "managedAllocations": 1,
+          "managedRequestedTotal": 12965166,
+          "nativeAllocations": 18,
+          "builderGrowths": 17,
+          "builderCopied": 16776482,
+          "builderCurrent": 0,
+          "builderOldNewPeak": 25165824,
+          "builderFinalOverlapPeak": 29742374,
+          "finalCopied": 12965158,
+          "accountedPeak": 50199312,
+          "peakManaged": 31139760,
+          "peakNative": 19059552,
+          "peakBuilder": 16777216,
+          "mappedPeak": 32702464,
+          "graphManaged": 0,
+          "graphNative": 0,
+          "graphStrings": 0,
+          "censusScratch": 0,
+          "allocatedRequested": 26942944,
+          "allocatedRounded": 31128848,
+          "largeCacheBytes": 0,
+          "staleUnsweptRequested": 86144,
+          "unreachableRequested": 0,
+          "unreachableRounded": 0,
+          "nativePrefixBytes": 3392,
+          "peakPrefixBytes": 3408,
+          "numberSelections": 198349,
+          "numberSelectionTicks": 35986999,
+          "numberEmissionTicks": 45224253,
+          "numberEmittedBytes": 7756892,
+          "numberTemporaryStrings": 0,
+          "numberTemporaryCopied": 0,
+          "numberBuilderCopied": 0,
+          "numberClockFrequency": 1000000000
+        },
+        "length": 6482579,
+        "hash": 3236408300
+      }
+    ]
+  },
+  {
+    "workload": "mixed",
+    "sink": "utf8",
+    "mode": "direct",
+    "diagnostic": false,
+    "samples": [
+      {
+        "elapsedMs": 34.68121500001871,
+        "counters": {},
+        "length": 6482579,
+        "hash": 3236408300
+      },
+      {
+        "elapsedMs": 35.097257999994326,
+        "counters": {},
+        "length": 6482579,
+        "hash": 3236408300
+      },
+      {
+        "elapsedMs": 34.077461999986554,
+        "counters": {},
+        "length": 6482579,
+        "hash": 3236408300
+      },
+      {
+        "elapsedMs": 34.42869299999438,
+        "counters": {},
+        "length": 6482579,
+        "hash": 3236408300
+      },
+      {
+        "elapsedMs": 34.57887800000026,
+        "counters": {},
+        "length": 6482579,
+        "hash": 3236408300
+      },
+      {
+        "elapsedMs": 34.57724899999448,
+        "counters": {},
+        "length": 6482579,
+        "hash": 3236408300
+      },
+      {
+        "elapsedMs": 35.24457799998345,
+        "counters": {},
+        "length": 6482579,
+        "hash": 3236408300
+      }
+    ]
+  },
+  {
+    "workload": "mixed",
+    "sink": "utf8",
+    "mode": "managed",
+    "diagnostic": false,
+    "samples": [
+      {
+        "elapsedMs": 55.120731000002706,
+        "counters": {},
+        "length": 6482579,
+        "hash": 3236408300
+      },
+      {
+        "elapsedMs": 55.122924000024796,
+        "counters": {},
+        "length": 6482579,
+        "hash": 3236408300
+      },
+      {
+        "elapsedMs": 54.906102000008104,
+        "counters": {},
+        "length": 6482579,
+        "hash": 3236408300
+      },
+      {
+        "elapsedMs": 54.926112000015564,
+        "counters": {},
+        "length": 6482579,
+        "hash": 3236408300
+      },
+      {
+        "elapsedMs": 54.28189100002055,
+        "counters": {},
+        "length": 6482579,
+        "hash": 3236408300
+      },
+      {
+        "elapsedMs": 54.84393900001305,
+        "counters": {},
+        "length": 6482579,
+        "hash": 3236408300
+      },
+      {
+        "elapsedMs": 55.418436999985715,
+        "counters": {},
+        "length": 6482579,
+        "hash": 3236408300
+      }
+    ]
+  },
+  {
+    "workload": "mixed",
+    "sink": "utf8",
+    "mode": "direct",
+    "diagnostic": true,
+    "samples": [
+      {
+        "elapsedMs": 175.38563099998282,
+        "counters": {
+          "managedAccounted": 24652336,
+          "nativeRequested": 2284504,
+          "mapped": 26214400,
+          "managedAllocations": 5,
+          "managedRequestedTotal": 6483059,
+          "nativeAllocations": 20,
+          "builderGrowths": 17,
+          "builderCopied": 8388241,
+          "builderCurrent": 0,
+          "builderOldNewPeak": 12582912,
+          "builderFinalOverlapPeak": 14871187,
+          "finalCopied": 6482579,
+          "accountedPeak": 35322640,
+          "peakManaged": 24651696,
+          "peakNative": 10670944,
+          "peakBuilder": 8388608,
+          "mappedPeak": 26214400,
+          "graphManaged": 0,
+          "graphNative": 0,
+          "graphStrings": 0,
+          "censusScratch": 0,
+          "allocatedRequested": 20460839,
+          "allocatedRounded": 24646896,
+          "largeCacheBytes": 0,
+          "staleUnsweptRequested": 86146,
+          "unreachableRequested": 0,
+          "unreachableRounded": 0,
+          "nativePrefixBytes": 3424,
+          "peakPrefixBytes": 3408,
+          "numberSelections": 198349,
+          "numberSelectionTicks": 37261737,
+          "numberEmissionTicks": 46015991,
+          "numberEmittedBytes": 3878446,
+          "numberTemporaryStrings": 0,
+          "numberTemporaryCopied": 0,
+          "numberBuilderCopied": 0,
+          "numberClockFrequency": 1000000000
+        },
+        "length": 6482579,
+        "hash": 3236408300
+      }
+    ]
+  },
+  {
+    "workload": "mixed",
+    "sink": "utf8",
+    "mode": "managed",
+    "diagnostic": true,
+    "samples": [
+      {
+        "elapsedMs": 194.95845599999302,
+        "counters": {
+          "managedAccounted": 28503744,
+          "nativeRequested": 2358232,
+          "mapped": 40304640,
+          "managedAllocations": 198354,
+          "managedRequestedTotal": 15826743,
+          "nativeAllocations": 22,
+          "builderGrowths": 17,
+          "builderCopied": 8387775,
+          "builderCurrent": 0,
+          "builderOldNewPeak": 12582912,
+          "builderFinalOverlapPeak": 14871187,
+          "finalCopied": 6482579,
+          "accountedPeak": 44687056,
+          "peakManaged": 29821808,
+          "peakNative": 14865248,
+          "peakBuilder": 12582912,
+          "mappedPeak": 40304640,
+          "graphManaged": 0,
+          "graphNative": 0,
+          "graphStrings": 0,
+          "censusScratch": 0,
+          "allocatedRequested": 22459447,
+          "allocatedRounded": 28498304,
+          "largeCacheBytes": 0,
+          "staleUnsweptRequested": 5370532,
+          "unreachableRequested": 0,
+          "unreachableRounded": 0,
+          "nativePrefixBytes": 3424,
+          "peakPrefixBytes": 3424,
+          "numberSelections": 198349,
+          "numberSelectionTicks": 36199987,
+          "numberEmissionTicks": 43125371,
+          "numberEmittedBytes": 7756892,
+          "numberTemporaryStrings": 198349,
+          "numberTemporaryCopied": 7756892,
+          "numberBuilderCopied": 3878446,
+          "numberClockFrequency": 1000000000
+        },
+        "length": 6482579,
+        "hash": 3236408300
+      }
+    ]
+  }
+]
