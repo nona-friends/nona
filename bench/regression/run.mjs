@@ -18,6 +18,7 @@ import { measureAttempt } from "../compiler/run.mjs";
 import { lastJson } from "../lib/stats.mjs";
 import {
     measurementPlan,
+    extensionPlan,
     profiles,
     schemaVersion,
     successful,
@@ -30,6 +31,8 @@ import {
     prepareWorkloads,
     verifyInputs,
 } from "./workloads.mjs";
+import { prepareHttpWorkloads, measureHttp, httpProfiles } from "./http.mjs";
+import { runAllocationDiagnostic, gcPauseCapability } from "./diagnostic.mjs";
 
 const save = (file, value) =>
     writeFileSync(file, JSON.stringify(value, null, 2) + "\n");
@@ -409,6 +412,12 @@ function driverProvenance() {
         "bench/regression/run.mjs",
         "bench/regression/protocol.mjs",
         "bench/regression/workloads.mjs",
+        "bench/regression/http.mjs",
+        "bench/regression/diagnostic.mjs",
+        "bench/regression/fixtures/http-server.mjs",
+        "bench/regression/fixtures/allocation-probe.cjs",
+        "scripts/http-soak-support.mjs",
+        "scripts/http-soak-smoke-policy.mjs",
         "bench/real/log-scan.js",
         "bench/compiler/run.mjs",
         "bench/compiler/measure.py",
@@ -537,7 +546,7 @@ export async function runSuite(options, dependencies = {}) {
     };
     const measure = dependencies.measure ?? measureProcess;
     const rss = dependencies.measureRss ?? measureRss;
-    let environment, workloads;
+    let environment, workloads, httpWorkloads;
     const finish = (complete) => {
         const statistics = summarizeSamples(samples);
         const report = {
@@ -555,6 +564,7 @@ export async function runSuite(options, dependencies = {}) {
             revisions: environment?.revisions ?? null,
             driver: environment?.driver ?? null,
             workloads: workloads ?? [],
+            httpWorkloads: httpWorkloads ?? [],
         };
         save(join(out, "summary.json"), report);
         if (environment)
@@ -585,12 +595,20 @@ export async function runSuite(options, dependencies = {}) {
             dependencies.verifyInputs ??
             (dependencies.prepareWorkloads ? () => {} : verifyInputs);
         checkInputs(workloads);
+        httpWorkloads = (dependencies.prepareHttpWorkloads ?? prepareHttpWorkloads)(join(out, "http-inputs"));
+        const checkHttpInputs = () => {
+            for (const workload of httpWorkloads)
+                for (const [file, expected] of Object.entries(workload.inputHashes))
+                    if (hash(readFileSync(file)) !== expected) throw new Error(`Mismatched HTTP input: ${file}`);
+        };
+        checkHttpInputs();
         const plan = [
             ...measurementPlan(
                 workloads.map((w) => w.id),
                 profile,
             ),
         ];
+        plan.push(...extensionPlan(httpWorkloads.map(w=>w.id), workloads.map(w=>w.id), profile, plan.length/2));
         const target = "linux-x64";
         const flags = ["--target", target];
         const states = {};
@@ -634,12 +652,15 @@ export async function runSuite(options, dependencies = {}) {
                     "fresh process per build; disabled and revision/workload/compiler-specific retained disk caches; initial retained build seeds the cache as an excluded warm-up",
                 timing: "spawn-to-exit hrtime milliseconds; first invocation per generated image retained separately, fresh-process warm-ups excluded; repeated in-process warm-ups retained",
                 rss: "separate wait4 measurement; maximum individual process high-water mark, not simultaneous tree RSS",
+                http: { ...httpProfiles[options.profile], responseValidation: "every response: status, headers, exact bytes and soak JSON oracle", order: "sequential alternating revision blocks; first request and warm-up excluded", health: "separate RSS/resource diagnostic pass; short p99 observational" },
+                diagnostics: "separate images, hashes and samples; completed-allocation probes in ordinary and GC-stress modes; GC pauses unavailable without a validated compatible adapter; no diagnostic timing enters comparisons",
             },
             plannedSamples: plan.length,
             effectiveEnvironment: Object.fromEntries(
                 Object.entries(states).map(([id, s]) => [id, s.env]),
             ),
             workloads,
+            httpWorkloads,
         };
         save(join(out, "environment.json"), environment);
         finish(false);
@@ -685,7 +706,7 @@ export async function runSuite(options, dependencies = {}) {
         for (const event of plan) {
             const state = states[event.revision],
                 root = roots[event.revision];
-            const workload = workloads.find((w) => w.id === event.workload);
+            const workload = [...workloads, ...httpWorkloads].find((w) => w.id === event.workload);
             const directory = join(
                 state.dir,
                 "attempts",
@@ -724,8 +745,39 @@ export async function runSuite(options, dependencies = {}) {
                 directory,
             };
             checkInputs(workloads);
+            checkHttpInputs();
             try {
-                if (event.kind === "bootstrap") {
+                if (event.kind === "http-build") {
+                    const binary = join(state.dir, workload.id);
+                    command = [process.execPath, join(root,"dist/cli.js"), "build", workload.entry, "-o", binary, ...flags, ...workload.flags];
+                    result = await measure({ ...event, command, cwd: root, env, directory, timeoutSeconds: remaining() });
+                    ok = successful(result) && existsSync(binary) && statSync(binary).size > 0;
+                    if (ok) {
+                        result.binary = binary;
+                        result.executableBytes = statSync(binary).size;
+                        result.executableSha256 = hash(readFileSync(binary));
+                        state.binaries[workload.id] = binary;
+                    }
+                } else if (["http-first", "http-timing", "http-health"].includes(event.kind)) {
+                    const binary = state.binaries[workload.id];
+                    if (!binary) throw new Error("No HTTP executable after build failure");
+                    command = [binary];
+                    result = await (dependencies.measureHttp ?? measureHttp)({ ...httpProfiles[options.profile], ...event, health: event.kind === "http-health", command, cwd: join(out,"http-inputs"), env, directory, timeoutSeconds: remaining() });
+                    ok = result.ok === true;
+                    if (event.kind === "http-timing" && !event.diagnostic) {
+                        result.throughput = result.measured?.throughput ?? null;
+                        result.p50Ms = result.measured?.p50Ms ?? null;
+                        result.p95Ms = result.measured?.p95Ms ?? null;
+                        result.p99Ms = result.measured?.p99?.ms ?? null;
+                    }
+                } else if (event.kind === "allocations") {
+                    result = await (dependencies.runAllocationDiagnostic ?? runAllocationDiagnostic)({ ...event, root, entry: workload.entry, cwd: join(out,"inputs"), env, directory, timeoutSeconds: remaining(profile.timeoutSeconds) });
+                    ok = unavailable(result) || (result.availability === "available" && Number.isSafeInteger(result.allocations) && result.allocations >= 0 &&
+                        validateOutput(workload, { ...result, status: 0 }, workload.expectedCheck, false, profile));
+                } else if (event.kind === "gc-pauses") {
+                    result = { ...gcPauseCapability(), cleanupComplete: true };
+                    ok = unavailable(result);
+                } else if (event.kind === "bootstrap") {
                     state.native = join(state.dir, "native", "nona");
                     command = [
                         process.execPath,
@@ -942,6 +994,7 @@ export async function runSuite(options, dependencies = {}) {
             }
         }
         checkInputs(workloads);
+        checkHttpInputs();
         // Detect compiler/source/tool mutation while measuring, as well as input mutation.
         for (const [id, root] of Object.entries(roots)) {
             const after = (dependencies.provenance ?? provenance)(root);
