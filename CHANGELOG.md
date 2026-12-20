@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Fuse eligible dense Number `map` → `filter` → `reduce` pipelines after a
+  bounded callback-effect proof and inert intrinsic/storage guards. Keep the
+  original stages for observable callbacks, intermediate identity and exotic
+  arrays. Add independent allocation counters, Node/native regressions and a
+  hosted baseline/optimized benchmark protocol
+  ([#719](https://github.com/nona-friends/nona/issues/719)).
+
 - Add a hosted three-arm GC profiling benchmark for GC churn, json-big and
   sustained HTTP, with controlled exit/drain, paired overhead/size reports,
   retained raw evidence and focused evidence/cleanup tests. Document the
@@ -119,6 +126,10 @@
 
 - Keep native validation aligned with the GC-stressed numeric loop probe's
   timeout and ELF page layout ([#764](https://github.com/40oleg/nona/issues/764)).
+
+- Retry transient Actions API failures in the hosted CI timing report and
+  retain pagination progress when evidence is partial or unavailable
+  ([#727](https://github.com/40oleg/nona/issues/727)).
 
 ## v0.38.0 — 2026-12-16
 

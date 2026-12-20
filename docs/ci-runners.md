@@ -21,6 +21,20 @@ waits to estimate elapsed time. See each Windows shard summary for slow
 test files. Treat forecasts as estimates until several comparable runs
 finish with the same stress profile.
 
+The timing report retries Actions API HTTP 429, 500, 502, 503 and 504,
+request timeouts and temporary transport errors. Each page gets up to four
+attempts within 20 seconds, with a 10-second limit per request and 120 seconds
+for all metadata requests. Retries use exponential backoff with jitter and
+honor `Retry-After` when another request fits within the remaining budget.
+The workflow logs each retry's reason, attempt and delay. Authentication
+and configuration failures surface immediately.
+
+If collection stops, the step fails with a partial or unavailable summary.
+The summary keeps complete timing rows and records the failed request, last
+successful job page, collected job count, attempts, elapsed time and a safe
+reason. Timing calculations use only complete job lists.
+See [#727](https://github.com/40oleg/nona/issues/727).
+
 Keep each successful run's four Windows timing artifacts under a separate
 numeric directory. For example, run `gh run download RUN_ID -p 'windows-test-timings-*' -D work/timing-inputs/RUN_ID`
 for each run, then `node scripts/ci-weights.mjs work/timing-inputs`.

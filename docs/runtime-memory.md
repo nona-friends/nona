@@ -277,6 +277,36 @@ payload. Перед каждой сборкой создаётся индекс 
 Сложность индекса O(B log B), обхода O(E log B), sweep O(B). Пользовательский граф
 обходится итеративно через grey list, глубина цепочки не расходует стек сборщика.
 
+## Numeric array pipeline storage and roots
+
+The [numeric pipeline pass](architecture.md#numeric-array-pipelines) (#719)
+relies on the existing dense element invariant from
+[`src/runtime/array-elements.ts`](../src/runtime/array-elements.ts): capacity
+covers length, count equals length, indexed descriptor-node count is zero,
+and every slot below length has the Number tag (which excludes `HoleTag`).
+The admission helper checks all these conditions before reading any element
+for a callback. It also rejects own named descriptors and modified prototype
+chains. A late non-Number or hole fails before any callback can execute.
+
+The guard, length and element helpers in
+[`src/runtime/array-pipelines.ts`](../src/runtime/array-pipelines.ts) make no
+calls, allocate nothing and invoke no user code. They retain no raw pointer
+between calls; each element read reloads the source's current table from its
+compiler-rooted Value. The admitted callback IR cannot allocate or mutate that
+table, its length or relevant prototypes. Source/callback Values live in the
+ordinary compiler frame and stack maps; the generic fallback keeps its existing
+rooted builtin implementations. This adds no layout, collector or rooting ABI.
+Future allocating helpers retaining Values must use `rootedFn`.
+
+[`tests/helpers/array-pipeline-counters.ts`](../tests/helpers/array-pipeline-counters.ts)
+instruments only generated test executables. It counts completed `rt.newObject`
+array creations and `rt.elementsAlloc` backing allocations, including growth,
+with requested backing bytes (`24 + capacity * 16`). Counts bracket only the
+pipeline, excluding source construction and console/prelude setup. The generic
+intermediates use these out-of-line paths; source inline literals are outside
+the interval. These are cumulative completed calls, independent of GC live heap
+size. Timed benchmark images contain no counter wrappers.
+
 ## Корни и safepoints
 
 Корни: global Value array, static global object/Object/Array/Function prototypes и цепочка активных

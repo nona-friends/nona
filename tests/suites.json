@@ -181,6 +181,7 @@
                 "util-inspect-buffers",
                 "util-inspect-getters-numeric-separator",
                 "array-builtins",
+                "array-pipelines",
                 "array-from-async",
                 "array-buffer",
                 "typed-array-fast-path",

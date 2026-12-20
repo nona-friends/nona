@@ -23,6 +23,9 @@ export const metricInfo = {
         mfr: ["`map` → `filter` → `reduce`", "alloc"],
         sort: ["`sort` N numbers with a comparator", "compute"],
     },
+    "19_array_pipeline": {
+        mfrIndexed: ["Index-sensitive `map` → `filter` → `reduce`", "alloc"],
+    },
     "06_objects": {
         create: ["Create N objects `{id, x, y, name}`", "alloc"],
         access: ["Read 3 properties × N", "compute"],
