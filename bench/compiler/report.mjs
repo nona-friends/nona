@@ -332,53 +332,160 @@ export function renderPgObservation(attempts, oracles, observation) {
 
 // Only closed intervals have timing totals. Open spans retain their begin time;
 // killing a process must never fabricate an end event or a completed duration.
+// Completed spans remain observations even when a later span is open/truncated.
+// Inclusive values must never be summed across the tree. Exclusive counters use
+// cumulative snapshot deltas; signed gauges are net changes, not allocation.
 export function summarizeTrace(text) {
-    const stack = [],
-        phases = {};
-    let truncatedTail = false,
-        last = -Infinity;
+    const phases = {}, categories = {}, functions = {}, spans = [], stack = [];
+    const seen = new Set();
+    let last = -Infinity, truncatedTail = false, dropped = 0;
     const lines = text.split("\n");
+    const add = (to, from) => {
+        for (const [key, value] of Object.entries(from ?? {})) to[key] = (to[key] ?? 0) + value;
+    };
+    function delta(a, b, counters) {
+        if (!a && !b) return null;
+        if (!a || !b || a.kind !== b.kind) throw new Error("Profile memory kind mismatch");
+        const result = {};
+        for (const [key, start] of Object.entries(a[counters ? "counters" : "gauges"])) {
+            const end = b[counters ? "counters" : "gauges"][key];
+            if (!Number.isFinite(start) || !Number.isFinite(end) || (counters && end < start))
+                throw new Error("Invalid cumulative profile memory snapshot");
+            result[key] = end - start;
+        }
+        return result;
+    }
+    function account(row, span) {
+        row.calls++;
+        row.inclusiveMs += span.inclusiveMs;
+        row.exclusiveMs += span.exclusiveMs;
+        if (span.memory) {
+            row.memory ??= { kind: span.memory.kind, inclusive: {}, exclusive: {}, gaugeDelta: {} };
+            if (row.memory.kind !== span.memory.kind) throw new Error("Mixed profile memory kinds");
+            add(row.memory.inclusive, span.memory.inclusive);
+            add(row.memory.exclusive, span.memory.exclusive);
+            add(row.memory.gaugeDelta, span.memory.gaugeDelta);
+        }
+    }
+    const empty = () => ({calls: 0, inclusiveMs: 0, exclusiveMs: 0});
     for (let i = 0; i < lines.length; i++) {
         if (!lines[i]) continue;
         let event;
-        try {
-            event = JSON.parse(lines[i]);
-        } catch {
-            if (i === lines.length - 1) {
-                truncatedTail = true;
-                break;
-            }
+        try { event = JSON.parse(lines[i]); }
+        catch {
+            if (i === lines.length - 1) { truncatedTail = true; break; }
             throw new Error("Malformed profile trace at line " + (i + 1));
         }
-        if (!Number.isFinite(event.ms) || event.ms < last)
-            throw new Error("Non-monotonic profile trace");
+        if (!Number.isFinite(event.ms) || event.ms < last) throw new Error("Non-monotonic profile trace");
         last = event.ms;
-        if (event.event === "begin") {
-            if (event.parent !== (stack.at(-1)?.id ?? 0))
-                throw new Error("Unbalanced profile trace parent");
-            stack.push({ ...event, childMs: 0 });
+        if (event.event === "truncated") {
+            if (stack.length || !Number.isInteger(event.dropped) || event.dropped <= 0) throw new Error("Invalid profile truncation");
+            dropped += event.dropped;
+        } else if (event.event === "begin") {
+            if (!Number.isInteger(event.id) || event.id <= 0 || seen.has(event.id) || typeof event.phase !== "string") throw new Error("Invalid profile span identity");
+            seen.add(event.id);
+            if (event.parent !== (stack.at(-1)?.id ?? 0)) throw new Error("Unbalanced profile trace parent");
+            stack.push({...event, childMs: 0, childCounters: {}});
         } else if (event.event === "end") {
             const begin = stack.pop();
-            if (!begin || begin.id !== event.id)
-                throw new Error("Unbalanced profile trace end");
-            const duration = event.ms - begin.ms;
-            const row = (phases[begin.phase] ??= {
-                calls: 0,
-                inclusiveMs: 0,
-                exclusiveMs: 0,
-            });
-            row.calls++;
-            row.inclusiveMs += duration;
-            row.exclusiveMs += duration - begin.childMs;
-            if (stack.length) stack.at(-1).childMs += duration;
+            if (!begin || begin.id !== event.id) throw new Error("Unbalanced profile trace end");
+            const inclusiveMs = event.ms - begin.ms;
+            const inclusive = delta(begin.memory, event.memory, true);
+            const exclusive = inclusive && {...inclusive};
+            if (exclusive) for (const [key, value] of Object.entries(begin.childCounters)) {
+                exclusive[key] -= value;
+                if (exclusive[key] < 0) throw new Error("Negative exclusive profile counter");
+            }
+            const span = {
+                id: begin.id, parent: begin.parent, phase: begin.phase,
+                category: begin.category, identity: begin.identity,
+                inclusiveMs, exclusiveMs: inclusiveMs - begin.childMs,
+                input: begin.input, output: event.output, status: event.status,
+                outcome: event.outcome, counters: event.counters, reasons: event.reasons,
+                detail: event.detail,
+                memory: inclusive && {kind: begin.memory.kind, inclusive, exclusive,
+                    gaugeStart: begin.memory.gauges, gaugeEnd: event.memory.gauges,
+                    gaugeDelta: delta(begin.memory, event.memory, false)},
+                representationDelta: begin.input && event.output ? Object.fromEntries(
+                    ["numeric", "int32", "uint32", "representations", "unboxed"].map((key) => [key, event.output[key] - begin.input[key]]),
+                ) : null,
+            };
+            spans.push(span);
+            account(phases[begin.phase] ??= empty(), span);
+            if (begin.category) account(categories[begin.category] ??= empty(), span);
+            if (begin.identity) {
+                const key = JSON.stringify(begin.identity);
+                const fn = functions[key] ??= {...empty(), identity: begin.identity, visits: []};
+                account(fn, span);
+                fn.visits.push(begin.id);
+            }
+            if (stack.length) {
+                stack.at(-1).childMs += inclusiveMs;
+                add(stack.at(-1).childCounters, inclusive);
+            }
         } else throw new Error("Unknown profile trace event");
     }
     return {
-        phases,
-        open: stack,
-        truncatedTail,
+        phases, categories,
+        functions: Object.values(functions).sort((a, b) => b.exclusiveMs - a.exclusiveMs),
+        spans: spans.sort((a, b) => a.id - b.id), open: stack,
+        truncatedTail, dropped,
+        complete: spans.length > 0 && !stack.length && !truncatedTail && !dropped,
         clock: "Date.now milliseconds, clamped against backward clock changes",
+        accounting: "Boundary metadata, snapshot and counter overhead can appear in enclosing spans; file serialization/writes occur after outer spans. Node gauges are net memory changes, never allocated bytes; GC/allocation counters are unavailable on Node.",
     };
+}
+
+export function renderProfile(profile, count = 20) {
+    const lines = ["\n## Diagnostic attribution\n",
+        `Trace ${profile.complete ? "complete" : "INCOMPLETE"}; ${profile.spans.length} completed spans, ${profile.open.length} open, ${profile.dropped} omitted.`,
+        "\n| Phase | Calls | Inclusive ms | Exclusive ms | Managed requested bytes | Native requested bytes | Collections |",
+        "| --- | ---: | ---: | ---: | ---: | ---: | ---: |",
+    ];
+    for (const [name, row] of Object.entries(profile.phases).sort((a, b) => b[1].exclusiveMs - a[1].exclusiveMs)) {
+        const m = row.memory?.exclusive;
+        lines.push(`| ${name} | ${row.calls} | ${row.inclusiveMs} | ${row.exclusiveMs} | ${m?.managedRequestedBytes ?? "unavailable"} | ${m?.nativeRequestedBytes ?? "unavailable"} | ${m?.gcCollections ?? "unavailable"} |`);
+    }
+    lines.push("\n| Function (source:start, id) | Span visits | Exclusive ms |\n| --- | ---: | ---: |");
+    for (const fn of profile.functions.slice(0, count)) {
+        const f = fn.identity;
+        const label = `${f.name} (${f.script}:${f.start}, ${f.id})`.replaceAll("|", "&#124;").replaceAll("\n", " ");
+        lines.push(`| ${label} | ${fn.calls} | ${fn.exclusiveMs} |`);
+    }
+    lines.push("\nFunction totals sum exclusive spans only. Ordered spans in profile.json retain each invocation, parent, block/operation counts, actual visit/round counters, representation deltas, return/skip sites and scalar rejection detail. diagnostic-patch.json maps counters/reasons to exact source, guards and budgets. A new IR identity is not proof of a semantic change. Trace caps or killed processes do not establish complete attribution.\n", profile.accounting);
+    return lines.join("\n");
+}
+
+export function diagnosticPairs(attempts, compilers) {
+    const rows = [];
+    for (const diagnostic of attempts) {
+        const compiler = compilers.find((c) => c.name === diagnostic.compiler);
+        if (!compiler?.baseline) continue;
+        const baseline = attempts.find((a) => a.compiler === compiler.baseline &&
+            a.caseName === diagnostic.caseName && a.cacheState === diagnostic.cacheState &&
+            a.repetition === diagnostic.repetition && a.timeoutSeconds === diagnostic.timeoutSeconds);
+        const outputEqual = Boolean(successful(baseline) && successful(diagnostic) &&
+            diagnostic.outputSha256 && diagnostic.outputSha256 === baseline.outputSha256);
+        const traceComplete = !compiler.profile || Boolean(diagnostic.profile?.complete && !diagnostic.profileError &&
+            diagnostic.profile.memoryKinds?.includes(compiler.host === "native" ? "native-cumulative" : "node-memory-usage"));
+        const valid = Boolean(baseline?.validated && diagnostic.validated && outputEqual && traceComplete);
+        rows.push({compiler: diagnostic.compiler, baseline: compiler.baseline,
+            caseName: diagnostic.caseName, cacheState: diagnostic.cacheState,
+            repetition: diagnostic.repetition, outputEqual, traceComplete, valid,
+            elapsedRatio: valid ? overhead(baseline.elapsedSeconds, diagnostic.elapsedSeconds) : null,
+            peakRssRatio: valid ? overhead(baseline.peakRssKiB, diagnostic.peakRssKiB) : null,
+        });
+    }
+    return rows;
+}
+
+export function renderDiagnostics(rows) {
+    return ["\n## Diagnostic overhead (descriptive paired attempts)\n",
+        "| Compiler / baseline | Case | Cache | Executable bytes equal | Trace complete | Elapsed ratio | Peak RSS ratio |",
+        "| --- | --- | --- | --- | --- | ---: | ---: |",
+        ...rows.map((r) => `| ${r.compiler} / ${r.baseline} | ${r.caseName} | ${r.cacheState} | ${r.outputEqual} | ${r.traceComplete} | ${r.elapsedRatio?.toFixed(3) ?? "—"} | ${r.peakRssRatio?.toFixed(3) ?? "—"} |`),
+        "\nOff/untouched includes code-shape overhead and native memory counters; on/off includes tracing, count/shape scans, scalar rejection diagnostics, buffering, serialization and file I/O. One pair is not a speed claim. Detailed phase/function profiles are retained per attempt as profile.json and profile.md. Uninstrumented speed and release conclusions require the separate matched comparison.\n",
+    ].join("\n");
 }
 
 export function renderReport(attempts) {

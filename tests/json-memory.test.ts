@@ -326,3 +326,36 @@ diagnosticTest(
         }
     },
 );
+
+diagnosticTest("compiler counter snapshots are cumulative and leave heap census fields untouched", () => {
+    const previous = process.env.NONA_MEMORY_DIAGNOSTICS;
+    configureDiagnostics();
+    const index = (name: (typeof fields)[number]) => fields.indexOf(name) * 2;
+    try {
+        const run = runOnHost(`
+            const out=new Uint32Array(${fields.length * 2}), snap=globalThis.__nonaMemoryDiagnostic;
+            const value=(i)=>out[i]+4294967296*out[i+1];
+            snap(out,0);
+            const census=value(${index("allocatedRequested")});
+            snap(out,4);
+            const start=value(${index("managedRequestedTotal")}), nativeStart=value(${index("nativeRequestedTotal")});
+            snap(out,4);
+            if(value(${index("managedRequestedTotal")})!==start)throw new Error('snapshot allocated');
+            if(value(${index("nativeRequestedTotal")})!==nativeStart)throw new Error('snapshot allocated native');
+            const text=JSON.stringify({s:'q'.repeat(2000)});
+            snap(out,4);
+            const inner=value(${index("managedRequestedTotal")});
+            if(inner<=start || value(${index("nativeRequestedTotal")})<=nativeStart)throw new Error('missing allocations');
+            const more=JSON.stringify({text});
+            snap(out,4);
+            if(value(${index("managedRequestedTotal")})<=inner)throw new Error('enclosing counter reset');
+            if(value(${index("allocatedRequested")})!==census)throw new Error('unexpected census');
+            console.log(text.length,more.length,value(${index("gcCollections")})===globalThis.__nonaGcCount());
+        `, {gcStress: false});
+        assert.equal(run.status, 0, run.stderr);
+        assert.equal(run.stdout, "2008 2023 true\n");
+    } finally {
+        if (previous === undefined) delete process.env.NONA_MEMORY_DIAGNOSTICS;
+        else process.env.NONA_MEMORY_DIAGNOSTICS = previous;
+    }
+});
