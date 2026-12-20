@@ -85,8 +85,8 @@ between requests.
 `JSON.stringify` and `nona:json` byte serialization own their native output
 buffers in a per-invocation stack record. They publish a cleanup-chain entry
 before any user callback. An ordinary cleanup entry is `[next, object]` and
-clears the object's cycle guard; a JSON owner entry is `[next, null, builder]`
-and releases native buffers. `rt.throw` processes entries only as far as the
+clears the object's cycle guard; a JSON owner entry is `[next, null, builder, stack...]`
+and releases native buffers and traversal blocks. `rt.throw` processes entries only as far as the
 selected handler's saved boundary. A nested callback that catches its own
 exception therefore keeps the outer serializer's storage and guards intact.
 Disposal does not allocate managed objects, call JS or reach a safepoint.
@@ -148,6 +148,75 @@ include long control-only strings, every UTF-8 width and lone surrogates, so
 exact reservation is checked for escape-heavy output as well as ASCII. In a
 diagnostic build the byte-output tests also require zero outstanding builder
 capacity after each repeated callback/cycle/BigInt failure and omitted root.
+
+## Iterative JSON traversal
+
+Both string and byte serialization select `rt.jsonStringifyIterative` when
+the normalized replacer is null or undefined and the normalized gap is empty.
+The loop writes null, booleans, numbers and strings using the shared primitive
+writer. Undefined and symbols are omitted from objects and become null in
+arrays. BigInt goes through the generic serializer, which checks `toJSON`
+before raising a possible TypeError. Functions and other exotic objects also
+use generic serialization.
+
+The direct container path requires ordinary objects or arrays with the
+standard object or array prototype and a proven absence of `toJSON`. Shapes
+cache the absence of an own `toJSON` key, and the prototype proof is invalidated
+by the shape epoch. An object must have a shape and no indexed elements.
+Its shape's ordinary enumerable string keys are snapshotted in insertion
+order. An array snapshots its length and reads present dense elements. A
+missing element, materialized or changed shape, or cell-backed property uses
+the ordinary property lookup. Dictionary objects, proxies, custom prototypes
+and uncertain `toJSON` lookup enter the generic value serializer. Replacer
+functions, property lists and nonempty indentation use that serializer from
+the root.
+
+When a nested value requires generic handling, the loop calls
+`rt.jsonStringifyValue` for that value with its original holder and key, before
+performing any observable `toJSON` lookup on it. The parent retains its key or
+length snapshot, next index, active ancestor and logical output mark. After
+the call returns, the loop resumes using that state and reloads the actual
+shape or element table for every later member. A getter or `toJSON` can mutate
+later members, delete keys or trigger a nested serialization. The loop must
+preserve the original enumeration snapshot and observe the current values,
+without redoing a lookup or callback for a member. On omission, object output
+rolls back to the mark before its comma and quoted key, using logical offsets
+for both contiguous and segmented builders. Arrays emit null instead.
+
+`rt.jsonPush` stores a frame of 112 bytes plus eight bytes per captured shape
+key in a 512-byte inline area, then in nonmoving 16 KiB overflow blocks (16-byte
+block headers). An array frame has no trailing keys. Blocks are reused on
+sibling visits and kept until the owning serialization exits. Each frame
+publishes a precise GC root for its container before a safepoint. Shape keys
+remain traced through the global immutable shape list, and the current key and
+value use rooted locals. Therefore even a callback that detaches an active
+branch from the original input leaves its remaining values reachable. Native
+call depth stays bounded for direct traversal, while overflow storage grows
+with maximum active frame and key storage. The recursive generic subtree still
+consumes native stack and can hit `rt.stackLimit`.
+
+Only active ancestors in the current invocation are cycles. The object guard
+is cleared on pop according to its saved mask. On a mark collision the runtime
+checks the current generic cleanup records and iterative parent chain, so a
+reentrant serializer can borrow an outer invocation's mark without clearing it.
+Repeated siblings remain valid. Normal completion unlinks each frame root and
+disposes overflow blocks, including omitted roots. On exception, the selected
+handler restores its root boundary before disposing the abandoned owners;
+disposal clears their owned marks and releases all traversal blocks and output
+storage without a managed allocation or callback. A callback catching its own
+exception retains the suspended outer traversal.
+
+The [JSON tests](../tests/json.test.ts), [byte-output tests](../tests/json-bytes.test.ts)
+and [memory regressions](../tests/json-memory.test.ts) exercise these contracts,
+including shared branches, genuine cycles, mutations during fallback, GC stress,
+throw recovery and rollback across a segment boundary. The
+[paired evidence record](issue-735-json-traversal.md) reports a Windows smoke
+boundary of 6,369 containers for the recursive baseline and at least 10,000
+for the iterative serializer on the same machine. Those limits depend on
+the graph, execution context and available memory. Shallow graphs avoid native
+overflow allocation, but wide and mixed graphs incur per-frame push/pop and
+key-snapshot work. The hosted benchmark measures those tradeoffs separately
+from builder allocations and peak process RSS.
 
 ## Аллокации и обход графа
 

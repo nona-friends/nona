@@ -339,7 +339,9 @@ writeFileSync(
 );
 ```
 
-`JSON.stringify` itself does not change. The `node:http` server uses the same byte serializer for `res.end(JSON.stringify(value))` and `res.write(JSON.stringify(value))` when `JSON.stringify` is the unmodified intrinsic: the compiler passes the value to the response, which writes the bytes to the socket without the intermediate string, a second UTF-8 encoding or a `byteLength` scan. The observable result is the same as for the plain call.
+Compact `JSON.stringify` and `stringifyToBuffer` share an iterative traversal for eligible plain arrays and shaped objects. This allows deep nesting beyond the recursive serializer's native stack limit. See [eligibility, fallback and measured depth](runtime-memory.md#iterative-json-traversal).
+
+The `node:http` server uses the same byte serializer for `res.end(JSON.stringify(value))` and `res.write(JSON.stringify(value))` when `JSON.stringify` is the unmodified intrinsic: the compiler passes the value to the response, which writes the bytes to the socket without the intermediate string, a second UTF-8 encoding or a `byteLength` scan. The observable result is the same as for the plain call.
 
 ## Streams
 

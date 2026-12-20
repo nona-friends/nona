@@ -372,6 +372,79 @@ Every program prints or produces something that is compared between runtimes (th
 
 Third-party code is not kept in the repository: `real/fetch.mjs` unpacks pinned npm packages into `real/vendor/`, `awfy/fetch.mjs` makes a sparse, shallow clone of [smarr/are-we-fast-yet](https://github.com/smarr/are-we-fast-yet) at a pinned commit into `awfy/vendor/` together with its `LICENSE.md` (MIT for the SOM-derived benchmarks, Sun's terms for Richards and DeltaBlue, Apache 2.0 for Havlak). The `game/` programs were written for this repository after the problem descriptions of the [Computer Language Benchmarks Game](https://benchmarksgame-team.pages.debian.net/benchmarksgame/) and are MIT like the rest of Nona; their outputs match the game's expected outputs for the sizes it publishes (n-body 1000, fannkuch-redux 7, spectral-norm 100, binary-trees 10, k-nucleotide and regex-redux on fasta 1000). N and INPUT come from the environment because Nona's `process.argv` has no script path.
 
+## Iterative JSON traversal (#735, opt-in)
+
+The [evidence record](../docs/issue-735-json-traversal.md) reports the paired
+Windows smoke, the recursive depth boundary and outstanding hosted results.
+The [runtime contract](../docs/runtime-memory.md#iterative-json-traversal)
+describes the direct-read conditions, continuation and storage ownership.
+The runner compares the fixed recursive revision
+`4fdcedcce9a754920ad0d3e57cdf78fd38fe359e` and the current implementation
+with one shared source fixture. It reuses the #718 private memory diagnostics
+with the field layout read from each compiler revision.
+
+```sh
+# Build the current compiler first with Node 26.
+node bench/json-traversal.mjs --smoke --out work/json-traversal-smoke
+# Paired smoke with a built baseline inside this checkout.
+node bench/json-traversal.mjs --smoke --before work/json-before --out work/json-traversal-paired-smoke
+# Hosted Linux only, both checkouts built with npm ci and npm run build.
+node bench/json-traversal.mjs --before work/json-before --out work/json-traversal-full
+```
+
+For a branch-free local smoke, `git archive` the pinned baseline into a fresh
+directory within `work/`, install its dependencies and build there, and add
+`--before-archive` to the paired smoke command. The runner verifies the
+archived compiler and build inputs against the pinned blobs. Full runs require
+two clean Git checkouts. The output directory must be fresh.
+
+The workload matrix covers a small fixed record, a wide dense array, a deep
+array chain, a collection of mixed records with shared children, a nested
+`toJSON` that omits its property and mutates a later sibling, and the same
+graph with indentation as a generic-root control. The hosted program sizes
+and iteration counts live in the runner. A separate Node oracle establishes
+exact output and the native programs also check callback counts and stable
+output across repetitions. Per-call elapsed time excludes construction,
+result checking and printing. The measured interval is the sum of the
+stringify calls. Peak RSS from GNU `time` covers the entire fresh process
+including graph construction, the retained previous output during repeated
+calls, output verification and process startup. Two warmup processes precede
+ten measured processes, alternating baseline/candidate order each round.
+Smoke reduces fixtures and uses one warmup and one sample. RSS is reported
+only on Linux.
+
+One separate diagnostic process per workload performs a single serialization.
+`jsonFrames` counts pushes, `jsonFallbacks` counts generic member delegation,
+`jsonStackGrowths` counts 16 KiB overflow allocations and `jsonStackCurrent`
+is the outstanding overflow capacity. The peak overflow capacity for these
+non-reentrant single-call fixtures equals `jsonStackGrowths * 16384` because
+blocks are retained until the owner's exit. The inline 512-byte frame area is
+additional fixed native stack storage. Builder and traversal capacity are
+subsets of native allocation accounting. Baseline overflow metrics are null
+because its recursive frames use native call stack storage. The diagnostic
+process requires zero live builder and traversal bytes after a successful
+serialization. Its timings are excluded from production medians.
+
+Depth probes construct array, one-key object and alternating chains in isolated
+processes, comparing the entire serialized output to independently constructed
+text. Checkpoints are 10, 100, 1,000 and 10,000. Exponential probing brackets
+the observed failure and binary search refines the adjacent success/failure
+boundary, with a ceiling of 65,536 (10,000 for smoke). Success, RangeError,
+crash and timeout are recorded individually. Reaching the ceiling establishes
+a lower bound. The bound assumes a prefix of successful depths for this fixed
+fixture and machine. Each maximum successful depth also receives a separate
+diagnostic probe. Native stack budgets, allocation limits and observable
+subtrees can change the outcome for other inputs.
+
+`identity.json` records exact source SHAs, diagnostic field layouts, tool/fixture
+hashes, build settings and machine metadata. The build records include binary
+hashes and compiler stdout/stderr. `samples.jsonl` keeps every process result,
+including warmups, raw timings, verified output, exit status and RSS. `summary.json`
+records medians, paired speedup/RSS deltas, depth boundaries and storage counters.
+The [hosted workflow](../.github/workflows/json-memory.yml) triggers on #735's
+branch PR updates, retains the raw data and runs shared GC-stress regressions
+independently of the measurement result.
+
 ## JSON memory attribution (#718, opt-in)
 
 The [focused acceptance record](../docs/issue-718-json-memory.md) identifies

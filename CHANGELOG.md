@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Serialize eligible nested JSON arrays and shaped objects iteratively, with
+  rooted traversal frames, cycle detection and member-local fallback for
+  observable lookups. Deep plain data can exceed the recursive serializer's
+  native stack limit, including direct UTF-8 output
+  ([#735](https://github.com/nona-friends/nona/issues/735)).
+
 - Stabilize the fetch memory CI witness across allocator startup growth without
   changing its growth limit or retain-all control. Synchronize GTK file-filter
   navigation with popup visibility and verify the selected label. Allow bounded

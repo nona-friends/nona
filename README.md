@@ -99,6 +99,8 @@ The output cannot replace any file successfully read for compilation or package 
 
 **Standard library: ES2020.** Object, Function, Array, String, Number, Math, Date, JSON, RegExp (named groups, lookbehind, `s`, `u` and `v` flags, Unicode property escapes, properties of strings), Map, Set, WeakMap, WeakSet, ArrayBuffer, DataView and all typed arrays, SharedArrayBuffer and Atomics (with worker agents), Proxy, Reflect, and Promise.
 
+Compact `JSON.stringify` and `nona:json` byte serialization traverse eligible plain arrays and objects iteratively, allowing deep data beyond the recursive native stack limit. See [JSON traversal and measured limits](docs/runtime-memory.md#iterative-json-traversal).
+
 Capturing `RegExp.exec` specializes patterns such as `/took (\d+)ms/g`, avoiding intermediate capture-bound arrays. Other patterns use the general matcher. See [eligibility and result ownership](docs/runtime-memory.md#regexp-capture-result-ownership); hosted performance measurements are pending.
 
 **`eval` and `Function`** work when their source text is known at compile time: a string literal, a concatenation of literals, or a variable only ever given such constants. That source is compiled ahead of time with full direct and indirect `eval` semantics. Source computed at run time throws `EvalError`; this is the one deliberate exception ([contract](docs/es2020-contract.md)).
