@@ -8,10 +8,12 @@ import {
     existsSync,
     mkdirSync,
     chmodSync,
+    cpSync,
 } from "node:fs";
 import { resolve, join, matchesGlob } from "node:path";
 import { pathToFileURL } from "node:url";
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 
 const moduleAt = (name: string) =>
     import(pathToFileURL(resolve("bench/compiler", name)).href);
@@ -28,6 +30,8 @@ test("comparison receipts bind both CLIs to clean exact revisions and unchanged 
         recordComparisonBuild,
         comparisonCompilers,
         prepareComparison,
+        prepareProfiles,
+        profileCompilers,
     } = await moduleAt("prepare.mjs");
     const { validateComparisonPlan, validateObservationPlan } =
         await moduleAt("run.mjs");
@@ -36,7 +40,7 @@ test("comparison receipts bind both CLIs to clean exact revisions and unchanged 
     for (const role of ["baseline", "candidate"]) {
         const root = join(dir, role),
             source = join(root, "source");
-        mkdirSync(join(source, "dist"), { recursive: true });
+        mkdirSync(join(source, "dist/src/runtime"), { recursive: true });
         mkdirSync(join(source, "node_modules"));
         mkdirSync(join(root, "native"));
         const git = (...args: string[]) => {
@@ -75,6 +79,10 @@ test("comparison receipts bind both CLIs to clean exact revisions and unchanged 
             /both matching/,
         );
         writeFileSync(join(source, "dist/cli.js"), "// Node identity stub\n");
+        writeFileSync(
+            join(source, "dist/src/runtime/memory-diagnostics.js"),
+            "// measured memory protocol\n",
+        );
         writeFileSync(join(root, "native/nona"), "native identity stub\n");
         recordComparisonBuild(dir, role, sha);
         writeFileSync(join(source, "compiler.js"), "// dirty\n");
@@ -110,6 +118,51 @@ test("comparison receipts bind both CLIs to clean exact revisions and unchanged 
         () => comparisonCompilers(dir, revisions[1], revisions[0]),
         /mismatch/,
     );
+    const { hashTree } = await moduleAt("fixture.mjs");
+    const plain = join(dir, "baseline/source/dist");
+    const diagnostic = join(dir, "diagnostic-source");
+    cpSync(plain, join(diagnostic, "dist"), { recursive: true });
+    mkdirSync(join(dir, "diagnostic-native"));
+    writeFileSync(
+        join(dir, "diagnostic-native/nona"),
+        "diagnostic native identity stub",
+    );
+    writeFileSync(
+        join(diagnostic, "dist/src/compiler-profile.js"),
+        "// bound runtime\n",
+    );
+    const hash = (path: string) =>
+        createHash("sha256").update(readFileSync(path)).digest("hex");
+    const patch = {
+        schemaVersion: 2,
+        detailed: true,
+        before: hashTree(join(plain, "src")),
+        after: hashTree(join(diagnostic, "dist/src")),
+        runtimeSha256: hash(join(diagnostic, "dist/src/compiler-profile.js")),
+        memoryProtocol: {
+            counterMode: 4,
+            sourceSha256: hash(
+                join(plain, "src/runtime/memory-diagnostics.js"),
+            ),
+        },
+    };
+    const patchPath = join(diagnostic, "diagnostic-patch.json");
+    writeFileSync(patchPath, JSON.stringify(patch));
+    const profiles = prepareProfiles(dir, revisions[0]);
+    assert.equal(profiles.compilers.length, 6);
+    assert.equal(profiles.comparison, undefined);
+    validateComparisonPlan(profiles);
+    for (const altered of [
+        { runtimeSha256: "foreign" },
+        { memoryProtocol: { counterMode: 4, sourceSha256: "foreign" } },
+        { memoryProtocol: { counterMode: 0 } },
+    ]) {
+        writeFileSync(patchPath, JSON.stringify({ ...patch, ...altered }));
+        assert.throws(
+            () => profileCompilers(dir, revisions[0]),
+            /patch identity/,
+        );
+    }
     writeFileSync(join(dir, "candidate/native/nona"), "foreign binary");
     assert.throws(() => comparisonCompilers(dir, ...revisions), /changed/);
 });
@@ -1046,80 +1099,301 @@ test(
 test("diagnostic spans buffer writes and subtract cumulative nested memory without resetting parents", async () => {
     const { createProfiler } = await moduleAt("profile-runtime.mjs");
     const { summarizeTrace, renderProfile } = await moduleAt("report.mjs");
-    let ms = 0, allocated = 0, live = 100, collections = 0;
+    let ms = 0,
+        allocated = 0,
+        live = 100,
+        collections = 0;
     const chunks: string[] = [];
     const p = createProfiler({
-        enabled: () => true, clock: () => ms,
-        snapshot: () => ({kind: "native-cumulative", counters: {managedRequestedBytes: allocated, gcCollections: collections}, gauges: {managedAccountedBytes: live}}),
+        enabled: () => true,
+        clock: () => ms,
+        snapshot: () => ({
+            kind: "native-cumulative",
+            counters: {
+                managedRequestedBytes: allocated,
+                gcCollections: collections,
+            },
+            gauges: { managedAccountedBytes: live },
+        }),
         write: (chunk: string) => chunks.push(chunk),
     });
-    const fn = {id: "js.fn.1", name: "f", origin: {script: "/src/a.js", start: 7}, slotCount: 2, blocks: [{id: 0, operations: [{kind: "constant"}]}]};
+    const fn = {
+        id: "js.fn.1",
+        name: "f",
+        origin: { script: "/src/a.js", start: 7 },
+        slotCount: 2,
+        blocks: [{ id: 0, operations: [{ kind: "constant" }] }],
+    };
     const outer = p.enter("optimizeFunction", "optimization", fn);
-    ms = 2; allocated = 10;
+    ms = 2;
+    allocated = 10;
     const inner = p.enter("analyzeLiveness", "analysis", fn);
-    p.count("liveness:round"); p.count("liveness:block"); p.count("liveness:block");
-    ms = 5; allocated = 40; live = 50; collections = 1;
+    p.count("liveness:round");
+    p.count("liveness:block");
+    p.count("liveness:block");
+    ms = 5;
+    allocated = 40;
+    live = 50;
+    collections = 1;
     p.exit(inner, fn);
     assert.equal(chunks.length, 0, "no file writes in enclosing spans");
-    ms = 10; allocated = 60; live = 70;
+    ms = 10;
+    allocated = 60;
+    live = 70;
     assert.equal(p.returned(outer, fn, "no-change"), fn);
     p.exit(outer, fn);
     const profile = summarizeTrace(chunks.join(""));
     assert.equal(profile.complete, true);
-    assert.deepEqual(profile.spans.map((s: any) => s.phase), ["optimizeFunction", "analyzeLiveness"]);
+    assert.deepEqual(
+        profile.spans.map((s: any) => s.phase),
+        ["optimizeFunction", "analyzeLiveness"],
+    );
     assert.equal(profile.phases.optimizeFunction.exclusiveMs, 7);
-    assert.deepEqual(profile.phases.optimizeFunction.memory.exclusive, {managedRequestedBytes: 30, gcCollections: 0});
-    assert.equal(profile.phases.optimizeFunction.memory.gaugeDelta.managedAccountedBytes, -30);
+    assert.deepEqual(profile.phases.optimizeFunction.memory.exclusive, {
+        managedRequestedBytes: 30,
+        gcCollections: 0,
+    });
+    assert.equal(
+        profile.phases.optimizeFunction.memory.gaugeDelta.managedAccountedBytes,
+        -30,
+    );
     assert.equal(profile.spans[0].outcome, "unchanged-identity");
     assert.equal(profile.spans[1].counters["liveness:block"], 2);
     assert.equal(profile.spans[0].input.operations, 1);
     assert.equal(profile.functions.length, 1);
+    assert.equal(profile.functions[0].phases.analyzeLiveness.calls, 1);
+    assert.equal(profile.functions[0].phases.optimizeFunction.exclusiveMs, 7);
     ms = 11;
-    const repeated = p.enter("optimizeFunction", "optimization", {...fn});
-    ms = 12; p.exit(repeated, fn);
+    const repeated = p.enter("optimizeFunction", "optimization", { ...fn });
+    ms = 12;
+    p.exit(repeated, fn);
     const repeatedProfile = summarizeTrace(chunks.join(""));
     assert.equal(repeatedProfile.functions.length, 1);
     assert.equal(repeatedProfile.phases.optimizeFunction.calls, 2);
     assert.match(renderProfile(repeatedProfile), /managed|Managed/);
     assert.match(renderProfile(repeatedProfile), /a.js:7/);
+    assert.match(
+        renderProfile(repeatedProfile),
+        /Analysis.*Preparation.*Rewriting/,
+    );
+    assert.match(renderProfile(repeatedProfile), /liveness:block/);
 });
 
 test("diagnostic caps, failed sinks, disabled sampling and malformed snapshots preserve observable results", async () => {
     const { createProfiler } = await moduleAt("profile-runtime.mjs");
     const { summarizeTrace } = await moduleAt("report.mjs");
     const chunks: string[] = [];
-    const p = createProfiler({enabled: () => true, write: (c: string) => chunks.push(c), clock: () => 1, snapshot: () => ({kind: "node-memory-usage", counters: {}, gauges: {heapUsedBytes: 4}}), limit: 1});
+    const p = createProfiler({
+        enabled: () => true,
+        write: (c: string) => chunks.push(c),
+        clock: () => 1,
+        snapshot: () => ({
+            kind: "node-memory-usage",
+            counters: {},
+            gauges: { heapUsedBytes: 4 },
+        }),
+        limit: 1,
+    });
     const a = p.enter("root");
-    const b = p.enter("first"); p.exit(b);
+    const b = p.enter("first");
+    p.exit(b);
     const omitted = p.enter("omitted");
     assert.equal(omitted, -1);
-    p.count("ignored"); p.exit(omitted); p.exit(a);
+    p.count("ignored");
+    p.exit(omitted);
+    p.exit(a);
     const summary = summarizeTrace(chunks.join(""));
     assert.equal(summary.dropped, 1);
     assert.equal(summary.complete, false);
     assert.match(summary.spans[0].memory.kind, /node/);
     assert.deepEqual(summary.spans[0].memory.inclusive, {});
-    const off = createProfiler({enabled: () => false, write: () => assert.fail("write"), snapshot: () => assert.fail("snapshot")});
+    const off = createProfiler({
+        enabled: () => false,
+        write: () => assert.fail("write"),
+        snapshot: () => assert.fail("snapshot"),
+    });
     assert.equal(off.enter("disabled"), 0);
     assert.equal(off.returned(0, 42), 42);
     off.exit(0);
     for (const failure of ["write", "snapshot"]) {
-        const q = createProfiler({enabled: () => true, write: () => {if (failure === "write") throw 1;}, snapshot: () => {if (failure === "snapshot") throw 2; return {kind: "test", counters: {}, gauges: {}};}});
+        const q = createProfiler({
+            enabled: () => true,
+            write: () => {
+                if (failure === "write") throw 1;
+            },
+            snapshot: () => {
+                if (failure === "snapshot") throw 2;
+                return { kind: "test", counters: {}, gauges: {} };
+            },
+        });
         const id = q.enter("test");
         const error = new Error("original");
         assert.equal(q.returned(id, error), error);
-        assert.doesNotThrow(() => {q.threw(id); q.exit(id);});
+        assert.doesNotThrow(() => {
+            q.threw(id);
+            q.exit(id);
+        });
     }
-    const begin = {event: "begin", id: 1, parent: 0, phase: "test", ms: 0, memory: {kind: "native", counters: {bytes: 10}, gauges: {}}};
-    assert.throws(() => summarizeTrace([begin, {...begin, event: "end", ms: 1, memory: {...begin.memory, counters: {bytes: 0}}}].map((e) => JSON.stringify(e)).join("\n")), /cumulative/);
-    assert.throws(() => summarizeTrace([begin, begin].map((e) => JSON.stringify(e)).join("\n")), /identity/);
+    const begin = {
+        event: "begin",
+        id: 1,
+        parent: 0,
+        phase: "test",
+        ms: 0,
+        memory: { kind: "native", counters: { bytes: 10 }, gauges: {} },
+    };
+    assert.throws(
+        () =>
+            summarizeTrace(
+                [
+                    begin,
+                    {
+                        ...begin,
+                        event: "end",
+                        ms: 1,
+                        memory: { ...begin.memory, counters: { bytes: 0 } },
+                    },
+                ]
+                    .map((e) => JSON.stringify(e))
+                    .join("\n"),
+            ),
+        /cumulative/,
+    );
+    assert.throws(
+        () =>
+            summarizeTrace(
+                [begin, begin].map((e) => JSON.stringify(e)).join("\n"),
+            ),
+        /identity/,
+    );
+    const broken: string[] = [];
+    const failedDiagnostic = createProfiler({
+        enabled: () => true,
+        write: (c: string) => broken.push(c),
+        snapshot: () => ({
+            kind: "node-memory-usage",
+            counters: {},
+            gauges: {},
+        }),
+    });
+    const diagnosticId = failedDiagnostic.enter("replaceScalars");
+    failedDiagnostic.reason("diagnostic-failed");
+    failedDiagnostic.exit(diagnosticId);
+    assert.equal(
+        summarizeTrace(broken.join("")).complete,
+        false,
+        "missing rejection detail is incomplete evidence",
+    );
+});
+
+test("diagnostic overhead requires semantic success, byte identity and the expected complete memory profile", async () => {
+    const { diagnosticPairs } = await moduleAt("report.mjs");
+    const compilers = [
+        { name: "plain" },
+        { name: "on", baseline: "plain", profile: true, host: "native" },
+    ];
+    const plain = {
+        compiler: "plain",
+        caseName: "hello",
+        cacheState: "empty",
+        repetition: 1,
+        timeoutSeconds: 300,
+        status: 0,
+        validated: true,
+        elapsedSeconds: 2,
+        peakRssKiB: 100,
+        outputSha256: "executable",
+    };
+    const on = {
+        ...plain,
+        compiler: "on",
+        elapsedSeconds: 4,
+        profile: { complete: true, memoryKinds: ["native-cumulative"] },
+    };
+    assert.equal(diagnosticPairs([plain, on], compilers)[0].elapsedRatio, 2);
+    for (const patch of [
+        { validated: false },
+        { outputSha256: "changed" },
+        { timedOut: true },
+        { profileError: "malformed" },
+        { profile: { complete: false, memoryKinds: ["native-cumulative"] } },
+        { profile: { complete: true, memoryKinds: ["node-memory-usage"] } },
+    ]) {
+        const row = diagnosticPairs([plain, { ...on, ...patch }], compilers)[0];
+        assert.equal(row.valid, false);
+        assert.equal(row.elapsedRatio, null);
+    }
+    assert.equal(diagnosticPairs([on], compilers)[0].valid, false);
+});
+
+test("diagnostic-only nested helpers are excluded from production analysis and function rankings", async () => {
+    const { createProfiler } = await moduleAt("profile-runtime.mjs");
+    const { summarizeTrace } = await moduleAt("report.mjs");
+    let ms = 0;
+    const chunks: string[] = [];
+    const p = createProfiler({
+        enabled: () => true,
+        clock: () => ms,
+        write: (c: string) => chunks.push(c),
+        snapshot: () => ({ kind: "test", counters: {}, gauges: {} }),
+    });
+    const fn = { id: "f", name: "f", slotCount: 0, blocks: [] };
+    const root = p.enter("replaceScalars", "rewrite", fn);
+    ms = 1;
+    const diagnostic = p.enter(
+        "diagnoseScalarReplacement",
+        "diagnostic-analysis",
+        fn,
+    );
+    ms = 2;
+    const child = p.enter("analyzeLiveness", "analysis", fn);
+    ms = 6;
+    p.exit(child);
+    ms = 8;
+    p.exit(diagnostic);
+    ms = 10;
+    p.exit(root);
+    const profile = summarizeTrace(chunks.join(""));
+    assert.equal(profile.complete, true);
+    assert.equal(profile.phases.analyzeLiveness, undefined);
+    assert.equal(profile.phases["diagnostic:analyzeLiveness"].inclusiveMs, 4);
+    assert.equal(profile.categories.analysis, undefined);
+    assert.equal(profile.categories["diagnostic-analysis"].exclusiveMs, 7);
+    assert.equal(profile.functions[0].productionMs, 3);
+    assert.equal(profile.functions[0].diagnosticMs, 7);
+});
+
+test("losing the truncation marker cannot certify a balanced retained prefix as complete", async () => {
+    const { createProfiler } = await moduleAt("profile-runtime.mjs");
+    const { summarizeTrace } = await moduleAt("report.mjs");
+    const chunks: string[] = [];
+    const p = createProfiler({
+        enabled: () => true,
+        limit: 1,
+        clock: () => 1,
+        snapshot: () => ({ kind: "test", counters: {}, gauges: {} }),
+        write: (c: string) => {
+            if (c.includes('"event":"truncated"')) throw Error("sink");
+            chunks.push(c);
+        },
+    });
+    const root = p.enter("root"),
+        child = p.enter("child");
+    p.exit(child);
+    const dropped = p.enter("omitted");
+    p.exit(dropped);
+    p.exit(root);
+    assert.equal(summarizeTrace(chunks.join("")).complete, false);
 });
 
 test("detailed transforms count executed visits, short circuits, budgets and repeated passes without changing returns or exceptions", async (t) => {
     const { instrumentSource } = await moduleAt("instrument.mjs");
     const { summarizeTrace } = await moduleAt("report.mjs");
-    const dir = scratch(t), trace = join(dir, "trace.jsonl");
-    const runtime = pathToFileURL(resolve("bench/compiler/profile-runtime.mjs")).href;
+    const dir = scratch(t),
+        trace = join(dir, "trace.jsonl");
+    const runtime = pathToFileURL(
+        resolve("bench/compiler/profile-runtime.mjs"),
+    ).href;
     const source = `export function pass(fn) {
         if (fn.blocks.length > 3) return fn;
         for (let round=0;round<2;round++) for (const block of fn.blocks) for (const op of block.operations) { if(op.stop) break; }
@@ -1128,24 +1402,269 @@ test("detailed transforms count executed visits, short circuits, budgets and rep
         if (has) throw fn.error;
         return fn;
     }`;
-    const patch = instrumentSource(source, "fixture.js", {pass: {phase: "pass", category: "rewrite", input: "fn"}}, runtime, {detailed: true});
-    assert.ok(patch.sites.some((s: any) => s.kind === "return" && s.detail.guards.some((g: string) => g.includes("> 3"))));
+    const patch = instrumentSource(
+        source,
+        "fixture.js",
+        { pass: { phase: "pass", category: "rewrite", input: "fn" } },
+        runtime,
+        { detailed: true },
+    );
+    assert.ok(
+        patch.sites.some(
+            (s: any) =>
+                s.kind === "return" &&
+                s.detail.guards.some((g: string) => g.includes("> 3")),
+        ),
+    );
     writeFileSync(join(dir, "fixture.mjs"), patch.source);
-    writeFileSync(join(dir, "run.mjs"), `import {pass} from './fixture.mjs';const fn={id:'f',name:'f',slotCount:1,blocks:[{operations:[{}]}]};console.log(pass(fn)===fn,pass(fn)===fn);const error={x:1};try{pass({...fn,error,blocks:[{operations:[{stop:true}]}]})}catch(e){console.log(e===error)};console.log(pass({...fn,blocks:Array(4).fill(fn.blocks[0])}).blocks.length);`);
+    writeFileSync(
+        join(dir, "run.mjs"),
+        `import {pass} from './fixture.mjs';const fn={id:'f',name:'f',slotCount:1,blocks:[{operations:[{}]}]};console.log(pass(fn)===fn,pass(fn)===fn);const error={x:1};try{pass({...fn,error,blocks:[{operations:[{stop:true}]}]})}catch(e){console.log(e===error)};console.log(pass({...fn,blocks:Array(4).fill(fn.blocks[0])}).blocks.length);`,
+    );
     for (const enabled of [false, true]) {
-        const run = spawnSync(process.execPath, [join(dir,"run.mjs")], {encoding:"utf8", env:{...process.env, NONA_PROFILE: enabled ? trace : ""}});
+        const run = spawnSync(process.execPath, [join(dir, "run.mjs")], {
+            encoding: "utf8",
+            env: { ...process.env, NONA_PROFILE: enabled ? trace : "" },
+        });
         assert.equal(run.status, 0, run.stderr);
         assert.equal(run.stdout, "true true\ntrue\n4\n");
     }
-    const profile = summarizeTrace(readFileSync(trace,"utf8"));
+    const profile = summarizeTrace(readFileSync(trace, "utf8"));
     assert.equal(profile.complete, true);
     assert.equal(profile.phases.pass.calls, 4);
     assert.equal(profile.spans[2].status, "throw");
     const first = profile.spans[0];
     const round = patch.sites.find((s: any) => s.kind === "rounds");
     assert.equal(first.counters[round.key], 2);
-    const loopOp = patch.sites.find((s: any) => s.kind === "operation-visits" && typeof s.detail === "string" && s.detail.startsWith("for"));
+    const loopOp = patch.sites.find(
+        (s: any) =>
+            s.kind === "operation-visits" &&
+            typeof s.detail === "string" &&
+            s.detail.startsWith("for"),
+    );
     assert.equal(first.counters[loopOp.key], 2);
     assert.equal(profile.spans[3].outcome, "unchanged-identity");
 });
 
+test("real compiler diagnostics preserve executable bytes and expose nested pass, analysis and emitter preparation costs", async (t) => {
+    const { instrumentBuild } = await moduleAt("instrument.mjs");
+    const { summarizeTrace } = await moduleAt("report.mjs");
+    const dir = scratch(t);
+    cpSync(resolve("dist/src"), join(dir, "dist/src"), { recursive: true });
+    const receipt = await instrumentBuild(dir, { detailed: true });
+    const trace = join(dir, "trace.jsonl");
+    const entry = join(dir, "run.mjs");
+    writeFileSync(
+        entry,
+        `
+        import assert from 'node:assert/strict';
+        import {compile as original} from ${JSON.stringify(pathToFileURL(resolve("dist/src/compiler.js")).href)};
+        import {compile} from './dist/src/compiler.js';
+        import {emitFunction} from './dist/src/backend/x64/operations.js';
+        import {analyzeLiveness} from './dist/src/ir/liveness.js';
+        import {emitFunction as plainEmit} from ${JSON.stringify(pathToFileURL(resolve("dist/src/backend/x64/operations.js")).href)};
+        const source='function add(x){ return x+1; } let n=0; for(let i=0;i<3;i++) n=add(n); console.log(n);';
+        const options={target:'linux-x64',fileName:'diagnostic-real.js'};
+        const plain=original(source,options), measured=compile(source,options);
+        assert.equal(plain.ok,true); assert.equal(measured.ok,true);
+        assert.deepEqual(measured.image,plain.image);
+        const minimal={id:'hand-counted-liveness',name:'minimal',slotCount:2,localCount:0,parameterCount:0,
+            blocks:[{id:0,operations:[{kind:'constant',dest:0,value:1},{kind:'copy',dest:1,source:0}],terminator:{kind:'return',value:1}}]};
+        const live=analyzeLiveness(minimal).get(0);
+        assert.deepEqual([...live.liveIn],[]);assert.deepEqual([...live.before[1]],[0]);assert.deepEqual([...live.beforeTerminator],[1]);
+        const errors=[];
+        for(const emit of [plainEmit,emitFunction]) {
+            try {emit({}, {id:'invalid',name:'invalid',slotCount:1,blocks:[{id:0,operations:[{kind:'newObject',dest:0,keys:['x'],array:false}],terminator:{kind:'return',value:0}}]});}
+            catch(error){errors.push([error.name,error.message]);}
+        }
+        assert.equal(errors.length,2);assert.deepEqual(errors[0],errors[1]);
+        console.log('identical');
+    `,
+    );
+    const cappedTrace = join(dir, "capped.jsonl");
+    for (const mode of ["off", "on", "capped"]) {
+        const enabled = mode !== "off",
+            output = mode === "capped" ? cappedTrace : trace;
+        const run = spawnSync(process.execPath, [entry], {
+            encoding: "utf8",
+            timeout: 60000,
+            env: {
+                ...process.env,
+                NONA_PROFILE: enabled ? output : "",
+                NONA_PROFILE_LIMIT: mode === "capped" ? "1" : "100000",
+            },
+        });
+        assert.equal(run.status, 0, run.stderr);
+        assert.equal(run.stdout, "identical\n");
+        assert.equal(existsSync(output), enabled);
+    }
+    const capped = summarizeTrace(readFileSync(cappedTrace, "utf8"));
+    assert.equal(capped.complete, false);
+    assert.ok(capped.dropped > 0);
+    const profile = summarizeTrace(readFileSync(trace, "utf8"));
+    assert.equal(profile.complete, true);
+    assert.ok(profile.phases.optimizeFunction.calls > 1);
+    assert.ok(profile.phases.analyzeLiveness.calls > 1);
+    assert.ok(profile.categories.preparation.calls > 1);
+    assert.ok(
+        profile.spans.some(
+            (s: any) =>
+                s.phase === "machine-code-function" && s.status === "throw",
+        ),
+    );
+    assert.ok(
+        profile.spans
+            .filter(
+                (s: any) =>
+                    s.phase === "machine-code-function" && s.status === "ok",
+            )
+            .every((s: any) => s.outcome === "completed"),
+        "callback returns do not complete emitFunction",
+    );
+    // analyzeLiveness returns a Map, and inlineDirectCalls a module. Returns in
+    // their nested callbacks must never masquerade as the outer function's IR.
+    for (const phase of ["analyzeLiveness", "inlineDirectCalls"])
+        assert.ok(
+            profile.spans
+                .filter((s: any) => s.phase === phase)
+                .every((s: any) => s.output === null),
+            phase,
+        );
+    const spans = new Map<number, any>(
+        profile.spans.map((s: any) => [s.id, s]),
+    );
+    assert.ok(
+        profile.spans.some(
+            (s: any) =>
+                s.phase === "optimizeFunction" &&
+                spans.get(s.parent)?.phase === "inline-final-optimization",
+        ),
+    );
+    assert.ok(
+        profile.spans.some(
+            (s: any) =>
+                s.category === "preparation" &&
+                spans.get(s.parent)?.phase === "machine-code-function",
+        ),
+    );
+    assert.ok(
+        profile.spans.some((s: any) =>
+            Object.values(s.representationDelta ?? {}).some((n) => n !== 0),
+        ),
+    );
+    const sites = receipt.changes.flatMap((c: any) => c.sites);
+    const minimal = profile.spans.find(
+        (s: any) =>
+            s.phase === "analyzeLiveness" &&
+            s.identity?.id === "hand-counted-liveness",
+    );
+    assert.equal(minimal.input.operations, 2);
+    for (const [kind, want] of [
+        ["rounds", [1]],
+        ["operation-visits", [2, 2]],
+        ["block-visits", [1, 1, 1]],
+    ] as const) {
+        const counts = sites
+            .filter(
+                (s: any) =>
+                    s.key.startsWith("ir/liveness.js:") && s.kind === kind,
+            )
+            .map((s: any) => minimal.counters[s.key])
+            .filter((n: any) => n !== undefined)
+            .sort();
+        assert.deepEqual(counts, want, kind);
+    }
+    assert.ok(
+        profile.spans.some(
+            (s: any) =>
+                s.category === "preparation" &&
+                s.status === "throw" &&
+                spans.get(s.parent)?.phase === "machine-code-function",
+        ),
+    );
+    for (const kind of [
+        "rounds",
+        "block-visits",
+        "operation-visits",
+        "return",
+        "continue",
+    ]) {
+        const keys = new Set(
+            sites.filter((s: any) => s.kind === kind).map((s: any) => s.key),
+        );
+        assert.ok(
+            profile.spans.some((s: any) =>
+                Object.keys({ ...s.counters, ...s.reasons }).some((key) =>
+                    keys.has(key),
+                ),
+            ),
+            kind,
+        );
+    }
+});
+
+test("diagnostic memory decoding follows the measured field order and rejects unsupported detailed protocols before edits", async (t) => {
+    const { instrumentBuild } = await moduleAt("instrument.mjs");
+    const dir = scratch(t);
+    cpSync(resolve("dist/src"), join(dir, "dist/src"), { recursive: true });
+    const measured = join(dir, "dist/src/runtime/memory-diagnostics.js");
+    const fields = [
+        "gcCollections",
+        "nativeRequestedTotal",
+        "managedRequestedTotal",
+        "managedAllocations",
+        "nativeAllocations",
+        "builderCopied",
+        "finalCopied",
+        "managedAccounted",
+        "nativeRequested",
+        "mapped",
+    ];
+    writeFileSync(
+        measured,
+        `export const memoryDiagnosticFields=${JSON.stringify(fields)}; export const memoryDiagnosticCounterMode=4;`,
+    );
+    const receipt = await instrumentBuild(dir, { detailed: true });
+    assert.deepEqual(receipt.memoryDiagnosticFields, fields);
+    writeFileSync(
+        join(dir, "sample.mjs"),
+        `
+        globalThis.__nonaMemoryDiagnostic=(words,mode)=>{if(mode!==4)throw Error('mode');for(let i=0;i<${fields.length};i++)words[i*2]=i+1;};
+        const {profileEnter,profileExit}=await import('./dist/src/compiler-profile.js');
+        const id=profileEnter('sample');profileExit(id);
+    `,
+    );
+    const trace = join(dir, "trace.jsonl");
+    const result = spawnSync(process.execPath, [join(dir, "sample.mjs")], {
+        encoding: "utf8",
+        env: { ...process.env, NONA_PROFILE: trace },
+    });
+    assert.equal(result.status, 0, result.stderr);
+    const begin = JSON.parse(readFileSync(trace, "utf8").split("\n")[0]!);
+    assert.equal(begin.memory.counters.gcCollections, 1);
+    assert.equal(begin.memory.counters.managedRequestedBytes, 3);
+    const unsupported = join(dir, "unsupported");
+    cpSync(resolve("dist/src"), join(unsupported, "dist/src"), {
+        recursive: true,
+    });
+    writeFileSync(
+        join(unsupported, "dist/src/runtime/memory-diagnostics.js"),
+        'export const memoryDiagnosticFields=["managedAccounted"];',
+    );
+    const before = readFileSync(
+        join(unsupported, "dist/src/compiler.js"),
+        "utf8",
+    );
+    await assert.rejects(
+        () => instrumentBuild(unsupported, { detailed: true }),
+        /memory.*protocol/i,
+    );
+    assert.equal(
+        readFileSync(join(unsupported, "dist/src/compiler.js"), "utf8"),
+        before,
+    );
+    assert.equal(
+        existsSync(join(unsupported, "dist/src/compiler-profile.js")),
+        false,
+    );
+});

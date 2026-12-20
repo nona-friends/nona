@@ -6,18 +6,30 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, relative, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { hashTree } from "./fixture.mjs";
-import { memoryDiagnosticFields } from "../../dist/src/runtime/memory-diagnostics.js";
 
-export function instrumentSource(source, fileName, targets, runtimeImport, { detailed = false } = {}) {
+export function instrumentSource(
+    source,
+    fileName,
+    targets,
+    runtimeImport,
+    { detailed = false } = {},
+) {
     const ast = parse(lex(source, { module: true }), { module: true });
     const edits = [],
         found = new Set();
     const sites = [];
-    const insert = (at, text, closing = false) => edits.push({at, text, closing});
+    const insert = (at, text, closing = false) =>
+        edits.push({ at, text, closing });
     const textOf = (node) => source.slice(node.span.start, node.span.end);
     function site(kind, node, detail) {
         const key = `${fileName}:${node.span.start}:${kind}`;
-        sites.push({key, kind, offset: node.span.start, line: source.slice(0, node.span.start).split("\n").length, detail});
+        sites.push({
+            key,
+            kind,
+            offset: node.span.start,
+            line: source.slice(0, node.span.start).split("\n").length,
+            detail,
+        });
         return JSON.stringify(key);
     }
     function countBody(body, key) {
@@ -38,32 +50,71 @@ export function instrumentSource(source, fileName, targets, runtimeImport, { det
                   : null;
         const name = fn === node ? node.id?.name : node.key?.value;
         // Returns belong to their lexical function, including unprofiled callbacks.
-        if ((node.kind === "Function" || node.kind === "FunctionExpression") && node.body !== owner?.body) owner = null;
+        if (node.kind === "Function" || node.kind === "FunctionExpression") {
+            if (node.body !== owner?.body) owner = null;
+            guards = [];
+        }
         if (fn && name && fn.body) {
             const target = targets[name];
             if (target) {
-                const spec = typeof target === "string" ? {phase: target} : target;
-                if (fn.async || fn.generator) throw new Error("Synchronous diagnostic hook required: " + name);
+                const spec =
+                    typeof target === "string" ? { phase: target } : target;
+                if (fn.async || fn.generator)
+                    throw new Error(
+                        "Synchronous diagnostic hook required: " + name,
+                    );
                 if (found.has(name))
                     throw new Error(
                         "Ambiguous diagnostic hook: " + fileName + ":" + name,
                     );
                 found.add(name);
-                owner = {...spec, body: fn.body};
+                owner = { ...spec, body: fn.body };
                 const input = spec.input ?? "undefined";
-                if (input !== "undefined" && !fn.parameters.some((p) => p.name === input))
-                    throw new Error("Diagnostic input parameter missing: " + fileName + ":" + name + ":" + input);
+                if (
+                    input !== "undefined" &&
+                    !fn.parameters.some((p) => p.name === input)
+                )
+                    throw new Error(
+                        "Diagnostic input parameter missing: " +
+                            fileName +
+                            ":" +
+                            name +
+                            ":" +
+                            input,
+                    );
                 edits.push({
                     at: fn.body.span.start + 1,
-                    text: `\n    const __profileId=__profileEnter(${JSON.stringify(spec.phase)},${JSON.stringify(spec.category ?? "phase")},${input},${spec.context ?? "undefined"});\n    try {\n` +
-                        (spec.scalar ? "if(__profileId>0) { try { __profileDetail(__profileId,diagnoseScalarReplacement(fn)); } catch (__profileDiagnosticError) { __profileReason('diagnostic-failed'); } }\n" : ""),
+                    text:
+                        `\n    const __profileId=__profileEnter(${JSON.stringify(spec.phase)},${JSON.stringify(spec.category ?? "phase")},${input},${spec.context ?? "undefined"});\n    try {\n` +
+                        (spec.scalar
+                            ? "if(__profileId>0) { try { __profileDetail(__profileId,diagnoseScalarReplacement(fn)); } catch (__profileDiagnosticError) { __profileReason('diagnostic-failed'); } }\n"
+                            : ""),
                 });
-                if (detailed && ["backend/elf/writer.js", "backend/pe/writer.js"].includes(fileName)) {
-                    const start = fn.body.body.find((s) => s.kind === "Var" && s.declarations[0]?.id.name === "image");
+                if (
+                    detailed &&
+                    ["backend/elf/writer.js", "backend/pe/writer.js"].includes(
+                        fileName,
+                    )
+                ) {
+                    const start = fn.body.body.find(
+                        (s) =>
+                            s.kind === "Var" &&
+                            s.declarations[0]?.id.name === "image",
+                    );
                     const end = fn.body.body.at(-1);
-                    if (!start || end?.kind !== "Return") throw new Error("Serialization boundary missing: " + fileName);
-                    insert(start.span.start, 'const __profileSerializeId=__profileEnter("serialization","serialization");try{');
-                    insert(end.span.end, '}finally{__profileExit(__profileSerializeId);}', true);
+                    if (!start || end?.kind !== "Return")
+                        throw new Error(
+                            "Serialization boundary missing: " + fileName,
+                        );
+                    insert(
+                        start.span.start,
+                        'const __profileSerializeId=__profileEnter("serialization","serialization");try{',
+                    );
+                    insert(
+                        end.span.end,
+                        "}catch(__profileSerializeError){__profileThrow(__profileSerializeId);throw __profileSerializeError;}finally{__profileExit(__profileSerializeId);}",
+                        true,
+                    );
                 }
                 // bootstrap-selfhost replaces compilerFingerprint through its
                 // unindented closing brace. Keep injected braces indented.
@@ -73,60 +124,169 @@ export function instrumentSource(source, fileName, targets, runtimeImport, { det
                 });
             }
         }
-        if (detailed && node.kind === "Call" && ["cli.js", "compiler.js", "frontend/commonjs.js"].includes(fileName)) {
-            const name = node.callee.kind === "Identifier" ? node.callee.name : node.callee.kind === "Member" ? node.callee.property.value : null;
-            const phase = name === "readFileSync" ? "source-loading" :
-                ["statSync", "realpathSync"].includes(name) ? "filesystem-resolution" :
-                ["writeFileSync", "renameSync", "chmodSync"].includes(name) ? "output-writing" : null;
+        if (
+            detailed &&
+            node.kind === "Call" &&
+            ["cli.js", "compiler.js", "frontend/commonjs.js"].includes(fileName)
+        ) {
+            const name =
+                node.callee.kind === "Identifier"
+                    ? node.callee.name
+                    : node.callee.kind === "Member"
+                      ? node.callee.property.value
+                      : null;
+            const phase =
+                name === "readFileSync"
+                    ? "source-loading"
+                    : ["statSync", "realpathSync"].includes(name)
+                      ? "filesystem-resolution"
+                      : ["writeFileSync", "renameSync", "chmodSync"].includes(
+                              name,
+                          )
+                        ? "output-writing"
+                        : null;
             if (phase) {
-                insert(node.span.start, `__profileIO(${JSON.stringify(phase)},()=> (`);
+                insert(
+                    node.span.start,
+                    `__profileIO(${JSON.stringify(phase)},()=> (`,
+                );
                 insert(node.span.end, "))", true);
             }
         }
+        if (
+            detailed &&
+            fileName === "ir/inline.js" &&
+            node.kind === "Call" &&
+            node.callee.kind === "Identifier" &&
+            node.callee.name === "optimizeFunction"
+        ) {
+            const input = textOf(node.arguments[0]);
+            if (!["preview", "inlined"].includes(input))
+                throw new Error("Inlining optimization boundary changed");
+            const phase =
+                input === "preview"
+                    ? "inline-preview-optimization"
+                    : "inline-final-optimization";
+            site("optimization-call", node, {
+                phase,
+                expression: textOf(node),
+            });
+            insert(
+                node.span.start,
+                `__profileCall(${JSON.stringify(phase)},"optimization-site",()=> (`,
+            );
+            insert(node.span.end, `),${input})`, true);
+        }
         if (owner && node.kind === "Return" && node.argument) {
-            const key = detailed ? site("return", node, {expression: textOf(node.argument), guards}) : '""';
+            const key = detailed
+                ? site("return", node, {
+                      expression: textOf(node.argument),
+                      guards,
+                  })
+                : '""';
             insert(node.argument.span.start, "__profileReturn(__profileId,(");
             insert(node.argument.span.end, `),${key})`, true);
         }
-        if (detailed && ["For", "ForOf", "ForIn", "While", "DoWhile"].includes(node.kind)) {
+        if (owner && detailed && node.kind === "Return" && !node.argument) {
+            const key = site("return", node, {
+                expression: "undefined",
+                guards,
+            });
+            insert(
+                node.span.start,
+                `{__profileReturn(__profileId,undefined,${key});`,
+            );
+            insert(node.span.end, "}", true);
+        }
+        if (
+            detailed &&
+            ["For", "ForOf", "ForIn", "While", "DoWhile"].includes(node.kind)
+        ) {
             const header = source.slice(node.span.start, node.body.span.start);
-            const kind = /changed|round|for\s*\(\s*;/.test(header) || node.kind === "DoWhile" ? "rounds" :
-                /operations|\bops\b/.test(header) ? "operation-visits" : /blocks/.test(header) ? "block-visits" : "iterations";
+            const kind =
+                /changed|round|for\s*\(\s*;/.test(header) ||
+                node.kind === "DoWhile"
+                    ? "rounds"
+                    : /operations|\bops\b/.test(header)
+                      ? "operation-visits"
+                      : /blocks/.test(header)
+                        ? "block-visits"
+                        : "iterations";
             // The emitter's top-level scans prepare tables consumed by emission.
             // Each scan is a distinct span, including the rope fixed point.
-            if (fileName === "backend/x64/operations.js" && owner?.phase === "machine-code-function" && parent === owner.body &&
-                node.span.start < source.indexOf("const flattenSlot")) {
-                insert(node.span.start, `{const __profileLoopId=__profileEnter(${JSON.stringify("prepare:" + node.span.start)},"preparation");try{`);
-                insert(node.span.end, "}finally{__profileExit(__profileLoopId);}}", true);
+            if (
+                fileName === "backend/x64/operations.js" &&
+                owner?.phase === "machine-code-function" &&
+                parent === owner.body &&
+                node.span.start < source.indexOf("const flattenSlot")
+            ) {
+                insert(
+                    node.span.start,
+                    `{const __profileLoopId=__profileEnter(${JSON.stringify("prepare:" + node.span.start)},"preparation");try{`,
+                );
+                insert(
+                    node.span.end,
+                    "}catch(__profileLoopError){__profileThrow(__profileLoopId);throw __profileLoopError;}finally{__profileExit(__profileLoopId);}}",
+                    true,
+                );
             }
             countBody(node.body, site(kind, node, header));
         }
-        if (detailed && node.kind === "Call" && node.callee.kind === "Member" &&
-            ["map", "flatMap", "forEach", "filter", "some", "every", "reduce"].includes(node.callee.property.value)) {
-            const callback = node.arguments[0], collection = textOf(node.callee.object);
+        if (
+            detailed &&
+            node.kind === "Call" &&
+            node.callee.kind === "Member" &&
+            [
+                "map",
+                "flatMap",
+                "forEach",
+                "filter",
+                "some",
+                "every",
+                "reduce",
+            ].includes(node.callee.property.value)
+        ) {
+            const callback = node.arguments[0],
+                collection = textOf(node.callee.object);
             if (callback?.kind === "FunctionExpression") {
-                const kind = /operations|\bops\b/.test(collection) ? "operation-visits" : /blocks/.test(collection) ? "block-visits" : "callback-visits";
+                const kind = /operations|\bops\b/.test(collection)
+                    ? "operation-visits"
+                    : /blocks/.test(collection)
+                      ? "block-visits"
+                      : "callback-visits";
                 const key = site(kind, callback, textOf(node.callee));
-                const expressionBody = callback.arrow && callback.body.body.length === 1 &&
-                    callback.body.body[0].kind === "Return" && callback.body.body[0].span.start === callback.body.span.start;
+                const expressionBody =
+                    callback.arrow &&
+                    callback.body.body.length === 1 &&
+                    callback.body.body[0].kind === "Return" &&
+                    callback.body.body[0].span.start ===
+                        callback.body.span.start;
                 if (!expressionBody) countBody(callback.body, key);
                 else {
-                    insert(callback.body.span.start, `(__profileCount(${key}),(`);
+                    insert(
+                        callback.body.span.start,
+                        `(__profileCount(${key}),(`,
+                    );
                     insert(callback.body.span.end, "))", true);
                 }
             }
         }
         if (detailed && (node.kind === "Continue" || node.kind === "Break")) {
-            const key = site(node.kind.toLowerCase(), node, {guards});
+            const key = site(node.kind.toLowerCase(), node, { guards });
             insert(node.span.start, `{__profileReason(${key});`);
             insert(node.span.end, "}", true);
         }
         for (const [key, value] of Object.entries(node)) {
             if (key === "span" || key === "source" || key === "sourceSpan")
                 continue;
-            const conditions = node.kind === "If" && key === "consequent" ? [...guards, textOf(node.test)] :
-                node.kind === "If" && key === "alternate" ? [...guards, "!(" + textOf(node.test) + ")"] : guards;
-            if (Array.isArray(value)) value.forEach((v) => visit(v, owner, conditions, node));
+            const conditions =
+                node.kind === "If" && key === "consequent"
+                    ? [...guards, textOf(node.test)]
+                    : node.kind === "If" && key === "alternate"
+                      ? [...guards, "!(" + textOf(node.test) + ")"]
+                      : guards;
+            if (Array.isArray(value))
+                value.forEach((v) => visit(v, owner, conditions, node));
             else visit(value, owner, conditions, node);
         }
     }
@@ -137,11 +297,18 @@ export function instrumentSource(source, fileName, targets, runtimeImport, { det
                 "Diagnostic hook missing: " + fileName + ":" + name,
             );
     // Shared boundaries close innermost first and open outermost first.
-    for (const edit of edits.map((e, i) => ({...e, order: e.closing ? -i : i})).sort((a, b) => b.at - a.at || Number(a.closing ?? false) - Number(b.closing ?? false) || b.order - a.order))
+    for (const edit of edits
+        .map((e, i) => ({ ...e, order: e.closing ? -i : i }))
+        .sort(
+            (a, b) =>
+                b.at - a.at ||
+                Number(a.closing ?? false) - Number(b.closing ?? false) ||
+                b.order - a.order,
+        ))
         source = source.slice(0, edit.at) + edit.text + source.slice(edit.at);
     return {
         source:
-            `import {profileEnter as __profileEnter,profileExit as __profileExit,profileReturn as __profileReturn,profileThrow as __profileThrow,profileCount as __profileCount,profileReason as __profileReason,profileDetail as __profileDetail,profileIO as __profileIO} from ${JSON.stringify(runtimeImport)};\n` +
+            `import {profileEnter as __profileEnter,profileExit as __profileExit,profileReturn as __profileReturn,profileThrow as __profileThrow,profileCount as __profileCount,profileReason as __profileReason,profileDetail as __profileDetail,profileIO as __profileIO,profileCall as __profileCall} from ${JSON.stringify(runtimeImport)};\n` +
             source,
         hooks: found.size,
         sites,
@@ -195,9 +362,12 @@ const hooks = {
     "backend/pe/writer.js": { linkPe: "linking" },
 };
 
-const pass = (names, category = "rewrite", input = "fn") => Object.fromEntries(
-    names.split(" ").map((name) => [name, {phase: name, category, input}]),
-);
+const pass = (names, category = "rewrite", input = "fn") =>
+    Object.fromEntries(
+        names
+            .split(" ")
+            .map((name) => [name, { phase: name, category, input }]),
+    );
 // This checked manifest is deliberately revision-specific. Historical #670
 // diagnostics keep their original boundaries; --detailed requires current hooks.
 export const detailedHooks = {
@@ -227,7 +397,10 @@ export const detailedHooks = {
     },
     "ir/scalar-replacement.js": {
         ...pass("replaceScalars rewrite rewriteGuarded"),
-        replaceScalars: {...pass("replaceScalars").replaceScalars, scalar: true},
+        replaceScalars: {
+            ...pass("replaceScalars").replaceScalars,
+            scalar: true,
+        },
         ...pass("qualifies guardedFallback everyReadSeesCurrent", "analysis"),
         ...pass("diagnoseScalarReplacement", "diagnostic-analysis"),
     },
@@ -240,16 +413,70 @@ export const detailedHooks = {
         ...pass("inlineInto", "rewrite", "caller"),
         ...pass("siteCallees", "analysis", "undefined"),
     },
-    "backend/x64/operations.js": {emitFunction: {phase: "machine-code-function", category: "emission", input: "fn"}},
-    "backend/x64/register-loops.js": pass("planRegisterLoops planLoop", "preparation"),
-    "backend/x64/preludes.js": {lowerRuntimePrelude: {phase: "runtime-prelude", category: "preparation", context: '"<runtime-prelude>"'}},
-    "runtime/index.js": {emitRuntime: "runtime-generation"},
-    "backend/elf/writer.js": {linkElf: "elf-layout-and-linking"},
+    "backend/x64/operations.js": {
+        emitFunction: {
+            phase: "machine-code-function",
+            category: "emission",
+            input: "fn",
+        },
+    },
+    "backend/x64/register-loops.js": pass(
+        "planRegisterLoops planLoop",
+        "preparation",
+    ),
+    "backend/x64/preludes.js": {
+        lowerRuntimePrelude: {
+            phase: "runtime-prelude",
+            category: "preparation",
+            context: '"<runtime-prelude>"',
+        },
+    },
+    "runtime/index.js": { emitRuntime: "runtime-generation" },
+    "backend/elf/writer.js": { linkElf: "elf-layout-and-linking" },
 };
 
-export function instrumentBuild(checkout, {detailed = false} = {}) {
+export async function instrumentBuild(checkout, { detailed = false } = {}) {
     const root = resolve(checkout, "dist/src");
     const before = hashTree(root);
+    // Never decode another revision's binary layout using the tooling layout.
+    const memoryPath = resolve(root, "runtime/memory-diagnostics.js");
+    const memorySource = existsSync(memoryPath)
+        ? readFileSync(memoryPath, "utf8")
+        : "";
+    const memory = memorySource
+        ? await import(
+              pathToFileURL(memoryPath).href +
+                  "?sha=" +
+                  createHash("sha256").update(memorySource).digest("hex")
+          )
+        : {};
+    const required = [
+        "managedRequestedTotal",
+        "nativeRequestedTotal",
+        "managedAllocations",
+        "nativeAllocations",
+        "builderCopied",
+        "finalCopied",
+        "gcCollections",
+        "managedAccounted",
+        "nativeRequested",
+        "mapped",
+    ];
+    const supported =
+        memory.memoryDiagnosticCounterMode === 4 &&
+        Array.isArray(memory.memoryDiagnosticFields) &&
+        new Set(memory.memoryDiagnosticFields).size ===
+            memory.memoryDiagnosticFields.length &&
+        required.every((name) => memory.memoryDiagnosticFields.includes(name));
+    if (detailed && !supported)
+        throw new Error(
+            "Measured memory counter protocol does not support detailed diagnostics",
+        );
+    // Historical coarse diagnostics use host memory gauges, never guessed fields
+    // or an unknown snapshot mode (which may perform a heap census).
+    const memoryDiagnosticFields = supported
+        ? memory.memoryDiagnosticFields
+        : [];
     const runtime = resolve(
         dirname(fileURLToPath(import.meta.url)),
         "profile-runtime.mjs",
@@ -259,12 +486,22 @@ export function instrumentBuild(checkout, {detailed = false} = {}) {
         throw new Error("Compiler already instrumented");
     const changes = [];
     // Validate all edits before modifying any file.
-    const selected = {...hooks};
+    const selected = { ...hooks };
     if (detailed) {
-        for (const [file, targets] of Object.entries(detailedHooks)) selected[file] = {...selected[file], ...targets};
-        selected["compiler.js"].compile = {phase: "compile", context: "options.fileName"};
-        selected["compiler.js"].compileToIR = {phase: "frontend", context: "fileName"};
-        selected["compiler.js"].compileModuleToIR = {phase: "module-frontend", context: "fileName"};
+        for (const [file, targets] of Object.entries(detailedHooks))
+            selected[file] = { ...selected[file], ...targets };
+        selected["compiler.js"].compile = {
+            phase: "compile",
+            context: "options.fileName",
+        };
+        selected["compiler.js"].compileToIR = {
+            phase: "frontend",
+            context: "fileName",
+        };
+        selected["compiler.js"].compileModuleToIR = {
+            phase: "module-frontend",
+            context: "fileName",
+        };
     }
     for (const [file, targets] of Object.entries(selected)) {
         const path = resolve(root, file);
@@ -274,10 +511,15 @@ export function instrumentBuild(checkout, {detailed = false} = {}) {
             "/",
         );
         if (!imported.startsWith(".")) imported = "./" + imported;
-        const result = instrumentSource(original, file, targets, imported, {detailed});
+        const result = instrumentSource(original, file, targets, imported, {
+            detailed,
+        });
         changes.push({ path, file, original, ...result });
     }
-    const runtimeSource = readFileSync(runtime, "utf8").replace("const nativeFields = [];", "const nativeFields = " + JSON.stringify(memoryDiagnosticFields) + ";");
+    const runtimeSource = readFileSync(runtime, "utf8").replace(
+        "const nativeFields = [];",
+        "const nativeFields = " + JSON.stringify(memoryDiagnosticFields) + ";",
+    );
     writeFileSync(destination, runtimeSource);
     for (const change of changes) writeFileSync(change.path, change.source);
     const sha = (text) => createHash("sha256").update(text).digest("hex");
@@ -285,6 +527,12 @@ export function instrumentBuild(checkout, {detailed = false} = {}) {
         schemaVersion: 2,
         detailed,
         memoryDiagnosticFields,
+        memoryProtocol: {
+            counterMode: supported ? memory.memoryDiagnosticCounterMode : null,
+            sourceSha256: createHash("sha256")
+                .update(memorySource)
+                .digest("hex"),
+        },
         before,
         after: hashTree(root),
         runtimeSha256: sha(runtimeSource),
@@ -309,4 +557,6 @@ if (
     process.argv[1] &&
     import.meta.url === pathToFileURL(resolve(process.argv[1])).href
 )
-    instrumentBuild(process.argv[2], {detailed: process.argv.includes("--detailed")});
+    await instrumentBuild(process.argv[2], {
+        detailed: process.argv.includes("--detailed"),
+    });

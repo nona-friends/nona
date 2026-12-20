@@ -47,6 +47,9 @@ export const memoryDiagnosticFields = [
     "nativeRequestedTotal",
     "gcCollections",
 ] as const;
+// Consumers must import this together with the field order from the measured
+// revision. Older runtimes treat unknown modes as a full heap census.
+export const memoryDiagnosticCounterMode = 4;
 const D = "rt.memdiag.";
 const saved = ["rax", "rcx", "rdx", "r8", "r9", "r10", "r11"] as const;
 // These helpers may be inserted while any volatile integer register is live.
@@ -309,6 +312,7 @@ export function emitMemoryDiagnostics(b: RuntimeBuilder): void {
                 "managedAllocations",
                 "managedRequestedTotal",
                 "nativeAllocations",
+                "nativeRequestedTotal",
                 "builderGrowths",
                 "builderCopied",
                 "builderOldNewPeak",

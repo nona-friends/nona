@@ -10,10 +10,10 @@ benchmark results.
 ## Matched current-revision baselines (#738, step 1)
 
 This mode is separate from the pinned v0.36.0 protocol and its historical pg
-classifications below. It establishes evidence infrastructure; it does not
-attribute phase/function costs, optimize the compiler, prove bootstrap
-reproducibility or integrate release performance reports. Those are later steps
-of [#738](https://github.com/nona-friends/nona/issues/738).
+classifications below. Step 1 establishes matched speed measurements and separate
+phase/function diagnostics. Optimizing the measured bottlenecks, proving bootstrap
+reproducibility and integrating release performance reports remain later steps of
+[#738](https://github.com/nona-friends/nona/issues/738).
 
 Dispatch `compiler-benchmark` with `mode: comparison`, `baseline_sha` and
 `candidate_sha`. Both inputs must be full 40-character commit SHAs. Select the
@@ -131,6 +131,126 @@ Local validation is limited to focused serial protocol tests. Native bootstraps,
 the comparison and long measurements run only on hosted runners. Preserve the
 historical measurements and classification rules in the remainder of this
 reference when collecting new results.
+
+### Detailed diagnostic protocol (#738)
+
+Dispatch `mode: profiles` with `profile_sha` set to the same full source SHA used
+in the initial comparison. The workflow ref separately identifies the tooling.
+This source revision must include `memoryDiagnosticCounterMode = 4`. The hosted
+job builds an untouched Node/native pair, copies the emitted JavaScript, checks
+and applies `instrument.mjs --detailed`, then bootstraps a separate native
+diagnostic compiler with `NONA_MEMORY_DIAGNOSTICS=1`. No bootstrap or long run
+belongs on the shared owner machine. `--profiles` preparation verifies the clean
+source revision, untouched build hashes, patched tree, runtime hash and measured
+memory-protocol source hash before producing `profile-config.json`.
+
+Five identical workloads and isolated cold/retained caches run serially through
+untouched, diagnostic-disabled and diagnostic-enabled variants on each host:
+**60 builds** with one repetition and 300 s budgets. The 40 overhead pairs compare
+disabled/untouched and enabled/disabled for the same host, input and cache state.
+Each output must execute successfully and pass the semantic oracle; diagnostic
+executable bytes must also match its untouched/disabled peer. Complete profiles
+must contain the appropriate Node or native memory kind. Timeouts, missing
+peers, trace errors and byte mismatches invalidate diagnostic ratios. One pair
+describes instrumentation overhead; it is not evidence of a production speedup.
+Final speed claims use the separate uninstrumented three-repetition comparison.
+
+`diagnostic-patch.json` contains original/patched source, per-file hashes, the
+runtime hash, exact memory field order and source hash, and a site manifest.
+Sites identify UTF-16 offsets, lines, expressions, branch guards and loop headers
+in the measured emitted JavaScript. Missing/ambiguous hooks fail before any
+edits. Instrumentation targets synchronous lexical functions and preserves their
+returns and thrown values with `try/catch/finally`. Unprofiled callbacks own their
+returns; their returns cannot overwrite an enclosing function's result. There
+are no compiler-source edits to optimization, stack maps or exception handling.
+Disabled instrumentation takes no memory snapshots and writes no trace, while
+its extra calls/code shape remain visible in disabled/untouched overhead.
+
+`NONA_PROFILE=<absolute-jsonl-path>` opts into tracing. Begin/end records retain
+ordered parent IDs, function ID/name, script/source positions, input/output
+blocks, operations and slots, numeric flags and loop representation counts.
+Function identity groups repeated invocations without relying on object identity.
+Actual loop bodies and collection callbacks increment site counters, including
+short-circuit visits. Fixed-point/budget loop iterations are labelled `rounds`;
+the manifest retains the header so a round budget is distinguishable from a
+converged fixed point. Return, break and continue sites record executed guards;
+the scalar-replacement diagnostic additionally records its rejection details.
+A new returned IR object or a representation delta alone proves no semantic
+change, and a return site alone is not a complete explanation of eligibility.
+
+The checked manifest follows the order in [optimizeFunction](../src/ir/optimize.ts).
+Nested spans separate named reusable analyses (liveness, data-flow and eligibility)
+from preparation (locations, register-loop planning, representation stripping)
+and rewrite passes. Exclusive rewrite time still includes uninstrumented local
+work inside that pass; it is not an instruction-level count of mutations.
+Diagnostic-only scalar rejection analysis and every nested helper use the
+`diagnostic-analysis` category and `diagnostic:` phase prefix. Function rankings
+exclude their exclusive time and report it separately; extra eligibility checks
+must not inflate production analysis visits or costs. Inclusive time and cumulative allocations
+cannot be added across parents/children; exclusive values subtract completed
+children. Millisecond `Date.now` samples are clamped against backward changes;
+small spans can therefore measure zero. Metadata, shape scans, counter calls and
+memory snapshots can be charged to enclosing spans. These are attribution tools,
+not substitutes for uninstrumented measurements.
+
+In [emitFunction](../src/backend/x64/operations.ts), separately named `prepare:<offset>`
+spans expose repeated top-level literal, array, argument, definition and rope
+preparation scans before `flattenSlot`, including their actual block/operation
+visits. Liveness, location assignment and register-loop planning remain separate
+nested spans. In [inlineDirectCalls](../src/ir/inline.ts),
+`inline-preview-optimization` distinguishes allocation-elimination previews from
+`inline-final-optimization` on rewritten callers; both contain the full pass
+sequence. Inspect repeated calls and their IR sizes for a fixed cost before
+proposing batching in step 2. The references on [V8's CFG migration](https://v8.dev/blog/leaving-the-sea-of-nodes)
+and [Maglev's prepass](https://v8.dev/blog/maglev#prepass) motivate that investigation;
+they do not establish a Nona bottleneck or justify a representation change.
+
+Native snapshots use the measured revision's exported field order, imported
+from its own distribution before patching; the tooling checkout's order is
+never substituted. Mode 4 reads cumulative requested managed/native bytes,
+allocation counts, copied bytes and actual GC collections without collection,
+reset or a heap census. Net accounted/mapped gauges are kept separately. Node
+`process.memoryUsage()` supplies RSS, heap and external gauges only, with no
+cumulative allocation or collection counters. These kinds cannot be merged or
+subtracted from one another. Native requested bytes exclude the diagnostic
+prefix and allocator overhead, and are not RSS. See the
+[memory protocol](runtime-memory.md#compiler-counter-snapshots) for reset and
+sampling guarantees. Historical diagnostics without mode 4 retain host memory
+gauges instead of guessing native offsets or invoking an expensive unknown mode.
+
+Records buffer until the outermost span closes; serialization and file writes
+then occur outside measured spans. `NONA_PROFILE_LIMIT` sets a record budget
+(default 100,000): admission stops at twice the budget and pending closing
+records can bring the buffer to at most four times the budget. This is a record
+bound, not a byte bound. An explicit truncation record is written before buffered
+events, using their first timestamp to preserve ordering. A failed marker write
+cannot leave a balanced prefix that hides omissions. Truncation makes attribution
+incomplete. Fatal exits can lose buffered records;
+missing traces, open spans and a truncated final JSON record are incomplete,
+never fabricated durations. Malformed interior records, invalid nesting and
+decreasing cumulative counters fail reporting while retaining raw evidence.
+Failed scalar-rejection diagnostics also mark attribution incomplete.
+Sink/sampling failures must preserve compiler returns and exceptions.
+
+Each instrumented attempt retains `profile.jsonl`, `profile.json` and `profile.md`.
+The report ranks phases and slow functions by exclusive time, shows analysis,
+preparation and rewriting separately, and lists pass visits, input/output IR
+sizes, representation deltas, memory deltas and rejection sites. The full ordered
+spans and site manifest are necessary to interpret those tables. Raw artifacts
+include build logs and incomplete profiles even when hosted validation fails.
+Before accepting a baseline, require successful comparison semantic validation,
+all complete diagnostic pairs, peak RSS receipts and a dated evidence report
+linking both runs and raw artifacts. Missing evidence keeps the baseline pending.
+
+The coordinator must apply and read back `full-ci` and `gc-stress` on the issue PR
+**before its CI-triggering push**: this step extends native diagnostic runtime
+code and self-hosting instrumentation. The worker does not push or create a PR.
+Targeted local validation is `npm run build`, followed by
+`node --test --test-concurrency=1 dist/tests/compiler-benchmark.test.js` and
+`node --test --test-concurrency=1 --test-name-pattern='compiler counter snapshots|JSON memory snapshots|JSON memory diagnostics are absent' dist/tests/json-memory.test.js`.
+Run the entire JSON memory test file serially in hosted validation.
+These are functional diagnostics tests, including a real compiler byte-identity
+check; they do not establish native self-hosting or performance targets.
 
 ## Evidence status: 2026-11-29
 
@@ -514,9 +634,9 @@ to `tests/suites.json` also matches the general `self-hosting` workflow's PR pat
 filters. With `full-ci`, both workflows are selected: `self-hosting` validates
 the current source, while `compiler-benchmark` separately performs the matching
 historical diagnostic bootstrap and enables the bounded long comparisons.
-No collector, GC roots or production native runtime code changes are part of this
-deliverable, so it does not independently require `gc-stress`. This implementation
-stage makes no claims, commits, pushes, labels or other GitHub changes. Full
+The historical #670 deliverable did not change collector, GC roots or production
+native runtime code and did not independently require `gc-stress`. The #738
+diagnostic extension above requires both `full-ci` and `gc-stress`. Full
 validation, native measurements and diagnostic bootstrap remain hosted.
 
 ## Targeted local validation: 2026-11-29

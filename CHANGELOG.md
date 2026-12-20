@@ -4,7 +4,10 @@
 
 - Add a separate hosted compiler baseline/candidate protocol with exact revision
   builds, pinned semantic workloads, isolated cold/retained caches and raw RSS
-  receipts ([#738](https://github.com/nona-friends/nona/issues/738), step 1).
+  receipts. Add opt-in phase/function diagnostics with executed pass visits,
+  inlining/preparation attribution, revision-bound memory counters and separate
+  instrumentation overhead checks
+  ([#738](https://github.com/nona-friends/nona/issues/738), step 1).
 
 - Fuse eligible dense Number `map` → `filter` → `reduce` pipelines after a
   bounded callback-effect proof and inert intrinsic/storage guards. Keep the

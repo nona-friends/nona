@@ -284,7 +284,7 @@ jobs:
                   const read=name=>JSON.parse(readFileSync('work/current/results/'+name+'.json','utf8'));
                   const receipt=read('completion');
                   const attempts=read('attempts');
-                  if(!receipt.complete || !receipt.ok || attempts.length!==120) throw new Error('Incomplete or invalid matched comparison');
+                  if(!receipt.complete || !receipt.ok || attempts.length!==120 || attempts.some(a=>!a.validated)) throw new Error('Incomplete or invalid matched comparison');
                   if(attempts.some(a=>a.peakRssKiB<=0 || (a.execution && a.execution.peakRssKiB<=0))) throw new Error('Missing RSS receipts');
                   JS
             - name: Publish complete or partial comparison
@@ -329,11 +329,25 @@ jobs:
                   git status --porcelain=v1 > work/profiles/evidence/tooling-status.txt
                   cp docs/compiler-performance.md work/profiles/evidence/
                   find bench/compiler -type f -print0 | sort -z | xargs -0 sha256sum > work/profiles/evidence/tooling-sha256.txt
-                  { date --utc --iso-8601=seconds; uname -a; lscpu; free -h; node --version; npm --version; python3 --version; } > work/profiles/evidence/machine.txt
+                  {
+                    date --utc --iso-8601=seconds
+                    uname -a
+                    cat /etc/os-release
+                    lscpu
+                    free -h
+                    taskset -pc $$
+                    node --version
+                    npm --version
+                    python3 --version
+                    for governor in /sys/devices/system/cpu/cpu*/cpufreq/scaling_governor; do
+                      if [ -r "$governor" ]; then printf '%s: %s\n' "$governor" "$(cat "$governor")"; fi
+                    done
+                    printf '%s\n' 'Shared hosted infrastructure; contention unknown; serial commands; no filesystem cache flush.'
+                  } > work/profiles/evidence/machine.txt
             - run: npm ci
             - run: npm run build
             - name: Focused serial diagnostic protocol tests
-              run: node --test --test-concurrency=1 dist/tests/compiler-benchmark.test.js
+              run: node --test --test-concurrency=1 dist/tests/compiler-benchmark.test.js dist/tests/json-memory.test.js
             - uses: actions/checkout@v4
               with:
                   ref: ${{ inputs.profile_sha }}
@@ -381,10 +395,9 @@ jobs:
               if: always()
               run: |
                   if [ -f work/profiles/results/report.md ]; then cat work/profiles/results/report.md >> "$GITHUB_STEP_SUMMARY"; fi
-                  for profile in work/profiles/results/attempts/*/profile.md; do
-                    if [ -f "$profile" ]; then printf '\n%s\n' "$profile" >> "$GITHUB_STEP_SUMMARY"; cat "$profile" >> "$GITHUB_STEP_SUMMARY"; fi
-                  done
+                  printf '\nFull per-phase and slow-function profiles are retained as profile.json and profile.md under every instrumented attempt in the raw artifact.\n' >> "$GITHUB_STEP_SUMMARY"
             - name: Retain complete and partial diagnostic evidence
+              id: profiles_artifact
               if: always()
               uses: actions/upload-artifact@v4
               with:
@@ -396,3 +409,8 @@ jobs:
                       work/profiles
                       !work/profiles/**/node_modules/**
                       !work/profiles/**/.git/**
+            - name: Link raw diagnostic evidence
+              if: ${{ always() && steps.profiles_artifact.outputs.artifact-url }}
+              env:
+                  ARTIFACT_URL: ${{ steps.profiles_artifact.outputs.artifact-url }}
+              run: printf '\n[Raw profiles, build logs and completeness receipts](%s)\n' "$ARTIFACT_URL" >> "$GITHUB_STEP_SUMMARY"

@@ -141,33 +141,90 @@ export function prepareComparison(directory, baseline, candidate) {
 // Separate current-revision attribution plan: never enters speed comparisons.
 export function profileCompilers(directory, expected) {
     directory = resolve(directory);
-    const root = join(directory, "baseline"), source = join(root, "source");
+    const root = join(directory, "baseline"),
+        source = join(root, "source");
     const receipt = JSON.parse(readFileSync(join(root, "build.json"), "utf8"));
-    if (receipt.revision !== expected || receipt.sourceTree !== exactRevision(source, expected) ||
-        receipt.kind !== "uninstrumented-revision-build" || receipt.node !== process.version ||
+    if (
+        receipt.revision !== expected ||
+        receipt.sourceTree !== exactRevision(source, expected) ||
+        receipt.kind !== "uninstrumented-revision-build" ||
+        receipt.node !== process.version ||
         receipt.dist.sha256 !== hashTree(join(source, "dist")).sha256 ||
-        receipt.native.sha256 !== hashTree(join(root, "native")).sha256)
+        receipt.native.sha256 !== hashTree(join(root, "native")).sha256
+    )
         throw new Error("Profile baseline identity mismatch");
     const diagnostic = join(directory, "diagnostic-source");
-    const patch = JSON.parse(readFileSync(join(diagnostic, "diagnostic-patch.json"), "utf8"));
-    if (!patch.detailed || patch.schemaVersion !== 2 ||
+    const patch = JSON.parse(
+        readFileSync(join(diagnostic, "diagnostic-patch.json"), "utf8"),
+    );
+    if (
+        !patch.detailed ||
+        patch.schemaVersion !== 2 ||
         patch.before.sha256 !== hashTree(join(source, "dist/src")).sha256 ||
-        patch.after.sha256 !== hashTree(join(diagnostic, "dist/src")).sha256)
+        patch.after.sha256 !== hashTree(join(diagnostic, "dist/src")).sha256 ||
+        patch.memoryProtocol?.counterMode !== 4 ||
+        patch.memoryProtocol.sourceSha256 !==
+            createHash("sha256")
+                .update(
+                    readFileSync(
+                        join(source, "dist/src/runtime/memory-diagnostics.js"),
+                    ),
+                )
+                .digest("hex") ||
+        patch.runtimeSha256 !==
+            createHash("sha256")
+                .update(
+                    readFileSync(
+                        join(diagnostic, "dist/src/compiler-profile.js"),
+                    ),
+                )
+                .digest("hex")
+    )
         throw new Error("Detailed diagnostic patch identity mismatch");
     const compilers = [];
     for (const host of ["source", "native"]) {
-        const plainRoot = host === "source" ? join(source, "dist") : join(root, "native");
-        const diagnosticRoot = host === "source" ? join(diagnostic, "dist") : join(directory, "diagnostic-native");
+        const plainRoot =
+            host === "source" ? join(source, "dist") : join(root, "native");
+        const diagnosticRoot =
+            host === "source"
+                ? join(diagnostic, "dist")
+                : join(directory, "diagnostic-native");
         for (const mode of ["untouched", "off", "on"]) {
             const hashRoot = mode === "untouched" ? plainRoot : diagnosticRoot;
-            const entry = host === "source" ? join(hashRoot, "cli.js") : join(hashRoot, "nona");
-            if (!existsSync(entry)) throw new Error("Build matching profile compiler first: " + entry);
-            compilers.push({name: `${mode}-${host}`, host, revision: expected,
-                kind: mode === "untouched" ? "uninstrumented-revision-build" : "diagnostic",
-                command: host === "source" ? [process.execPath, entry] : [entry],
-                hashRoot, buildHash: hashTree(hashRoot).sha256,
+            const entry =
+                host === "source"
+                    ? join(hashRoot, "cli.js")
+                    : join(hashRoot, "nona");
+            if (!existsSync(entry))
+                throw new Error(
+                    "Build matching profile compiler first: " + entry,
+                );
+            compilers.push({
+                name: `${mode}-${host}`,
+                host,
+                revision: expected,
+                kind:
+                    mode === "untouched"
+                        ? "uninstrumented-revision-build"
+                        : "diagnostic",
+                command:
+                    host === "source" ? [process.execPath, entry] : [entry],
+                hashRoot,
+                buildHash: hashTree(hashRoot).sha256,
                 profile: mode === "on",
-                ...(mode === "untouched" ? {} : {baseline: `${mode === "on" ? "off" : "untouched"}-${host}`, patch: {before: patch.before.sha256, after: patch.after.sha256, runtime: patch.runtimeSha256}}),
+                ...(mode === "untouched"
+                    ? {}
+                    : {
+                          baseline: `${mode === "on" ? "off" : "untouched"}-${host}`,
+                          patch: {
+                              before: patch.before.sha256,
+                              after: patch.after.sha256,
+                              runtime: patch.runtimeSha256,
+                              memoryProtocol: patch.memoryProtocol,
+                              memoryDiagnosticFields:
+                                  patch.memoryDiagnosticFields,
+                          },
+                      }),
             });
         }
     }
@@ -178,13 +235,24 @@ export function prepareProfiles(directory, expected) {
     directory = resolve(directory);
     const config = {
         schemaVersion: 1,
-        diagnostics: {kind: "current-function-costs", revision: expected, directory},
-        provenance: {issue: "https://github.com/nona-friends/nona/issues/738", scope: "Opt-in attribution and per-attempt overhead; not production speed measurements"},
+        diagnostics: {
+            kind: "current-function-costs",
+            revision: expected,
+            directory,
+        },
+        provenance: {
+            issue: "https://github.com/nona-friends/nona/issues/738",
+            scope: "Opt-in attribution and per-attempt overhead; not production speed measurements",
+        },
         compilers: profileCompilers(directory, expected),
         cases: comparisonWorkloads(join(directory, "profile-inputs")),
-        budgets: [300], repetitions: 1,
+        budgets: [300],
+        repetitions: 1,
     };
-    writeFileSync(join(directory, "profile-config.json"), JSON.stringify(config, null, 2));
+    writeFileSync(
+        join(directory, "profile-config.json"),
+        JSON.stringify(config, null, 2),
+    );
     return config;
 }
 

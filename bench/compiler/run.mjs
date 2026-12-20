@@ -88,9 +88,20 @@ export function planAttempts(compilers, cases, budgets, repetitions) {
 
 export function validateComparisonPlan(config) {
     if (config.diagnostics) {
-        if (config.comparison || config.observation || config.diagnostics.kind !== "current-function-costs" ||
-            config.repetitions !== 1 || JSON.stringify(config.budgets) !== "[300]" ||
-            JSON.stringify(config.compilers) !== JSON.stringify(profileCompilers(config.diagnostics.directory, config.diagnostics.revision)))
+        if (
+            config.comparison ||
+            config.observation ||
+            config.diagnostics.kind !== "current-function-costs" ||
+            config.repetitions !== 1 ||
+            JSON.stringify(config.budgets) !== "[300]" ||
+            JSON.stringify(config.compilers) !==
+                JSON.stringify(
+                    profileCompilers(
+                        config.diagnostics.directory,
+                        config.diagnostics.revision,
+                    ),
+                )
+        )
             throw new Error("Invalid separate diagnostic identity/plan");
     }
     if (!config.comparison) return;
@@ -299,19 +310,25 @@ export async function runSuite(config, outputDirectory) {
         (config.observation
             ? renderPgObservation(attempts, oracle, observation())
             : "") +
-        (config.diagnostics ? renderDiagnostics(diagnosticPairs(attempts, config.compilers)) : "");
+        (config.diagnostics
+            ? renderDiagnostics(diagnosticPairs(attempts, config.compilers))
+            : "");
     for (const [name, input] of cases) {
-        const cwd = config.comparison || config.diagnostics
-            ? join(out, "execution-work", "oracle", name)
-            : input.cwd;
-        if (config.comparison || config.diagnostics) mkdirSync(cwd, { recursive: true });
+        const cwd =
+            config.comparison || config.diagnostics
+                ? join(out, "execution-work", "oracle", name)
+                : input.cwd;
+        if (config.comparison || config.diagnostics)
+            mkdirSync(cwd, { recursive: true });
         oracle[name] = await measureAttempt({
             directory: join(out, "oracle", name),
             command: input.oracle,
             cwd,
             env: {
                 ...controlledEnvironment(join(out, "oracle-cache"), home),
-                ...(config.comparison || config.diagnostics ? { SCALE: "1" } : {}),
+                ...(config.comparison || config.diagnostics
+                    ? { SCALE: "1" }
+                    : {}),
             },
             timeoutSeconds: input.executionTimeout ?? 10,
         });
@@ -385,10 +402,12 @@ export async function runSuite(config, outputDirectory) {
         };
         if (existsSync(output)) record.outputSha256 = hashFile(output);
         if (successful(build) && record.outputExists) {
-            const cwd = config.comparison || config.diagnostics
-                ? join(out, "execution-work", String(i))
-                : input.cwd;
-            if (config.comparison || config.diagnostics) mkdirSync(cwd, { recursive: true });
+            const cwd =
+                config.comparison || config.diagnostics
+                    ? join(out, "execution-work", String(i))
+                    : input.cwd;
+            if (config.comparison || config.diagnostics)
+                mkdirSync(cwd, { recursive: true });
             record.execution = await measureAttempt({
                 directory: join(directory, "execution"),
                 command: [output, ...(input.executionArgs ?? [])],
@@ -398,31 +417,55 @@ export async function runSuite(config, outputDirectory) {
                         join(out, "execution-cache"),
                         home,
                     ),
-                    ...(config.comparison || config.diagnostics ? { SCALE: "1" } : {}),
+                    ...(config.comparison || config.diagnostics
+                        ? { SCALE: "1" }
+                        : {}),
                 },
                 timeoutSeconds: input.executionTimeout ?? 10,
             });
-            record.validated = config.comparison || config.diagnostics
-                ? validateWorkload(record.execution, input.validation)
-                : compareResults(record.execution, oracle[attempt.caseName]);
+            record.validated =
+                config.comparison || config.diagnostics
+                    ? validateWorkload(record.execution, input.validation)
+                    : compareResults(
+                          record.execution,
+                          oracle[attempt.caseName],
+                      );
             if (config.comparison || config.diagnostics)
                 rmSync(cwd, { recursive: true, force: true });
         }
         if (existsSync(trace)) {
-            try { record.profile = summarizeTrace(readFileSync(trace, "utf8")); }
-            catch (error) { record.profileError = String(error); }
+            try {
+                record.profile = summarizeTrace(readFileSync(trace, "utf8"));
+            } catch (error) {
+                record.profileError = String(error);
+            }
             if (record.profile) {
                 save(join(directory, "profile.json"), record.profile);
-                writeFileSync(join(directory, "profile.md"), renderProfile(record.profile));
+                writeFileSync(
+                    join(directory, "profile.md"),
+                    renderProfile(record.profile),
+                );
                 const p = record.profile;
-                record.profile = {complete: p.complete, completedSpans: p.spans.length,
-                    phases: p.phases, categories: p.categories,
-                    memoryKinds: [...new Set(p.spans.map((s) => s.memory?.kind).filter(Boolean))],
-                    open: p.open.length, truncatedTail: p.truncatedTail, dropped: p.dropped};
+                record.profile = {
+                    complete: p.complete,
+                    completedSpans: p.spans.length,
+                    phases: p.phases,
+                    categories: p.categories,
+                    memoryKinds: [
+                        ...new Set(
+                            p.spans.map((s) => s.memory?.kind).filter(Boolean),
+                        ),
+                    ],
+                    open: p.open.length,
+                    truncatedTail: p.truncatedTail,
+                    dropped: p.dropped,
+                    diagnosticFailures: p.diagnosticFailures,
+                };
             }
         }
         if (compiler.profile && !record.profile?.complete)
-            record.profileError ??= "Missing or incomplete diagnostic trace (buffer may be lost on fatal exit/timeout)";
+            record.profileError ??=
+                "Missing or incomplete diagnostic trace (buffer may be lost on fatal exit/timeout)";
         save(join(directory, "attempt.json"), record);
         attempts.push(record);
         // Incremental report and receipts survive a later timeout/job cancellation.
@@ -524,7 +567,11 @@ export async function runSuite(config, outputDirectory) {
         });
     }
     save(join(out, "overheads.json"), overheads);
-    if (config.diagnostics) save(join(out, "diagnostics.json"), diagnosticPairs(attempts, config.compilers));
+    if (config.diagnostics)
+        save(
+            join(out, "diagnostics.json"),
+            diagnosticPairs(attempts, config.compilers),
+        );
     const finalInputs = Object.fromEntries(
         [...cases].map(([name, input]) => [name, hashTree(input.root).sha256]),
     );
@@ -540,7 +587,12 @@ export async function runSuite(config, outputDirectory) {
     const ok =
         complete &&
         attempts.every(acceptableAttempt) &&
-        (!config.diagnostics || diagnosticPairs(attempts, config.compilers).every((p) => p.valid)) &&
+        (!(config.comparison || config.diagnostics) ||
+            attempts.every((a) => successful(a) && a.validated)) &&
+        (!config.diagnostics ||
+            diagnosticPairs(attempts, config.compilers).every(
+                (p) => p.valid,
+            )) &&
         (!config.comparison ||
             attempts.every(
                 (a) =>

@@ -327,12 +327,16 @@ diagnosticTest(
     },
 );
 
-diagnosticTest("compiler counter snapshots are cumulative and leave heap census fields untouched", () => {
-    const previous = process.env.NONA_MEMORY_DIAGNOSTICS;
-    configureDiagnostics();
-    const index = (name: (typeof fields)[number]) => fields.indexOf(name) * 2;
-    try {
-        const run = runOnHost(`
+diagnosticTest(
+    "compiler counter snapshots are cumulative and leave heap census fields untouched",
+    () => {
+        const previous = process.env.NONA_MEMORY_DIAGNOSTICS;
+        configureDiagnostics();
+        const index = (name: (typeof fields)[number]) =>
+            fields.indexOf(name) * 2;
+        try {
+            const run = runOnHost(
+                `
             const out=new Uint32Array(${fields.length * 2}), snap=globalThis.__nonaMemoryDiagnostic;
             const value=(i)=>out[i]+4294967296*out[i+1];
             snap(out,0);
@@ -350,12 +354,24 @@ diagnosticTest("compiler counter snapshots are cumulative and leave heap census 
             snap(out,4);
             if(value(${index("managedRequestedTotal")})<=inner)throw new Error('enclosing counter reset');
             if(value(${index("allocatedRequested")})!==census)throw new Error('unexpected census');
-            console.log(text.length,more.length,value(${index("gcCollections")})===globalThis.__nonaGcCount());
-        `, {gcStress: false});
-        assert.equal(run.status, 0, run.stderr);
-        assert.equal(run.stdout, "2008 2023 true\n");
-    } finally {
-        if (previous === undefined) delete process.env.NONA_MEMORY_DIAGNOSTICS;
-        else process.env.NONA_MEMORY_DIAGNOSTICS = previous;
-    }
-});
+            const collections=value(${index("gcCollections")});
+            snap(out,4);
+            if(value(${index("gcCollections")})!==collections)throw new Error('counter snapshot collected');
+            snap(out,3);
+            snap(out,4);
+            console.log(text.length,more.length,value(${index("gcCollections")})>=collections+1);
+            snap(out,1);
+            snap(out,4);
+            if(value(${index("managedRequestedTotal")})!==0 || value(${index("nativeRequestedTotal")})!==0)throw new Error('reset counters disagree');
+        `,
+                { gcStress: false },
+            );
+            assert.equal(run.status, 0, run.stderr);
+            assert.equal(run.stdout, "2008 2023 true\n");
+        } finally {
+            if (previous === undefined)
+                delete process.env.NONA_MEMORY_DIAGNOSTICS;
+            else process.env.NONA_MEMORY_DIAGNOSTICS = previous;
+        }
+    },
+);
