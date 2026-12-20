@@ -22,7 +22,7 @@ node --test --test-concurrency=1 dist/tests/polymorphic-read-cache.test.js
 
 The benchmark compiles four controls with `compile(source, {fileName,
 target, propertyCache: {strategy: 2 | 4 | 8 | "adaptive", diagnostics}})`.
-Diagnostics are opt-in to this compiler API; production images have no
+Diagnostics require explicit opt-in. Production images have no
 diagnostic instructions or arrays. Each timed process visits
 `1, 2, 3, 4, 5, 8, 2, 1` shapes at the **same** read site. Each phase uses
 120 receivers, each read 10,000 times; all return **8,400,000**. There are
@@ -31,7 +31,12 @@ take seven samples per phase; diagnostic builds take one and are never
 used to infer production timings. `--paired` alternates baseline/adaptive
 process order for six pairs of 1-then-3-shape phases.
 
-The API's diagnostic stderr report uses the existing exit statistics
+When combined with `profile`, diagnostics go to the
+[optimized profile](optimized-profiles.md#optional-correlations) as bounded
+numeric records. The corresponding CLI option is `--profile-cache`.
+Only standalone cache diagnostics print labels containing keys and paths.
+
+Without profiling, the API's diagnostic stderr report uses the existing exit statistics
 printer, also when combined with `callStats`. Each nonzero counter names
 its cache record (including realm prefix), source script and UTF-16 member-expression offset, emitted function,
 block, operation and property key. Source script metadata travels with the

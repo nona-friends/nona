@@ -1,4 +1,6 @@
 import type { NamedFragment, NativeProgram } from "../machine/model.js";
+import type { Assembler } from "./assembler.js";
+import type { FunctionProfile } from "./profile.js";
 import type { FunctionIR } from "../../ir/model.js";
 import {
     readCacheEvents,
@@ -12,6 +14,7 @@ export function appendReadCache(
     context: {
         fragments: NamedFragment[];
         options: { propertyCache?: ReadCacheOptions };
+        profile?: FunctionProfile;
         sourceName?: string;
         scripts?: string[];
     },
@@ -39,7 +42,11 @@ export function appendReadCache(
         fixups: [],
         symbols: {},
     });
-    if (options?.diagnostics) {
+    if (options?.diagnostics && context.profile) {
+        const site = context.profile.blocks.get(block)?.reads.get(index);
+        if (site === undefined) throw new Error("Missing profile read site");
+        context.profile.reads.push({ site, cache });
+    } else if (options?.diagnostics) {
         const source = fn.id.startsWith("js.regexpVm.")
             ? "<runtime-prelude>"
             : context.scripts?.[op.sourceScript ?? 0] ||
@@ -50,6 +57,59 @@ export function appendReadCache(
         context.fragments.push(readCacheMetadata(cache, site));
     }
     return cache;
+}
+
+export interface ProfileRead {
+    site: number;
+    cache: string;
+}
+
+// Keep the relocation table private. Only contiguous event counters go to
+// disk, excluding the cache's pointers, shape history and diagnostic labels.
+export function readCacheSnapshot(
+    program: NativeProgram,
+    options: ReadCacheOptions,
+    reads: ProfileRead[],
+) {
+    const stride = readCacheEvents.length * 8;
+    if (reads.length) {
+        const addend = readCacheLayout(options).diagnostic;
+        program.fragments.push({
+            name: "profile.reads",
+            section: ".rdata",
+            alignment: 8,
+            bytes: new Uint8Array(8 * reads.length),
+            symbols: {},
+            fixups: reads.map(({ cache }, i) => ({
+                offset: 8 * i,
+                kind: "va64",
+                target: cache,
+                addend,
+            })),
+        });
+    }
+    return {
+        size: stride * reads.length,
+        emit(a: Assembler, offset: number) {
+            if (!reads.length) return;
+            const loop = a.unique("readCounters");
+            a.lea("r8", { rip: "profile.reads" });
+            a.lea("r9", { rip: "profile.counts" });
+            a.add("r9", offset);
+            a.mov("r10", reads.length);
+            a.label(loop);
+            a.load("r11", { base: "r8" });
+            for (let disp = 0; disp < stride; disp += 8) {
+                a.load("rax", { base: "r11", disp });
+                a.store({ base: "r9", disp }, "rax");
+            }
+            a.add("r8", 8);
+            a.add("r9", stride);
+            a.sub("r10", 1);
+            a.cmp("r10", 0);
+            a.jcc("ne", loop);
+        },
+    };
 }
 
 /** Metadata is kept out of production images; it names the actual emitted site. */

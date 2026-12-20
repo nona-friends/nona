@@ -1,5 +1,6 @@
 import { sha256 } from "../backend/macho/sha256.js";
 import type { Target } from "../target.js";
+import { cacheableName } from "../shape-limits.js";
 import { nonaVersion } from "../version.js";
 import type { ModuleIR, ProfileOrigin, ProfileSpan } from "./model.js";
 import { backedges } from "./typed-loops.js";
@@ -12,6 +13,7 @@ export function sourceDigest(text: string): string {
 
 type Point =
     | { kind: "entry" }
+    | { kind: "read"; before: number }
     | { kind: "call"; before: number; expected?: number }
     | { kind: "inline"; target: number; to: number }
     | { kind: "inline"; target: number; before: number }
@@ -35,6 +37,24 @@ export interface ProfileMap {
     sites: ProfileSite[];
 }
 
+export interface ProfileDiagnostics {
+    version: 1;
+    epochs: boolean;
+    cache?: { version: number; sites: number[]; omitted: number };
+}
+
+// Physical cache emission order is established after the IR build ID.
+// Bind that order and the optional table sizes to this particular map.
+export function diagnosticLayoutId(
+    buildId: string,
+    capacity: number,
+    { version, epochs, cache }: ProfileDiagnostics,
+) {
+    return sourceDigest(
+        JSON.stringify({ buildId, capacity, version, epochs, cache }),
+    );
+}
+
 // Select fields explicitly. A coverage range also contains the function name.
 function span({ script, start, end }: ProfileSpan): ProfileSpan {
     return { script, start, end };
@@ -46,6 +66,7 @@ export function planProfile(
     digests: string[],
     target: Target,
     options: { inline: boolean; arrayPipelines: boolean; module: boolean },
+    reads = false,
 ): ProfileMap {
     const targets = new Map(ir.functions.map((fn, index) => [fn.id, index]));
     const sites: ProfileSite[] = [];
@@ -71,6 +92,16 @@ export function planProfile(
         for (const block of fn.blocks) {
             const { id, terminator: t } = block;
             for (const [before, op] of block.operations.entries()) {
+                if (
+                    reads &&
+                    (op.kind === "superGet" ||
+                        (op.kind === "property" && op.operation === "get")) &&
+                    op.keyName !== undefined &&
+                    (cacheableName(op.keyName) ||
+                        (op.kind === "property" && op.keyName === "length"))
+                ) {
+                    add(id, op.profile ?? location, { kind: "read", before });
+                }
                 if (
                     op.kind !== "invoke" &&
                     op.kind !== "invokeArray" &&

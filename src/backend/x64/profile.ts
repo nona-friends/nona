@@ -1,17 +1,27 @@
 import type { FunctionIR, ModuleIR } from "../../ir/model.js";
-import type { ProfileSite } from "../../ir/profile.js";
+import {
+    diagnosticLayoutId,
+    type ProfileDiagnostics,
+    type ProfileSite,
+} from "../../ir/profile.js";
 import { RuntimeBuilder, slot } from "../../runtime/abi.js";
 import { BoundDataLayout } from "../../runtime/bound-layout.js";
 import { FunctionKind, FunctionLayout } from "../../runtime/functions.js";
 import { ObjectLayout } from "../../runtime/object-layout.js";
 import type { NativeProgram } from "../machine/model.js";
 import type { Assembler, Mem } from "./assembler.js";
+import {
+    readCacheEventVersion,
+    type ReadCacheOptions,
+} from "../../runtime/read-cache-layout.js";
+import { readCacheSnapshot, type ProfileRead } from "./read-cache-report.js";
 import { addExitFile } from "./coverage.js";
 
 export interface ProfileOptions {
     directory: string;
     /** Maximum distinct (site, target) pairs. A power of two up to 65536. */
     capacity?: number;
+    /** Last observed GC epoch per recorded pair. */ epochs?: boolean;
 }
 const maxCapacity = 65536;
 const unknown = 0xffffffff;
@@ -42,30 +52,41 @@ export function profileOptionError(options: {
 }
 
 interface BlockProfile {
+    reads: Map<number, number>;
     calls: Map<number, ProfileSite>;
     before: Map<number, ProfileSite[]>;
     edges: Map<number, ProfileSite[]>;
 }
 export interface FunctionProfile {
     entry: ProfileSite;
+    reads: ProfileRead[];
     blocks: Map<number, BlockProfile>;
 }
 
 // Key by the actual function, so the independently lowered runtime prelude
 // never receives a user site (including on a cold base-cache build).
-export function indexProfile(module: ModuleIR) {
+export function indexProfile(module: ModuleIR, reads: ProfileRead[]) {
     const profiles = new Map<FunctionIR, FunctionProfile>();
     for (const site of module.profile!.sites) {
         const fn = module.functions[site.owner]!;
         if (site.kind === "entry") {
-            profiles.set(fn, { entry: site, blocks: new Map() });
+            profiles.set(fn, { reads, entry: site, blocks: new Map() });
             continue;
         }
         const { blocks } = profiles.get(fn)!;
         let block = blocks.get(site.block);
         if (!block) {
-            block = { calls: new Map(), before: new Map(), edges: new Map() };
+            block = {
+                reads: new Map(),
+                calls: new Map(),
+                before: new Map(),
+                edges: new Map(),
+            };
             blocks.set(site.block, block);
+        }
+        if (site.kind === "read") {
+            block.reads.set(site.before, site.id);
+            continue;
         }
         if (site.kind === "call") {
             block.calls.set(site.before, site);
@@ -193,9 +214,8 @@ function emitTargets(
 
 // Fixed-size open addressing with bounded probes even when completely full.
 // Empty keys are zero. A saturated count never wraps back to zero.
-function emitCounters(b: RuntimeBuilder, capacity: number) {
-    const size = 16 + 16 * capacity;
-    b.data("profile.counts", new Uint8Array(size), ".data");
+function emitCounters(b: RuntimeBuilder, capacity: number, epochs: boolean) {
+    const epochOffset = 16 + 16 * capacity;
     b.raw("profile.count", (a) => {
         const probe = a.unique("probe"),
             hit = a.unique("hit"),
@@ -235,6 +255,13 @@ function emitCounters(b: RuntimeBuilder, capacity: number) {
         a.jcc("e", drop);
         a.add("rax", 1);
         a.store({ base: "r10", disp: 24 }, "rax");
+        if (epochs) {
+            // R8 still holds the bucket index. Each epoch takes eight bytes.
+            a.shl("r8", 3);
+            a.add("r8", "r11");
+            a.load("rax", { rip: "rt.gcEpoch" });
+            a.store({ base: "r8", disp: epochOffset }, "rax");
+        }
         a.ret();
         a.label(drop);
         a.mov("rax", 1);
@@ -247,13 +274,15 @@ function emitCounters(b: RuntimeBuilder, capacity: number) {
         a.label(done);
         a.ret();
     });
-    return size;
+    return epochOffset + (epochs ? 8 * (capacity + 1) : 0);
 }
 
 export function addProfile(
     module: ModuleIR,
     program: NativeProgram,
     options: ProfileOptions,
+    cache: ReadCacheOptions = {},
+    reads: ProfileRead[] = [],
 ): NativeProgram {
     const map = module.profile!;
     const capacity =
@@ -264,8 +293,39 @@ export function addProfile(
         );
     const b = new RuntimeBuilder();
     emitTargets(b, module, program);
-    const size = emitCounters(b, capacity);
-    const json = new TextEncoder().encode(JSON.stringify(map));
+    const epochs = !!options.epochs;
+    const offset = emitCounters(b, capacity, epochs);
+    const selected = reads.slice(0, capacity);
+    const snapshot = readCacheSnapshot(program, cache, selected);
+    const size = offset + snapshot.size;
+    b.data("profile.counts", new Uint8Array(size), ".data");
+    const diagnostics: ProfileDiagnostics | undefined =
+        epochs || cache.diagnostics
+            ? {
+                  version: 1,
+                  epochs,
+                  cache: cache.diagnostics
+                      ? {
+                            version: readCacheEventVersion,
+                            sites: selected.map((r) => r.site),
+                            omitted: reads.length - selected.length,
+                        }
+                      : undefined,
+              }
+            : undefined;
+    const json = new TextEncoder().encode(
+        JSON.stringify({
+            ...map,
+            diagnostics: diagnostics && {
+                ...diagnostics,
+                layoutId: diagnosticLayoutId(
+                    map.buildId,
+                    capacity,
+                    diagnostics,
+                ),
+            },
+        }),
+    );
     const header = new Uint8Array(16 + json.length);
     header.set(new TextEncoder().encode("NONAPRF1"));
     const view = new DataView(header.buffer);
@@ -292,6 +352,12 @@ export function addProfile(
             a.load("rax", slot(48), 32);
             a.cmp("rax", header.length);
             a.jcc("ne", close);
+            if (epochs) {
+                a.load("rax", { rip: "rt.gcEpoch" });
+                a.lea("r11", { rip: "profile.counts" });
+                a.store({ base: "r11", disp: offset - 8 }, "rax");
+            }
+            snapshot.emit(a, offset);
             a.lea("rdx", { rip: "profile.counts" });
             a.mov("r8", size);
             write(a);

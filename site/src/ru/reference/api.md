@@ -38,6 +38,17 @@ writeFileSync("app", result.image, { mode: 0o755 });
 | `unhandledRejections`               | `'throw' \| 'ignore'`    | Завершает ли необработанный отказ Promise программу с ошибкой (по умолчанию `'throw'`).                             |
 | `scriptPrelude`, `realms`, `agents` | —                        | Параметры, которые использует обвязка Test262.                                                                      |
 
+#### Профили оптимизированного кода
+
+`profile: { directory, capacity?, epochs? }` — Сохраняет счётчики оптимизированной программы в существующий каталог. Параметр `propertyCache: { diagnostics: true }` добавляет события кэша.
+
+```js
+import { readProfile, topSites } from "./dist/src/profile-reader.js";
+
+const profile = readProfile("profiles/profile-123-456.bin");
+if (profile.complete) console.log(topSites(profile, 10));
+```
+
 ### `CompileResult`
 
 ```ts

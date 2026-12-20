@@ -20,6 +20,7 @@ export { importMetaFields } from "./lower/expressions.js";
 export interface LowerOptions {
     /** Retain source provenance and plan sites on the final IR. No instrumentation. */
     profile?: boolean;
+    profileReads?: boolean;
     /** Inline small known callees (src/ir/inline.ts); off for coverage and call statistics, which count calls. */
     inline?: boolean;
     /** Fuse proven numeric array pipelines; disabled when calls are observed. */
@@ -287,6 +288,7 @@ export function lower(
                 arrayPipelines: options.arrayPipelines !== false,
                 module: !!bound.ast.module,
             },
+            options.profileReads,
         );
     return optimized;
 }
@@ -387,7 +389,8 @@ class ProfileLowerer extends Lowerer {
             op.kind === "invoke" ||
             op.kind === "invokeArray" ||
             op.kind === "constructForward" ||
-            op.kind === "property"
+            op.kind === "property" ||
+            op.kind === "superGet"
         )
             op.profile = this.origin(this.profileSpan);
         super.emit(op);

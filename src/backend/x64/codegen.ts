@@ -1,4 +1,4 @@
-import { addReadCacheReport } from "./read-cache-report.js";
+import { addReadCacheReport, type ProfileRead } from "./read-cache-report.js";
 import type { ReadCacheOptions } from "../../runtime/read-cache-layout.js";
 import { createAssembler, currentNativeTarget } from "../machine/context.js";
 import {
@@ -114,9 +114,13 @@ export function generate(
         const error = profileOptionError(options);
         if (error || !module.profile)
             throw new Error(error ?? "Missing optimized profile map");
-        return addReadCacheReport(
-            addProfile(module, generateImage(module, options), options.profile),
-            options.propertyCache ?? {},
+        const reads: ProfileRead[] = [];
+        return addProfile(
+            module,
+            generateImage(module, options, reads),
+            options.profile,
+            options.propertyCache,
+            reads,
         );
     }
     if (!options.callStats && !options.coverage)
@@ -218,6 +222,7 @@ function generateImage(
         profile?: ProfileOptions;
         listing?: boolean;
     } = {},
+    reads: ProfileRead[] = [],
 ): NativeProgram {
     const userGlobalCount = module.globalCount;
     const rejectionPolicy = options.unhandledRejections ?? "throw";
@@ -461,7 +466,7 @@ function generateImage(
         });
         return name;
     };
-    const profiles = options.profile ? indexProfile(module) : undefined;
+    const profiles = options.profile ? indexProfile(module, reads) : undefined;
     const globalProperties = module.globalProperties ?? [];
     if (!base) {
         preludeFunctions().forEach((fn) => emitFunction(fn));
@@ -1249,7 +1254,10 @@ function generateImage(
         entry.ret();
         finish(entry, "entry", entryFrame, p);
     } else {
-        if (options.callStats || options.propertyCache?.diagnostics)
+        if (
+            options.callStats ||
+            (!options.profile && options.propertyCache?.diagnostics)
+        )
             entry.call("rt.callStatsReport");
         entry.call("rt.runExitHook");
         entry.call("rt.dispose");

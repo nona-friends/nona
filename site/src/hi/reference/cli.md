@@ -6,7 +6,7 @@
 Nona 0.38.0 — JavaScript subset to native executables
 Usage: nona build <input.js|package directory> -o <output> [--target win32-x64|linux-x64|linux-arm64|win32-arm64|darwin-x64|darwin-arm64|freebsd-x64|openbsd-x64] [--module]
        [--conditions name]... [--full-runtime] [--link part,...] [--print-link]
-       [--call-stats] [--coverage dir] [--profile dir] [--print-asm]
+       [--call-stats] [--coverage dir] [--profile dir [--profile-cache] [--profile-epochs]] [--print-asm]
        [--subsystem console|windows] [--icon app.ico] [--manifest app.manifest]
        [--version-info version.json]
        (.mjs inputs are compiled as modules)
@@ -35,6 +35,16 @@ Usage: nona build <input.js|package directory> -o <output> [--target win32-x64|l
 | `--version`          | —                                               | कंपाइलर का वर्ज़न छापें।                                                                                                                                                                                                                                                |
 
 `--conditions` को छोड़कर हर विकल्प एक बार ही आ सकता है। रिसोर्स फ़ॉर्मैट के लिए [Windows एक्ज़ीक्यूटेबल](/hi/reference/windows-executables) देखें।
+
+## ऑप्टिमाइज़ किए गए कोड की प्रोफ़ाइल
+
+कैश की घटनाओं के लिए `--profile-cache` या गार्बेज कलेक्शन के चक्रों के लिए `--profile-epochs` जोड़ें। प्रोग्राम चलाने के बाद उदाहरण में दिए गए फ़ाइल नाम की जगह बनी हुई फ़ाइल का नाम लिखें।
+
+```sh
+node scripts/profile-report.mjs profiles/profile-123-456.bin --top 10
+```
+
+एग्ज़िट कोड 2 का मतलब है कि गिनती अधूरी है।
 
 ## इनपुट और आउटपुट
 

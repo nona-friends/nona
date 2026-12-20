@@ -209,7 +209,7 @@ See [the planner](../src/ir/profile.ts) and
 `nona build app.js -o app --profile dir` embeds the optimized map and a
 bounded table in the program. The directory must already exist. The CLI
 resolves it at build time. The compiler API takes
-`profile: { directory, capacity? }`. Profiling requires a single agent
+`profile: { directory, capacity?, epochs? }`. Profiling requires a single agent
 and excludes `--coverage` and `--call-stats`. Those two modes can still
 run together. Ordinary images and cached runtime bases omit the map,
 counter code, table and writer.
@@ -239,6 +239,11 @@ padding between these fields.
 4. Exactly `capacity` rows, each containing target (u32), site ID plus
    one (u32) and count (u64). All-zero rows are empty. Row order has no
    meaning. An absent pair has no recorded hits.
+5. Only if declared in the map, the [diagnostic sections](optimized-profiles.md#optional-correlations)
+   follow the table. These hold GC epoch samples and numeric cache counters.
+   Cache diagnostics add `read` sites to the optimized layout before hashing.
+   The backend associates each emitted cache with its owner's block and
+   operation index. Only the diagnostic section counts these reads.
 
 Entry, inline and mapped call targets use function indices. Builtin and
 prelude code uses opaque IDs with the high bit set, local to the linked

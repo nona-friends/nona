@@ -6,7 +6,7 @@
 Nona 0.38.0 — JavaScript subset to native executables
 Usage: nona build <input.js|package directory> -o <output> [--target win32-x64|linux-x64|linux-arm64|win32-arm64|darwin-x64|darwin-arm64|freebsd-x64|openbsd-x64] [--module]
        [--conditions name]... [--full-runtime] [--link part,...] [--print-link]
-       [--call-stats] [--coverage dir] [--profile dir] [--print-asm]
+       [--call-stats] [--coverage dir] [--profile dir [--profile-cache] [--profile-epochs]] [--print-asm]
        [--subsystem console|windows] [--icon app.ico] [--manifest app.manifest]
        [--version-info version.json]
        (.mjs inputs are compiled as modules)
@@ -38,6 +38,16 @@ The released `nona` executable takes these arguments. From a clone of the reposi
 | `--version`          | —                                               | Print the compiler version.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
 
 Each option except `--conditions` may appear once. See [Windows executables](/reference/windows-executables) for the resource formats.
+
+## Optimized profiles
+
+Add `--profile-cache` for cache events or `--profile-epochs` for GC epochs. After running the executable, replace the example file name with the one produced.
+
+```sh
+node scripts/profile-report.mjs profiles/profile-123-456.bin --top 10
+```
+
+Exit code 2 means the counts are partial.
 
 ## Input and output
 

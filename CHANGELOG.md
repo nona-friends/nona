@@ -3,7 +3,9 @@
 ## Unreleased
 
 - Add `--profile dir` to collect bounded, build-specific counts of function
-  entries, call targets, guarded paths and loop backedges with inlining enabled
+  entries, call targets, guarded paths and loop backedges with inlining enabled.
+  [Rank sites](docs/optimized-profiles.md) with `scripts/profile-report.mjs`
+  and optionally correlate cache events and GC epochs
   ([#743](https://github.com/nona-friends/nona/issues/743)).
 
 - Stabilize the fetch memory CI witness across allocator startup growth without

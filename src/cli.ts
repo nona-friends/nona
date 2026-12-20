@@ -31,7 +31,7 @@ const help =
     supportedNativeTargets.join("|") +
     "] [--module]\n" +
     "       [--conditions name]... [--full-runtime] [--link part,...] [--print-link]\n" +
-    "       [--call-stats] [--coverage dir] [--profile dir] [--print-asm]\n" +
+    "       [--call-stats] [--coverage dir] [--profile dir [--profile-cache] [--profile-epochs]] [--print-asm]\n" +
     "       [--subsystem console|windows] [--icon app.ico] [--manifest app.manifest]\n" +
     "       [--version-info version.json]\n       (.mjs inputs are compiled as modules)\n       nona --help | --version\n";
 function canonical(path: string): string {
@@ -105,6 +105,8 @@ export function main(args: string[]): number {
                 flag === "--module" ||
                 flag === "--full-runtime" ||
                 flag === "--call-stats" ||
+                flag === "--profile-cache" ||
+                flag === "--profile-epochs" ||
                 flag === "--print-asm" ||
                 flag === "--print-link"
             ) {
@@ -115,7 +117,7 @@ export function main(args: string[]): number {
                 else if (flag === "--call-stats") callStats = true;
                 else if (flag === "--print-asm") printAsm = true;
                 else if (flag === "--print-link") printLink = true;
-                else fullRuntime = true;
+                else if (flag === "--full-runtime") fullRuntime = true;
                 i--;
                 continue;
             }
@@ -174,6 +176,13 @@ export function main(args: string[]): number {
                 subsystem = value;
             } else target = value;
         }
+        if (
+            !profile &&
+            (seen.has("--profile-cache") || seen.has("--profile-epochs"))
+        )
+            throw new Error(
+                "--profile-cache and --profile-epochs require --profile dir",
+            );
         // --print-asm and --print-link alone only print; with -o they also write the executable.
         if (!outputArg && !printAsm && !printLink)
             throw new Error("Output is required (-o <output>)");
@@ -266,7 +275,15 @@ export function main(args: string[]): number {
             ...(callStats ? { callStats } : {}),
             ...(printAsm ? { printAsm } : {}),
             ...(profile !== undefined
-                ? { profile: { directory: resolve(profile) } }
+                ? {
+                      profile: {
+                          directory: resolve(profile),
+                          epochs: seen.has("--profile-epochs"),
+                      },
+                  }
+                : {}),
+            ...(seen.has("--profile-cache")
+                ? { propertyCache: { diagnostics: true } }
                 : {}),
             ...(coverage !== undefined
                 ? {

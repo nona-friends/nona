@@ -6,7 +6,7 @@
 Nona 0.38.0 — JavaScript subset to native executables
 Usage: nona build <input.js|package directory> -o <output> [--target win32-x64|linux-x64|linux-arm64|win32-arm64|darwin-x64|darwin-arm64|freebsd-x64|openbsd-x64] [--module]
        [--conditions name]... [--full-runtime] [--link part,...] [--print-link]
-       [--call-stats] [--coverage dir] [--profile dir] [--print-asm]
+       [--call-stats] [--coverage dir] [--profile dir [--profile-cache] [--profile-epochs]] [--print-asm]
        [--subsystem console|windows] [--icon app.ico] [--manifest app.manifest]
        [--version-info version.json]
        (.mjs inputs are compiled as modules)
@@ -35,6 +35,16 @@ Usage: nona build <input.js|package directory> -o <output> [--target win32-x64|l
 | `--version`          | —                                               | 打印编译器版本。                                                                                                                                                                                                                |
 
 除 `--conditions` 外，每个选项最多出现一次。资源格式参见 [Windows 可执行文件](/zh/reference/windows-executables)。
+
+## 优化代码的性能分析
+
+添加 `--profile-cache` 记录缓存事件，或添加 `--profile-epochs` 记录垃圾回收周期。运行程序后，请将示例文件名替换为实际生成的文件名。
+
+```sh
+node scripts/profile-report.mjs profiles/profile-123-456.bin --top 10
+```
+
+退出码 2 表示计数不完整。
 
 ## 输入与输出
 

@@ -38,6 +38,17 @@ writeFileSync("app", result.image, { mode: 0o755 });
 | `unhandledRejections`               | `'throw' \| 'ignore'`    | هل يُفشل رفض Promise غير المعالَج البرنامج (الافتراضي `'throw'`).                                           |
 | `scriptPrelude` و`realms` و`agents` | —                        | خيارات يستخدمها إطار اختبارات Test262.                                                                      |
 
+#### تحليل أداء الشيفرة المحسّنة
+
+`profile: { directory, capacity?, epochs? }` — يحفظ عدادات الشيفرة المحسّنة في مجلد موجود. أضف `propertyCache: { diagnostics: true }` لتضمين أحداث ذاكرة التخزين المؤقت.
+
+```js
+import { readProfile, topSites } from "./dist/src/profile-reader.js";
+
+const profile = readProfile("profiles/profile-123-456.bin");
+if (profile.complete) console.log(topSites(profile, 10));
+```
+
 ### `CompileResult`
 
 ```ts

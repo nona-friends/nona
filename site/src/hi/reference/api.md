@@ -38,6 +38,17 @@ writeFileSync("app", result.image, { mode: 0o755 });
 | `unhandledRejections`               | `'throw' \| 'ignore'`    | क्या अनहैंडल्ड Promise rejection प्रोग्राम को विफल करता है (डिफ़ॉल्ट `'throw'`)।                                                   |
 | `scriptPrelude`, `realms`, `agents` | —                        | Test262 हार्नेस द्वारा उपयोग किए जाने वाले विकल्प।                                                                                 |
 
+#### ऑप्टिमाइज़ किए गए कोड की प्रोफ़ाइल
+
+`profile: { directory, capacity?, epochs? }` — ऑप्टिमाइज़ किए गए कोड की गिनती मौजूदा डायरेक्टरी में लिखता है। कैश की घटनाओं के लिए `propertyCache: { diagnostics: true }` जोड़ें।
+
+```js
+import { readProfile, topSites } from "./dist/src/profile-reader.js";
+
+const profile = readProfile("profiles/profile-123-456.bin");
+if (profile.complete) console.log(topSites(profile, 10));
+```
+
 ### `CompileResult`
 
 ```ts

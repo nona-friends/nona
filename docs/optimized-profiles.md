@@ -1,0 +1,170 @@
+# Profiling optimized native code
+
+Use a profile to find hot callers, inlined bodies and loop latches. Counts
+measure execution frequency. To measure elapsed time, run a separate build
+without instrumentation. Both builds use the same optimizer settings.
+
+## Collect and rank
+
+From a checkout built with `npm run build`, create a writable directory
+and compile for the host. For example, on Linux run
+
+```sh
+mkdir profiles
+node dist/cli.js build app.js -o app --profile profiles
+./app
+node scripts/profile-report.mjs profiles/profile-123-456.bin --top 10
+```
+
+On Windows use `-o app.exe` and run `.\app.exe`. Substitute the actual file
+name on either platform. The CLI resolves the directory at build time.
+Add `--profile-cache` and/or `--profile-epochs` to the build for optional
+diagnostics. Each requires `--profile dir`. Profiling supports one agent.
+It cannot be combined with `--coverage` or `--call-stats`, which still
+disable inlining and array pipeline fusion. Without profiling the native
+program contains no profile map, counters or profile writer.
+
+The native exit hook attempts a write on normal completion, runtime error
+or `process.exit()`. The program keeps its exit code and output. A missing
+directory, long path, failed write or abrupt termination can leave a missing
+or truncated file. Keep the process status and file together for each run.
+The file contains no indication of successful application termination.
+
+The Node report command accepts one file and an optional
+`--build-id <64 lowercase hex digits>` to pin a known map. It writes JSON
+to stdout. Exit status 0 indicates a full snapshot, 1 indicates invalid
+input with a diagnostic on stderr and no report, and 2 indicates a partial
+snapshot with `complete: false`. Check `dropped` (events) and `omitted`
+(cache records) before using a ranking. Increasing capacity may help.
+Counters and epochs are decimal strings, including values above 2⁵³.
+
+`sites` contains up to `--top N` observed sites (default 20), ordered by
+total count descending then numeric site ID ascending. Each site's
+`targets` uses the same order by count then target ID. `recorded` sums
+all retained counts before filtering. Different operations can count
+the same execution, for example a guard miss and the subsequent call.
+`reads` ranks cache records grouped by site separately, by the sum of
+their `reads` counters. Unavailable `reads` and `finalEpoch` are JSON null.
+
+## Compiler and reader APIs
+
+```js
+import { compile } from "./dist/src/compiler.js";
+import { readProfile, topSites } from "./dist/src/profile-reader.js";
+
+const result = compile("console.log(1)", {
+    fileName: "app.js",
+    target: "linux-x64",
+    profile: { directory: "profiles", capacity: 4096, epochs: true },
+    propertyCache: { diagnostics: true },
+});
+
+// After saving and running result.image, supply that run's file.
+function summarize(file, expectedBuildId) {
+    const profile = readProfile(file, expectedBuildId);
+    if (!profile.complete) throw new Error("Partial profile");
+    return topSites(profile, 10);
+}
+```
+
+`decodeProfile(bytes, expectedBuildId?)` accepts a Uint8Array. Both readers
+return the map, individual rows, totals and optional diagnostics with
+`bigint` counts. They throw on malformed data, mismatched identity or files
+over 64 MiB. Use the reader from the producing compiler version. For a
+known input, the expected ID is available from the matching lowered
+`ModuleIR.profile.buildId`. Keep the same module graph, target, optimizer
+switches and cache diagnostics setting when obtaining it.
+
+## Version 1 format
+
+All integers are unsigned little-endian. The file has no padding. There is
+no end marker. Exact length, including every declared optional section,
+establishes write completion. A version 1 file without diagnostics ends
+after the counter table.
+
+| Field           | Encoding                                                             |
+| --------------- | -------------------------------------------------------------------- |
+| Header          | ASCII `NONAPRF1`, u32 UTF-8 map byte length, u32 capacity            |
+| Map             | UTF-8 JSON, version 1                                                |
+| Loss            | u64 dropped count, u64 flag equal to 1 iff dropped is nonzero        |
+| Counters        | Exactly capacity rows of u32 target, u32 site ID plus one, u64 count |
+| Optional epochs | One u64 per counter slot in table order, then u64 exit epoch         |
+| Optional cache  | One vector per `diagnostics.cache.sites` element, in order           |
+
+The map contains `version`, native `target`, ordered `digests`, `sites`
+and `buildId`. Each script digest hashes the frontend source as UTF-8 with
+SHA-256. Script zero is the entry script or module prelude. Modules
+follow in graph order. Resolve `script` against `digests` and slice the
+matching local source by UTF-16 offsets `[start,end)`. Generated wrappers
+use frontend coordinates. Inline frames give the caller span and entered
+function index, innermost first. The map excludes source text, paths,
+keys, labels and addresses. Digests can still identify known sources.
+
+`sites[id]` identifies an operation in physical function `owner`, IR
+`block`, and, where applicable, operation index `before` or successor
+block `to`. The [planner](../src/ir/profile.ts) computes the lowercase
+SHA-256 build ID from compact JSON in compiler field order over
+`{nonaVersion, options, version, target, digests, sites}`. The reader tries
+the eight combinations of `inline`, `arrayPipelines` and `module` because
+v1 stores these booleans only in the hash. The ID covers IR layout.
+It neither authenticates the file nor identifies an individual execution.
+
+- `entry` counts physical entries with target equal to the owner.
+- `inline` counts selected guard successes and fused callbacks with the
+  mapped target. Inlined code retains the original source and caller chain.
+- `call` counts attempts before dispatch, including throws. `expected` is
+  a prediction. Bound functions resolve to underlying code. Closures can
+  share a target. Function indices identify entries. High-bit IDs are
+  opaque builtin or prelude targets valid only in the same linked image.
+  The reader can validate their namespace but has no native symbol table.
+- `fallback` counts transfers to generic paths. `backedge` counts taken
+  loop latches, excluding initial entry. Both use target `0xffffffff`,
+  also used by calls with unresolved or non-callable targets.
+- `read` identifies cache diagnostics only. It never occupies a counter slot.
+
+All-zero slots are empty. Occupied pairs are unique, with positive counts.
+The table uses a power of two from 1 to 65,536, defaulting to four times
+the site count rounded up and clamped to 256–65,536. After at most 16
+probes or when a count saturates, the event is dropped. The sticky flag
+and saturating u64 dropped total expose this loss. At the u64 maximum the
+total is a lower bound. Counts for missing pairs may be lost.
+
+## Optional correlations
+
+The map extension `diagnostics` has `version: 1`, boolean `epochs` and
+optional `cache`. Its `layoutId` hashes the compact JSON fields
+`{buildId, capacity, version, epochs, cache}` with SHA-256 to check the
+physical cache order and declared sizes against the build. Without the
+extension neither section is present.
+
+**Property caches (#715).** `cache` contains `version: 1`, an ordered list
+of numeric read site IDs in `sites`, and `omitted`. The writer snapshots
+the first capacity emitted user caches, skipping runtime preludes. Additional
+physical copies of a read may share its ID. Each vector contains 23 u64
+counters in [layout order](../src/runtime/read-cache-layout.ts), from
+`reads` through `generic` then `hit0` through `hit7`. The existing
+[cache event semantics](own-read-cache.md) apply, including independent
+shape counters per physical cache. Summed distinct counts can include
+the same shape more than once. These native diagnostic increments may
+wrap. The writer copies only counters, never pointers, keys, shape history
+or the standalone stderr labels. A missing vector cannot be inferred from
+a zero counter. The bounded snapshot does not reduce per-cache runtime
+diagnostic storage.
+
+**GC epochs (#722).** With `epochs: true` the last retained event for
+each pair samples `rt.gcEpoch`. Zero denotes an empty slot. Samples must
+be between 1 and the exit epoch inclusive. Epoch 1 precedes the first
+collection. Each new marking pass advances the epoch. The cache event
+`epochChanges` tracks shape invalidation separately.
+
+For future GC diagnostics, retain a unique run ID alongside both outputs
+in the collecting harness. Require matching run ID, build ID and the same
+agent's GC epoch convention. Join a pair's `lastEpoch` to the interval
+starting at that epoch, with epoch 1 representing startup. Reject cross-run
+or incompatible data. Leave unavailable intervals unmatched. Never assign
+the entire pair count to the last epoch or infer pause time from it. The
+profile requires no GC diagnostics file or external consumer.
+
+See the [reader tests](../tests/profile-reader.test.ts) and
+[native fixtures](../tests/profile.test.ts) for Node comparisons, GC
+stress, exit behavior and invalid input cases.

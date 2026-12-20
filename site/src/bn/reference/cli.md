@@ -6,7 +6,7 @@
 Nona 0.38.0 — JavaScript subset to native executables
 Usage: nona build <input.js|package directory> -o <output> [--target win32-x64|linux-x64|linux-arm64|win32-arm64|darwin-x64|darwin-arm64|freebsd-x64|openbsd-x64] [--module]
        [--conditions name]... [--full-runtime] [--link part,...] [--print-link]
-       [--call-stats] [--coverage dir] [--profile dir] [--print-asm]
+       [--call-stats] [--coverage dir] [--profile dir [--profile-cache] [--profile-epochs]] [--print-asm]
        [--subsystem console|windows] [--icon app.ico] [--manifest app.manifest]
        [--version-info version.json]
        (.mjs inputs are compiled as modules)
@@ -35,6 +35,16 @@ Usage: nona build <input.js|package directory> -o <output> [--target win32-x64|l
 | `--version`          | —                                               | কম্পাইলারের ভার্সন প্রিন্ট করে।                                                                                                                                                                                                                                                  |
 
 `--conditions` ছাড়া প্রতিটি অপশন একবারই আসতে পারে। রিসোর্সের ফরম্যাটের জন্য দেখুন [Windows এক্সিকিউটেবল](/bn/reference/windows-executables)।
+
+## অপ্টিমাইজ করা কোডের প্রোফাইল
+
+ক্যাশের ঘটনা রেকর্ড করতে `--profile-cache` বা গার্বেজ কালেকশনের চক্র রেকর্ড করতে `--profile-epochs` যোগ করুন। প্রোগ্রাম চালানোর পর উদাহরণের ফাইলের নামের জায়গায় তৈরি হওয়া ফাইলের নাম দিন।
+
+```sh
+node scripts/profile-report.mjs profiles/profile-123-456.bin --top 10
+```
+
+এক্সিট কোড 2 বোঝায় যে গণনা অসম্পূর্ণ।
 
 ## ইনপুট ও আউটপুট
 

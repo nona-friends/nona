@@ -86,6 +86,7 @@ export type Operation =
     | { kind: "superBase"; dest: number }
     | {
           kind: "superGet";
+          profile?: ProfileOrigin;
           sourceOffset?: number;
           sourceScript?: number;
           dest: number;

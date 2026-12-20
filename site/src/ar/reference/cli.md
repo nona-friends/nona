@@ -6,7 +6,7 @@
 Nona 0.38.0 — JavaScript subset to native executables
 Usage: nona build <input.js|package directory> -o <output> [--target win32-x64|linux-x64|linux-arm64|win32-arm64|darwin-x64|darwin-arm64|freebsd-x64|openbsd-x64] [--module]
        [--conditions name]... [--full-runtime] [--link part,...] [--print-link]
-       [--call-stats] [--coverage dir] [--profile dir] [--print-asm]
+       [--call-stats] [--coverage dir] [--profile dir [--profile-cache] [--profile-epochs]] [--print-asm]
        [--subsystem console|windows] [--icon app.ico] [--manifest app.manifest]
        [--version-info version.json]
        (.mjs inputs are compiled as modules)
@@ -35,6 +35,16 @@ Usage: nona build <input.js|package directory> -o <output> [--target win32-x64|l
 | `--version`          | —                                               | طباعة إصدار المترجم.                                                                                                                                                                                                                 |
 
 يمكن أن يظهر كل خيار مرة واحدة باستثناء `--conditions`. راجع [الملفات التنفيذية لـ Windows](/ar/reference/windows-executables) لمعرفة صيغ الموارد.
+
+## تحليل أداء الشيفرة المحسّنة
+
+أضف `--profile-cache` لتسجيل أحداث ذاكرة التخزين المؤقت أو `--profile-epochs` لتسجيل دورات جمع المهملات. بعد تشغيل البرنامج، استبدل اسم الملف في المثال باسم الملف الناتج.
+
+```sh
+node scripts/profile-report.mjs profiles/profile-123-456.bin --top 10
+```
+
+يشير رمز الخروج 2 إلى أن الأعداد غير مكتملة.
 
 ## المدخلات والمخرجات
 

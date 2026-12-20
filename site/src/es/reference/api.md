@@ -38,6 +38,17 @@ Compila un texto fuente y devuelve `CompileResult`. No escribe archivos.
 | `unhandledRejections`               | `'throw' \| 'ignore'`    | Si un rechazo de Promise no gestionado hace fallar el programa (predeterminado `'throw'`).                                                  |
 | `scriptPrelude`, `realms`, `agents` | —                        | Opciones que usa el arnés de Test262.                                                                                                       |
 
+#### Perfiles de código optimizado
+
+`profile: { directory, capacity?, epochs? }` — Guarda los recuentos del código optimizado en un directorio existente. Usa `propertyCache: { diagnostics: true }` para incluir eventos de caché.
+
+```js
+import { readProfile, topSites } from "./dist/src/profile-reader.js";
+
+const profile = readProfile("profiles/profile-123-456.bin");
+if (profile.complete) console.log(topSites(profile, 10));
+```
+
 ### `CompileResult`
 
 ```ts

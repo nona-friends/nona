@@ -1,5 +1,8 @@
 # Nona documentation
 
+The [optimized profile reference](optimized-profiles.md) covers collection,
+site ranking, the binary schema and optional cache and GC correlations (#743).
+
 The [string profiling experiment](string-profiling-714.md) defines isolated
 Lodash/Marked workloads, independent diagnostic builds, a bounded ASCII casing
 candidate and the hosted evidence still required for #714's acceptance.

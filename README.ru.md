@@ -83,13 +83,14 @@ nona build server.mjs -o server
 ```text
 nona build <input.js|package directory> -o <output> [--target <target>] [--module]
            [--conditions name]... [--full-runtime] [--link part,...] [--print-link]
-       [--call-stats] [--coverage dir] [--profile dir] [--print-asm]
+       [--call-stats] [--coverage dir] [--profile dir [--profile-cache] [--profile-epochs]] [--print-asm]
            [--subsystem console|windows] [--icon app.ico] [--manifest app.manifest]
            [--version-info version.json]
 nona --help | --version
 ```
 
-[`--profile dir`](docs/architecture.md#native-profile-counters) записывает профиль оптимизированной программы в существующий каталог. Встраивание функций сохраняется. Несовместим с `--coverage` и `--call-stats`.
+[`--profile dir`](docs/optimized-profiles.md) записывает профиль оптимизированной программы в существующий каталог. Встраивание функций сохраняется. Несовместим с `--coverage` и `--call-stats`.
+Чтобы увидеть самые частые операции, запустите `node scripts/profile-report.mjs profiles/profile-123-456.bin --top 10`, указав имя полученного файла. При сборке можно добавить `--profile-cache` для статистики кэша или `--profile-epochs` для эпох сборщика мусора.
 
 Файлы `.mjs` (или `--module`) компилируются как ES-модули вместе со всем, что они импортируют. Входной файл CommonJS компилируется со всем, что он подключает через `require`, а каталог пакета собирает его команду из `"bin"` или модуль `"main"`. `--full-runtime` подключает всю среду выполнения, а не только достижимые части; `--link часть,...` добавляет отдельные части, а `--print-link` показывает, что подключено и почему. `--print-asm` выводит ассемблер x86-64, сгенерированный для собственных функций программы (`-o` тогда можно не указывать). Все параметры описаны в [справочнике CLI](https://nona-friends.github.io/nona/reference/cli), а в каталоге `examples` есть другие программы, например [матричный калькулятор](docs/matrix-calculator.md).
 

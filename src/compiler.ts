@@ -193,11 +193,17 @@ function prunedModuleGraph(
 }
 /** Call-counting modes need the original calls. Attribution alone never changes these decisions. */
 export function loweringOptions(
-    options: Pick<CompileOptions, "coverage" | "callStats" | "profile">,
+    options: Pick<
+        CompileOptions,
+        "coverage" | "callStats" | "profile" | "propertyCache"
+    >,
 ): LowerOptions {
     const optimizeCalls = !options.coverage && !options.callStats;
     return {
         ...(options.profile ? { profile: true } : {}),
+        ...(options.profile && options.propertyCache?.diagnostics
+            ? { profileReads: true }
+            : {}),
         arrayPipelines: optimizeCalls && !process.env.NONA_NO_ARRAY_PIPELINES,
         inline: optimizeCalls && !process.env.NONA_NO_INLINE,
     };

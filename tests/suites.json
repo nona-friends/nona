@@ -43,6 +43,7 @@
                 "lowering",
                 "profile-sites",
                 "profile",
+                "profile-reader",
                 "scalar-replacement",
                 "scalar-replacement-diagnostics",
                 "object-allocation-counter",

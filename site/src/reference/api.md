@@ -45,6 +45,17 @@ Compiles one source text and returns `CompileResult`. It does not write files.
 | `printAsm`                          | `boolean`                | Return the x86-64 assembly of the program's own functions as `assembly` (see [`--print-asm`](/reference/cli#options)). x86-64 targets only.                                                                                                                                                   |
 | `scriptPrelude`, `realms`, `agents` | —                        | Options used by the Test262 harness.                                                                                                                                                                                                                                                          |
 
+#### Optimized profiles
+
+`profile: { directory, capacity?, epochs? }` — Collect optimized counts in an existing directory. Set `propertyCache: { diagnostics: true }` to include cache events.
+
+```js
+import { readProfile, topSites } from "./dist/src/profile-reader.js";
+
+const profile = readProfile("profiles/profile-123-456.bin");
+if (profile.complete) console.log(topSites(profile, 10));
+```
+
 ### `CompileResult`
 
 ```ts
