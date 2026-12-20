@@ -14,7 +14,15 @@ http.createServer(async (req, res) => {
     res.setHeader("Content-Type", "application/json");
     try {
         if (req.url === "/metrics") {
-            res.end(JSON.stringify({ eventLoopMaxMs: maxDelay }));
+            res.end(
+                JSON.stringify({
+                    eventLoopMaxMs: Math.max(
+                        maxDelay,
+                        Math.max(0, Date.now() - previous - 20),
+                    ),
+                }),
+            );
+            previous = Date.now();
             maxDelay = 0;
             return;
         }

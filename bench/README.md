@@ -653,6 +653,20 @@ details and the GitHub Actions workflow in `.github/workflows/http-soak.yml`.
 
 ## HTTP application workloads (#728)
 
+For a hosted application-only run, dispatch `release-benchmark` on the measured
+branch with `application_only=true`. The default remains the complete release
+protocol. Both modes retain raw evidence even when a workload fails. Application
+mode uses PostgreSQL, all four runtimes and 13 routes at concurrency 1/16/64,
+with a separate two-second warm-up and five three-second measured repeats.
+The artifact is named `release-benchmark-<commit>-<attempt>` (90-day retention).
+Record its run URL and exact source commit when publishing results; do not
+substitute local smoke measurements for hosted evidence.
+
+Timer drift reads include an overdue interval even before its callback executes,
+then reset both the maximum and time boundary. A stall belongs to the interval
+being read, rather than leaking into the next measurement. This coarse metric
+does not provide allocation counts or GC pause attribution.
+
 The application suite is separate from the existing protocol microbenchmarks:
 
 ```sh

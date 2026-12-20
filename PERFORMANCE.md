@@ -10,6 +10,11 @@ Issue [#728](https://github.com/nona-friends/nona/issues/728) adds the
 [application protocol](bench/README.md#http-application-workloads-728).
 The four-runtime Linux/PostgreSQL release comparison is **pending hosted execution**;
 these local results do not replace the release measurements below.
+The application-only hosted dispatch is available in `release-benchmark` with
+`application_only=true`. This validation step cannot dispatch its changed source
+until the harness pushes the branch: the implementing worker is explicitly
+prohibited from pushing. No hosted comparison, Linux resource measurements or
+durable artifact link are claimed here without that execution.
 
 A short Windows x64 correctness smoke on the shared owner's machine used Node.js
 v26.9.0 and Nona 0.38.0 from base `9446dc5ebfe888dfe67a9a26fe319f6454679c32`

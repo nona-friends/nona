@@ -82,6 +82,182 @@ test("truncated HTTP bodies reject rather than count as complete responses", asy
 import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
+import { runInNewContext } from "node:vm";
+import { main, stop, usage } from "../bench/http/application-run.mjs";
+import { spawn } from "node:child_process";
+
+for (const file of ["application-server.mjs", "application-postgres.cjs"]) {
+    test(`${file} reads pending timer drift and resets the interval boundary`, () => {
+        const source = readFileSync(resolve("bench/http", file), "utf8");
+        const timer = source.slice(
+            source.indexOf("let maxDelay"),
+            source.indexOf("}, 20);") + 7,
+        );
+        const read = /res.end\([\s\S]*?maxDelay = 0;/.exec(source)[0];
+        let now = 0;
+        let tick;
+        let result;
+        const context = {
+            Date: { now: () => now },
+            Math,
+            JSON,
+            setInterval: (callback) => {
+                tick = callback;
+            },
+            res: {
+                end: (body) => {
+                    result = JSON.parse(body);
+                },
+            },
+        };
+        runInNewContext(
+            timer +
+                "\nfunction readMetrics() {" +
+                read +
+                "}\nglobalThis.readMetrics = readMetrics;",
+            context,
+        );
+        now = 120; // Deliberately stall before the overdue timer callback.
+        context.readMetrics();
+        assert.equal(result.eventLoopMaxMs, 100);
+        now = 125;
+        tick();
+        context.readMetrics();
+        assert.equal(result.eventLoopMaxMs, 0);
+    });
+}
+
+test("cleanup escalation records forced and unsuccessful termination", async () => {
+    for (const exits of [true, false]) {
+        const closed = { done: false };
+        const signals = [];
+        const failure = await stop(
+            {
+                kill(signal) {
+                    signals.push(signal);
+                    if (signal === "SIGKILL" && exits) closed.done = true;
+                },
+            },
+            closed,
+            async () => {},
+        );
+        assert.deepEqual(signals, ["SIGTERM", "SIGKILL"]);
+        assert.match(failure, exits ? /required SIGKILL/ : /did not close/);
+    }
+});
+
+test(
+    "Linux process metrics contain live CPU ticks and peak RSS",
+    { skip: process.platform !== "linux" },
+    () => {
+        const metrics = usage(process.pid);
+        assert.ok(metrics.peakRssKiB > 0);
+        assert.ok(Number.isFinite(metrics.ticks) && metrics.ticks >= 0);
+    },
+);
+
+test("startup and measurement exits remain in reports while later cells run", async () => {
+    mkdirSync("work", { recursive: true });
+    const out = mkdtempSync(resolve("work/http-application-failures-"));
+    const saved = { ...process.env };
+    const exitCode = process.exitCode;
+    let cell = 0;
+    try {
+        Object.assign(process.env, {
+            APP_OUT: out,
+            APP_RUNTIMES: "node",
+            APP_ROUTES: "static,serialize,precomputed,generic",
+            APP_CONCURRENCY: "1",
+            APP_RUNS: "1",
+            APP_SECONDS: ".01",
+            APP_WARMUP: ".01",
+        });
+        await main({
+            spawnServer(command, args, options) {
+                cell++;
+                if (cell === 1)
+                    return spawn(
+                        process.execPath,
+                        ["-e", "process.exit(7)"],
+                        options,
+                    );
+                if (cell === 2)
+                    return spawn(
+                        process.execPath,
+                        [
+                            "-e",
+                            `let requests=0; require('node:http').createServer((req,res)=> { res.setHeader('Content-Type','application/json'); if(req.url === '/metrics') res.end('{}'); else if(requests++ === 0) res.end(${JSON.stringify(expected("serialize"))}); else process.exit(8); }).listen(Number(process.env.PORT),'127.0.0.1')`,
+                        ],
+                        options,
+                    );
+                const child = spawn(command, args, options);
+                if (cell === 3) {
+                    const kill = child.kill.bind(child);
+                    child.kill = (signal) =>
+                        signal === "SIGTERM" ? true : kill(signal);
+                }
+                return child;
+            },
+        });
+        const report = JSON.parse(
+            readFileSync(resolve(out, "report.json"), "utf8"),
+        );
+        assert.deepEqual(
+            report.cells.map((cell) => cell.status),
+            ["failed", "failed", "failed", "ok"],
+        );
+        assert.match(report.cells[0].errors.join(), /startup/);
+        assert.equal(report.cells[0].exit.code, 7);
+        assert.equal(report.cells[1].samples[0].ok, false);
+        assert.equal(report.cells[1].exit.code, 8);
+        assert.equal(report.cells[1].samples[0].preflight.error, null);
+        assert.ok(report.cells[1].samples[0].errorCount > 0);
+        assert.match(
+            report.cells[2].errors.join(),
+            /cleanup: required SIGKILL/,
+        );
+        assert.equal(report.cells[3].summary.successful, 1);
+        assert.equal(report.status, "incomplete-or-failed");
+    } finally {
+        process.env = saved;
+        process.exitCode = exitCode;
+    }
+});
+
+test("unavailable runtimes retain every selected cell", () => {
+    mkdirSync("work", { recursive: true });
+    const out = mkdtempSync(resolve("work/http-application-unavailable-"));
+    const run = spawnSync(
+        process.execPath,
+        ["bench/http/application-run.mjs"],
+        {
+            env: {
+                ...process.env,
+                PATH: "",
+                APP_OUT: out,
+                APP_RUNTIMES: "bun,deno",
+                APP_ROUTES: "static,serialize",
+                APP_CONCURRENCY: "1",
+            },
+            encoding: "utf8",
+            timeout: 5000,
+        },
+    );
+    assert.equal(run.status, 1);
+    const report = JSON.parse(
+        readFileSync(resolve(out, "report.json"), "utf8"),
+    );
+    assert.equal(report.cells.length, 4);
+    assert.ok(
+        report.cells.every(
+            (cell) =>
+                cell.status === "unsupported" &&
+                cell.errors.includes("runtime unavailable"),
+        ),
+    );
+    assert.ok(report.versions.bun.error);
+    assert.ok(report.versions.deno.error);
+});
 
 test("all non-database routes validate complete live responses and preserve warm-up separately", () => {
     mkdirSync("work", { recursive: true });

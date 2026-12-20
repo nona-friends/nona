@@ -14,7 +14,15 @@ const server = http.createServer(async (req, res) => {
     try {
         const route = req.url.split("?")[0];
         if (route === "/metrics") {
-            res.end(JSON.stringify({ eventLoopMaxMs: maxDelay }));
+            res.end(
+                JSON.stringify({
+                    eventLoopMaxMs: Math.max(
+                        maxDelay,
+                        Math.max(0, Date.now() - previous - 20),
+                    ),
+                }),
+            );
+            previous = Date.now();
             maxDelay = 0;
         } else if (route === "/static") res.end('{"ok":true}');
         else if (route === "/precomputed") res.end(input);

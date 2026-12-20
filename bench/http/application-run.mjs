@@ -102,7 +102,7 @@ async function freePort() {
     await new Promise((resolvePort) => server.close(resolvePort));
     return port;
 }
-function usage(pid) {
+export function usage(pid) {
     if (process.platform !== "linux") return null;
     const status = readFileSync("/proc/" + pid + "/status", "utf8");
     const stat = readFileSync("/proc/" + pid + "/stat", "utf8")
@@ -113,20 +113,20 @@ function usage(pid) {
         ticks: Number(stat[11]) + Number(stat[12]),
     };
 }
-async function stop(child, closed) {
+export async function stop(child, closed, pause = sleep) {
     if (closed.done) return null;
     child.kill("SIGTERM");
-    for (let i = 0; i < 40 && !closed.done; i++) await sleep(25);
+    for (let i = 0; i < 40 && !closed.done; i++) await pause(25);
     if (!closed.done) {
         child.kill("SIGKILL");
-        for (let i = 0; i < 80 && !closed.done; i++) await sleep(25);
+        for (let i = 0; i < 80 && !closed.done; i++) await pause(25);
         return closed.done
             ? "required SIGKILL after SIGTERM timeout"
             : "child did not close after SIGKILL";
     }
     return null;
 }
-async function main() {
+export async function main({ spawnServer = spawn } = {}) {
     const out = resolve(process.env.APP_OUT || "work/http-application");
     mkdirSync(out, { recursive: true });
     if (existsSync(resolve(out, "report.json")))
@@ -332,7 +332,7 @@ async function main() {
                         command = "taskset";
                     }
                     cell.command = [command, ...args];
-                    const child = spawn(command, args, {
+                    const child = spawnServer(command, args, {
                         env: {
                             ...process.env,
                             PORT: String(port),

@@ -6,6 +6,11 @@ on:
         types: [opened, synchronize, reopened, ready_for_review]
         paths-ignore: ["**/*.md"]
     workflow_dispatch:
+        inputs:
+            application_only:
+                description: Run only the HTTP application protocol
+                type: boolean
+                default: false
 permissions:
     contents: read
 concurrency:
@@ -103,12 +108,14 @@ jobs:
               id: build
               run: npm run build
             - name: Fetch pinned third-party benchmark sources
+              if: ${{ !inputs.application_only }}
               run: |
                   node bench/real/fetch.mjs 2>&1 | tee work/release-benchmark/fetch-real.log
                   node bench/awfy/fetch.mjs 2>&1 | tee work/release-benchmark/fetch-awfy.log
                   cp bench/awfy/vendor/REVISION work/release-benchmark/awfy-revision.txt
                   sha256sum bench/real/vendor/*/package.json > work/release-benchmark/vendor-package-sha256.txt
             - name: Retain every hyperfine sample export
+              if: ${{ !inputs.application_only }}
               run: |
                   mkdir -p work/release-benchmark/hyperfine work/benchmark-bin
                   printf 'BENCHMARK_REAL_HYPERFINE=%s\nBENCHMARK_RAW_DIR=%s/work/release-benchmark/hyperfine\n' "$(command -v hyperfine)" "$GITHUB_WORKSPACE" >> "$GITHUB_ENV"
@@ -132,6 +139,7 @@ jobs:
                   printf '%s/work/benchmark-bin\n' "$GITHUB_WORKSPACE" >> "$GITHUB_PATH"
             - name: Run all report suites with the release protocol
               id: report
+              if: ${{ !inputs.application_only }}
               run: |
                   status=0
                   node bench/report.mjs --suite startup,corpus,micro,real,awfy,game,profile --runs 10 --startup-runs 30 --iterations 10 --scale 0.1 --runtimes node,deno,bun,nona --out work/release-benchmark > work/release-benchmark/report.stdout.md 2> work/release-benchmark/report.stderr.log || status=$?
@@ -146,7 +154,7 @@ jobs:
                   if-no-files-found: error
                   path: work/release-benchmark
             - name: Preserve raw output and status from every HTTP generator invocation
-              if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.tools.outcome == 'success' }}
+              if: ${{ !inputs.application_only && !cancelled() && steps.build.outcome == 'success' && steps.tools.outcome == 'success' }}
               run: |
                   mkdir -p work/benchmark-bin
                   printf 'BENCHMARK_REAL_GCC=%s\nBENCHMARK_REAL_WRK=%s\nBENCHMARK_HTTP_RECORDER=%s/work/benchmark-bin/record-http.mjs\n' "$(command -v gcc)" "$(command -v wrk)" "$GITHUB_WORKSPACE" >> "$GITHUB_ENV"
@@ -205,7 +213,7 @@ jobs:
                   printf '%s/work/benchmark-bin\n' "$GITHUB_WORKSPACE" >> "$GITHUB_PATH"
             - name: HTTP protocol with the dependency-free load generator
               id: http_load
-              if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.tools.outcome == 'success' }}
+              if: ${{ !inputs.application_only && !cancelled() && steps.build.outcome == 'success' && steps.tools.outcome == 'success' }}
               env:
                   GEN: load
                   CONNS: "1 32 256"
@@ -216,7 +224,7 @@ jobs:
               run: bash -x bench/http/run.sh > work/release-benchmark/http-load.md 2> work/release-benchmark/http-load.trace.log
             - name: HTTP protocol with wrk
               id: http_wrk
-              if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.tools.outcome == 'success' }}
+              if: ${{ !inputs.application_only && !cancelled() && steps.build.outcome == 'success' && steps.tools.outcome == 'success' }}
               env:
                   GEN: wrk
                   CONNS: "1 32 256"
@@ -373,6 +381,43 @@ jobs:
                   appendFileSync(process.env.GITHUB_STEP_SUMMARY, summary);
                   console.log(summary);
                   if (problems.length) process.exitCode = 1;
+                  JS
+            - name: Check application-only evidence
+              if: ${{ always() && inputs.application_only }}
+              run: |
+                  node --input-type=module <<'JS'
+                  import assert from 'node:assert/strict';
+                  import { readFileSync } from 'node:fs';
+                  import { routes } from './bench/http/application-fixture.mjs';
+                  const app = JSON.parse(readFileSync('work/release-benchmark/http-application/report.json', 'utf8'));
+                  assert.equal(app.source, process.env.GITHUB_SHA);
+                  assert.equal(app.status, 'ok');
+                  assert.equal(app.config.runs, 5);
+                  assert.equal(app.config.seconds, 3);
+                  assert.equal(app.config.warmup, 2);
+                  assert.equal(app.cells.length, 156);
+                  for (const runtime of ['nona', 'node', 'bun', 'deno']) {
+                    assert.equal(app.versions[runtime].status, 0);
+                    for (const route of routes) for (const concurrency of [1, 16, 64]) {
+                      const cells = app.cells.filter(cell => cell.runtime === runtime && cell.route === route && cell.concurrency === concurrency);
+                      assert.equal(cells.length, 1);
+                      const [cell] = cells;
+                      assert.equal(cell.status, 'ok', JSON.stringify(cell));
+                      assert.equal(cell.samples.length, 6);
+                      assert.equal(cell.summary.successful, 5);
+                      assert.equal(cell.errors.length, 0);
+                      assert.ok(cell.exit);
+                      for (const [index, sample] of cell.samples.entries()) {
+                        assert.equal(sample.phase, index === 0 ? 'warmup' : 'measure');
+                        assert.equal(sample.ok, true);
+                        assert.equal(sample.preflight.error, null);
+                        assert.equal(sample.postflight.error, null);
+                        assert.ok(sample.peakRssKiB > 0);
+                        assert.ok(Number.isFinite(sample.cpuPercent) && sample.cpuPercent >= 0);
+                        assert.ok(Number.isFinite(sample.eventLoopMaxMs) && sample.eventLoopMaxMs >= 0);
+                      }
+                    }
+                  }
                   JS
             - name: Retain benchmark evidence, including partial failures
               if: always()
