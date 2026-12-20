@@ -25,6 +25,21 @@
   baseline evidence and a hosted measurement workflow
   ([#717](https://github.com/nona-friends/nona/issues/717)).
 
+- Restore inherited method cache hits by reading the signed slot sentinel
+  independently of its adjacent offset. Exclude empty prototype entries
+  ([#716](https://github.com/nona-friends/nona/issues/716)).
+
+- Inline small strict inherited and polymorphic methods behind bounded code
+  identity guards, retaining a general fallback with the original lookup result,
+  receiver and evaluated arguments. Keep the call ABI and frame-copy policy;
+  add native rooting, evaluation-order and unwind regressions on both x64 hosts
+  ([#716](https://github.com/nona-friends/nona/issues/716), step 2).
+
+- Add focused call-cost benchmarks, serial hosted measurement jobs and bounded
+  source-site lookup/guard traces, preserving the existing acceptance workloads.
+  Record the published baseline and pending focused attribution evidence
+  ([#716](https://github.com/nona-friends/nona/issues/716), step 1).
+
 - Add a hosted three-arm GC profiling benchmark for GC churn, json-big and
   sustained HTTP, with controlled exit/drain, paired overhead/size reports,
   retained raw evidence and focused evidence/cleanup tests. Document the

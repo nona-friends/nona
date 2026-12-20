@@ -212,7 +212,8 @@ function emitMethodSite(f: SiteFrame, op: Invoke): void {
         op.arguments.length <= 2
     ) {
         const regular = a.unique("regularThen");
-        functionObject(f, op.callee, general);
+        // All non-native paths enter the ordinary method trace together.
+        functionObject(f, op.callee, regular);
         a.cmpMemory("r9", { rip: "rt.promiseRealm", addend: 56 });
         a.jcc("ne", regular);
         a.load("rax", { rip: "rt.promiseThenHasContext" });
@@ -234,6 +235,10 @@ function emitMethodSite(f: SiteFrame, op: Invoke): void {
         a.jmp(called);
         a.label(regular);
     }
+    // Zero-byte labels for the bounded bench/calls QEMU trace, exported only
+    // by NONA_ELF_MAP. They leave code, inlining and the call ABI unchanged.
+    const trace = a.unique("callbench.method");
+    a.label(trace.replace(".method$", ".method.enter$"));
     op.arguments.forEach((n, i) =>
         f.copy(f.stack(f.argsBase + 16 * i), f.value(n)),
     );
@@ -248,9 +253,11 @@ function emitMethodSite(f: SiteFrame, op: Invoke): void {
     a.label(object);
     a.lea("rax", f.value(receiver));
     a.store(f.stack(32), "rax");
+    a.label(trace.replace(".method$", ".method.fast$"));
     callCode(f, op, op.arguments.length, called);
     f.pushCold(() => {
         a.label(general);
+        a.label(trace.replace(".method$", ".method.fallback$"));
         f.callSite(op);
         a.jmp(called);
     });

@@ -336,8 +336,25 @@ Safepoint в начале блока — проверка одного байт�
 в callee. Результат копируется в caller до снятия callee root frame.
 
 Receiver передаётся пятым аргументом Windows x64 ABI (caller stack+32).
+
 Каждый JS frame копирует его до первой safepoint в дополнительный tagged Value
 после обычных slots. Этот this root живёт до return и не очищается liveness.
+
+For guarded method inlining (#716), `src/ir/inline.ts` replaces `currentThis`
+with the evaluated receiver slot and gives each candidate fresh caller slots.
+There is no separate callee frame on a guard hit. `src/ir/liveness.ts` and
+`src/runtime/stack-maps.ts` establish the roots consumed by the collector:
+receiver, saved callee, arguments and intermediate/result Values stay live
+where either the inline body or original fallback needs them across a safepoint.
+The result is written into the original call destination before the join.
+These are ordinary precise caller roots, not an extra permanently live `this`
+root. Fallback calls keep the ordinary ABI and receiver root. Inlined throwing
+blocks inherit the call site's handler; no callee root record needs unwinding.
+The allocation and catch/finally cases in `tests/call-overhead.test.ts` exercise
+both paths with the hosted GC matrix. This does not cover captured state,
+`arguments`, rest/default parameter setup, `new.target`, `super` or coroutines;
+such method bodies retain their own frame.
+
 Script var/function properties глобального объекта ссылаются на те же global
 Values через static key/Value* table; lexical globals в неё не входят.
 Два статических property nodes Function.prototype (name/length) трассируются
