@@ -120,13 +120,14 @@ test("full byte digests reject same-size late corruption, truncation and bad par
     );
 });
 
-test("Node smoke retains separate verification, fresh samples, HTTP bodies and original controls", (t) => {
+test("Node smoke retains separate verification, fresh samples, HTTP bodies and original controls", async (t) => {
     const out = join(scratch(t), "out");
-    const report = run([
+    const report = await run([
         "--out",
         out,
         "--runtimes",
         "node",
+        "--diagnostics",
         "--only",
         "stringify.application.http.128,parse.parsing.escaped-keys.128",
     ]);
@@ -158,6 +159,7 @@ test("Node smoke retains separate verification, fresh samples, HTTP bodies and o
         const records = children.filter((c) => c.phase === row.phase);
         if (row.phase === "direct") {
             assert.ok(row.unsupported);
+            assert.equal(row.diagnostics, undefined);
             assert.equal(records.length, 0);
             continue;
         }
@@ -177,10 +179,36 @@ test("Node smoke retains separate verification, fresh samples, HTTP bodies and o
                 row.expected.outputSha256,
             );
         assert.equal(row.processes.length, 2);
-        for (const process of row.processes) {
-            assert.ok(process.coldMs >= 0);
-            assert.equal(process.warmupMs.length, 1);
-            assert.equal(process.warmMs.length, 2);
+        for (const child of row.processes) {
+            assert.ok(child.coldMs >= 0);
+            assert.equal(child.warmupMs.length, 1);
+            assert.equal(child.warmMs.length, 2);
+            if (process.platform !== "linux")
+                assert.equal(child.peakRssBytes, null);
+            assert.equal(
+                child.peakRssBytes,
+                records.find((r) => r.sequence === child.sequence).peakRssBytes,
+            );
         }
+        assert.equal(row.diagnostics.length, 1);
+        const [probe] = row.diagnostics;
+        assert.equal(probe.pass, "rss");
+        assert.equal(probe.events.managedAllocations, null);
+        assert.equal(probe.coldMs, undefined);
+        assert.equal(
+            probe.verification.valueChecksum,
+            row.verification.valueChecksum,
+        );
+        assert.equal(
+            probe.verification.outputSha256,
+            row.verification.outputSha256,
+        );
+        const evidence = JSON.parse(
+            readFileSync(join(out, probe.evidence), "utf8"),
+        );
+        assert.equal(evidence.code, 0);
+        assert.match(evidence.stderr, /@json-memory /);
+        assert.ok(records.every((r) => !r.stderr.includes("@json-memory")));
+        if (!probe.sampleCount) assert.equal(probe.sampledPeakRssBytes, null);
     }
 });

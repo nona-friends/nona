@@ -17,7 +17,7 @@ export const root = resolve(
 export const target = process.platform === "win32" ? "win32-x64" : "linux-x64";
 export const exe = process.platform === "win32" ? ".exe" : "";
 
-// GNU time, when installed, reports the peak RSS of the child in KB.
+// On Linux GNU time reports the child's peak RSS in KiB.
 const gnuTime =
     process.platform === "linux" && existsSync("/usr/bin/time")
         ? "/usr/bin/time"
@@ -51,7 +51,16 @@ export function command(rt, script, binary) {
     }
 }
 
-// Runs a command once: wall time in seconds, peak RSS in MB (Linux with GNU
+// Convert before rounding to the legacy MiB field. Linux can report zero
+// for a short-lived process whose high-water mark was never recorded.
+export function peakRssBytesFromKiB(raw) {
+    const bytes = Number(raw) * 1024;
+    return /^\d+$/.test(raw) && Number.isSafeInteger(bytes) && bytes > 0
+        ? bytes
+        : null;
+}
+
+// Runs a command once: wall time in seconds, peak RSS in MiB (Linux with GNU
 // time), exit code, stdout and the tail of stderr.
 export function measure(
     cmd,
@@ -73,16 +82,14 @@ export function measure(
     });
     const wall = (performance.now() - t0) / 1000;
     let stderr = r.stderr || "";
-    let rss = NaN;
-    const at = stderr.lastIndexOf(marker);
+    let peakRssBytes = null;
+    const at = gnuTime ? stderr.lastIndexOf(marker) : -1;
     if (at >= 0) {
-        rss =
-            Number(
-                stderr
-                    .slice(at + marker.length)
-                    .trim()
-                    .split("\n")[0],
-            ) / 1024;
+        const raw = stderr
+            .slice(at + marker.length)
+            .split("\n")[0]
+            .trim();
+        peakRssBytes = peakRssBytesFromKiB(raw);
         stderr = stderr.slice(0, at);
     }
     return {
@@ -90,7 +97,8 @@ export function measure(
         signal: r.signal,
         timedOut: r.signal === "SIGTERM" && wall * 1000 >= timeout,
         wall: +wall.toFixed(4),
-        rss: Number.isFinite(rss) ? +rss.toFixed(2) : NaN,
+        peakRssBytes,
+        rss: peakRssBytes === null ? NaN : +(peakRssBytes / 2 ** 20).toFixed(2),
         stdout: r.stdout || "",
         stderr: stderr
             .replace(/\x1b\[[\d;]*m/g, "")
@@ -101,7 +109,11 @@ export function measure(
 
 // Builds `script` with the compiler in dist/ and returns the build time in
 // seconds and the executable's size in bytes, or the compiler's error.
-export function buildNona(script, out, { module = false, extra = [] } = {}) {
+export function buildNona(
+    script,
+    out,
+    { module = false, extra = [], env } = {},
+) {
     const args = [
         resolve(root, "dist", "cli.js"),
         "build",
@@ -114,7 +126,11 @@ export function buildNona(script, out, { module = false, extra = [] } = {}) {
         ...extra,
     ];
     const t0 = performance.now();
-    const r = spawnSync("node", args, { encoding: "utf8", maxBuffer: 1 << 26 });
+    const r = spawnSync("node", args, {
+        encoding: "utf8",
+        maxBuffer: 1 << 26,
+        env: { ...process.env, ...env },
+    });
     const seconds = (performance.now() - t0) / 1000;
     if (r.status !== 0)
         return {

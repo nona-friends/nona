@@ -1,5 +1,6 @@
 // npm run build, then node bench/json/run.mjs --out work/json-smoke
 // --only accepts comma-separated matrix IDs. Full sizes are for hosted runs.
+// --diagnostics adds separate one-operation RSS and allocation probes.
 import {
     appendFileSync,
     existsSync,
@@ -24,6 +25,7 @@ import {
 } from "../lib/measure.mjs";
 import { sha256 } from "../lib/json-memory.mjs";
 import { selectCases } from "./matrix.mjs";
+import { diagnostics, processMemory, productionEnv } from "./memory.mjs";
 import { oracle } from "./oracle.mjs";
 
 const bench = join(root, "bench");
@@ -115,17 +117,20 @@ export function controls(mode) {
 function settings(args, installed) {
     const { values } = parseArgs({
         args,
-        options: Object.fromEntries(
-            [
-                "mode",
-                "out",
-                "runs",
-                "warmups",
-                "iterations",
-                "runtimes",
-                "only",
-            ].map((k) => [k, { type: "string" }]),
-        ),
+        options: {
+            diagnostics: { type: "boolean", default: false },
+            ...Object.fromEntries(
+                [
+                    "mode",
+                    "out",
+                    "runs",
+                    "warmups",
+                    "iterations",
+                    "runtimes",
+                    "only",
+                ].map((k) => [k, { type: "string" }]),
+            ),
+        },
     });
     const mode = values.mode ?? "smoke";
     let cases = selectCases(mode);
@@ -163,10 +168,19 @@ function settings(args, installed) {
     const rel = relative(root, out);
     if (!rel || rel.startsWith("..") || isAbsolute(rel) || existsSync(out))
         throw new Error("Expected a fresh output directory in the checkout");
-    return { mode, out, cases, runtimes, runs, warmups, iterations };
+    return {
+        mode,
+        out,
+        cases,
+        runtimes,
+        runs,
+        warmups,
+        iterations,
+        diagnostics: values.diagnostics,
+    };
 }
 
-export function run(args) {
+export async function run(args) {
     const installed = versions();
     const config = settings(args, installed);
     const { mode, out, cases, runtimes, runs, warmups, iterations } = config;
@@ -179,6 +193,13 @@ export function run(args) {
         versions: installed,
         machine: machine(),
         target,
+        memory: {
+            peakRssBytes: "Linux GNU time %M (KiB × 1024), whole fresh process",
+            sampledPeakRssBytes:
+                "Linux /proc VmRSS within diagnostic markers, lower bound",
+            events: "Nona reset/snapshot, counts and bytes, one operation per process",
+            unavailable: null,
+        },
         builds: {},
         startup: [],
         controls: [],
@@ -194,7 +215,10 @@ export function run(args) {
         const source = join(bench, script);
         if (rt === "nona" && !report.builds[script]) {
             const binary = join(out, script.replaceAll("/", "-") + exe);
-            const build = buildNona(source, binary, { module: true });
+            const build = buildNona(source, binary, {
+                module: true,
+                env: productionEnv,
+            });
             report.builds[script] = build;
             save("builds.json", report.builds);
             if (!build.ok)
@@ -211,6 +235,7 @@ export function run(args) {
             stdout: checkChild(result),
             wallSeconds: result.wall,
             rssMiB: result.rss,
+            peakRssBytes: result.peakRssBytes,
         };
     }
 
@@ -258,11 +283,12 @@ export function run(args) {
                 if (i < 0) row.warmup = actual;
                 else row.processes.push(actual);
             }
+            row.memory = processMemory(row.processes);
             report.controls.push(row);
         }
     }
 
-    function workload(spec) {
+    async function workload(spec, diagnose) {
         const input = join(cwd, "input.json");
         const output = join(cwd, "output.json");
         const expected = oracle(spec, (text) => writeFileSync(input, text));
@@ -291,6 +317,18 @@ export function run(args) {
                     row.unsupported = "nona:json only";
                     continue;
                 }
+                const env = {
+                    ...fields,
+                    JSON_PHASE: phase,
+                    JSON_BYTES: String(
+                        expected.outputBytes ?? expected.inputBytes,
+                    ),
+                };
+                const verificationEnv = {
+                    ...env,
+                    JSON_VERIFY: "1",
+                    JSON_COUNT: "1",
+                };
                 function child(verify, index) {
                     rmSync(output, { force: true });
                     return launch(
@@ -302,33 +340,56 @@ export function run(args) {
                             pass: verify ? "verify" : "sample",
                             index,
                         },
-                        {
-                            ...fields,
-                            JSON_PHASE: phase,
-                            JSON_BYTES: String(
-                                expected.outputBytes ?? expected.inputBytes,
-                            ),
-                            JSON_VERIFY: verify ? "1" : "0",
-                            JSON_COUNT: String(
-                                verify ? 1 : 1 + warmups + iterations,
-                            ),
-                        },
+                        verify
+                            ? verificationEnv
+                            : {
+                                  ...env,
+                                  JSON_VERIFY: "0",
+                                  JSON_COUNT: String(1 + warmups + iterations),
+                              },
+                    );
+                }
+                function validate(stdout) {
+                    return verifyOutput(
+                        expected,
+                        stdout,
+                        phase === "parse" ? undefined : readFileSync(output),
                     );
                 }
                 const check = child(true);
                 row.verification = {
                     sequence: check.sequence,
-                    ...verifyOutput(
-                        expected,
-                        check.stdout,
-                        phase === "parse" ? undefined : readFileSync(output),
-                    ),
+                    ...validate(check.stdout),
                 };
                 for (let i = 0; i < runs; i++) {
                     const result = child(false, i);
                     row.processes.push({
                         ...result,
                         ...samples(result.stdout, warmups, iterations),
+                    });
+                }
+                row.memory = processMemory(row.processes);
+                if (!diagnose) continue;
+                row.diagnostics = [];
+                for (const pass of rt === "nona"
+                    ? ["rss", "events"]
+                    : ["rss"]) {
+                    rmSync(output, { force: true });
+                    sequence++;
+                    current = {
+                        sequence,
+                        rt,
+                        script,
+                        id: spec.id,
+                        phase,
+                        pass,
+                        evidence: "diagnostics/" + sequence + ".raw.json",
+                    };
+                    const result = await diagnose(current, verificationEnv);
+                    row.diagnostics.push({
+                        ...current,
+                        ...result,
+                        verification: validate(result.stdout),
                     });
                 }
             }
@@ -349,7 +410,10 @@ export function run(args) {
                 report.startup.push({ rt, ...child });
             }
         }
-        for (const spec of cases) workload(spec);
+        const diagnose = config.diagnostics
+            ? await diagnostics(out, cwd, report)
+            : null;
+        for (const spec of cases) await workload(spec, diagnose);
         for (const control of controls(mode)) releaseControl(control);
         save("raw.json", report);
         return report;
@@ -364,6 +428,6 @@ if (
     process.argv[1] &&
     resolve(process.argv[1]) === fileURLToPath(import.meta.url)
 ) {
-    const report = run(process.argv.slice(2));
+    const report = await run(process.argv.slice(2));
     console.log(join(report.config.out, "raw.json"));
 }
