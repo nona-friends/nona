@@ -18,6 +18,8 @@ import {
 } from "../../runtime/shapes.js";
 import {
     emitLiteralStore,
+    checkWordView,
+    emitWordElement,
     emitTypedElementGet,
     emitTypedElementSet,
     emitTypedLength,
@@ -29,6 +31,7 @@ import { emitNewObject } from "./literals.js";
 import { ElementsLayout } from "../../runtime/array-elements.js";
 import {
     integerRemainder,
+    exactIntegerBinary,
     maskableDivisor,
     toInt32Operand,
 } from "./integer-ops.js";
@@ -404,6 +407,7 @@ export function emitFunction(context: EmitContext, fn: FunctionIR): void {
             case "nullishDestructure":
             case "generatorInitialSuspend":
             case "isFunctionCode":
+            case "selectNumber":
                 return true;
             case "binary":
                 return (
@@ -715,6 +719,24 @@ export function emitFunction(context: EmitContext, fn: FunctionIR): void {
         else if (double) a.movsd(double, "xmm0");
         else setNumber(dest);
     };
+    // Compare in the direction for which unordered is false. Select
+    // payload bits, never multiply an unchosen NaN or zero by a mask.
+    const selectNumber = (op: Extract<Operation, { kind: "selectNumber" }>) => {
+        const reverse = op.operator.startsWith("<");
+        numberInto("xmm0", reverse ? op.right : op.left);
+        a.ucomisd("xmm0", numberOperand(reverse ? op.left : op.right, "xmm1"));
+        a.setCondition(op.operator.length === 1 ? "a" : "ae");
+        a.neg("rax");
+        numberInto("xmm0", op.yes);
+        numberInto("xmm1", op.no);
+        a.movqFromXmm("r10", "xmm0");
+        a.movqFromXmm("r11", "xmm1");
+        a.xor("r10", "r11");
+        a.and("r10", "rax");
+        a.xor("r10", "r11");
+        a.movqToXmm("xmm0", "r10");
+        setNumberDest(op.dest);
+    };
     const emitKnownNumberBinary = (
         dest: number,
         operator: string,
@@ -1014,7 +1036,12 @@ export function emitFunction(context: EmitContext, fn: FunctionIR): void {
     // arithmetic, comparisons and updates on proven Numbers, cannot run a
     // collection or user code.
     const inline = (op: Operation): boolean => {
-        if (movesOnly.has(op.kind) || constantEquality(op)) return true;
+        if (
+            movesOnly.has(op.kind) ||
+            constantEquality(op) ||
+            op.kind === "selectNumber"
+        )
+            return true;
         if (op.kind === "property" && op.typedLength) return true;
         if (
             op.kind === "binary" &&
@@ -1077,7 +1104,7 @@ export function emitFunction(context: EmitContext, fn: FunctionIR): void {
                         copy: "register",
                         loop,
                     });
-                if (loop.checks.length)
+                if (loop.checks.length || loop.integerViews.size)
                     for (const id of loop.blocks)
                         emissions.push({
                             block: byId.get(id)!,
@@ -1144,6 +1171,8 @@ export function emitFunction(context: EmitContext, fn: FunctionIR): void {
         const generic = fn.id + ".block." + loop.header + ".generic",
             into = liveness.get(loop.header)!.liveIn;
         a.label(fn.id + ".block." + loop.header);
+        for (const object of loop.integerViews)
+            checkWordView(a, payload(object), generic);
         for (const c of loop.checks) {
             a.load("rax", value(c.slot));
             a.cmp("rax", 3);
@@ -1316,6 +1345,36 @@ export function emitFunction(context: EmitContext, fn: FunctionIR): void {
     ): RegisterForm | undefined => {
         const loop = region!;
         switch (op.kind) {
+            case "property":
+            case "setProperty": {
+                if (
+                    !op.unchecked ||
+                    !op.typedAccess ||
+                    !typedElementSite(fn.id, op) ||
+                    (held(op.key) && !intReg(op.key))
+                )
+                    return;
+                const slot = op.kind === "property" ? op.dest : op.source;
+                const word = intReg(slot);
+                if (word && loop.integerViews.has(op.object)) {
+                    emitWordElement(sites, op, word);
+                    return "done";
+                }
+                const fp = xmmReg(slot);
+                if (!fp) return;
+                // The cold call spills the original operands, reloads live
+                // doubles and then picks up the result from its frame slot.
+                if (
+                    op.kind === "property"
+                        ? emitTypedElementGet(sites, fn.id, op, fp)
+                        : emitTypedElementSet(sites, fn.id, op, fp)
+                )
+                    return "done";
+                return;
+            }
+            case "selectNumber":
+                selectNumber(op);
+                return "done";
             case "copy": {
                 const si = intReg(op.source),
                     sd = xmmReg(op.source),
@@ -1395,6 +1454,14 @@ export function emitFunction(context: EmitContext, fn: FunctionIR): void {
                     ) {
                         if (di !== source) a.mov(di, source);
                         if (delta) a.add(di, delta);
+                        return "done";
+                    }
+                }
+                if (di && op.numeric && ["+", "-", "*"].includes(op.operator)) {
+                    const left = intReg(op.left) ?? staticInt32(op.left);
+                    const right = intReg(op.right) ?? staticInt32(op.right);
+                    if (left !== undefined && right !== undefined) {
+                        exactIntegerBinary(a, di, op.operator, left, right);
                         return "done";
                     }
                 }
@@ -1558,6 +1625,9 @@ export function emitFunction(context: EmitContext, fn: FunctionIR): void {
                 reloads = destinations(op).filter(held);
             }
             switch (op.kind) {
+                case "selectNumber":
+                    selectNumber(op);
+                    break;
                 case "globalObject":
                     copy(value(op.dest), { rip: "rt.globalValue" });
                     break;

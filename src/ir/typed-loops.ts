@@ -32,7 +32,7 @@ import {
  * enclosing counters can be invariant inputs to each inner guard. Require
  * the same nonzero signed step everywhere, and prove that the successful
  * comparison still holds at every step and access. Reconstruct only exact
- * affine expressions within a block. The runtime checks the entry values,
+ * affine expressions locally or from one predecessor. The runtime checks entry values,
  * endpoints and byte spans before any effect. If any test fails control
  * enters the original header. Receivers are invariant slots or unmodified
  * script bindings, and bounds can also be header constants or lengths.
@@ -391,6 +391,13 @@ function analyzeLoop(
         sites = new Map<Operation, number>();
     let delta: number | undefined;
     let extended = operator !== "<" || boundSlot !== testedBound;
+    // A conditional store may use a row index computed just before the
+    // branch. Carry facts across a single incoming edge only, never a join,
+    // a back edge into the header or a change of the tested counter.
+    const parent = new Map<number, BlockIR | null>();
+    for (const block of loop)
+        for (const id of terminatorTargets(block.terminator))
+            parent.set(id, parent.has(id) ? null : block);
     // Element accesses and length reads; the operands that must be primitives.
     const unchecked = new Set<Operation>(),
         needed = new Set<number>();
@@ -403,6 +410,20 @@ function analyzeLoop(
                 : !defs.has(slot)
                   ? invariantIndex(slot)
                   : facts.get(slot);
+        const record = (op: Operation) => {
+            if (!("dest" in op)) return;
+            const index = transferIndex(op, get);
+            if (index) facts.set(op.dest, index);
+            else facts.delete(op.dest);
+        };
+        const pred = parent.get(block.id);
+        if (
+            checked &&
+            pred &&
+            checkedIn.get(pred.id) &&
+            !pred.operations.some((op) => "dest" in op && op.dest === induction)
+        )
+            for (const op of pred.operations) record(op);
         for (const op of block.operations) {
             if (elementGet(op) || elementSet(op)) {
                 const index = get(op.key);
@@ -449,11 +470,7 @@ function analyzeLoop(
                         return;
                     delta = step.delta;
                     checked = false;
-                } else {
-                    const index = transferIndex(op, get);
-                    if (index) facts.set(op.dest, index);
-                    else facts.delete(op.dest);
-                }
+                } else record(op);
             }
         }
     }

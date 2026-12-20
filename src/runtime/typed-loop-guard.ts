@@ -92,8 +92,14 @@ export function emitTypedLoopGuard(b: RuntimeBuilder): void {
         a.load("rax", { base: "r10", disp: TypedArrayLayout.elementType });
         a.cmp("rax", 1);
         a.jcc("b", fail);
+        // A proven load feeds Number arithmetic in the clone. Exclude
+        // BigInt64 and BigUint64 even when the index is in bounds.
+        const numericView = a.unique("numericView");
+        a.cmp("rax", 9);
+        a.jcc("be", numericView);
         a.cmp("rax", float16ElementType);
-        a.jcc("a", fail);
+        a.jcc("ne", fail);
+        a.label(numericView);
         a.load("rax", { base: "r10", disp: TypedArrayLayout.fixedByteLength });
         a.test("rax", "rax");
         a.jcc("s", fail);

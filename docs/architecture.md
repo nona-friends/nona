@@ -309,10 +309,12 @@ without operand tag checks or the generic runtime fallback. An unproven addition
 must retain generic JavaScript behavior, including string concatenation.
 
 The [numeric loop diagnosis for #720](numeric-loop-proof-720.md) records the
-current boundary: property, global and cell loads do not establish Number
-facts. Typed-loop `unchecked` proves guarded element access, not numeric element
-kind or arithmetic annotations; mutable captured counters require cell-aware
-invalidation. The constant-bound extension below preserves this boundary.
+earlier boundary. After [typed loop versioning](#affine-typed-array-loops-782),
+the optimizer repeats Number inference. The successful guard now excludes
+BigInt views. It proves that an intrinsic length read and an in-bounds element
+load carrying both `unchecked` and `typedAccess` return Numbers. Ordinary
+properties, cells, global loads and the original loop retain their existing
+rules. A join keeps only facts true on every incoming path.
 
 ```js
 function guarded(x) {
@@ -374,8 +376,12 @@ on each entry. The proof expires when that invocation ends.
 Within a block, copies, addition, subtraction and multiplication by constants
 can establish `slope * i + factor * invariant + offset` with nonzero slope.
 Interval transfer rejects unsafe integer intermediates even when later terms
-would cancel. The invariant must be a slot unchanged by the loop. The
-[entry guard](../src/runtime/typed-loop-guard.ts) requires integral Numbers of
+would cancel. For conditional stores, a block may inherit the index computed
+by its sole predecessor if the tested counter is unchanged. A receiver or
+index saved before a ternary can reuse the original binding only when
+neither arm nor the rest of the head changes either slot. The invariant
+must be a slot unchanged by the loop.
+The [entry guard](../src/runtime/typed-loop-guard.ts) requires integral Numbers of
 magnitude at most 2^34 for start, base bound and invariant. A literal bound
 adjustment of magnitude at most 2^30 and the strict-test adjustment leave
 the tested counter within ±2^35. The guard rounds the distance down to a
@@ -408,13 +414,52 @@ decisions separately from Node differential execution under GC stress.
 
 The consumers in `element-sites.ts`, `register-loops.ts` and `operations.ts`
 receive `unchecked` with its access descriptor and final representation facts.
-Their write-back, GC stack-map, exception and suspension contracts are unchanged. Typed elements
-can still be BigInts, so this extension creates no Number-result annotation.
+Their write-back, GC stack-map, exception and suspension contracts are unchanged.
+BigInt views take the original loop, including mixed Number/BigInt exceptions.
 Versioning skips functions over 4,000 blocks and regions over 64 blocks or 600
 operations, and stops adding guards when eight are present, counting existing guards.
 Reoptimization recognizes both guard successors and does not clone either
 version again. See [the diagnostic report](numeric-loop-proof-720.md#implemented-extension-step-2)
 for positive/negative regressions, arithmetic statements and validation limits.
+
+### Guarded scalar arithmetic and selection (#782)
+
+After the view and alias guard succeeds, the register planner may add an
+entry check for invariant views read by a loop with bitwise operations.
+Each such receiver must be an Int32Array or Uint32Array. Failure enters the
+boxed Number copy before any iteration. The original generic loop handles
+a failed outer guard. An inner loop repeats admission for each enclosing
+iteration. A slow individual conversion completes at its original site,
+so an earlier store is never replayed.
+
+[`representations.ts`](../src/ir/representations.ts) bounds each word load
+between −2^31 and 2^32−1. It combines all definitions of a slot, requiring an
+independent int32 proof for a live incoming value. Each addition, subtraction
+and multiplication needs safe integer endpoints. Multiplication also rejects
+a possible zero paired with a negative operand. Constants exclude −0.
+Unknown ranges, cyclic arithmetic without a proof and unsafe intermediates
+retain binary64 arithmetic even if a later shift discards high bits.
+The shared emitter sign-extends signed loads, zero-extends unsigned loads,
+uses 64-bit arithmetic for exact intermediates and takes low bits only for
+the specified conversions and stores. Float64 and Float32 accesses can feed
+double registers directly. Other kinds retain per-site dispatch and runtime
+fallback. Calls and safepoints retain the [register write-back rules](#register-resident-numbers-424).
+
+[`if-conversion.ts`](../src/ir/if-conversion.ts) matches two single-entry
+arms of up to eight operations each with the same continuation and exception
+context. Only Number constants, copies and proven nonthrowing arithmetic
+can execute speculatively in fresh slots. Both arms must define the same
+result or end in a guarded store to the same receiver and index with the
+same strictness. In the latter case one store follows the selection.
+`selectNumber` tests an ordered comparison and selects all 64 payload bits.
+An unordered comparison chooses the false arm. This preserves signed zeros
+and prevents an unchosen NaN from contaminating the result. Calls, getters, coercions and
+other side effects keep their original branches.
+
+[IR and oracle cases](../tests/guarded-scalars.test.ts), [assembly probes](../tests/register-loops.test.ts)
+and [nested GC-stress cases](../tests/unboxed-numbers.test.ts) cover the
+production path. These scalar optimizations require no new instruction set
+or external library.
 
 ### Inlining budgets and measured effect
 

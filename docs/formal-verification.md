@@ -711,6 +711,18 @@ or the same-index exception for overlapping byte spans. The #782 cases in
 [`typed-array-bce.test.ts`](../tests/typed-array-bce.test.ts) exercise those
 production decisions, including overlapping and adjacent subviews, directly.
 
+The [scalar extension](architecture.md#guarded-scalar-arithmetic-and-selection-782)
+retains the premises and conclusions of `tested_index`, `byte_span` and
+`unit_step_int32`. In particular, `negative_zero_index` permits −0 as a
+key only. The numeric admission and remainder theorems do not justify
+replacing a Number payload by zero or truncating a product before a shift.
+The narrower receiver guard and the repeated Number analysis supply the
+purity premise used by `ProductionMoves` for arithmetic. The model does
+not prove that premise, the new integer intervals, the conversion of a
+diamond to `selectNumber`, or register allocation. See the [Number facts](../tests/ir-number-facts.test.ts),
+[range and selection cases](../tests/guarded-scalars.test.ts) and
+[emission checks](../tests/register-loops.test.ts) for production evidence.
+
 These statements do not establish that the TypeScript recognizer proves their
 preconditions. Header-definition dominance, binary64-to-scaled-integer
 correspondence, heap stability, view-construction span invariants, pointer

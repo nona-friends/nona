@@ -306,6 +306,16 @@ export type Operation =
           /** The result is an int32 Number when the operation completes (src/ir/representations.ts): `& | ^ << >>` with a Number operand, or the update of an int32 induction variable. */ int32?: boolean;
           /** The result is a uint32 Number when the operation completes (`>>>`, src/ir/representations.ts). */ uint32?: boolean;
       }
+    | {
+          /** Ordered Number comparison and bit-preserving selection of two Numbers. */
+          kind: "selectNumber";
+          dest: number;
+          operator: "<" | "<=" | ">" | ">=";
+          left: number;
+          right: number;
+          yes: number;
+          no: number;
+      }
     | { kind: "call"; dest: number; target: string; arguments: number[] };
 export type Terminator =
     | { kind: "throw"; value: number }
@@ -414,6 +424,8 @@ export interface UnboxedSlotIR {
     written: boolean;
     /** Live into the header: a Number there on every entry. */
     liveIn: boolean;
+    /** Exact integer range, excluding -0, under the loop's integer view guards. */
+    integerRange?: { min: number; max: number };
     /** An int32 induction variable proven without a check. */
     int32?: boolean;
 }
@@ -423,6 +435,8 @@ export interface LoopRepresentationIR {
     /** The loop's blocks (the header first). */
     blocks: number[];
     induction: InductionVariableIR[];
+    /** Invariant Number views to check for Uint32 or Int32 before narrowing. */
+    integerViews?: number[];
     unboxed: UnboxedSlotIR[];
     escapes: UnboxedEscapeIR[];
 }

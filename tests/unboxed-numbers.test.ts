@@ -12,6 +12,36 @@ function same(source: string): void {
     assert.equal(run.stdout, runOracle(source).stdout);
 }
 
+test("782: nested narrowed and fallback stores agree for signed, unsigned and floating inputs", () => {
+    const programs = [5, 17, 2 ** 27, -3].map(
+        (factor, k) => `
+function mix${k}(plane${k}){
+ for(let band=0;band<2;band++)for(let offset=0;offset<3;offset++){
+   const pos=band*3+offset;
+   plane${k}[pos]=(plane${k}[pos]*${factor}+9)>>>0;
+ }
+ return plane${k}.join()
+}
+for(const C of [Int32Array,Uint32Array,Float64Array,Float32Array,Uint16Array]){
+ const values=[4294967295,2147483648,-2147483648,-0,NaN,Infinity];
+ console.log(mix${k}(new C(values)),mix${k}(new C(values.slice(0,4))),mix${k}(values));
+}
+`,
+    );
+    same(
+        programs.join("\n") +
+            `
+function update(a){for(let j=0;j<4;j++)a[j]=(a[j]*3+1)>>>0}
+let log="";
+const o={get 0(){log+="r";return {valueOf(){log+="v";return 2}}},set 0(v){log+=v},get 1(){throw Error("halt")}};
+try{update(o)}catch(e){console.log(log,e.message)}
+try{update(new BigUint64Array(4))}catch(e){console.log(e.name)}
+function sign(a){let result=0;for(let j=0;j<2;j++){let v=a[j];result=v*(-3);a[j]=v|0}return 1/result}
+console.log(sign(new Int32Array([5,0])));
+`,
+    );
+});
+
 test("accumulators keep NaN, infinities and -0", () => {
     same(`function negz(n) { let s = -0; for (let i = 0; i < n; i++) s = s * 1; return [1 / s, Object.is(s, -0)]; }
 function negsum(n) { let s = -0; for (let i = 0; i < n; i++) s = s + -0; return 1 / s; }

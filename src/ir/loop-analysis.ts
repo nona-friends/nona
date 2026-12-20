@@ -137,15 +137,54 @@ export function testedEntries(
     return checkedIn;
 }
 
+export interface IntegerInterval {
+    min: number;
+    max: number;
+}
+
+/** All inputs are exact integers. Reject overflow at this operation,
+ * even when a later operation could bring the result back into range.
+ * The caller separately decides whether signed zero is observable. */
+export function exactInterval(
+    operator: string,
+    x: IntegerInterval,
+    y: IntegerInterval,
+): IntegerInterval | undefined {
+    let min: number, max: number;
+    switch (operator) {
+        case "+":
+            min = x.min + y.min;
+            max = x.max + y.max;
+            break;
+        case "-":
+            min = x.min - y.max;
+            max = x.max - y.min;
+            break;
+        case "*": {
+            const ends = [
+                x.min * y.min,
+                x.min * y.max,
+                x.max * y.min,
+                x.max * y.max,
+            ];
+            min = Math.min(...ends);
+            max = Math.max(...ends);
+            break;
+        }
+        default:
+            return;
+    }
+    if (Number.isSafeInteger(min) && Number.isSafeInteger(max))
+        return { min, max };
+}
+
 /** One invariant binding (e.g. the enclosing row) and the tested counter.
  * Every intermediate must be exact, even if later terms cancel. */
-export interface AffineIndex {
+export interface AffineIndex extends IntegerInterval {
     slope: number;
     invariant?: number;
     factor: number;
     offset: number;
-    min: number;
-    max: number;
 }
 
 export const counterIndex: AffineIndex = {
@@ -189,18 +228,18 @@ export function transferIndex(
     let x = get(op.left),
         y = get(op.right);
     if (!x || !y) return;
-    let result: AffineIndex;
+    const bounds = exactInterval(op.operator, x, y);
+    if (!bounds) return;
     if (op.operator === "*") {
         if (x.min === x.max && x.invariant === undefined) [x, y] = [y, x];
         if (y.min !== y.max || y.invariant !== undefined) return;
         const k = y.min;
-        result = {
+        return {
             slope: x.slope * k,
             invariant: x.invariant,
             factor: x.factor * k,
             offset: x.offset * k,
-            min: Math.min(k * x.min, k * x.max),
-            max: Math.max(k * x.min, k * x.max),
+            ...bounds,
         };
     } else if (op.operator === "+" || op.operator === "-") {
         if (
@@ -210,16 +249,12 @@ export function transferIndex(
         )
             return;
         const k = op.operator === "+" ? 1 : -1;
-        result = {
+        return {
             slope: x.slope + k * y.slope,
             invariant: x.invariant ?? y.invariant,
             factor: x.factor + k * y.factor,
             offset: x.offset + k * y.offset,
-            min: x.min + (k === 1 ? y.min : -y.max),
-            max: x.max + (k === 1 ? y.max : -y.min),
+            ...bounds,
         };
-    } else return;
-    return Number.isSafeInteger(result.min) && Number.isSafeInteger(result.max)
-        ? result
-        : undefined;
+    }
 }

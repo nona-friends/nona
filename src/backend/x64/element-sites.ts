@@ -1,4 +1,4 @@
-import type { Assembler, Mem, Reg } from "./assembler.js";
+import type { Assembler, Mem, Reg, Xmm } from "./assembler.js";
 import type { Operation } from "../../ir/model.js";
 import { ObjectLayout as O } from "../../runtime/object-layout.js";
 import { ElementsLayout } from "../../runtime/array-elements.js";
@@ -40,8 +40,7 @@ function typedElement(
     s: SiteEmitter,
     object: number,
     key: number,
-    slow: string,
-    unchecked = false,
+    slow: string | undefined,
 ): void {
     const { a } = s,
         integer = s.integerKey?.(key);
@@ -49,7 +48,7 @@ function typedElement(
     // both endpoints of this affine key. Use its original value (including
     // -0), never recompute it with wrapping integer arithmetic. Element
     // kind dispatch and store conversions remain at the individual sites.
-    if (unchecked) {
+    if (slow === undefined) {
         a.load("r10", s.payload(object));
         a.load("r11", { base: "r10", disp: TypedArrayLayout.buffer });
         if (integer) a.mov("rax", integer);
@@ -95,6 +94,36 @@ function typedElement(
     a.add("r11", "rcx");
 }
 
+/** The outer typed guard proved a stable Number view and the original
+ * index. The register entry test further restricts it to Uint32 or Int32. */
+export function checkWordView(a: Assembler, object: Mem, slow: string) {
+    a.load("r10", object);
+    a.load("rax", { base: "r10", disp: TypedArrayLayout.elementType });
+    a.sub("rax", 6);
+    a.cmp("rax", 1);
+    a.jcc("a", slow);
+}
+export function emitWordElement(
+    s: SiteEmitter,
+    op: PropertyOp | SetPropertyOp,
+    reg: Reg,
+) {
+    const { a } = s;
+    typedElement(s, op.object, op.key, undefined);
+    a.shl("rax", 2);
+    a.add("r11", "rax");
+    if (op.kind === "setProperty") {
+        a.store({ base: "r11" }, reg, 32);
+        return;
+    }
+    const done = a.unique("wordLoaded");
+    a.load(reg, { base: "r11" }, 32);
+    a.cmp("r9", 6);
+    a.jcc("e", done);
+    a.movsxd(reg, reg);
+    a.label(done);
+}
+
 /** Whether op is an element site whose inline path reads its key only as an index (typedElement). */
 export function typedElementSite(
     fnId: string,
@@ -119,14 +148,15 @@ export function typedElementSite(
 }
 
 /**
- * `object[i]` with a Number i in program code: Float64 elements inline, Int32
- * and Uint8 ones out of line, everything else rt.elementGet (#240). False
+ * `object[i]` with a Number i in program code: Float64 elements inline, Int32,
+ * Float32 and Uint8 out of line, everything else rt.elementGet (#240). False
  * when the site does not qualify (nothing is emitted).
  */
 export function emitTypedElementGet(
     s: SiteEmitter,
     fnId: string,
     op: PropertyOp,
+    target?: Xmm,
 ): boolean {
     if (
         !programCode(fnId) ||
@@ -140,20 +170,36 @@ export function emitTypedElementGet(
         other = a.unique("elementOther"),
         number = a.unique("elementNumber"),
         done = a.unique("elementDone");
-    typedElement(s, op.object, op.key, slow, op.unchecked && !!op.typedAccess);
+    typedElement(
+        s,
+        op.object,
+        op.key,
+        op.unchecked && op.typedAccess ? undefined : slow,
+    );
     a.cmp("r9", 9);
     a.jcc("ne", other);
     a.shl("rax", 3);
     a.add("r11", "rax");
     a.movsd("xmm0", { base: "r11" });
     a.label(number);
-    a.mov("rax", 3);
-    a.store(s.value(op.dest), "rax");
-    a.storesd(s.payload(op.dest), "xmm0");
+    if (target) a.movsd(target, "xmm0");
+    else {
+        a.mov("rax", 3);
+        a.store(s.value(op.dest), "rax");
+        a.storesd(s.payload(op.dest), "xmm0");
+    }
     s.pushCold(() => {
         const uint8 = a.unique("elementUint8"),
             integer = a.unique("elementInteger");
         a.label(other);
+        const word = a.unique("elementWord");
+        a.cmp("r9", 8);
+        a.jcc("ne", word);
+        a.shl("rax", 2);
+        a.add("r11", "rax");
+        a.cvtss2sd("xmm0", { base: "r11" });
+        a.jmp(number);
+        a.label(word);
         a.cmp("r9", 7);
         a.jcc("ne", uint8);
         a.shl("rax", 2);
@@ -173,6 +219,7 @@ export function emitTypedElementGet(
         s.pointer("rdx", op.object);
         s.pointer("r8", op.key);
         a.call("rt.elementGet");
+        if (target) a.movsd(target, s.payload(op.dest));
         a.jmp(done);
     });
     a.label(done);
@@ -181,7 +228,7 @@ export function emitTypedElementGet(
 
 /**
  * `object[i] = value` with a Number i and a Number value in program code:
- * Float64 elements inline, 8- and 32-bit integer ones (the low bits of the
+ * Float64 elements inline, Float32 and 8- and 32-bit integers (the low bits of the
  * truncated value) out of line, everything else (clamped and BigInt elements,
  * other values) rt.elementSet (#240). False when the site does not qualify.
  */
@@ -189,6 +236,7 @@ export function emitTypedElementSet(
     s: SiteEmitter,
     fnId: string,
     op: SetPropertyOp,
+    source?: Xmm,
 ): boolean {
     if (
         !programCode(fnId) ||
@@ -201,11 +249,18 @@ export function emitTypedElementSet(
         slow = a.unique("elementSlow"),
         other = a.unique("elementOther"),
         done = a.unique("elementDone");
-    a.load("rax", s.value(op.source));
-    a.cmp("rax", 3);
-    a.jcc("ne", slow);
-    typedElement(s, op.object, op.key, slow, op.unchecked && !!op.typedAccess);
-    a.movsd("xmm0", s.payload(op.source));
+    if (!source) {
+        a.load("rax", s.value(op.source));
+        a.cmp("rax", 3);
+        a.jcc("ne", slow);
+    }
+    typedElement(
+        s,
+        op.object,
+        op.key,
+        op.unchecked && op.typedAccess ? undefined : slow,
+    );
+    a.movsd("xmm0", source ?? s.payload(op.source));
     a.cmp("r9", 9);
     a.jcc("ne", other);
     a.shl("rax", 3);
@@ -222,6 +277,16 @@ export function emitTypedElementSet(
             a.jcc("e", slow);
         };
         a.label(other);
+        const word = a.unique("elementWord");
+        a.cmp("r9", 8);
+        a.jcc("ne", word);
+        a.shl("rax", 2);
+        a.add("r11", "rax");
+        a.cvtsd2ss("xmm0", "xmm0");
+        a.movqFromXmm("r10", "xmm0");
+        a.store({ base: "r11" }, "r10", 32);
+        a.jmp(done);
+        a.label(word);
         a.cmp("r9", 6);
         a.jcc("b", byte);
         a.cmp("r9", 7);

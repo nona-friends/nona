@@ -19,7 +19,8 @@ import { analyzeLiveness, isLive, liveFloor } from "./liveness.js";
  * Numbers come from number constants, from + - * / on Numbers, and from the
  * numeric/increment/decrement/negation unary operators on Numbers. BigInt
  * operands never qualify (their arithmetic allocates), and nothing read
- * from a global, a cell, a property or a call is assumed to be a Number.
+ * from a global, a cell, an ordinary property or a call is assumed to be a Number.
+ * Only the successful typedLoopGuard edge admits fixed Number views.
  *
  * Some operators produce a Number whatever their operands are, or throw:
  * unary `+` and `>>>` always, `- * / % ** & | ^ << >>` and `~` when an
@@ -98,6 +99,13 @@ export function producesNumber(
     operation: Operation,
     state: ReadonlySet<number>,
 ): boolean {
+    if (operation.kind === "selectNumber") return true;
+    if (operation.kind === "property")
+        return (
+            operation.operation === "get" &&
+            (!!operation.typedLength ||
+                (!!operation.unchecked && !!operation.typedAccess))
+        );
     if (operation.kind === "binary") {
         const { operator, left, right } = operation;
         if (operator === ">>>") return true;
@@ -128,7 +136,12 @@ export function stepNumbers(operation: Operation, state: Set<number>): void {
         else state.delete(operation.dest);
         return;
     }
-    if (operation.kind === "binary" || operation.kind === "unary") {
+    if (
+        operation.kind === "binary" ||
+        operation.kind === "unary" ||
+        operation.kind === "property" ||
+        operation.kind === "selectNumber"
+    ) {
         if (producesNumber(operation, state)) state.add(operation.dest);
         else state.delete(operation.dest);
         return;

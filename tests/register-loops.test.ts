@@ -35,6 +35,32 @@ function registerCopy(source: string, fn = "js.fn.0"): string {
     return end >= 0 ? rest.slice(0, end) : rest;
 }
 
+test("782: word loads, exact products and low-word stores stay in GPRs", () => {
+    for (const factor of [3, 11]) {
+        const name = "words" + factor;
+        const body = (scale: number) =>
+            `function remap${factor}(${name}){for(let lane=0;lane<6;lane++)${name}[lane]=(${name}[lane]*${scale}+9)>>>0}`;
+        const fast = registerCopy(body(factor));
+        assert.match(fast, /mov r1[3-5]d, \[r11\]/);
+        assert.match(fast, /imul r10, r11/);
+        assert.match(fast, /mov \[r11\], r1[3-5]d/);
+        assert.doesNotMatch(fast, /cvttsd2si|mulsd/);
+        const wide = registerCopy(body(2 ** 27));
+        assert.doesNotMatch(wide, /imul /);
+        assert.match(wide, /mulsd /);
+    }
+});
+
+test("782: nested typed arithmetic and ordered selections stay in the register copy", () => {
+    const loop = registerCopy(
+        "function project(data){for(let row=0;row<2;row++)for(let col=0;col<3;col++){let p=row*3+col;let y=data[p];if(y<=0)data[p]=y;else data[p]=y*0.5}}",
+    );
+    assert.match(loop, /mulsd xmm[2-4], /);
+    assert.match(loop, /setae al/);
+    assert.match(loop, /and r10, rax/);
+    assert.doesNotMatch(loop, /cmp rax, 0xd\n/);
+});
+
 test("an f64AddChain loop keeps its counter in a register", () => {
     const loop = registerCopy(
         "function f(t, n) { let s = 0; for (let i = 0; i < n; i++) s = s + t[i & 1023]; return s; }\nconsole.log(f(new Float64Array(1024), 10));\n",
@@ -152,10 +178,14 @@ test("720: constant-bound guarded register loops omit receiver, bounds and index
     assert.match(loop, /cmp r12, 8\n/);
     assert.match(loop, /add r12, 1\n/);
     assert.doesNotMatch(loop, /cmp rax, 0xd\n|cmp rax, r9\n|cvttsd2si/);
+    const scalarCases = `
+        function reduceWords(data){for(let u=0;u<4;u++)data[u]=(data[u]*5+7)>>>0}
+        function clip(input){for(let p=0;p<4;p++){const v=input[p];input[p]=v>=1?v:1}}
+    `;
     // Compile the shared emitter for all targets. Execution is runOnHost below
     // and the hosted platform probes, not inferred from successful linking.
     for (const target of supportedNativeTargets) {
-        const result = compile(source, {
+        const result = compile(source + scalarCases, {
             fileName: "/app.js",
             target,
             printAsm: target.endsWith("x64"),

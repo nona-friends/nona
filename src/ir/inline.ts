@@ -72,6 +72,7 @@ const allowed = new Set<Operation["kind"]>([
     "copy",
     "unary",
     "binary",
+    "selectNumber",
     "property",
     "setProperty",
     "invoke",
@@ -147,6 +148,15 @@ function remap(op: Operation, f: Frame): Operation | undefined {
             return { ...op, dest: s(op.dest), source: s(op.source) };
         case "unary":
             return { ...op, dest: s(op.dest), argument: s(op.argument) };
+        case "selectNumber":
+            return {
+                ...op,
+                dest: s(op.dest),
+                left: s(op.left),
+                right: s(op.right),
+                yes: s(op.yes),
+                no: s(op.no),
+            };
         case "binary":
             return {
                 ...op,

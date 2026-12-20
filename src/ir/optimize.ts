@@ -7,6 +7,10 @@ import { foldConstants } from "./constants.js";
 import { simplifyControlFlow } from "./control-flow.js";
 import { replaceScalars } from "./scalar-replacement.js";
 import { versionTypedLoops } from "./typed-loops.js";
+import {
+    convertNumberBranches,
+    forwardStoreSnapshots,
+} from "./if-conversion.js";
 import { annotateRepresentations } from "./representations.js";
 
 /**
@@ -49,6 +53,11 @@ export function optimizeFunction(
     );
     // Structural matching consumes the coalesced bindings. Recompute range,
     // escape and induction facts only once the guard and both CFGs exist.
-    const versioned = versionTypedLoops(numeric);
-    return annotateRepresentations(versioned);
+    const versioned = versionTypedLoops(forwardStoreSnapshots(numeric));
+    // Only the guarded copy can infer Numbers from element reads.
+    const refined =
+        versioned === numeric
+            ? numeric
+            : coalesceMoves(markNumericOperations(versioned));
+    return annotateRepresentations(convertNumberBranches(refined));
 }

@@ -56,6 +56,8 @@ export interface RegisterLoop {
     members: ReadonlySet<number>;
     /** Integer slots: the GPR and the range of the values. */
     integers: Map<number, { reg: Reg; kind: IntegerKind }>;
+    /** Invariant views narrowed once on entry to 32-bit integer elements. */
+    integerViews: ReadonlySet<number>;
     /** Double slots. */
     doubles: Map<number, Xmm>;
     /** Read-only bound slots held as int64s from the entry (their frame slots stay current). */
@@ -145,6 +147,7 @@ export function planRegisterLoops(
             loopBlocks,
             members,
             loop.induction,
+            new Set(loop.integerViews),
             loop.unboxed,
             loop.escapes,
             liveness,
@@ -164,6 +167,7 @@ function planLoop(
     loopBlocks: BlockIR[],
     members: ReadonlySet<number>,
     induction: readonly InductionVariableIR[],
+    integerViews: ReadonlySet<number>,
     unboxed: NonNullable<FunctionIR["representations"]>[number]["unboxed"],
     escapes: NonNullable<FunctionIR["representations"]>[number]["escapes"],
     liveness: ReadonlyMap<number, BlockLiveness>,
@@ -273,8 +277,8 @@ function planLoop(
         )
             compares.add(compare);
     }
-    // Integer temporaries: every definition in the loop an int32 / uint32
-    // operation or an int32 slot plus or minus an int32 constant (int53).
+    // Exact intervals (including guarded loads) take precedence. The
+    // existing step-based proof also handles checked induction bounds.
     const kinds = new Map<number, IntegerKind>();
     const int32Kind = (slot: number) =>
         kinds.get(slot) === "int32" || kinds.get(slot) === "uint32";
@@ -313,11 +317,17 @@ function planLoop(
                 kinds.has(u.slot) ||
                 !candidate(u.slot) ||
                 bounds.has(u.slot) ||
-                u.liveIn ||
-                isLive(liveIn, u.slot, floor)
+                (!u.integerRange && (u.liveIn || isLive(liveIn, u.slot, floor)))
             )
                 continue;
-            const kind = temporaryKind(u.slot);
+            const r = u.integerRange;
+            const kind = !r
+                ? temporaryKind(u.slot)
+                : r.min >= -(2 ** 31) && r.max < 2 ** 31
+                  ? "int32"
+                  : r.min >= 0 && r.max < 2 ** 32
+                    ? "uint32"
+                    : "int53";
             if (!kind || (kind === "int53") !== (pass === 1)) continue;
             kinds.set(u.slot, kind);
             temporaries.push(u.slot);
@@ -335,6 +345,13 @@ function planLoop(
             e.kind === "convert" &&
             op &&
             destinations(op).some((d) => kinds.has(d))
+        )
+            continue;
+        if (
+            e.kind === "store" &&
+            op?.kind === "setProperty" &&
+            op.unchecked &&
+            op.typedAccess
         )
             continue;
         boxedReads.add(e.slot);
@@ -391,6 +408,7 @@ function planLoop(
         ],
         members,
         integers,
+        integerViews,
         doubles,
         bounds,
         checks,

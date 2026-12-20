@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Keep proven scalar arithmetic and typed loads in native registers and
+  select between pure numeric alternatives without a branch. Preserve
+  generic execution for failed guards
+  ([#782](https://github.com/nona-friends/nona/issues/782)).
+
 - Extend native typed array loop guards to descending and strided counters,
   affine offsets and nested row accesses. Fall back on possible cross-iteration
   writes through overlapping views

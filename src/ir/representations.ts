@@ -24,6 +24,8 @@ import {
 } from "./numbers.js";
 import {
     isInt32,
+    exactInterval,
+    type IntegerInterval,
     matchCounter,
     matchStep,
     testedEntries,
@@ -485,6 +487,17 @@ export function annotateRepresentations(input: FunctionIR): FunctionIR {
 
     // Unboxed slots per loop.
     const representations: LoopRepresentationIR[] = [];
+    const guardedHeaders = new Set<number>();
+    for (const { operations, terminator: t } of fn.blocks) {
+        const last = operations.at(-1);
+        if (
+            t.kind === "branch" &&
+            last?.kind === "call" &&
+            last.target === "rt.typedLoopGuard" &&
+            last.dest === t.condition
+        )
+            guardedHeaders.add(t.yes);
+    }
     if (loops.length) {
         const liveness = analyzeLiveness(fn),
             floor = liveFloor(fn);
@@ -525,7 +538,16 @@ export function annotateRepresentations(input: FunctionIR): FunctionIR {
                 if (induction.some((x) => x.int32 && x.slot === u.slot))
                     u.int32 = true;
             if (!induction.length && !facts.unboxed.length) continue;
+            const views = integerRanges(
+                loopBlocks,
+                facts.unboxed,
+                int32[h]!,
+                int32Results,
+                uint32Results,
+                guardedHeaders.has(header),
+            );
             representations.push({
+                ...(views.length ? { integerViews: views } : {}),
                 header,
                 blocks: loopBlocks.map((b) => b.id),
                 induction,
@@ -539,6 +561,100 @@ export function annotateRepresentations(input: FunctionIR): FunctionIR {
         ...(representations.length ? { representations } : {}),
         blocks: marked,
     };
+}
+
+/** Propagate only closed, exact intervals. A loop-carried bitwise result
+ * also needs an int32 entry proof. Cyclic arithmetic and unknown operands
+ * simply stay doubles. Use the same endpoint checks as affine indices,
+ * additionally excluding negative zero (observable for Number results). */
+function integerRanges(
+    blocks: BlockIR[],
+    slots: UnboxedSlotIR[],
+    entry: ReadonlySet<number>,
+    signed: ReadonlySet<Operation>,
+    unsigned: ReadonlySet<Operation>,
+    guarded: boolean,
+) {
+    const defs = new Map<number, Operation[]>();
+    let bits = false;
+    for (const block of blocks)
+        for (const op of block.operations) {
+            bits ||= signed.has(op) || unsigned.has(op);
+            for (const d of definitions(op)) {
+                if (!defs.has(d)) defs.set(d, []);
+                defs.get(d)!.push(op);
+            }
+        }
+    // Prefer the general double copy for floating-point loops. A bitwise
+    // consumer makes a second, integer-only specialization worthwhile.
+    const views = new Set<number>();
+    if (guarded && bits)
+        for (const block of blocks)
+            for (const op of block.operations)
+                if (
+                    op.kind === "property" &&
+                    op.unchecked &&
+                    op.typedAccess &&
+                    !defs.has(op.object)
+                )
+                    views.add(op.object);
+    const ranges = new Map<number, IntegerInterval>();
+    const range = (min: number, max: number) => ({ min, max });
+    const int = range(int32Min, int32Max);
+    const transfer = (op: Operation) => {
+        if (signed.has(op)) return int;
+        if (unsigned.has(op)) return range(0, 2 ** 32 - 1);
+        if (
+            op.kind === "property" &&
+            op.unchecked &&
+            op.typedAccess &&
+            views.has(op.object)
+        )
+            return range(int32Min, 2 ** 32 - 1);
+        if (
+            op.kind === "constant" &&
+            typeof op.value === "number" &&
+            Number.isSafeInteger(op.value) &&
+            !Object.is(op.value, -0)
+        )
+            return range(op.value, op.value);
+        if (op.kind === "copy") return ranges.get(op.source);
+        if (op.kind !== "binary" || !op.numeric) return;
+        const x = ranges.get(op.left),
+            y = ranges.get(op.right);
+        if (!x || !y) return;
+        if (op.operator === "*") {
+            const zero = (v: IntegerInterval) => v.min <= 0 && v.max >= 0;
+            if ((zero(x) && y.min < 0) || (zero(y) && x.min < 0)) return;
+        }
+        return exactInterval(op.operator, x, y);
+    };
+    for (const u of slots) if (u.int32) ranges.set(u.slot, int);
+    for (let pass = 0; pass < 8; pass++) {
+        let changed = false;
+        for (const u of slots) {
+            if (
+                ranges.has(u.slot) ||
+                !u.written ||
+                (u.liveIn && !entry.has(u.slot))
+            )
+                continue;
+            const sources = defs.get(u.slot)!;
+            const values = sources.map(transfer);
+            if (values.some((v) => !v)) continue;
+            let min = u.liveIn ? int32Min : Infinity,
+                max = u.liveIn ? int32Max : -Infinity;
+            for (const v of values) {
+                min = Math.min(min, v!.min);
+                max = Math.max(max, v!.max);
+            }
+            ranges.set(u.slot, range(min, max));
+            u.integerRange = { min, max };
+            changed = true;
+        }
+        if (!changed) break;
+    }
+    return [...views];
 }
 
 /** The eligible slots of one loop and their escapes (see above). */
@@ -675,6 +791,8 @@ function classify(
     eligible: ReadonlySet<number>,
 ): { kind: UnboxedEscapeIR["kind"]; box: boolean } | undefined {
     switch (op.kind) {
+        case "selectNumber":
+            return undefined;
         case "copy":
             return eligible.has(op.dest)
                 ? undefined

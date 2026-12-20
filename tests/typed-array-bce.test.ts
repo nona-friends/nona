@@ -521,7 +521,7 @@ test("the versioned loop body of a Float64Array sum calls no element stub", () =
     assert.ok(afterGuard, "the loop guard");
     const header = /^js\.fn\.0\.block\.(\d+):$/m.exec(afterGuard)![1]!;
     const start = afterGuard.indexOf(`js.fn.0.block.${header}:`),
-        end = afterGuard.indexOf(`jmp js.fn.0.block.${header}\n`, start);
+        end = afterGuard.indexOf(`jmp js.fn.0.block.${header}.r\n`, start);
     assert.ok(start >= 0 && end > start, "the versioned loop");
     const body = afterGuard.slice(start, end);
     assert.doesNotMatch(body, /call rt\.elementGet/);
