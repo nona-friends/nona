@@ -113,3 +113,13 @@ quota and leaves legacy runtime images alone. Both flags are optional.
 relocates both caches. The standalone native CLI bypasses application stages
 (`unsupported-host`) while retaining its runtime-base cache.
 [Cache contracts and supported modes](https://github.com/nona-friends/nona/blob/main/docs/incremental-cache.md).
+
+Stage entries default to a 64 MiB serialized limit. Source/package reads, graph
+linking and whole-program input analysis still run; shared assumptions can
+conservatively invalidate additional consumers. Instrumented, agent and non-x64
+emission configurations bypass fragment reuse. Removing `stages-v1` while idle
+clears application entries without deleting runtime images.
+
+La CLI de Node reutiliza etapas de la aplicación por separado de las imágenes del entorno de ejecución. El protocolo independiente de 10/100/256/1.000 módulos comprueba los bytes del ejecutable, la salida de Node, la reutilización y la invalidación. Hay mediciones locales pequeñas; la validación alojada completa sigue pendiente.
+
+[Protocol and evidence (English)](https://github.com/nona-friends/nona/blob/main/bench/README.md#incremental-compiler-matrix-740) · [Local measurements](https://github.com/nona-friends/nona/blob/main/bench/compiler/baselines/2026-12-20-incremental.md).

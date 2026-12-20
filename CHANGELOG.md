@@ -2,32 +2,17 @@
 
 ## Unreleased
 
-- Integrate persistent application stages into the Node CLI, including safe PE/ELF
-  x64 emission transactions, relocatable labels, explicit unsupported-mode
-  bypasses, opt-in JSON statistics, bounded cleanup and previous-build invalidation
-  evidence. Preserve native CLI/browser fallback and runtime-base cache behavior
-  ([#740](https://github.com/nona-friends/nona/issues/740), step 3).
-
-- Reuse persistent lowering and optimized function/graph IR with validated,
-  isolated payloads, deterministic template/FFI allocation and complete
-  graph-wide optimization inputs. Partition optimized entries by effective
-  target, ABI, flags, assumptions and nullable profile identity without PGO
+- Enable persistent application parsing, validated module resolution, module-local
+  binding, lowering, optimization and safe PE/ELF x64 fragment reuse in the Node
+  CLI. Preserve deterministic graph reconstruction, whole-program optimization
+  inputs, native CLI/browser fallbacks and `NONA_CACHE=0`. Add atomic validated
+  storage, bounded cleanup, stage-level JSON statistics, invalidation reasons and
+  byte counts. Optimized entries include effective target, ABI, flags, assumptions
+  and future profile identity without implementing PGO. Add an independent
+  10/100/256/1,000-module fresh-process benchmark protocol with byte/oracle checks,
+  retained raw evidence and complete hosted Linux/Windows matrix; small local
+  smoke measurements are recorded, with full hosted acceptance still pending
   ([#740](https://github.com/nona-friends/nona/issues/740)).
-
-- Reuse persistent module-local binding analysis while reconstructing slots,
-  function identities and namespace getters from the current graph. Track
-  transitive source, export, resolution and package dependencies separately from
-  local scope reuse ([#740](https://github.com/nona-friends/nona/issues/740)).
-
-- Add opt-in persistent reuse of pristine frontend syntax and ordered module
-  request analysis, with revalidated Node resolution receipts, isolated mutable
-  ASTs and stage statistics. Graph linking and code generation still run for each build
-  ([#740](https://github.com/nona-friends/nona/issues/740), step 2).
-
-- Establish versioned persistent stage-cache contracts, dependency manifests,
-  identity-preserving graph serialization, immutable publication, bounded cleanup
-  and stage-level statistics. Application module reuse follows in later steps
-  ([#740](https://github.com/nona-friends/nona/issues/740), step 1).
 
 - Fuse eligible dense Number `map` → `filter` → `reduce` pipelines after a
   bounded callback-effect proof and inert intrinsic/storage guards. Keep the

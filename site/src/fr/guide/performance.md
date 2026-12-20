@@ -156,3 +156,9 @@ En regroupant les rapports par rapport à Node selon leur cause :
 3. **File de tâches des Promise** ×53 000 et **multiplication BigInt** ×11 700 à 300 chiffres : deux problèmes algorithmiques, indépendants de la génération de code.
 4. **VM RegExp** ×13 000 : un interpréteur de bytecode écrit en JavaScript et lui-même compilé par Nona, qui paie donc le surcoût d’appel ×30 à chaque instruction.
 5. **Absence de JIT** : appels ×70, fermetures ×41, classes ×50–100, allocation ×93–213, `fib` ×25, tableaux typés ×17–20, parcours de tableaux ×18–37. Les réponses habituelles dans un contexte AOT sont les caches en ligne, l’accès aux propriétés fondé sur les formes (shapes) et l’arithmétique sur des nombres non boxés.
+
+## Compilation incrémentale
+
+La CLI Node réutilise les étapes applicatives séparément des images du moteur. Le protocole indépendant de 10/100/256/1 000 modules vérifie les octets des exécutables, la sortie Node, la réutilisation et les invalidations. Des mesures locales limitées sont disponibles ; la validation hébergée complète reste à effectuer.
+
+[Protocol and evidence (English)](https://github.com/nona-friends/nona/blob/main/bench/README.md#incremental-compiler-matrix-740) · [Local measurements](https://github.com/nona-friends/nona/blob/main/bench/compiler/baselines/2026-12-20-incremental.md).

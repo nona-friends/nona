@@ -255,7 +255,21 @@ the [cache measurements and validation limits](docs/own-read-cache.md) (English)
 
 Компилятор написан на TypeScript. Разработка и bootstrap идут на Node.js, а выпущенный компилятор — тот же код, скомпилированный самой Nona. Среда выполнения написана на ассемблерном DSL и JavaScript-прелюдиях: значения и объекты с inline-кэшами, точный неперемещающий сборщик мусора mark-and-sweep с ленивой очисткой, строки UTF-16, исключения с перехватываемым `RangeError` при переполнении стека, очередь заданий, цикл событий, который ждёт таймеры и сокеты, и host API.
 
-The Node CLI reuses persistent application stages by default; `--cache-stats` reports JSON diagnostics and `--cache-cleanup` performs bounded cleanup. `NONA_CACHE=0` disables disk caching and `NONA_CACHE_DIR` sets its location. Compiler embedders can opt into [frontend/IR and safe x64 emission reuse](docs/incremental-cache.md#frontend-producers) through `CompileOptions.frontendCache` and `CompileOptions.emissionCache` (English).
+Node CLI по умолчанию сохраняет и повторно использует результаты разбора,
+проверенного разрешения модулей, локального связывания, IR и безопасные машинные
+фрагменты x64 отдельно от образов среды выполнения. `--cache-stats` выводит JSON
+с попаданиями, промахами, причинами инвалидации и прочитанными байтами по стадиям.
+`NONA_CACHE=0` отключает дисковый кэш, `NONA_CACHE_DIR` задаёт его расположение.
+Лимит записи по умолчанию — 64 МиБ. `--cache-cleanup` выполняет ограниченную очистку:
+до 512 просмотренных и 64 удалённых записей, возраст семь дней, бюджет просмотренной
+порции 256 МиБ. Это не общая квота диска. Связывание графа и анализ условий
+оптимизации всей программы выполняются заново; изменения могут консервативно
+инвалидировать потребителей. Встраиваемый компилятор включает повторное использование
+через `CompileOptions.frontendCache` и `CompileOptions.emissionCache`.
+См. [управление, ограничения и гарантии](docs/incremental-cache.md) и
+[протокол для 10/100/256/1 000 модулей](bench/README.md#incremental-compiler-matrix-740)
+(на английском). [Локальные замеры](bench/compiler/baselines/2026-12-20-incremental.md)
+служат ограниченной проверкой; полная проверка на hosted-раннерах ещё не выполнена.
 
 ## Ограничения
 

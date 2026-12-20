@@ -1,11 +1,24 @@
-# Persistent stage-cache contracts
+# Incremental compilation and persistent module caching
 
-Issue [#740](https://github.com/nona-friends/nona/issues/740) establishes storage,
-contracts and application parsing, resolution, module-local binding,
-lowering, optimization and safe x64 emission reuse. The Node CLI enables these
-stages by default. Graph linking and final executable layout still run.
-Project benchmarks and final acceptance measurements belong to step 4;
-no project-level speedup is claimed here.
+The Node CLI persistently reuses application parsing, validated module
+resolution, module-local binding, lowering, optimization and safe x64 emission
+([#740](https://github.com/nona-friends/nona/issues/740)). These stages are enabled
+by default and are separate from the existing runtime base-image cache. Graph
+discovery, import/export linking, whole-program input analysis and final
+executable layout still run. Source and package metadata must still be read and
+hashed; caching reduces compiler work, not all filesystem traffic.
+
+```sh
+node dist/cli.js build app.mjs -o app --target linux-x64 --cache-stats
+# Use --target win32-x64 and -o app.exe on Windows.
+```
+
+An unchanged build can reuse all eligible stages. A leaf edit preserves unrelated
+parsing and local scope analysis, while transitive binding identities and affected
+IR/optimization entries change. Export and resolution changes relink consumers.
+Shared frame layouts, whole-program optimization budgets and emission allocation
+prefixes can conservatively invalidate additional work. This is not a guarantee
+of recompiling exactly one module or of a speedup for every project.
 
 ## Frontend producers
 
@@ -152,8 +165,8 @@ The focused frontend tests compare complete cached/uncached binding graphs and
 deterministic images, including fresh compiler processes, leaf/shared edits,
 graph insertion/removal, changed exports, ambiguous reexports, cycles, condition
 and package edits, script globals, private fields, nested `super()` calls and
-invalid local indices. No reusable emitted fragment or project benchmark is
-introduced by this step.
+invalid local indices. Emission and project measurements have separate checks
+described below.
 
 ## Lowering and optimization ownership
 
@@ -292,7 +305,7 @@ checks cached/clean PE and ELF bytes, fresh-process and same-process reuse,
 label relocation, source text, closures, exceptions, GC stress, ABI/profile
 separation, mixed hits/misses, disabled/unwritable storage and repair of corrupt,
 incompatible and malformed stage entries. It runs two actual compiler writers
-only on CI; local runs keep one compiler active. Benchmarks remain step 4.
+only on CI; local runs keep one compiler active.
 
 ## CLI diagnostics and previous-build evidence
 
@@ -470,6 +483,72 @@ assumption/profile separation, invalidations, counters, corruption, incompatible
 schemas, interrupted writes, inaccessible storage, disabling, entry limits,
 immutable publication and reader/writer/cleanup races in independent processes.
 The existing [`tests/base-cache.test.ts`](../tests/base-cache.test.ts) remains the
-check for legacy runtime image behavior. Later stage integrations must extend the
-frontend's deterministic cold/incremental executable comparisons. The CLI and
-emission checks above cover the integrated stages.
+check for legacy runtime image behavior. The CLI and emission checks above cover
+the integrated stages.
+
+## Benchmark protocol and acceptance evidence
+
+[`bench/compiler/incremental.mjs`](../bench/compiler/incremental.mjs) is independent
+of the pinned historical release comparisons. It generates exactly 10, 100, 256
+and 1,000 reachable ES modules: an entry, a leaf, a shared dependency and consumers.
+The package's conditional self-export selects the shared or leaf module; both
+conditions reach the same exact module count. Leaf/shared edits change only the
+named file. Each scenario/repetition has its own project and cache directory.
+
+| Scenario       | Initial state and measured operation                                          |
+| -------------- | ----------------------------------------------------------------------------- |
+| `full`         | Fresh process with `NONA_CACHE=0`; both disk cache families disabled          |
+| `cold`         | Fresh process with both caches empty; includes cache publication              |
+| `runtime-warm` | Seed the same project, delete only `stages-v1`, retain runtime image; rebuild |
+| `unchanged`    | Seed the same project; rebuild without edits in a fresh process               |
+| `leaf`         | Seed, edit the leaf's exported function body, rebuild                         |
+| `shared`       | Seed, edit the shared exported function body, rebuild                         |
+| `conditions`   | Seed with default resolution; rebuild with `--conditions alternate`           |
+
+Every measured build gets a separate deterministic uncached build with identical
+input path, target, conditions and effective flags. The runner compares complete
+executable bytes and executes the measured executable against Node's stdout,
+stderr and successful exit status. It checks zero application hits for cold and
+runtime-only warming, runtime disk hits for warm scenarios and full eligible-stage
+reuse for unchanged builds. Failed compilation, timeouts, absent statistics,
+byte differences and oracle mismatches fail acceptance and remain in evidence.
+
+The complete hosted matrix repeats every case five times for default and
+`NONA_NO_INLINE=1` assumptions on Linux x64 and Windows x64 (280 samples per OS).
+Each assumption set uses its own uncached comparison. The focused
+[`incremental-ir` tests](../tests/incremental-ir.test.ts) additionally prove that
+changing the effective profile/ABI/assumption identity partitions optimized keys
+without evicting parsing. No profile-guided optimization is implemented.
+
+Raw evidence includes the plan, compiler version/build fingerprint, source commit
+and dirty status, source/tooling hashes, target, per-process command/environment,
+machine/Node identity, repetitions, stdout/stderr, uncached and cached executables,
+input file hashes and sizes, cache footprint before/after, stage counters/reasons
+and actual source/metadata/cache bytes read. Diagnostic history reads are separate
+in `evidenceBytesRead`. Seed and reference builds are recorded outside the measured
+time. Wall times include fresh Node startup, compiler work, disk publication and
+statistics; they do not attribute time to individual stages. OS filesystem caches
+are not flushed. Cache files are removed after each sample; receipts and images
+are retained. Commands are bounded to 300 seconds by default.
+
+`completion.json` records expected/completed/failed samples and per-case min,
+median, p90, p95 and maximum times for valid samples. It aggregates stage counters,
+invalidation reasons and read bytes, and reports >10% median slowdowns versus the
+same size/assumptions' uncached full rebuild as informational regressions. Small
+samples and shared-runner contention do not establish statistical significance.
+Interrupted/incomplete runs cannot pass. Hosted artifacts are retained for 90 days,
+including partial evidence; download them for longer retention.
+
+The [protocol instructions](../bench/README.md#incremental-compiler-matrix-740)
+describe reproduction. The separate
+[`incremental-benchmark` workflow](../.github/workflows/incremental-benchmark.yml)
+runs the complete matrix serially and uploads evidence even on failure.
+[`tests/incremental-benchmark.test.ts`](../tests/incremental-benchmark.test.ts)
+checks generation, edits, environment isolation, validation failures, timeouts,
+summary completeness and a bounded 10-module native acceptance run.
+
+Measured evidence is currently a small local Windows smoke, not the complete
+hosted acceptance matrix. The [measurement record](../bench/compiler/baselines/2026-12-20-incremental.md)
+records its limits and raw evidence. Hosted validation of this implementation
+remains pending until the harness pushes the branch; no project-level speedup
+or full matrix acceptance is claimed before both hosted jobs succeed.

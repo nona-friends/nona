@@ -251,7 +251,19 @@ JavaScript source (script or module graph)
 
 The compiler is written in TypeScript. It is developed and bootstrapped on Node.js, and the released compiler is that same code compiled by Nona. The runtime is written in an assembler DSL plus JavaScript preludes: values and objects with inline caches, a precise non-moving mark-and-sweep garbage collector with lazy sweeping, UTF-16 strings, exceptions with a catchable `RangeError` on stack overflow, the job queue, an event loop that waits on timers and sockets, and the host APIs.
 
-The Node CLI reuses persistent application stages by default; `--cache-stats` reports JSON diagnostics and `--cache-cleanup` performs bounded cleanup. `NONA_CACHE=0` disables disk caching and `NONA_CACHE_DIR` sets its location. Compiler embedders can opt into [frontend/IR and safe x64 emission reuse](docs/incremental-cache.md#frontend-producers) through `CompileOptions.frontendCache` and `CompileOptions.emissionCache`.
+The Node CLI persistently reuses parsing, validated resolution, module-local binding,
+IR and safe x64 machine fragments by default, separately from runtime images.
+`--cache-stats` reports stage hits, misses, invalidation reasons and bytes read.
+`NONA_CACHE=0` disables disk caching; `NONA_CACHE_DIR` sets its location.
+Entries default to a 64 MiB limit. `--cache-cleanup` performs a bounded sweep
+(512 entries examined, 64 removed; seven-day age and 256 MiB scanned-batch budget),
+not a global disk quota. Graph linking and whole-program correctness checks still
+run; edits may conservatively invalidate consumers. Embedders opt in through
+`CompileOptions.frontendCache` and `CompileOptions.emissionCache`.
+See [controls, supported modes and guarantees](docs/incremental-cache.md) and the
+[10/100/256/1,000-module benchmark protocol](bench/README.md#incremental-compiler-matrix-740).
+The [local smoke measurements](bench/compiler/baselines/2026-12-20-incremental.md)
+are limited evidence; full hosted acceptance remains pending.
 
 ## Limitations
 

@@ -34,6 +34,61 @@ It exercises package exports/self-reference, shared JSON, subpath imports,
 optional resolution misses and a CommonJS cycle; it has no third-party dependency.
 The larger size is not yet calibrated against VI Toolkit's unavailable graph.
 
+## Incremental compiler matrix (#740)
+
+`compiler/incremental.mjs` measures the current Node CLI independently of the
+pinned release comparisons above. No historical inputs or pinned plans change.
+Projects have exactly **10, 100, 256 and 1,000 reachable modules**, including a
+leaf, a dependency shared by all consumers and a conditional package self-export.
+There are no external packages or install scripts in these generated projects.
+
+```sh
+npm run build
+node --test --test-concurrency=1 dist/tests/incremental-benchmark.test.js dist/tests/suites.test.js
+# Small local check only; choose a fresh directory:
+node bench/compiler/incremental.mjs --out work/incremental-small --sizes 10 --assumptions default --scenarios unchanged --repetitions 1 --timeout 30000
+# Complete matrix: GitHub-hosted runners only (Linux x64 and Windows x64):
+node bench/compiler/incremental.mjs --out work/incremental-hosted
+```
+
+The separate `incremental-benchmark` workflow runs the complete matrix on PRs
+touching its inputs, or by manual dispatch. It uses Node 26.9.0, one OS job at a
+time and one fresh process at a time. Defaults are five repetitions, two
+code-generation assumption sets (default / `NONA_NO_INLINE=1`) and seven scenarios:
+uncached full rebuild, both caches cold, runtime image warm with application
+stages deleted, unchanged, leaf edit, shared edit and resolution-condition change.
+This gives 280 measured samples per OS; seed and deterministic reference builds
+are additional, untimed processes. Each sample has an independent project/cache.
+Alternating repetitions reverse scenario order to expose timing drift.
+
+Every measured executable must equal its matching uncached executable byte for
+byte and match the successful Node oracle's stdout/stderr. The same target,
+source path, conditions and effective flags apply to each pair. Inherited `NONA_*`
+settings and Node injection/compile-cache settings are cleared; the runner
+records the effective environment. An unchanged build must hit every eligible
+stage without misses. Runtime-only warming requires runtime disk reuse and zero
+application hits, so it cannot masquerade as incremental compilation.
+
+`identity.json`, `plan.json`, `samples.json`, per-process commands/results/output,
+input manifests and both executables retain raw evidence. Stage statistics
+include invalidation reasons, actual source/metadata/cache read bytes and separate
+history bytes. Cache footprints are recorded before/after; disposable cache
+entries are then removed. Wall times include Node startup and cache I/O, excluding
+seeding, reference compilation, oracle runs and byte comparison. Filesystem caches
+are not flushed. `completion.json` and `report.md` contain distributions and
+failures, plus informational >10% median slowdowns relative to uncached full
+rebuilds at the same size/assumptions. Failed samples are excluded from timing
+distributions but counted explicitly; incomplete runs fail acceptance.
+
+The default 300-second per-command limit can be changed with `--timeout` (maximum
+600000 ms); `--sizes`, `--scenarios`, `--assumptions` and `--repetitions` select
+bounded subsets. A subset passing does not satisfy the full hosted matrix.
+The workflow uploads partial evidence on failure/cancellation for 90 days.
+See [cache guarantees and acceptance evidence](../docs/incremental-cache.md#benchmark-protocol-and-acceptance-evidence)
+and the [local smoke record](compiler/baselines/2026-12-20-incremental.md).
+Full hosted acceptance measurements remain pending; local smoke timings are not
+release performance figures.
+
 ## Focused call-cost matrix (#716)
 
 [`calls/`](calls/) generates independent, checksum-checked programs to separate

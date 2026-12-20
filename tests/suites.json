@@ -54,6 +54,7 @@
                 "incremental-ir",
                 "incremental-emission",
                 "incremental-history",
+                "incremental-benchmark",
                 "npm",
                 "tail-calls",
                 "dynamic-functions",
