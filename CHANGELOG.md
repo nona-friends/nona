@@ -9,10 +9,24 @@
   transient Windows executable locks during Test262 image cleanup
   ([#722](https://github.com/nona-friends/nona/issues/722)).
 
+- Allow 90 minutes for the hosted x64 self-hosting bootstrap, including full
+  native CLI verification and packaging, while keeping the verification steps
+  and their own limits ([#722](https://github.com/nona-friends/nona/issues/722)).
+
+- Run independent Linux and Windows Promise correctness jobs concurrently on
+  hosted runners and use four isolated workers for complete Test262 groups
+  while retaining serial focused tests and the existing GC-stress coverage.
+  Allow four hours for each hosted correctness job
+  ([#722](https://github.com/nona-friends/nona/issues/722)).
+
 - Stabilize the fetch memory CI witness across allocator startup growth without
   changing its growth limit or retain-all control. Synchronize GTK file-filter
   navigation with popup visibility and verify the selected label
   ([#714](https://github.com/nona-friends/nona/issues/714)).
+
+- Retry a transient startup accessibility snapshot RPC timeout within the
+  existing observation budget, preserving incomplete receipts and requiring a
+  fresh complete tree ([#714](https://github.com/nona-friends/nona/issues/714)).
 
 - Fuse eligible dense Number `map` → `filter` → `reduce` pipelines after a
   bounded callback-effect proof and inert intrinsic/storage guards. Keep the
