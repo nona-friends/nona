@@ -1,0 +1,235 @@
+import { summarize } from "../lib/stats.mjs";
+
+export const schemaVersion = 1;
+export const profiles = Object.freeze({
+    pr: Object.freeze({
+        runs: 3,
+        builds: 1,
+        warmups: 1,
+        iterations: 3,
+        innerWarmups: 1,
+        scale: "0.01",
+        controlIterations: 20000,
+        timeoutSeconds: 60,
+        budgetSeconds: 900,
+        native: false,
+    }),
+    full: Object.freeze({
+        runs: 9,
+        builds: 3,
+        warmups: 2,
+        iterations: 9,
+        innerWarmups: 2,
+        scale: "1",
+        controlIterations: 1000000,
+        timeoutSeconds: 180,
+        budgetSeconds: 5400,
+        native: true,
+    }),
+});
+
+export function validateProfile(profile) {
+    if (
+        !profile ||
+        ["runs", "builds", "warmups", "iterations", "innerWarmups"].some(
+            (key) =>
+                !Number.isInteger(profile[key]) ||
+                profile[key] < 1 ||
+                profile[key] > 20,
+        ) ||
+        !(profile.timeoutSeconds > 0 && profile.timeoutSeconds <= 180) ||
+        !(profile.budgetSeconds > 0 && profile.budgetSeconds <= 5400)
+    )
+        throw new Error("Invalid bounded measurement profile");
+}
+
+// Like calls/measurement-plan.mjs, alternate EVERY adjacent revision pair,
+// including warm-ups, preparation and diagnostics. Never run revisions in parallel.
+export function* measurementPlan(workloads, profile) {
+    validateProfile(profile);
+    if (!workloads.length || new Set(workloads).size !== workloads.length)
+        throw new Error("Missing or duplicate workloads");
+    let pair = 0;
+    function* emit(event) {
+        const order = pair % 2 ? ["candidate", "base"] : ["base", "candidate"];
+        for (const [position, revision] of order.entries())
+            yield {
+                ...event,
+                pair,
+                position,
+                order,
+                revision,
+                included: event.included ?? !event.warmup,
+            };
+        pair++;
+    }
+    if (profile.native)
+        yield* emit({ kind: "bootstrap", included: false, cache: "disabled" });
+    for (const workload of workloads) {
+        for (const kind of profile.native
+            ? ["compile-node", "compile-native"]
+            : ["compile-node"])
+            for (const cache of ["disabled", "retained"]) {
+                for (
+                    let sample = 0;
+                    sample < profile.warmups + profile.builds;
+                    sample++
+                ) {
+                    yield* emit({
+                        workload,
+                        kind,
+                        cache,
+                        sample,
+                        warmup: sample < profile.warmups,
+                        capturesFirstInvocation: true,
+                    });
+                }
+                yield* emit({
+                    workload,
+                    kind: kind + "-rss",
+                    compiler: kind,
+                    cache,
+                    included: true,
+                    capturesFirstInvocation: true,
+                });
+            }
+        yield* emit({
+            workload,
+            kind: "build-repeated",
+            cache: "disabled",
+            included: false,
+            capturesFirstInvocation: true,
+        });
+        for (let sample = 0; sample < profile.warmups + profile.runs; sample++)
+            yield* emit({
+                workload,
+                kind: "fresh-process",
+                cache: "disabled",
+                sample,
+                warmup: sample < profile.warmups,
+            });
+        yield* emit({
+            workload,
+            kind: "in-process",
+            cache: "disabled",
+            included: true,
+        });
+        yield* emit({
+            workload,
+            kind: "rss",
+            cache: "disabled",
+            included: true,
+        });
+    }
+}
+
+export function successful(result) {
+    return (
+        result.status === 0 &&
+        !result.error &&
+        !result.signal &&
+        !result.timedOut &&
+        !result.interrupted?.length &&
+        result.cleanupComplete === true
+    );
+}
+
+export function unavailable(result) {
+    return (
+        result.availability === "unavailable" &&
+        !result.error &&
+        !result.signal &&
+        !result.timedOut &&
+        !result.interrupted?.length &&
+        result.cleanupComplete === true &&
+        (result.status == null || result.status === 0)
+    );
+}
+
+// Step 1 describes paired observations only. Statistical decisions belong to
+// the later confidence/calibration step; missing or failed pairs stay visible.
+export function summarizeSamples(samples) {
+    const groups = new Map();
+    const pairs = new Map();
+    for (const sample of samples) {
+        if (!sample.included || sample.warmup) continue;
+        const key = JSON.stringify([
+            sample.workload,
+            sample.kind,
+            sample.cache,
+        ]);
+        if (!groups.has(key))
+            groups.set(key, {
+                workload: sample.workload,
+                kind: sample.kind,
+                cache: sample.cache,
+                pairs: [],
+                base: {},
+                candidate: {},
+                confidence: "not-assessed",
+                verdict: "inconclusive",
+            });
+        const pairKey = `${key}/${sample.pair}`;
+        const pair = pairs.get(pairKey) ?? { key, records: [] };
+        pair.records.push(sample);
+        pairs.set(pairKey, pair);
+    }
+    for (const pair of pairs.values()) {
+        const valid =
+            pair.records.length === 2 &&
+            pair.records.every((s) => s.ok) &&
+            new Set(pair.records.map((s) => s.revision)).size === 2;
+        if (valid) groups.get(pair.key).pairs.push(pair.records[0].pair);
+        pair.valid = valid;
+    }
+    for (const [key, group] of groups) {
+        for (const revision of ["base", "candidate"]) {
+            const records = [...pairs.values()]
+                .filter((p) => p.key === key && p.valid)
+                .flatMap((p) => p.records)
+                .filter((s) => s.revision === revision);
+            for (const metric of ["wallMs", "peakRssBytes", "executableBytes"])
+                group[revision][metric] =
+                    records.some((s) => Number.isFinite(s[metric])) &&
+                    !(group.kind === "in-process" && metric === "wallMs")
+                        ? summarize(records.map((s) => s[metric]))
+                        : null;
+            const phases = new Set(
+                records.flatMap((s) => Object.keys(s.phases ?? {})),
+            );
+            group[revision].phases = Object.fromEntries(
+                [...phases].map((phase) => [
+                    phase,
+                    summarize(records.map((s) => s.phases?.[phase])),
+                ]),
+            );
+            const iterations = records
+                .flatMap((s) => s.iterations ?? [])
+                .filter((s) => !s.warmup);
+            group[revision].repeatedMs = iterations.length
+                ? summarize(iterations.map((s) => s.wallMs))
+                : null;
+            group[revision].repeatedPhases = Object.fromEntries(
+                [
+                    ...new Set(
+                        iterations.flatMap((s) => Object.keys(s.result ?? {})),
+                    ),
+                ]
+                    .filter((key) => key !== "check")
+                    .map((key) => [
+                        key,
+                        summarize(iterations.map((s) => s.result?.[key])),
+                    ]),
+            );
+        }
+    }
+    return {
+        schemaVersion,
+        mode: "reporting",
+        complete:
+            samples.length > 0 &&
+            [...pairs.values()].every((pair) => pair.records.length === 2) &&
+            samples.every((s) => s.ok || unavailable(s)),
+        groups: [...groups.values()],
+    };
+}

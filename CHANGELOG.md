@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Add the paired process/compiler measurement foundation for automated performance
+  regression reporting: isolated revision caches, pinned workload controls,
+  separate startup/runtime/RSS/compiler observations and versioned raw receipts
+  ([#741](https://github.com/nona-friends/nona/issues/741)).
+
 - Fuse eligible dense Number `map` → `filter` → `reduce` pipelines after a
   bounded callback-effect proof and inert intrinsic/storage guards. Keep the
   original stages for observable callbacks, intermediate identity and exotic

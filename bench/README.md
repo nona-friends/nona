@@ -1,5 +1,10 @@
 # Benchmarks
 
+[`regression/`](regression/) provides the paired process/compiler measurement
+foundation for #741. See the [protocol and artifact contract](../docs/performance-regression.md)
+for PR/full profiles, workload controls, warm-ups, cache isolation and hosted-only
+measurement limits. Confidence decisions, HTTP and CI reporting are later steps.
+
 [`regexp-capture/`](regexp-capture/README.md) provides the opt-in hosted Linux x64
 capture-cost profile for #713: pinned baseline/candidate/Node comparisons, the
 unchanged log-scan loop, isolated diagnostic phases and native allocation counts.
