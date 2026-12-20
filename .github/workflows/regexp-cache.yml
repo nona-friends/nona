@@ -1,0 +1,121 @@
+name: Issue 744 RegExp cache
+on:
+    push:
+        branches: ["nona/issue-744"]
+        paths:
+            - "bench/regexp-cache/**"
+            - ".github/workflows/regexp-cache.yml"
+            - "src/lib/runtime/regexp-vm.js"
+            - "src/runtime/regexp-vm-source.ts"
+            - "tests/regexp*.test.ts"
+    workflow_dispatch:
+permissions:
+    contents: read
+concurrency:
+    group: regexp-cache-${{ github.ref }}
+    cancel-in-progress: true
+env:
+    UV_THREADPOOL_SIZE: "1"
+    OMP_NUM_THREADS: "1"
+    GOMAXPROCS: "1"
+jobs:
+    profile:
+        if: >-
+            github.repository == 'nona-friends/nona' && github.repository_id == '1386264067' &&
+            github.actor == '40oleg' && github.ref == 'refs/heads/nona/issue-744'
+        runs-on: ubuntu-24.04
+        timeout-minutes: 240
+        steps:
+            - uses: actions/checkout@v4
+              with:
+                  ref: ${{ github.sha }}
+                  path: driver
+                  persist-credentials: false
+            - uses: actions/checkout@v4
+              with:
+                  ref: 4fdcedcce9a754920ad0d3e57cdf78fd38fe359e
+                  path: baseline
+                  persist-credentials: false
+            - uses: actions/checkout@v4
+              with:
+                  ref: 305c780edb8991ab9264befed8ced23fadf574b5
+                  path: candidate
+                  persist-credentials: false
+            - uses: actions/setup-node@v4
+              with:
+                  node-version: "26.9.0"
+            - name: Build pinned compilers and verify the driver
+              run: |
+                  test -x /usr/bin/time || sudo apt-get install -y time
+                  for dir in baseline candidate driver; do
+                    (cd "$dir" && npm ci --no-audit --no-fund && npm run build)
+                  done
+                  cd driver
+                  node --test --test-concurrency=1 bench/regexp-cache/*.test.mjs
+                  node bench/real/fetch.mjs
+            - name: Run rotated comparisons and separate diagnostic processes
+              working-directory: driver
+              env:
+                  SCALE: "1"
+              run: node bench/regexp-cache/run.mjs ../baseline ../candidate
+            - uses: actions/upload-artifact@v4
+              if: always()
+              id: evidence
+              with:
+                  name: regexp-cache-${{ github.run_id }}-${{ github.run_attempt }}
+                  path: driver/work/regexp-cache/
+                  if-no-files-found: error
+                  retention-days: 30
+            - name: Publish comparison and artifact digest
+              if: always()
+              env:
+                  URL: ${{ steps.evidence.outputs.artifact-url }}
+                  DIGEST: ${{ steps.evidence.outputs.artifact-digest }}
+              run: |
+                  report=driver/work/regexp-cache/report.md
+                  if test -f "$report"; then cat "$report" >> "$GITHUB_STEP_SUMMARY"; fi
+                  printf '\n[Raw cache evidence](%s) SHA-256 %s\n' "$URL" "$DIGEST" >> "$GITHUB_STEP_SUMMARY"
+    regressions:
+        if: >-
+            github.repository == 'nona-friends/nona' && github.repository_id == '1386264067' &&
+            github.actor == '40oleg' && github.ref == 'refs/heads/nona/issue-744'
+        strategy:
+            fail-fast: false
+            max-parallel: 1
+            matrix:
+                os: [ubuntu-24.04, windows-latest]
+        runs-on: ${{ matrix.os }}
+        timeout-minutes: 180
+        env:
+            NONA_GC_STRESS: "on"
+            NONA_GC_STRESS_SCOPE: all
+        steps:
+            - uses: actions/checkout@v4
+              with:
+                  ref: ${{ github.sha }}
+                  path: driver
+                  persist-credentials: false
+            - uses: actions/checkout@v4
+              with:
+                  ref: 305c780edb8991ab9264befed8ced23fadf574b5
+                  path: candidate
+                  persist-credentials: false
+            - uses: actions/setup-node@v4
+              with:
+                  node-version: "26.9.0"
+            - name: Check both pinned policies against Node and run production RegExp suites
+              shell: bash
+              run: |
+                  set -eo pipefail
+                  mkdir logs
+                  for dir in candidate driver; do
+                    (cd "$dir" && git rev-parse HEAD && npm ci --no-audit --no-fund && npm run build)
+                  done
+                  (cd candidate && node --test --test-concurrency=1 --test-name-pattern='#744|cache diagnostics' dist/tests/regexp-match-fast.test.js dist/tests/regexp-exec-captures.test.js) 2>&1 | tee logs/policies.log
+                  (cd driver && node --test --test-concurrency=1 dist/tests/regexp*.test.js) 2>&1 | tee logs/regexp.log
+            - uses: actions/upload-artifact@v4
+              if: always()
+              with:
+                  name: regexp-cache-regressions-${{ matrix.os }}-${{ github.run_id }}-${{ github.run_attempt }}
+                  path: logs/
+                  if-no-files-found: error

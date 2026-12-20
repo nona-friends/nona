@@ -4,8 +4,10 @@
 
 - Instrument RegExp compile-cache hits, misses, recompilations, clears and
   resident pairs in diagnostic builds. Add deterministic boundary workloads,
-  an opt-in eviction experiment and retained-memory probes for the 256-pair
-  cache ([#744](https://github.com/nona-friends/nona/issues/744)).
+  hosted fixture comparisons and retained-memory probes for the 256-pair
+  cache. Keep clear-all in production and isolate protected eviction in the
+  [benchmark](bench/regexp-cache/investigation.md)
+  ([#744](https://github.com/nona-friends/nona/issues/744)).
 
 - Stabilize the fetch memory CI witness across allocator startup growth without
   changing its growth limit or retain-all control. Synchronize GTK file-filter

@@ -2,7 +2,7 @@
 // It deliberately uses only language features implemented by the frontend.
 import { regexpUnicodeData } from "./data/regexp-unicode-data.js";
 import { regexpEmojiData } from "./data/regexp-emoji-data.js";
-import { fullRuntimeHint, type RuntimeLink } from "../link.js";
+import { fullRuntimeHint } from "../link.js";
 import {
     runtimeBinaryData,
     runtimeRegexpProtocol,
@@ -14,7 +14,6 @@ const regexpVmTemplate = runtimeRegexpVm;
 
 /** Which optional parts of the RegExp engine an executable contains (see RuntimeLink). */
 export interface RegExpLink {
-    regexpCache?: RuntimeLink["regexpCache"];
     regexp: boolean;
     unicodeProperties: boolean;
     unicodeSets: boolean;
@@ -45,7 +44,7 @@ const missingStringProperties =
 const unicodeSetsRegion =
     /\/\*@@UNICODE_SETS\{\*\/[\s\S]*?\/\*\}@@UNICODE_SETS\*\//g;
 
-function vmCore(link: RegExpLink, diagnostics = false, memory = false): string {
+function vmCore(link: RegExpLink, diagnostics = false): string {
     if (!link.regexp)
         return (
             "(function(){throw new Error(" +
@@ -60,26 +59,12 @@ function vmCore(link: RegExpLink, diagnostics = false, memory = false): string {
               folds: (JSON.parse(regexpUnicodeData) as { folds: string }).folds,
           });
     const unicodeSets = link.unicodeSets || link.unicodeStringProperties;
-    // Select the policy before lowering, including in the native prelude.
-    // The two optional instrumentation modes are for separate passes.
-    const selected = link.regexpCache ?? "clear";
-    if (selected !== "clear" && selected !== "protect")
-        throw new Error("Unknown RegExp cache policy");
-    let template = regexpVmTemplate.replace(
-        /\/\*@@(CLEAR|PROTECT)\{\*\/([\s\S]*?)\/\*\}@@\1\*\//g,
-        (_, policy: string, body: string) =>
-            policy === selected.toUpperCase() ? body : "",
-    );
-    if (!memory)
-        template = template.replace(
-            /\/\*@@MEMORY\{\*\/[\s\S]*?\/\*\}@@MEMORY\*\//g,
-            "",
-        );
-    if (!diagnostics)
-        template = template.replace(
-            /\/\*@@DIAGNOSTICS\{\*\/[\s\S]*?\/\*\}@@DIAGNOSTICS\*\//g,
-            "",
-        );
+    const template = diagnostics
+        ? regexpVmTemplate
+        : regexpVmTemplate.replace(
+              /\/\*@@DIAGNOSTICS\{\*\/[\s\S]*?\/\*\}@@DIAGNOSTICS\*\//g,
+              "",
+          );
     return (unicodeSets ? template : template.replace(unicodeSetsRegion, ""))
         .replace("@@UNICODE_DATA@@", () => data)
         .replace("@@NO_PROPERTIES@@", () => JSON.stringify(missingProperties))
@@ -99,18 +84,6 @@ export const regexpVmSource = vmCore(fullRegExpLink);
 
 /** Opt-in bench/test source only. No diagnostic branches enter ordinary preludes. */
 export const regexpVmDiagnosticSource = vmCore(fullRegExpLink, true);
-
-/** Standalone cores for bench/regexp-cache. Only memory probes can release the cache. */
-export function regexpVmCacheSource(
-    regexpCache: NonNullable<RegExpLink["regexpCache"]>,
-    pass: "timing" | "counts" | "memory" = "timing",
-): string {
-    return vmCore(
-        { ...fullRegExpLink, regexpCache },
-        pass === "counts",
-        pass === "memory",
-    );
-}
 
 /**
  * The RegExp prelude. Its helpers (Symbol.match, String.prototype.match and

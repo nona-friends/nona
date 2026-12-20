@@ -691,6 +691,24 @@ identity descriptor. Управляемые дескрипторы имеют `H
 точные временные корни. Lowering хранит iterator и next в отдельных IR slots;
 выход из тела цикла закрывает итератор, а исключение из next не закрывает его.
 
+## RegExp compile cache
+
+Each [RegExp VM core](../src/lib/runtime/regexp-vm.js) keeps up to 256
+successfully compiled source and exact flag string pairs. The last-pair
+shortcut aliases an entry. At capacity the next successful miss clears the
+whole map before insertion, including other flags for the incoming source.
+A parse error leaves the old entries intact. Global collection relies on the
+core invalidating both its recent compiled expression and the protocol's
+`collectPattern` shortcut on a clear.
+
+The limit counts pairs. It sets no byte ceiling on keys, compiled trees,
+lazy programs or their backing stores. Parsing the incoming expression can
+overlap the full map. Clearing its references does not release objects still
+reachable from search state or force a collection. The
+[eviction tests](../tests/regexp-match-fast.test.ts) check this policy.
+The [cache investigation](../bench/regexp-cache/investigation.md) separates
+post-collection cache storage from storage shared with the last search.
+
 ## RegExp replacement miss checks
 
 For a pattern with only the global flag, the [RegExp compiler](../src/lib/runtime/regexp-vm-prelude.js)

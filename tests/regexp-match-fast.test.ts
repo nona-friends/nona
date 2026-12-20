@@ -8,10 +8,10 @@ import { regexpProtocolPreludeSource } from "../src/runtime/regexp-protocol-sour
 import { runInNewContext } from "node:vm";
 import { runOnHost } from "./helpers/host.js";
 import { runOracle } from "./helpers/oracle.js";
-import { checkCachePolicies, fillCache } from "./helpers/regexp-cache.js";
+import { checkCacheEviction, fillCache } from "./helpers/regexp-cache.js";
 
 test("global collection across cache eviction matches Node under GC stress (#744)", () => {
-    checkCachePolicies(String.raw`
+    checkCacheEviction(String.raw`
 const a=/(?:a+|b+)/g, b=new RegExp(a.source,"g"), other=new RegExp(a.source,"gi");
 function collect(r) {
   r.lastIndex=3;
@@ -397,7 +397,7 @@ console.log(typeof globalThis.__nonaRegexpScan,JSON.stringify(first.match(re)));
     assert.equal(run.stdout, runOracle(source).stdout);
 });
 
-test("RegExp compile cache separates flags and caps pattern/flag pairs (#714)", () => {
+test("RegExp compile cache separates flags and clears all 256 pairs on overflow (#714)", () => {
     const vm = (0, eval)(regexpVmDiagnosticSource);
     const plain = vm.compile("p0", "");
     const global = vm.compile("p0", "g");
@@ -449,20 +449,18 @@ test("RegExp compile cache separates flags and caps pattern/flag pairs (#714)", 
     }
 });
 
-for (const regexpCache of ["clear", "protect"] as const)
-    test(`cache diagnostics distinguish verified global collection from compile lookups (${regexpCache})`, () => {
-        const prelude = regexpVmDiagnosticPrelude({
-            regexpCache,
-            regexp: true,
-            unicodeProperties: false,
-            unicodeSets: false,
-            unicodeStringProperties: false,
-        });
-        // Model the native exec bridge and its collectable guard for these plain
-        // RegExp instances. The actual protocol and diagnostic VM run unchanged.
-        const result = JSON.parse(
-            runInNewContext(
-                `
+test("cache diagnostics distinguish verified global collection from compile lookups after a clear", () => {
+    const prelude = regexpVmDiagnosticPrelude({
+        regexp: true,
+        unicodeProperties: false,
+        unicodeSets: false,
+        unicodeStringProperties: false,
+    });
+    // Model the native exec bridge and its collectable guard for these plain
+    // RegExp instances. The actual protocol and diagnostic VM run unchanged.
+    const result = JSON.parse(
+        runInNewContext(
+            `
 Function.prototype.__nonaMarkNativeInternal=function(){};
 RegExp.prototype.exec=function(s){return __nonaRegexpVm(this,String(s),this.lastIndex,this.sticky,this.source,this.flags)};
 ${prelude}
@@ -474,7 +472,7 @@ const first='aa Aa'.match(re),second='aa Aa'.match(re),third='aa Aa'.match(other
 const vm=engine.core,initial=vm.diagnostics.snapshot();
 vm.diagnostics.reset();
 const fourth='aa Aa'.match(re),warm=vm.diagnostics.snapshot();
-vm.compile(re.source,"g"); // A map hit, eligible for protection.
+vm.compile(re.source,"g"); // Even a reused pair is evicted.
 for(let i=0;i<255;i++)vm.compile('cold'+i,'');
 const fifth='aa Aa'.match(re),cleared=vm.diagnostics.snapshot();
 // Only the gi pair of this source is reused before the next overflow.
@@ -486,41 +484,34 @@ for(let i=0;i<254;i++)vm.compile('next'+i,'');
 const invalidated=engine.collectPattern===undefined;
 const sixth='aa Aa'.match(re),after=vm.diagnostics.snapshot();
 JSON.stringify({first,second,third,fourth,fifth,sixth,initial,warm,cleared,invalidated,after,lastIndex:re.lastIndex});`,
-                { performance },
-            ),
-        );
-        for (const match of [
-            result.first,
-            result.second,
-            result.fourth,
-            result.fifth,
-            result.sixth,
-        ]) {
-            assert.deepEqual(match, "aa Aa".match(/a+/g));
-        }
-        assert.deepEqual(result.third, "aa Aa".match(/a+/gi));
-        assert.equal(result.lastIndex, 0);
-        assert.equal(result.initial.counts.verifiedGlobalBypasses, 1);
-        assert.equal(result.initial.counts.cacheMisses, 2);
-        assert.equal(result.initial.calls.compile, 2);
-        assert.equal(result.initial.calls.matchStrings, 3);
-        assert.equal(result.warm.counts.verifiedGlobalBypasses, 1);
-        assert.equal(result.warm.calls.compile, undefined);
-        const protectedPair = regexpCache === "protect";
-        assert.equal(
-            result.cleared.counts.verifiedGlobalBypasses,
-            protectedPair ? 2 : 1,
-        );
-        assert.equal(result.cleared.counts.cacheClears, protectedPair ? 0 : 1);
-        assert.equal(
-            result.cleared.counts.recompilations,
-            protectedPair ? 0 : 1,
-        );
-        assert.equal(result.cleared.counts.residentPairs, 2);
-        assert.equal(result.invalidated, true);
-        assert.equal(result.after.counts.verifiedGlobalBypasses, 0);
-        assert.equal(result.after.counts.recompilations, 1);
-    });
+            { performance },
+        ),
+    );
+    for (const match of [
+        result.first,
+        result.second,
+        result.fourth,
+        result.fifth,
+        result.sixth,
+    ]) {
+        assert.deepEqual(match, "aa Aa".match(/a+/g));
+    }
+    assert.deepEqual(result.third, "aa Aa".match(/a+/gi));
+    assert.equal(result.lastIndex, 0);
+    assert.equal(result.initial.counts.verifiedGlobalBypasses, 1);
+    assert.equal(result.initial.counts.cacheMisses, 2);
+    assert.equal(result.initial.calls.compile, 2);
+    assert.equal(result.initial.calls.matchStrings, 3);
+    assert.equal(result.warm.counts.verifiedGlobalBypasses, 1);
+    assert.equal(result.warm.calls.compile, undefined);
+    assert.equal(result.cleared.counts.verifiedGlobalBypasses, 1);
+    assert.equal(result.cleared.counts.cacheClears, 1);
+    assert.equal(result.cleared.counts.recompilations, 1);
+    assert.equal(result.cleared.counts.residentPairs, 2);
+    assert.equal(result.invalidated, true);
+    assert.equal(result.after.counts.verifiedGlobalBypasses, 0);
+    assert.equal(result.after.counts.recompilations, 1);
+});
 
 test("global match brand checks ignore overridden RegExp properties and reject proxies (#714)", () => {
     const source = String.raw`

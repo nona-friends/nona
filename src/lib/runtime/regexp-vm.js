@@ -330,16 +330,6 @@
   // avoids copying a new key when a loop alternates large expressions.
   // Count pairs, not distinct patterns, for the original 256-entry bound.
   var compileCache=new Map(),cacheEntries=0;
-  /*@@PROTECT{*/
-  // Stage the first 16 distinct map hits between overflows. Only the
-  // buckets are copied: every staged pair still belongs to compileCache.
-  var CacheMap=Map,survivors=new CacheMap(),survivorCount=0;
-  function protect(pattern,flags,compiled){
-    var bucket=survivors.get(pattern);
-    if(bucket===undefined){bucket=objectCreate(null);survivors.set(pattern,bucket)}
-    if(bucket[flags]===undefined){bucket[flags]=compiled;survivorCount++}
-  }
-  /*}@@PROTECT*/
   /*@@DIAGNOSTICS{*/diagnosticReset();/*}@@DIAGNOSTICS*/
   var recentGlobal=null;
   // The last pattern compiled: a loop that executes one expression (every
@@ -356,31 +346,14 @@
       compiled=compileUncached(pattern,flags);
       /*@@DIAGNOSTICS{*/}catch(error){diagnosticCounts.failedCompilations++;throw error}diagnosticCompiled(pattern,flags);/*}@@DIAGNOSTICS*/
       if(cacheEntries>=256){
-        /*@@CLEAR{*/
         /*@@DIAGNOSTICS{*/diagnosticCounts.cacheClears++;diagnosticCounts.cacheEvictions+=cacheEntries;/*}@@DIAGNOSTICS*/
         compileCache.clear();cacheEntries=0;bucket=undefined;recentGlobal=null;
         if(intrinsic)intrinsic.collectPattern=undefined
-        /*}@@CLEAR*/
-        /*@@PROTECT{*/
-        /*@@DIAGNOSTICS{*/diagnosticCounts.cacheEvictions+=cacheEntries-survivorCount;/*}@@DIAGNOSTICS*/
-        compileCache=survivors;cacheEntries=survivorCount;
-        survivors=new CacheMap();survivorCount=0;
-        // Neither the incoming flags nor a verified global may use an
-        // old bucket, even if another flag of that source survived.
-        bucket=compileCache.get(pattern);
-        if(recentGlobal!==null){
-          var recentBucket=compileCache.get(intrinsic.collectPattern);
-          if(recentBucket===undefined||recentBucket.g!==recentGlobal){
-            recentGlobal=null;intrinsic.collectPattern=undefined
-          }
-        }
-        /*}@@PROTECT*/
       }
       if(bucket===undefined){bucket=objectCreate(null);compileCache.set(pattern,bucket)}
       bucket[flags]=compiled;cacheEntries++
       /*@@DIAGNOSTICS{*/;diagnosticCounts.residentPairs=cacheEntries;if(cacheEntries>diagnosticCounts.peakResidentPairs)diagnosticCounts.peakResidentPairs=cacheEntries;/*}@@DIAGNOSTICS*/
     }
-    /*@@PROTECT{*/else if(survivorCount<16)protect(pattern,flags,compiled);/*}@@PROTECT*/
     lastPattern=pattern;lastFlags=flags;lastCompiled=compiled;
     return compiled
   }
@@ -2413,22 +2386,6 @@
   /*}@@DIAGNOSTICS*/
   // setBacktrackBudget is for tests: 0 switches to the Pike VM at the first backtrack.
   return {compile:compile,execute:execute,exec:exec,matchStrings:matchStrings,indices:indices,setBacktrackBudget:function(steps){backtrackBudget=steps}
-    /*@@MEMORY{*/,finishCacheProbe:function(release,detachSearch){
-      var count=cacheEntries;
-      if(release){
-        compileCache=null;cacheEntries=0;
-        /*@@PROTECT{*/survivors=null;survivorCount=0;/*}@@PROTECT*/
-        lastPattern=null;lastFlags=null;lastCompiled=null;recentGlobal=null;
-        if(intrinsic)intrinsic.collectPattern=undefined
-      }
-      // The last search shares the compiled tree and lazy program even
-      // without the compile cache. Measure that overlap separately.
-      if(detachSearch){
-        searched=null;code=null;data=null;searchAscii=null;searchPrefix=null;
-        searchScan=undefined;searchLiterals=undefined;searchUnits=undefined
-      }
-      return count
-    }/*}@@MEMORY*/
     /*@@DIAGNOSTICS{*/,diagnostics:{reset:diagnosticReset,snapshot:diagnosticSnapshot,setSearchMode:function(mode){if(mode!=='production'&&mode!=='first-unit'&&mode!=='digits')throw new Error('Unknown diagnostic mode');diagnosticMode=mode},digitEligible:function(compiled){return diagnosticDigits(compiled)!==null},pikeEligible:function(compiled){return pikeCompile(compiled)!==null},forcePike:diagnosticForcePike,nativeFirstUnit:nativeScan!==null,nativeAppend:intrinsic!==null||typeof globalThis.regexpCaptureAppend==='function'}/*}@@DIAGNOSTICS*/
   }
 })()

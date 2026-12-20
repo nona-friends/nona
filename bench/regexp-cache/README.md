@@ -1,5 +1,8 @@
 # RegExp compile cache boundary workloads (#744)
 
+See the [investigation report](investigation.md) for the policy decision,
+source pins, acceptance criteria and the hosted workflow.
+
 `boundaryWorkloads()` in `workload.mjs` yields the cross product of 1, 32,
 255, 256, 257 and 512 source/flag pairs, three deterministic access traces,
 and two source layouts (distinct sources or groups of four with different
@@ -67,15 +70,13 @@ Insertion looks up the source again in the promoted map. The count limit
 does not bound bytes, transient compilation allocations or other VM roots.
 
 After building, import `regexpVmCacheSource` from
-`dist/src/runtime/regexp-vm-source.js`. Pass its result to `workloadSource`.
+[`experiment.mjs`](experiment.mjs). Pass its result to `workloadSource`.
 Use `regexpVmCacheSource(policy, "counts")` for profiles and
-`regexpVmCacheSource(policy)` for elapsed time. For unchanged native fixture
-sources, set `regexpCache` to `"clear"` or `"protect"` in the compiler options
-or in the runtime link supplied to `generate`. The selector participates in
-the prelude and native image cache keys. Each timing image contains only
-one policy, without counters, history or release hooks. Leave
-`NONA_MEMORY_DIAGNOSTICS` unset for timings. The production policy decision
-awaits hosted comparisons.
+`regexpVmCacheSource(policy)` for elapsed time. The hosted driver checks these
+standalone sources against the pinned experiment. Only that historical
+compiler selects a policy for native fixtures. Each timing image contains
+one policy without counters, history or release hooks. Leave
+`NONA_MEMORY_DIAGNOSTICS` unset for timings.
 
 ## Retained memory
 
@@ -119,5 +120,5 @@ does not measure native protocol shortcuts or arbitrary fixture graphs.
 Run the focused generator checks after building:
 
 ```sh
-node --test --test-concurrency=1 bench/regexp-cache/workload.test.mjs
+node --test --test-concurrency=1 bench/regexp-cache/*.test.mjs
 ```

@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { runOnHost, executionFailure } from "./helpers/host.js";
 import { runOracle } from "./helpers/oracle.js";
-import { checkCachePolicies, fillCache } from "./helpers/regexp-cache.js";
+import { checkCacheEviction, fillCache } from "./helpers/regexp-cache.js";
 import { regexpVmSource } from "../src/runtime/regexp-vm-source.js";
 
 // Exercise the public native dispatcher, not only an evaluated copy of the VM.
@@ -27,7 +27,7 @@ function shape(m) {
 }`;
 
 test("interleaved exec across cache eviction matches Node under GC stress (#744)", () => {
-    checkCachePolicies(
+    checkCacheEviction(
         shape +
             String.raw`
 const pattern="(?<word>a+)(b)?", text="aaB Aab aab";

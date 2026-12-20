@@ -1,7 +1,7 @@
+import { regexpVmCacheSource } from "./experiment.mjs";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-    regexpVmCacheSource,
     regexpVmDiagnosticSource,
     regexpVmSource,
 } from "../../dist/src/runtime/regexp-vm-source.js";
