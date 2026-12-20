@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Establish versioned persistent stage-cache contracts, dependency manifests,
+  identity-preserving graph serialization, immutable publication, bounded cleanup
+  and stage-level statistics. Application module reuse follows in later steps
+  ([#740](https://github.com/nona-friends/nona/issues/740), step 1).
+
 - Fuse eligible dense Number `map` → `filter` → `reduce` pipelines after a
   bounded callback-effect proof and inert intrinsic/storage guards. Keep the
   original stages for observable callbacks, intermediate identity and exotic

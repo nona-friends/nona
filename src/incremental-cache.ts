@@ -1,0 +1,127 @@
+/** Host-independent contracts. Frontend/IR code must not import the disk store. */
+export const stageSchemas = {
+    "runtime-base": 1,
+    parsing: 1,
+    resolution: 1,
+    binding: 1,
+    lowering: 1,
+    optimization: 1,
+    "emitted-fragments": 1,
+} as const;
+export type CacheStage = keyof typeof stageSchemas;
+export type KeyValue =
+    | null
+    | boolean
+    | number
+    | string
+    | readonly KeyValue[]
+    | { readonly [key: string]: KeyValue };
+export type EffectiveFlags = Readonly<Record<string, KeyValue>>;
+
+export interface CompilerFingerprint {
+    version: string;
+    /** Content fingerprint of the compiler build, not just its release number. */
+    build: string;
+}
+
+export interface DependencyManifest {
+    version: 1;
+    /** Include negative resolution probes as well as successful resolutions. */
+    entries: readonly {
+        kind:
+            | "source"
+            | "exports"
+            | "resolution"
+            | "package"
+            | "transitive"
+            | "stage";
+        identity: string;
+        /** Content hash / upstream stage key, or null for a validated absence. */
+        hash: string | null;
+    }[];
+}
+
+interface MachineInputs {
+    target: string;
+    runtimeABI: string;
+    flags: EffectiveFlags;
+    /** All effective code-generation / whole-program assumptions. */
+    assumptions: EffectiveFlags;
+}
+export interface StageInputs {
+    "runtime-base": MachineInputs;
+    parsing: { sourceHash: string; language: string; flags: EffectiveFlags };
+    resolution: {
+        requester: string;
+        specifier: string;
+        conditions: readonly string[];
+        flags: EffectiveFlags;
+    };
+    binding: {
+        parsingKey: string;
+        resolutionKey: string;
+        flags: EffectiveFlags;
+    };
+    lowering: { bindingKey: string; flags: EffectiveFlags };
+    optimization: MachineInputs & {
+        loweringKey: string;
+        /** Reserved for a later profile consumer. null means no effective profile. */
+        profileIdentity: string | null;
+    };
+    "emitted-fragments": MachineInputs & { optimizationKey: string };
+}
+export type StageRequest<S extends CacheStage = CacheStage> = {
+    [K in S]: {
+        stage: K;
+        compiler: CompilerFingerprint;
+        inputs: StageInputs[K];
+        dependencies: DependencyManifest;
+    };
+}[S];
+
+export type InvalidationReason =
+    | "missing"
+    | "inaccessible"
+    | "corrupt"
+    | "incompatible"
+    | "payload-invalid"
+    | "oversized"
+    | "disabled"
+    | "schema-changed"
+    | "compiler-changed"
+    | "source-changed"
+    | "dependencies-changed"
+    | "resolution-changed"
+    | "target-changed"
+    | "runtime-abi-changed"
+    | "flags-changed"
+    | "assumptions-changed"
+    | "profile-changed"
+    | "inputs-changed";
+
+export interface StageStatistics {
+    hits: number;
+    misses: number;
+    bypasses: number;
+    reasons: Partial<Record<InvalidationReason, number>>;
+    bytesRead: { source: number; metadata: number; cache: number };
+}
+export type CacheLookup<T> =
+    | { status: "hit"; key: string; value: T }
+    | { status: "miss" | "bypass"; key: string; reason: InvalidationReason };
+
+export interface StageCache {
+    get<T>(
+        request: StageRequest,
+        validate: (value: unknown) => value is T,
+        previous?: StageRequest,
+    ): CacheLookup<T>;
+    set(request: StageRequest, value: unknown): boolean;
+    /** Producers account for actual input reads; the store counts only its own reads. */
+    recordRead(
+        stage: CacheStage,
+        kind: "source" | "metadata",
+        bytes: number,
+    ): void;
+    statistics(): Record<CacheStage, StageStatistics>;
+}

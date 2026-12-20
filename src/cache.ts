@@ -43,7 +43,7 @@ export function defaultCacheDirectory(
 
 let fingerprint: string | undefined;
 /** Hash of every JavaScript file of the compiler (the directory of this module). */
-function compilerFingerprint(): string {
+export function compilerFingerprint(): string {
     if (fingerprint !== undefined) return fingerprint;
     const root = dirname(fileURLToPath(import.meta.url)),
         hash = createHash("sha256");

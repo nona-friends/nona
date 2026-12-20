@@ -49,6 +49,7 @@
                 "with",
                 "modules",
                 "compiler-inputs",
+                "incremental-cache-store",
                 "npm",
                 "tail-calls",
                 "dynamic-functions",

@@ -1,0 +1,130 @@
+# Persistent stage-cache contracts
+
+Issue [#740](https://github.com/nona-friends/nona/issues/740), step 1, establishes
+storage and contracts. Application compilation does not use these entries yet.
+Parsing/resolution integration, dependency-aware binding and IR reuse, fragment
+integration, CLI reporting and benchmark acceptance belong to the following steps.
+No incremental build speedup or executable equivalence is claimed by this step.
+
+## Ownership and key inputs
+
+`src/incremental-cache.ts` is host independent. Frontend and IR consumers depend
+on its `StageCache` interface; the Node host supplies `fileStageCache` from
+`src/incremental-cache-store.ts`. Neither the contracts nor the codec imports a
+backend. `src/cache.ts` retains its existing base-image format, directory layout
+and behavior. Its exported `compilerFingerprint()` supplies a content fingerprint
+of the installed compiler JavaScript; callers pair it with the compiler version.
+
+Every stage has an explicit schema version in `stageSchemas`. The descriptor
+includes that version, compiler version/build, effective inputs and a versioned
+dependency manifest. SHA-256 hashes source bytes and complete canonical key
+descriptors. Object property order and dependency enumeration order do not affect
+keys; array order, including resolution condition order, does. Unknown stage
+fields, duplicate dependency identities and unsupported key values are rejected.
+
+| Namespace           | Effective inputs beyond compiler and dependencies                                                               |
+| ------------------- | --------------------------------------------------------------------------------------------------------------- |
+| `runtime-base`      | Target, runtime ABI, flags, code-generation assumptions                                                         |
+| `parsing`           | Source content hash, language mode, parser flags                                                                |
+| `resolution`        | Requester, specifier, ordered resolution conditions, resolver flags                                             |
+| `binding`           | Parsing key, validated resolution key, binder flags                                                             |
+| `lowering`          | Binding key, lowering flags                                                                                     |
+| `optimization`      | Lowering key, target, runtime ABI, flags, whole-program/code-generation assumptions, effective profile identity |
+| `emitted-fragments` | Optimization key, target, runtime ABI, flags, code-generation assumptions                                       |
+
+The optimized-stage profile identity is required and nullable: `null` means no
+effective profile. It reserves an input for a future profile consumer and
+implements no PGO. Changing that identity or code-generation assumptions changes
+the optimization key without changing parsing keys. The emitted stage depends
+on the resulting optimization key.
+
+Producers must include **all** effective flags and assumptions affecting their
+stage, upstream stage keys and relevant dependency evidence. Manifests distinguish
+source contents, exported bindings, resolutions, package metadata, transitive
+dependencies and upstream stages. A null dependency hash represents a validated
+absence, such as a missing package probe. Resolution consumers must revalidate
+positive and negative probes. Consumers of binding/IR results must restore
+graph-wide identities and frontend side effects, and include whole-program
+optimization assumptions. Storage alone does not establish that these conditions
+hold. Changing the payload contract requires a stage schema bump.
+
+## Serialization and validation
+
+The data-only graph codec has its own version. It preserves bigint, explicit
+undefined, NaN, infinities, negative zero, sparse arrays, plain and null-prototype
+objects, Maps, Sets, ArrayBuffers and Uint8Arrays. Object aliases, cycles, Map key
+identity and shared byte-view backing buffers survive a round trip. Property and
+Map insertion order are retained. Functions, symbols, accessors, custom classes,
+other typed arrays and nonenumerable/custom collection properties are rejected
+rather than silently lost. Property descriptor flags are not persisted.
+
+Reads validate the envelope, storage/stage schema, exact requested descriptor,
+payload checksum and graph structure. A mandatory consumer predicate additionally
+validates the stage-specific payload before a hit is returned; a thrown predicate
+also yields a miss. Unsupported graph versions are discarded as corrupt graph
+payloads. Corrupt and incompatible entries are removed best effort so a producer
+can repopulate them. Missing, inaccessible, oversized or malformed entries and
+failed writes affect reuse only. Cache data must never be needed for correctness.
+The default serialized entry limit is 64 MiB, configurable by the Node host.
+
+## Publication, location and cleanup
+
+The new default root is `stages-v1` under the existing cache directory:
+`NONA_CACHE_DIR`, otherwise the platform user cache directory documented by
+`defaultCacheDirectory()`. Each namespace has its own subdirectory. Existing
+runtime base images stay at their old paths. A host can supply a different root.
+`NONA_CACHE=0` disables reads and writes by default, without creating directories;
+an explicitly supplied `enabled` option overrides the environment. The CLI's
+existing base-cache disabling behavior is unchanged.
+
+Writers create a unique staging directory containing an exclusive temporary
+`entry.json` file, write and fsync it, close it, then publish through an atomic
+directory rename to `<key>.entry`. A nonempty published directory cannot be
+replaced by rename on Windows or POSIX; first publication wins. Empty remnants
+of interrupted cleanup may be removed before publication. Temporary files and
+directories are removed after success or failure. A crash before publication
+leaves invisible staging data, while a crash after publication leaves a complete
+entry. This is best-effort persistence, not a durability promise across power loss.
+
+Cleanup is an explicit host operation, not a compiler startup scan. Each call
+examines at most 512 directory entries and removes at most 64 files by default.
+It rotates the starting namespace, considers oldest entries in the scanned batch
+first and removes entries older than seven days or exceeding a 256 MiB **batch**
+budget. These limits are configurable; they are not a global disk quota. Large
+caches may require further scans or host-directed removal of the stage-cache root
+while compilation is idle. Cleanup never visits legacy base-image entries or
+unrecognized files. Temporary files younger than 24 hours are preserved; abandoned
+older temporary files are eligible for removal. An unusually long-stalled writer
+whose temporary file is removed may fail publication and recompute next time.
+
+There is no lock shared with readers. A reader gets a complete, validated value
+or a miss when cleanup wins. A racing cleaner or corrupt-entry removal can delete
+a newly republished entry, costing another miss, without changing compiler output.
+Open-file deletion failures on Windows are ignored. Producers must compute the
+same semantic payload for the same descriptor; the store does not adjudicate
+conflicting producers or cache graph correctness.
+
+## Statistics and checks
+
+`statistics()` returns independent per-stage snapshots of hits, misses, bypasses,
+reason counts and bytes actually read. Disk reads count as cache bytes, including
+corrupt entries. Producers call `recordRead` for source and metadata bytes; these
+are separate from cache reads. In-memory key hashing is not an input read. The
+reserved runtime-base namespace has independent counters; the legacy base-image
+cache is not silently counted as a parsing hit or instrumented by this step.
+
+A caller retaining a previous request can pass it to `get`, or call
+`stageInvalidations`, to explain source, dependency, resolution, compiler, target,
+ABI, flag, assumption and profile changes. Without previous evidence, an absent
+content-addressed entry reports `missing`; the store does not guess why. A miss
+counts once, while its reason counters may include both the storage cause and
+multiple changed inputs. Statistics cover lookups, not writes or cleanup scans.
+
+[`tests/incremental-cache-store.test.ts`](../tests/incremental-cache-store.test.ts)
+checks identity-preserving round trips, malformed graphs, canonical keys,
+assumption/profile separation, invalidations, counters, corruption, incompatible
+schemas, interrupted writes, inaccessible storage, disabling, entry limits,
+immutable publication and reader/writer/cleanup races in independent processes.
+The existing [`tests/base-cache.test.ts`](../tests/base-cache.test.ts) remains the
+check for legacy runtime image behavior. Later integrations must additionally
+compare deterministic cold and incremental executable bytes.
