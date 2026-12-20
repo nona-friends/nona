@@ -52,8 +52,9 @@ function checkerFixture() {
         write(text: string) {
             this.writes.push(text);
         }
-        destroy() {
+        destroy(error?: Error) {
             this.destroyed = true;
+            if (error) this.emit("error", error);
             this.emit("close");
         }
     }
@@ -150,6 +151,35 @@ test("receive checker detaches cancelled state, failed listen and reentrant expi
     fresh.socket.destroy();
     assert.equal(s._receiveCount, 0);
     s.close();
+    assert.equal(f.timers.size, 0);
+});
+
+test("receive timeout is reported once when clientError asynchronously destroys with the error", async () => {
+    const f = checkerFixture(),
+        s = f.server;
+    s.listen();
+    const { socket } = f.connection();
+    const events: string[] = [];
+    s.on("clientError", (error: Error & { code: string }) => {
+        events.push(error.code);
+        if (events.length === 1) setImmediate(() => socket.destroy(error));
+    });
+    socket.on("error", () => events.push("socket error"));
+    socket.on("close", () => events.push("socket close"));
+    try {
+        f.advance(150);
+        f.timers.get(s._receiveTimer)!();
+        await new Promise<void>((resolve) => setImmediate(resolve));
+        assert.deepEqual(events, [
+            "ERR_HTTP_REQUEST_TIMEOUT",
+            "socket error",
+            "socket close",
+        ]);
+        assert.equal(s._receiveCount, 0);
+        assert.deepEqual(socket.writes, []);
+    } finally {
+        s.close();
+    }
     assert.equal(f.timers.size, 0);
 });
 
@@ -275,7 +305,7 @@ function run() {
             later(() => client.write('b' + get('next')), 3 * tick);
             return;
         }
-        later(() => { customAlive = !socket.destroyed; socket.destroy(); }, 3 * tick);
+        later(() => { customAlive = !socket.destroyed; socket.destroy(error); }, 3 * tick);
     });
     server.on('connection', socket => {
         peer = socket;

@@ -2259,6 +2259,7 @@ class ServerConnection {
         this.decoder = null;
         this.keepAliveSet = false;
         this.stopped = false;
+        this.clientErrorReported = false;
         this.receiveStart = -1;
         this.receiveSerial = 0;
         this.receiveExpired = false;
@@ -2641,6 +2642,8 @@ class ServerConnection {
         const socket = this.socket;
         const timeout = error.code === "ERR_HTTP_REQUEST_TIMEOUT";
         if (timeout) this.receiveExpired = true;
+        // Parser recovery must not allow destroy(error) to report this again.
+        this.clientErrorReported = true;
         if (!this.server.emit("clientError", error, socket)) {
             if (
                 socket.writable &&
@@ -2694,6 +2697,8 @@ function onServerSocketError(error) {
     connection.clearReceive();
     if (connection.stopped) return;
     connection.stopped = true;
+    if (connection.clientErrorReported) return;
+    connection.clientErrorReported = true;
     if (!connection.server.emit("clientError", error, this)) this.destroy();
 }
 function onServerSocketClose() {
