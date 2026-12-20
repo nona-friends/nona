@@ -1,4 +1,4 @@
-import { sha256 } from "../backend/macho/sha256.js";
+import { sha256 } from "../sha256.js";
 import type { Target } from "../target.js";
 import { cacheableName } from "../shape-limits.js";
 import { nonaVersion } from "../version.js";
@@ -116,7 +116,16 @@ export function planProfile(
                 if (
                     op.kind !== "invoke" &&
                     op.kind !== "invokeArray" &&
+                    op.kind !== "newInstance" &&
                     op.kind !== "constructForward"
+                )
+                    continue;
+                // Count `new` before instance preparation can throw. Only
+                // super() supplies an explicit newTarget and has no newInstance.
+                if (
+                    (op.kind === "invoke" || op.kind === "invokeArray") &&
+                    op.construct &&
+                    op.newTarget === undefined
                 )
                     continue;
                 const expected =

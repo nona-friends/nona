@@ -367,22 +367,25 @@ export abstract class CallLowerer extends ClassLowerer {
             inner.arguments.some((arg) => arg.kind === "SpreadElement")
         )
             return undefined;
-        const endRef = this.reference(callee) as {
+        const readMember = (member: A.Member) => {
+            const ref = this.reference(member) as {
                 object: number;
                 key: number;
-            },
-            end = this.getReference(endRef),
-            jsonRef = this.reference(stringify) as {
-                object: number;
-                key: number;
-            },
-            fn = this.getReference(jsonRef),
+            };
+            const previous = this.profileSpan;
+            if (previous) this.profileSpan = member.span;
+            const value = this.getReference(ref);
+            this.profileSpan = previous;
+            return { object: ref.object, value };
+        };
+        const { object: receiver, value: end } = readMember(callee),
+            { object: json, value: fn } = readMember(stringify),
             args = inner.arguments.map((arg) =>
                 this.expression(arg as A.Expression),
             );
         const missing = this.constant(undefined),
             fast = this.preludeCall("endJson", [
-                endRef.object,
+                receiver,
                 end,
                 fn,
                 ...[0, 1, 2].map((i) => args[i] ?? missing),
@@ -420,9 +423,9 @@ export abstract class CallLowerer extends ClassLowerer {
             value = this.slot();
         const previous = this.profileSpan;
         if (this.profileSpan) this.profileSpan = inner.span;
-        this.invokeWithArguments(text, fn, { fixed: args }, jsonRef.object);
+        this.invokeWithArguments(text, fn, { fixed: args }, json);
         this.profileSpan = previous;
-        this.invokeWithArguments(value, end, { fixed: [text] }, endRef.object);
+        this.invokeWithArguments(value, end, { fixed: [text] }, receiver);
         this.emit({ kind: "copy", dest: result, source: value });
         this.end({ kind: "jump", target: join.id });
         this.select(join);

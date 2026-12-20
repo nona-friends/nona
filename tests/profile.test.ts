@@ -260,6 +260,29 @@ test("normal, direct, recursive and spread calls count each physical entry once"
     );
 });
 
+test("constructor attempts count once even when instance preparation throws", (t) => {
+    const source = `
+        class Box { constructor(x) { this.x = x } }
+        class Child extends Box { constructor(x) { super(x) } }
+        console.log(new Child(1).x, new Box(...[2]).x);
+        try { new Promise(null) } catch (error) { console.log(error.name) }
+        try { new Promise(...[null]) } catch (error) { console.log(error.name) }
+    `;
+    const rows = check(temporary(t), source, true);
+    assert.deepEqual(
+        rows
+            .filter((r) => r.kind === "call" && /^(new |super\()/.test(r.text))
+            .map((r) => [r.text, r.count]),
+        [
+            ["new Child(1)", 1],
+            ["new Box(...[2])", 1],
+            ["new Promise(null)", 1],
+            ["new Promise(...[null])", 1],
+            ["super(x)", 1],
+        ],
+    );
+});
+
 test("rebinding selects only the missed guard's fallback and records the replacement", (t) => {
     const source =
         "function a(n){return n+1} function b(n){return n*2} for(let i=0;i<4;i++){if(i===2)globalThis.a=b; console.log(a(i))}";

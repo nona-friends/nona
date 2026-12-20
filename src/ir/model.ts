@@ -186,6 +186,7 @@ export type Operation =
     | { kind: "requireObject"; source: number }
     | {
           kind: "newInstance";
+          profile?: ProfileOrigin;
           dest: number;
           callee: number;
           firstArgument?: number;

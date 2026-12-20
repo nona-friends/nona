@@ -424,6 +424,16 @@ test("optional chains, spread, tagged templates and nested fallback calls retain
     );
 });
 
+test("endJson cache reads retain the spans of the individual members", () => {
+    const source = "response.end(JSON.stringify(data))";
+    assert.deepEqual(
+        profile(source, { profileReads: true })
+            .sites.filter((s) => s.kind === "read")
+            .map(slice(source)),
+        ["response.end", "JSON.stringify"],
+    );
+});
+
 test("build IDs are reproducible and include effective options even when layout is unchanged", () => {
     const source = "unknown(123n)";
     const map = profile(source);

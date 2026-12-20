@@ -405,6 +405,7 @@ class ProfileLowerer extends Lowerer {
         if (
             op.kind === "invoke" ||
             op.kind === "invokeArray" ||
+            op.kind === "newInstance" ||
             op.kind === "constructForward" ||
             op.kind === "property" ||
             op.kind === "superGet"
