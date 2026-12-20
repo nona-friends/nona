@@ -583,6 +583,69 @@ export function inlineDirectCalls(
                 }
             }
     if (!callees.size) return module;
+    // Do not inline a stale snapshot of a record consumer into its caller.
+    // At depth one that copy would still call the record helper, bypassing the
+    // consumer's own allocation elimination (#717). Preview only small callers
+    // of literal-returning helpers; keep their call when optimization actually
+    // removes an allocation. This neither recursively inlines nor spends the
+    // module's final growth budget on a discarded preview.
+    const recordHelpers = new Set(
+        [...callees.values()]
+            .filter((fn) =>
+                fn.blocks.some((b) => {
+                    const t = b.terminator;
+                    return (
+                        t.kind === "return" &&
+                        b.operations.some(
+                            (op) =>
+                                op.kind === "newObject" &&
+                                !op.array &&
+                                op.literal &&
+                                op.dest === t.value,
+                        )
+                    );
+                }),
+            )
+            .map((fn) => fn.id),
+    );
+    const consumers: string[] = [];
+    const allocations = (fn: FunctionIR) =>
+        fn.blocks.reduce(
+            (n, b) =>
+                n + b.operations.filter((op) => op.kind === "newObject").length,
+            0,
+        );
+    for (const fn of callees.values()) {
+        if (
+            !fn.blocks.some((b) =>
+                b.operations.some(
+                    (op) =>
+                        op.kind === "invoke" &&
+                        op.direct &&
+                        recordHelpers.has(op.direct),
+                ),
+            )
+        )
+            continue;
+        const preview = inlineInto(fn, callees, methods, {
+            left: maxInlineCallerGrowth,
+        });
+        if (
+            preview &&
+            allocations(optimizeFunction(preview, options.captures)) <
+                allocations(preview)
+        )
+            consumers.push(fn.id);
+    }
+    for (const id of consumers) callees.delete(id);
+    // A guarded method call must not inline the same stale consumer via
+    // its property spelling after direct-call selection excluded it.
+    if (consumers.length)
+        for (const [key, targets] of methods)
+            methods.set(
+                key,
+                targets.filter((fn) => callees.has(fn.id)),
+            );
     const budget = {
         left: Math.max(minInlineModuleBudget, total * maxInlineModuleGrowth),
     };

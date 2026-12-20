@@ -3,6 +3,14 @@ import assert from "node:assert/strict";
 import { runOnHost } from "./helpers/host.js";
 import { runOracle } from "./helpers/oracle.js";
 import { compileToIR } from "../src/compiler.js";
+import type { FunctionIR, Terminator } from "../src/ir/model.js";
+import { replaceScalars } from "../src/ir/scalar-replacement.js";
+import {
+    record,
+    alias,
+    exceptional,
+    guardedNegativeCases,
+} from "./helpers/object-allocation-cases.js";
 
 // Scalar replacement of non-escaping object and array literals (#236): a
 // literal only read through constant own keys becomes slots. The IR checks
@@ -31,6 +39,168 @@ function allocations(source: string): Record<string, number> {
         );
     return result;
 }
+
+test("scalar replacement: guarded inline records lose only the caller allocation", () => {
+    const counts = allocations(record);
+    assert.equal(counts.work, 0, "the inlined record is virtual");
+    assert.equal(
+        counts.pair,
+        1,
+        "the callable helper still materializes its return",
+    );
+});
+
+test("scalar replacement: guarded reads retain field indices after a shared block splits", () => {
+    const branch = (
+        condition: number,
+        yes: number,
+        no: number,
+    ): Terminator => ({ kind: "branch", condition, yes, no });
+    const jump = (target: number): Terminator => ({ kind: "jump", target });
+    const fn: FunctionIR = {
+        id: "js.fn.test",
+        name: "twoGuardedRecords",
+        parameterCount: 2,
+        localCount: 2,
+        slotCount: 13,
+        maxArguments: 0,
+        blocks: [
+            {
+                id: 0,
+                operations: [
+                    { kind: "constant", dest: 8, value: "x" },
+                    { kind: "constant", dest: 9, value: 42 },
+                    {
+                        kind: "isFunctionCode",
+                        dest: 2,
+                        callee: 0,
+                        target: "js.fn.0",
+                    },
+                ],
+                terminator: branch(2, 1, 2),
+            },
+            {
+                id: 1,
+                operations: [
+                    {
+                        kind: "newObject",
+                        dest: 3,
+                        array: false,
+                        length: 0,
+                        keys: ["x"],
+                        literal: { keys: [8], values: [9], strict: false },
+                    },
+                    { kind: "copy", dest: 4, source: 3 },
+                ],
+                terminator: jump(3),
+            },
+            {
+                id: 2,
+                operations: [
+                    {
+                        kind: "invoke",
+                        dest: 4,
+                        callee: 0,
+                        direct: "js.fn.0",
+                        arguments: [],
+                    },
+                ],
+                terminator: jump(3),
+            },
+            {
+                id: 3,
+                operations: [
+                    {
+                        kind: "isFunctionCode",
+                        dest: 5,
+                        callee: 1,
+                        target: "js.fn.1",
+                    },
+                ],
+                terminator: branch(5, 4, 5),
+            },
+            {
+                id: 4,
+                operations: [
+                    {
+                        kind: "newObject",
+                        dest: 6,
+                        array: false,
+                        length: 0,
+                        keys: ["x"],
+                        literal: { keys: [8], values: [9], strict: false },
+                    },
+                    { kind: "copy", dest: 7, source: 6 },
+                ],
+                terminator: jump(6),
+            },
+            {
+                id: 5,
+                operations: [
+                    {
+                        kind: "invoke",
+                        dest: 7,
+                        callee: 1,
+                        direct: "js.fn.1",
+                        arguments: [],
+                    },
+                ],
+                terminator: jump(6),
+            },
+            {
+                id: 6,
+                operations: [
+                    { kind: "constant", dest: 10, value: "x" },
+                    {
+                        kind: "property",
+                        operation: "get",
+                        dest: 11,
+                        object: 4,
+                        key: 10,
+                        keyName: "x",
+                    },
+                    {
+                        kind: "property",
+                        operation: "get",
+                        dest: 12,
+                        object: 7,
+                        key: 10,
+                    },
+                ],
+                terminator: { kind: "return", value: 12 },
+            },
+        ],
+    };
+    const operations = replaceScalars(fn).blocks.flatMap(
+        (block) => block.operations,
+    );
+    assert.ok(!operations.some((op) => op.kind === "newObject"));
+    for (const dest of [11, 12]) {
+        assert.ok(
+            operations.some((op) => op.kind === "copy" && op.dest === dest),
+        );
+        assert.ok(
+            operations.some((op) => op.kind === "property" && op.dest === dest),
+        );
+    }
+});
+
+test("scalar replacement: guarded records keep observable materialization", () => {
+    for (const [name, source] of Object.entries({
+        alias,
+        exceptional,
+        ...guardedNegativeCases,
+    })) {
+        const counts = allocations(source);
+        assert.ok(counts.pair! >= 1, name);
+        if (name !== "getter") assert.ok(counts.work! >= 1, name);
+    }
+});
+
+test("scalar replacement: guarded negative fixtures agree with Node in both GC modes", () => {
+    for (const source of Object.values(guardedNegativeCases))
+        expectProgram(source);
+});
 
 const replaced = `
 function getArea(width, height) { const rectangle = { width, height }; return rectangle.width * rectangle.height; }

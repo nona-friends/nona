@@ -506,6 +506,17 @@ traces are not implementations of heaps, coercion, exceptions, allocation or GC.
 Implicit frame aliases and other unmodeled effects require a richer contract
 before claiming a production semantic proof.
 
+The [guarded record transformation](architecture.md#guarded-record-scalar-replacement-717)
+introduced for #717 adds ordinary copy/constant operations, fresh provenance
+slots and CFG branches. Review against `ProductionMoves.lean` found no changed
+operand, definition, pure-operation or handler-boundary contract: materialized
+property operations remain effectful and stay at the original read point, and
+the new transformation excludes functions with handlers. Its generation/escape
+analysis and heap correspondence are tested in
+[`scalar-replacement.test.ts`](../tests/scalar-replacement.test.ts) and
+[`inlining.test.ts`](../tests/inlining.test.ts); the existing move theorems do
+not prove scalar replacement. No covered Lean statement changes.
+
 `producer_exec` connects the constructor to a single old-state write;
 `copy_producer_exec` specializes it to reading exactly the source slot. Its
 fallback value only totalizes malformed operand lists and is never read by
