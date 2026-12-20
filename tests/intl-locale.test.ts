@@ -51,6 +51,20 @@ function native(
     return run.stdout;
 }
 
+for (const locales of [[], ["en", "ru"]] satisfies IntlLocale[][]) {
+    test(`Locale parsing ignores inherited properties with ${locales.join() || "no"} locale data`, () => {
+        const source = `
+Object.defineProperty(Object.prototype, "keys", {value: 42});
+console.log(Intl.getCanonicalLocales("en").join(), new Intl.NumberFormat("en").resolvedOptions().locale);
+for (const key of ["attributes", "keywords", "extensions", "privateUse"]) {
+    Object.defineProperty(Object.prototype, key, {set() { throw Error(key); }});
+}
+console.log(Intl.getCanonicalLocales("EN-u-attr-kn-true-a-bb-x-id").join());
+`;
+        assert.equal(native(source, locales), runOracle(source).stdout);
+    });
+}
+
 test("Locale canonicalization, extension precedence and round trips agree with Node", () => {
     const source = `
 for (const tag of ["RU-cyRL-ru", "iw", "sh", "sh-Cyrl-SU", "hy-SU", "cnr", "en-qaai-bu",

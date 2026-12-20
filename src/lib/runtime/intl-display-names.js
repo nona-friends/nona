@@ -135,7 +135,13 @@
                 ? compose(table.localeSeparator, detail, territory)
                 : territory;
         }
-        return detail ? compose(table.localePattern, name, detail) : name;
+        if (!detail) return name;
+        // Both CLDR locale patterns wrap only the detail in parentheses.
+        if (call(stringIndexOf, detail, "(") >= 0) {
+            detail = join(split(detail, "("), "[");
+            detail = join(split(detail, ")"), "]");
+        }
+        return compose(table.localePattern, name, detail);
     }
 
     function displayName(slots, input) {

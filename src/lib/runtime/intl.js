@@ -308,7 +308,9 @@
             if (contains(variants, parts[i])) return undefined;
             push(variants, parts[i++]);
         }
+        // parseTag adds extension fields without consulting Object.prototype.
         return {
+            __proto__: null,
             end: i,
             language: language,
             script: script,

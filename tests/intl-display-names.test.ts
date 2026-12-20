@@ -118,6 +118,21 @@ UK English Russian США UCAS российский рубль
     );
 });
 
+test("DisplayNames replaces only nested parentheses in language names", () => {
+    const source = `
+for (const locale of ["en", "ru"]) {
+    const language = new Intl.DisplayNames(locale, {type: "language"});
+    const region = new Intl.DisplayNames(locale, {type: "region"});
+    console.log(region.of("MM"), language.of("en-MM"), language.of("en-Latn-MM"));
+}`;
+    assert.equal(
+        native(source, ["en", "ru"]),
+        `Myanmar (Burma) English (Myanmar [Burma]) English (Latin, Myanmar [Burma])
+Мьянма (Бирма) английский (Мьянма [Бирма]) английский (латиница, Мьянма [Бирма])
+`,
+    );
+});
+
 test("DisplayNames distinguishes invalid codes from absent names and components", () => {
     const source = `
 for (const [type, unknown, malformed] of [
