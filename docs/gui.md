@@ -54,6 +54,103 @@ The compiler includes the GUI provider for explicit imports or literal
 alone excludes this provider so console programs do not acquire GTK dependencies.
 A computed lookup can use the GUI module after an explicit request links it.
 
+## Angular and Vue integration readiness
+
+As of 2026-12-21, both adapters have run native GTK applications on
+[Nona v0.38.0](https://github.com/nona-friends/nona/commit/f7839e01ce0512689c2cb5dd7b576f01d5ac5e7c).
+The shared task list still needs hosted acceptance on **both Ubuntu and
+Windows** for v0.40.0. Keep [#772](https://github.com/nona-friends/nona/issues/772)
+open as the umbrella until its checklist is complete. Each package owns its
+framework compiler integration and renderer. Nona supplies the shared
+[retained scene](gui-elements.md) from [#664](https://github.com/nona-friends/nona/issues/664)
+and requires neither framework.
+
+### Published adapter results
+
+The following v0.1.0 results cover Ubuntu 24.04 x64, GTK 4.14+ and X11/Xvfb
+with the [system libraries above](#platform-and-dependencies). Both releases
+used Node.js 22.22.3 for build tooling. Their `test-report.json` assets record
+the consumer and ticket workspace executable hashes and native observations.
+
+| Adapter revision                                                                                                                  | Framework versions                | Hosted results on Nona v0.38.0                                                        |
+| --------------------------------------------------------------------------------------------------------------------------------- | --------------------------------- | ------------------------------------------------------------------------------------- |
+| [angular-nona-compat e33b3d6e](https://github.com/nona-friends/angular-nona-compat/tree/e33b3d6e2372f11dfdff70b898ec4981450b52ee) | 18.2.14                           | AOT ELF, GTK counter, installed consumer ELF and native ticket workspace passed.      |
+| Angular e33b3d6e                                                                                                                  | 19.2.25, 20.3.36, 21.2.27, 22.3.3 | AOT ELF and GTK counter passed for each. Installed consumers passed build tests only. |
+| [vue-nona-compat 71b0bc61](https://github.com/nona-friends/vue-nona-compat/tree/71b0bc61b0e90e528d7abc4ae9b08dc3f417179c)         | 3.5.22                            | SFC demo, GTK counter, installed consumer ELF and native ticket workspace passed.     |
+
+See the [Angular release assets](https://github.com/nona-friends/angular-nona-compat/releases/tag/v0.1.0)
+and [tag run](https://github.com/nona-friends/angular-nona-compat/actions/runs/50282294466).
+The [consumer workflow](https://github.com/nona-friends/angular-nona-compat/blob/e33b3d6e2372f11dfdff70b898ec4981450b52ee/.github/workflows/consumer.yml)
+only launches an installed ELF for Angular 18. The [Vue release assets](https://github.com/nona-friends/vue-nona-compat/releases/tag/v0.1.0)
+and [tag run](https://github.com/nona-friends/vue-nona-compat/actions/runs/50282275007)
+cover Vue 3.5.22. Both ticket workspaces exercised 250 and 1,000 records.
+Neither run establishes support for other versions or the v0.40.0 candidate.
+
+### Outstanding host and styling work
+
+- **Windows x64** is unsupported for both adapters in this checkout.
+  [#784](https://github.com/nona-friends/nona/issues/784) must provide the
+  shared scene host, including native editing, focus, selection, accessibility
+  and event lifetime. The [settings form](win32-settings.md) has a narrower
+  API. A Node/WPF preview supplies no evidence of a Nona-built EXE.
+- **macOS x64 and arm64** are unsupported. [#785](https://github.com/nona-friends/nona/issues/785)
+  depends on the host contract in #784 and requires separate native runs.
+- **UI libraries** need accessible styled controls across hosts
+  ([#786](https://github.com/nona-friends/nona/issues/786), initial
+  [GTK PR #787](https://github.com/nona-friends/nona/pull/787)). The
+  [Angular settings preview](https://github.com/nona-friends/angular-nona-compat/issues/14)
+  covers selected Taiga controls. The reusable logical DOM and CSS cascade
+  remain under [Angular #16](https://github.com/nona-friends/angular-nona-compat/issues/16)
+  and [PR #17](https://github.com/nona-friends/angular-nona-compat/pull/17).
+  Museum must exercise the original theme from the installed Taiga package.
+  Template support is limited to mapped elements and styles. Arbitrary HTML,
+  browser layout, CSS and browser-only APIs have no general compatibility guarantee.
+
+### Shared task list acceptance for v0.40.0
+
+Pin each adapter commit, framework and compiler version, and consumer
+lockfile. Select the Nona candidate commit and SDK checksum explicitly
+because the preview builders target v0.38.0. Install the packed adapter in a
+fresh project outside its source tree, then reinstall with `npm ci`. Change
+the template, rebuild and verify the change in the window.
+
+- **Angular** must compile a standalone AOT component with an external
+  template, signals, computed values, event bindings and `Renderer2`.
+  When filtering tracked rows, exercise `removeChild(null, child)` and check
+  that the renderer detaches the child from [its logical parent](https://github.com/nona-friends/angular-nona-compat/blob/e33b3d6e2372f11dfdff70b898ec4981450b52ee/src/tree.ts#L43-L50)
+  exactly once ([Angular #2](https://github.com/nona-friends/angular-nona-compat/issues/2)).
+- **Vue 3** must compile a real `.vue` template with `<script setup>` and
+  reactive state. Inspect bundle inputs to verify that the SFC and custom
+  renderer share one `@vue/runtime-core` instance. Exercise
+  [keyed moves and listener lifetime](https://github.com/nona-friends/vue-nona-compat/issues/3).
+
+Record logical tree and listener assertions separately. A renderer flush or
+`applied()` alone cannot confirm what appeared on screen. Drive the same
+sequence with native keyboard and pointer input on the Ubuntu x64 GTK ELF
+and Windows x64 EXE. Observe the actual controls through platform accessibility
+APIs. The application must run without Node.js, a browser, WebView, Electron
+or an external preview process.
+
+1. Start with one open task. Add `Купить хлеб` and verify two open rows.
+   Complete the new task with one click. Expect one open and one completed.
+2. Hide completed tasks and verify only the original row remains. Show all
+   again and verify both IDs, their order and the completion state.
+3. Focus the entry, type a draft and select part of it. Reverse the keyed
+   rows within their container using a shortcut. Check the changed order,
+   stable row identity, counts, focus, draft text, caret and selection.
+4. Repeat the filter cycle and toggle the restored row once. Require exactly
+   one event per click and two open tasks. Check that removed listeners are
+   disposed, then close the window and require process exit code 0.
+
+For each framework, version and platform, link the hosted job and archive
+the adapter and Nona SHAs, SDK and package hashes, lockfiles, tool versions,
+OS and desktop dependencies, exact build and launch commands, executable
+SHA-256, native input trace, observed states, logs and exit codes. Report
+failures, timeouts, untested rows and unsupported configurations explicitly.
+Repeat against the published Nona tag when available and keep those results
+separate. Publish English and Russian consumer instructions with package
+links, the resulting support matrix and the HTML, CSS and browser API limits.
+
 ## Native password entry (#693)
 
 `new Element("password", properties)` creates a protected native

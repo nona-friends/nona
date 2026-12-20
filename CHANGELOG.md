@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Document the [Angular and Vue GTK results and native acceptance plan](docs/gui.md#angular-and-vue-integration-readiness)
+  for [#772](https://github.com/nona-friends/nona/issues/772).
+
 - Stabilize the fetch memory CI witness across allocator startup growth without
   changing its growth limit or retain-all control. Synchronize GTK file-filter
   navigation with popup visibility and verify the selected label. Allow bounded
