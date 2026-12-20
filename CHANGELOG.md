@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Preserve shared identity of named and numbered RegExp match index pairs with
+  `d`, including specialized digit captures and duplicate names in disjoint
+  alternatives. Keep pairs independent across captures and matches
+  ([#742](https://github.com/nona-friends/nona/issues/742)).
+
 - Stabilize the fetch memory CI witness across allocator startup growth without
   changing its growth limit or retain-all control. Synchronize GTK file-filter
   navigation with popup visibility and verify the selected label. Allow bounded
