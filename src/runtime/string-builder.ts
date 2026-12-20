@@ -1,4 +1,5 @@
 import { RuntimeBuilder, slot, failIf, jsonBufferOptions } from "./abi.js";
+import { FORMAT_FINITE_CAPACITY } from "./numeric/format.js";
 import type { Assembler, Reg } from "../backend/machine/context.js";
 import { ObjectLayout as O } from "./object-layout.js";
 import { HeapKind, HeapLayout as H } from "./heap-layout.js";
@@ -464,6 +465,34 @@ export function emitStringBuilder(b: RuntimeBuilder): void {
         a.label(bytes);
         emitAppendInteger(a, 1);
         a.label(done);
+    });
+    // RCX builder, RDX finite double bits. Reserve before taking a raw pointer;
+    // bits survive allocator calls without depending on volatile XMM registers.
+    b.fn("rt.builderAppendNumber", 56, (a) => {
+        a.store(slot(40), "rcx");
+        a.store(slot(48), "rdx");
+        a.mov("rdx", FORMAT_FINITE_CAPACITY);
+        a.call("rt.builderReserve");
+        a.load("r10", slot(40));
+        a.load("rcx", { base: "r10", disp: B.length });
+        a.mov("rdx", 2);
+        const bytes = a.unique("bytes");
+        ifByteBuilder(a, "r10", bytes);
+        a.shl("rcx", 1);
+        const ready = a.unique("ready");
+        a.jmp(ready);
+        a.label(bytes);
+        a.mov("rdx", 1);
+        a.label(ready);
+        a.load("rax", { base: "r10", disp: B.buffer });
+        a.add("rcx", "rax");
+        a.load("rax", slot(48));
+        a.movqToXmm("xmm0", "rax");
+        a.call("rt.formatFiniteBuffer");
+        a.load("rcx", slot(40));
+        a.load("r10", { base: "rcx", disp: B.length });
+        a.add("rax", "r10");
+        a.store({ base: "rcx", disp: B.length }, "rax");
     });
     // RCX builder, RDX result Value*: the accumulated string; the builder is
     // released and zeroed.

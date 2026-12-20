@@ -58,6 +58,17 @@ Its direct integer path below 2^53 is preserved. Ordinary Number conversion
 still produces `NaN`, `Infinity`, and `-Infinity` in the managed wrapper;
 JSON's non-finite-to-`null` policy belongs to JSON callers.
 
+JSON's `builderAppendNumber` preserves finite double bits across reservation in a
+native stack slot, reserves 25 contiguous units before acquiring the destination
+pointer, then adds the returned character count to the active length. UTF-16
+uses width 2; UTF-8 and Latin-1 use width 1 because numeric output is ASCII.
+The segmented wrapper reserves an entire append before calling the shared
+operation, so rollover cannot split a number. Later Latin-1 promotion widens
+these digits with the prefix. JSON retains its integer append and handles
+non-finite values as `null` before this operation. [JSON allocation
+tests](../tests/json-memory.test.ts) check that increasing floating-point element
+counts does not add managed allocations.
+
 [Native buffer tests](../tests/runtime-link-numeric.test.ts) check both widths,
 the maximum-length witness, untouched guard bytes, returned lengths,
 nonvolatile registers and an allocator trap. [Number conversion
