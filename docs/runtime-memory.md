@@ -48,6 +48,12 @@ under ordinary and stress GC, with source-selected and full runtime linking.
 [Process probes](../tests/process-static.test.ts) check the snapshot and native
 retain/release wiring.
 
+The [allocation-failure probe](../tests/gc.test.ts) rejects only the constructor's
+raw backing-store allocation. Before the fatal failure path exits, it verifies
+that accounting remains zero and that collection and teardown tolerate the
+partially initialized wrapper. The record is counted and attached only after
+allocation succeeds; a failed allocation establishes no backing-store ownership.
+
 ## Returning empty chunks to the operating system
 
 After marking a collection entered with at least 32 MiB of accounted managed

@@ -194,11 +194,19 @@ console.log(cloneFreeCount() - freedBefore);
                 ],
             });
             b.data("test.sharedFreeCount", new Uint8Array(8), ".data");
-            b.fn("test.freeSharedBacking", 40, (a) => {
-                a.load("rax", { rip: "test.sharedFreeCount" });
-                a.add("rax", 1);
-                a.store({ rip: "test.sharedFreeCount" }, "rax");
-                a.callImport("HeapFree");
+            // Tail-call the real import without adapting its ABI a second time.
+            // In particular Windows ARM64 arrives with native argument registers
+            // and X30, whereas the other targets use the logical runtime ABI.
+            const free = createAssembler("test.freeSharedBacking");
+            free.load("r10", { rip: "test.sharedFreeCount" });
+            free.add("r10", 1);
+            free.store({ rip: "test.sharedFreeCount" }, "r10");
+            free.load("r11", { rip: "HeapFree" });
+            free.jumpRegister("r11");
+            program.fragments.push({
+                ...free.finish(),
+                name: "test.freeSharedBacking",
+                section: ".text",
             });
             prependFunctionBuiltin(
                 b,
@@ -247,6 +255,77 @@ console.log(cloneFreeCount() - freedBefore);
                 "16 42 6\n16 42 10\n0 0\n8\n8\n0 0\n8\n8\n0 0\n8\n8 99\n0\n16 37\n10\n0\n6\n",
             );
         });
+
+test("shared backing allocation failure leaves no storage or accounting to release (#729)", () => {
+    const { result: ir, usage } = collectSourceUsage(() =>
+        compileToIR(
+            'new SharedArrayBuffer(8, { maxByteLength: 16 }); throw new Error("allocation unexpectedly succeeded");',
+        ),
+    );
+    const program = generate(ir, { gcStress: true, link: usage });
+    const b = new RuntimeBuilder();
+    b.bundle = program;
+    const construct = program.fragments.find(
+        (item) => item.name === "rt.SharedArrayBuffer.construct",
+    )!;
+    // Fail only the raw backing-store allocation, leaving managed allocation
+    // and collection operational. Keep the production fatal-failure branch.
+    for (const fixup of construct.fixups) {
+        if (fixup.target === "HeapAlloc")
+            fixup.target = "test.rejectSharedBacking.address";
+        if (fixup.target === "rt.fail")
+            fixup.target = "test.inspectSharedFailure";
+    }
+    program.fragments.push({
+        name: "test.rejectSharedBacking.address",
+        section: ".rdata",
+        alignment: 8,
+        bytes: new Uint8Array(8),
+        symbols: {},
+        fixups: [
+            {
+                offset: 0,
+                kind: "va64",
+                target: "test.rejectSharedBacking",
+                addend: 0,
+            },
+        ],
+    });
+    const reject = createAssembler("test.rejectSharedBacking");
+    reject.mov("rax", 0);
+    if (
+        currentNativeTarget() === "win32-arm64" &&
+        reject instanceof Arm64Assembler
+    )
+        reject.nativeWord(0xd65f03c0); // ret x30, matching the native import call
+    else reject.ret();
+    program.fragments.push({
+        ...reject.finish(),
+        name: "test.rejectSharedBacking",
+        section: ".text",
+    });
+    b.fn("test.inspectSharedFailure", 40, (a) => {
+        const failed = a.unique("failed");
+        for (const cleanup of [
+            undefined,
+            "rt.collect",
+            "rt.dispose",
+        ] as const) {
+            if (cleanup) a.call(cleanup);
+            a.load("rax", { rip: "rt.sharedArrayBufferBytes" });
+            a.test("rax", "rax");
+            a.jcc("ne", failed);
+        }
+        a.mov("rcx", 0);
+        a.callImport("ExitProcess");
+        a.label(failed);
+        a.mov("rcx", 42);
+        a.callImport("ExitProcess");
+    });
+    const run = runNative(linkHost(program));
+    assert.equal(run.error, undefined);
+    assert.equal(run.status, 0, run.stderr.toString());
+});
 
 // Query a saved payload pointer (possibly interior), checking the actual header
 // or a miss. The expected header comes from the allocator's returned payload.
