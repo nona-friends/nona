@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Match Node.js package target selection for nested conditions, `module-sync`,
+  wildcard exclusions and fallback arrays. A missing file no longer selects
+  a later fallback
+  ([#777](https://github.com/nona-friends/nona/issues/777)).
+
 - Stabilize the fetch memory CI witness across allocator startup growth without
   changing its growth limit or retain-all control. Synchronize GTK file-filter
   navigation with popup visibility and verify the selected label. Allow bounded

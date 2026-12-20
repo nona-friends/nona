@@ -479,7 +479,7 @@ export interface NodeHostOptions {
     isBuiltin?(specifier: string): boolean;
     /** Text of files that need not exist on disk (the entry of a compile from source). */
     overrides?: Map<string, string>;
-    /** Extra `exports` conditions, tried before Nona's own. */
+    /** Extra active package conditions. Package key order determines priority. */
     conditions?: readonly string[];
 }
 
@@ -495,7 +495,11 @@ export class NodeModuleHost implements ModuleHost {
         readonly fs: NodeFileSystem,
         readonly options: NodeHostOptions = {},
     ) {
-        this.resolver = new NodeResolver(fs, options.conditions);
+        this.resolver = new NodeResolver(
+            fs,
+            options.conditions,
+            options.isBuiltin,
+        );
     }
 
     private text(path: string): string | undefined {

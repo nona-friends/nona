@@ -105,7 +105,7 @@ export interface CompileOptions {
         url: string;
     };
     /** Return the x86-64 assembly of the program's own functions (not the runtime) as `assembly`; x86-64 targets only. */ printAsm?: boolean;
-    /** Extra package.json `exports`/`imports` conditions, tried before Nona's own ("nona", "node", "import"/"require", "default"). */
+    /** Extra active package.json `exports`/`imports` conditions. Package key order determines priority. */
     conditions?: readonly string[];
 }
 /** $262 inside an agent thread (Test262 host API subset). */

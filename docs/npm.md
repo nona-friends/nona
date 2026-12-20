@@ -18,36 +18,59 @@ console.log(JSON.stringify(_.chunk([1, 2, 3, 4, 5], 2)));
 ```
 
 Nona does not run the npm command line itself and does not run package
-install scripts (`preinstall`, `postinstall`, native add-on builds).
+install scripts (`preinstall`, `postinstall`, native add-on builds). Your package
+manager selects versions and handles peer and optional dependencies. Nona
+uses the resulting directory layout.
 
 ## Resolution
 
-Specifiers are resolved as Node.js resolves them:
+The [resolver tests](../tests/npm.test.ts) compare package lookups with
+Node.js 26.9.0 in CI. Nona resolves specifiers at build time.
 
 - **Relative and absolute paths** with the CommonJS file probing: `./x` loads
   `./x`, `./x.js`, `./x.json`, `./x.mjs`, `./x.cjs`, then `./x/package.json`
   `"main"` and `./x/index.js`. ES modules get the same probing, so Nona
   accepts imports that Node.js would reject for a missing extension.
 - **Bare specifiers** (`pkg`, `pkg/sub/path`, `@scope/pkg`) are looked up in
-  every `node_modules` directory from the importing file up to the root.
-- **`package.json` `"exports"`**: subpaths, `*` patterns (the most specific
-  pattern wins), arrays of fallbacks and nested conditions. A package with
-  `"exports"` exposes only what it lists. Without `"exports"`, `"main"` (or
-  `index.js`) is the package and every file is reachable by its path.
-- **Conditions**: Nona matches `"nona"`, `"node"`, `"import"` for `import` and
-  `import()` or `"require"` for `require()`, and `"default"`, in the order the
-  package lists them. `--conditions <name>` (or `-C <name>`, repeatable, as in
-  Node.js) adds conditions; the compile option is `conditions`. `"browser"`,
-  `"deno"`, `"bun"` and similar conditions are not matched.
+  `node_modules` from the importing file up to the root. A transitive
+  dependency can load a different installed version from the application.
+  Supported builtins such as `path` take precedence over installed packages.
+- **Package entry points** follow `"exports"` when present. An absent or
+  top-level `null` field allows legacy lookup through `"main"` or `index.js`
+  and direct access to subpaths. Both Node and Nona ignore the bundler
+  convention `"module"`. Building a package directory directly with
+  `nona build` still selects its command from `"bin"`, then falls back to
+  `"main"` or an index file.
+- **Conditions** match in package key order. Both loaders recognize `"node"`,
+  `"module-sync"` and `"default"`, plus `"import"` for `import` and `import()`
+  or `"require"` for `require()`. Nona additionally matches `"nona"` and
+  leaves `"node-addons"` inactive by default. `--conditions <name>` (or
+  `-C <name>`, repeatable) adds conditions without changing key order.
+  The compiler option is `conditions`.
 - **`"imports"`** (`#name` specifiers) of the nearest `package.json`, which may
-  map to files of the package or to other packages.
+  map to files of the package or to other packages. For builtins, prefer
+  direct specifiers such as `node:path`. An alias mapped to bare `path`
+  works with ESM import but fails with `require()` on Node 26.9.0 and Nona.
 - **Self-reference**: a package that has `"exports"` can import itself by name.
 - **Symbolic links and junctions** resolve to their target, so a package
   linked from several places (pnpm's `node_modules/.pnpm` store, `npm link`,
-  workspaces) is one module.
+  workspaces) is one module. Its dependencies are resolved from the real path.
 
-A specifier that cannot be resolved is a compile error (`E_MODULE`) that names
-the importing file. Specifiers computed at run time cannot be resolved ahead of
+In both `"exports"` and `"imports"`, an exact key takes precedence over the
+most specific matching `*` pattern. A `null` entry blocks that request even
+when a broader pattern would expose it. A nested condition with no matching
+keys lets the next condition run. A matching `null` or empty array stops it.
+
+An array can skip an invalid target such as `"../outside.js"`, a `null`
+entry or an unmatched condition. **Selection precedes file lookup.** For
+example, `["./missing.js", "./ok.js"]` fails when the first file is absent.
+The same rule applies to a missing package selected by `"imports"`. Local
+targets name exact files, without extension or directory probing.
+
+An unresolved static ES import produces a compile error (`E_MODULE`) naming
+the importing file. A missing CommonJS dependency throws when its `require()`
+runs, so a guarded optional load can handle the failure.
+Specifiers computed at run time cannot be resolved ahead of
 time: `require(name)` with a variable `name` throws `MODULE_NOT_FOUND` when it
 runs, unless the same string is also required literally elsewhere in that
 file, or through [`module.createRequire`](#modulecreaterequire).
@@ -208,5 +231,5 @@ Function` or `eval` from strings built at run time fail when they do so:
   modules the program contains (see [module.createRequire](#modulecreaterequire)).
 - **`console.log` of objects** prints `String(value)` rather than Node.js's
   `util.inspect` format; use `util.inspect` or `JSON.stringify`.
-- The `"browser"` field and `"browser"` condition are ignored: Nona builds
-  for the command line.
+- Nona ignores the `"browser"` field. The `"browser"` condition is inactive
+  unless enabled with `--conditions browser`.

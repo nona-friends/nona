@@ -232,11 +232,7 @@ test("the resolver follows Node: files, directories, node_modules, exports, impo
         undefined,
         "a null target excludes",
     );
-    assert.equal(
-        r("patterns/list"),
-        "/app/node_modules/patterns/present.js",
-        "an array falls back",
-    );
+    assert.equal(r("patterns/list"), undefined, "the first target is missing");
     assert.equal(r("@scope/pkg"), "/app/node_modules/@scope/pkg/entry.js");
     assert.equal(r("@scope/pkg/hidden.js"), undefined);
     assert.equal(
@@ -273,6 +269,153 @@ test("the resolver follows Node: files, directories, node_modules, exports, impo
         "/app/node_modules/dep/cjs.cjs",
         "node comes first in the package",
     );
+});
+
+test("package targets match Node for import and require, including rejected requests", () => {
+    const ok = "./ok.cjs";
+    const files: Record<string, string> = {
+        "package.json": JSON.stringify({
+            name: "app",
+            exports: { "./public": ok, "./private": null },
+            imports: {
+                "#dep/*": "dep/*",
+                "#self": "app/public",
+                "#blocked": { node: null, default: ok },
+                "#missing": ["dep/missing", ok],
+                "#external": ["nona-absent-fixture-777", ok],
+                "#file/*": "./lib/*.cjs",
+            },
+        }),
+        "node_modules/dep/package.json": JSON.stringify({
+            exports: {
+                ".": {
+                    node: { import: "./esm.cjs", require: ok },
+                    default: null,
+                },
+                "./nested": { node: { browser: null }, default: ok },
+                "./sync": { "module-sync": ok, default: null },
+                "./blocked": { node: null, default: ok },
+                "./empty": { node: [], default: ok },
+                "./unmatched": { node: [{ browser: null }], default: ok },
+                "./invalid": { node: "../outside.cjs", default: ok },
+                "./missing": { node: "./absent.cjs", default: ok },
+                "./array": ["./absent.cjs", ok],
+                "./fallback": ["../outside.cjs", null, { browser: null }, ok],
+                "./exact": "./ok",
+                "./lib/*": "./lib/*.cjs",
+                "./lib/*.js": "./*.cjs",
+                "./lib/private/*": null,
+                "./lib/hidden": null,
+            },
+        }),
+        "node_modules/legacy/package.json": JSON.stringify({
+            exports: null,
+            main: ok,
+            module: "./other.cjs",
+        }),
+        "node_modules/mixed/package.json": JSON.stringify({
+            exports: { ".": ok, default: ok },
+        }),
+    };
+    for (const file of [
+        "ok.cjs",
+        "lib/a.cjs",
+        "node_modules/app/private.js",
+        "node_modules/dep/ok.cjs",
+        "node_modules/dep/esm.cjs",
+        "node_modules/dep/lib/ok.js.cjs",
+        "node_modules/dep/lib/.js.cjs",
+        "node_modules/dep/lib/hidden.cjs",
+        "node_modules/dep/lib/private/a.cjs",
+        "node_modules/dep/lib/node_modules/a.cjs",
+        "node_modules/legacy/ok.cjs",
+        "node_modules/legacy/other.cjs",
+        "node_modules/mixed/ok.cjs",
+    ])
+        files[file] = "module.exports = __filename;";
+
+    // Use real loads: import.meta.resolve alone also returns URLs for missing files.
+    // The check workflow pins process.execPath to Node 26.9.0.
+    const requests = [
+        "dep",
+        "dep/nested",
+        "dep/sync",
+        "dep/blocked",
+        "dep/empty",
+        "dep/unmatched",
+        "dep/invalid",
+        "dep/missing",
+        "dep/array",
+        "dep/fallback",
+        "dep/exact",
+        "dep/lib/ok.js",
+        "dep/lib/.js",
+        "dep/lib/private/a",
+        "dep/lib/hidden",
+        "dep/lib/node_modules/a",
+        "#dep/nested",
+        "#self",
+        "app/private",
+        "#blocked",
+        "#missing",
+        "#external",
+        "#file/a",
+        "#file/../ok",
+        "legacy",
+        "mixed",
+    ];
+    files["oracle.mjs"] = `
+import {createRequire} from "node:module";
+import {relative, sep} from "node:path";
+const require = createRequire(import.meta.url);
+for (const id of ${JSON.stringify(requests)}) {
+    for (const kind of ["import", "require"]) {
+        try {
+            const file = kind === "import" ? (await import(id)).default : require(id);
+            console.log("/app/" + relative(process.cwd(), file).split(sep).join("/"));
+        } catch (error) {
+            if (!["ERR_MODULE_NOT_FOUND", "MODULE_NOT_FOUND", "ERR_PACKAGE_PATH_NOT_EXPORTED",
+                "ERR_PACKAGE_IMPORT_NOT_DEFINED", "ERR_INVALID_PACKAGE_TARGET",
+                "ERR_INVALID_MODULE_SPECIFIER", "ERR_INVALID_PACKAGE_CONFIG"].includes(error.code)) throw error;
+            console.log("unresolved");
+        }
+    }
+}`;
+    const resolver = new NodeResolver(
+        virtualFs(
+            Object.fromEntries(
+                Object.entries(files).map(([path, text]) => [
+                    "/app/" + path,
+                    text,
+                ]),
+            ),
+        ),
+    );
+    const directory = mkdtempSync(join(tmpdir(), "nona-npm-map-"));
+    try {
+        writeTree(directory, files);
+        const oracle = spawnSync(process.execPath, ["oracle.mjs"], {
+            cwd: directory,
+            encoding: "utf8",
+            windowsHide: true,
+            timeout: 20_000,
+        });
+        assert.equal(oracle.status, 0, oracle.stderr);
+        const expected = oracle.stdout.trim().split(/\r?\n/);
+        assert.equal(expected.length, 2 * requests.length);
+        for (const id of requests) {
+            for (const kind of ["import", "require"] as const) {
+                assert.equal(
+                    resolver.resolve(id, "/app/oracle.mjs", kind) ??
+                        "unresolved",
+                    expected.shift(),
+                    `${kind} ${id}`,
+                );
+            }
+        }
+    } finally {
+        removeTemporaryDirectory(directory);
+    }
 });
 
 test("files are CommonJS or ES modules by their syntax when no type says", () => {
@@ -794,6 +937,123 @@ console.log(config.mode, tool(), again === tool, feature, required);
             "node_modules/patterns/src/c.cjs": `exports.required = 'require condition';`,
         },
         "main.js",
+    ));
+
+const workspaceFiles = {
+    "package.json": JSON.stringify({ imports: { "#path": "path" } }),
+    "node_modules/path/index.js": "throw Error('shadowed builtin');",
+    "node_modules/consumer/index.js":
+        "module.exports = require('@demo/widget');",
+    "packages/widget/package.json": JSON.stringify({
+        name: "@demo/widget",
+        exports: { ".": "./index.cjs", "./name": "./name.cjs" },
+    }),
+    "packages/widget/index.cjs": `
+exports.version = require('@demo/version');
+exports.name = require('@demo/widget/name');
+`,
+    "packages/widget/name.cjs":
+        "module.exports = require('path').basename('/dir/widget');",
+    "node_modules/@demo/version/package.json": '{"version":"1.0.0"}',
+    "packages/node_modules/@demo/version/package.json": '{"version":"2.0.0"}',
+    "node_modules/@demo/version/index.js":
+        "module.exports = require('./package.json').version;",
+    "packages/node_modules/@demo/version/index.js":
+        "module.exports = require('./package.json').version;",
+};
+const workspaceLinks = [
+    "node_modules/@demo/widget",
+    "node_modules/consumer/node_modules/@demo/widget",
+];
+
+test("scoped transitive versions, builtin precedence and guarded optional loads match Node", () =>
+    agree(
+        {
+            ...workspaceFiles,
+            "main.mjs": `
+import widget from './packages/widget/index.cjs';
+import root from '@demo/version';
+import path from '#path';
+import builtin from 'node:path';
+import guarded from './guarded.cjs';
+console.log(widget.version, root, path === builtin, widget.name, guarded);
+`,
+            "guarded.cjs": `
+try { require('#path'); } catch { exports.alias = 'rejected'; }
+try { require('optional'); } catch { exports.optional = 'absent'; }
+module.exports = exports.alias + '/' + exports.optional;
+`,
+            "node_modules/optional/package.json": JSON.stringify({
+                exports: ["./missing.js", "./fallback.js"],
+            }),
+            "node_modules/optional/fallback.js":
+                "module.exports = 'unexpected';",
+        },
+        "main.mjs",
+    ));
+
+test("virtual workspace links preserve canonical Windows paths for nested lookup", () => {
+    const resolver = new NodeResolver(
+        virtualFs(
+            Object.fromEntries(
+                Object.entries(workspaceFiles).map(([path, text]) => [
+                    "/C:/app/" + path,
+                    text,
+                ]),
+            ),
+            Object.fromEntries(
+                workspaceLinks.map((path) => [
+                    "/C:/app/" + path,
+                    "/C:/app/packages/widget",
+                ]),
+            ),
+        ),
+    );
+    const main = "/C:/app/main.mjs";
+    const widget = resolver.resolve("@demo/widget", main, "import");
+    assert.equal(widget, "/C:/app/packages/widget/index.cjs");
+    assert.equal(
+        resolver.resolve(
+            "@demo/widget",
+            "/C:/app/node_modules/consumer/index.js",
+            "require",
+        ),
+        widget,
+    );
+    assert.equal(
+        resolver.resolve("@demo/version", widget, "require"),
+        "/C:/app/packages/node_modules/@demo/version/index.js",
+    );
+    assert.equal(
+        resolver.resolve("@demo/version", main, "import"),
+        "/C:/app/node_modules/@demo/version/index.js",
+    );
+});
+
+test("workspace junctions preserve realpath identity and scoped transitive versions", () =>
+    agree(
+        {
+            ...workspaceFiles,
+            "main.mjs": `
+import widget from '@demo/widget';
+import direct from './packages/widget/index.cjs';
+import other from 'consumer';
+import root from '@demo/version';
+console.log(widget === direct, widget === other, widget.version, root, widget.name);
+`,
+        },
+        "main.mjs",
+        (directory) => {
+            for (const link of workspaceLinks) {
+                const path = join(directory, link);
+                mkdirSync(dirname(path), { recursive: true });
+                symlinkSync(
+                    join(directory, "packages/widget"),
+                    path,
+                    "junction",
+                );
+            }
+        },
     ));
 
 test("pnpm-style linked packages are one module", () =>
