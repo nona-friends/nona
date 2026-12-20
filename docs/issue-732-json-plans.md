@@ -5,14 +5,18 @@
 Performance acceptance is **pending hosted evidence**. The production policy
 remains first-use admission from step 1. The small Windows smoke below establishes
 counter behavior, output equivalence and bounded retention; it cannot select a
-policy or establish a speedup. No hosted run of the changes in this step exists
-yet: the implementation task explicitly prohibits pushing or opening a PR.
+policy or establish a speedup. No hosted run of the resumed candidate is available:
+the branch and workflow are unpublished, and this implementation task explicitly
+prohibits pushing or opening a PR. Publication belongs to the harness after review.
 Do not mark #732 accepted from these results.
 
 The comparison baseline is the unchanged commit
 `9446dc5ebfe888dfe67a9a26fe319f6454679c32`. Step 1 is
 `1252189e` (bounded serialization-local key plans). Integration resumes the
-preserved `e2924ea61ed50c962b1b71c021d3bed6eeb166b6` implementation. The
+preserved `e2924ea61ed50c962b1b71c021d3bed6eeb166b6` implementation through
+checkpoint `522fe76c1acb90ca37e790a7bc40de0546482913`. The current milestone-only
+follow-up preserves that checkpoint's runtime, regression tests and historical
+measurements; it does not select a new production admission policy. The
 measurement runner records the exact candidate commit, tree, tracked patch,
 fixture/tool hashes, Node version, CPU/OS and GitHub run/attempt in `identity.json`.
 The workflow checks out both revisions on the **same hosted Ubuntu x64 runner**,
@@ -20,17 +24,21 @@ builds them sequentially, and uses the candidate's fixture source for both.
 It does not implement or adopt the independent #731 benchmark project.
 
 On 2026-12-20 GitHub readback confirmed the issue is open, its resumed `blocked`
-claim and `enhancement`, `complex`, `nona-agent` labels are intact, and its
-milestone is v0.43.0. The owner's [resume authorization](https://github.com/nona-friends/nona/issues/732#issuecomment-7888252407)
-and [coordinator's resumed status](https://github.com/nona-friends/nona/issues/732#issuecomment-7889113868)
-refer to this retained work. The Development timeline contains no linked PR,
+claim and `enhancement`, `complex`, `nona-agent`, `nona-agent:wip` labels are intact,
+and its milestone is **v0.40.0**. The owner's [checkpoint/resume instruction](https://github.com/nona-friends/nona/issues/732#issuecomment-7892126619),
+[current harness claim](https://github.com/nona-friends/nona/issues/732#issuecomment-7892144605)
+and [milestone correction](https://github.com/nona-friends/nona/issues/732#issuecomment-7892206214)
+identify this retained work. The local harness process record matches the claim's
+PID 37820, and recent issue/coordinator logs report #732 in implementation;
+direct host-process enumeration is unavailable inside this sandbox. No claim or
+worker-state labels were changed. The Development timeline contains no linked PR,
 and no PR exists for `nona/issue-732`; no merged PR resolves the issue. PR label
 readback, hosted run identities and policy selection therefore remain pending
 the harness's authorized publication. This integration work does not push,
 open a PR, merge, prepare a release or start dependent work.
 
-Integration registers `json-plans` in the builtins suite, formats the interrupted
-authored files, and protects only the exact historical smoke directory from
+The retained integration registers `json-plans` in the builtins suite, formats the
+interrupted authored files, and protects only the exact historical smoke directory from
 Prettier. Runtime review confirms that the invocation's 32/112-byte control
 record ends before its cleanup record, that the construction scratch holds all
 64 key/length pairs, and that no cache entry outlives its invocation or crosses
@@ -120,11 +128,14 @@ Proxy, dictionary mode, nested conversions and reentry remains in place.
 
 ## Hosted protocol and raw artifacts
 
-After the harness creates/updates the PR, it must apply and read back `full-ci`
-and `gc-stress` **before the relevant push**, along with the issue's type and
-milestone. The resumed `blocked` claim, `enhancement`, `complex`, `nona-agent`
-and v0.43.0 milestone must be preserved. No PR existed at this step's initial
-readback, so PR labels cannot be verified here. Do not merge or prepare releases.
+After approved review, the harness must ensure the PR has exactly the
+`enhancement` type label, `complex`, `full-ci`, `gc-stress` and milestone
+**v0.40.0**, and read them back **before the relevant CI-triggering push**.
+Preserve unrelated labels and the issue's resumed `blocked`, `nona-agent` and
+`nona-agent:wip` state. No PR exists at this step's readback, so PR metadata cannot
+yet be verified. The comparison job's PR gate requires all four PR labels,
+rejects conflicting type labels and requires v0.40.0. Manual dispatch retains
+its existing published-ref behavior. Do not merge or prepare releases.
 
 The [JSON plan workflow](../.github/workflows/json-plans.yml) runs on #732 PR
 updates, or manual dispatch at a published candidate ref:
@@ -179,9 +190,45 @@ platform validation remain the existing PR workflows enabled by the required
 labels. All three kinds of hosted evidence must name the final candidate SHA.
 
 **Hosted run URL, artifact URL, full JSON GC-stress, full check, platform results:
-pending.** The workflow cannot be dispatched for unpublished local files. After
-the authorized harness push, append exact run/artifact URLs and the measured
-candidate SHA here; do not substitute a baseline-only or smoke run.
+pending.** GitHub readback found no runs for `nona/issue-732`, no published branch
+ref (HTTP 404), and no registered `json-plan-admission` workflow. The workflow
+cannot be dispatched for unpublished local files. After the authorized harness
+publication, run the existing workflow at the published candidate against the
+unchanged baseline above. Append exact candidate/source SHAs, run/artifact URLs,
+complete comparisons, before/after measurements and the admission decision here.
+Obtain successful Windows/Linux JSON GC-stress and required full/platform CI at
+the resulting implementation SHA. Do not substitute a baseline-only or smoke run.
+
+## Milestone follow-up verification (2026-12-20)
+
+The local metadata check evaluates the actual PR gate's rendered string-equality
+comparisons for 11 cases. Before correction it rejected v0.40.0 and accepted the
+obsolete v0.43.0 target. After correction it accepts v0.40.0 with all required
+labels, including when unrelated labels are present; it rejects obsolete, wrong
+or missing milestones, each missing required label, and either conflicting type.
+The check and results are retained under `work/json-plans-local/verify-gate.mjs`
+and `gate-results.json`. MSYS Bash cannot initialize in this sandbox
+(`NtCreateDirectoryObject` access denied), so this verifies the gate's metadata
+decisions locally, not an executed Actions job.
+
+Fresh verification on Node v26.9.0 passed `npm run build` and all 18 tests in the
+targeted command below (0 failures, 0 skips, 122.120 seconds). The run used
+`NONA_GC_STRESS_SCOPE=all`, test concurrency 1, affinity mask 3 and BelowNormal
+priority. Its log is `work/json-plans-local/milestone-tests.log`; native/oracle
+execution evidence is in `work/json-plans-local/milestone-executions/`. This
+rechecks complete string/byte output under all three policies and bounded-cache
+cleanup; it is not a full suite or a performance comparison. No runtime or
+cache-budget guarantees changed; first-use remains provisional until hosted
+comparison. A read-only review of this follow-up found no blocking findings.
+`npm run format:check` passed for the repository, and `npm run check:doc-links`
+checked 2,415 links in 337 documents. Logs are retained as
+`work/json-plans-local/milestone-format.log` and `milestone-doc-links.log`.
+
+Staging this follow-up also failed with permission denied creating `index.lock`
+in the shared Git directory outside the writable checkout. No commit was created
+by this worker. The two-file changes remain on `nona/issue-732` for the coordinator
+to commit; `work/json-plans-local/milestone-followup.patch` retains the handoff.
+Suggested commit subject: `Align JSON plan admission gate with v0.40.0 (#732)`.
 
 ## Local mechanical evidence (2026-12-20)
 
@@ -204,12 +251,13 @@ retained locally under `work/json-plans-local/validated-tests.log` and
 not hosted acceptance artifacts. `npm run build`, formatting of all authored
 changes and `npm run check:doc-links` also pass.
 
-Local staging/commit is blocked: Git cannot create `index.lock` in the shared
-Git directory outside this worker's writable checkout. The verified changes
-remain unstaged on the existing branch for the coordinator to commit before
-publishing. A handoff patch is retained at
-`work/json-plans-local/implementation.patch`. No PR or hosted run has been
-created by this worker.
+The prior worker could not stage changes because its sandbox denied `index.lock`
+in the shared Git directory. That historical blocker did not lose the integration:
+the coordinator preserved all 16 files in checkpoint
+`522fe76c1acb90ca37e790a7bc40de0546482913`, and this follow-up started from that
+clean head. The earlier handoff patch at
+`work/json-plans-local/implementation.patch` is historical, not the current
+uncommitted state. No PR or hosted run has been created by this worker.
 
 Earlier smoke commands in this checkout:
 
