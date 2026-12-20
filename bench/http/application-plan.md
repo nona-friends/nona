@@ -50,3 +50,15 @@ Focused verification of this source: `node --test --test-concurrency=1
 tests/http-application.test.mjs` passed 12 tests; the Linux process-metrics test
 was skipped on Windows. The intentionally failed lifecycle fixture remained in
 its report, and the suite completed successfully.
+
+Rechecked after review at source `64961beabb1ea426be32c43db88464bc59eea056`:
+`git ls-remote origin refs/heads/nona/issue-728` returned no branch, and
+`gh run list --repo nona-friends/nona --workflow release-benchmark.yml --branch
+nona/issue-728` returned no runs. The recent successful
+[run 50610378954](https://github.com/nona-friends/nona/actions/runs/50610378954)
+measured `923fd489ccfe78db7bef4a39c63a67b2d086bef6`; its job steps contain
+the existing HTTP protocol measurements, but no HTTP application workload step.
+It cannot supply the missing 156-cell application evidence. The focused test
+command above again passed 12 tests with one Windows skip. No hosted dispatch
+was attempted against a substitute revision, and the blocking finding remains
+open until the coordinator pushes this branch and obtains the required results.
