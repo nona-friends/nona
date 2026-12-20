@@ -22,6 +22,48 @@ interior-pointer lookup reject addresses in mappings that no longer belong to
 the heap. [Allocator tests](../tests/gc.test.ts) cover the live, retired and
 current-chunk cases across a collection and the next allocation.
 
+## Finite numeric output buffers
+
+`src/runtime/numeric/format.ts` establishes the internal
+`rt.formatFiniteBuffer` contract for numeric output consumers. Its native Win64
+arguments are a finite double in XMM0, a caller-owned destination in RCX, and
+an output unit width in RDX: 1 for ASCII bytes (also valid UTF-8), or 2 for
+UTF-16 code units. RAX returns the number of characters written, independent
+of width. Both positive and negative zero produce `0`. The routine writes only
+that span, without a string header or terminator. Non-finite inputs and other
+widths are outside this interface; callers must handle them first.
+
+Callers reserve `FORMAT_FINITE_CAPACITY` (25) units, or 25/50 bytes. The bound
+includes the sign: small fixed notation needs at most sign + `0.` + five
+leading zeroes + 17 significant digits (25); large fixed notation needs at
+most sign + 21 digits (22), or sign + 17 digits + decimal point (19);
+scientific notation needs at most sign + 17 digits + decimal point + `e` +
+exponent sign + three exponent digits (24). The value
+`-0.0000012345678901234567` attains the 25-unit bound. Capacity is a caller
+precondition, with no runtime bounds check.
+
+The destination stays owned by the caller and may be stack storage or reserved
+output storage. The routine neither allocates managed objects nor calls a
+collector or allocator. Its only text scratch is up to 17 reversed digit
+bytes in its native stack frame, reused for exponent digits. It preserves
+nonvolatile registers through `Native` and uses an aligned Win64 frame on all
+translated targets. It retains no destination pointer after returning.
+
+`emitShortestDigits` selects the Schubfach significand and decimal scale before
+notation layout or width-dependent emission; rounding and ties-to-even do not
+depend on the destination. This boundary is available for later cost
+instrumentation. `rt.formatNumber` shares this finite formatter, stages UTF-16
+in its own frame, then allocates and copies an exact-length managed result.
+Its direct integer path below 2^53 is preserved. Ordinary Number conversion
+still produces `NaN`, `Infinity`, and `-Infinity` in the managed wrapper;
+JSON's non-finite-to-`null` policy belongs to JSON callers.
+
+[Native buffer tests](../tests/runtime-link-numeric.test.ts) check both widths,
+the maximum-length witness, untouched guard bytes, returned lengths,
+nonvolatile registers and an allocator trap. [Number conversion
+tests](../tests/number-to-string.test.ts) compare notation boundaries,
+subnormals, ties and general conversion behavior with Node.js.
+
 ## Private JSON memory diagnostics
 
 The [JSON attribution protocol](../bench/README.md#json-memory-attribution-718-opt-in)

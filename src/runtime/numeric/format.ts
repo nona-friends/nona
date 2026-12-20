@@ -12,7 +12,7 @@ import { Native } from "./native.js";
  * decimals in the interval it takes the one with one digit less if there is
  * one, else the closest (ties to an even significand): the n, k, s that
  * Number::toString asks for. The digits are then laid out as fixed or exponent
- * text in the frame and copied into a string of exact length.
+ * text by rt.formatFiniteBuffer; the managed wrapper returns an exact-length string.
  */
 // The table rt.formatPow10x128 starts at 10^POW10_MIN.
 const POW10_MIN = -292;
@@ -57,9 +57,9 @@ export function emitFormat(b: RuntimeBundle): void {
             symbols: {},
         });
     }
-    // The digits (reversed, a byte each) and the text are built in the frame:
-    // the digits from rsp+360, the text from rsp+400 (a length qword and at
-    // most 25 UTF-16 units, "-0.000001" and 17 digits).
+    // Only the managed wrapper stages text: the allocation-free entry below
+    // writes at most FORMAT_FINITE_CAPACITY units into caller-owned storage.
+    emitFiniteBuffer(b);
     const f = new Native("rt.formatNumber", 360 + 128),
         a = f.a;
     // Integers below 2^53 in magnitude (and -0, which prints as "0"): count
@@ -162,264 +162,13 @@ export function emitFormat(b: RuntimeBundle): void {
     a.jcc("e", "fmt.infinity");
     a.test("r12", "r12");
     a.jcc("e", "fmt.zero");
-    // Schubfach. RSI = c, R9 = q, RBX = 1 when the lower neighbour is closer
-    // (a power of two above the smallest normal): the interval is asymmetric.
-    a.mov("r13", "r12");
-    a.shr("r13", 52);
-    a.mov("r8", 0xfffffffffffffn);
-    a.and("r8", "r12");
-    a.xor("rbx", "rbx");
-    a.test("r13", "r13");
-    a.jcc("e", "fmt.subnormal");
-    a.mov("rsi", 0x10000000000000n);
-    a.or("rsi", "r8");
-    a.mov("r9", "r13");
-    a.sub("r9", 1075);
-    a.test("r8", "r8");
-    a.jcc("ne", "fmt.scale");
-    a.cmp("r13", 1);
-    a.jcc("be", "fmt.scale");
-    a.mov("rbx", 1);
-    a.jmp("fmt.scale");
-    a.label("fmt.subnormal");
-    a.mov("rsi", "r8");
-    a.mov("r9", -1074);
-    // R13 = k = (q * 1262611 - 524031 * RBX) >> 22, floor(log10(2^q)) or
-    // floor(log10(3/4 * 2^q)). RCX = h = q + floor(log2(10^-k)) + 1, 1..4,
-    // with floor(log2(10^e)) = (e * 1741647) >> 19.
-    a.label("fmt.scale");
-    a.mov("r13", 1262611);
-    a.imul("r13", "r9");
-    a.test("rbx", "rbx");
-    a.jcc("e", "fmt.symmetric");
-    a.sub("r13", 524031);
-    a.label("fmt.symmetric");
-    a.sar("r13", 22);
-    a.mov("rcx", "r13");
-    a.neg("rcx");
-    a.mov("rax", 1741647);
-    a.imul("rcx", "rax");
-    a.sar("rcx", 19);
-    a.add("rcx", "r9");
-    a.add("rcx", 1);
-    // R11 and R14 = the low and high qwords of g(-k).
-    a.mov("rax", "r13");
-    a.neg("rax");
-    a.sub("rax", POW10_MIN);
-    a.shl("rax", 4);
-    a.lea("r11", { rip: "rt.formatPow10x128" });
-    a.add("r11", "rax");
-    a.load("r14", { base: "r11", disp: 8 });
-    a.load("r11", { base: "r11" });
-    // RDI = 1 when c is odd: the ends of the interval are then excluded.
-    a.mov("rdi", "rsi");
-    a.and("rdi", 1);
-    // R10 = vbl, R12 = vb, RSI = vbr: (4c - 2 + RBX, 4c, 4c + 2) << h times g,
-    // the bits above 2^128 of the product, rounded to odd.
-    a.mov("r10", "rsi");
-    a.shl("r10", 2);
-    a.sub("r10", 2);
-    a.add("r10", "rbx");
-    a.shl("r10", "cl");
-    roundToOdd("r10");
-    a.mov("r12", "rsi");
-    a.shl("r12", 2);
-    a.shl("r12", "cl");
-    roundToOdd("r12");
-    a.shl("rsi", 2);
-    a.add("rsi", 2);
-    a.shl("rsi", "cl");
-    roundToOdd("rsi");
-    // R10 = lower, RSI = upper (both inclusive), RBX = s = vb / 4.
-    a.add("r10", "rdi");
-    a.sub("rsi", "rdi");
-    a.mov("rbx", "r12");
-    a.shr("rbx", 2);
-    // One digit less: s' = s / 10. At most one of 40s' and 40(s' + 1) is in
-    // the interval; when exactly one is, it is the answer.
-    a.cmp("rbx", 10);
-    a.jcc("b", "fmt.full");
-    a.mov("rax", "rbx");
-    a.mov("r9", 0xcccccccccccccccdn);
-    a.mul("r9");
-    a.shr("rdx", 3);
-    a.mov("rax", 40);
-    a.imul("rax", "rdx");
-    a.cmp("r10", "rax");
-    a.jcc("a", "fmt.shortHigh");
-    a.add("rax", 40);
-    a.cmp("rax", "rsi");
-    a.jcc("be", "fmt.full");
-    a.mov("r12", "rdx");
-    a.add("r13", 1);
-    a.jmp("fmt.selected");
-    a.label("fmt.shortHigh");
-    a.add("rax", 40);
-    a.cmp("rax", "rsi");
-    a.jcc("a", "fmt.full");
-    a.lea("r12", { base: "rdx", disp: 1 });
-    a.add("r13", 1);
-    a.jmp("fmt.selected");
-    // Full length: s or s + 1, whichever is in the interval; when both are,
-    // the one closer to vb, ties to even.
-    a.label("fmt.full");
-    a.mov("rax", "rbx");
-    a.shl("rax", 2);
-    a.cmp("r10", "rax");
-    a.jcc("a", "fmt.up");
-    a.add("rax", 4);
-    a.cmp("rax", "rsi");
-    a.jcc("a", "fmt.down");
-    a.sub("rax", 2);
-    a.cmp("r12", "rax");
-    a.jcc("a", "fmt.up");
-    a.jcc("b", "fmt.down");
-    a.mov("rax", "rbx");
-    a.and("rax", 1);
-    a.jcc("ne", "fmt.up");
-    a.label("fmt.down");
-    a.mov("r12", "rbx");
-    a.jmp("fmt.selected");
-    a.label("fmt.up");
-    a.lea("r12", { base: "rbx", disp: 1 });
-    // R12 = digits, R13 = decimal exponent: drop trailing zeros, then write
-    // the digits reversed, dividing by 10 with a reciprocal multiply:
-    // n / 10 = (n * 0xCCCCCCCCCCCCCCCD) >> 67, exact for every u64.
-    a.label("fmt.selected");
-    a.mov("r10", 0xcccccccccccccccdn);
-    a.mov("r11", 10);
-    a.label("fmt.strip");
-    a.mov("rax", "r12");
-    a.mul("r10");
-    a.shr("rdx", 3);
-    a.mov("rax", "rdx");
-    a.imul("rax", "r11");
-    a.cmp("rax", "r12");
-    a.jcc("ne", "fmt.qdigits");
-    a.mov("r12", "rdx");
-    a.add("r13", 1);
-    a.jmp("fmt.strip");
-    a.label("fmt.qdigits");
-    f.get("rdi", 2);
-    a.label("fmt.qloop");
-    a.mov("rax", "r12");
-    a.mul("r10");
-    a.shr("rdx", 3);
-    a.mov("rax", "rdx");
-    a.imul("rax", "r11");
-    a.sub("r12", "rax");
-    a.add("r12", 48);
-    a.store({ base: "rdi" }, "r12", 8);
-    a.add("rdi", 1);
-    a.mov("r12", "rdx");
-    a.test("r12", "r12");
-    a.jcc("ne", "fmt.qloop");
-    f.get("rax", 2);
-    a.mov("r14", "rdi");
-    a.sub("r14", "rax");
-    a.add("r13", "r14"); // K = digits + scale
-    f.get("rax", 0);
-    a.shr("rax", 63);
-    a.test("rax", "rax");
-    a.jcc("e", "fmt.layout");
-    a.mov("rax", 45);
-    a.store({ base: "r15" }, "rax", 16);
-    a.add("r15", 2);
-    a.label("fmt.layout");
-    a.cmp("r13", 0);
-    a.jcc("le", "fmt.small");
-    a.cmp("r13", 21);
-    a.jcc("g", "fmt.scientific");
-    a.mov("r12", "r13");
-    a.label("fmt.fixedloop");
-    a.cmp("r14", 0);
-    a.jcc("le", "fmt.pad");
-    a.sub("rdi", 1);
-    a.load("rax", { base: "rdi" }, 8);
-    a.sub("r14", 1);
-    a.jmp("fmt.fixedwrite");
-    a.label("fmt.pad");
-    a.mov("rax", 48);
-    a.label("fmt.fixedwrite");
-    a.store({ base: "r15" }, "rax", 16);
-    a.add("r15", 2);
-    a.sub("r12", 1);
-    a.jcc("ne", "fmt.fixedloop");
-    a.test("r14", "r14");
-    a.jcc("e", "fmt.finish");
-    a.mov("rax", 46);
-    a.store({ base: "r15" }, "rax", 16);
-    a.add("r15", 2);
-    a.jmp("fmt.tail");
-    a.label("fmt.small");
-    a.cmp("r13", -6);
-    a.jcc("le", "fmt.scientific");
-    a.mov("rax", 48);
-    a.store({ base: "r15" }, "rax", 16);
-    a.mov("rax", 46);
-    a.store({ base: "r15", disp: 2 }, "rax", 16);
-    a.add("r15", 4);
-    a.neg("r13");
-    a.test("r13", "r13");
-    a.jcc("e", "fmt.tail");
-    a.label("fmt.leading");
-    a.mov("rax", 48);
-    a.store({ base: "r15" }, "rax", 16);
-    a.add("r15", 2);
-    a.sub("r13", 1);
-    a.jcc("ne", "fmt.leading");
-    a.label("fmt.tail");
-    a.sub("rdi", 1);
-    a.load("rax", { base: "rdi" }, 8);
-    a.store({ base: "r15" }, "rax", 16);
-    a.add("r15", 2);
-    a.sub("r14", 1);
-    a.jcc("ne", "fmt.tail");
+    a.lea("rcx", { base: "rsp", disp: 408 });
+    a.mov("rdx", 2);
+    a.call("rt.formatFiniteBuffer");
+    a.lea("r15", { base: "rsp", disp: 408 });
+    a.add("r15", "rax");
+    a.add("r15", "rax");
     a.jmp("fmt.finish");
-    a.label("fmt.scientific");
-    a.sub("rdi", 1);
-    a.load("rax", { base: "rdi" }, 8);
-    a.store({ base: "r15" }, "rax", 16);
-    a.add("r15", 2);
-    a.sub("r14", 1);
-    a.jcc("e", "fmt.exponent");
-    a.mov("rax", 46);
-    a.store({ base: "r15" }, "rax", 16);
-    a.add("r15", 2);
-    a.label("fmt.scitail");
-    a.sub("rdi", 1);
-    a.load("rax", { base: "rdi" }, 8);
-    a.store({ base: "r15" }, "rax", 16);
-    a.add("r15", 2);
-    a.sub("r14", 1);
-    a.jcc("ne", "fmt.scitail");
-    a.label("fmt.exponent");
-    a.mov("rax", 101);
-    a.store({ base: "r15" }, "rax", 16);
-    a.add("r15", 2);
-    a.sub("r13", 1);
-    a.mov("rax", 43);
-    a.cmp("r13", 0);
-    a.jcc("ge", "fmt.expsign");
-    a.mov("rax", 45);
-    a.neg("r13");
-    a.label("fmt.expsign");
-    a.store({ base: "r15" }, "rax", 16);
-    a.add("r15", 2);
-    f.get("rdi", 2);
-    a.mov("rax", "r13");
-    a.mov("r10", 10);
-    a.xor("r14", "r14");
-    a.label("fmt.expdivide");
-    a.xor("rdx", "rdx");
-    a.div("r10");
-    a.add("rdx", 48);
-    a.store({ base: "rdi" }, "rdx", 8);
-    a.add("rdi", 1);
-    a.add("r14", 1);
-    a.test("rax", "rax");
-    a.jcc("ne", "fmt.expdivide");
-    a.jmp("fmt.tail");
     a.label("fmt.infinity");
     f.get("rax", 0);
     a.shr("rax", 63);
@@ -472,13 +221,329 @@ export function emitFormat(b: RuntimeBundle): void {
             a.add("r15", 2);
         }
     }
+}
+
+/** Maximum finite Number::toString output, including sign, excluding a terminator.
+ * Fixed small values need at most 1 + 2 + 5 + 17 = 25 units; fixed large
+ * values at most 1 + 21 = 22; scientific at most 1 + 17 + 1 + 2 + 3 = 24.
+ */
+export const FORMAT_FINITE_CAPACITY = 25;
+
+/** Internal native Win64 ABI: XMM0 = finite double, RCX = caller-owned
+ * destination, RDX = unit width (1 ASCII byte / UTF-8, or 2 UTF-16 bytes).
+ * Returns RAX = characters written. Requires FORMAT_FINITE_CAPACITY units;
+ * writes only the returned span, no header/terminator. No allocation or calls;
+ * destination ownership stays with caller. Non-finite inputs / other widths
+ * are outside the contract. Both zeros emit "0". Native saves nonvolatile
+ * registers and supplies aligned frames on all translated targets.
+ */
+function emitFiniteBuffer(b: RuntimeBundle): void {
+    const f = new Native("rt.formatFiniteBuffer", 392),
+        a = f.a;
+    f.set(4, "rcx");
+    f.set(6, "rdx");
+    a.mov("r15", "rcx");
+    a.movqFromXmm("r12", "xmm0");
+    f.set(0, "r12");
+    a.mov("rax", 0x7fffffffffffffffn);
+    a.and("r12", "rax");
+    a.lea("rax", { base: "rsp", disp: 360 });
+    f.set(2, "rax"); // at most 17 reversed digit bytes, reused for exponent
+    a.test("r12", "r12");
+    a.jcc("ne", "fmtbuf.select");
+    f.get("rbx", 6);
+    a.mov("rax", 48);
+    writeChar();
+    a.jmp("fmtbuf.finish");
+    a.label("fmtbuf.select");
+    emitShortestDigits(f);
+    // R12 = digits, R13 = decimal exponent: drop trailing zeros, then write
+    // the digits reversed, dividing by 10 with a reciprocal multiply:
+    // n / 10 = (n * 0xCCCCCCCCCCCCCCCD) >> 67, exact for every u64.
+    a.mov("r10", 0xcccccccccccccccdn);
+    a.mov("r11", 10);
+    a.label("fmtbuf.strip");
+    a.mov("rax", "r12");
+    a.mul("r10");
+    a.shr("rdx", 3);
+    a.mov("rax", "rdx");
+    a.imul("rax", "r11");
+    a.cmp("rax", "r12");
+    a.jcc("ne", "fmtbuf.qdigits");
+    a.mov("r12", "rdx");
+    a.add("r13", 1);
+    a.jmp("fmtbuf.strip");
+    a.label("fmtbuf.qdigits");
+    f.get("rdi", 2);
+    a.label("fmtbuf.qloop");
+    a.mov("rax", "r12");
+    a.mul("r10");
+    a.shr("rdx", 3);
+    a.mov("rax", "rdx");
+    a.imul("rax", "r11");
+    a.sub("r12", "rax");
+    a.add("r12", 48);
+    a.store({ base: "rdi" }, "r12", 8);
+    a.add("rdi", 1);
+    a.mov("r12", "rdx");
+    a.test("r12", "r12");
+    a.jcc("ne", "fmtbuf.qloop");
+    f.get("rax", 2);
+    a.mov("r14", "rdi");
+    a.sub("r14", "rax");
+    a.add("r13", "r14"); // K = digits + scale
+    f.get("rbx", 6); // output stride; selection no longer needs RBX
+    f.get("rax", 0);
+    a.shr("rax", 63);
+    a.test("rax", "rax");
+    a.jcc("e", "fmtbuf.layout");
+    a.mov("rax", 45);
+    writeChar();
+    a.label("fmtbuf.layout");
+    a.cmp("r13", 0);
+    a.jcc("le", "fmtbuf.small");
+    a.cmp("r13", 21);
+    a.jcc("g", "fmtbuf.scientific");
+    a.mov("r12", "r13");
+    a.label("fmtbuf.fixedloop");
+    a.cmp("r14", 0);
+    a.jcc("le", "fmtbuf.pad");
+    a.sub("rdi", 1);
+    a.load("rax", { base: "rdi" }, 8);
+    a.sub("r14", 1);
+    a.jmp("fmtbuf.fixedwrite");
+    a.label("fmtbuf.pad");
+    a.mov("rax", 48);
+    a.label("fmtbuf.fixedwrite");
+    writeChar();
+    a.sub("r12", 1);
+    a.jcc("ne", "fmtbuf.fixedloop");
+    a.test("r14", "r14");
+    a.jcc("e", "fmtbuf.finish");
+    a.mov("rax", 46);
+    writeChar();
+    a.jmp("fmtbuf.tail");
+    a.label("fmtbuf.small");
+    a.cmp("r13", -6);
+    a.jcc("le", "fmtbuf.scientific");
+    a.mov("rax", 48);
+    writeChar();
+    a.mov("rax", 46);
+    writeChar();
+    a.neg("r13");
+    a.test("r13", "r13");
+    a.jcc("e", "fmtbuf.tail");
+    a.label("fmtbuf.leading");
+    a.mov("rax", 48);
+    writeChar();
+    a.sub("r13", 1);
+    a.jcc("ne", "fmtbuf.leading");
+    a.label("fmtbuf.tail");
+    a.sub("rdi", 1);
+    a.load("rax", { base: "rdi" }, 8);
+    writeChar();
+    a.sub("r14", 1);
+    a.jcc("ne", "fmtbuf.tail");
+    a.jmp("fmtbuf.finish");
+    a.label("fmtbuf.scientific");
+    a.sub("rdi", 1);
+    a.load("rax", { base: "rdi" }, 8);
+    writeChar();
+    a.sub("r14", 1);
+    a.jcc("e", "fmtbuf.exponent");
+    a.mov("rax", 46);
+    writeChar();
+    a.label("fmtbuf.scitail");
+    a.sub("rdi", 1);
+    a.load("rax", { base: "rdi" }, 8);
+    writeChar();
+    a.sub("r14", 1);
+    a.jcc("ne", "fmtbuf.scitail");
+    a.label("fmtbuf.exponent");
+    a.mov("rax", 101);
+    writeChar();
+    a.sub("r13", 1);
+    a.mov("rax", 43);
+    a.cmp("r13", 0);
+    a.jcc("ge", "fmtbuf.expsign");
+    a.mov("rax", 45);
+    a.neg("r13");
+    a.label("fmtbuf.expsign");
+    writeChar();
+    f.get("rdi", 2);
+    a.mov("rax", "r13");
+    a.mov("r10", 10);
+    a.xor("r14", "r14");
+    a.label("fmtbuf.expdivide");
+    a.xor("rdx", "rdx");
+    a.div("r10");
+    a.add("rdx", 48);
+    a.store({ base: "rdi" }, "rdx", 8);
+    a.add("rdi", 1);
+    a.add("r14", 1);
+    a.test("rax", "rax");
+    a.jcc("ne", "fmtbuf.expdivide");
+    a.jmp("fmtbuf.tail");
+    a.label("fmtbuf.finish");
+    f.get("rax", 4);
+    a.sub("r15", "rax");
+    a.mov("rax", "r15");
+    a.cmp("rbx", 2);
+    a.jcc("ne", "fmtbuf.return");
+    a.shr("rax", 1);
+    a.label("fmtbuf.return");
+    f.end(b);
+
+    // The same layout emits either width. Do not use wide stores for ASCII:
+    // callers may reserve exactly the maximum span with no trailing padding.
+    function writeChar() {
+        const narrow = a.unique("fmtbuf.narrow"),
+            done = a.unique("fmtbuf.written");
+        a.cmp("rbx", 1);
+        a.jcc("e", narrow);
+        a.store({ base: "r15" }, "rax", 16);
+        a.jmp(done);
+        a.label(narrow);
+        a.store({ base: "r15" }, "rax", 8);
+        a.label(done);
+        a.add("r15", "rbx");
+    }
+}
+
+/** Select the shortest significand (R12) and decimal scale (R13) from the
+ * positive, nonzero double bits in R12. This is the unchanged Schubfach
+ * rounding/tie boundary; no destination or output width participates here.
+ */
+function emitShortestDigits(f: Native): void {
+    const a = f.a;
+    // Schubfach. RSI = c, R9 = q, RBX = 1 when the lower neighbour is closer
+    // (a power of two above the smallest normal): the interval is asymmetric.
+    a.mov("r13", "r12");
+    a.shr("r13", 52);
+    a.mov("r8", 0xfffffffffffffn);
+    a.and("r8", "r12");
+    a.xor("rbx", "rbx");
+    a.test("r13", "r13");
+    a.jcc("e", "fmtbuf.subnormal");
+    a.mov("rsi", 0x10000000000000n);
+    a.or("rsi", "r8");
+    a.mov("r9", "r13");
+    a.sub("r9", 1075);
+    a.test("r8", "r8");
+    a.jcc("ne", "fmtbuf.scale");
+    a.cmp("r13", 1);
+    a.jcc("be", "fmtbuf.scale");
+    a.mov("rbx", 1);
+    a.jmp("fmtbuf.scale");
+    a.label("fmtbuf.subnormal");
+    a.mov("rsi", "r8");
+    a.mov("r9", -1074);
+    // R13 = k = (q * 1262611 - 524031 * RBX) >> 22, floor(log10(2^q)) or
+    // floor(log10(3/4 * 2^q)). RCX = h = q + floor(log2(10^-k)) + 1, 1..4,
+    // with floor(log2(10^e)) = (e * 1741647) >> 19.
+    a.label("fmtbuf.scale");
+    a.mov("r13", 1262611);
+    a.imul("r13", "r9");
+    a.test("rbx", "rbx");
+    a.jcc("e", "fmtbuf.symmetric");
+    a.sub("r13", 524031);
+    a.label("fmtbuf.symmetric");
+    a.sar("r13", 22);
+    a.mov("rcx", "r13");
+    a.neg("rcx");
+    a.mov("rax", 1741647);
+    a.imul("rcx", "rax");
+    a.sar("rcx", 19);
+    a.add("rcx", "r9");
+    a.add("rcx", 1);
+    // R11 and R14 = the low and high qwords of g(-k).
+    a.mov("rax", "r13");
+    a.neg("rax");
+    a.sub("rax", POW10_MIN);
+    a.shl("rax", 4);
+    a.lea("r11", { rip: "rt.formatPow10x128" });
+    a.add("r11", "rax");
+    a.load("r14", { base: "r11", disp: 8 });
+    a.load("r11", { base: "r11" });
+    // RDI = 1 when c is odd: the ends of the interval are then excluded.
+    a.mov("rdi", "rsi");
+    a.and("rdi", 1);
+    // R10 = vbl, R12 = vb, RSI = vbr: (4c - 2 + RBX, 4c, 4c + 2) << h times g,
+    // the bits above 2^128 of the product, rounded to odd.
+    a.mov("r10", "rsi");
+    a.shl("r10", 2);
+    a.sub("r10", 2);
+    a.add("r10", "rbx");
+    a.shl("r10", "cl");
+    roundToOdd("r10");
+    a.mov("r12", "rsi");
+    a.shl("r12", 2);
+    a.shl("r12", "cl");
+    roundToOdd("r12");
+    a.shl("rsi", 2);
+    a.add("rsi", 2);
+    a.shl("rsi", "cl");
+    roundToOdd("rsi");
+    // R10 = lower, RSI = upper (both inclusive), RBX = s = vb / 4.
+    a.add("r10", "rdi");
+    a.sub("rsi", "rdi");
+    a.mov("rbx", "r12");
+    a.shr("rbx", 2);
+    // One digit less: s' = s / 10. At most one of 40s' and 40(s' + 1) is in
+    // the interval; when exactly one is, it is the answer.
+    a.cmp("rbx", 10);
+    a.jcc("b", "fmtbuf.full");
+    a.mov("rax", "rbx");
+    a.mov("r9", 0xcccccccccccccccdn);
+    a.mul("r9");
+    a.shr("rdx", 3);
+    a.mov("rax", 40);
+    a.imul("rax", "rdx");
+    a.cmp("r10", "rax");
+    a.jcc("a", "fmtbuf.shortHigh");
+    a.add("rax", 40);
+    a.cmp("rax", "rsi");
+    a.jcc("be", "fmtbuf.full");
+    a.mov("r12", "rdx");
+    a.add("r13", 1);
+    a.jmp("fmtbuf.selected");
+    a.label("fmtbuf.shortHigh");
+    a.add("rax", 40);
+    a.cmp("rax", "rsi");
+    a.jcc("a", "fmtbuf.full");
+    a.lea("r12", { base: "rdx", disp: 1 });
+    a.add("r13", 1);
+    a.jmp("fmtbuf.selected");
+    // Full length: s or s + 1, whichever is in the interval; when both are,
+    // the one closer to vb, ties to even.
+    a.label("fmtbuf.full");
+    a.mov("rax", "rbx");
+    a.shl("rax", 2);
+    a.cmp("r10", "rax");
+    a.jcc("a", "fmtbuf.up");
+    a.add("rax", 4);
+    a.cmp("rax", "rsi");
+    a.jcc("a", "fmtbuf.down");
+    a.sub("rax", 2);
+    a.cmp("r12", "rax");
+    a.jcc("a", "fmtbuf.up");
+    a.jcc("b", "fmtbuf.down");
+    a.mov("rax", "rbx");
+    a.and("rax", 1);
+    a.jcc("ne", "fmtbuf.up");
+    a.label("fmtbuf.down");
+    a.mov("r12", "rbx");
+    a.jmp("fmtbuf.selected");
+    a.label("fmtbuf.up");
+    a.lea("r12", { base: "rbx", disp: 1 });
+    a.label("fmtbuf.selected");
     // r = floor(r * g / 2^128) for g = R14:R11, made odd when the product's
     // middle qword is above 1 (inexact, allowing for g being rounded up). The
     // product is y * 2^64 + x0 with y = r * hi + (r * lo >> 64), so the result
     // is y >> 64 and the middle qword is y's low one. Uses RAX, RDX and R9.
     function roundToOdd(r: "r10" | "r12" | "rsi") {
-        const noCarry = a.unique("fmt.noCarry"),
-            exact = a.unique("fmt.exact");
+        const noCarry = a.unique("fmtbuf.noCarry"),
+            exact = a.unique("fmtbuf.exact");
         a.mov("rax", r);
         a.mul("r11");
         a.mov("r9", "rdx");

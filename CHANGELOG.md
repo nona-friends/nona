@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Expose a shared allocation-free finite-double formatter for caller-owned
+  ASCII/UTF-8 and UTF-16 buffers, retaining Schubfach selection and ordinary
+  Number conversion semantics
+  ([#733](https://github.com/nona-friends/nona/issues/733)).
+
 - Fuse eligible dense Number `map` → `filter` → `reduce` pipelines after a
   bounded callback-effect proof and inert intrinsic/storage guards. Keep the
   original stages for observable callbacks, intermediate identity and exotic
