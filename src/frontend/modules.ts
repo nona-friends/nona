@@ -2,6 +2,7 @@ import { lowerDynamicFunctions } from "./dynamic-functions.js";
 import { lowerLiteralEval } from "./eval-aot.js";
 import { boundNames, collectDeclarations } from "./declarations.js";
 import { CompileError } from "../diagnostics.js";
+import type { DependencyManifest } from "../incremental-cache.js";
 import type * as A from "./ast.js";
 import {
     collectSourceUsage,
@@ -33,12 +34,16 @@ export interface ModuleRecord {
     dynamicRequests: number[];
     /** A builtin's source usage, kept out of the program's until its unused code is pruned (builtin-pruning.ts). */
     deferredUsage?: { usage: SourceUsage; reasons: LinkReasons };
+    /** Read after discovery: a synthesized factory can add require receipts. */
+    bindingDependencies?: () => DependencyManifest;
 }
 
 /** Host hooks. Paths are canonical, '/'-separated strings chosen by the host. */
 export interface ModuleHost {
     /** Raw syntax is source-only; custom resolution remains uncached. */
     frontendCache?: FrontendCache;
+    /** Validated current evidence only. Arbitrary hosts may omit this hook. */
+    bindingDependencies?(path: string): DependencyManifest;
     resolve(specifier: string, referrer: string): string | undefined;
     read(path: string): string | undefined;
     /** Specifiers a computed import() in the referrer may name; these modules are compiled in. */
@@ -958,6 +963,9 @@ export function loadModuleGraph(
             ...(builtinAliases ? { builtinAliases } : {}),
             ...(deferredUsage ? { deferredUsage } : {}),
             ...(loadError === undefined ? {} : { loadError }),
+            ...(host.bindingDependencies
+                ? { bindingDependencies: () => host.bindingDependencies!(path) }
+                : {}),
         };
         records.push(record);
         byPath.set(path, record);

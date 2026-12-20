@@ -27,6 +27,8 @@ import {
 import { loadModuleGraph } from "../src/frontend/modules.js";
 import { withBuiltinModules } from "../src/frontend/builtin-modules.js";
 import { pruneBuiltinModules } from "../src/frontend/builtin-pruning.js";
+import { bind } from "../src/frontend/binder.js";
+import type { BoundProgram } from "../src/frontend/bound.js";
 
 const compiler = { version: "test", build: "frontend-test-build" };
 
@@ -89,8 +91,13 @@ test("unchanged frontend builds reuse parsing and resolution with identical imag
         assert.ok(warm.stats.parsing.hits > 0);
         assert.equal(warm.stats.parsing.misses, 0);
         assert.ok(warm.stats.resolution.hits > 0);
+        assert.equal(warm.stats.binding.hits, 2);
+        assert.equal(warm.stats.binding.misses, 0);
         assert.deepEqual(warm.image, cold.image);
-        assert.deepEqual(build(false).image, cold.image);
+        const disabled = build(false);
+        assert.deepEqual(disabled.image, cold.image);
+        assert.equal(disabled.stats.binding.hits, 0);
+        assert.equal(disabled.stats.binding.bypasses, 2);
     } finally {
         rmSync(root, { recursive: true, force: true });
     }
@@ -130,6 +137,8 @@ test("fresh compiler processes reuse persisted syntax, requests and resolutions"
         assert.ok(warm.stats.parsing.hits > 0);
         assert.equal(warm.stats.parsing.misses, 0);
         assert.ok(warm.stats.resolution.hits > 0);
+        assert.equal(warm.stats.binding.hits, 2);
+        assert.equal(warm.stats.binding.misses, 0);
         assert.ok(warm.stats.parsing.bytesRead.source > 0);
         assert.ok(warm.stats.parsing.bytesRead.cache > 0);
         assert.deepEqual(warm.image, cold.image);
@@ -210,6 +219,486 @@ test("leaf edits parse only the changed source and retain unaffected ordered edg
         assert.equal(
             cache.store.statistics().resolution.misses,
             before.resolution.misses,
+        );
+        assert.equal(
+            cache.store.statistics().binding.hits - before.binding.hits,
+            2,
+        );
+        assert.equal(
+            cache.store.statistics().binding.misses - before.binding.misses,
+            1,
+        );
+    }));
+
+/** Compare the complete binding graph (including aliases), omitting only
+ * downstream manifests and current-host callbacks, which clean builds lack. */
+function bindingShape(bound: BoundProgram) {
+    return {
+        ...bound,
+        modules: bound.modules?.map(
+            ({ binding: _binding, record, ...module }) => ({
+                ...module,
+                record: { ...record, bindingDependencies: undefined },
+            }),
+        ),
+    };
+}
+
+function boundGraph(
+    root: string,
+    source: string,
+    cache?: FrontendCache,
+    conditions?: string[],
+    prelude = "",
+) {
+    const file = join(root, "entry.mjs");
+    const host = withBuiltinModules(
+        nodeModuleHost(
+            "linux-x64",
+            { fileName: file, source },
+            conditions,
+            undefined,
+            cache,
+        ),
+        "linux-x64",
+    );
+    const records = loadModuleGraph(modulePath(file), source, host);
+    return bind({ ...parseSource(prelude), module: true }, records, cache);
+}
+
+function identities(bound: BoundProgram) {
+    return Object.fromEntries(
+        bound.modules!.map((module) => [
+            module.record.path.split("/").pop()!,
+            module.binding!.identity,
+        ]),
+    );
+}
+
+test("binding analysis survives shared and leaf edits while consumer manifests invalidate transitively", () =>
+    fixture((root, cache) => {
+        const files = {
+            "a.mjs":
+                'import {value} from "./shared.mjs"; export function a(){return value;}',
+            "b.mjs": 'export {value as b} from "./shared.mjs";',
+            "shared.mjs": "export let value=1;",
+            "other.mjs":
+                "export default function other(){let x=2; return ()=>x;}",
+        };
+        for (const [name, text] of Object.entries(files))
+            writeFileSync(join(root, name), text);
+        const source =
+            'import {a} from "./a.mjs"; import {b} from "./b.mjs"; import other from "./other.mjs"; console.log(a(),b,other()());';
+        const cold = boundGraph(root, source, cache);
+        const first = identities(cold);
+        assert.deepEqual(
+            bindingShape(cold),
+            bindingShape(boundGraph(root, source)),
+        );
+        const before = cache.store.statistics().binding;
+        const warm = boundGraph(root, source, cache);
+        assert.deepEqual(identities(warm), first);
+        assert.equal(cache.store.statistics().binding.hits - before.hits, 5);
+        assert.equal(cache.store.statistics().binding.misses, before.misses);
+        writeFileSync(join(root, "shared.mjs"), "export let value=3;");
+        const edited = boundGraph(root, source, cache),
+            second = identities(edited);
+        assert.deepEqual(
+            bindingShape(edited),
+            bindingShape(boundGraph(root, source)),
+        );
+        for (const name of ["entry.mjs", "a.mjs", "b.mjs", "shared.mjs"])
+            assert.notEqual(second[name], first[name], name);
+        assert.equal(second["other.mjs"], first["other.mjs"]);
+        assert.equal(cache.store.statistics().binding.hits - before.hits, 9);
+        assert.equal(
+            cache.store.statistics().binding.misses - before.misses,
+            1,
+        );
+        const stats = cache.store.statistics().binding;
+        writeFileSync(
+            join(root, "other.mjs"),
+            "export default function other(){let x=4; return ()=>x;}",
+        );
+        const leaf = boundGraph(root, source, cache),
+            third = identities(leaf);
+        assert.deepEqual(
+            bindingShape(leaf),
+            bindingShape(boundGraph(root, source)),
+        );
+        for (const name of ["a.mjs", "b.mjs", "shared.mjs"])
+            assert.equal(third[name], second[name], name);
+        assert.notEqual(third["entry.mjs"], second["entry.mjs"]);
+        assert.notEqual(third["other.mjs"], second["other.mjs"]);
+        assert.equal(cache.store.statistics().binding.hits - stats.hits, 4);
+        assert.equal(cache.store.statistics().binding.misses - stats.misses, 1);
+    }));
+
+test("graph insertion and removal reconstruct slots, function identities and AST aliases", () =>
+    fixture((root, cache) => {
+        writeFileSync(
+            join(root, "dep.mjs"),
+            `export default 7;
+            export function outer(a=1){ function f(){return a;} return ()=>f(); }
+            export class Base{ get(){return 2;} }
+            export class Derived extends Base { #x=3; constructor(){ (()=>super())(); } get(){return this.#x+super.get();} }`,
+        );
+        writeFileSync(
+            join(root, "extra.mjs"),
+            "export default 9; export function extra(){return 10;}",
+        );
+        const source =
+            'import value, {outer,Derived} from "./dep.mjs"; export default value; console.log(outer()(), new Derived().get());';
+        const clean = boundGraph(root, source);
+        const first = boundGraph(root, source, cache);
+        assert.deepEqual(bindingShape(first), bindingShape(clean));
+        const before = cache.store.statistics().binding;
+        const insertedSource = 'import "./extra.mjs";\n' + source;
+        const inserted = boundGraph(root, insertedSource, cache);
+        assert.deepEqual(
+            bindingShape(inserted),
+            bindingShape(boundGraph(root, insertedSource)),
+        );
+        assert.equal(cache.store.statistics().binding.hits - before.hits, 1);
+        assert.equal(
+            cache.store.statistics().binding.misses - before.misses,
+            2,
+        );
+        const removed = boundGraph(root, source, cache);
+        assert.deepEqual(bindingShape(removed), bindingShape(clean));
+        assert.equal(cache.store.statistics().binding.hits - before.hits, 3);
+        // A returned graph belongs to this build, even for an in-memory store.
+        removed.functions[0]!.locals.length = 0;
+        removed.modules![1]!.record.ast.body.length = 0;
+        assert.deepEqual(
+            bindingShape(boundGraph(root, source, cache)),
+            bindingShape(clean),
+        );
+        assert.deepEqual(
+            image(insertedSource, join(root, "entry.mjs"), cache).image,
+            image(insertedSource, join(root, "entry.mjs")).image,
+        );
+    }));
+
+test("anonymous default declarations allocate their own slots on cold and warm builds", () =>
+    fixture((root, cache) => {
+        const source = 'import value from "./dep.mjs"; console.log(value);';
+        for (const declaration of [
+            "export default function(){return 1;}",
+            "export default class { method(){return 2;} }",
+        ]) {
+            writeFileSync(join(root, "dep.mjs"), declaration);
+            const clean = boundGraph(root, source);
+            const cold = boundGraph(root, source, cache),
+                before = cache.store.statistics().binding;
+            const warm = boundGraph(root, source, cache);
+            assert.deepEqual(bindingShape(cold), bindingShape(clean));
+            assert.deepEqual(bindingShape(warm), bindingShape(clean));
+            assert.equal(
+                cache.store.statistics().binding.hits - before.hits,
+                2,
+            );
+            assert.equal(
+                cache.store.statistics().binding.misses,
+                before.misses,
+            );
+        }
+    }));
+
+test("changed exports and ambiguous star reexports relink reused consumers", () =>
+    fixture((root, cache) => {
+        writeFileSync(join(root, "one.mjs"), "export const x=1;");
+        writeFileSync(join(root, "two.mjs"), "export const y=2;");
+        writeFileSync(
+            join(root, "barrel.mjs"),
+            'export * from "./one.mjs"; export * from "./two.mjs";',
+        );
+        const source =
+            'import * as ns from "./barrel.mjs"; console.log(Object.keys(ns));';
+        const cold = boundGraph(root, source, cache),
+            before = cache.store.statistics().binding;
+        assert.deepEqual(cold.modules![1]!.exportNames, ["x", "y"]);
+        writeFileSync(join(root, "two.mjs"), "export const x=2;");
+        const ambiguous = boundGraph(root, source, cache);
+        assert.deepEqual(ambiguous.modules![1]!.exportNames, []);
+        assert.deepEqual(
+            bindingShape(ambiguous),
+            bindingShape(boundGraph(root, source)),
+        );
+        assert.equal(cache.store.statistics().binding.hits - before.hits, 3);
+        assert.equal(
+            cache.store.statistics().binding.misses - before.misses,
+            1,
+        );
+        const named = 'import {x} from "./barrel.mjs"; console.log(x);';
+        const build = (frontendCache?: FrontendCache) =>
+            compile(named, {
+                fileName: join(root, "entry.mjs"),
+                target: "linux-x64",
+                frontendCache,
+            });
+        const failed = build(cache);
+        assert.equal(failed.ok, false);
+        assert.deepEqual(build(cache), build());
+        writeFileSync(join(root, "two.mjs"), "export const y=3;");
+        assert.deepEqual(
+            image(named, join(root, "entry.mjs"), cache).image,
+            image(named, join(root, "entry.mjs")).image,
+        );
+    }));
+
+test("cyclic binding manifests terminate and invalidate the reachable component deterministically", () =>
+    fixture((root, cache) => {
+        writeFileSync(
+            join(root, "a.mjs"),
+            'export {b} from "./b.mjs"; export const a=1;',
+        );
+        writeFileSync(
+            join(root, "b.mjs"),
+            'import {a} from "./a.mjs"; export function b(){return a;}',
+        );
+        writeFileSync(join(root, "other.mjs"), "export const other=1;");
+        const source =
+            'import {b} from "./a.mjs"; import {other} from "./other.mjs"; console.log(b(),other);';
+        const cold = boundGraph(root, source, cache),
+            first = identities(cold);
+        assert.deepEqual(identities(boundGraph(root, source, cache)), first);
+        const before = cache.store.statistics().binding;
+        writeFileSync(
+            join(root, "b.mjs"),
+            'import {a} from "./a.mjs"; export function b(){return a+1;}',
+        );
+        const edited = boundGraph(root, source, cache),
+            second = identities(edited);
+        assert.deepEqual(
+            bindingShape(edited),
+            bindingShape(boundGraph(root, source)),
+        );
+        for (const name of ["entry.mjs", "a.mjs", "b.mjs"])
+            assert.notEqual(second[name], first[name]);
+        assert.equal(second["other.mjs"], first["other.mjs"]);
+        assert.equal(cache.store.statistics().binding.hits - before.hits, 3);
+        assert.equal(
+            cache.store.statistics().binding.misses - before.misses,
+            1,
+        );
+        assert.deepEqual(identities(boundGraph(root, source, cache)), second);
+    }));
+
+test("resolution conditions and package metadata change manifests without discarding local analysis", () =>
+    fixture((root, cache) => {
+        const pkg = join(root, "node_modules", "pkg");
+        mkdirSync(pkg, { recursive: true });
+        const metadata = join(pkg, "package.json");
+        writeFileSync(
+            metadata,
+            '{"exports":{"development":"./dep.mjs","default":"./dep.mjs"}}',
+        );
+        writeFileSync(join(pkg, "dep.mjs"), "export const value=1;");
+        const source = 'import {value} from "pkg"; console.log(value);';
+        const cold = boundGraph(root, source, cache),
+            first = identities(cold),
+            before = cache.store.statistics().binding;
+        const conditions = ["development"];
+        const changed = boundGraph(root, source, cache, conditions),
+            second = identities(changed);
+        assert.deepEqual(
+            bindingShape(changed),
+            bindingShape(boundGraph(root, source, undefined, conditions)),
+        );
+        assert.notEqual(first["entry.mjs"], second["entry.mjs"]);
+        assert.equal(cache.store.statistics().binding.hits - before.hits, 2);
+        assert.equal(cache.store.statistics().binding.misses, before.misses);
+        writeFileSync(
+            metadata,
+            '{"exports":"./dep.mjs","description":"edited"}',
+        );
+        const edited = boundGraph(root, source, cache, conditions),
+            third = identities(edited);
+        assert.notEqual(third["entry.mjs"], second["entry.mjs"]);
+        assert.deepEqual(
+            bindingShape(edited),
+            bindingShape(boundGraph(root, source, undefined, conditions)),
+        );
+        assert.equal(cache.store.statistics().binding.hits - before.hits, 4);
+        assert.equal(cache.store.statistics().binding.misses, before.misses);
+        const manifest = edited.modules![0]!.binding!.dependencies;
+        assert.ok(
+            manifest.entries.some((entry) => entry.kind === "resolution"),
+        );
+        assert.ok(
+            manifest.entries.some(
+                (entry) =>
+                    entry.kind === "package" &&
+                    entry.identity.endsWith("/pkg/package.json"),
+            ),
+        );
+    }));
+
+test("classic script globals are rebound by name and preserve module writes", () =>
+    fixture((root, cache) => {
+        writeFileSync(join(root, "dep.mjs"), "export const d=1;");
+        const source =
+            'import {d} from "./dep.mjs"; shared+=d; export function read(){return shared+lexical;}';
+        for (const prelude of [
+            "var shared=2; let lexical=3;",
+            "var added=0; var shared=2; let lexical=3;",
+        ]) {
+            boundGraph(root, source, cache, undefined, prelude);
+            const warm = boundGraph(root, source, cache, undefined, prelude);
+            assert.deepEqual(
+                bindingShape(warm),
+                bindingShape(
+                    boundGraph(root, source, undefined, undefined, prelude),
+                ),
+            );
+            assert.equal(
+                warm.globals.find((b) => b.name === "shared")!.assigned,
+                true,
+            );
+        }
+    }));
+
+test("binding payloads with invalid local function indices are discarded", () =>
+    fixture((root, cache) => {
+        writeFileSync(
+            join(root, "dep.mjs"),
+            "export function value(){return 1;}",
+        );
+        const source = 'import {value} from "./dep.mjs"; console.log(value());';
+        const store = cache.store;
+        const corrupt: FrontendCache = {
+            ...cache,
+            store: {
+                ...store,
+                set(request, value) {
+                    if (request.stage === "binding") {
+                        const local =
+                            value as import("../src/frontend/bound.js").LocalModuleBinding;
+                        if (local.functions.length)
+                            local.functions[0]!.index = 9999;
+                    }
+                    return store.set(request, value);
+                },
+            },
+        };
+        boundGraph(root, source, corrupt);
+        const before = store.statistics().binding;
+        const rebuilt = boundGraph(root, source, cache);
+        assert.deepEqual(
+            bindingShape(rebuilt),
+            bindingShape(boundGraph(root, source)),
+        );
+        assert.equal(store.statistics().binding.reasons["payload-invalid"], 1);
+        assert.equal(store.statistics().binding.hits - before.hits, 1);
+        assert.equal(store.statistics().binding.misses - before.misses, 1);
+    }));
+
+test("custom program and resolver hooks refresh before reusing local bindings", () =>
+    fixture((_root, cache) => {
+        let selected = "/one.mjs",
+            value = 1,
+            programs = 0,
+            resolutions = 0;
+        const source = 'import {value} from "virtual"; export default value;';
+        const run = (frontendCache?: FrontendCache) => {
+            const host = {
+                frontendCache,
+                resolve: () => {
+                    resolutions++;
+                    return selected;
+                },
+                read: () => "unchanged synthetic source",
+                program: (path: string) => {
+                    programs++;
+                    return path === "/entry.mjs"
+                        ? undefined
+                        : parseSource(`export const value=${value};`, true);
+                },
+            };
+            return bind(
+                { ...parseSource(""), module: true },
+                loadModuleGraph("/entry.mjs", source, host),
+                frontendCache,
+            );
+        };
+        run(cache);
+        let before = cache.store.statistics().binding;
+        assert.deepEqual(bindingShape(run(cache)), bindingShape(run()));
+        assert.equal(cache.store.statistics().binding.hits - before.hits, 2);
+        before = cache.store.statistics().binding;
+        value = 2;
+        const edited = run(cache);
+        assert.deepEqual(bindingShape(edited), bindingShape(run()));
+        assert.equal(cache.store.statistics().binding.hits - before.hits, 1);
+        assert.equal(
+            cache.store.statistics().binding.misses - before.misses,
+            1,
+        );
+        selected = "/two.mjs";
+        const resolved = run(cache);
+        assert.deepEqual(bindingShape(resolved), bindingShape(run()));
+        assert.notEqual(
+            identities(resolved)["entry.mjs"],
+            identities(edited)["entry.mjs"],
+        );
+        assert.ok(programs >= 12);
+        assert.ok(resolutions >= 6);
+    }));
+
+test("builtin demand changes the effective binding key after pruning", () =>
+    fixture((_root, cache) => {
+        const run = (both: boolean, frontendCache?: FrontendCache) => {
+            const source = `import {${both ? "kept,unused" : "kept"}} from "fixture:builtin"; console.log(kept());`;
+            return collectSourceUsage(() => {
+                const records = loadModuleGraph(
+                    "/entry.mjs",
+                    source,
+                    {
+                        frontendCache,
+                        resolve: (name) => name,
+                        read: () =>
+                            'export function kept(){return "x".normalize();} export function unused(){return /x/.test("x");}',
+                        builtinAliases: (path) =>
+                            path === "fixture:builtin" ? [path] : undefined,
+                    },
+                    [],
+                    { deferBuiltinUsage: true },
+                );
+                pruneBuiltinModules(records);
+                return bind(
+                    { ...parseSource(""), module: true },
+                    records,
+                    frontendCache,
+                );
+            });
+        };
+        run(false, cache);
+        const warm = run(false, cache),
+            clean = run(false);
+        assert.deepEqual(bindingShape(warm.result), bindingShape(clean.result));
+        assert.deepEqual(warm.usage, clean.usage);
+        assert.equal(warm.usage.regexp, false);
+        const before = cache.store.statistics().binding;
+        const demanded = run(true, cache),
+            demandedClean = run(true);
+        assert.deepEqual(
+            bindingShape(demanded.result),
+            bindingShape(demandedClean.result),
+        );
+        assert.deepEqual(demanded.usage, demandedClean.usage);
+        assert.equal(demanded.usage.regexp, true);
+        assert.equal(
+            cache.store.statistics().binding.misses - before.misses,
+            2,
+        );
+        assert.notEqual(
+            warm.result.modules![1]!.binding!.localIdentity,
+            demanded.result.modules![1]!.binding!.localIdentity,
+        );
+        assert.deepEqual(
+            bindingShape(run(false, cache).result),
+            bindingShape(clean.result),
         );
     }));
 
@@ -307,11 +796,11 @@ test("resolution receipts validate absence, directory metadata, removal and real
             "/app/main.mjs",
             "import",
         );
-        assert.deepEqual(
-            cache.store.statistics().resolution,
-            stats,
-            "uncontracted virtual FS bypasses persistence",
-        );
+        const after = cache.store.statistics().resolution;
+        assert.equal(after.hits, stats.hits);
+        assert.equal(after.misses, stats.misses);
+        assert.equal(after.bytesRead.cache, stats.bytesRead.cache);
+        assert.ok(after.bytesRead.metadata > stats.bytesRead.metadata);
         const failure = new Error("observer failed");
         const observerFs = {
             ...fs,

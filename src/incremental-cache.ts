@@ -3,7 +3,7 @@ export const stageSchemas = {
     "runtime-base": 1,
     parsing: 1,
     resolution: 1,
-    binding: 1,
+    binding: 2,
     lowering: 1,
     optimization: 1,
     "emitted-fragments": 1,

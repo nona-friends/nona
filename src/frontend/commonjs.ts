@@ -499,6 +499,12 @@ export interface NodeHostOptions {
  * JSON (see the comment at the top of this file).
  */
 export class NodeModuleHost implements ModuleHost {
+    bindingDependencies(path: string) {
+        const from = synthesized(path)
+            ? path.slice(0, path.lastIndexOf("?"))
+            : path;
+        return this.resolver.bindingDependencies(from);
+    }
     get frontendCache(): FrontendCache | undefined {
         return this.options.frontendCache;
     }

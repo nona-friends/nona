@@ -2,9 +2,14 @@
 
 ## Unreleased
 
+- Reuse persistent module-local binding analysis while reconstructing slots,
+  function identities and namespace getters from the current graph. Track
+  transitive source, export, resolution and package dependencies separately from
+  local scope reuse ([#740](https://github.com/nona-friends/nona/issues/740)).
+
 - Add opt-in persistent reuse of pristine frontend syntax and ordered module
   request analysis, with revalidated Node resolution receipts, isolated mutable
-  ASTs and stage statistics. Binding and code generation still run for each build
+  ASTs and stage statistics. Graph linking and code generation still run for each build
   ([#740](https://github.com/nona-friends/nona/issues/740), step 2).
 
 - Establish versioned persistent stage-cache contracts, dependency manifests,

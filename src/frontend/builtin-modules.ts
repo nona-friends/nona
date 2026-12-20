@@ -307,6 +307,12 @@ export function withBuiltinModules(
         );
     return {
         ...(frontendCache ? { frontendCache } : {}),
+        ...(host.bindingDependencies
+            ? {
+                  bindingDependencies: (path: string) =>
+                      host.bindingDependencies!(path),
+              }
+            : {}),
         resolve: (specifier, referrer) =>
             aliases.get(specifier)?.path ??
             (sources.has(specifier)

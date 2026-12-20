@@ -11,10 +11,13 @@ import type {
     BoundFunction,
     BoundProgram,
     BoundModule,
+    LocalModuleBinding,
 } from "./bound.js";
 import type { ModuleRecord } from "./modules.js";
 import { knownFunctionTracker } from "./known-functions.js";
 import { boundNames, collectDeclarations } from "./declarations.js";
+import { computedSyntax, type FrontendCache } from "./parse-cache.js";
+import { reuseModuleBinding, bindingMetadata } from "./binding-cache.js";
 
 /** A with statement's object environment: its hidden binding holds the object. */
 class WithScope extends Map<string, Binding> {
@@ -35,6 +38,16 @@ class EvalScope extends WithScope {
 export function bind(
     ast: A.Program,
     moduleRecords?: ModuleRecord[],
+    cache?: FrontendCache,
+): BoundProgram {
+    return bindProgram(ast, moduleRecords, cache);
+}
+
+function bindProgram(
+    ast: A.Program,
+    moduleRecords?: ModuleRecord[],
+    cache?: FrontendCache,
+    externalNames?: Map<string, Binding>,
 ): BoundProgram {
     const globals: StorageBinding[] = [],
         mainLocals: StorageBinding[] = [],
@@ -56,6 +69,9 @@ export function bind(
         annexBFunctions = new Map<A.Node, Binding>();
     const known = knownFunctionTracker(functionNodes),
         written = known.written;
+    if (externalNames)
+        for (const [name, binding] of externalNames)
+            globalNames.set(name, binding);
     const fail = (node: A.Node, message: string): never => {
         throw new CompileError([
             { code: "E_BIND", message, file: "", span: node.span },
@@ -1447,9 +1463,68 @@ export function bind(
         statements(body, 0);
     };
     if (!moduleRecords) {
-        analyze(ast.body, null, ast);
+        const names = externalNames ? new Map<string, Binding>() : undefined;
+        const imports: LocalModuleBinding["imports"] = [];
+        if (names) {
+            currentModule = 0;
+            for (const statement of ast.body) {
+                if (statement.kind === "Import")
+                    for (const specifier of statement.specifiers) {
+                        if (names.has(specifier.local.name))
+                            fail(specifier.local, "Duplicate import binding");
+                        if (
+                            specifier.local.name === "eval" ||
+                            specifier.local.name === "arguments"
+                        )
+                            fail(specifier.local, "Restricted import binding");
+                        const binding: StorageBinding = {
+                            kind: "global",
+                            name: specifier.local.name,
+                            index: -1,
+                            owner: -1,
+                            module: true,
+                            mutable: false,
+                            silentImmutable: false,
+                        };
+                        names.set(binding.name, binding);
+                        importPlaceholders.add(binding);
+                        bindings.set(specifier.local, binding);
+                        imports.push({
+                            binding,
+                            source: statement.source,
+                            imported:
+                                specifier.kind === "namespace"
+                                    ? null
+                                    : specifier.kind === "default"
+                                      ? "default"
+                                      : specifier.imported!,
+                            node: specifier.local,
+                        });
+                    }
+                if (
+                    statement.kind === "Export" &&
+                    statement.defaultExpression
+                ) {
+                    const binding: StorageBinding = {
+                        kind: "global",
+                        name: "*default*",
+                        index: globals.length,
+                        owner: -1,
+                        module: true,
+                        lexical: true,
+                        mutable: false,
+                    };
+                    globals.push(binding);
+                    names.set("*default*", binding);
+                    bindings.set(statement.defaultId!, binding);
+                }
+            }
+        }
+        analyze(ast.body, null, ast, [], names);
+        const dflt = names?.get("*default*");
+        if (dflt) lexicalScopes.get(ast)!.push(dflt as StorageBinding);
         known.mark();
-        return {
+        const result = {
             ast,
             globals,
             mainLocals,
@@ -1462,6 +1537,14 @@ export function bind(
             scopeFunctions,
             annexBFunctions,
         };
+        if (names)
+            return Object.assign(result, {
+                names,
+                imports,
+                externals: externalNames!,
+                computed: computedSyntax(ast),
+            });
+        return result;
     }
     // Module graph: an optional classic script prelude binds first, in the global scope.
     analyze(ast.body, null, ast);
@@ -1496,73 +1579,103 @@ export function bind(
         getters: [],
     }));
     const mainLexicals: StorageBinding[] = [...scriptLexicals];
+    // Keep the classic binder's allocation order: all namespaces/meta, all
+    // default-expression slots, then each module's declarations in graph order.
+    const defaults = moduleRecords.map((record) =>
+        record.ast.body.some((s) => s.kind === "Export" && s.defaultExpression)
+            ? hidden("*default*")
+            : undefined,
+    );
+    const scriptNames = new Map(
+        [...globalNames].map(([name, b]) => [name, { ...b }]),
+    );
+    const localIdentities: string[] = [];
     for (const record of moduleRecords) {
-        const names = moduleNames[record.index]!;
-        for (const statement of record.ast.body) {
-            if (statement.kind === "Import")
-                for (const specifier of statement.specifiers) {
-                    if (names.has(specifier.local.name))
-                        fail(specifier.local, "Duplicate import binding");
-                    if (
-                        specifier.local.name === "eval" ||
-                        specifier.local.name === "arguments"
-                    )
-                        fail(specifier.local, "Restricted import binding");
-                    const binding: StorageBinding = {
-                        kind: "global",
-                        name: specifier.local.name,
-                        index: -1,
-                        owner: -1,
-                        module: true,
-                        mutable: false,
-                        silentImmutable: false,
-                    };
-                    names.set(binding.name, binding);
-                    importPlaceholders.add(binding);
-                    bindings.set(specifier.local, binding);
-                    placeholders.push({
-                        binding,
-                        owner: record.index,
-                        from: record.requests.get(statement.source)!,
-                        imported:
-                            specifier.kind === "namespace"
-                                ? null
-                                : specifier.kind === "default"
-                                  ? "default"
-                                  : specifier.imported!,
-                        node: specifier.local,
-                    });
-                }
-            if (statement.kind === "Export" && statement.defaultExpression) {
-                const binding: StorageBinding = {
-                    kind: "global",
-                    name: "*default*",
-                    index: globals.length,
-                    owner: -1,
-                    module: true,
-                    lexical: true,
-                    mutable: false,
-                };
-                globals.push(binding);
-                names.set("*default*", binding);
-                bindings.set(statement.defaultId!, binding);
+        let local: LocalModuleBinding;
+        try {
+            const result = reuseModuleBinding(
+                record,
+                scriptNames,
+                cache,
+                (externals) =>
+                    bindProgram(
+                        record.ast,
+                        undefined,
+                        undefined,
+                        externals,
+                    ) as LocalModuleBinding,
+            );
+            local = result.local;
+            localIdentities.push(result.identity);
+        } catch (error) {
+            if (!(error instanceof CompileError)) throw error;
+            throw new CompileError(
+                error.diagnostics.map((d) => ({
+                    ...d,
+                    file: d.file || record.path,
+                })),
+            );
+        }
+        record.ast = local.ast;
+        const replacements = new Map<Binding, Binding>();
+        for (const [name, b] of local.externals) {
+            const target = globalNames.get(name)!;
+            if (
+                b.kind !== "globalProperty" &&
+                target.kind !== "globalProperty" &&
+                b.assigned
+            )
+                target.assigned = true;
+            replacements.set(b, target);
+        }
+        const functionOffset = functions.length,
+            mainOffset = mainLocals.length;
+        for (const b of local.globals) {
+            if (defaults[record.index] && b === local.names.get("*default*")) {
+                const target = defaults[record.index]!;
+                Object.assign(target, b, { index: target.index });
+                replacements.set(b, target);
+            } else {
+                b.index = globals.length;
+                globals.push(b);
             }
         }
-    }
-    for (const record of moduleRecords) {
-        currentModule = record.index;
-        analyze(
-            record.ast.body,
-            null,
-            record.ast,
-            [],
-            moduleNames[record.index],
-        );
-        const lexicals = lexicalScopes.get(record.ast) ?? [];
-        const dflt = moduleNames[record.index]!.get("*default*");
-        if (dflt) lexicals.push(dflt as StorageBinding);
-        lexicalScopes.set(record.ast, lexicals);
-        mainLexicals.push(...lexicals);
+        for (const b of local.mainLocals) b.index += mainOffset;
+        const binding = <T extends Binding>(b: T): T =>
+            (replacements.get(b) ?? b) as T;
+        for (const fn of local.functions) {
+            fn.index += functionOffset;
+            fn.module = record.index;
+            for (const b of fn.locals) b.owner += functionOffset;
+            fn.captures = fn.captures.map(binding);
+        }
+        // Main-frame locals retain owner -1. Import placeholders remain symbolic
+        // until the complete graph (including export-star cycles) has been linked.
+        functions.push(...local.functions);
+        mainLocals.push(...local.mainLocals);
+        declarations.push(...local.declarations);
+        for (const [node, fn] of local.functionNodes)
+            functionNodes.set(node, fn);
+        for (const [node, b] of local.bindings) bindings.set(node, binding(b));
+        for (const [node, list] of local.withChains)
+            withChains.set(node, list.map(binding));
+        for (const [node, list] of local.lexicalScopes)
+            lexicalScopes.set(node, list.map(binding));
+        for (const [node, list] of local.scopeFunctions)
+            scopeFunctions.set(node, list);
+        for (const [node, b] of local.annexBFunctions ?? [])
+            annexBFunctions.set(node, binding(b));
+        const names = moduleNames[record.index]!;
+        for (const [name, b] of local.names) names.set(name, binding(b));
+        for (const entry of local.imports)
+            placeholders.push({
+                binding: entry.binding,
+                owner: record.index,
+                from: record.requests.get(entry.source)!,
+                imported: entry.imported,
+                node: entry.node,
+            });
+        mainLexicals.push(...(lexicalScopes.get(record.ast) ?? []));
     }
     currentModule = undefined;
     lexicalScopes.set(ast, mainLexicals);
@@ -1800,6 +1913,7 @@ export function bind(
         }
     }
     known.mark();
+    if (cache) bindingMetadata(modules, localIdentities, cache);
     return {
         ast,
         globals,

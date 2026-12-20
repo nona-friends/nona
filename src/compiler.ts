@@ -227,7 +227,7 @@ export function compileModuleToIR(
         ),
     );
     const main: Program = { ...script, module: true, source: scriptPrelude };
-    const bound = inPhase("bind", () => bind(main, records));
+    const bound = inPhase("bind", () => bind(main, records, frontendCache));
     return {
         ...inPhase("lower", () => lower(bound, lowering)),
         runtimePrelude: true,
@@ -341,7 +341,11 @@ export function compileToIR(
         return index < 0 ? [] : [[specifier, index] as [string, number]];
     });
     const bound = inPhase("bind", () =>
-        bind({ ...script, scriptPath: path, scriptRequests }, records),
+        bind(
+            { ...script, scriptPath: path, scriptRequests },
+            records,
+            frontendCache,
+        ),
     );
     return {
         ...inPhase("lower", () => lower(bound, lowering)),

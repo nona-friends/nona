@@ -22,18 +22,25 @@ interface ParsedSource {
     computed: A.Member[];
 }
 
-/** Iterative data-only clone for unbound ASTs and source analysis. Unlike a
+/** Iterative data-only clone for frontend ASTs, binding maps and source analysis. Unlike a
  * JSON round trip it preserves aliases, undefined, BigInt and negative zero.
  * It also works on browser/self-hosted compilers without structuredClone.
  */
-function clone<T>(value: T): T {
+export function cloneFrontendValue<T>(value: T): T {
     const seen = new Map<object, object>(),
         pending: [object, object][] = [];
     const copy = (item: unknown): unknown => {
         if (!item || typeof item !== "object") return item;
         let result = seen.get(item);
         if (!result) {
-            result = Array.isArray(item) ? new Array(item.length) : {};
+            result =
+                item instanceof Map
+                    ? new Map()
+                    : item instanceof Set
+                      ? new Set()
+                      : Array.isArray(item)
+                        ? new Array(item.length)
+                        : {};
             seen.set(item, result);
             pending.push([item, result]);
         }
@@ -42,6 +49,13 @@ function clone<T>(value: T): T {
     const result = copy(value);
     for (let index = 0; index < pending.length; index++) {
         const [original, target] = pending[index]!;
+        if (original instanceof Map) {
+            for (const [key, child] of original)
+                (target as Map<unknown, unknown>).set(copy(key), copy(child));
+        } else if (original instanceof Set) {
+            for (const child of original)
+                (target as Set<unknown>).add(copy(child));
+        }
         for (const [key, child] of Object.entries(original))
             Object.defineProperty(target, key, {
                 value: copy(child),
@@ -53,7 +67,7 @@ function clone<T>(value: T): T {
     return result as T;
 }
 
-function members(program: A.Program): A.Member[] {
+export function computedSyntax(program: A.Program): A.Member[] {
     const result: A.Member[] = [],
         pending: unknown[] = [program];
     const seen = new Set<object>();
@@ -73,7 +87,10 @@ function members(program: A.Program): A.Member[] {
 
 /** Clone together with external parser metadata, before any lowering or binding. */
 export function cloneParsedProgram(program: A.Program): A.Program {
-    const copy = clone({ program, computed: members(program) });
+    const copy = cloneFrontendValue({
+        program,
+        computed: computedSyntax(program),
+    });
     for (const member of copy.computed) computedMembers.add(member);
     return copy.program;
 }
@@ -118,13 +135,16 @@ export function parseSource(
     );
     if (found.status === "hit") {
         // Stores may return shared in-memory values, so always reconstruct.
-        const copy = clone(found.value);
+        const copy = cloneFrontendValue(found.value);
         for (const member of copy.computed) computedMembers.add(member);
         recordKeptUsage(copy.program);
         return copy.program;
     }
     const program = parse(lex(source, { module }), { module });
-    cache.store.set(request, clone({ program, computed: members(program) }));
+    cache.store.set(
+        request,
+        cloneFrontendValue({ program, computed: computedSyntax(program) }),
+    );
     return program;
 }
 
@@ -139,9 +159,9 @@ export function sourceAnalysis<T>(
     if (!cache) return analyze();
     const request = parsingRequest(cache, source, language);
     const found = cache.store.get(request, validate);
-    if (found.status === "hit") return clone(found.value);
+    if (found.status === "hit") return cloneFrontendValue(found.value);
     const value = analyze();
-    cache.store.set(request, clone(value));
+    cache.store.set(request, cloneFrontendValue(value));
     return value;
 }
 

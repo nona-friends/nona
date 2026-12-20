@@ -1,8 +1,9 @@
 # Persistent stage-cache contracts
 
-Issue [#740](https://github.com/nona-friends/nona/issues/740), steps 1–2, establishes
-storage, contracts and opt-in application parsing/resolution reuse. Binding, IR,
-optimization and emitted fragments are still rebuilt. CLI integration and project
+Issue [#740](https://github.com/nona-friends/nona/issues/740) establishes storage,
+contracts and opt-in application parsing, resolution and module-local binding
+reuse. Graph linking, IR, optimization and emitted fragments are still rebuilt.
+CLI integration and project
 benchmarks belong to later steps; no project-level speedup is claimed here.
 
 ## Frontend producers
@@ -75,6 +76,80 @@ imports, createRequire, metadata/negative probes/realpaths, deferred builtin and
 computed-property linking, repeat-build isolation, diagnostic equality and
 byte-identical cached/uncached ELF output under the same build conditions.
 
+## Binding ownership and reconstruction
+
+`bind` separates module-local scope analysis from import/export linking. The
+binding-stage payload owns one transformed, pruned module AST, its scope maps,
+storage bindings, functions, declarations, computed-member metadata and unlinked
+import placeholders. Its key includes the compiler fingerprint, the complete
+effective AST (including synthesized CommonJS tables and builtin pruning), the
+module path and the classic script's symbolic global environment. A change to a
+dependency's source, exports or resolution does not evict an unchanged module's
+local scope analysis. A change to that module's effective AST does. Target-specific
+builtin sources participate through their resulting AST; optimization flags and
+future profile identities do not belong to this local key.
+
+The binder establishes the following guarantees for IR lowering and future
+dependency-sensitive cache consumers:
+
+- Persisted storage and function indices are relative to the module's own
+  arrays. Script references use names and import placeholders have no resolved
+  slot. Payload validation checks ownership, index ranges, function references
+  and binding maps before reuse. No cached graph-wide slot is trusted.
+- Every build gets a fresh mutable graph. Cloning preserves AST aliases,
+  `functionNodes`, declaration/known-function identity, capture references,
+  lexical scopes, `with` chains, Annex B bindings and computed-member metadata.
+  Binder annotations for private names and nested `super()` calls stay attached
+  to the same cloned AST nodes. Cache hits do not suppress parsing usage replay,
+  host resolution, synthesized-program hooks or source/metadata read observers.
+- Reconstruction allocates all namespace/meta slots, all default-expression
+  slots, then module storage in current discovery order. Functions and main-frame
+  locals are rebased in that order; script globals are rebound by name and module
+  writes propagate to the current script bindings. Inserting or removing a
+  module therefore cannot retain stale global, frame, owner or function indices.
+- Import/export linking always runs on the current graph, after local results
+  are reconstructed. It resolves live imports, export aliases, namespace getters,
+  ambiguous star reexports and cycles, and restores FFI import annotations.
+  Namespace getters are generated afresh in sorted export-name order. Static
+  failures remain compile errors; dynamic-only failures remain deferred. Local
+  binding diagnostics are attributed to the module path.
+
+Each `BoundModule.binding` exposes the local stage's complete cache key as
+`localIdentity`, a dependency manifest and a
+complete binding `identity` when caching is configured. The manifest contains
+source and local-stage identities, export declarations and resolved edges,
+validated receipt **content** identities, consulted package hashes (including
+validated absences) and the reachable dependency closure. Entries use module
+paths and symbolic declarations rather than global indices. The closure visits
+each module once and sorts its entries before hashing; it handles cycles without
+recursive hashes. A leaf edit invalidates binding identities of its transitive
+consumers while unrelated identities and unchanged local analysis remain reusable.
+This is deliberately conservative: dependency body edits can change the complete
+identity even if the exported names stay the same.
+
+The Node host supplies resolver and package evidence after graph discovery, so
+CommonJS factories and createRequire tables can finish adding receipts first.
+Custom hosts may omit `bindingDependencies`; their `resolve`, `read` and `program`
+hooks still run, and binding keys use the effective AST they return. Without a
+validated resolver contract, manifests describe the observed graph only; they
+must not be treated as permission to skip future custom-host discovery.
+
+`statistics().binding` counts local-analysis lookups, including cache bytes read,
+misses, disabled bypasses and invalid payloads. It does not claim reuse of graph
+linking. As with parsing, a new content-addressed key reports `missing` unless a
+caller supplies previous-request evidence. Source and metadata read bytes remain
+attributed to the parsing and resolution producers; no physical reads are charged
+again merely for binding or hashing a manifest. The storage limits, cleanup and
+`NONA_CACHE=0` behavior below also apply to binding entries.
+
+The focused frontend tests compare complete cached/uncached binding graphs and
+deterministic images, including fresh compiler processes, leaf/shared edits,
+graph insertion/removal, changed exports, ambiguous reexports, cycles, condition
+and package edits, script globals, private fields, nested `super()` calls and
+invalid local indices. Lowering, whole-program optimization and code generation
+still run on every build. No reusable emitted fragment or project benchmark is
+introduced by this binding step.
+
 ## Ownership and key inputs
 
 `src/incremental-cache.ts` is host independent. Frontend and IR consumers depend
@@ -91,15 +166,15 @@ descriptors. Object property order and dependency enumeration order do not affec
 keys; array order, including resolution condition order, does. Unknown stage
 fields, duplicate dependency identities and unsupported key values are rejected.
 
-| Namespace           | Effective inputs beyond compiler and dependencies                                                               |
-| ------------------- | --------------------------------------------------------------------------------------------------------------- |
-| `runtime-base`      | Target, runtime ABI, flags, code-generation assumptions                                                         |
-| `parsing`           | Source content hash, language mode, parser flags                                                                |
-| `resolution`        | Requester, specifier, ordered resolution conditions, resolver flags                                             |
-| `binding`           | Parsing key, validated resolution key, binder flags                                                             |
-| `lowering`          | Binding key, lowering flags                                                                                     |
-| `optimization`      | Lowering key, target, runtime ABI, flags, whole-program/code-generation assumptions, effective profile identity |
-| `emitted-fragments` | Optimization key, target, runtime ABI, flags, code-generation assumptions                                       |
+| Namespace           | Effective inputs beyond compiler and dependencies                                                                                          |
+| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| `runtime-base`      | Target, runtime ABI, flags, code-generation assumptions                                                                                    |
+| `parsing`           | Source content hash, language mode, parser flags                                                                                           |
+| `resolution`        | Requester, specifier, ordered resolution conditions, resolver flags                                                                        |
+| `binding`           | Effective module AST identity, module-local mode, symbolic script scope; linked metadata separately includes validated resolution evidence |
+| `lowering`          | Binding key, lowering flags                                                                                                                |
+| `optimization`      | Lowering key, target, runtime ABI, flags, whole-program/code-generation assumptions, effective profile identity                            |
+| `emitted-fragments` | Optimization key, target, runtime ABI, flags, code-generation assumptions                                                                  |
 
 The optimized-stage profile identity is required and nullable: `null` means no
 effective profile. It reserves an input for a future profile consumer and

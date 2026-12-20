@@ -25,6 +25,7 @@
  */
 
 import type { FrontendCache } from "./parse-cache.js";
+import type { DependencyManifest } from "../incremental-cache.js";
 
 export interface NodeFileSystem {
     /** Opt in only when all probes and realpath reliably describe this namespace.
@@ -123,6 +124,53 @@ export function parsePackageSpecifier(
 export class NodeResolver {
     private packages = new Map<string, PackageJson | null>();
     private validated = new Map<string, ValidatedResolution>();
+    private packageHashes = new Map<string, string | null>();
+    /** Only metadata actually consulted for this path's scope, plus its own
+     * import/require receipts. No new host reads or observer suppression. */
+    bindingDependencies(path: string): DependencyManifest {
+        const entries = new Map<
+            string,
+            DependencyManifest["entries"][number]
+        >();
+        for (const receipt of this.receipts) {
+            if (receipt.requester !== path) continue;
+            const identity = JSON.stringify([
+                receipt.requester,
+                receipt.specifier,
+                receipt.kind,
+                receipt.conditions,
+            ]);
+            entries.set("resolution" + identity, {
+                kind: "resolution",
+                identity,
+                hash: receipt.identity,
+            });
+            for (const probe of receipt.probes)
+                if (probe.operation === "read")
+                    entries.set("package" + probe.path, {
+                        kind: "package",
+                        identity: probe.path,
+                        hash: probe.value as string | null,
+                    });
+        }
+        for (
+            let directory = dirname(path);
+            !directory.endsWith("/node_modules");
+        ) {
+            const file = join(directory, "package.json");
+            if (this.packageHashes.has(file))
+                entries.set("package" + file, {
+                    kind: "package",
+                    identity: file,
+                    hash: this.packageHashes.get(file)!,
+                });
+            if (this.packages.get(file)) break;
+            const parent = dirname(directory);
+            if (parent === directory) break;
+            directory = parent;
+        }
+        return { version: 1, entries: [...entries.values()] };
+    }
     get receipts(): readonly ValidatedResolution[] {
         return [...this.validated.values()];
     }
@@ -138,6 +186,11 @@ export class NodeResolver {
         let cached = this.packages.get(path);
         if (cached === undefined) {
             const text = this.fs.read(path);
+            if (this.cache && this.fs.cacheIdentity)
+                this.packageHashes.set(
+                    path,
+                    text === undefined ? null : this.cache.hash(text),
+                );
             if (text !== undefined)
                 this.cache?.store.recordRead(
                     "resolution",
