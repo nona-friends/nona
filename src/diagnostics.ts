@@ -1,4 +1,8 @@
-import type { Span } from "./source.js";
+import type {
+    PackageIdentity,
+    Resolution,
+} from "./frontend/node-resolution.js";
+import type { Span, SourcePosition } from "./source.js";
 
 /**
  * Every diagnostic code the compiler reports (documented in
@@ -31,7 +35,32 @@ export type CompilerPhase =
     | "link"
     | "compile";
 
+export interface ResolutionEvent extends Resolution {
+    importer: string;
+    kind: "import" | "import()" | "require" | "require.resolve";
+    specifier: string | null;
+    span: Span;
+    position?: SourcePosition;
+    importChain: string[];
+    importerPackage?: PackageIdentity;
+}
+
+export function packageLabel(pkg?: PackageIdentity): string {
+    return pkg?.name
+        ? pkg.name + (pkg.version ? "@" + pkg.version : "")
+        : (pkg?.path ?? "");
+}
+
+export function resolutionMessage(result: Resolution): string {
+    return [packageLabel(result.package), result.reason]
+        .filter(Boolean)
+        .join(": ");
+}
+
 export interface Diagnostic {
+    importChain?: string[];
+    importerPackage?: PackageIdentity;
+    resolution?: Resolution;
     code: DiagnosticCode;
     message: string;
     file: string;

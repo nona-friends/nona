@@ -6,6 +6,7 @@
 Nona 0.38.0 — JavaScript subset to native executables
 Usage: nona build <input.js|package directory> -o <output> [--target win32-x64|linux-x64|linux-arm64|win32-arm64|darwin-x64|darwin-arm64|freebsd-x64|openbsd-x64] [--module]
        [--conditions name]... [--full-runtime] [--link part,...] [--print-link]
+       [--trace-resolution] [--dependency-report]
        [--call-stats] [--coverage dir] [--print-asm]
        [--subsystem console|windows] [--icon app.ico] [--manifest app.manifest]
        [--version-info version.json]
@@ -19,7 +20,7 @@ Usage: nona build <input.js|package directory> -o <output> [--target win32-x64|l
 
 | 选项                 | 值                                              | 说明                                                                                                                                                                                                                            |
 | -------------------- | ----------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `-o`                 | 路径                                            | 输出文件。必填。缺失的目录会被创建。                                                                                                                                                                                            |
+| `-o`                 | 路径                                            | 输出文件。使用以下任一选项时可省略 `--print-asm`, `--print-link`, `--dependency-report`                                                                                                                                         |
 | `--target`           | [Native platforms](/reference/native-platforms) | PE32+, ELF64 or Mach-O64; default: host OS and CPU.                                                                                                                                                                             |
 | `--module`           | —                                               | 把输入编译为 ES 模块。以 `.mjs` 结尾的输入自动视为模块。                                                                                                                                                                        |
 | `--conditions`, `-C` | 名称                                            | 添加一个 package.json 的 `exports`/`imports` 条件，它会先于 Nona 自身的条件（`nona`、`node`、`import` 或 `require`、`default`）被尝试；也可以写作 `--conditions=name`。可以重复使用。参见 [npm 包](/reference/npm#resolution)。 |
@@ -32,6 +33,8 @@ Usage: nona build <input.js|package directory> -o <output> [--target win32-x64|l
 | `--version-info`     | JSON 文件                                       | 嵌入版本信息（`FileVersion`、`ProductVersion`、`ProductName`、`FileDescription`、`CompanyName`、`LegalCopyright`、`OriginalFilename`、`InternalName`、`Comments`）。仅限 `win32-x64`。                                          |
 | `--help`             | —                                               | 打印概要。                                                                                                                                                                                                                      |
 | `--version`          | —                                               | 打印编译器版本。                                                                                                                                                                                                                |
+
+`--trace-resolution` 将模块解析过程写入 stderr。`--dependency-report` 将 JSON 格式的依赖报告写入 stdout。
 
 除 `--conditions` 外，每个选项最多出现一次。资源格式参见 [Windows 可执行文件](/zh/reference/windows-executables)。
 

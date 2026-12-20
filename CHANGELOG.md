@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Show package versions, import chains and original source locations in module
+  diagnostics. Inspect build decisions with `--trace-resolution` or get a JSON
+  report with `--dependency-report`
+  ([#777](https://github.com/nona-friends/nona/issues/777)).
+
 - Evaluate synchronous ES modules when `require()` runs, preserving side-effect
   order and shared instances. Report Node's error codes for immediate mixed
   module cycles and missing dynamic imports

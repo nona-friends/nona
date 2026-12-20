@@ -537,6 +537,38 @@ for (const name of names) {
         "main.cjs",
     ));
 
+test("guarded and deferred failures retain causes without changing computed loads", () => {
+    const { native } = runProject(
+        {
+            "app.cjs": `
+function deferred(){require("never-called-777");}
+const name="./ok.cjs";
+if(false) require("./ok.cjs");
+console.log(require(name));
+try { require("blocked/private"); } catch (e) { console.log(e.code,e.message.includes("blocked@1.0.0"),e.message.includes("exports")); }
+try { require.resolve("broken"); } catch (e) { console.log(e.message.includes("Invalid package configuration")); }
+try { require("./addon.node"); } catch (e) { console.log(e.message.includes("Native addon")); }
+try { require("node:missing"); } catch (e) { console.log(e.message.includes("Unsupported builtin")); }
+try { require(["unknown"][0]); } catch (e) { console.log(e.code,e.message.includes("literal require")); }
+import("broken").catch(e=>console.log(e.code));
+`,
+            "ok.cjs": "module.exports=42;",
+            "node_modules/blocked/package.json": JSON.stringify({
+                name: "blocked",
+                version: "1.0.0",
+                exports: { "./private": null },
+            }),
+            "node_modules/broken/package.json": "{",
+            "addon.node": "@",
+        },
+        "app.cjs",
+    );
+    assert.equal(
+        native,
+        "42\nMODULE_NOT_FOUND true true\ntrue\ntrue\ntrue\nMODULE_NOT_FOUND true\nERR_MODULE_NOT_FOUND\n",
+    );
+});
+
 test("constants supports default and named ES module imports with CommonJS identity", () =>
     agree(
         {

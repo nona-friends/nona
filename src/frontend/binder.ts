@@ -56,9 +56,18 @@ export function bind(
         annexBFunctions = new Map<A.Node, Binding>();
     const known = knownFunctionTracker(functionNodes),
         written = known.written;
-    const fail = (node: A.Node, message: string): never => {
+    const fail = (
+        node: A.Node,
+        message: string,
+        owner = currentModule,
+    ): never => {
         throw new CompileError([
-            { code: "E_BIND", message, file: "", span: node.span },
+            {
+                code: "E_BIND",
+                message,
+                file: owner === undefined ? "" : moduleRecords![owner]!.path,
+                span: node.span,
+            },
         ]);
     };
     let classCode = 0; // > 0 while analyzing class heritage and element names (strict mode code)
@@ -1502,12 +1511,20 @@ export function bind(
             if (statement.kind === "Import")
                 for (const specifier of statement.specifiers) {
                     if (names.has(specifier.local.name))
-                        fail(specifier.local, "Duplicate import binding");
+                        fail(
+                            specifier.local,
+                            "Duplicate import binding",
+                            record.index,
+                        );
                     if (
                         specifier.local.name === "eval" ||
                         specifier.local.name === "arguments"
                     )
-                        fail(specifier.local, "Restricted import binding");
+                        fail(
+                            specifier.local,
+                            "Restricted import binding",
+                            record.index,
+                        );
                     const binding: StorageBinding = {
                         kind: "global",
                         name: specifier.local.name,
@@ -1704,7 +1721,7 @@ export function bind(
         node: A.Node,
         message: string,
     ): void => {
-        if (statics.has(owner)) fail(node, message);
+        if (statics.has(owner)) fail(node, message, owner);
         modules[owner]!.linkError ??= message;
     };
     for (const record of moduleRecords)

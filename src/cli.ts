@@ -18,7 +18,12 @@ import { resolve, dirname, basename, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { randomUUID } from "node:crypto";
 import { compile } from "./compiler.js";
-import { NodeResolver } from "./frontend/node-resolution.js";
+import {
+    packageLabel,
+    resolutionMessage,
+    type ResolutionEvent,
+} from "./diagnostics.js";
+import { NodeResolver, nodeConditions } from "./frontend/node-resolution.js";
 import { hostFileSystem, nativePath } from "./frontend/commonjs.js";
 import { position } from "./source.js";
 import { nonaVersion } from "./version.js";
@@ -31,6 +36,7 @@ const help =
     supportedNativeTargets.join("|") +
     "] [--module]\n" +
     "       [--conditions name]... [--full-runtime] [--link part,...] [--print-link]\n" +
+    "       [--trace-resolution] [--dependency-report]\n" +
     "       [--call-stats] [--coverage dir] [--print-asm]\n" +
     "       [--subsystem console|windows] [--icon app.ico] [--manifest app.manifest]\n" +
     "       [--version-info version.json]\n       (.mjs inputs are compiled as modules)\n       nona --help | --version\n";
@@ -93,6 +99,8 @@ export function main(args: string[]): number {
             fullRuntime = false,
             callStats = false,
             printAsm = false,
+            traceResolution = false,
+            dependencyReport = false,
             printLink = false;
         const linkParts: string[] = [];
         const seen = new Set<string>(),
@@ -105,6 +113,8 @@ export function main(args: string[]): number {
                 flag === "--full-runtime" ||
                 flag === "--call-stats" ||
                 flag === "--print-asm" ||
+                flag === "--trace-resolution" ||
+                flag === "--dependency-report" ||
                 flag === "--print-link"
             ) {
                 if (seen.has(flag))
@@ -113,6 +123,9 @@ export function main(args: string[]): number {
                 if (flag === "--module") module = true;
                 else if (flag === "--call-stats") callStats = true;
                 else if (flag === "--print-asm") printAsm = true;
+                else if (flag === "--trace-resolution") traceResolution = true;
+                else if (flag === "--dependency-report")
+                    dependencyReport = true;
                 else if (flag === "--print-link") printLink = true;
                 else fullRuntime = true;
                 i--;
@@ -172,7 +185,11 @@ export function main(args: string[]): number {
             } else target = value;
         }
         // --print-asm and --print-link alone only print; with -o they also write the executable.
-        if (!outputArg && !printAsm && !printLink)
+        if (dependencyReport && (printAsm || printLink))
+            throw new Error(
+                "--dependency-report cannot share stdout with --print-asm or --print-link",
+            );
+        if (!outputArg && !printAsm && !printLink && !dependencyReport)
             throw new Error("Output is required (-o <output>)");
         if (target === undefined)
             throw new Error(
@@ -221,6 +238,10 @@ export function main(args: string[]): number {
             inputArg = nativePath(entry);
             if (inputArg.endsWith(".mjs")) module = true;
         }
+        if (inputArg.endsWith(".node"))
+            throw new Error(
+                `Native addon ${inputArg} is unsupported. Use a JavaScript implementation`,
+            );
         const input = resolve(inputArg),
             output = outputArg === undefined ? undefined : resolve(outputArg),
             source = readText(input);
@@ -251,10 +272,42 @@ export function main(args: string[]): number {
         // NONA_CACHE=0 disables the on-disk runtime cache; NONA_CACHE_DIR moves it.
         const baseCache =
             process.env.NONA_CACHE === "0" ? undefined : fileBaseImageCache();
+        const requests: ResolutionEvent[] = [];
+        const observe = (event: ResolutionEvent) => {
+            if (dependencyReport) requests.push(event);
+            if (traceResolution) {
+                const where = event.position
+                    ? `:${event.position.line}:${event.position.column}`
+                    : "";
+                const origin = [
+                    nativePath(event.importer) + where,
+                    packageLabel(event.importerPackage),
+                ]
+                    .filter(Boolean)
+                    .join(" ");
+                const outcome = [
+                    event.path && nativePath(event.path),
+                    resolutionMessage(event),
+                ]
+                    .filter(Boolean)
+                    .join(" ");
+                process.stderr.write(
+                    `${origin} ${event.kind} ${event.specifier === null ? "<computed>" : JSON.stringify(event.specifier)} -> ${outcome}\n`,
+                );
+                if (!event.path && event.importChain.length > 1)
+                    process.stderr.write(
+                        "  Import chain: " +
+                            event.importChain.map(nativePath).join(" -> ") +
+                            "\n",
+                    );
+            }
+        };
         const result = compile(source, {
             fileName: inputArg,
             target: descriptor.target,
             module,
+            onResolution:
+                traceResolution || dependencyReport ? observe : undefined,
             onReadFile,
             ...(conditions.length ? { conditions } : {}),
             ...(fullRuntime ? { fullRuntime } : {}),
@@ -278,6 +331,24 @@ export function main(args: string[]): number {
                 ? { versionInfo: versionFields }
                 : {}),
         });
+        if (dependencyReport)
+            process.stdout.write(
+                JSON.stringify(
+                    {
+                        entry: input,
+                        target: descriptor.target,
+                        conditions: [...conditions, ...nodeConditions],
+                        ok: result.ok,
+                        inputs: [...inputs],
+                        requests,
+                        ...(result.ok
+                            ? {}
+                            : { diagnostics: result.diagnostics }),
+                    },
+                    null,
+                    2,
+                ) + "\n",
+            );
         if (!result.ok) {
             // Each diagnostic is positioned in its own file (an imported module has its own text).
             const texts = new Map<string, string | undefined>([
@@ -306,6 +377,14 @@ export function main(args: string[]): number {
                 process.stderr.write(
                     `${d.file}${where} ${d.code}: ${d.message}\n`,
                 );
+                if (d.importerPackage)
+                    process.stderr.write(
+                        "  Package: " + packageLabel(d.importerPackage) + "\n",
+                    );
+                if (d.importChain)
+                    process.stderr.write(
+                        "  Import chain: " + d.importChain.join(" -> ") + "\n",
+                    );
             }
             return 1;
         }

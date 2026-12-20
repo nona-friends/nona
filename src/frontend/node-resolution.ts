@@ -47,11 +47,35 @@ export const nodeConditions = [
 export interface PackageJson {
     path: string;
     name?: string;
+    version?: string;
     main?: string;
     type?: string;
     exports?: unknown;
     imports?: unknown;
     bin?: unknown;
+}
+
+export type PackageIdentity = Pick<PackageJson, "path" | "name" | "version">;
+
+export interface Resolution {
+    path?: string;
+    package?: PackageIdentity;
+    failure?:
+        | "missing-package"
+        | "missing-entry"
+        | "blocked-exports"
+        | "undefined-import"
+        | "invalid-config"
+        | "unavailable-builtin"
+        | "unsupported-builtin"
+        | "native-addon";
+    reason?: string;
+}
+
+export class PackageConfigError extends Error {}
+
+function identify(pkg: PackageJson): PackageIdentity {
+    return { path: pkg.path, name: pkg.name, version: pkg.version };
 }
 
 const dirname = (path: string): string => {
@@ -124,6 +148,8 @@ export class NodeResolver {
                         cached = { path };
                         if (typeof value.name === "string")
                             cached.name = value.name;
+                        if (typeof value.version === "string")
+                            cached.version = value.version;
                         if (typeof value.main === "string")
                             cached.main = value.main;
                         if (typeof value.type === "string")
@@ -135,7 +161,9 @@ export class NodeResolver {
                         if (value.bin !== undefined) cached.bin = value.bin;
                     }
                 } catch {
-                    throw new Error(`Invalid package configuration ${path}`);
+                    throw new PackageConfigError(
+                        `Invalid package configuration ${path}`,
+                    );
                 }
             }
             this.packages.set(path, cached);
@@ -162,7 +190,47 @@ export class NodeResolver {
         referrer: string,
         kind: ResolutionKind,
     ): string | undefined {
+        return this.resolveRequest(specifier, referrer, kind).path;
+    }
+
+    /** Carry the selected manifest and the reason a lookup stopped through the same traversal. */
+    resolveRequest(
+        specifier: string,
+        referrer: string,
+        kind: ResolutionKind,
+    ): Resolution {
+        const result: Resolution = {};
+        try {
+            const found = this.lookup(specifier, referrer, kind, result);
+            if (found !== undefined) {
+                if (found.endsWith(".node"))
+                    return {
+                        ...result,
+                        failure: "native-addon",
+                        reason: `Native addon ${found} is unsupported. Use a JavaScript implementation`,
+                    };
+                return { path: found, package: result.package };
+            }
+        } catch (error) {
+            if (!(error instanceof PackageConfigError)) throw error;
+            return {
+                ...result,
+                failure: "invalid-config",
+                reason: error.message,
+            };
+        }
+        return result;
+    }
+
+    private lookup(
+        specifier: string,
+        referrer: string,
+        kind: ResolutionKind,
+        result: Resolution,
+    ): string | undefined {
         let found: string | undefined;
+        result.failure = "missing-entry";
+        result.reason = "File or directory entry was not found";
         if (
             specifier.startsWith("./") ||
             specifier.startsWith("../") ||
@@ -176,8 +244,8 @@ export class NodeResolver {
                     : normalizePath(join(dirname(referrer), specifier)),
             );
         else if (specifier.startsWith("#"))
-            found = this.resolveImports(specifier, referrer, kind);
-        else found = this.resolvePackage(specifier, referrer, kind);
+            found = this.resolveImports(specifier, referrer, kind, result);
+        else found = this.resolvePackage(specifier, referrer, kind, result);
         return found?.startsWith("/") ? this.real(found) : found;
     }
 
@@ -228,7 +296,7 @@ export class NodeResolver {
 
     private loadFile(path: string): string | undefined {
         if (this.fs.isFile(path)) return path;
-        for (const extension of [".js", ".json", ".mjs", ".cjs"])
+        for (const extension of [".js", ".json", ".mjs", ".cjs", ".node"])
             if (this.fs.isFile(path + extension)) return path + extension;
         return undefined;
     }
@@ -245,7 +313,13 @@ export class NodeResolver {
     }
 
     private loadIndex(directory: string): string | undefined {
-        for (const name of ["index.js", "index.json", "index.mjs", "index.cjs"])
+        for (const name of [
+            "index.js",
+            "index.json",
+            "index.mjs",
+            "index.cjs",
+            "index.node",
+        ])
             if (this.fs.isFile(join(directory, name)))
                 return join(directory, name);
         return undefined;
@@ -255,19 +329,29 @@ export class NodeResolver {
         specifier: string,
         referrer: string,
         kind: ResolutionKind,
+        result: Resolution,
     ): string | undefined {
+        result.package = undefined;
+        result.failure = "missing-package";
+        result.reason = `Package '${specifier}' was not found. Check the installed dependencies`;
         const parsed = parsePackageSpecifier(specifier);
         if (!parsed) return undefined;
         // Self-reference: the referrer's own package by name, through its exports.
         const scope = this.packageScope(referrer);
-        if (scope && scope.name === parsed.name && scope.exports !== undefined)
+        if (
+            scope &&
+            scope.name === parsed.name &&
+            scope.exports !== undefined
+        ) {
+            result.package = identify(scope);
             return this.resolveExports(
                 dirname(scope.path),
                 parsed.subpath,
                 scope.exports,
                 kind,
-                scope.path,
+                result,
             );
+        }
         let directory = dirname(referrer);
         for (;;) {
             if (!directory.endsWith("/node_modules")) {
@@ -277,14 +361,20 @@ export class NodeResolver {
                 );
                 if (this.fs.isDirectory(packageDirectory)) {
                     const pkg = this.packageAt(packageDirectory);
+                    if (pkg) result.package = identify(pkg);
                     if (pkg?.exports !== undefined)
                         return this.resolveExports(
                             packageDirectory,
                             parsed.subpath,
                             pkg.exports,
                             kind,
-                            pkg.path,
+                            result,
                         );
+                    result.failure = "missing-entry";
+                    result.reason =
+                        parsed.subpath === "."
+                            ? `Package entry not found (main ${JSON.stringify(pkg?.main ?? "(unset)")} or index)`
+                            : `Package subpath '${parsed.subpath}' not found`;
                     return parsed.subpath === "."
                         ? this.loadDirectory(packageDirectory)
                         : this.loadFileOrDirectory(
@@ -307,7 +397,10 @@ export class NodeResolver {
         specifier: string,
         referrer: string,
         kind: ResolutionKind,
+        result: Resolution,
     ): string | undefined {
+        result.failure = "undefined-import";
+        result.reason = `Package imports do not define '${specifier}' for ${kind}`;
         if (specifier === "#" || specifier.startsWith("#/")) return undefined;
         const scope = this.packageScope(referrer);
         if (
@@ -316,12 +409,13 @@ export class NodeResolver {
             typeof scope.imports !== "object"
         )
             return undefined;
+        result.package = identify(scope);
         return this.resolveMap(
             dirname(scope.path),
             specifier,
             scope.imports as Record<string, unknown>,
             kind,
-            scope.path,
+            result,
             true,
         );
     }
@@ -332,8 +426,10 @@ export class NodeResolver {
         subpath: string,
         exports: unknown,
         kind: ResolutionKind,
-        configuration: string,
+        result: Resolution,
     ): string | undefined {
+        result.failure = "blocked-exports";
+        result.reason = `Package exports do not expose '${subpath}' for ${kind}. Check the public subpaths and active conditions`;
         // A string, an array or an object of conditions is the "." export alone.
         if (exports && typeof exports === "object" && !Array.isArray(exports)) {
             const keys = Object.keys(exports);
@@ -345,7 +441,7 @@ export class NodeResolver {
                     subpath,
                     exports as Record<string, unknown>,
                     kind,
-                    configuration,
+                    result,
                     false,
                 );
             }
@@ -356,7 +452,7 @@ export class NodeResolver {
                   exports,
                   undefined,
                   kind,
-                  configuration,
+                  result,
                   false,
               )
             : undefined;
@@ -368,7 +464,7 @@ export class NodeResolver {
         key: string,
         map: Record<string, unknown>,
         kind: ResolutionKind,
-        configuration: string,
+        result: Resolution,
         imports: boolean,
     ): string | undefined {
         if (Object.hasOwn(map, key) && !key.includes("*"))
@@ -377,7 +473,7 @@ export class NodeResolver {
                 map[key],
                 undefined,
                 kind,
-                configuration,
+                result,
                 imports,
             );
         let best: string | undefined;
@@ -404,7 +500,7 @@ export class NodeResolver {
             map[best],
             match,
             kind,
-            configuration,
+            result,
             imports,
         );
     }
@@ -415,7 +511,7 @@ export class NodeResolver {
         target: unknown,
         match: string | undefined,
         kind: ResolutionKind,
-        configuration: string,
+        result: Resolution,
         imports: boolean,
     ): string | undefined {
         // Select before looking up a file or package. A missing target never
@@ -429,9 +525,16 @@ export class NodeResolver {
             // also load a bare builtin here, but require rejects its node: URL.
             if (this.isBuiltin?.(name))
                 return kind === "import" ? "node:" + name : undefined;
-            return this.resolvePackage(name, configuration, kind);
+            return this.resolvePackage(
+                name,
+                result.package!.path,
+                kind,
+                result,
+            );
         }
         const resolved = normalizePath(join(packageDirectory, name));
+        result.failure = "missing-entry";
+        result.reason = `Selected package target '${name}' was not found`;
         return this.fs.isFile(resolved) ? resolved : undefined;
     }
 

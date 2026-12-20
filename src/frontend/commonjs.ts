@@ -3,8 +3,21 @@ import { lex } from "./lexer.js";
 import { parse } from "./parser.js";
 import { lowerDynamicFunctions } from "./dynamic-functions.js";
 import { lowerLiteralEval } from "./eval-aot.js";
-import { CompileError } from "../diagnostics.js";
-import { NodeResolver, type NodeFileSystem } from "./node-resolution.js";
+import { position, type Span } from "../source.js";
+import {
+    CompileError,
+    type Diagnostic,
+    type ResolutionEvent,
+    resolutionMessage,
+    packageLabel,
+} from "../diagnostics.js";
+import {
+    NodeResolver,
+    PackageConfigError,
+    type Resolution,
+    type PackageIdentity,
+    type NodeFileSystem,
+} from "./node-resolution.js";
 import type { ModuleHost } from "./modules.js";
 
 /**
@@ -51,6 +64,11 @@ export const factorySuffix = "?commonjs";
 const requireSuffix = "?require";
 const synthesized = (path: string): boolean =>
     path.endsWith(factorySuffix) || path.endsWith(requireSuffix);
+
+const physicalPath = (path: string) =>
+    synthesized(path) || path.endsWith("?main")
+        ? path.slice(0, path.lastIndexOf("?"))
+        : path;
 
 const commonJsNames = [
     "require",
@@ -193,7 +211,18 @@ export function detectFormat(text: string): "module" | "commonjs" {
     }
 }
 
+interface RequireSite {
+    kind: "require" | "require.resolve";
+    specifier: string | null;
+    span: Span;
+}
+type RequireAnalysis = Pick<
+    CommonJsAnalysis,
+    "requires" | "resolves" | "sites"
+>;
+
 export interface CommonJsAnalysis {
+    sites: RequireSite[];
     /** Literal `require('x')` specifiers, in source order. */
     requires: string[];
     /** Literal `require.resolve('x')` specifiers. */
@@ -231,9 +260,7 @@ const requireCall = (node: A.Node | undefined): string | undefined => {
 
 /** The requires and exports of a CommonJS file. */
 export function analyzeCommonJs(program: A.Program): CommonJsAnalysis {
-    const requires: string[] = [],
-        resolves: string[] = [],
-        names: string[] = [],
+    const names: string[] = [],
         reexports: string[] = [];
     const add = (list: string[], value: string | undefined) => {
         if (value !== undefined && !list.includes(value)) list.push(value);
@@ -241,14 +268,11 @@ export function analyzeCommonJs(program: A.Program): CommonJsAnalysis {
     walk(program.body, (node) => {
         if (node.kind === "Call") {
             const call = node as A.Call;
-            add(requires, requireCall(call));
             const method = (object: string, name: string) =>
                 call.callee.kind === "Member" &&
                 call.callee.object.kind === "Identifier" &&
                 call.callee.object.name === object &&
                 stringOf(call.callee.property) === name;
-            if (method("require", "resolve"))
-                add(resolves, stringOf(call.arguments[0] as A.Node));
             // Object.defineProperty(exports, 'name', ...): TypeScript's re-exports and getters.
             if (
                 method("Object", "defineProperty") &&
@@ -292,13 +316,8 @@ export function analyzeCommonJs(program: A.Program): CommonJsAnalysis {
             }
         }
     });
-    // The literal requires through module.createRequire resolve from this file too.
-    const created = analyzeCreateRequire(program);
-    for (const specifier of created.requires) add(requires, specifier);
-    for (const specifier of created.resolves) add(resolves, specifier);
     return {
-        requires,
-        resolves,
+        ...analyzeCreateRequire(program, true),
         exportNames: names.filter((name) => name !== "default"),
         reexports,
     };
@@ -313,7 +332,8 @@ export function analyzeCommonJs(program: A.Program): CommonJsAnalysis {
  */
 export function analyzeCreateRequire(
     program: A.Program,
-): Pick<CommonJsAnalysis, "requires" | "resolves"> {
+    commonjs = false,
+): RequireAnalysis {
     const factories = new Set(["createRequire"]);
     for (const statement of program.body)
         if (
@@ -353,6 +373,8 @@ export function analyzeCreateRequire(
         }
     });
     const names = new Set<string>();
+    if (commonjs) names.add("require");
+    const sites: RequireSite[] = [];
     walk(program.body, (node) => {
         if (node.kind === "Var")
             for (const declaration of (node as A.Var).declarations)
@@ -379,17 +401,29 @@ export function analyzeCreateRequire(
         if (
             (callee.kind === "Identifier" && names.has(callee.name)) ||
             makesRequire(callee)
-        )
+        ) {
+            sites.push({
+                kind: "require",
+                specifier: specifier ?? null,
+                span: args[0]?.span ?? node.span,
+            });
             add(requires, specifier);
+        }
         if (
             callee.kind === "Member" &&
             callee.object.kind === "Identifier" &&
             names.has(callee.object.name) &&
             stringOf(callee.property) === "resolve"
-        )
+        ) {
+            sites.push({
+                kind: "require.resolve",
+                specifier: specifier ?? null,
+                span: args[0]?.span ?? node.span,
+            });
             add(resolves, specifier);
+        }
     });
-    return { requires, resolves };
+    return { requires, resolves, sites };
 }
 
 const reserved = new Set(
@@ -474,6 +508,8 @@ export function hostFileSystem(
 }
 
 export interface NodeHostOptions {
+    onResolution?(event: ResolutionEvent): void;
+    isUnavailableBuiltin?(specifier: string): boolean;
     /** Whether a specifier names a builtin module this target provides (`fs`, `node:path`, ...). */
     isBuiltin?(specifier: string): boolean;
     /** Text of files that need not exist on disk (the entry of a compile from source). */
@@ -501,18 +537,157 @@ export class NodeModuleHost implements ModuleHost {
         );
     }
 
+    // A first-discovery tree, independent of the graph's generated records.
+    private sources = new Map<string, string>();
+    private parents = new Map<string, string>();
+    private packages = new Map<string, PackageIdentity>();
+    private chain(path: string): string[] {
+        const seen = new Set<string>();
+        for (
+            let current: string | undefined = path;
+            current && !seen.has(current);
+            current = this.parents.get(current)
+        )
+            seen.add(current);
+        return [...seen].reverse();
+    }
+
+    private originalSpan(path: string, span: Span): Span {
+        const prefix = this.wrapperCache.get(path)?.prefix ?? 0;
+        return {
+            start: Math.max(0, span.start - prefix),
+            end: Math.max(0, span.end - prefix),
+        };
+    }
+
+    diagnostic(d: Diagnostic): Diagnostic {
+        const file = physicalPath(d.file);
+        if (!file.startsWith("/")) return d;
+        const chain = this.chain(file);
+        return {
+            ...d,
+            file,
+            span: d.file.endsWith(factorySuffix)
+                ? this.originalSpan(file, d.span)
+                : d.span,
+            ...(chain.length > 1 ? { importChain: chain } : {}),
+            importerPackage: this.packages.get(file),
+        };
+    }
+
+    request(
+        specifier: string | null,
+        referrer: string,
+        kind: ResolutionEvent["kind"],
+        span: Span,
+        builtin?: Resolution,
+    ): Resolution {
+        const importer = physicalPath(referrer);
+        if (
+            specifier !== null &&
+            (synthesized(specifier) ||
+                specifier.startsWith("nona:internal/") ||
+                (kind === "import" && synthesized(referrer)))
+        )
+            return builtin ?? { path: this.resolve(specifier, referrer) };
+        const requireCall = kind === "require" || kind === "require.resolve";
+        if (referrer.endsWith(factorySuffix))
+            span = this.originalSpan(importer, span);
+        let result: Resolution;
+        if (specifier === null)
+            result = {
+                reason: "Computed specifier. Only targets compiled into this program are available",
+            };
+        else if (builtin || this.options.isBuiltin?.(specifier))
+            result = builtin ?? { path: specifier };
+        else if (
+            specifier.startsWith("node:") ||
+            specifier.startsWith("nona:") ||
+            this.options.isUnavailableBuiltin?.(specifier)
+        )
+            result = {
+                failure: "unsupported-builtin",
+                reason: `Unsupported builtin '${specifier}' for this target`,
+            };
+        else if (
+            specifier.startsWith("/") &&
+            this.options.overrides?.has(specifier)
+        )
+            result = { path: specifier };
+        else
+            result = this.resolver.resolveRequest(
+                specifier,
+                importer,
+                requireCall ? "require" : "import",
+            );
+        if (result.path?.startsWith("/") && kind !== "require.resolve")
+            this.remember(importer, result.path, result.package);
+        this.options.onResolution?.({
+            ...result,
+            importer,
+            kind,
+            specifier,
+            span,
+            position: this.location(importer, span),
+            importChain: this.chain(importer),
+            importerPackage: this.packages.get(importer),
+        });
+        return result;
+    }
+
+    private location(path: string, span: Span) {
+        const wrapper = this.wrapperCache.get(path);
+        const source =
+            this.options.overrides?.get(path) ??
+            this.sources.get(path) ??
+            wrapper?.program.source?.slice(wrapper.prefix);
+        return source !== undefined && span.start <= source.length
+            ? position(source, span.start)
+            : undefined;
+    }
+
+    private remember(
+        importer: string,
+        path: string,
+        pkg?: PackageIdentity,
+    ): void {
+        if (
+            this.options.overrides?.has(path) ||
+            this.parents.has(path) ||
+            importer === path
+        )
+            return;
+        this.parents.set(path, importer);
+        const parent = this.packages.get(importer);
+        if (
+            !pkg &&
+            parent &&
+            path.startsWith(parent.path.slice(0, -"package.json".length))
+        )
+            pkg = parent;
+        if (pkg) this.packages.set(path, pkg);
+    }
+
     private text(path: string): string | undefined {
-        return this.options.overrides?.get(path) ?? this.fs.read(path);
+        const text = this.options.overrides?.get(path) ?? this.fs.read(path);
+        if (text !== undefined && this.options.onResolution)
+            this.sources.set(path, text);
+        return text;
     }
 
     format(path: string): ModuleFormat {
         let format = this.formats.get(path);
         if (format === undefined) {
             const text = this.text(path);
-            format =
-                text === undefined
-                    ? "module"
-                    : moduleFormat(path, text, this.resolver);
+            try {
+                format =
+                    text === undefined
+                        ? "module"
+                        : moduleFormat(path, text, this.resolver);
+            } catch (error) {
+                if (!(error instanceof PackageConfigError)) throw error;
+                fail(error.message, path);
+            }
             this.formats.set(path, format);
         }
         return format;
@@ -547,10 +722,7 @@ export class NodeModuleHost implements ModuleHost {
         return this.factoryProgram(path.slice(0, -factorySuffix.length));
     }
 
-    private moduleRequires = new Map<
-        string,
-        Pick<CommonJsAnalysis, "requires" | "resolves">
-    >();
+    private moduleRequires = new Map<string, RequireAnalysis>();
     /**
      * The text of an ES module, with an import of its require table record
      * when it requires modules through module.createRequire. The import goes
@@ -570,7 +742,12 @@ export class NodeModuleHost implements ModuleHost {
             }
             this.moduleRequires.set(path, analysis);
         }
-        if (!analysis.requires.length && !analysis.resolves.length) return text;
+        if (!analysis.requires.length && !analysis.resolves.length) {
+            for (const site of analysis.sites)
+                this.request(null, path, site.kind, site.span);
+            return text;
+        }
+        this.sources.set(path, text);
         return text + `\nimport ${JSON.stringify(path + requireSuffix)};\n`;
     }
 
@@ -586,6 +763,7 @@ export class NodeModuleHost implements ModuleHost {
             analysis =
                 this.format(path) === "json"
                     ? {
+                          sites: [],
                           requires: [],
                           resolves: [],
                           exportNames: [],
@@ -651,8 +829,15 @@ export class NodeModuleHost implements ModuleHost {
         const analysis = this.analysis(path),
             names = [...analysis.exportNames];
         for (const specifier of analysis.reexports) {
-            const target = this.resolver.resolve(specifier, path, "require");
+            if (this.options.isBuiltin?.(specifier)) continue;
+            const resolution = this.resolver.resolveRequest(
+                    specifier,
+                    path,
+                    "require",
+                ),
+                target = resolution.path;
             if (target === undefined) continue;
+            this.remember(path, target, resolution.package);
             const format = this.format(target);
             if (format === "commonjs")
                 for (const name of this.exportNames(target, seen))
@@ -709,12 +894,7 @@ export class NodeModuleHost implements ModuleHost {
                         : undefined;
                 if (source === undefined || this.options.isBuiltin?.(source))
                     continue;
-                let resolved: string | undefined;
-                try {
-                    resolved = this.resolve(source, module);
-                } catch {
-                    resolved = undefined;
-                }
+                const resolved = this.resolve(source, module);
                 if (resolved !== undefined && visit(resolved)) return true;
             }
             return false;
@@ -728,28 +908,54 @@ export class NodeModuleHost implements ModuleHost {
      * The imports and the `require` table entries of a file. Each entry tells
      * how the required file is reached: its own factory (0), as an ES module
      * namespace (1), as a builtin (2) or as an ES module graph with
-     * top-level await (3), which require() rejects.
+     * top-level await (3), which require() rejects. A failed lookup (4)
+     * keeps its explanation for require() and require.resolve() to throw.
      */
     private requireTable(
         path: string,
-        analysis: Pick<CommonJsAnalysis, "requires" | "resolves">,
+        analysis: RequireAnalysis,
     ): { imports: string[]; entries: string[] } {
         const imports: string[] = [],
             entries: string[] = [];
+        const sites = new Map<string, Span>();
+        for (const site of analysis.sites) {
+            const span = this.originalSpan(path, site.span);
+            if (site.specifier === null)
+                this.request(null, path, site.kind, span);
+            else if (
+                !sites.has(site.specifier) &&
+                (site.kind === "require" ||
+                    !analysis.requires.includes(site.specifier))
+            )
+                sites.set(site.specifier, span);
+        }
         const target = (
             specifier: string,
+            kind: RequireSite["kind"],
         ):
             | { path: string; kind: 0 | 1 | 2 | 3; native: string }
             | undefined => {
+            const span = sites.get(specifier)!;
+            const result = this.request(specifier, path, kind, span);
+            const resolved = result.path;
+            if (resolved === undefined) {
+                // Failed lookups remain catchable. Never import an unsupported target.
+                const where = this.location(path, span);
+                const detail = [
+                    where &&
+                        `${nativePath(path)}:${where.line}:${where.column}`,
+                    packageLabel(this.packages.get(path)),
+                    resolutionMessage(result),
+                ]
+                    .filter(Boolean)
+                    .join(": ");
+                entries.push(
+                    `[${JSON.stringify(specifier)}, [${JSON.stringify(detail)}, undefined, 4]]`,
+                );
+                return undefined;
+            }
             if (this.options.isBuiltin?.(specifier))
                 return { path: specifier, kind: 2, native: specifier };
-            let resolved: string | undefined;
-            try {
-                resolved = this.resolver.resolve(specifier, path, "require");
-            } catch {
-                resolved = undefined;
-            }
-            if (resolved === undefined) return undefined;
             const format = this.format(resolved);
             if (format === "module" && this.hasTopLevelAwait(resolved))
                 return {
@@ -766,7 +972,7 @@ export class NodeModuleHost implements ModuleHost {
                   };
         };
         analysis.requires.forEach((specifier, index) => {
-            const found = target(specifier);
+            const found = target(specifier, "require");
             if (!found) return;
             // An ES module graph with top-level await is not imported: its
             // require() throws ERR_REQUIRE_ASYNC_MODULE before it runs.
@@ -796,7 +1002,7 @@ export class NodeModuleHost implements ModuleHost {
         });
         for (const specifier of analysis.resolves) {
             if (analysis.requires.includes(specifier)) continue;
-            const found = target(specifier);
+            const found = target(specifier, "require.resolve");
             if (found)
                 entries.push(
                     `[${JSON.stringify(specifier)}, [${JSON.stringify(found.native)}, undefined, ${found.kind}]]`,
@@ -819,6 +1025,7 @@ export class NodeModuleHost implements ModuleHost {
     /** The record that registers an ES module's createRequire table. */
     private requireTableProgram(path: string): A.Program {
         const analysis = this.moduleRequires.get(path) ?? {
+            sites: [],
             requires: [],
             resolves: [],
         };

@@ -6,6 +6,7 @@
 Nona 0.38.0 — JavaScript subset to native executables
 Usage: nona build <input.js|package directory> -o <output> [--target win32-x64|linux-x64|linux-arm64|win32-arm64|darwin-x64|darwin-arm64|freebsd-x64|openbsd-x64] [--module]
        [--conditions name]... [--full-runtime] [--link part,...] [--print-link]
+       [--trace-resolution] [--dependency-report]
        [--call-stats] [--coverage dir] [--print-asm]
        [--subsystem console|windows] [--icon app.ico] [--manifest app.manifest]
        [--version-info version.json]
@@ -19,7 +20,7 @@ Usage: nona build <input.js|package directory> -o <output> [--target win32-x64|l
 
 | Параметр             | Значение                                 | Описание                                                                                                                                                                                                                                                                                 |
 | -------------------- | ---------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `-o`                 | путь                                     | Выходной файл. Обязателен. Недостающие каталоги создаются.                                                                                                                                                                                                                               |
+| `-o`                 | путь                                     | Выходной файл. Необязателен с `--print-asm`, `--print-link`, `--dependency-report`                                                                                                                                                                                                       |
 | `--target`           | [Платформы](/reference/native-platforms) | PE32+, ELF64 или Mach-O64; по умолчанию ОС и CPU хоста.                                                                                                                                                                                                                                  |
 | `--module`           | —                                        | Компилировать вход как ES-модуль. Файлы с окончанием `.mjs` — модули автоматически.                                                                                                                                                                                                      |
 | `--conditions`, `-C` | имя                                      | Добавить условие `exports`/`imports` из package.json; оно проверяется раньше собственных условий Nona (`nona`, `node`, `import` или `require`, `default`). Можно писать и `--conditions=name`. Параметр можно повторять. См. [пакеты npm](/reference/npm#resolution).                    |
@@ -32,6 +33,8 @@ Usage: nona build <input.js|package directory> -o <output> [--target win32-x64|l
 | `--version-info`     | файл JSON                                | Встроить сведения о версии (`FileVersion`, `ProductVersion`, `ProductName`, `FileDescription`, `CompanyName`, `LegalCopyright`, `OriginalFilename`, `InternalName`, `Comments`). Только `win32-x64`.                                                                                     |
 | `--help`             | —                                        | Вывести синтаксис.                                                                                                                                                                                                                                                                       |
 | `--version`          | —                                        | Вывести версию компилятора.                                                                                                                                                                                                                                                              |
+
+`--trace-resolution` выводит ход поиска модулей в stderr. `--dependency-report` выводит отчёт о зависимостях в формате JSON в stdout.
 
 Каждый параметр, кроме `--conditions`, можно указать один раз. Форматы ресурсов описаны в разделе [Исполняемые файлы Windows](/ru/reference/windows-executables).
 

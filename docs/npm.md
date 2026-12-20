@@ -82,6 +82,46 @@ module graph. Unlike Node, Nona never searches the installed packages at
 run time. An unresolved `import()` returns a promise that rejects with
 `ERR_MODULE_NOT_FOUND`. Error messages and stack traces can differ from Node.
 
+## Inspecting a build
+
+```sh
+nona build app.mjs -C development --trace-resolution -o app
+nona build app.mjs -C development --dependency-report > dependencies.json
+```
+
+Use `--trace-resolution` to see the importing file, line and column, request
+kind, selected target or reason for failure, and package name and version
+when available. The trace goes to stderr. Static import errors also show
+the first import chain from the entry without requiring a flag. Source
+errors keep their original diagnostic codes and positions, including in
+wrapped CommonJS files.
+
+`--dependency-report` prints one JSON object to stdout. It runs the same
+compilation, with an optional `-o` for the executable. It can accompany a
+trace but cannot share stdout with `--print-asm` or `--print-link`.
+
+- `entry`, `target`, `conditions` and `ok` describe the compilation. The
+  request kind adds either `import` or `require` to the listed conditions.
+  A compilation error includes `diagnostics`, returns a failing exit status
+  and can leave a partial graph. Argument and input errors can occur before
+  compilation starts.
+- `inputs` lists distinct native paths successfully read by the build,
+  including package manifests, resolution-only reads and CLI resources.
+  Failed probes, builtins and generated records are excluded.
+- `requests` describes source lookups in graph discovery order. Each has
+  an `importer`, `importChain`, `kind`, `specifier` and zero-based UTF-16
+  `span`. Positions use one-based lines and columns. Graph paths use
+  slashes, including `/C:/` on Windows. A lookup can include a resolved
+  `path`, `package`, `importerPackage` or a `failure` and `reason`.
+  Repeated literal lookups can share one entry. The compiler API exposes
+  these decisions via `onResolution` on the default Node host.
+
+A computed request has a null specifier. Its value is known only at run
+time. Use a literal request in the same file to include a possible target.
+A failed `require`, `require.resolve` or `import()` lookup in the report
+does not by itself fail the build. For example, a guarded native addon load
+can choose a JavaScript fallback. Nona never loads a `.node` binary.
+
 ## CommonJS and ES modules
 
 A file is CommonJS or an ES module by these rules, in order:

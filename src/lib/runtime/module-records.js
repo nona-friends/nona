@@ -280,7 +280,16 @@
             try {
                 if (target === undefined) {
                     var missing = new Error(
-                        "Cannot find module '" + text + "'",
+                        "Cannot find module '" +
+                            text +
+                            "'" +
+                            (record
+                                ? " from " +
+                                  (record.path.slice(-9) === "?commonjs"
+                                      ? record.path.slice(0, -9)
+                                      : record.path)
+                                : "") +
+                            ". Check the specifier and include the target at build time",
                     );
                     missing.code = "ERR_MODULE_NOT_FOUND";
                     throw missing;

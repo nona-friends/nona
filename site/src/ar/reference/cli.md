@@ -6,6 +6,7 @@
 Nona 0.38.0 — JavaScript subset to native executables
 Usage: nona build <input.js|package directory> -o <output> [--target win32-x64|linux-x64|linux-arm64|win32-arm64|darwin-x64|darwin-arm64|freebsd-x64|openbsd-x64] [--module]
        [--conditions name]... [--full-runtime] [--link part,...] [--print-link]
+       [--trace-resolution] [--dependency-report]
        [--call-stats] [--coverage dir] [--print-asm]
        [--subsystem console|windows] [--icon app.ico] [--manifest app.manifest]
        [--version-info version.json]
@@ -19,7 +20,7 @@ Usage: nona build <input.js|package directory> -o <output> [--target win32-x64|l
 
 | الخيار               | القيمة                                          | الوصف                                                                                                                                                                                                                                |
 | -------------------- | ----------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `-o`                 | مسار                                            | ملف الناتج. إلزامي. تُنشأ المجلدات الناقصة.                                                                                                                                                                                          |
+| `-o`                 | مسار                                            | ملف الناتج. اختياري مع `--print-asm`, `--print-link`, `--dependency-report`                                                                                                                                                          |
 | `--target`           | [Native platforms](/reference/native-platforms) | PE32+, ELF64 or Mach-O64; default: host OS and CPU.                                                                                                                                                                                  |
 | `--module`           | —                                               | ترجمة المدخل كوحدة ES. المدخلات المنتهية بـ `.mjs` وحدات تلقائيًا.                                                                                                                                                                   |
 | `--conditions`, `-C` | اسم                                             | إضافة شرط `exports`/`imports` من package.json يُجرَّب قبل شروط Nona نفسها (`nona` و`node` و`import` أو `require` و`default`)؛ وتعمل الصيغة `--conditions=name` أيضًا. يمكن تكراره. راجع [حزم npm](/reference/npm#resolution).        |
@@ -32,6 +33,8 @@ Usage: nona build <input.js|package directory> -o <output> [--target win32-x64|l
 | `--version-info`     | ملف JSON                                        | تضمين معلومات الإصدار (`FileVersion` و`ProductVersion` و`ProductName` و`FileDescription` و`CompanyName` و`LegalCopyright` و`OriginalFilename` و`InternalName` و`Comments`). للمنصة `win32-x64` فقط.                                  |
 | `--help`             | —                                               | طباعة الصيغة العامة.                                                                                                                                                                                                                 |
 | `--version`          | —                                               | طباعة إصدار المترجم.                                                                                                                                                                                                                 |
+
+يعرض `--trace-resolution` خطوات البحث عن الوحدات في stderr. يطبع `--dependency-report` تقرير التبعيات بصيغة JSON في stdout.
 
 يمكن أن يظهر كل خيار مرة واحدة باستثناء `--conditions`. راجع [الملفات التنفيذية لـ Windows](/ar/reference/windows-executables) لمعرفة صيغ الموارد.
 

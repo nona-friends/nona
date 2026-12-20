@@ -6,6 +6,7 @@
 Nona 0.38.0 — JavaScript subset to native executables
 Usage: nona build <input.js|package directory> -o <output> [--target win32-x64|linux-x64|linux-arm64|win32-arm64|darwin-x64|darwin-arm64|freebsd-x64|openbsd-x64] [--module]
        [--conditions name]... [--full-runtime] [--link part,...] [--print-link]
+       [--trace-resolution] [--dependency-report]
        [--call-stats] [--coverage dir] [--print-asm]
        [--subsystem console|windows] [--icon app.ico] [--manifest app.manifest]
        [--version-info version.json]
@@ -19,7 +20,7 @@ L’exécutable `nona` publié accepte ces arguments. Depuis un clone du dépôt
 
 | Option               | Valeur                                          | Description                                                                                                                                                                                                                                                                                                                    |
 | -------------------- | ----------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `-o`                 | chemin                                          | Fichier de sortie. Obligatoire. Les répertoires manquants sont créés.                                                                                                                                                                                                                                                          |
+| `-o`                 | chemin                                          | Fichier de sortie. Facultatif avec `--print-asm`, `--print-link`, `--dependency-report`                                                                                                                                                                                                                                        |
 | `--target`           | [Native platforms](/reference/native-platforms) | PE32+, ELF64 or Mach-O64; default: host OS and CPU.                                                                                                                                                                                                                                                                            |
 | `--module`           | —                                               | Compile l’entrée comme un module ES. Les entrées se terminant par `.mjs` sont automatiquement des modules.                                                                                                                                                                                                                     |
 | `--conditions`, `-C` | nom                                             | Ajoute une condition `exports`/`imports` de package.json, essayée avant celles de Nona (`nona`, `node`, `import` ou `require`, `default`) ; `--conditions=name` fonctionne aussi. Peut être répétée. Voir [paquets npm](/reference/npm#resolution).                                                                            |
@@ -32,6 +33,8 @@ L’exécutable `nona` publié accepte ces arguments. Depuis un clone du dépôt
 | `--version-info`     | fichier JSON                                    | Intègre des informations de version (`FileVersion`, `ProductVersion`, `ProductName`, `FileDescription`, `CompanyName`, `LegalCopyright`, `OriginalFilename`, `InternalName`, `Comments`). `win32-x64` uniquement.                                                                                                              |
 | `--help`             | —                                               | Affiche le synopsis.                                                                                                                                                                                                                                                                                                           |
 | `--version`          | —                                               | Affiche la version du compilateur.                                                                                                                                                                                                                                                                                             |
+
+`--trace-resolution` affiche la recherche des modules sur stderr. `--dependency-report` écrit le rapport de dépendances au format JSON sur stdout.
 
 Chaque option, sauf `--conditions`, ne peut apparaître qu’une fois. Voir [Exécutables Windows](/fr/reference/windows-executables) pour les formats des ressources.
 

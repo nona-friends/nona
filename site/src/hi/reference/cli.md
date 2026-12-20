@@ -6,6 +6,7 @@
 Nona 0.38.0 — JavaScript subset to native executables
 Usage: nona build <input.js|package directory> -o <output> [--target win32-x64|linux-x64|linux-arm64|win32-arm64|darwin-x64|darwin-arm64|freebsd-x64|openbsd-x64] [--module]
        [--conditions name]... [--full-runtime] [--link part,...] [--print-link]
+       [--trace-resolution] [--dependency-report]
        [--call-stats] [--coverage dir] [--print-asm]
        [--subsystem console|windows] [--icon app.ico] [--manifest app.manifest]
        [--version-info version.json]
@@ -19,7 +20,7 @@ Usage: nona build <input.js|package directory> -o <output> [--target win32-x64|l
 
 | विकल्प               | मान                                             | विवरण                                                                                                                                                                                                                                                                   |
 | -------------------- | ----------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `-o`                 | पाथ                                             | आउटपुट फ़ाइल। ज़रूरी। ग़ायब डायरेक्टरी बना दी जाती हैं।                                                                                                                                                                                                                 |
+| `-o`                 | पाथ                                             | आउटपुट फ़ाइल। इनमें से किसी भी विकल्प के साथ वैकल्पिक `--print-asm`, `--print-link`, `--dependency-report`                                                                                                                                                              |
 | `--target`           | [Native platforms](/reference/native-platforms) | PE32+, ELF64 or Mach-O64; default: host OS and CPU.                                                                                                                                                                                                                     |
 | `--module`           | —                                               | इनपुट को ES मॉड्यूल के रूप में कंपाइल करें। `.mjs` पर ख़त्म होने वाले इनपुट अपने आप मॉड्यूल होते हैं।                                                                                                                                                                   |
 | `--conditions`, `-C` | नाम                                             | package.json की एक `exports`/`imports` कंडीशन जोड़ें, जिसे Nona की अपनी कंडीशनों (`nona`, `node`, `import` या `require`, `default`) से पहले आज़माया जाता है; `--conditions=name` भी काम करता है। कई बार दिया जा सकता है। देखें [npm पैकेज](/reference/npm#resolution)।  |
@@ -32,6 +33,8 @@ Usage: nona build <input.js|package directory> -o <output> [--target win32-x64|l
 | `--version-info`     | JSON फ़ाइल                                      | वर्ज़न जानकारी जोड़ें (`FileVersion`, `ProductVersion`, `ProductName`, `FileDescription`, `CompanyName`, `LegalCopyright`, `OriginalFilename`, `InternalName`, `Comments`)। केवल `win32-x64`।                                                                           |
 | `--help`             | —                                               | सारांश छापें।                                                                                                                                                                                                                                                           |
 | `--version`          | —                                               | कंपाइलर का वर्ज़न छापें।                                                                                                                                                                                                                                                |
+
+`--trace-resolution` मॉड्यूल की खोज का विवरण stderr पर लिखता है। `--dependency-report` निर्भरताओं की रिपोर्ट JSON में stdout पर लिखता है।
 
 `--conditions` को छोड़कर हर विकल्प एक बार ही आ सकता है। रिसोर्स फ़ॉर्मैट के लिए [Windows एक्ज़ीक्यूटेबल](/hi/reference/windows-executables) देखें।
 

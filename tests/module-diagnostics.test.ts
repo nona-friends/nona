@@ -1,8 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, dirname } from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { compile } from "../src/compiler.js";
@@ -60,7 +60,7 @@ test("the command line positions a module error in the module", () => {
         assert.equal(run.status, 1);
         assert.equal(
             run.stderr,
-            `${join(directory, "lib.mjs")}:3:3 E_LEX: Unsupported character "@"\n`,
+            `${join(directory, "lib.mjs")}:3:3 E_LEX: Unsupported character "@"\n  Import chain: ${join(directory, "app.mjs")} -> ${join(directory, "lib.mjs")}\n`,
         );
         // An error in the entry module is reported under the name it was given.
         writeFileSync(join(directory, "bad.mjs"), "let x = 1;\nlet x = 2;\n");
@@ -71,6 +71,124 @@ test("the command line positions a module error in the module", () => {
         );
         assert.equal(entry.status, 1);
         assert.match(entry.stderr, /^bad\.mjs:2:5 E_/);
+    } finally {
+        removeTemporaryDirectory(directory);
+    }
+});
+
+test("nested resolution failures keep package identity and the original specifier across a cycle", () => {
+    const directory = mkdtempSync(join(tmpdir(), "nona-chain-"));
+    try {
+        const put = (name: string, source: string) => {
+            const path = join(directory, name);
+            mkdirSync(dirname(path), { recursive: true });
+            writeFileSync(path, source);
+            return path;
+        };
+        const entry = put("app.mjs", "import 'outer';");
+        const first = put(
+            "node_modules/outer/index.mjs",
+            "import './nested.mjs';",
+        );
+        put(
+            "node_modules/outer/package.json",
+            JSON.stringify({
+                name: "outer",
+                version: "1.2.3",
+                main: "index.mjs",
+            }),
+        );
+        put(
+            "node_modules/dep/package.json",
+            JSON.stringify({
+                name: "dep",
+                version: "2.0.0",
+                exports: { "./private": null, ".": "./gone.mjs" },
+            }),
+        );
+        put("node_modules/bad/package.json", "{");
+        put("node_modules/outer/addon.node", "@ invalid binary");
+        for (const [id, failure, reason] of [
+            ["dep/private", "blocked-exports", /dep@2\.0\.0.*exports.*private/],
+            ["dep", "missing-entry", /dep@2\.0\.0.*gone\.mjs/],
+            [
+                "missing-dependency-777",
+                "missing-package",
+                /installed dependencies/,
+            ],
+            [
+                "bad",
+                "invalid-config",
+                /Invalid package configuration.*bad\/package.json/,
+            ],
+            [
+                "nona:win32/settings",
+                "unavailable-builtin",
+                /requires Windows x64/,
+            ],
+            ["node:unavailable", "unsupported-builtin", /Unsupported builtin/],
+            ["./addon", "native-addon", /Native addon.*addon\.node/],
+        ] as const) {
+            const source = `import './index.mjs';\nexport * from\n  '${id}';`;
+            const nested = put("node_modules/outer/nested.mjs", source);
+            const result = compile("import 'outer';", {
+                fileName: entry,
+                module: true,
+                target: "linux-x64",
+            });
+            if (result.ok) assert.fail(id);
+            const d = result.diagnostics[0]!;
+            assert.equal(
+                d.code,
+                failure === "unavailable-builtin"
+                    ? "E_HOST_MODULE"
+                    : "E_MODULE",
+                d.message,
+            );
+            assert.equal(d.file, nested);
+            assert.deepEqual(d.importChain, [entry, first, nested]);
+            assert.equal(d.importerPackage?.name, "outer");
+            assert.equal(d.importerPackage?.version, "1.2.3");
+            assert.equal(d.resolution?.failure, failure);
+            assert.match(d.message, reason);
+            assert.equal(source.slice(d.span.start, d.span.end), `'${id}'`);
+        }
+    } finally {
+        removeTemporaryDirectory(directory);
+    }
+});
+
+test("CommonJS re-exports retain original package locations for source and binding errors", () => {
+    const directory = mkdtempSync(join(tmpdir(), "nona-cjs-error-"));
+    try {
+        const entry = join(directory, "app.mjs"),
+            pkg = join(directory, "node_modules", "broken");
+        mkdirSync(pkg, { recursive: true });
+        writeFileSync(
+            join(pkg, "package.json"),
+            JSON.stringify({ name: "broken", version: "3.1.0" }),
+        );
+        const index = join(pkg, "index.js"),
+            leaf = join(pkg, "leaf.cjs");
+        writeFileSync(index, "module.exports = require('./leaf.cjs');");
+        for (const [code, source, token] of [
+            ["E_LEX", "exports.x = 1;\n  @", "@"],
+            ["E_BIND", "'use strict';\nwith ({}) {}", "with"],
+        ] as const) {
+            writeFileSync(leaf, source);
+            const result = compile("import 'broken';", {
+                fileName: entry,
+                module: true,
+                target: "linux-x64",
+            });
+            if (result.ok) assert.fail(code);
+            const d = result.diagnostics[0]!;
+            assert.equal(d.code, code, d.message);
+            assert.equal(d.file, leaf);
+            assert.deepEqual(d.importChain, [entry, index, leaf]);
+            assert.equal(d.importerPackage?.version, "3.1.0");
+            assert.equal(d.span.start, source.indexOf(token));
+        }
     } finally {
         removeTemporaryDirectory(directory);
     }

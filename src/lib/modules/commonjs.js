@@ -17,7 +17,7 @@ function invalidArgument(name, value) {
     return error;
 }
 
-function notFound(id, module) {
+function notFound(id, module, reason) {
     const stack = [];
     for (let current = module; current; current = current.parent)
         stack.push(current.filename);
@@ -25,7 +25,10 @@ function notFound(id, module) {
         "Cannot find module '" +
             id +
             "'\nRequire stack:\n- " +
-            stack.join("\n- "),
+            stack.join("\n- ") +
+            "\n" +
+            (reason ||
+                "No compiled target for this request. Include a literal require() in this file"),
     );
     error.code = "MODULE_NOT_FOUND";
     error.requireStack = stack;
@@ -104,6 +107,8 @@ function makeRequire(record, module) {
             throw error;
         }
         const entry = record.table.get(id);
+        if (entry !== undefined && entry[2] === 4)
+            throw notFound(id, module, entry[0]);
         if (entry !== undefined && entry[2] === 3)
             throw asyncModule(entry[0], module);
         if (entry === undefined || entry[1] === undefined)
@@ -119,6 +124,7 @@ function makeRequire(record, module) {
         if (typeof id !== "string") throw invalidArgument("request", id);
         const entry = record.table.get(id);
         if (entry === undefined) throw notFound(id, module);
+        if (entry[2] === 4) throw notFound(id, module, entry[0]);
         return entry[0];
     };
     require.resolve.paths = function paths(id) {

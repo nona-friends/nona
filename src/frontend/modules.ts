@@ -1,7 +1,9 @@
 import { lowerDynamicFunctions } from "./dynamic-functions.js";
 import { lowerLiteralEval } from "./eval-aot.js";
 import { boundNames, collectDeclarations } from "./declarations.js";
-import { CompileError } from "../diagnostics.js";
+import type { Resolution } from "./node-resolution.js";
+import type { Span } from "../source.js";
+import { CompileError, resolutionMessage } from "../diagnostics.js";
 import type * as A from "./ast.js";
 import {
     collectSourceUsage,
@@ -34,6 +36,14 @@ export interface ModuleRecord {
 /** Host hooks. Paths are canonical, '/'-separated strings chosen by the host. */
 export interface ModuleHost {
     resolve(specifier: string, referrer: string): string | undefined;
+    /** Resolve an actual source request, separately from synthetic graph edges and builtin planning. */
+    request?(
+        specifier: string | null,
+        referrer: string,
+        kind: "import" | "import()",
+        span: Span,
+        builtin?: Resolution,
+    ): Resolution;
     read(path: string): string | undefined;
     /** Specifiers a computed import() in the referrer may name; these modules are compiled in. */
     candidates?(referrer: string): string[];
@@ -46,7 +56,11 @@ export interface ModuleHost {
     program?(path: string): A.Program | undefined;
 }
 
-function fail(message: string, path: string, node?: A.Node): never {
+function fail(
+    message: string,
+    path: string,
+    node?: Pick<A.Node, "span">,
+): never {
     throw new CompileError([
         {
             code: "E_MODULE",
@@ -850,7 +864,20 @@ function checkModuleNames(ast: A.Program, path: string): void {
     }
 }
 
-export function moduleRequests(ast: Pick<A.Program, "body">): {
+export interface RequestSites {
+    static: Map<string, Span>;
+    dynamic: Map<string, Span>;
+    computed: Span[];
+}
+
+export function requestSites(): RequestSites {
+    return { static: new Map(), dynamic: new Map(), computed: [] };
+}
+
+export function moduleRequests(
+    ast: Pick<A.Program, "body">,
+    sites?: RequestSites,
+): {
     static: string[];
     dynamic: string[];
     computed: boolean;
@@ -859,24 +886,36 @@ export function moduleRequests(ast: Pick<A.Program, "body">): {
         dynamics: string[] = [];
     let computed = false;
     for (const statement of ast.body) {
-        if (statement.kind === "Import") statics.push(statement.source);
-        if (statement.kind === "Export" && statement.source !== undefined)
+        if (
+            (statement.kind === "Import" || statement.kind === "Export") &&
+            statement.source !== undefined
+        ) {
             statics.push(statement.source);
+            if (sites && !sites.static.has(statement.source))
+                sites.static.set(
+                    statement.source,
+                    statement.specifierSpan ?? statement.span,
+                );
+        }
     }
     walk(ast.body, (node) => {
         if (node.kind !== "ImportCall") return;
-        const argument = (node as A.ImportCall).argument;
-        if (argument.kind === "Literal" && typeof argument.value === "string")
-            dynamics.push(argument.value);
-        else if (
-            argument.kind === "Template" &&
-            argument.expressions.length === 0
-        )
-            dynamics.push(argument.quasis[0]!);
-        else if (!(
+        const { argument, requireSync } = node as A.ImportCall;
+        const specifier =
             argument.kind === "Literal" && typeof argument.value === "string"
-        ))
+                ? argument.value
+                : argument.kind === "Template" &&
+                    argument.expressions.length === 0
+                  ? argument.quasis[0]
+                  : undefined;
+        if (specifier !== undefined) {
+            dynamics.push(specifier);
+            if (sites && !requireSync && !sites.dynamic.has(specifier))
+                sites.dynamic.set(specifier, argument.span);
+        } else {
             computed = true;
+            sites?.computed.push(argument.span);
+        }
     });
     return { static: statics, dynamic: dynamics, computed };
 }
@@ -891,7 +930,11 @@ export function loadModuleGraph(
     entrySource: string | null,
     host: ModuleHost,
     scriptRequests: string[] = [],
-    options: { deferBuiltinUsage?: boolean } = {},
+    options: {
+        deferBuiltinUsage?: boolean;
+        scriptSites?: RequestSites;
+        scriptTargets?: Map<string, string>;
+    } = {},
 ): ModuleRecord[] {
     const records: ModuleRecord[] = [],
         byPath = new Map<string, ModuleRecord>();
@@ -949,7 +992,11 @@ export function loadModuleGraph(
         };
         records.push(record);
         byPath.set(path, record);
-        const requests = moduleRequests(ast);
+        const sites = requestSites();
+        const requests = moduleRequests(ast, sites);
+        if (!builtinAliases)
+            for (const span of sites.computed)
+                host.request?.(null, path, "import()", span);
         const dynamics = [
             ...requests.dynamic,
             ...(requests.computed ? (host.candidates?.(path) ?? []) : []),
@@ -959,10 +1006,37 @@ export function loadModuleGraph(
             ...requests.static.map((s) => [s, true] as const),
             ...dynamics.map((s) => [s, false] as const),
         ]) {
-            const resolved = host.resolve(specifier, path);
+            const span = (isStatic ? sites.static : sites.dynamic).get(
+                specifier,
+            );
+            const result: Resolution =
+                span && !builtinAliases && host.request
+                    ? host.request(
+                          specifier,
+                          path,
+                          isStatic ? "import" : "import()",
+                          span,
+                      )
+                    : { path: host.resolve(specifier, path) };
+            const resolved = result.path;
             if (resolved === undefined) {
-                if (isStatic)
-                    fail(`Cannot resolve module '${specifier}'`, path);
+                if (isStatic) {
+                    const reason = resolutionMessage(result);
+                    throw new CompileError([
+                        {
+                            code:
+                                result.failure === "unavailable-builtin"
+                                    ? "E_HOST_MODULE"
+                                    : "E_MODULE",
+                            file: path,
+                            span: span ?? ast.span,
+                            message:
+                                `Cannot resolve module '${specifier}'` +
+                                (reason ? ": " + reason : ""),
+                            resolution: result,
+                        },
+                    ]);
+                }
                 continue;
             }
             let target = byPath.get(resolved);
@@ -973,6 +1047,7 @@ export function loadModuleGraph(
                         fail(
                             `Cannot read module '${specifier}' (${resolved})`,
                             path,
+                            span ? { span } : undefined,
                         );
                     continue;
                 }
@@ -989,8 +1064,14 @@ export function loadModuleGraph(
     if (entrySource !== null) load(entryPath, entrySource);
     // Supplemental targets for a classic script or module harness stay lazy.
     for (const specifier of scriptRequests) {
-        const resolved = host.resolve(specifier, entryPath);
-        if (resolved === undefined || byPath.has(resolved)) continue;
+        const span = options.scriptSites?.dynamic.get(specifier);
+        const resolved =
+            span && host.request
+                ? host.request(specifier, entryPath, "import()", span).path
+                : host.resolve(specifier, entryPath);
+        if (resolved === undefined) continue;
+        options.scriptTargets?.set(specifier, resolved);
+        if (byPath.has(resolved)) continue;
         const text = host.read(resolved);
         if (text !== undefined) load(resolved, text, true);
     }

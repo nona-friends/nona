@@ -791,11 +791,13 @@ class Parser {
         if (this.at("import") && next !== "(" && next !== ".") {
             this.take();
             if (this.token.kind === "string") {
-                const source = this.moduleSpecifier();
+                const specifierSpan = this.token.span,
+                    source = this.moduleSpecifier();
                 this.semi();
                 return {
                     kind: "Import",
                     source,
+                    specifierSpan,
                     specifiers: [],
                     span: this.span(start),
                 };
@@ -855,13 +857,15 @@ class Parser {
                 }
                 if (!this.at("from")) this.error("Expected 'from'");
                 this.take();
-                const source = this.moduleSpecifier();
+                const specifierSpan = this.token.span,
+                    source = this.moduleSpecifier();
                 this.semi();
                 return {
                     kind: "Export",
                     star: true,
                     ...(namespace === undefined ? {} : { namespace }),
                     source,
+                    specifierSpan,
                     span: this.span(start),
                 };
             }
@@ -956,9 +960,11 @@ class Parser {
                     if (!this.match(",")) break;
                 }
                 this.need("}");
-                let source: string | undefined;
+                let source: string | undefined,
+                    specifierSpan: Token["span"] | undefined;
                 if (this.at("from")) {
                     this.take();
+                    specifierSpan = this.token.span;
                     source = this.moduleSpecifier();
                 } else
                     localTokens.forEach((token) => {
@@ -982,7 +988,7 @@ class Parser {
                                   local,
                                   exported,
                               })),
-                    ...(source === undefined ? {} : { source }),
+                    ...(source === undefined ? {} : { source, specifierSpan }),
                     span: this.span(start),
                 };
             }
@@ -1009,9 +1015,16 @@ class Parser {
     ): A.ImportDeclaration {
         if (!this.at("from")) this.error("Expected 'from'");
         this.take();
-        const source = this.moduleSpecifier();
+        const specifierSpan = this.token.span,
+            source = this.moduleSpecifier();
         this.semi();
-        return { kind: "Import", source, specifiers, span: this.span(start) };
+        return {
+            kind: "Import",
+            source,
+            specifierSpan,
+            specifiers,
+            span: this.span(start),
+        };
     }
     private checkDirective(body: A.Statement[]): boolean {
         for (const s of body) {

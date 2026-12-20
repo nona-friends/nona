@@ -230,6 +230,7 @@ export function builtinSpecifiers(target: Target): Set<string> {
 /** Resolve provider aliases against the actual implementation for this target. */
 function builtinInventory(
     target: Target,
+    unavailable?: Map<string, string>,
 ): { path: string; source: string; aliases: string[] }[] {
     const implemented = new Map<string, string>();
     for (const [specifier, provider] of sources) {
@@ -259,8 +260,10 @@ function builtinInventory(
             if (
                 error instanceof CompileError &&
                 error.diagnostics.every((d) => d.code === "E_HOST_MODULE")
-            )
+            ) {
+                unavailable?.set(specifier, error.message);
                 continue;
+            }
             throw error;
         }
         implemented.set(specifier, source);
@@ -297,13 +300,40 @@ export function withBuiltinModules(
     host: ModuleHost,
     target: Target,
 ): ModuleHost {
-    const inventory = builtinInventory(target),
+    const unavailable = new Map<string, string>();
+    const inventory = builtinInventory(target, unavailable),
         aliases = new Map(
             inventory.flatMap((record) =>
                 record.aliases.map((alias) => [alias, record] as const),
             ),
         );
     return {
+        request: host.request
+            ? (specifier, referrer, kind, span) => {
+                  if (specifier === null)
+                      return host.request!(null, referrer, kind, span);
+                  const path = aliases.get(specifier)?.path;
+                  const builtin = path
+                      ? { path }
+                      : !sources.has(specifier)
+                        ? undefined
+                        : specifier.startsWith("nona:internal/")
+                          ? { path: specifier }
+                          : {
+                                failure: "unavailable-builtin" as const,
+                                reason:
+                                    unavailable.get(specifier) ??
+                                    `Unsupported builtin '${specifier}' for ${target}`,
+                            };
+                  return host.request!(
+                      specifier,
+                      referrer,
+                      kind,
+                      span,
+                      builtin,
+                  );
+              }
+            : undefined,
         resolve: (specifier, referrer) =>
             aliases.get(specifier)?.path ??
             (sources.has(specifier)
