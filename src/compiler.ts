@@ -160,7 +160,15 @@ export function nodeModuleHost(
     const builtins = builtinSpecifiers(target),
         nodeModules = process.getBuiltinModule?.("module");
     return new NodeModuleHost(
-        hostFileSystem({ readFileSync, statSync, realpathSync }, onReadFile),
+        hostFileSystem(
+            {
+                readFileSync,
+                statSync,
+                realpathSync,
+                readBytes: readFileSync,
+            },
+            onReadFile,
+        ),
         {
             onResolution,
             isUnavailableBuiltin: (specifier) =>

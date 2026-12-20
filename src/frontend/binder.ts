@@ -1506,28 +1506,19 @@ export function bind(
     }));
     const mainLexicals: StorageBinding[] = [...scriptLexicals];
     for (const record of moduleRecords) {
+        currentModule = record.index;
         const names = moduleNames[record.index]!;
         for (const statement of record.ast.body) {
             if (statement.kind === "Import")
-                for (const specifier of statement.specifiers) {
-                    if (names.has(specifier.local.name))
-                        fail(
-                            specifier.local,
-                            "Duplicate import binding",
-                            record.index,
-                        );
-                    if (
-                        specifier.local.name === "eval" ||
-                        specifier.local.name === "arguments"
-                    )
-                        fail(
-                            specifier.local,
-                            "Restricted import binding",
-                            record.index,
-                        );
+                for (const { local, kind, imported } of statement.specifiers) {
+                    const { name } = local;
+                    if (names.has(name))
+                        fail(local, "Duplicate import binding");
+                    if (name === "eval" || name === "arguments")
+                        fail(local, "Restricted import binding");
                     const binding: StorageBinding = {
                         kind: "global",
-                        name: specifier.local.name,
+                        name,
                         index: -1,
                         owner: -1,
                         module: true,
@@ -1536,18 +1527,16 @@ export function bind(
                     };
                     names.set(binding.name, binding);
                     importPlaceholders.add(binding);
-                    bindings.set(specifier.local, binding);
+                    bindings.set(local, binding);
                     placeholders.push({
                         binding,
                         owner: record.index,
                         from: record.requests.get(statement.source)!,
                         imported:
-                            specifier.kind === "namespace"
+                            kind === "namespace"
                                 ? null
-                                : specifier.kind === "default"
-                                  ? "default"
-                                  : specifier.imported!,
-                        node: specifier.local,
+                                : (imported ?? "default"),
+                        node: local,
                     });
                 }
             if (statement.kind === "Export" && statement.defaultExpression) {

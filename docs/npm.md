@@ -82,6 +82,53 @@ module graph. Unlike Node, Nona never searches the installed packages at
 run time. An unresolved `import()` returns a promise that rejects with
 `ERR_MODULE_NOT_FOUND`. Error messages and stack traces can differ from Node.
 
+## Embedded resources
+
+Use a static ES import or re-export to include one data file in the executable.
+These prefixes are Nona extensions. They work in application and package code
+with the default compiler host. Each resource has only a default export.
+
+```js
+import greeting from "nona:text:./messages/hello.txt";
+import logo from "nona:bytes:theme/logo.png";
+console.log(greeting, logo.length);
+```
+
+- `nona:text:` exports a string decoded as strict UTF-8 at build time. It
+  preserves an initial BOM, line endings and embedded NULs.
+- `nona:bytes:` exports a mutable `Buffer` with the original bytes, including
+  zeros and invalid UTF-8. Nona compiles a base64 string constant and decodes
+  it once when the module runs. Imports of the same kind and real path share
+  one value. Copy the buffer before making private changes.
+
+Use slash-separated paths. A path starting with `./` or `../` names an exact
+file relative to the importing module. A package subpath such as
+`theme/logo.png` follows [package resolution](#resolution) with the active
+import conditions and the package's `exports` restrictions. Without an
+exports map the subpath must name an exact file. Nona does no extension or
+directory probing for resources. Package roots, absolute paths, `#` aliases,
+queries and globs are unsupported.
+
+Only static declarations opt in. An ordinary `require()`, `import()` or
+filesystem call cannot add resources. JSON imports with `with` or `assert`
+and `require("./config.json")` still share parsed JSON. Import attributes
+alone never select a resource loader. Use `nona:text:./config.json` to read
+the original text separately.
+
+The compiler reports missing, unreadable, blocked or invalid text inputs as
+`E_MODULE` at the import, including the request and cause. Successful reads
+go through `onReadFile`, appear in the [dependency report](#inspecting-a-build)
+and are protected against output replacement. Rebuild after changing a file.
+The executable needs no source tree or runtime package lookup. The
+[resource tests](../tests/npm-resources.test.ts) delete the application and
+its dependencies before running the native program.
+
+This feature uses ordinary module constants on both ELF and PE. It leaves
+Windows icons, manifests and version resources unchanged. Directory embedding,
+automatic capture of filesystem reads and dynamic resource discovery are
+unimplemented. Native addons remain unsupported. Embedding bytes provides
+neither Wasm execution nor FFI integration.
+
 ## Inspecting a build
 
 ```sh

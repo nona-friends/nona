@@ -65,6 +65,13 @@ const requireSuffix = "?require";
 const synthesized = (path: string): boolean =>
     path.endsWith(factorySuffix) || path.endsWith(requireSuffix);
 
+const resourceKind = (specifier: string) =>
+    specifier.startsWith("nona:text:")
+        ? "nona:text:"
+        : specifier.startsWith("nona:bytes:")
+          ? "nona:bytes:"
+          : undefined;
+
 const physicalPath = (path: string) =>
     synthesized(path) || path.endsWith("?main")
         ? path.slice(0, path.lastIndexOf("?"))
@@ -463,6 +470,7 @@ function fail(
 /** The real file system in canonical paths. */
 export interface NodeFs {
     readFileSync(path: string, encoding: "utf8"): string;
+    readBytes?(path: string): Uint8Array;
     statSync(
         path: string,
         options?: { throwIfNoEntry: boolean },
@@ -488,19 +496,22 @@ export function hostFileSystem(
             return undefined;
         }
     };
+    const read = <T>(path: string, load: (file: string) => T) => {
+        const file = native(path);
+        let contents: T;
+        try {
+            contents = load(file);
+        } catch {
+            return undefined;
+        }
+        // Observer failures are not missing files; keep them outside the catch.
+        onReadFile?.(file);
+        return contents;
+    };
+    const readBytes = fs.readBytes;
     return {
-        read: (path) => {
-            const file = native(path);
-            let text: string;
-            try {
-                text = fs.readFileSync(file, "utf8");
-            } catch {
-                return undefined;
-            }
-            // Observer failures are not missing files; keep them outside the catch.
-            onReadFile?.(file);
-            return text;
-        },
+        read: (path) => read(path, (file) => fs.readFileSync(file, "utf8")),
+        readBytes: readBytes ? (path) => read(path, readBytes) : undefined,
         isFile: (path) => stat(path)?.isFile() ?? false,
         isDirectory: (path) => stat(path)?.isDirectory() ?? false,
         realpath: (path) => canonical(fs.realpathSync(native(path))),
@@ -526,6 +537,7 @@ export class NodeModuleHost implements ModuleHost {
     readonly resolver: NodeResolver;
     private formats = new Map<string, ModuleFormat>();
     private analyses = new Map<string, CommonJsAnalysis>();
+    private resources = new Map<string, string>();
     constructor(
         readonly fs: NodeFileSystem,
         readonly options: NodeHostOptions = {},
@@ -575,6 +587,51 @@ export class NodeModuleHost implements ModuleHost {
         };
     }
 
+    /** One ordinary ES module per resource type and real file. Keep the
+     * payload in a string constant, even for large binary inputs. */
+    private resource(
+        prefix: string,
+        name: string,
+        importer: string,
+    ): Resolution {
+        const result = this.resolver.resolveRequest(name, importer, "resource");
+        if (!result.path) return result;
+        const path = result.path;
+        const id = prefix + path;
+        if (this.resources.has(id)) return result;
+        const invalid = (reason: string): Resolution => ({
+            failure: "invalid-resource",
+            package: result.package,
+            reason,
+        });
+        if (!this.fs.readBytes)
+            return invalid("Resource imports require a host with byte reads");
+        const bytes = this.fs.readBytes(path);
+        if (!bytes) return invalid(`Cannot read resource file ${path}`);
+        let value: string;
+        if (prefix === "nona:text:") {
+            let text: string;
+            try {
+                text = new TextDecoder("utf-8", {
+                    fatal: true,
+                    ignoreBOM: true,
+                }).decode(bytes);
+            } catch {
+                return invalid(`Resource file ${path} is not valid UTF-8`);
+            }
+            value = JSON.stringify(text);
+        } else {
+            const data = Buffer.from(
+                bytes.buffer,
+                bytes.byteOffset,
+                bytes.byteLength,
+            ).toString("base64");
+            value = `Buffer.from("${data}", "base64")`;
+        }
+        this.resources.set(id, `export default ${value};\n`);
+        return result;
+    }
+
     request(
         specifier: string | null,
         referrer: string,
@@ -583,8 +640,10 @@ export class NodeModuleHost implements ModuleHost {
         builtin?: Resolution,
     ): Resolution {
         const importer = physicalPath(referrer);
+        const resourcePrefix = specifier && resourceKind(specifier);
         if (
             specifier !== null &&
+            !resourcePrefix &&
             (synthesized(specifier) ||
                 specifier.startsWith("nona:internal/") ||
                 (kind === "import" && synthesized(referrer)))
@@ -598,6 +657,18 @@ export class NodeModuleHost implements ModuleHost {
             result = {
                 reason: "Computed specifier. Only targets compiled into this program are available",
             };
+        else if (resourcePrefix)
+            result =
+                kind === "import"
+                    ? this.resource(
+                          resourcePrefix,
+                          specifier.slice(resourcePrefix.length),
+                          importer,
+                      )
+                    : {
+                          failure: "invalid-resource",
+                          reason: "Use a static import to embed a resource",
+                      };
         else if (builtin || this.options.isBuiltin?.(specifier))
             result = builtin ?? { path: specifier };
         else if (
@@ -620,7 +691,11 @@ export class NodeModuleHost implements ModuleHost {
                 importer,
                 requireCall ? "require" : "import",
             );
-        if (result.path?.startsWith("/") && kind !== "require.resolve")
+        if (
+            !resourcePrefix &&
+            result.path?.startsWith("/") &&
+            kind !== "require.resolve"
+        )
             this.remember(importer, result.path, result.package);
         this.options.onResolution?.({
             ...result,
@@ -632,7 +707,11 @@ export class NodeModuleHost implements ModuleHost {
             importChain: this.chain(importer),
             importerPackage: this.packages.get(importer),
         });
-        return result;
+        // Observers see the physical file. Only the graph uses a typed key,
+        // so importing the same file as JSON or source stays independent.
+        return resourcePrefix && result.path
+            ? { ...result, path: resourcePrefix + result.path }
+            : result;
     }
 
     private location(path: string, span: Span) {
@@ -694,6 +773,8 @@ export class NodeModuleHost implements ModuleHost {
     }
 
     resolve(specifier: string, referrer: string): string | undefined {
+        // Resource imports are leaves. Only a source request can embed one.
+        if (resourceKind(specifier)) return undefined;
         if (synthesized(specifier)) return specifier;
         const from = synthesized(referrer)
             ? referrer.slice(0, referrer.lastIndexOf("?"))
@@ -704,6 +785,8 @@ export class NodeModuleHost implements ModuleHost {
     }
 
     read(path: string): string | undefined {
+        const resource = this.resources.get(path);
+        if (resource !== undefined) return resource;
         if (synthesized(path)) return "";
         const text = this.text(path);
         if (text === undefined) return undefined;
@@ -714,6 +797,7 @@ export class NodeModuleHost implements ModuleHost {
 
     /** The AST of a synthesized record: a factory or require table record. Facades and ES modules are parsed from text. */
     program(path: string): A.Program | undefined {
+        if (this.resources.has(path)) return undefined;
         if (path.endsWith(requireSuffix))
             return this.requireTableProgram(
                 path.slice(0, -requireSuffix.length),

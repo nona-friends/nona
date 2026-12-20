@@ -92,6 +92,8 @@ nona --help | --version
 
 `--trace-resolution` writes module lookups to stderr. `--dependency-report` prints a [JSON dependency report](docs/npm.md#inspecting-a-build) to stdout.
 
+Static imports with `nona:text:` and `nona:bytes:` [embed individual resources](docs/npm.md#embedded-resources) from relative paths or package subpaths as UTF-8 strings and binary buffers.
+
 `.mjs` inputs (or `--module`) are compiled as ES modules, together with the modules they import. A CommonJS input is compiled with everything it `require`s, and a package directory builds its `"bin"` command or `"main"` module. `--full-runtime` links every runtime part instead of only the reachable ones; `--link part,...` adds single parts and `--print-link` shows what was linked and why. `--print-asm` prints the x86-64 assembly generated for the program's own functions (`-o` may then be omitted). The [CLI reference](https://nona-friends.github.io/nona/reference/cli) describes every option, and the `examples` directory has more programs, including a [matrix calculator](docs/matrix-calculator.md).
 
 The output cannot replace any file successfully read for compilation or package resolution, including imported or required sources, JSON modules, `package.json` files and explicit icon, manifest or version information files. Canonical paths and hard-link identity protect aliases too; a refused build preserves the existing files and removes temporary output.

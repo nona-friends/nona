@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Embed individual UTF-8 files and binary buffers with static `nona:text:`
+  and `nona:bytes:` imports from relative paths or public package subpaths
+  ([#777](https://github.com/nona-friends/nona/issues/777)).
+
 - Show package versions, import chains and original source locations in module
   diagnostics. Inspect build decisions with `--trace-resolution` or get a JSON
   report with `--dependency-report`

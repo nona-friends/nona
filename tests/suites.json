@@ -51,6 +51,7 @@
                 "compiler-inputs",
                 "npm",
                 "npm-compat",
+                "npm-resources",
                 "tail-calls",
                 "dynamic-functions",
                 "language-audit",

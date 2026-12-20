@@ -27,6 +27,8 @@
 export interface NodeFileSystem {
     /** File contents, or undefined when it is not a readable file. */
     read(path: string): string | undefined;
+    /** Undecoded contents for explicit resource imports. */
+    readBytes?(path: string): Uint8Array | undefined;
     isFile(path: string): boolean;
     isDirectory(path: string): boolean;
     /** The path with symbolic links resolved (the path itself when it has none). */
@@ -68,6 +70,7 @@ export interface Resolution {
         | "invalid-config"
         | "unavailable-builtin"
         | "unsupported-builtin"
+        | "invalid-resource"
         | "native-addon";
     reason?: string;
 }
@@ -197,7 +200,7 @@ export class NodeResolver {
     resolveRequest(
         specifier: string,
         referrer: string,
-        kind: ResolutionKind,
+        kind: ResolutionKind | "resource",
     ): Resolution {
         const result: Resolution = {};
         try {
@@ -225,13 +228,43 @@ export class NodeResolver {
     private lookup(
         specifier: string,
         referrer: string,
-        kind: ResolutionKind,
+        kind: ResolutionKind | "resource",
         result: Resolution,
     ): string | undefined {
         let found: string | undefined;
         result.failure = "missing-entry";
         result.reason = "File or directory entry was not found";
-        if (
+        if (kind === "resource") {
+            // No main, index or extension probing. Public package subpaths
+            // still use the ordinary import conditions and exports map.
+            const relative =
+                specifier.startsWith("./") || specifier.startsWith("../");
+            const parsed = relative
+                ? undefined
+                : parsePackageSpecifier(specifier);
+            if (
+                /[\\:*?#\0]/.test(specifier) ||
+                /(?:^|\/)\.{0,2}$/.test(specifier) ||
+                (!relative && (!parsed || parsed.subpath === "."))
+            ) {
+                result.failure = "invalid-resource";
+                result.reason =
+                    "Expected a relative file or package subpath for a resource";
+                return undefined;
+            }
+            if (relative) {
+                const path = normalizePath(join(dirname(referrer), specifier));
+                result.reason = `Resource file not found: ${path}`;
+                if (this.fs.isFile(path)) found = path;
+            } else
+                found = this.resolvePackage(
+                    specifier,
+                    referrer,
+                    "import",
+                    result,
+                    true,
+                );
+        } else if (
             specifier.startsWith("./") ||
             specifier.startsWith("../") ||
             specifier === "." ||
@@ -330,6 +363,7 @@ export class NodeResolver {
         referrer: string,
         kind: ResolutionKind,
         result: Resolution,
+        exactFile = false,
     ): string | undefined {
         result.package = undefined;
         result.failure = "missing-package";
@@ -375,16 +409,14 @@ export class NodeResolver {
                         parsed.subpath === "."
                             ? `Package entry not found (main ${JSON.stringify(pkg?.main ?? "(unset)")} or index)`
                             : `Package subpath '${parsed.subpath}' not found`;
-                    return parsed.subpath === "."
-                        ? this.loadDirectory(packageDirectory)
-                        : this.loadFileOrDirectory(
-                              normalizePath(
-                                  join(
-                                      packageDirectory,
-                                      parsed.subpath.slice(2),
-                                  ),
-                              ),
-                          );
+                    if (parsed.subpath === ".")
+                        return this.loadDirectory(packageDirectory);
+                    const path = normalizePath(
+                        join(packageDirectory, parsed.subpath.slice(2)),
+                    );
+                    if (exactFile)
+                        return this.fs.isFile(path) ? path : undefined;
+                    return this.loadFileOrDirectory(path);
                 }
             }
             const parent = dirname(directory);
