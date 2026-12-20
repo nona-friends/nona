@@ -231,6 +231,61 @@ and Node/native behavior with GC stress. Post-generation test instrumentation
 counts fast admissions and completed array/backing allocations independently
 of elapsed time; see the [benchmark protocol](../bench/README.md#numeric-array-pipelines).
 
+### AOT JSON literal templates (#737)
+
+[Call lowering](../src/ir/lower/calls.ts) marks ordinary, noncomputed
+`JSON.stringify({ ... })` with one literal argument through the global
+property binding outside `with`. It captures the receiver and callee **before**
+the initializers. Shadowing, optional calls, aliases, spread arguments,
+replacers and indentation stay outside this optimization. After inlining and
+pipeline fusion, [admission](../src/ir/json-templates.ts) requires an adjacent
+combined data literal feeding that invoke. All initializers have run in source
+order, including overwritten definitions. The last value occupies the first
+insertion position. A throw stops construction before serialization.
+
+The literal must have 1–16 distinct, static string keys of at most 512 UTF-16
+units each. Empty or digit-leading names, `__proto__`, `toJSON`, computed
+keys, spread, accessors and methods are excluded. The compiler JSON-quotes
+each key (including lone surrogates) and adds the colon. One immutable table
+per ordered layout points to pooled UTF-16 records. The shared native helper
+writes braces and adds a comma only between emitted fields. Undefined and
+symbol values are omitted. It reuses the primitive serializer for quoted
+strings, direct integer digits for exact numbers of magnitude below 2⁵³,
+`null` for nonfinite numbers and ordinary conversion for booleans, null and
+other numbers. No per-type code is cloned into callers.
+
+[Generated sites](../src/backend/x64/json-templates.ts) compare both captured
+identities to the intrinsics, even if an initializer has since changed the
+global binding or method. Retained literals must match the site's final
+inline shape and pass `rt.jsonNoToJSON`. Virtual literals already exclude own
+hooks. Both require the shape-epoch prototype check (including the intrinsic
+Array chain) after initialization. The helper scans all tags before writing.
+An object, function, BigInt or failed guard takes the ordinary call with the
+saved receiver and callable. This preserves getters, inherited hooks, identity
+and exceptions without repeating lookup or any initializer. Runtime shape
+plans can still serve the ordinary serializer. The existing
+[`endJson` path](../src/lib/runtime/json-response.js) keeps precedence for
+direct HTTP responses and falls back to ordinary calls for overridden methods.
+
+Only an admitted site's single-definition temporary, used solely as that
+argument, may move into `invoke.jsonMaterialize`. Locals, parameters, aliases,
+captures, other reads (including terminators), handlers, exceptional edges,
+mapped arguments, generators and suspension prevent this move. A miss then
+builds one ordinary object from saved values. Representation analysis is
+refreshed after fusion. See [rooting](runtime-memory.md#json-output-ownership-and-reservation)
+and the [IR and Node regressions](../tests/json-templates.test.ts).
+
+Admission takes whole layout groups in first-seen order, skipping groups
+that do not fit. Charge the module 256 instruction units and 2,048 bytes
+once, then each site with `k` keys `40 + 6k` units and `192 + 36k` bytes.
+Both modes budget for packing, including cloned sites. The table costs eight
+bytes for termination plus eight per pointer and an eight-byte length with
+each escaped fragment's UTF-16 payload rounded up to eight bytes. Charge
+these records once per layout, ignoring cross-layout pooling. Allow 512 data
+bytes per site amortized within the group and 4,096 units and 32 KiB total
+per module. These are [x64 estimates](../bench/README.md#json-literal-templates-737),
+not limits on linked image growth, ARM64 instruction counts or runtime work.
+
 ### Guarded record scalar replacement (#717)
 
 [`scalar-replacement.ts`](../src/ir/scalar-replacement.ts) also handles the

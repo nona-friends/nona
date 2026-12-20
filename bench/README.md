@@ -372,6 +372,85 @@ Every program prints or produces something that is compared between runtimes (th
 
 Third-party code is not kept in the repository: `real/fetch.mjs` unpacks pinned npm packages into `real/vendor/`, `awfy/fetch.mjs` makes a sparse, shallow clone of [smarr/are-we-fast-yet](https://github.com/smarr/are-we-fast-yet) at a pinned commit into `awfy/vendor/` together with its `LICENSE.md` (MIT for the SOM-derived benchmarks, Sun's terms for Richards and DeltaBlue, Apache 2.0 for Havlak). The `game/` programs were written for this repository after the problem descriptions of the [Computer Language Benchmarks Game](https://benchmarksgame-team.pages.debian.net/benchmarksgame/) and are MIT like the rest of Nona; their outputs match the game's expected outputs for the sizes it publishes (n-body 1000, fannkuch-redux 7, spectral-norm 100, binary-trees 10, k-nucleotide and regex-redux on fasta 1000). N and INPUT come from the environment because Nona's `process.argv` has no script path.
 
+## JSON literal templates (#737)
+
+After `npm run build`, use `node bench/json-templates.mjs --sizes` for a
+short x64 emission probe and `node --test --test-concurrency=1 bench/json-templates.test.mjs`
+for the fixture and report smoke tests. Full measurements run only in the
+[hosted workflow](../.github/workflows/json-templates.yml). For the #737 PR,
+the harness must apply `full-ci` and `gc-stress` before the triggering push
+and verify `complex`, the issue type and shipping milestone. The workflow
+checks the PR event snapshot against the issue. Manual dispatch also works.
+
+The workflow checks out the pre-change commit
+`4fdcedcce9a754920ad0d3e57cdf78fd38fe359e` and exact head SHA on one Linux
+x64 runner with Node 26.9.0. The same [driver](json-templates.mjs) runs
+against both builds, first the old compiler, then three modes on the head:
+
+- `generic` leaves calls to the ordinary serializer, including any runtime
+  shape optimization. Compare this mode with the old revision for changes
+  outside the template path.
+- `retained-template` shares escaped names while keeping the literal.
+- `elided-template` (default) takes the same layouts and moves proven
+  single-use allocations into fallback. Compare against retained to isolate
+  packing, allocation and fallback costs. For individual compiler builds
+  select the mode with `NONA_JSON_SPECIALIZATION`.
+
+The branch has no #731 suite. The deterministic substitutes serialize
+200,000 literals per run with an eight-input period, including width 17
+(rejected), equal-width shared and distinct layouts, escaped keys, omitted
+fields and replacement-callee misses. A loopback server sends 500 sequential
+REST responses using either a string temporary or the existing direct UTF-8
+`res.end(JSON.stringify(...))` control. The client checks status, byte count
+and body on every request. This includes client, server and transport cost.
+The control has no template sites. Both HTTP cases must print the same bytes.
+
+Before sampling, compare each counted and ordinary image with Node (first
+full period and total length for loops, first body in hex and request count
+for HTTP). Recheck stdout every run. Count completed `rt.alloc` and
+`rt.allocRaw` calls in one [separately instrumented image](../tests/helpers/object-allocation-counter.ts)
+per row, including startup and shutdown through the exit hook. Counts are
+process totals, not literal counts, live bytes or native buffer allocations.
+The ordinary warm-up precedes nine fresh-process samples with rotating mode
+order. Report median operations/second including startup and median warm
+compiler milliseconds from lowering input through host linking, excluding
+disk writes and inventory. Compiler startup and cold prelude cost are excluded.
+
+The [report](json-templates-report.mjs) validates inputs, outputs, allocation
+markers, layout agreement and sample counts. The 90-day artifact includes
+environment, revisions, sources, hashes, raw samples and `summary.json`.
+Accepted and rejected sites count marked invokes after inlining, excluding
+unmarked syntax. The old compiler lacks candidate counts. Extra code bytes
+per site are the change in summed IR function text versus head generic,
+divided by accepted sites, including cold paths and frame changes. Helper
+text is separate. Template bytes include tables and distinct referenced
+string records without linker padding, even if another user shares a record.
+Total binary bytes include runtime and alignment.
+
+### Admission measurements
+
+Local Windows x64 probe, Node 26.9.0, 2026-12-20. The size probe omits
+prelude generation and never runs its unlinked images. Each admitted width
+had two sites including the inlined copy and one 1,011-byte shared helper.
+
+| Keys | Retained extra bytes/site | Elided extra bytes/site | Elided extra listing entries/site | Table and names (bytes) |
+| ---- | ------------------------- | ----------------------- | --------------------------------- | ----------------------- |
+| 1    | 175                       | 199                     | 44                                | 32                      |
+| 4    | 175                       | 289                     | 62                                | 104                     |
+| 8    | 175                       | 443.5                   | 86                                | 200                     |
+| 16   | 179.5                     | 730                     | 134                               | 392                     |
+
+Four four-key sites used 112 bytes of data for one layout and 448 for
+four layouts. Both added 173 bytes of function text per elided site.
+Listing entries include labels and are a proxy for instructions. The
+[admission policy](../docs/architecture.md#aot-json-literal-templates-737)
+therefore budgets for property-dependent packing in both modes and charges
+data per layout. These observations do not bound other programs or targets.
+One eight-iteration escaped/omitted smoke run counted 8,470 / 8,480 / 8,470
+allocations in generic / retained / elided order, with no net saving over
+generic in that sample. Hosted distributions, compiler-time impact and
+sustained throughput remain unmeasured here.
+
 ## JSON memory attribution (#718, opt-in)
 
 The [focused acceptance record](../docs/issue-718-json-memory.md) identifies

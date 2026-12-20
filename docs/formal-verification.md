@@ -517,6 +517,20 @@ analysis and heap correspondence are tested in
 [`inlining.test.ts`](../tests/inlining.test.ts); the existing move theorems do
 not prove scalar replacement. No covered Lean statement changes.
 
+The [JSON specialization](architecture.md#aot-json-literal-templates-737)
+keeps `invoke` effectful. Review against `ProductionMoves.lean` found a new
+production instance of the multiple-definition contract. A fused invoke
+reads the old receiver, callee and nested literal keys and values. Its
+argument index names private fallback storage, never a read of a previously
+allocated object. Both that temporary and the result are definitions for
+invalidation and liveness. The temporary is unobservable on a hit. Forwarding
+can rewrite the receiver, callee and nested values, leaving keys as reads.
+[Production tests](../tests/json-templates.test.ts) check these operands,
+alias exclusion, location separation and behavior under GC stress. No Lean
+statement or numeric rewrite changes. Move theorems assume complete operand
+lists and the event contract. They do not prove admission, literal sinking,
+guard equivalence, serialization, exception order or native root maps.
+
 `producer_exec` connects the constructor to a single old-state write;
 `copy_producer_exec` specializes it to reading exactly the source slot. Its
 fallback value only totalizes malformed operand lists and is never read by

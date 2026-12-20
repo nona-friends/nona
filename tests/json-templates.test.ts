@@ -228,6 +228,42 @@ new JSON.stringify({x:1});
     assert.equal(sites("JSON.stringify({a:1});".repeat(200)), 0);
 });
 
+test("template admission charges packing, pooled data and whole layout groups", () => {
+    const one = (key: string) => "JSON.stringify({" + key + ":1});";
+    const wide =
+        "JSON.stringify({" +
+        [..."abcdefghijklmnop"].map((k) => k + ":1").join(",") +
+        "});";
+    const largest = "x".repeat(241);
+    for (const jsonMode of ["retained-template", "elided-template"] as const) {
+        const plan = (source: string) =>
+            compileToIR(source, undefined, undefined, hostTarget, { jsonMode })
+                .jsonSpecialization!;
+        // 512 aligned bytes fit one site. The next UTF-16 record size
+        // requires reuse. Even shared keys have a hard length bound.
+        assert.equal(plan(one(largest)).sites, 1);
+        assert.equal(plan(one(largest + "x")).sites, 0);
+        assert.equal(plan(one(largest + "x").repeat(2)).sites, 2);
+        assert.equal(plan(one("x".repeat(512)).repeat(3)).sites, 3);
+        assert.equal(plan(one("x".repeat(513)).repeat(3)).sites, 0);
+        // 3840 instruction units after the shared helper.
+        assert.equal(plan(one("x").repeat(83)).sites, 83);
+        assert.equal(plan(one("x").repeat(84)).sites, 0);
+        assert.equal(plan(wide.repeat(28)).sites, 28);
+        assert.equal(plan(wide.repeat(29)).sites, 0);
+        // 41 unique 740-byte sites fit after the helper. Reject the
+        // next group but keep scanning for a smaller layout.
+        const result = plan(
+            Array.from({ length: 42 }, (_, i) =>
+                one(("x" + i).padEnd(241, "x")),
+            ).join("") + one("a"),
+        );
+        assert.equal(result.candidates, 43);
+        assert.equal(result.sites, 42);
+        assert.equal(result.estimatedBytes, 2048 + 41 * 740 + 228 + 32);
+    }
+});
+
 const program = String.raw`
 const events=[];
 function effect(x){events.push(x);return x}

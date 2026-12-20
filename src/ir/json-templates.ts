@@ -76,8 +76,15 @@ export function specializeJson(
         const dataBytes =
             8 +
             fragments.reduce((n, s) => n + 16 + 8 * Math.ceil(s.length / 4), 0);
-        const instructions = (sites ? 0 : 256) + 24 * calls.length;
-        const bytes = (sites ? 0 : 2048) + 160 * calls.length + dataBytes;
+        // Budget the elided path even in retained mode so both experiments
+        // select identical sites. Allow for four x64 moves per packed Value
+        // plus frame/stack displacement growth in the #737 width probes.
+        const instructions =
+            (sites ? 0 : 256) + (40 + 6 * keys.length) * calls.length;
+        const bytes =
+            (sites ? 0 : 2048) +
+            (192 + 36 * keys.length) * calls.length +
+            dataBytes;
         if (
             dataBytes > 512 * calls.length ||
             estimatedInstructions + instructions > 4096 ||

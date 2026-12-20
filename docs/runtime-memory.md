@@ -91,6 +91,19 @@ selected handler's saved boundary. A nested callback that catches its own
 exception therefore keeps the outer serializer's storage and guards intact.
 Disposal does not allocate managed objects, call JS or reach a safepoint.
 
+For [AOT literal templates](architecture.md#aot-json-literal-templates-737),
+the image owns the immutable table and escaped names. The caller owns the
+retained literal or packs its 16-byte Values into the outgoing argument area.
+The invoke stack map keeps the original inputs live across allocation. The
+helper uses `rootedFn` for its output, input and conversion scratch Values.
+The packed span is consumed synchronously and never escapes. On a miss the
+helper has yet to start a builder or write the result. Cold materialization
+uses the original live slots. On a hit no user hooks run after the tag scan.
+The normal builder grows on demand and is disposed after producing a managed
+string. Only the two braces are guaranteed when all fields can be omitted,
+so the template reserves no extra capacity based on the sum of key lengths.
+Avoiding a literal still leaves result and possible conversion allocations.
+
 The contiguous builder can store Latin-1 code units in single bytes when
 pretty printing large arrays with a nonempty ASCII gap. In that mode plain
 appends are ASCII punctuation, indentation or number text. Quote checks
