@@ -135,6 +135,26 @@ test("rotated loops count returns to the body separately for each inline caller"
     );
 });
 
+test("both sides of a rotated inline disjunction count returns to the same loop", (t) => {
+    const loop = "while(n||m){n>>=1;m>>=1}";
+    const source = "function f(n,m){" + loop + "} f(7,8)";
+    const rows = check(temporary(t), source, true).filter(
+        (r) => r.kind === "backedge",
+    );
+    // After the initial entry, n is truthy twice, then only m is truthy.
+    assert.deepEqual(
+        rows.map(({ text, site, count }) => [
+            text,
+            site.inline.map((frame) => source.slice(frame.start, frame.end)),
+            count,
+        ]),
+        [
+            [loop, ["f(7,8)"], 2],
+            [loop, ["f(7,8)"], 1],
+        ],
+    );
+});
+
 test("inlined spread backedges count elements separately for each caller", (t) => {
     const source = "function f(a){return [...a]} f([1]); f([2,3]);";
     const rows = check(temporary(t), source, true).filter(
@@ -249,6 +269,51 @@ test("the pinned build ID distinguishes effective cache strategy and GC stress",
         compileWith().profileBuildId,
         compileWith("adaptive").profileBuildId,
     );
+});
+
+test("register-loop policy separates base images and pinned profiles", (t) => {
+    const source =
+        "function hot(n){let x=0;for(let i=0;i<n;i++)x+=i;return x} console.log([hot][0](500))";
+    const directory = temporary(t);
+    const options = { ...base, profile: { directory } };
+    baseImages.clear();
+    const result = build(source, options);
+    const [key] = baseImages.keys();
+    assert.ok(key);
+    assert.equal(run(directory, result.image).status, 0);
+    const bytes = readFileSync(join(directory, files(directory)[0]!));
+    const { map } = decodeProfile(bytes, result.profileBuildId);
+
+    // The compiler reads NONA_REGISTER_LOOPS at module initialization.
+    const script = `
+        import { compile } from "${new URL("../src/compiler.js", import.meta.url)}";
+        const cache = new Map();
+        const result = compile(${JSON.stringify(source)}, {
+            ...${JSON.stringify(options)}, baseCache: cache
+        });
+        if (!result.ok) throw new Error(JSON.stringify(result.diagnostics));
+        console.log(JSON.stringify([result.profileBuildId, ...cache.keys()]));
+    `;
+    const other = spawnSync(
+        process.execPath,
+        ["--input-type=module", "-e", script],
+        {
+            env: {
+                ...process.env,
+                NONA_REGISTER_LOOPS:
+                    process.env.NONA_REGISTER_LOOPS === "off" ? "on" : "off",
+            },
+            encoding: "utf8",
+            windowsHide: true,
+            timeout: 60000,
+        },
+    );
+    assert.equal(other.status, 0, other.error?.message ?? other.stderr);
+    const [otherId, otherKey] = JSON.parse(other.stdout);
+    assert.ok(otherId && otherKey);
+    assert.notEqual(otherId, map.buildId);
+    assert.notEqual(otherKey, key);
+    assert.throws(() => decodeProfile(bytes, otherId), /mismatched build ID/);
 });
 
 test("the pinned build ID distinguishes optional float16 target tables", (t) => {

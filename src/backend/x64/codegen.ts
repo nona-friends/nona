@@ -69,6 +69,7 @@ import { guiHelpers } from "../../runtime/gui-bridge.js";
 import { guiTextSeparatorKernel } from "../../runtime/gui-packet.js";
 import { CompileError } from "../../diagnostics.js";
 import { emitFunction as emitFunctionCode } from "./operations.js";
+import { registerLoopsEnabled } from "./register-loops.js";
 import { recordName } from "./function-names.js";
 import { linkedPreludes, lowerRuntimePrelude } from "./preludes.js";
 import {
@@ -234,6 +235,7 @@ function generateImage(
         prelude: hasPrelude,
         rejectionPolicy,
         gcStress: !!options.gcStress,
+        registerLoops: registerLoopsEnabled,
         realms,
         regexpLink,
         unicodeNormalization: link.unicodeNormalization,

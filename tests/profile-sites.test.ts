@@ -178,6 +178,25 @@ test("rotated inline loops keep their spans and caller frames with merged or sha
     }
 });
 
+test("every rotated short-circuit backedge keeps the loop span and inline caller", () => {
+    for (const [condition, call, count] of [
+        ["n||m", "f(3,4)", 2],
+        ["n||m", "f(0,4)", 1],
+        ["n&&m", "f(3,4)", 1],
+    ] as const) {
+        const loop = "while(" + condition + "){n>>=1;m>>=1}";
+        const source = "function f(n,m){" + loop + "} " + call;
+        const edges = profile(source).sites.filter(
+            (s) => s.kind === "backedge" && s.owner === 0,
+        );
+        assert.equal(edges.length, count);
+        for (const edge of edges) {
+            assert.equal(slice(source)(edge), loop);
+            assert.deepEqual(edge.inline.map(slice(source)), [call]);
+        }
+    }
+});
+
 test("array and argument spread loops retain each element and inline caller", () => {
     for (const body of ["[...a, ...b]", "g(...a, ...b)"]) {
         const source = "function f(a,b){return " + body + "} f(x,y); f(y,x);";

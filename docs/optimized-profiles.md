@@ -113,7 +113,8 @@ the eight combinations of `inline`, `arrayPipelines` and `module` because
 v1 stores these booleans only in the hash. The native writer hashes the
 runtime link selection, base image configuration and ordered symbol/target
 ID pairs into `nativeTargets`. The configuration includes the effective
-property-cache strategy and diagnostics, GC stress, rejection policy,
+property-cache strategy and diagnostics, GC stress, register-loop policy
+(`NONA_REGISTER_LOOPS=off` disables register loops), rejection policy,
 realms, memory diagnostics and JSON buffer settings. An omitted cache
 strategy and explicit `adaptive` select the same build. The final build ID
 hashes compact JSON
@@ -137,8 +138,8 @@ The ID does not authenticate the file or identify an individual execution.
 - `backedge` counts taken loop latches, excluding initial entry. Spread
   loops point to the spread element and array destructuring rest loops
   point to the rest target. Latches retain their own loop
-  spans and inline frames when optimization rotates the test into the
-  latch or gives nested loops a shared destination.
+  spans and inline frames when optimization rotates a short-circuit test
+  into multiple latches or gives nested loops a shared destination.
   Both `fallback` and `backedge` use target `0xffffffff`,
   also used by calls with unresolved or non-callable targets.
 - `read` identifies cache diagnostics only. It never occupies a counter slot.
