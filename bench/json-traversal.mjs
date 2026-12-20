@@ -13,6 +13,11 @@ import { isAbsolute, join, relative, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 import { sha256 } from "./lib/json-memory.mjs";
+import {
+    depthCheckpoints,
+    depthKinds,
+    validateCandidateDepths,
+} from "./lib/json-traversal.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const baseline = "4fdcedcce9a754920ad0d3e57cdf78fd38fe359e";
@@ -145,6 +150,9 @@ const identity = {
     runAttempt: process.env.GITHUB_RUN_ATTEMPT,
     fixtureSha256: sha256(readFileSync(fixture)),
     toolingSha256: sha256(readFileSync(fileURLToPath(import.meta.url))),
+    validationSha256: sha256(
+        readFileSync(join(root, "bench/lib/json-traversal.mjs")),
+    ),
     variants,
     build: {
         diagnostics: [0, 1],
@@ -418,7 +426,7 @@ for (const workload of workloads) {
     save("summary.json", summary);
 }
 for (const variant of variants) {
-    for (const kind of ["array", "object", "alternating"]) {
+    for (const kind of depthKinds) {
         const probes = new Map();
         function probe(size) {
             if (!probes.has(size)) {
@@ -443,7 +451,7 @@ for (const variant of variants) {
         }
         // Run fixed checkpoints even if one fails, then bracket the first
         // observed failure with exponential steps and refine that boundary.
-        for (const size of [10, 100, 1000, 10000]) probe(size);
+        for (const size of depthCheckpoints) probe(size);
         let low = 0,
             high = 1;
         while (probe(high)) {
@@ -509,13 +517,5 @@ summary.comparisons = workloads.flatMap(({ kind }) => {
         : [];
 });
 save("summary.json", summary);
-if (
-    summary.depths.some(
-        (row) =>
-            row.variant === "after" &&
-            (row.probes[10000] !== "success" ||
-                row.storage?.classification !== "success"),
-    )
-)
-    throw new Error("Iterative depth/storage regression");
+validateCandidateDepths(summary.depths);
 console.log(JSON.stringify(summary, null, 2));

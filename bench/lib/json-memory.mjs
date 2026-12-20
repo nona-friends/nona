@@ -5,6 +5,54 @@ import { readFileSync, writeFileSync } from "node:fs";
 export const sha256 = (bytes) =>
     createHash("sha256").update(bytes).digest("hex");
 
+// #718's event, census and collection evidence requires these counters.
+// Only the measured compiler determines their offsets and the buffer length.
+const requiredFields = [
+    "managedAccounted",
+    "nativeRequested",
+    "mapped",
+    "managedAllocations",
+    "managedRequestedTotal",
+    "nativeAllocations",
+    "builderGrowths",
+    "builderCopied",
+    "builderCurrent",
+    "builderOldNewPeak",
+    "builderFinalOverlapPeak",
+    "finalCopied",
+    "accountedPeak",
+    "peakManaged",
+    "peakNative",
+    "peakBuilder",
+    "mappedPeak",
+    "graphManaged",
+    "graphNative",
+    "graphStrings",
+    "censusScratch",
+    "allocatedRequested",
+    "allocatedRounded",
+    "largeCacheBytes",
+    "staleUnsweptRequested",
+    "unreachableRequested",
+    "unreachableRounded",
+    "nativePrefixBytes",
+    "peakPrefixBytes",
+];
+
+export function validateDiagnosticFields(fields) {
+    if (
+        !Array.isArray(fields) ||
+        !fields.every((field) => typeof field === "string" && field.length > 0)
+    )
+        throw new Error("Invalid compiler diagnostic fields");
+    const names = new Set(fields);
+    if (names.size !== fields.length)
+        throw new Error("Duplicate compiler diagnostic fields");
+    for (const field of requiredFields)
+        if (!names.has(field))
+            throw new Error("Missing compiler diagnostic field: " + field);
+}
+
 /** Insert statements only; never wrap the fixture in a function or rewrite its
  * declarations. Failing anchors are intentional protection against fixture drift. */
 export function diagnosticSource(source, mode, fields) {

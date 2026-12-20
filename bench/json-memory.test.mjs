@@ -3,13 +3,109 @@ import assert from "node:assert/strict";
 import { readFileSync, mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { diagnosticSource, sampleProcess, sha256 } from "./lib/json-memory.mjs";
+import { runInNewContext } from "node:vm";
+import {
+    diagnosticSource,
+    sampleProcess,
+    sha256,
+    validateDiagnosticFields,
+} from "./lib/json-memory.mjs";
 import { median, validatePair } from "./lib/json-memory-report.mjs";
+import { validateCandidateDepths } from "./lib/json-traversal.mjs";
 
 const source = readFileSync(
     new URL("real/json-big.mjs", import.meta.url),
     "utf8",
 );
+const smoke = JSON.parse(
+    readFileSync(
+        new URL(
+            "../docs/evidence/json-traversal-735-smoke.json",
+            import.meta.url,
+        ),
+        "utf8",
+    ),
+);
+
+test("memory probes decode each compiler's own diagnostic layout", () => {
+    const [before, after] = smoke.identity.variants.map((v) => v.fields);
+    assert.equal(before.length, 29);
+    assert.equal(after.length, 33);
+    for (const fields of [before, after, after.toReversed()]) {
+        validateDiagnosticFields(fields);
+        const { prefix } = diagnosticSource(source, "events", fields);
+        let marker;
+        runInNewContext(prefix + '__jm.end("stringify");', {
+            Date,
+            performance,
+            console: { error: (line) => (marker = JSON.parse(line.slice(13))) },
+            __nonaMemoryDiagnostic(words) {
+                assert.equal(words.length, fields.length * 2);
+                for (let i = 0; i < fields.length; i++) {
+                    words[2 * i] = i;
+                    words[2 * i + 1] = 1;
+                }
+            },
+        });
+        assert.deepEqual(
+            marker.before,
+            Object.fromEntries(fields.map((name, i) => [name, 2 ** 32 + i])),
+        );
+    }
+    assert.throws(
+        () =>
+            validateDiagnosticFields(after.filter((f) => f !== "graphNative")),
+        /Missing.*graphNative/,
+    );
+    assert.throws(
+        () => validateDiagnosticFields([...before, "peakNative"]),
+        /Duplicate/,
+    );
+});
+
+test("a candidate crash beyond 10,000 fails even with successful storage", () => {
+    const depths = structuredClone(smoke.summary.depths);
+    const [before, after] = ["before", "after"].map((variant) =>
+        depths.find((row) => row.variant === variant && row.kind === "array"),
+    );
+    before.probes[16384] = "crash";
+    after.probes[16384] = "RangeError";
+    validateCandidateDepths(depths);
+    assert.equal(after.probes[10000], "success");
+    assert.equal(after.storage.classification, "success");
+    after.probes[16384] = "crash";
+    assert.throws(() => validateCandidateDepths(depths), /crash.*array.*16384/);
+    assert.equal(after.probes[16384], "crash");
+});
+
+test("all four depth checkpoints and storage must succeed for each candidate", () => {
+    for (const size of [10, 100, 1000, 10000]) {
+        const depths = structuredClone(smoke.summary.depths);
+        const row = depths.find(
+            (d) => d.variant === "after" && d.kind === "object",
+        );
+        row.probes[size] = "timeout";
+        assert.throws(
+            () => validateCandidateDepths(depths),
+            /checkpoint.*object.*timeout/,
+        );
+        delete row.probes[size];
+        assert.throws(
+            () => validateCandidateDepths(depths),
+            /checkpoint.*missing/,
+        );
+    }
+    const depths = structuredClone(smoke.summary.depths);
+    const row = depths.find(
+        (d) => d.variant === "after" && d.kind === "alternating",
+    );
+    row.storage.classification = "crash";
+    assert.throws(
+        () => validateCandidateDepths(depths),
+        /storage.*alternating.*crash/,
+    );
+});
+
 test("JSON diagnostics only insert markers and preserve every fixture byte", () => {
     for (const mode of ["events", "census", "collect", "verify"]) {
         const derived = diagnosticSource(source, mode, []);

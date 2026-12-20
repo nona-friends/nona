@@ -433,8 +433,12 @@ boundary, with a ceiling of 65,536 (10,000 for smoke). Success, RangeError,
 crash and timeout are recorded individually. Reaching the ceiling establishes
 a lower bound. The bound assumes a prefix of successful depths for this fixed
 fixture and machine. Each maximum successful depth also receives a separate
-diagnostic probe. Native stack budgets, allocation limits and observable
-subtrees can change the outcome for other inputs.
+diagnostic probe. After saving the evidence, the runner requires the candidate
+to pass all four checkpoints and the storage probe for each chain type.
+Any candidate crash fails validation, including one above 10,000 or during
+binary search. Baseline crashes remain recorded boundary results. Native stack
+budgets, allocation limits and observable subtrees can change the outcome for
+other inputs.
 
 `identity.json` records exact source SHAs, diagnostic field layouts, tool/fixture
 hashes, build settings and machine metadata. The build records include binary
@@ -568,7 +572,11 @@ Compile with `NONA_MEMORY_DIAGNOSTICS=1` **only** for diagnostics. Normal builds
 emit no hooks, counters, allocation prefixes or private global. Instrumented
 builds expose `__nonaMemoryDiagnostic`; this is an unstable, trusted benchmark
 interface for Linux x64 and Windows x64, not a host API. Its binary field order
-is defined in `src/runtime/memory-diagnostics.ts`.
+is defined in `src/runtime/memory-diagnostics.ts`. The runner reads each
+compiler's own field list, records it in `identity.json` and allocates two
+32-bit words per field in that order. Both revisions must provide the 29
+original #718 counters with unique names. Extra counters and changes in field
+order are supported.
 
 - `managedAccounted` is the allocator's `liveBytes`, **not reachability**.
   `managedRequestedTotal` is cumulative requested payload bytes allocated in the
