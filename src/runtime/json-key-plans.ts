@@ -1,4 +1,4 @@
-import { RuntimeBuilder, slot } from "./abi.js";
+import { RuntimeBuilder, slot, jsonPlanOptions } from "./abi.js";
 import { ShapeLayout as S } from "./shapes.js";
 
 // Relative to the stringify state (replacer, gap, indent, 56-byte builder).
@@ -8,6 +8,8 @@ export const jsonPlanState = {
     bytes: 112,
     count: 120,
     mode: 128,
+    seenNext: 136,
+    seen: 144,
 } as const;
 export const jsonPlanBudget = 65536;
 export const jsonPlanLimit = 4;
@@ -28,6 +30,7 @@ export const JsonKeyMember = {
 } as const;
 
 export function emitJsonKeyPlans(b: RuntimeBuilder): void {
+    const { admission, controlBytes } = jsonPlanOptions();
     const C = jsonPlanState,
         P = JsonKeyPlan,
         M = JsonKeyMember;
@@ -35,6 +38,11 @@ export function emitJsonKeyPlans(b: RuntimeBuilder): void {
     // no callbacks, managed allocation or safepoints. Shape keys are marked by
     // rt.shapeList, including keys referenced only by an otherwise dead shape.
     b.fn("rt.jsonKeyPlan", 1144, (a) => {
+        if (admission === "disabled") {
+            if (b.memoryDiagnostics) a.call("rt.memdiag.jsonPlanMisses.inc");
+            a.mov("rax", 0);
+            return;
+        }
         a.store(slot(40), "rcx");
         a.store(slot(48), "rdx");
         const search = a.unique("search"),
@@ -63,12 +71,36 @@ export function emitJsonKeyPlans(b: RuntimeBuilder): void {
         a.load("rax", { base: "rax", disp: P.next });
         a.jmp(search);
         a.label(miss);
+        if (b.memoryDiagnostics) a.call("rt.memdiag.jsonPlanMisses.inc");
         a.load("rax", { base: "rcx", disp: C.count });
         a.cmp("rax", jsonPlanLimit);
         a.jcc("ae", no);
         a.load("rax", { base: "rdx", disp: S.count });
         a.cmp("rax", jsonPlanPropertyLimit);
         a.jcc("a", no);
+        if (admission === "reuse") {
+            const observed = a.unique("observed"), scan = a.unique("seen");
+            a.mov("r10", 0);
+            a.lea("r11", { base: "rcx", disp: C.seen });
+            a.label(scan);
+            a.load("r8", { base: "r11" });
+            a.cmp("r8", "rdx");
+            a.jcc("e", observed);
+            a.add("r11", 8);
+            a.add("r10", 1);
+            a.cmp("r10", 8);
+            a.jcc("b", scan);
+            a.load("r10", { base: "rcx", disp: C.seenNext });
+            a.mov("r11", "r10");
+            a.shl("r11", 3);
+            a.add("r11", "rcx");
+            a.store({ base: "r11", disp: C.seen }, "rdx");
+            a.add("r10", 1);
+            a.and("r10", 7);
+            a.store({ base: "rcx", disp: C.seenNext }, "r10");
+            a.jmp(no);
+            a.label(observed);
+        }
         a.store(slot(56), "rax");
         a.shl("rax", 5);
         a.add("rax", P.members);
@@ -76,6 +108,7 @@ export function emitJsonKeyPlans(b: RuntimeBuilder): void {
         a.load("rax", { base: "rcx", disp: C.mode });
         a.store(slot(96), "rax");
         a.store(slot(72), "rdx"); // walking shape
+        if (b.memoryDiagnostics) a.call("rt.memdiag.jsonPlanShapeWalks.inc");
         a.label(measure);
         a.load("r10", slot(72));
         a.load("rax", { base: "r10", disp: S.parent });
@@ -165,6 +198,8 @@ export function emitJsonKeyPlans(b: RuntimeBuilder): void {
             a.jcc("be", peak);
             a.store({ rip: "rt.memdiag.jsonPlanPeak" }, "r10");
             a.label(peak);
+            a.load("r10", slot(64));
+            a.call("rt.memdiag.jsonPlanRetain");
         }
         a.mov("rax", 0);
         a.store(slot(104), "rax"); // member index
@@ -189,6 +224,7 @@ export function emitJsonKeyPlans(b: RuntimeBuilder): void {
         a.load("rcx", slot(72));
         a.store({ base: "r11", disp: M.fragment }, "rcx");
         a.load("r8", slot(96));
+        if (b.memoryDiagnostics) a.call("rt.memdiag.jsonPlanKeyQuotes.inc");
         a.call("rt.jsonWriteKeyFragment");
         a.add("rax", 7);
         a.and("rax", -8);
@@ -224,6 +260,8 @@ export function emitJsonKeyPlans(b: RuntimeBuilder): void {
             a.load("r10", { rip: "rt.memdiag.jsonPlanCurrent" });
             a.sub("r10", "rax");
             a.store({ rip: "rt.memdiag.jsonPlanCurrent" }, "r10");
+            a.mov("r10", "rax");
+            a.call("rt.memdiag.jsonPlanRelease");
         }
         a.load("rcx", { rip: "rt.heap" });
         a.mov("rdx", 0);
@@ -235,5 +273,9 @@ export function emitJsonKeyPlans(b: RuntimeBuilder): void {
         a.mov("rax", 0);
         for (const offset of [C.head, C.bytes, C.count])
             a.store({ base: "rcx", disp: offset }, "rax");
+        if (b.memoryDiagnostics) {
+            a.mov("r10", controlBytes);
+            a.call("rt.memdiag.jsonPlanRelease");
+        }
     });
 }

@@ -763,6 +763,7 @@ export function emitJsonStringify(b: RuntimeBuilder): void {
                 a.store(slot(192), "r10");
                 a.jmp(filled);
                 a.label(uncached);
+                if (b.memoryDiagnostics) a.call("rt.memdiag.jsonPlanShapeWalks.inc");
                 a.load("rax", slot(288));
                 a.mov("r10", 2);
                 a.store(slot(192), "r10");
@@ -1065,6 +1066,7 @@ export function emitJsonStringify(b: RuntimeBuilder): void {
             a.call(append("AppendJsonFragment"));
             a.jmp(colonReady);
             a.label(quoteKey);
+            if (b.memoryDiagnostics) a.call("rt.memdiag.jsonPlanKeyQuotes.inc");
             builder();
             a.load("rdx", slot(104));
             a.call("rt.builderAppendQuoted");

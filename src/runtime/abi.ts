@@ -52,6 +52,16 @@ export function jsonBufferOptions() {
     };
 }
 
+/** Private compiler-side admission experiment; included in runtime cache identity. */
+export function jsonPlanOptions() {
+    const admission = globalThis.process?.env?.NONA_JSON_PLAN_ADMISSION ?? "first";
+    if (!["disabled", "first", "reuse"].includes(admission))
+        throw new Error("Invalid JSON plan admission policy");
+    // Reuse admission remembers the last eight distinct observations in a FIFO.
+    // One cursor and eight shape pointers, padded to preserve frame alignment.
+    return { admission, controlBytes: admission === "reuse" ? 112 : 32 };
+}
+
 export class RuntimeBuilder {
     bundle: RuntimeBundle = { fragments: [], imports: [], functions: [] };
     /** The float16 part is linked: Float16Array (element type 12) exists. */

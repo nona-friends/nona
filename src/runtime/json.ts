@@ -1,4 +1,4 @@
-import { RuntimeBuilder, slot, failIf, jsonBufferOptions } from "./abi.js";
+import { RuntimeBuilder, slot, failIf, jsonBufferOptions, jsonPlanOptions } from "./abi.js";
 import { emitJsonBuilder, JsonBuilderLayout } from "./json-builder.js";
 import { jsonPlanState } from "./json-key-plans.js";
 import {
@@ -882,7 +882,7 @@ export function emitJson(b: RuntimeBuilder): void {
         rootedFn(
             b,
             name,
-            280,
+            280 + jsonPlanOptions().controlBytes - 32,
             [
                 { kind: "output", register: "rcx" },
                 { kind: "range", register: "r8", count: "rdx" },
@@ -899,20 +899,25 @@ export function emitJson(b: RuntimeBuilder): void {
                     offset += 8
                 )
                     a.store(slot(offset), "rax");
-                // Cache control is part of the invocation state, outside the
-                // rooted Values and builder. Include its 32 bytes in the bound.
-                for (const offset of Object.values(jsonPlanState))
+                // Fixed admission tracking is charged to the same cache bound.
+                const { controlBytes } = jsonPlanOptions();
+                const cleanup = 248 + controlBytes - 32;
+                for (let offset = jsonPlanState.head; offset < jsonPlanState.head + controlBytes; offset += 8)
                     a.store(slot(112 + offset), "rax");
-                a.mov("rax", 32);
+                a.mov("rax", controlBytes);
                 a.store(slot(112 + jsonPlanState.bytes), "rax");
+                if (b.memoryDiagnostics) {
+                    a.mov("r10", controlBytes);
+                    a.call("rt.memdiag.jsonPlanRetain");
+                }
                 a.mov("rax", 0);
                 // A null-object cleanup record owns the complete stringify state.
-                a.store(slot(256), "rax");
+                a.store(slot(cleanup + 8), "rax");
                 a.lea("rax", slot(112));
-                a.store(slot(264), "rax");
+                a.store(slot(cleanup + 16), "rax");
                 a.load("rax", { rip: "rt.cleanupHead" });
-                a.store(slot(248), "rax");
-                a.lea("rax", slot(248));
+                a.store(slot(cleanup), "rax");
+                a.lea("rax", slot(cleanup));
                 a.store({ rip: "rt.cleanupHead" }, "rax");
                 if (utf8) {
                     a.mov("rax", 1);
@@ -1043,7 +1048,7 @@ export function emitJson(b: RuntimeBuilder): void {
                 a.label(omitted);
                 a.lea("rcx", slot(112));
                 a.call("rt.jsonStringifyDispose");
-                a.load("rax", slot(248));
+                a.load("rax", slot(cleanup));
                 a.store({ rip: "rt.cleanupHead" }, "rax");
             },
         );
