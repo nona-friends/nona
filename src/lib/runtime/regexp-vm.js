@@ -8,7 +8,10 @@
   var ByteArray=intrinsic?intrinsic.byteArrayConstructor:Uint8Array;
   var byteFill=intrinsic?intrinsic.byteArrayFill:Uint8Array.prototype.fill;
   var nativeScan=intrinsic&&intrinsic.regexpScan?intrinsic.regexpScan:null;
+  var nativeMatchSlot=nativeScan&&nativeScan.matchSlot?nativeScan.matchSlot:null;
   var nativeDigitExec=nativeScan&&nativeScan.digitExec?nativeScan.digitExec:null;
+  var nativeAscii=nativeScan&&nativeScan.ascii?nativeScan.ascii:null;
+  var nativeChoice=nativeScan&&nativeScan.choice?nativeScan.choice:null;
   /*@@DIAGNOSTICS{*/
   // Direct bench cores are outside the private prelude scope. The diagnostic
   // image builder exposes aliases of the SAME native helpers, never substitutes.
@@ -296,7 +299,8 @@
   // code points, then the empty string (CompileAtom of a v-mode class). The
   // strings form one 'strings' node, which tries them in that order.
   function classSetNode(set){
-    var single={kind:'class',value:{inverted:false,items:[{ranges:set.ranges}]}};
+    // Unicode sets use the same no-mask sentinel as other Unicode classes.
+    var single={kind:'class',value:{inverted:false,items:[{ranges:set.ranges}],ascii:null}};
     if(set.strings.length===0)return single;
     var lengths=[],longest=0,list=[],branches=[],empty=false;
     for(var i=0;i<set.strings.length;i++){var size=pointLength(set.strings[i]);append(lengths,size);if(size>longest)longest=size}
@@ -312,7 +316,11 @@
   /*}@@UNICODE_SETS*/
   // Compiled patterns are immutable: a regular expression that is executed
   // repeatedly (every global match loop does this) is parsed once.
-  var compileCache=new Map();
+  // Index first by the original pattern and then by exact flags. This
+  // avoids copying a new key when a loop alternates large expressions.
+  // Count pairs, not distinct patterns, for the original 256-entry bound.
+  var compileCache=new Map(),cacheEntries=0;
+  var recentGlobal=null;
   // The last pattern compiled: a loop that executes one expression (every
   // global match does) skips building the key and the Map lookup.
   var lastPattern=null,lastFlags=null,lastCompiled=null;
@@ -320,11 +328,15 @@
   function isUnicode(flags){return indexOf(flags,'u')>=0||indexOf(flags,'v')>=0}
   function compile(pattern,flags){
     if(pattern===lastPattern&&flags===lastFlags)return lastCompiled;
-    var cacheKey=flags+'/'+pattern,compiled=compileCache.get(cacheKey);
+    var bucket=compileCache.get(pattern),compiled=bucket===undefined?undefined:bucket[flags];
     if(compiled===undefined){
       compiled=compileUncached(pattern,flags);
-      if(compileCache.size>=256)compileCache.clear();
-      compileCache.set(cacheKey,compiled)
+      if(cacheEntries>=256){
+        compileCache.clear();cacheEntries=0;bucket=undefined;recentGlobal=null;
+        if(intrinsic)intrinsic.collectPattern=undefined
+      }
+      if(bucket===undefined){bucket=objectCreate(null);compileCache.set(pattern,bucket)}
+      bucket[flags]=compiled;cacheEntries++
     }
     lastPattern=pattern;lastFlags=flags;lastCompiled=compiled;
     return compiled
@@ -377,6 +389,27 @@
       at=end-shape.prefix.length
     }
     return null
+  }
+  // Four 32-bit words cover ASCII. Compile points, inclusive ranges and
+  // the decimal digit escape. Other escapes retain the generic matcher.
+  function asciiClassMask(items,inverted){
+    var bits=[0,0,0,0];
+    for(var i=0;i<items.length;i++){
+      var item=items[i],low,high;
+      if(item.range){low=item.from;high=item.to}
+      else if(!item.set)low=high=item.point;
+      else if(item.escape==='d'){low=48;high=57}
+      else return null;
+      if(low>127)continue;
+      if(high>127)high=127;
+      for(var word=low>>>5;word<=(high>>>5);word++){
+        var start=word===(low>>>5)?(low&31):0;
+        var end=word===(high>>>5)?(high&31):31;
+        bits[word]|=(-1<<start)&(-1>>>(31-end))
+      }
+    }
+    if(inverted)for(var w=0;w<4;w++)bits[w]=~bits[w];
+    return bits
   }
   function compileUncached(pattern,flags){
     var at=0,groups=0,names=[],totalGroups=0,inClass=0,hasNamedGroup=false,modifiers=false;
@@ -528,7 +561,7 @@
           }
         }else append(items,first)
       }
-      return {inverted:inverted,items:items}
+      return {inverted:inverted,items:items,ascii:unicode||indexOf(flags,'i')>=0?null:asciiClassMask(items,inverted)}
     }
     /*@@UNICODE_SETS{*/
     // ClassContents of v mode (ClassSetExpression), read from the pattern.
@@ -895,8 +928,10 @@
       }
     }
     validateReferences(tree);
-    var compiled={tree:tree,groups:groups,flags:flags,names:names,prefix:null,anchored:false,firstUnits:undefined,literals:undefined,literalUnits:undefined,literalLast:0,whole:false,modifiers:modifiers,digitCapture:null,
-      updatesLastIndex:indexOf(flags,'g')>=0||indexOf(flags,'y')>=0,hasIndices:indexOf(flags,'d')>=0};
+    var globalFlag=indexOf(flags,'g')>=0,hasIndices=indexOf(flags,'d')>=0;
+    var compiled={tree:tree,groups:groups,flags:flags,names:names,prefix:null,anchored:false,firstUnits:undefined,literals:undefined,literalUnits:undefined,literalLast:0,whole:false,modifiers:modifiers,nonAsciiClass:false,digitCapture:null,
+      updatesLastIndex:globalFlag||indexOf(flags,'y')>=0,hasIndices:hasIndices,
+      matchUnicode:globalFlag&&!hasIndices?isUnicode(flags):null};
     // A pattern whose every alternative starts with ^ (without the m flag) can
     // only match at index 0: search tries no other start position.
     if(indexOf(flags,'m')<0)compiled.anchored=startsAnchored(tree);
@@ -945,6 +980,13 @@
         for(var u=0;u<units.set.length;u++)text+=String.fromCharCode(units.set[u]);
         compiled.firstUnits=text
       }
+    }
+    // A lone class without any ASCII member cannot match an ASCII
+    // subject. Keep small first-unit sets on the existing native scan.
+    if(nativeAscii!==null&&compiled.firstUnits===undefined&&!modifiers&&
+       tree.kind==='sequence'&&tree.value.length===1&&tree.value[0].kind==='class'){
+      var ascii=tree.value[0].value.ascii;
+      compiled.nonAsciiClass=ascii!==null&&(ascii[0]|ascii[1]|ascii[2]|ascii[3])===0
     }
     compiled.digitCapture=digitCaptureShape(compiled);
     return compiled
@@ -1101,6 +1143,7 @@
   //   26 MODE bits (1 i, 2 m, 4 s): only in patterns with modifier groups,
   //     before every instruction that depends on these flags.
   //   27 STRINGS datum, dir (the strings of a v-mode class, longest first)
+  //   28 GUARDED_SPLIT bit, second (fall through unless the bit is set)
   // Registers: 2*group and 2*group+1 hold capture bounds; group start
   // positions and repeat counters follow.
   var NONE=4294967295;
@@ -1108,9 +1151,75 @@
   // MODE: the flags of the instruction that follows. modeFrame is a lazy
   // simple repeat's choice point kind, which carries the mode to its resumption.
   function setMode(bits){ignore=(bits&1)!==0;multiline=(bits&2)!==0;dotAll=(bits&4)!==0;modeFrame=2|32|bits<<2}
+  // A mandatory run of two literal code units suffices to rule out a
+  // branch when the pair is absent anywhere in this subject. Never descend
+  // through assertions, optional nodes or repeated atoms to find a pair.
+  function literalPair(sequence,from){
+    var items=sequence.value;
+    for(var i=from;i+1<items.length;i++){
+      if(items[i].kind==='char'&&items[i+1].kind==='char')
+        return items[i].value+items[i+1].value
+    }
+    return null
+  }
+  // Limit work to expensive alternatives with an unbounded leading repeat.
+  // For a mandatory following disjunction every arm must supply a pair.
+  function branchPairs(sequence){
+    var items=sequence.value;
+    if(items.length<2||items[0].kind!=='repeat'||items[0].max!==Infinity)return null;
+    var pair=literalPair(sequence,1);
+    if(pair!==null)return [pair];
+    if(items[1].kind!=='group'||items[1].value.kind!=='alternative')return null;
+    var arms=items[1].value.value;
+    if(arms.length>8)return null;
+    var pairs=[];
+    for(var i=0;i<arms.length;i++){
+      var part=literalPair(arms[i],0);
+      if(part===null)return null;
+      append(pairs,part)
+    }
+    return pairs
+  }
+  // Transpose fixed-width class alternatives into one byte per column
+  // and ASCII unit. Bit i means arm i accepts this unit in this column.
+  // Shorter alternatives accept any suffix (including sentinel 128 at EOF).
+  function classAlternatives(tree){
+    var arms=tree.value;
+    if(arms.length>8)return null;
+    var rows=[],widths=[],width=0;
+    for(var i=0;i<arms.length;i++){
+      var items=arms[i].value,row=[];
+      for(var j=0;j<items.length;j++){
+        var atom=items[j],count=1;
+        if(atom.kind==='repeat'){
+          if(atom.min!==atom.max||atom.min<1)return null;
+          count=atom.min;atom=atom.value
+        }
+        if(atom.kind!=='class'||atom.value.ascii===null||row.length+count>4)return null;
+        while(count-->0)append(row,atom.value.ascii)
+      }
+      if(row.length===0)return null;
+      if(row.length>width)width=row.length;
+      append(rows,row);append(widths,row.length)
+    }
+    var table=new ByteArray(width*129);
+    for(var col=0;col<width;col++){
+      var base=col*129;
+      for(var a=0;a<arms.length;a++){
+        var bit=1<<a;
+        if(col>=widths[a]){
+          for(var k=0;k<=128;k++)table[base+k]|=bit
+        }else{
+          var bits=rows[a][col];
+          for(var u=0;u<128;u++)if(bits[u>>>5]&(1<<(u&31)))table[base+u]|=bit
+        }
+      }
+    }
+    return {table:table,width:width,widths:widths}
+  }
   function assemble(compiled){
     var flags=compiled.flags,ignore=indexOf(flags,'i')>=0,unicode=isUnicode(flags);
-    var code=[],data=[],registers=compiled.groups*2+2,mode=modeOf(flags);
+    var code=[],data=[],probes=null,guardedArms=0,registers=compiled.groups*2+2,mode=modeOf(flags);
     function emit(value){append(code,value)}
     function scoped(){if(compiled.modifiers){emit(26);emit(mode)}}
     function datum(value){append(data,value);return data.length-1}
@@ -1151,7 +1260,13 @@
         for(i=0;i<node.value.length;i++){
           if(i===node.value.length-1){gen(node.value[i],dir);break}
           var split=code.length;
-          emit(8);emit(split+3);emit(0);
+          var pairs=node===compiled.tree&&i<8&&!compiled.modifiers&&!ignore&&!unicode?branchPairs(node.value[i]):null;
+          if(pairs===null){emit(8);emit(split+3);emit(0)}
+          else{
+            guardedArms|=1<<i;
+            if(probes===null)probes=[];
+            emit(28);emit(1<<probes.length);emit(0);append(probes,pairs)
+          }
           gen(node.value[i],dir);
           append(jumps,code.length);emit(9);emit(0);
           code[split+2]=code.length
@@ -1214,13 +1329,14 @@
       scoped();emit(single[0]);emit(single[1]);emit(dir)
     }
     gen(compiled.tree,1);emit(0);
-    return {code:code,data:data,stateSize:registers,ignore:ignore,unicode:unicode,dotAll:indexOf(flags,'s')>=0,multiline:indexOf(flags,'m')>=0}
+    var warmChoices=!ignore&&!unicode&&!compiled.modifiers&&!compiled.groups&&compiled.tree.kind==='alternative'&&compiled.firstUnits===undefined;
+    return {choices:null,choiceCalls:warmChoices?0:4,code:code,data:data,probes:probes,guardedArms:guardedArms,warm:0,cache:null,stateSize:registers,ignore:ignore,unicode:unicode,dotAll:indexOf(flags,'s')>=0,multiline:indexOf(flags,'m')>=0}
   }
   var registerPool=new PositionArray(64),undoPool=new PositionArray(256),framePool=new PositionArray(384);
   // State of the match in progress. Matching never runs user code, so
   // execute is not reentered and the helpers below can share it instead of
   // being recreated as closures on every call.
-  var input,length=0,ignore=false,unicode=false,dotAll=false,multiline=false,modeFrame=2,current=null;
+  var excludedBranches=0,input,length=0,ignore=false,unicode=false,dotAll=false,multiline=false,modeFrame=2,current=null;
   var code=null,data=null,state=null,undo=null,undoTop=0,frames=null,frameTop=0;
   function same(a,b){
     if(!ignore)return a===b;
@@ -1398,6 +1514,10 @@
       if(unicode&&splitsPair(from,from+textLength))return -1;
       return pos+dir*textLength
     }
+    if(kind===3&&!unicode&&!ignore&&unit<128){
+      var mask=data[datum].ascii;
+      if(mask!==null)return mask[unit>>>5]&(1<<(unit&31))?pos+dir:-1
+    }
     var width=1,matched=false;
     if(unicode){
       if(dir<0&&pos>=2){
@@ -1487,6 +1607,11 @@
         var lookUndo=undoTop,seen=run(code[pc+2],pos);
         if(code[pc+1]===1){if(seen>=0){pc=code[pc+3];continue}}
         else{if(seen<0){pc=code[pc+3];continue}unwind(lookUndo)}
+      }
+      else if(op===28){
+        if(excludedBranches&code[pc+1])pc=code[pc+2];
+        else{push(0,code[pc+2],pos,0,0);pc+=3}
+        continue
       }
       else if(op===18){set(code[pc+1],0);pc+=2;continue}
       else if(op===19||op===21){
@@ -1719,18 +1844,44 @@
     /*@@DIAGNOSTICS{*/diagnosticCounts.pikeSwitches++;diagnosticCounts.switchBacktracks=backtracks;/*}@@DIAGNOSTICS*/
     return true
   }
-  // Sets the matcher up for compiled on subject; returns the register count.
-  function prepare(compiled,subject){
+  // Compute the exclusions for this input. Long strings keep the
+  // original search without scanning ahead.
+  function branchExclusions(probes,subject){
+    var excluded=0;
+    if(probes!==null&&subject.length<=128){
+      for(var p=0;p<probes.length;p++){
+        var pairs=probes[p],j=0;
+        while(j<pairs.length){
+          var at=intrinsic?intrinsic.safeCall(safeIndexOf,subject,pairs[j]):indexOf(subject,pairs[j]);
+          if(at>=0)break;
+          j++
+        }
+        if(j===pairs.length)excluded|=1<<p
+      }
+    }
+    return excluded
+  }
+  // A warm global collector needs only the input to verify a key.
+  // Return -1 for deferred setup, otherwise the VM register count.
+  function prepare(compiled,subject,requireState){
     var program=compiled.program;
     if(program===undefined){program=assemble(compiled);compiled.program=program}
+    input=subject;length=subject.length;
+    if(collecting&&!requireState&&program.cache!==null)return -1;
     ignore=program.ignore;unicode=program.unicode;dotAll=program.dotAll;multiline=program.multiline;modeFrame=2;
-    code=program.code;data=program.data;current=compiled;input=subject;length=subject.length;
+    code=program.code;data=program.data;current=compiled;
+    excludedBranches=program.probes===null?0:branchExclusions(program.probes,subject);
+    if(program.choiceCalls<4&&++program.choiceCalls===4)program.choices=classAlternatives(compiled.tree);
     var stateSize=program.stateSize;
     if(stateSize>registerPool.length)registerPool=new PositionArray(stateSize*2);
     state=registerPool;undo=undoPool;frames=framePool;
     // What search reads of compiled, once per pattern (a global match loop
     // calls search for every match).
     if(compiled!==searched){
+      // A class atom (opcode 3, datum, direction) followed by MATCH (0).
+      // Leave the existing native scan in charge of small first-unit sets.
+      searchAscii=!unicode&&!ignore&&!compiled.modifiers&&compiled.firstUnits===undefined&&
+        code.length===4&&code[0]===3&&code[2]===1&&code[3]===0?data[code[1]].ascii:null;
       searched=compiled;searchPrefix=compiled.prefix;searchAnchored=compiled.anchored;
       searchScan=nativeScan===null?undefined:compiled.firstUnits;searchLiterals=compiled.literals;
       searchCount=searchLiterals===undefined?0:searchLiterals.length;searchUnits=compiled.literalUnits;
@@ -1738,9 +1889,11 @@
     }
     return stateSize
   }
-  var searched=null,searchPrefix=null,searchAnchored=false,searchScan,searchLiterals,searchCount=0,searchUnits,searchLast=0,searchWhole=false,searchGroups=0;
+  var searched=null,searchAscii=null,searchPrefix=null,searchAnchored=false,searchScan,searchLiterals,searchCount=0,searchUnits,searchLast=0,searchWhole=false,searchGroups=0;
   function execute(compiled,subject,start,sticky){
     backtracks=0;
+    // Never restart a whole-input scan at each sticky or global position.
+    if(compiled.nonAsciiClass&&start===0&&!sticky&&nativeAscii(subject)===true)return null;
     if(usesDigitCapture(compiled)){
       var matched=digitCaptureSearch(compiled.digitCapture,subject,start,sticky);
       if(matched===null)return null;
@@ -1754,6 +1907,120 @@
     input=undefined;current=null;
     return result
   }
+  // A short global match can reuse offsets when every possible atom sees
+  // the same answer at each position. Distinguish all code units except
+  // whole ASCII ranges (digits, upper, lower) proved interchangeable.
+  // Each range is uniform for dot, anchors, word boundaries and escapes.
+  function matchSymbol(text,at){
+    return intrinsic?intrinsic.safeCall(safeCharCodeAt,text,at):charCodeAt(text,at)
+  }
+  function matchAlphabet(compiled){
+    var mask=7;
+    function visit(node){
+      var kind=node.kind;
+      if(kind==='char'){
+        if(node.value.length!==1){mask=0;return}
+        var unit=matchSymbol(node.value,0);
+        if(unit>=48&&unit<=57)mask&=~1;
+        if(unit>=65&&unit<=90)mask&=~2;
+        if(unit>=97&&unit<=122)mask&=~4
+      }else if(kind==='class'){
+        var bits=node.value.ascii;
+        if(bits===null){mask=0;return}
+        var digits=bits[1]&0x03ff0000,upper=bits[2]&0x07fffffe,lower=bits[3]&0x07fffffe;
+        if(digits!==0&&digits!==0x03ff0000)mask&=~1;
+        if(upper!==0&&upper!==0x07fffffe)mask&=~2;
+        if(lower!==0&&lower!==0x07fffffe)mask&=~4
+      }else if(kind==='group'||kind==='look'||kind==='repeat')visit(node.value);
+      else if(kind==='sequence'||kind==='alternative'){
+        for(var i=0;i<node.value.length&&mask;i++){
+          if(node===compiled.tree&&i<8&&(compiled.program.guardedArms&(1<<i)))continue;
+          visit(node.value[i])
+        }
+      }else if(kind!=='anchor'&&kind!=='boundary'&&kind!=='dot'&&kind!=='classEscape')mask=0
+    }
+    visit(compiled.tree);
+    return mask
+  }
+  function matchCache(compiled,start,sticky){
+    var program=compiled.program;
+    if(program.choices!==null||start!==0||sticky||unicode||ignore||compiled.modifiers||compiled.groups!==0||
+       length<4||length>32||compiled.tree.kind!=='alternative'||program.code.length<64)return null;
+    // The alphabet omits guarded arms only for calls where all are excluded.
+    if(program.probes!==null&&excludedBranches!==((1<<program.probes.length)-1))return null;
+    if(program.warm<4&&++program.warm===4){
+      var mask=matchAlphabet(compiled);
+      // 32 scratch bytes, then 16 slots: length, count, 32 symbols and
+      // up to 33 pairs (a final empty match may occur at the end).
+      if(mask)program.cache={mask:mask,bytes:new ByteArray(32+16*100)}
+    }
+    return program.cache
+  }
+  function projectUnit(unit,mask){
+    if((mask&1)&&unit>=48&&unit<=57)return 128;
+    if((mask&2)&&unit>=65&&unit<=90)return 129;
+    if((mask&4)&&unit>=97&&unit<=122)return 130;
+    return unit
+  }
+  // All guarded pairs were absent when these offsets were produced.
+  // An unchanged pair stays absent under projection. For a changed pair
+  // the original can occur only where its projected symbols are adjacent.
+  function needsGuardCheck(probes,cache){
+    var bytes=cache.bytes,mask=cache.mask;
+    for(var p=0;p<probes.length;p++){
+      var pairs=probes[p];
+      for(var j=0;j<pairs.length;j++){
+        var pair=pairs[j];
+        if(pair.length!==2)return true;
+        var a=matchSymbol(pair,0),b=matchSymbol(pair,1);
+        if(a>=128||b>=128)continue;
+        var first=projectUnit(a,mask),second=projectUnit(b,mask);
+        if(first===a&&second===b)continue;
+        for(var k=1;k<length;k++)if(bytes[k-1]===first&&bytes[k]===second)return true
+      }
+    }
+    return false
+  }
+  function matchSlot(cache){
+    if(nativeMatchSlot!==null)return nativeMatchSlot(input,cache.mask,cache.bytes);
+    var bytes=cache.bytes,mask=cache.mask,hash=0;
+    for(var i=0;i<length;i++){
+      var unit=matchSymbol(input,i);
+      if(unit>=128)return -1;
+      unit=projectUnit(unit,mask);
+      bytes[i]=unit;hash=(hash*31+unit)&15
+    }
+    return 32+hash*100
+  }
+  function reuseOffsets(cache,slot,result,probes){
+    var bytes=cache.bytes;
+    // The native probe has compared the entire projected key on a hit.
+    if(slot<0)slot=-slot;
+    else{
+      if(nativeMatchSlot!==null||bytes[slot]!==length)return false;
+      for(var i=0;i<length;i++)if(bytes[i]!==bytes[slot+2+i])return false
+    }
+    var count=bytes[slot+1];
+    // At most 33 matches. Defer the projection proof until the key
+    // repeats, so evicted one-off keys never pay for it. Bit 6 means
+    // untested and bit 7 requires a literal check on every reuse.
+    if(count>=64){
+      if(count&64){
+        count&=63;
+        if(needsGuardCheck(probes,cache))count|=128;
+        bytes[slot+1]=count
+      }
+      if(count&128){
+        if(branchExclusions(probes,input)!==((1<<probes.length)-1))return false;
+        count&=63
+      }
+    }
+    for(var j=0;j<count;j++){
+      var offset=slot+34+j*2;
+      nativeAppend(result,slice(input,bytes[offset],bytes[offset+1]))
+    }
+    return true
+  }
   // The global match loop of String.prototype.match (#389):
   // RegExpBuiltinExec repeated from the end of each match (one code unit,
   // or one code point in unicode mode, past an empty one) until it fails,
@@ -1762,26 +2029,57 @@
   // does. undefined when the expression's own flags differ from the ones
   // [Symbol.match] read (an overridden flags getter) or have d: the
   // caller then runs the generic loop.
-  function matchStrings(re,subject,start,sticky,pattern,flags,unicodeMode){
-    var compiled=compile(pattern,flags);
-    if(indexOf(flags,'g')<0||compiled.hasIndices||isUnicode(flags)!==unicodeMode)return undefined;
-    var stateSize=prepare(compiled,subject),result=[],at=start;
+  function matchStrings(re,subject,start,sticky,pattern,flags,unicodeMode,verified){
+    var compiled=verified&&recentGlobal!==null?recentGlobal:compile(pattern,flags);
+    // The intrinsic flags belong to the compiled pattern. The mode read
+    // through the public flags getter must still agree on every call.
+    if(compiled.matchUnicode===null||compiled.matchUnicode!==unicodeMode)return undefined;
+    if(!verified&&intrinsic&&intrinsic.collectable&&flags==='g'){
+      intrinsic.collectPattern=pattern;recentGlobal=compiled
+    }
+    if(compiled.nonAsciiClass&&start===0&&!sticky&&nativeAscii(subject)===true){
+      re.lastIndex=0;
+      return null
+    }
     // Matches are consumed at once: search reuses one record for them.
     collecting=true;
-    if(searchWhole)literalReset();
     try{
-      while(true){
-        backtracks=0;
-        var matched=search(compiled,stateSize,at,sticky);
-        if(matched===null)break;
-        var begin=matched.start,end=matched.end;
-        append(result,slice(subject,begin,end));
-        at=end;
-        if(end===begin){
-          if(unicodeMode&&end+1<length){
-            var first=charCodeAt(subject,end),second=charCodeAt(subject,end+1);
-            at=end+(first>=0xd800&&first<=0xdbff&&second>=0xdc00&&second<=0xdfff?2:1)
-          }else at=end+1
+      var stateSize=prepare(compiled,subject),result=[],at=start;
+      var program=compiled.program,cache;
+      // A populated cache certifies the immutable pattern checks only.
+      // Recheck the call-specific conditions even on a warm program.
+      if(stateSize<0)cache=start===0&&!sticky&&length>=4&&length<=32?program.cache:null;
+      else cache=matchCache(compiled,start,sticky);
+      var slot=cache===null?-1:matchSlot(cache);
+      if(slot===-1||!reuseOffsets(cache,slot,result,program.probes)){
+        if(stateSize<0){
+          stateSize=prepare(compiled,subject,true);
+          if(program.probes!==null&&excludedBranches!==((1<<program.probes.length)-1))slot=-1
+        }
+        if(searchWhole)literalReset();
+        if(slot>=0)cache.bytes[slot]=0;
+        while(true){
+          backtracks=0;
+          var matched=search(compiled,stateSize,at,sticky);
+          if(matched===null)break;
+          var begin=matched.start,end=matched.end;
+          if(slot>=0){
+            var offset=slot+34+result.length*2;
+            cache.bytes[offset]=begin;cache.bytes[offset+1]=end
+          }
+          append(result,slice(subject,begin,end));
+          at=end;
+          if(end===begin){
+            if(unicodeMode&&end+1<length){
+              var first=charCodeAt(subject,end),second=charCodeAt(subject,end+1);
+              at=end+(first>=0xd800&&first<=0xdbff&&second>=0xdc00&&second<=0xdfff?2:1)
+            }else at=end+1
+          }
+        }
+        if(slot>=0){
+          for(var i=0;i<length;i++)cache.bytes[slot+2+i]=cache.bytes[i];
+          cache.bytes[slot+1]=result.length|(program.probes===null?0:64);
+          cache.bytes[slot]=length
         }
       }
     }finally{collecting=false;input=undefined;current=null}
@@ -1826,6 +2124,50 @@
     if(unicode&&start>0&&start<length){
       var low=charCodeAt(input,start),high=charCodeAt(input,start-1);
       if(low>=0xdc00&&low<=0xdfff&&high>=0xd800&&high<=0xdbff)start--
+    }
+    // Preserve leftmost-first choice even when an earlier arm is longer.
+    // Non-ASCII lookahead resumes the VM at the same candidate.
+    var choices=compiled.program.choices;
+    if(choices!==null){
+      if(nativeChoice!==null&&start===0&&!sticky&&length<=128){
+        var picked=nativeChoice(input,choices.table);
+        if(picked===-1)return null;
+        if(picked>=0&&(picked&255)!==0){
+          var hitAt=picked>>>8,mask=picked&255,which=0;
+          while(!(mask&1)){mask>>>=1;which++}
+          return matchRecord(hitAt,hitAt+choices.widths[which],noCaptures)
+        }
+      }
+      var stop=sticky&&start<length?start+1:length;
+      while(start<stop){
+        var possible=255,col=0;
+        while(col<choices.width&&possible){
+          var at=start+col,unit=at<length?matchSymbol(input,at):128;
+          if(at<length&&unit>=128)break;
+          possible&=choices.table[col*129+unit];col++
+        }
+        if(possible){
+          if(col<choices.width)break;
+          var arm=0;
+          while(!(possible&1)){possible>>>=1;arm++}
+          return matchRecord(start,start+choices.widths[arm],noCaptures)
+        }
+        start++
+      }
+      if(start>=stop)return null
+    }
+    // An entire one-class pattern has no captures, assertions or empty
+    // matches. Scan only the ASCII prefix and resume the ordinary search
+    // at the first other unit. Sticky execution may inspect just one unit.
+    if(searchAscii!==null){
+      var limit=sticky&&start<length?start+1:length;
+      while(start<limit){
+        var c=charCodeAt(input,start);
+        if(c>=128)break;
+        if(searchAscii[c>>>5]&(1<<(c&31)))return matchRecord(start,start+1,noCaptures);
+        start++
+      }
+      if(start>=limit)return null
     }
     var prefix=sticky?null:searchPrefix;
     var anchored=searchAnchored;
@@ -1916,12 +2258,12 @@
   }
   // RegExpBuiltinExec after the native part (__nonaRegexpVm): the match at
   // or after start, lastIndex, and the result array, or null.
-  function exec(re,subject,start,sticky,pattern,flags){
+  function exec(re,subject,start,sticky,pattern,flags,testOnly){
     var compiled=compile(pattern,flags);
     var fast=usesDigitCapture(compiled);
     if(fast&&nativeDigitExec!==null&&!compiled.hasIndices&&compiled.names.length===0){
       var digitShape=compiled.digitCapture;
-      var nativeResult=nativeDigitExec(subject,start,sticky,digitShape.prefix,digitShape.suffix,re,compiled.updatesLastIndex);
+      var nativeResult=nativeDigitExec(subject,start,sticky,digitShape.prefix,digitShape.suffix,re,compiled.updatesLastIndex,testOnly);
       if(nativeResult!==undefined)return nativeResult
     }
     var matched=fast?digitCaptureSearch(compiled.digitCapture,subject,start,sticky):execute(compiled,subject,start,sticky);
@@ -1930,6 +2272,9 @@
       return null
     }
     if(compiled.updatesLastIndex)re.lastIndex=matched.end;
+    // Only an internal builtin test can request the receiver as a private
+    // success marker. The caller converts it to true before returning.
+    if(testOnly)return re;
     /*@@DIAGNOSTICS{*/diagnosticCounts.publicResults++;/*}@@DIAGNOSTICS*/
     var result=[slice(subject,matched.start,matched.end)],captures=matched.captures;
     // The captures go at the end of the fresh array: CreateDataProperty

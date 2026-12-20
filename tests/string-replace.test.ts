@@ -6,6 +6,30 @@ import { compileToIR } from "../src/compiler.js";
 import { generate } from "../src/backend/x64/codegen.js";
 import { linkHost } from "./helpers/program.js";
 import { runNative } from "./helpers/native.js";
+import { runOnHost } from "./helpers/host.js";
+
+test("String.replace preserves callback coercion and reentrancy under GC stress (#714)", () => {
+    const source = String.raw`
+let events = '';
+const input = {toString() { events += 'input;'; return 'a😀İßΣ\u0301b'; }};
+const search = {toString() { events += 'search;'; return '😀'; }};
+console.log(JSON.stringify(String.prototype.replace.call(input, search, function(m, at, text) {
+  events += [m, at, text, arguments.length].join(':') + ';';
+  return {toString() { events += 'return;'; return 'Σ'.toLowerCase() + 'aa'.replace('a', 'X'); }};
+})), events);
+for (const text of ['', '😀', '\ud800A\udfff']) {
+  console.log(JSON.stringify(text.replace('', '|')));
+  console.log(JSON.stringify(text.replace('A', "[$$][$&][$\x60][$'][$1][$<x>]")));
+}
+for (const callback of [() => Symbol('return'), () => {throw new RangeError('callback');},
+  () => ({toString() {throw new SyntaxError('coercion');}})]) {
+  try { 'a'.replace('a', callback); } catch (error) { console.log(error.name); }
+}
+`;
+    const result = runOnHost(source, { gcStress: true });
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(result.stdout, runOracle(source).stdout);
+});
 
 // Pinned: the pinned Test262 (and V8 >= 13) skip Symbol-keyed methods on primitive
 // arguments; older Node versions still read them.

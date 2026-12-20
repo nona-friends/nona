@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Stabilize the fetch memory CI witness across allocator startup growth without
+  changing its growth limit or retain-all control. Synchronize GTK file-filter
+  navigation with popup visibility and verify the selected label
+  ([#714](https://github.com/nona-friends/nona/issues/714)).
+
 - Fuse eligible dense Number `map` → `filter` → `reduce` pipelines after a
   bounded callback-effect proof and inert intrinsic/storage guards. Keep the
   original stages for observable callbacks, intermediate identity and exotic
@@ -48,6 +53,26 @@
   capture, separate collector phases and delayed chunk sweeping, and an offline
   JSON pause/byte reporter. Compose with coverage and preserve exit status on
   output failures ([#722](https://github.com/nona-friends/nona/issues/722), step 1).
+
+- Map proven ASCII casing directly, reuse unchanged inputs and bulk-copy unchanged
+  prefixes while retaining the Unicode fallback. Correct replacement callback
+  Symbol coercion and observable result-getter order; add GC-stress Node oracles
+  and hosted baseline/candidate/Node comparison. Use ASCII membership masks for
+  simple RegExp classes. Scan short fixed-width class alternatives in priority
+  order. Avoid copying RegExp cache keys and escaping patterns during receiver
+  checks. Skip match lists and output pieces when the first replacement search
+  misses. Reject proven ASCII misses for non-ASCII classes before VM setup.
+  Avoid constructing public match arrays for builtin RegExp tests.
+  Skip alternatives that require absent literal pairs
+  on short subjects. Reuse global match offsets for equivalent ASCII inputs
+  while returning fresh results. The first hosted profile missed the Lodash
+  10× target
+  ([#714](https://github.com/nona-friends/nona/issues/714), step 2 candidate).
+
+- Add opt-in per-helper Lodash and Marked-stage profiling, complete-value Node
+  receipts, separate diagnostic compiler builds and a scoped pre-merge hosted
+  experiment with retained raw measurements
+  ([#714](https://github.com/nona-friends/nona/issues/714), step 1).
 
 - Keep private constants in their synchronous module evaluation frames when
   all uses are local to the frame. Use a compact buffer for pretty printing
