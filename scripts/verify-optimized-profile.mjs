@@ -4,12 +4,14 @@ import { readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { cpus, release } from "node:os";
 import { pathToFileURL } from "node:url";
+import { modulePath, nodeModuleHost } from "../dist/src/compiler.js";
 import { readProfile, topSites } from "../dist/src/profile-reader.js";
 
 export const workloads = {
     lodash: {
         version: "4.17.21",
         library: "vendor/lodash/lodash.js",
+        commonjs: true,
         phases: ["collections", "functional", "strings", "deep"],
     },
     marked: {
@@ -45,20 +47,33 @@ const hex = (value, length = 64) =>
 export const order = (i) =>
     i % 2 === 0 ? ["ordinary", "profiled"] : ["profiled", "ordinary"];
 export const profileName = (name, i) => `${name}-${i}.bin`;
-export const sourceLabels = (name) => [
-    `${name}.mjs`,
-    workloads[name].library,
-    ...(name === "lodash" ? [workloads[name].library + "?commonjs"] : []),
-];
+const librarySource = ({ library, commonjs }) =>
+    commonjs ? library + "?commonjs" : library;
+export const sourceLabels = (name) => {
+    const workload = workloads[name];
+    return [
+        `${name}.mjs`,
+        workload.library,
+        ...(workload.commonjs ? [librarySource(workload)] : []),
+    ];
+};
 export function inputReceipt(name, cwd) {
-    const { version, library } = workloads[name];
+    const { version, library, commonjs } = workloads[name];
     const packageFile = `vendor/${name}/package.json`;
     assert.equal(
         JSON.parse(readFileSync(join(cwd, packageFile), "utf8")).version,
         version,
     );
+    // The CommonJS facade and the factory header are generated sources.
+    // Pin the wrapper containing the actual library body independently.
+    const wrapper = commonjs
+        ? nodeModuleHost(`${process.platform}-x64`).program(
+              modulePath(join(cwd, library)) + "?commonjs",
+          ).source
+        : undefined;
     return {
         version,
+        ...(commonjs ? { wrapperSha256: hash(wrapper) } : {}),
         files: Object.fromEntries(
             [`${name}.mjs`, library, packageFile].map((file) => [
                 file,
@@ -174,6 +189,15 @@ export function validateEvidence(evidence, readSnapshot, expected) {
             input.files[`${name}.mjs`],
             "Profile does not map the pinned entry source",
         );
+        const workload = workloads[name];
+        const script = plan.sources.indexOf(librarySource(workload));
+        const digest = workload.commonjs
+            ? input.wrapperSha256
+            : input.files[workload.library];
+        assert.ok(
+            script >= 0 && plan.digests[script] === digest,
+            "Profile does not map the pinned library source",
+        );
         assert.equal(samples.length, repetitions, "Incomplete measurements");
         const ranked = [];
         let check;
@@ -250,7 +274,16 @@ export function validateEvidence(evidence, readSnapshot, expected) {
             );
             assert.equal(profile.reads, undefined);
             assert.equal(profile.finalEpoch, undefined);
-            ranked.push({ iteration: i, ...topSites(profile, 20) });
+            const rows = profile.rows.filter((r) => r.site.script === script);
+            assert.ok(
+                rows.length,
+                `${name} run ${i} has no observed library site`,
+            );
+            ranked.push({
+                iteration: i,
+                ...topSites(profile, 20),
+                librarySites: topSites({ ...profile, rows }, 5).sites,
+            });
         }
         const ordinary = metrics(samples, "ordinary"),
             profiled = metrics(samples, "profiled");

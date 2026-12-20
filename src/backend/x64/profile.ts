@@ -138,6 +138,7 @@ function emitTargets(
     module: ModuleIR,
     program: NativeProgram,
     link: RuntimeLink,
+    baseKey: string,
 ) {
     // Linkers preserve text fragment order. Binary search the relocated
     // addresses, keeping the address table private to the image. Other
@@ -221,8 +222,9 @@ function emitTargets(
         a.jmp("profile.count");
     });
     // Optional preludes can reuse the same numbered js.regexpVm symbols.
-    // Include the link selection as well as the exact emitted table.
-    return sourceDigest(JSON.stringify({ link, mapping }));
+    // Bind the table to both the link selection and the effective runtime
+    // configuration used to build the base image, even on a cache hit.
+    return sourceDigest(JSON.stringify({ link, baseKey, mapping }));
 }
 
 // Fixed-size open addressing with bounded probes even when completely full.
@@ -308,11 +310,12 @@ export function addProfile(
     program: NativeProgram,
     options: ProfileOptions,
     link: RuntimeLink,
+    baseKey: string,
     cache: ReadCacheOptions = {},
     reads: ProfileRead[] = [],
 ): NativeProgram {
     const b = new RuntimeBuilder();
-    const nativeTargets = emitTargets(b, module, program, link);
+    const nativeTargets = emitTargets(b, module, program, link, baseKey);
     const map: NativeProfileMap = {
         ...module.profile!,
         nativeTargets,

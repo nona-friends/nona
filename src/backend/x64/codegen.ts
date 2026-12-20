@@ -241,7 +241,10 @@ function generateImage(
         memoryDiagnostics: memoryDiagnosticsEnabled(),
         jsonBuffers: jsonBufferOptions(),
         linked,
-        propertyCache: options.propertyCache ?? {},
+        propertyCache: {
+            strategy: options.propertyCache?.strategy ?? "adaptive",
+            diagnostics: !!options.propertyCache?.diagnostics,
+        },
     });
     // A call-statistics build counts the runtime's calls too: it is generated afresh.
     let base = options.callStats ? undefined : baseImages.get(baseKey);
@@ -1273,6 +1276,7 @@ function generateImage(
               program,
               options.profile,
               link,
+              baseKey,
               options.propertyCache,
               reads,
           )

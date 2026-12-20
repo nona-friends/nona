@@ -117,6 +117,24 @@ function check(directory: string, source: string, gcStress = false) {
     }));
 }
 
+test("rotated loops count returns to the body separately for each inline caller", (t) => {
+    const source = "function f(n){while(n)n--;} f(4); f(5);";
+    const rows = check(temporary(t), source, true).filter(
+        (r) => r.kind === "backedge",
+    );
+    assert.deepEqual(
+        rows.map(({ text, site, count }) => [
+            text,
+            site.inline.map((frame) => source.slice(frame.start, frame.end)),
+            count,
+        ]),
+        [
+            ["while(n)n--;", ["f(4)"], 3],
+            ["while(n)n--;", ["f(5)"], 4],
+        ],
+    );
+});
+
 test("threaded nested loops count the correct latches in original and inlined code", (t) => {
     const inner = "while(n<0)n++;";
     const outer = "do {" + inner + " n--}while(n>0);";
@@ -130,6 +148,35 @@ test("threaded nested loops count the correct latches in original and inlined co
             [outer, 1, 2],
             [inner, 0, 4],
         ],
+    );
+});
+
+test("the pinned build ID distinguishes effective cache strategy and GC stress", (t) => {
+    const source = "const o={x:1}; console.log(o.x)";
+    const directory = temporary(t);
+    const compileWith = (strategy?: 2 | 8 | "adaptive", gcStress = false) =>
+        build(source, {
+            propertyCache: { strategy, diagnostics: true },
+            profile: { directory },
+            gcStress,
+        });
+    const baseline = compileWith(2);
+    assert.equal(run(directory, baseline.image).status, 0);
+    const bytes = readFileSync(join(directory, files(directory)[0]!));
+    const { map } = decodeProfile(bytes, baseline.profileBuildId);
+    const reject = (id: string | undefined) => {
+        assert.ok(id);
+        assert.notEqual(id, map.buildId);
+        assert.throws(() => decodeProfile(bytes, id), /mismatched build ID/);
+    };
+    reject(compileWith(8).profileBuildId);
+    const stressed = compileWith(2, true).profileBuildId;
+    if (process.env.NONA_GC_STRESS === "off")
+        assert.equal(stressed, map.buildId);
+    else reject(stressed);
+    assert.equal(
+        compileWith().profileBuildId,
+        compileWith("adaptive").profileBuildId,
     );
 });
 

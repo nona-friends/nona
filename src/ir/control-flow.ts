@@ -8,6 +8,7 @@ import {
 } from "./model.js";
 import { definitions } from "./copies.js";
 import { reachable } from "./constants.js";
+import { backedges } from "./typed-loops.js";
 
 /**
  * Control-flow clean-up (#146 items 3 and 14). Lowering materializes every
@@ -88,6 +89,7 @@ export function simplifyControlFlow(fn: FunctionIR): FunctionIR {
     let blocks = fn.blocks.map(invertNegations);
     const byId = new Map(blocks.map((block) => [block.id, block]));
     let edges: Map<number, ProfileOrigin> | undefined;
+    let bypassed: Map<number, Set<"yes" | "no">> | undefined;
     // Where an edge from `from` to `target` really leads (bounded: cycles of empty blocks stop).
     const follow = (
         target: number,
@@ -121,6 +123,11 @@ export function simplifyControlFlow(fn: FunctionIR): FunctionIR {
             if (t.kind !== "branch") break;
             const truthy = truthiness(t.condition);
             if (truthy === undefined) break;
+            if (next.profileLoop) {
+                bypassed ??= new Map();
+                if (!bypassed.has(next.id)) bypassed.set(next.id, new Set());
+                bypassed.get(next.id)!.add(truthy ? "yes" : "no");
+            }
             target = truthy ? t.yes : t.no;
             loop ??= next.profileLoop ?? t.profileEdges?.get(target);
         }
@@ -162,6 +169,30 @@ export function simplifyControlFlow(fn: FunctionIR): FunctionIR {
         return next === t ? block : { ...block, terminator: next };
     };
     blocks = reachable(blocks.map(retarget));
+    // Threading a known first test directly into the body can rotate a
+    // loop. Its old header is now the latch. Attach the origin only to
+    // the returning edge before mergeBlocks absorbs the test into its
+    // predecessor and keeps just its terminator.
+    if (bypassed) {
+        const threaded = new Map(blocks.map((b) => [b.id, b]));
+        const returns = backedges({ ...fn, blocks }, threaded);
+        for (const [id, arms] of bypassed) {
+            const targets = returns.get(id);
+            if (!targets) continue;
+            const block = threaded.get(id)!;
+            const t = block.terminator;
+            const profileEdges = new Map(t.profileEdges);
+            // Both arms may have folded into one jump. The destination
+            // can itself be a nested loop header with a different origin.
+            for (const arm of arms) {
+                const target = t.kind === "branch" ? t[arm] : targets[0]!;
+                if (targets.includes(target))
+                    profileEdges.set(target, block.profileLoop!);
+            }
+            threaded.set(id, { ...block, terminator: { ...t, profileEdges } });
+        }
+        blocks = [...threaded.values()];
+    }
     return mergeBlocks(blocks === fn.blocks ? fn : { ...fn, blocks });
 }
 

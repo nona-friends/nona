@@ -40,7 +40,7 @@ export interface ProfileMap {
 export const maxProfileBytes = 64 * 1024 * 1024;
 
 export interface NativeProfileMap extends ProfileMap {
-    /** Digest of the linked target IDs and their code identities. */
+    /** Digest of the runtime configuration, link selection and target table. */
     nativeTargets: string;
 }
 

@@ -161,6 +161,34 @@ test("CommonJS factory header and wrapped body use separate sources", () => {
     assert.doesNotMatch(JSON.stringify(map), /private.cjs|__nona_cjs_define/);
 });
 
+test("rotated inline loops keep their spans and caller frames with merged or shared tests", () => {
+    for (const loop of [
+        "while(n)n--;",
+        "while(n){if(g()){n--;continue} n--;}",
+    ]) {
+        const source = "function f(n){" + loop + "} f(4); f(5);";
+        const edges = profile(source).sites.filter(
+            (s) => s.kind === "backedge" && s.owner === 0,
+        );
+        assert.deepEqual(edges.map(slice(source)), [loop, loop]);
+        assert.deepEqual(
+            edges.map((s) => s.inline.map(slice(source))),
+            [["f(4)"], ["f(5)"]],
+        );
+    }
+});
+
+test("a rotated outer loop keeps its origin when it returns to an inner loop", () => {
+    for (const inner of ["while(g())h();", "while(n)n--;"]) {
+        const outer = "while(n){" + inner + "n--;}";
+        const source = "function f(n){" + outer + "} f(4);";
+        const edges = profile(source).sites.filter(
+            (s) => s.kind === "backedge" && s.owner === 0,
+        );
+        assert.deepEqual(edges.map(slice(source)), [inner, outer]);
+    }
+});
+
 test("threading nested headers keeps the loop of each transferred edge", () => {
     const inner = "while(n<0)n++;";
     const outer = "do {" + inner + " n--}while(n>0);";

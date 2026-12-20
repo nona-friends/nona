@@ -111,8 +111,12 @@ SHA-256 IR ID from compact JSON in compiler field order over
 `{nonaVersion, options, version, target, digests, sites}`. The reader tries
 the eight combinations of `inline`, `arrayPipelines` and `module` because
 v1 stores these booleans only in the hash. The native writer hashes the
-runtime link selection and ordered symbol/target ID pairs into
-`nativeTargets`. The final build ID hashes compact JSON
+runtime link selection, base image configuration and ordered symbol/target
+ID pairs into `nativeTargets`. The configuration includes the effective
+property-cache strategy and diagnostics, GC stress, rejection policy,
+realms, memory diagnostics and JSON buffer settings. An omitted cache
+strategy and explicit `adaptive` select the same build. The final build ID
+hashes compact JSON
 `{irId, nativeTargets}` with SHA-256. The reader recomputes this ID and
 rejects maps without the native digest, including earlier prototypes.
 The ID does not authenticate the file or identify an individual execution.
@@ -127,7 +131,8 @@ The ID does not authenticate the file or identify an individual execution.
   The reader can validate their namespace but has no native symbol table.
 - `fallback` counts transfers to generic paths. `backedge` counts taken
   loop latches, excluding initial entry. Latches retain their own loop
-  spans when optimization gives nested loops a shared destination.
+  spans and inline frames when optimization rotates the test into the
+  latch or gives nested loops a shared destination.
   Both use target `0xffffffff`,
   also used by calls with unresolved or non-callable targets.
 - `read` identifies cache diagnostics only. It never occupies a counter slot.
@@ -215,6 +220,9 @@ The [evidence validator](../scripts/verify-optimized-profile.mjs) checks host an
 source identity, input digests, complete pairs, checksums, measurements, off-mode
 payload absence and every snapshot against the independently planned build ID.
 It uses the profile reader to reject malformed counters or incomplete files.
+Every repetition must retain a counter from the pinned library source.
+For Lodash the validator hashes the CommonJS wrapper containing the library
+body and requires a counter from that wrapper.
 Bounded counter loss is retained explicitly and rankings with loss describe
 only retained events. Optional diagnostics are disabled for the timing comparison.
 
@@ -222,7 +230,8 @@ After validation, the workflow uploads `raw.json`, all digest-checked binary
 snapshots, `report.json` and `report.md`. The latter is also the job summary,
 with the five highest-count sites from each repetition for all three workloads,
 including module digest, UTF-16 span, target counts, inline chains and loss totals.
-The JSON report retains the twenty highest-count sites per run. The module
+The JSON report retains the twenty highest-count sites per run and up to
+five top sites from the library itself in `librarySites`. The module
 labels refer only to the known benchmark files, with `?commonjs` indicating
 Lodash's generated factory wrapper. Other scripts use their digest and index.
 No executable, unfiltered program output, compiler log or absolute host path
