@@ -197,54 +197,15 @@
         };
     }
 
-    // Accepts what /^[A-Za-z]{2,8}(-[A-Za-z0-9]{1,8})*$/ accepts, without a
-    // RegExp: linking the segmenter must not need the RegExp engine (#502).
-    function isLocaleTag(locale) {
-        var start = 0;
-        var length = locale.length;
-        for (var subtag = 0; ; subtag++) {
-            var end = start;
-            while (end < length && locale.charCodeAt(end) !== 45) {
-                var c = locale.charCodeAt(end);
-                var letter = (c >= 65 && c <= 90) || (c >= 97 && c <= 122);
-                if (!letter && (subtag === 0 || c < 48 || c > 57)) return false;
-                end++;
-            }
-            var size = end - start;
-            if (size < (subtag === 0 ? 2 : 1) || size > 8) return false;
-            if (end === length) return true;
-            start = end + 1;
-        }
-    }
-
-    function requestedLocales(locales) {
-        if (locales === undefined) return [];
-        var list = typeof locales === "string" ? [locales] : Object(locales);
-        var result = [];
-        var length = toIntegerOrInfinity(list.length);
-        for (var i = 0; i < length; i++) {
-            if (!(i in list)) continue;
-            var locale = list[i];
-            if (typeof locale !== "string" && !isObject(locale))
-                throw new TypeErrorConstructor(
-                    "Language ID should be string or object.",
-                );
-            locale = toStr(locale);
-            if (!isLocaleTag(locale))
-                throw new RangeErrorConstructor(
-                    "Incorrect locale information provided",
-                );
-            if (result.indexOf(locale) < 0) result.push(locale);
-        }
-        return result;
-    }
+    // Capture the shared CanonicalizeLocaleList before user code can replace it.
+    var canonicalizeLocaleList = globalThis.Intl.getCanonicalLocales;
 
     function Segmenter(locales, options) {
         if (new.target === undefined)
             throw new TypeErrorConstructor(
                 "Constructor Intl.Segmenter requires 'new'",
             );
-        var requested = requestedLocales(locales);
+        var requested = canonicalizeLocaleList(locales);
         if (options !== undefined && !isObject(options))
             throw new TypeErrorConstructor(
                 "Options must be an object or undefined",
@@ -289,7 +250,7 @@
         "supportedLocalesOf",
         1,
         function supportedLocalesOf(locales) {
-            return requestedLocales(locales);
+            return canonicalizeLocaleList(locales);
         },
     );
     defineProperty(Segmenter, "prototype", { writable: false });

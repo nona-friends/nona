@@ -106,6 +106,20 @@ for (const key of ["language", "script", "baseName", "region", "calendar", "nume
     assert.equal(native(source, ["en"]), runOracle(source).stdout);
 });
 
+test("Segmenter reads Locale slots directly and in locale lists", () => {
+    const source = `
+class Sub extends Intl.Locale { toString() { throw Error("coerced"); } }
+const direct = new Intl.Locale("en");
+const list = [new Sub("EN-us"), "en-US"];
+Intl.getCanonicalLocales = () => { throw Error("replaced"); };
+for (const locales of [direct, list]) {
+    console.log(Intl.Segmenter.supportedLocalesOf(locales).join(),
+        new Intl.Segmenter(locales).resolvedOptions().locale);
+}
+`;
+    assert.equal(native(source, ["en"]), runOracle(source).stdout);
+});
+
 test("Locale validates tags and options in edition 13 order", () => {
     const source = `
 let expected = "TypeError";
@@ -169,9 +183,46 @@ ltr h23 {"firstDay":1,"weekend":[6,7]}
 ltr h23 {"firstDay":7,"weekend":[6,7]}
 rtl h23 {"firstDay":6,"weekend":[4,5]}
 ltr h12 {"firstDay":2,"weekend":[6,7]}
-ltr h23 {"firstDay":1,"weekend":[6,7]}
+undefined h23 {"firstDay":1,"weekend":[6,7]}
 undefined undefined gregory latn 6,7 en-US 0
 undefined undefined undefined
+`,
+    );
+});
+
+test("Locale exposes undefined direction for unknown or unlisted scripts", () => {
+    assert.equal(
+        native(`
+for (const script of ["Brai", "Zinh", "Zyyy", "Zzzz", "Qaaa"]) {
+    const info = new Intl.Locale("en-" + script).getTextInfo();
+    if (Object.keys(info).join() !== "direction" || info.direction !== undefined)
+        console.log(script, info.direction);
+}`),
+        "",
+    );
+});
+
+test("Locale region, calendar and keyword preferences follow override order", () => {
+    assert.equal(
+        native(`
+for (const tag of ["en-US-u-rg-ruzzzz", "en-u-sd-rumow", "en-US-u-sd-rumow",
+    "en-US-u-ca-iso8601", "en-US-u-ca-iso8601-rg-afzzzz",
+    "en-US-u-fw-tue-hc-h11-rg-afzzzz", "en-US-u-rg-ukzzzz",
+    "en-US-u-rg-643zzzz", "en-US-u-rg-ruabcde", "en-US-u-rg-rus-foo"]) {
+    const loc = new Intl.Locale(tag);
+    const week = loc.getWeekInfo();
+    console.log(loc.region, week.firstDay, week.weekend.join(), loc.getHourCycles().join());
+}`),
+        `US 1 6,7 h23
+undefined 1 6,7 h23
+US 7 6,7 h12
+US 1 6,7 h12
+US 6 4,5 h23
+US 2 4,5 h11
+US 1 6,7 h23
+US 1 6,7 h23
+US 7 6,7 h12
+US 7 6,7 h12
 `,
     );
 });

@@ -162,6 +162,10 @@ test("territory and script metadata preserve world defaults and local overrides"
     assert.equal(shared.hourCycle.RU, "h23");
     assert.equal(shared.hourCycle["fr-CA"], "h23");
     assert.ok(shared.rtlScripts.includes("Arab"));
-    assert.ok(!shared.rtlScripts.includes("Cyrl"));
-    assert.ok(!shared.rtlScripts.includes("Latn"));
+    assert.ok(shared.ltrScripts.includes("Cyrl"));
+    assert.ok(shared.ltrScripts.includes("Latn"));
+    for (const script of ["Brai", "Zinh", "Zyyy", "Zzzz"]) {
+        assert.ok(!shared.rtlScripts.includes(script));
+        assert.ok(!shared.ltrScripts.includes(script));
+    }
 });

@@ -140,21 +140,37 @@ They do not add formatter capabilities.
   the language's likely region if listed, otherwise the first entry.
   Compound alias keys, grandfathered tags, subdivision aliases, transformed
   extension aliases and full Unicode keyword value aliasing are excluded.
+- `Intl.Segmenter` and `Intl.Segmenter.supportedLocalesOf` use the same
+  canonicalization as `Intl.getCanonicalLocales`. They read a Locale's stored
+  tag directly, bypassing overridden `toString()` methods even in lists.
 - `maximize()` and `minimize()` use `likelySubtags` with hyphenated keys and
   language-script-region values. Keep the language of each display name
   and alias target, `und`, and all CLDR script/region exceptions with their
   source and target languages. For example, `ru` maximizes to `ru-Cyrl-RU`.
   Preserve variants and extensions. Leave a language unchanged when no
   mapping applies. The tables omit most unnamed three-letter languages.
-- `getTextInfo()` uses the explicit or likely script and `rtlScripts`,
-  defaulting to `ltr`. `getWeekInfo()` uses the explicit or likely region
-  and `week` entries of the form `[firstDay, weekendStart, weekendEnd]`
-  (Monday = 1, Sunday = 7, inclusive endpoints). Missing regions inherit
-  `001`. A valid `fw` overrides the first day. Edition 13 reports
-  `firstDay` and `weekend` only.
-- `getHourCycles()` uses the requested `hc` or the preferred `hourCycle`
-  entry for language-region, region, then `001`. `getCalendars()` and
-  `getNumberingSystems()` use the requested keyword or Nona's existing
+- `getTextInfo()` looks up the explicit or likely script in `rtlScripts`
+  and `ltrScripts`. Its `direction` property is `undefined` when no script
+  can be inferred, the script is unlisted or CLDR marks the direction as
+  unknown (`Brai`, `Zinh`, `Zyyy`, `Zzzz`).
+- [Week and hour preferences](https://402.ecma-international.org/13.0/#sec-regionpreference)
+  use the explicit region, then the region of
+  the `sd` subdivision, then the likely region, then `001`. A region override
+  (`rg`) takes precedence without changing `locale.region`. Both keys accept
+  a region followed by one to four alphanumeric characters. Nona resolves
+  region aliases but does not check the subdivision registry.
+- `getWeekInfo()` reports `firstDay` and `weekend` from `week` entries of the
+  form `[firstDay, weekendStart, weekendEnd]` (Monday = 1, Sunday = 7,
+  inclusive endpoints). Missing rows inherit `001`. The
+  [first day overrides](https://unicode.org/reports/tr35/tr35-dates.html#First_Day_Overrides)
+  take effect in order of priority, starting with a valid `fw`, followed by
+  `rg`, `ca-iso8601` (Monday), then the base region. No other calendar
+  changes the first day.
+- `getHourCycles()` uses the requested `hc`, then the preferred `hourCycle`
+  entry for language-region or region. If `rg` has no time data, lookup
+  falls back to the base region, then `001`. For example,
+  `en-US-u-rg-ruzzzz` selects Monday and `h23`.
+- `getCalendars()` and `getNumberingSystems()` use the requested keyword or Nona's existing
   singleton defaults (`gregory`, `latn`). The tables provide no alternative
   preference lists, `getCollations()`, `getTimeZones()` or legacy locale
   information getters.

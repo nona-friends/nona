@@ -144,6 +144,11 @@ function sharedData(files, locales) {
         if (languages.has(tag.split("-")[0])) likely[tag] = likelySubtags[tag];
 
     const { scriptMetadata } = files["cldr-core/scriptMetadata.json"];
+    // Keep only known directions. UNKNOWN and unlisted scripts match neither.
+    const scripts = (rtl) =>
+        Object.keys(scriptMetadata)
+            .filter((key) => scriptMetadata[key].rtl === rtl)
+            .sort();
     const { timeData } = supplemental("timeData");
     const hourCycle = {};
     for (const key of Object.keys(timeData).sort()) {
@@ -158,9 +163,8 @@ function sharedData(files, locales) {
         regionAlias: aliases(alias.territoryAlias, /^(?:[A-Z]{2}|[0-9]{3})$/),
         variantAlias: aliases(alias.variantAlias, /^[a-z0-9]{5,8}$/),
         likelySubtags: likely,
-        rtlScripts: Object.keys(scriptMetadata)
-            .filter((key) => scriptMetadata[key].rtl === "YES")
-            .sort(),
+        rtlScripts: scripts("YES"),
+        ltrScripts: scripts("NO"),
         week: weeks(supplemental("weekData").weekData),
         hourCycle,
     };

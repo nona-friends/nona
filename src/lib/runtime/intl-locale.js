@@ -147,6 +147,15 @@
             throw new RangeErrorConstructor("Invalid " + name);
         setKeyword(id, key, asciiLower(value));
     }
+    // ECMA-402 15.5.7: a region and one to four alphanumeric characters.
+    // Resolve region aliases against und, independently of the base language.
+    function subdivisionRegion(value) {
+        if (!value) return undefined;
+        var size = isDigits(slice(value, 0, 1)) ? 3 : 2,
+            region = slice(value, 0, size);
+        if (isRegion(region) && isAlnum(slice(value, size), 1, 4))
+            return checkedTag("und-" + region).region;
+    }
     function makeLocaleRecord(tag, options) {
         var id = checkedTag(tag);
         updateLanguageId(id, options);
@@ -174,6 +183,8 @@
             language: id.language,
             script: id.script,
             region: id.region,
+            regionOverride: subdivisionRegion(keywords.rg),
+            subdivisionRegion: subdivisionRegion(keywords.sd),
             variants: id.variants.length ? join(id.variants, "-") : undefined,
             calendar: keywords.ca,
             collation: keywords.co,
@@ -233,8 +244,15 @@
 
     function localeRegion(record) {
         if (record.region) return record.region;
+        if (record.subdivisionRegion) return record.subdivisionRegion;
         var likely = maximize(record.language, record.script);
         return likely ? likely[2] : "001";
+    }
+    function preferredCycle(language, region) {
+        var cycles = data().hourCycle;
+        return (
+            lookup(cycles, language + "-" + region) || lookup(cycles, region)
+        );
     }
     var methods = {
         toString() {
@@ -257,12 +275,11 @@
         getHourCycles() {
             var record = localeOf(this);
             if (record.hourCycle !== undefined) return [record.hourCycle];
-            var region = localeRegion(record),
-                cycles = data().hourCycle;
+            var override = record.regionOverride;
             return [
-                lookup(cycles, record.language + "-" + region) ||
-                    lookup(cycles, region) ||
-                    cycles["001"],
+                (override && preferredCycle(record.language, override)) ||
+                    preferredCycle(record.language, localeRegion(record)) ||
+                    data().hourCycle["001"],
             ];
         },
         getTextInfo() {
@@ -276,15 +293,21 @@
                 );
                 if (likely) script = likely[1];
             }
-            return {
-                direction: contains(data().rtlScripts, script) ? "rtl" : "ltr",
-            };
+            var direction;
+            if (contains(data().rtlScripts, script)) direction = "rtl";
+            else if (contains(data().ltrScripts, script)) direction = "ltr";
+            return { direction: direction };
         },
         getWeekInfo() {
             var record = localeOf(this),
                 weeks = data().week,
-                row = lookup(weeks, localeRegion(record)) || weeks["001"],
-                firstDay = row[0],
+                region = record.regionOverride || localeRegion(record),
+                row = lookup(weeks, region) || weeks["001"],
+                // UTS 35 first day precedence: fw, rg, calendar, base region.
+                firstDay =
+                    !record.regionOverride && record.calendar === "iso8601"
+                        ? 1
+                        : row[0],
                 weekend = [];
             for (var day = 1; day <= 7; day++) {
                 if (weekdays[day] === record.firstDayOfWeek) firstDay = day;
