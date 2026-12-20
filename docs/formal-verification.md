@@ -711,6 +711,14 @@ or the same-index exception for overlapping byte spans. The #782 cases in
 [`typed-array-bce.test.ts`](../tests/typed-array-bce.test.ts) exercise those
 production decisions, including overlapping and adjacent subviews, directly.
 
+The [heap-path guard](architecture.md#heap-paths-and-fixed-width-string-keys-782)
+uses the same `byte_span` premises for an inclusive envelope. The affine
+tile coefficient uses a singleton span. Neither the parent recurrence nor
+its shift bounds follow from `unit_step_int32`. No Lean statement changes.
+The callback projection, packed string comparison and these induction
+extensions rely on [production regressions](../tests/mixed-kernels.test.ts)
+and are outside the checked model.
+
 The [scalar extension](architecture.md#guarded-scalar-arithmetic-and-selection-782)
 retains the premises and conclusions of `tested_index`, `byte_span` and
 `unit_step_int32`. In particular, `negative_zero_index` permits −0 as a

@@ -167,7 +167,8 @@ A temporary defined once by a constant has no frame location: the code generator
 ### Numeric array pipelines
 
 [`src/ir/array-pipelines.ts`](../src/ir/array-pipelines.ts) owns the callback
-and ordering proof for contiguous `map` → `filter` → `reduce` chains
+and ordering proof for contiguous `map` → `reduce` chains with an optional
+intermediate `filter`
 ([#719](https://github.com/nona-friends/nona/issues/719)). It reads the optimized
 `FunctionIR` bodies across the module. The first implementation requires inline,
 capture-free plain callback definitions within one block, a literal Number
@@ -176,7 +177,8 @@ their two expected uses as the next method's lookup receiver and call receiver.
 They cannot escape through a binding, callback argument, handler or later block.
 
 Each callback is one returning block with at most 32 operations and 128 slots.
-Only constants, copies, Number `+ - * / %`, unary `+ -`, and Number comparisons
+For scalar callbacks only constants, copies, Number `+ - * / %`, unary
+`+ -`, and Number comparisons
 `< <= > >= === !==` qualify. Map and reduce return Numbers; filter returns a
 Number or Boolean. The proof tracks operand types at every operation, including
 parameter reassignment. It rejects heap/property reads, captures, unknown calls,
@@ -185,6 +187,20 @@ arguments, fourth reduce arguments, handlers and unsupported control flow.
 The resulting expressions terminate and cannot invoke coercion hooks or throw
 under the admitted inputs. No arithmetic is reassociated: NaN, signed zero and
 the left-to-right accumulator sequence retain the existing Number semantics.
+
+The mapper can also build homogeneous records
+([#782](https://github.com/nona-friends/nona/issues/782)).
+[`recordProjection`](../src/ir/scalar-replacement.ts) requires a final,
+directly returned literal with distinct static keys and fully evaluated
+own fields. The mapper proof requires Number fields. The optional filter
+and the reducer may read them by static name, including repeated projections.
+Those reads become copies from private mapper slots. The compiler skips
+the record and intermediate array allocations
+on the admitted edge. The reducer sees the compacted index after filtering
+and the original index otherwise. A missing key, dynamic read, alias
+of the record, mutation, identity test, use of the
+intermediate array or effectful callback retains ordinary evaluation.
+Explicit `push` loops and arrays of preexisting objects remain generic.
 
 No callback/type facts cross block boundaries. A callback established on only
 one branch, an intervening unknown call, a prototype write, or a species lookup
@@ -205,6 +221,8 @@ chains and custom species conservatively fall back. Scans are bounded to 256
 nodes. Checks read memory without getters, proxy traps, materialization or
 allocation. Callback code identities are validated with `isFunctionCode` and
 checked by admission; names and arities alone never authorize fusion.
+The guard takes the source, initial Number and two or three code-identity
+results. Both variants conservatively check all three method descriptors.
 
 All admission checks, including a full element-tag scan, precede the first
 callback. The fast loop clones the proven expressions into fresh slots/blocks,
@@ -369,12 +387,18 @@ between versioning and representation analysis. It matches IR bindings and
 back edges, including swapped comparisons, and tracks where the true edge of
 the header still describes the counter. A second update or an access after
 the update loses that proof. Each update must have the same nonzero int32
-constant step in the comparison direction. Inner loops are considered first.
+constant step in the comparison direction for an affine walk.
+Inner loops are considered first.
 For example, in `a[row * 4 + i]` the inner guard checks the current row
 on each entry. The proof expires when that invocation ends.
 
 Within a block, copies, addition, subtraction and multiplication by constants
-can establish `slope * i + factor * invariant + offset` with nonzero slope.
+can establish `slope * i + factor * invariant + offset`. A zero slope is
+allowed only for reads, for example `weights[base]` alongside `data[i]`
+in a tile. The guard checks the coefficient's single-element span against
+the same byte and alias bounds as the varying accesses. The inner counter
+may start at the current base and advance through a local ToNumeric,
+increment and copy sequence. The original end test handles partial tiles.
 Interval transfer rejects unsafe integer intermediates even when later terms
 would cancel. For conditional stores, a block may inherit the index computed
 by its sole predecessor if the tested counter is unchanged. A receiver or
@@ -421,6 +445,35 @@ operations, and stops adding guards when eight are present, counting existing gu
 Reoptimization recognizes both guard successors and does not clone either
 version again. See [the diagnostic report](numeric-loop-proof-720.md#implemented-extension-step-2)
 for positive/negative regressions, arithmetic statements and validation limits.
+
+### Heap paths and fixed-width string keys (#782)
+
+A separate induction proof accepts a heap rise with `i > 0` and updates
+to `(i - 1) >> 1` or `(i - 1) >>> 1`. The compiler tracks the tested slot,
+literal one, subtraction and shifted parent through copies and at most one
+unambiguous incoming edge. Only child and parent indices qualify. Bit 3
+of the guard header requires a nonnegative int32 start. Each positive child
+has a strictly smaller nonnegative parent, so checking the entire inclusive
+span from zero through the start covers every dereference. The
+`typedAccess.heapPath` descriptor denotes this envelope. It grants no
+iteration independence. Overlaps between different receiver descriptors
+with a write fail even for equal spans. The original comparisons, tie
+breaks and stores stay ordered. Sift-down and arbitrary index updates do
+not qualify for this proof.
+
+[`rt.compareStrings`](../src/runtime/strings.ts) can compare two flat
+eight-unit ASCII strings as unsigned 64-bit words. Both lengths and all
+bits above bit 6 in every unit are checked before packing. The first byte
+is most significant, so the first different unit decides the result,
+including embedded zeros. For comparisons such as `s < "abcdefgh"` the
+[native emitter](../src/backend/x64/operations.ts) can prepack the static
+operand and check the dynamic operand inline. Other lengths, non-ASCII
+units, objects and coercions keep the regular comparison paths. The
+machine implementations use baseline SSE2 and ARM64 NEON.
+
+[Mixed kernel tests](../tests/mixed-kernels.test.ts) check the optimized IR,
+assembly, guard decisions, allocation counts and Node results under GC
+stress. [Encoding tests](../tests/simd.test.ts) cover both architectures.
 
 ### Guarded scalar arithmetic and selection (#782)
 

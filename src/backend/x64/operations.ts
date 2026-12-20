@@ -58,7 +58,7 @@ import {
 } from "../../ir/liveness.js";
 import { assignLocations, destinations } from "../../ir/locations.js";
 import { RootLayout as R } from "../../runtime/heap-layout.js";
-import { ropeTag } from "../../runtime/strings.js";
+import { checkAscii8, ropeTag } from "../../runtime/strings.js";
 import {
     JsFrame as JF,
     FrameDescriptor as FD,
@@ -503,7 +503,7 @@ export function emitFunction(context: EmitContext, fn: FunctionIR): void {
     // the SSE instruction in place; anything else falls through to the call.
     // Returns the label the caller places after the generic call, or undefined
     // when the operator has no inline form.
-    const emitNumberBinary = (
+    const emitPrimitiveBinary = (
         dest: number,
         operator: string,
         left: number,
@@ -522,6 +522,41 @@ export function emitFunction(context: EmitContext, fn: FunctionIR): void {
             return undefined;
         const slow = a.unique("generic"),
             done = a.unique("fastDone");
+        // A static ASCII operand rules out the Number pair. Prepack it
+        // once and guard the dynamic string before reading its eight units.
+        if (operator in relation && !fn.id.startsWith("js.regexpVm.")) {
+            const literal = stringConstant(right) ? right : left;
+            const text = constants.get(literal);
+            if (
+                typeof text === "string" &&
+                text.length === 8 &&
+                staticConstant(literal) &&
+                !/[^\x00-\x7f]/.test(text)
+            ) {
+                let key = 0n;
+                for (let i = 0; i < 8; i++)
+                    key = (key << 8n) | BigInt(text.charCodeAt(i));
+                const other = literal === right ? left : right;
+                a.load("rax", value(other));
+                a.cmp("rax", 4);
+                a.jcc("ne", slow);
+                a.load("r11", payload(other));
+                a.load("rax", { base: "r11" });
+                a.cmp("rax", 8);
+                a.jcc("ne", slow);
+                a.loadXmm128("xmm1", { base: "r11", disp: 8 });
+                checkAscii8(a, slow);
+                a.loadXmm128("xmm1", { base: "r11", disp: 8 });
+                a.packAscii8("r10", "xmm1");
+                a.mov("r11", key);
+                if (literal === right) a.cmp("r10", "r11");
+                else a.cmp("r11", "r10");
+                a.setCondition(operator === "!=" ? "ne" : relation[operator]!);
+                setBoolean(dest);
+                a.jmp(done);
+                return { slow, done };
+            }
+        }
         a.load("rax", value(left));
         a.cmp("rax", 3);
         a.jcc("ne", slow);
@@ -2861,7 +2896,7 @@ export function emitFunction(context: EmitContext, fn: FunctionIR): void {
                         }
                         break;
                     }
-                    const fast = emitNumberBinary(
+                    const fast = emitPrimitiveBinary(
                         op.dest,
                         op.operator,
                         op.left,

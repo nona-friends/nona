@@ -31,6 +31,7 @@ test("x64 vector operations encode SSE2 (and bsf/bsr)", () => {
     a.bitScanForward("r10", "r11");
     a.bitScanReverse("r10", "r11");
     a.vectorEqual32("xmm1", "xmm2");
+    a.packAscii8("r10", "xmm4");
     // GNU as: pcmpeqw, pcmpeqb, por, pand, pxor, movd+pshuflw+pshufd,
     // pmovmskb eax and r10d, bsf, bsr, pcmpeqd.
     assert.equal(
@@ -38,7 +39,8 @@ test("x64 vector operations encode SSE2 (and bsf/bsr)", () => {
         "660f75ca660f74ca660febdc660fdbdc660fefe4" +
             "66410f6ee9f20f70ed00660f70ed00" +
             "660fd7c666440fd7d64d0fbcd34d0fbdd3" +
-            "660f76ca",
+            "660f76ca" +
+            "660f67e466490f7ee2490fca", // packuswb, movq, bswap
     );
     assert.equal(a.vectorMaskBitsPerByte, 1);
     assert.equal(a.vectorMaskAll, 0xffffn);
@@ -56,17 +58,28 @@ test("ARM64 vector operations encode NEON with the same effect", () => {
     a.bitScanForward("r11", "r11");
     a.bitScanReverse("r11", "r11");
     a.vectorEqual32("xmm1", "xmm2");
+    a.packAscii8("r10", "xmm4");
     // llvm-mc: cmeq .8h, cmeq .16b, orr, and, movi .2d #0, dup .8h,
     // shrn #4 + fmov, rbit + clz, clz + eor #63 (r8 is x7, r10 x9, r11 x10),
     // cmeq .4s.
-    assert.deepEqual(
-        words(a.finish().bytes),
-        [
-            0x6e628c21, 0x6e228c21, 0x4ea41c63, 0x4e241c63, 0x6f00e405,
-            0x4e020ce5, 0x0f0c84df, 0x9e6603e9, 0xdac0014a, 0xdac0114a,
-            0xdac0114a, 0xd240154a, 0x6ea28c21,
-        ],
-    );
+    assert.deepEqual(words(a.finish().bytes), [
+        0x6e628c21,
+        0x6e228c21,
+        0x4ea41c63,
+        0x4e241c63,
+        0x6f00e405,
+        0x4e020ce5,
+        0x0f0c84df,
+        0x9e6603e9,
+        0xdac0014a,
+        0xdac0114a,
+        0xdac0114a,
+        0xd240154a,
+        0x6ea28c21,
+        0x0e212884,
+        0x9e660089,
+        0xdac00d29, // xtn, fmov, rev
+    ]);
     assert.equal(a.vectorMaskBitsPerByte, 4);
     assert.equal(a.vectorMaskAll, 0xffffffffffffffffn);
 });

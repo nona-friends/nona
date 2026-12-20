@@ -1,8 +1,10 @@
 export type Constant = undefined | null | boolean | number | bigint | string;
 /** Index = slope * counter + factor * invariant + offset on the guarded edge.
  * The descriptor number identifies the checked access, with no frame slots
- * to invalidate on inlining. */
+ * to invalidate on inlining. For a heap walk the descriptor instead
+ * covers the full [0,start] envelope, never a linear iteration order. */
 export interface TypedAccessIR {
+    heapPath?: true;
     descriptor: number;
     slope: number;
     factor: number;

@@ -607,6 +607,14 @@ export class Assembler {
     }
     readonly vectorMaskBitsPerByte: number = 1;
     readonly vectorMaskAll: bigint = 0xffffn;
+    /** Eight proven ASCII u16 lanes to one unsigned lexical key, first
+     * character most significant. Clobbers the source vector. */
+    packAscii8(dst: Reg, src: Xmm): void {
+        this.instruction([0x0f, 0x67], regCode(src), src, false, [0x66]); // packuswb
+        this.movqFromXmm(dst, src);
+        const d = regCode(dst);
+        this.emit([0x48 | (d >> 3), 0x0f, 0xc8 + (d & 7)]); // bswap
+    }
     /** d = the index of the lowest set bit of s, which must not be zero (bsf; flags are undefined). */
     bitScanForward(d: Reg, s: Reg): void {
         this.instruction([0x0f, 0xbc], regCode(d), s, true);

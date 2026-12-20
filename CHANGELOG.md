@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Stream eligible numeric and record-building array maps into reductions,
+  check fixed views for heap rises and tiled loops, and pack eight-byte
+  ASCII comparison keys ([#782](https://github.com/nona-friends/nona/issues/782)).
+
 - Keep proven scalar arithmetic and typed loads in native registers and
   select between pure numeric alternatives without a branch. Preserve
   generic execution for failed guards

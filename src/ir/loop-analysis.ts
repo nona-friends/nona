@@ -99,6 +99,39 @@ export function matchStep(
     return delta === undefined ? undefined : { delta, constant };
 }
 
+/** Local snapshots of the tested binding. The caller clears the proof at
+ * joins and after the first change to the counter. Under the heap guard,
+ * 0 < i <= INT32_MAX, so both shifts of i - 1 give a parent in [0,i).
+ * ToNumeric is the identity only on the guarded Number induction. */
+export function counterSnapshots(counter: number) {
+    type Snapshot = "counter" | "one" | "previous" | "parent" | "next";
+    const slots = new Map<number, Snapshot>();
+    const get = (s: number) => (s === counter ? "counter" : slots.get(s));
+    function result(op: Operation): Snapshot | undefined {
+        if (op.kind === "copy") return get(op.source);
+        if (op.kind === "constant" && op.value === 1) return "one";
+        if (op.kind === "unary" && get(op.argument) === "counter") {
+            if (op.operator === "numeric") return "counter";
+            if (op.operator === "increment") return "next";
+        }
+        if (op.kind !== "binary" || get(op.right) !== "one") return;
+        if (op.operator === "-" && get(op.left) === "counter")
+            return "previous";
+        if (
+            (op.operator === ">>" || op.operator === ">>>") &&
+            get(op.left) === "previous"
+        )
+            return "parent";
+    }
+    function record(op: Operation) {
+        if (!("dest" in op)) return;
+        const value = result(op);
+        if (value) slots.set(op.dest, value);
+        else slots.delete(op.dest);
+    }
+    return { get, result, record };
+}
+
 /** True only where the header's successful test still describes this slot. */
 export function testedEntries(
     byId: ReadonlyMap<number, BlockIR>,

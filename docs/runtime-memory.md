@@ -295,6 +295,22 @@ ordinary compiler frame and stack maps; the generic fallback keeps its existing
 rooted builtin implementations. This adds no layout, collector or rooting ABI.
 Future allocating helpers retaining Values must use `rootedFn`.
 
+For [record projection](architecture.md#numeric-array-pipelines)
+the fast loop carries only the current Number fields in ordinary compiler
+slots. Those fields cannot point into the source or keep other objects
+alive. Callback closures and the source still use the normal stack maps.
+The original calls on a failed guard materialize their own arrays and
+records, including any descriptors or aliases exposed to user code.
+
+The [heap and tile guards](architecture.md#affine-typed-array-loops-782)
+reuse the fixed-view byte checks. Their scratch spans die on return from
+the guard. Element sites reload the view and backing storage from live
+Values. No backing pointer is carried across a safepoint. The
+[packed ASCII comparison](architecture.md#heap-paths-and-fixed-width-string-keys-782)
+uses transient register words and static immediates. It leaves UTF-16
+records, rope flattening, string tags and GC tracing unchanged.
+See the [allocation and GC probes](../tests/mixed-kernels.test.ts).
+
 [`tests/helpers/array-pipeline-counters.ts`](../tests/helpers/array-pipeline-counters.ts)
 instruments only generated test executables. It counts completed `rt.newObject`
 array creations and `rt.elementsAlloc` backing allocations, including growth,

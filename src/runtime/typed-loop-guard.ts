@@ -23,7 +23,7 @@ import { typedArrayLengthGetter } from "./property-cache.js";
  *     header, start, bound, receivers..., [stride, adjustment, accesses...], primitives...
  *
  * Bits 0..2 select intrinsic length of receiver zero, descending, inclusive.
- * Bits 4..7 count receivers. Bits 8+ count six-Value access records.
+ * Bit 3 selects a heap path. Bits 4..7 count receivers. Bits 8+ count six-Value access records.
  * Zero records keeps the direct ascending i < bound test (fractional
  * Number bounds allowed). Otherwise emitRanges checks each affine range
  * and rejects possible cross-iteration write dependencies.
@@ -245,6 +245,16 @@ function emitRanges(a: Assembler, fail: string, primitives: string) {
     a.mov("rcx", "rax");
     a.load("rax", first);
     bounded();
+    // Parent shifts are exact on positive int32 indices. The inclusive
+    // descending envelope checks zero as well as the starting leaf.
+    const affine = a.unique("affine");
+    a.load("r11", slot(64));
+    a.and("r11", 8);
+    a.test("r11", "r11");
+    a.jcc("e", affine);
+    a.cmp("rax", 0x7fffffff);
+    a.jcc("a", fail);
+    a.label(affine);
     // Turn strict comparisons into inclusive ones, then round the
     // distance down to a multiple of the actual stride, in either direction.
     const descending = a.unique("descending"),
@@ -375,6 +385,12 @@ function emitRanges(a: Assembler, fail: string, primitives: string) {
     a.load("r10", { base: "r9" });
     a.test("rax", "rax");
     a.jcc("e", next);
+    // Parent and child share an envelope, not necessarily an address.
+    // Different receivers with an overlapping write must fall back.
+    a.load("rax", slot(64));
+    a.and("rax", 8);
+    a.test("rax", "rax");
+    a.jcc("ne", fail);
     for (const disp of [8, 24, 32]) {
         a.load("rax", { base: "r11", disp });
         a.load("r10", { base: "r9", disp });

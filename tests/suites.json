@@ -187,6 +187,8 @@
                 "typed-array-fast-path",
                 "typed-array-inline",
                 "typed-array-bce",
+                "guarded-scalars",
+                "mixed-kernels",
                 "util-types-proxy",
                 "typedarray-change-by-copy",
                 "typedarray-sort-large",

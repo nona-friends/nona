@@ -9,6 +9,7 @@ import {
 import {
     matchCounter,
     matchStep,
+    counterSnapshots,
     testedEntries,
     counterIndex,
     invariantIndex,
@@ -32,7 +33,9 @@ import {
  * enclosing counters can be invariant inputs to each inner guard. Require
  * the same nonzero signed step everywhere, and prove that the successful
  * comparison still holds at every step and access. Reconstruct only exact
- * affine expressions locally or from one predecessor. The runtime checks entry values,
+ * affine expressions locally or from one predecessor. Heap rises instead
+ * prove a decreasing parent recurrence over the entire guarded view prefix.
+ * The runtime checks entry values,
  * endpoints and byte spans before any effect. If any test fails control
  * enters the original header. Receivers are invariant slots or unmodified
  * script bindings, and bounds can also be header constants or lengths.
@@ -209,6 +212,7 @@ interface Access extends AffineIndex {
     write: boolean;
 }
 interface Plan {
+    heapPath: boolean;
     delta: number;
     inclusive: boolean;
     boundOffset: number;
@@ -387,6 +391,15 @@ function analyzeLoop(
         ? sourceKey(source((boundDefs![0] as PropertyOp).object)!)
         : undefined;
     const checkedIn = testedEntries(byId, blocks, header, body, induction);
+    // A heap walk is a separate induction proof. Never combine its span
+    // with affine descriptors, or mix the parent step with a linear step.
+    const heapPath =
+        operator === ">" &&
+        bound !== undefined &&
+        "constant" in bound &&
+        bound.constant === 0 &&
+        boundOffset === 0 &&
+        defs.get(induction)!.every((op) => op.kind === "copy");
     const accesses: Access[] = [],
         sites = new Map<Operation, number>();
     let delta: number | undefined;
@@ -404,6 +417,7 @@ function analyzeLoop(
     for (const block of loop) {
         let checked = checkedIn.get(block.id)!;
         const facts = new Map<number, AffineIndex>();
+        const snapshots = counterSnapshots(induction);
         const get = (slot: number) =>
             slot === induction
                 ? counterIndex
@@ -412,6 +426,7 @@ function analyzeLoop(
                   : facts.get(slot);
         const record = (op: Operation) => {
             if (!("dest" in op)) return;
+            snapshots.record(op);
             const index = transferIndex(op, get);
             if (index) facts.set(op.dest, index);
             else facts.delete(op.dest);
@@ -426,8 +441,21 @@ function analyzeLoop(
             for (const op of pred.operations) record(op);
         for (const op of block.operations) {
             if (elementGet(op) || elementSet(op)) {
-                const index = get(op.key);
-                if (!checked || !index || !index.slope || !receiver(op.object))
+                const index = heapPath ? counterIndex : get(op.key);
+                if (
+                    heapPath &&
+                    op.key !== induction &&
+                    snapshots.get(op.key) !== "parent"
+                )
+                    return;
+                // Tile coefficients can be invariant across the inner
+                // loop. Require a read and validate the one-element span.
+                if (
+                    !checked ||
+                    !index ||
+                    (!index.slope && op.kind === "setProperty") ||
+                    !receiver(op.object)
+                )
                     return;
                 extended ||= op.key !== induction;
                 const key = sourceKey(source(op.object)!);
@@ -459,7 +487,18 @@ function analyzeLoop(
                 needed.add(op.argument);
             if ("dest" in op) {
                 if (op.dest === induction) {
-                    const step = matchStep(op, induction, literal);
+                    if (heapPath) {
+                        if (!checked || snapshots.result(op) !== "parent")
+                            return;
+                        delta = -1; // Check every index from start down through zero.
+                        checked = false;
+                        continue;
+                    }
+                    const step =
+                        matchStep(op, induction, literal) ??
+                        (snapshots.result(op) === "next"
+                            ? { delta: 1 }
+                            : undefined);
                     if (
                         !checked ||
                         !step ||
@@ -531,6 +570,7 @@ function analyzeLoop(
         (n) => n >= fn.localCount && !outside.has(n) && !live(n),
     );
     return {
+        heapPath,
         header,
         blocks,
         induction,
@@ -538,7 +578,7 @@ function analyzeLoop(
         bound,
         boundOffset,
         delta,
-        inclusive: operator === "<=" || operator === ">=",
+        inclusive: heapPath || operator === "<=" || operator === ">=",
         accesses,
         sites,
         extended,
@@ -637,7 +677,13 @@ function version(fn: FunctionIR, plan: Plan): FunctionIR {
                     ...renamed,
                     numericKey: true,
                     unchecked: true,
-                    typedAccess: { descriptor, slope, factor, offset },
+                    typedAccess: {
+                        descriptor,
+                        slope,
+                        factor,
+                        offset,
+                        ...(plan.heapPath ? { heapPath: true } : {}),
+                    },
                 } as Operation;
             }),
             terminator: retarget(
@@ -671,6 +717,7 @@ function version(fn: FunctionIR, plan: Plan): FunctionIR {
             (plan.lengthBound ? 1 : 0) +
             (plan.delta < 0 ? 2 : 0) +
             (plan.inclusive ? 4 : 0) +
+            (plan.heapPath ? 8 : 0) +
             (plan.extended ? 256 * plan.accesses.length : 0),
     });
     const receivers = plan.receivers.map(materialize);
