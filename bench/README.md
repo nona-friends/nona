@@ -58,8 +58,8 @@ medians with separate one-sample diagnostic costs, not evidence that selection
 is the remaining bottleneck. The complete archive is committed beyond its
 remote expiration. Production code is unchanged by evidence integration;
 fresh hosted execution is required if it changes. The coordinator must verify
-`enhancement`, `complex`, milestone `v0.43.0`, and PR `full-ci`/`gc-stress`
-before relevant CI-triggering pushes, preserving the existing harness claim.
+`enhancement`, milestone `v0.40.0`, and PR `full-ci`/`gc-stress`
+before relevant CI-triggering pushes, respecting the harness claim protocol.
 
 [`regexp-capture/`](regexp-capture/README.md) provides the opt-in hosted Linux x64
 capture-cost profile for #713: pinned baseline/candidate/Node comparisons, the

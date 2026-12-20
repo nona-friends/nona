@@ -145,3 +145,8 @@ any relevant CI-triggering push, the coordinator must add/verify `complex`,
 verify exactly one type label (`enhancement`) and `v0.43.0` on the issue/PR,
 and apply/read back `full-ci` and `gc-stress` on the PR. This handoff authorizes
 no push, PR creation, merge, release work or dependent work by this worker.
+
+The owner subsequently consolidated the release plan. The current issue and PR
+milestone is `v0.40.0`; the earlier readback and its tag of the planned
+milestone are preserved as historical evidence. Verify current repository labels
+and the PR's required hosted checks before subsequent relevant pushes.
