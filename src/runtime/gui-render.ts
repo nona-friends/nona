@@ -696,7 +696,7 @@ function sceneRenderer(b: RuntimeBuilder) {
         a.label(notText);
         a.cmp("rax", 1);
         a.jcc("b", invalid);
-        a.cmp("rax", 19);
+        a.cmp("rax", 20);
         a.jcc("a", invalid);
         // Validate the dimensions used by transparent GTK input targets
         // before allocating widgets. Controls also delimit recordings, so
@@ -712,12 +712,12 @@ function sceneRenderer(b: RuntimeBuilder) {
         const layered = a.unique("layered");
         a.jcc("ne", layered);
         a.cmp("rax", 19);
-        a.jcc("e", invalid);
+        a.jcc("ae", invalid);
         a.jmp(validGeometry);
         a.label(layered);
         a.lea("r11", command(2));
         a.cmp("rax", 19);
-        a.jcc("e", checkDimensions);
+        a.jcc("ae", checkDimensions);
         a.lea("r11", command(4));
         a.cmp("rax", 15);
         a.jcc("e", checkDimensions);
@@ -924,6 +924,8 @@ function sceneRenderer(b: RuntimeBuilder) {
         a.cmp("rax", 10);
         a.jcc("b", drawing);
         a.cmp("rax", 18);
+        a.jcc("e", skipControl);
+        a.cmp("rax", 20); // Wheel-only regions have no GTK target.
         a.jcc("e", skipControl);
         for (const op of [15, 19]) {
             a.cmp("rax", op);

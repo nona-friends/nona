@@ -34,7 +34,7 @@ jobs:
             - run: npm ci && npm run build
             - name: Check appearance, layout, input and accessibility
               run: |
-                  node --test --test-concurrency=1 --test-name-pattern='appearance|layered|scene stacking|mixed scene' dist/tests/gui-{elements,packet,controls,selection,control-geometry,pointer,accessibility,scroll,render-service}.test.js
+                  node --test --test-concurrency=1 --test-name-pattern='appearance|layered|scene stacking|mixed scene|fractional scene targets|dropdown final item|dropdown reserves native scrollbar' dist/tests/gui-{elements,packet,controls,selection,control-geometry,pointer,accessibility,scroll,render-service}.test.js
             - name: Drive the production ELF on a private X11 desktop
               env:
                   NONA_GUI_APPEARANCE_DESKTOP: "1"

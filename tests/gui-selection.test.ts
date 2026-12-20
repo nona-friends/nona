@@ -436,7 +436,7 @@ console.log('final caption');
 );
 
 test(
-    "GUI dropdown reserves native scrollbar width only when committed rows exceed the height cap",
+    "GUI dropdown reserves native scrollbar width across scene and row state changes",
     { skip: !canRunGuiProbe },
     () => {
         const result = runGuiProbe(
@@ -444,10 +444,18 @@ test(
                 guiWrapper +
                     `
 const first={id:'a',label:'A'}, second={id:'b',label:'B'};
-const dropdown=new Element('dropdown',{items:[first],appearance:{hover:{background:'#102030'},checked:{fontWeight:600}}});
+const dropdown=new Element('dropdown',{items:[first],appearance:{hover:{padding:10},checked:{fontWeight:600}}});
 const window=new Window().setRoot(dropdown).open();
 const policy=()=>globalThis.guiControlStat(192);
 if(policy()!==1)throw new Error('fitting popup lost the automatic scrollbar');
+// GTK reallocates on pointer enter/leave without submitting another scene.
+globalThis.guiPopupResize();
+globalThis.guiPopupResize();
+globalThis.guiPopupIdle();
+if(policy()!==0)throw new Error('hover overflow clipped the option');
+globalThis.guiPopupResize();
+globalThis.guiPopupIdle();
+if(policy()!==1)throw new Error('leaving hover kept the scrollbar');
 dropdown.update({appearance:{padding:10}});
 if(policy()!==0)throw new Error('styled rows were not remeasured');
 dropdown.update({items:[first,second]});
@@ -458,14 +466,16 @@ catch(error){rejected=true;}
 if(!rejected||dropdown.properties.items.length!==2||policy()!==0)throw new Error('failed candidate changed the scrollbar policy');
 dropdown.update({items:[first]});
 if(policy()!==1)throw new Error('shrinking popup kept an always-visible scrollbar');
+globalThis.guiPopupResize();
 window.dispose();
+if(globalThis.guiControlStat(264)!==0)throw new Error('pending popup resize survived disposal');
 console.log('popup scrollbar policy');
 `,
                 false,
                 {
                     selection: true,
                     selectionFailRowAt: 3,
-                    popupHeights: [320, 321, 321, 320],
+                    popupHeights: [320, 321, 320, 321, 321, 320],
                 },
             ),
         );

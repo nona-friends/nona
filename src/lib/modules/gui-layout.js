@@ -1135,6 +1135,12 @@ export function scene(
             if (frame.control || p.pointerEvents || p.scroll)
                 hitOrder.push({ element, region: frame.visible });
             if (p.pointerEvents) push(15);
+            else if (p.scroll && !frame.control) {
+                // Wheel-only hit. A passive viewport must not intercept
+                // clicks or hover on a native sibling underneath it.
+                const r = frame.visible;
+                push(20, [r.x, r.y, r.width, r.height]);
+            }
         }
         push(1);
         if (p.background !== "#00000000") {

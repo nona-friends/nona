@@ -110,7 +110,9 @@ move in either requested direction. Otherwise the nearest movable scrolling
 ancestor owns it. Each record has one owner; leftover distance does not propagate
 to another container or a sibling underneath. Ancestor/window clipping applies
 to hit testing. A native textview's inner scroller keeps wheel and touchpad
-input over that widget. For other targets, windows with scroll containers
+input when it wins the hit test. In [scene stacking](#scene-stacking), a
+scrollable panel above the textview takes wheel input over its clipped body
+even when it passes clicks through. For other targets, windows with scroll containers
 consume GTK scroll records at capture, and positions outside every scroll
 container have no managed effect.
 
@@ -998,7 +1000,10 @@ Shift+Tab traverse controls. The dropdown uses a native GTK menu button with a
 combobox accessible role and a native popover/listbox with option rows. The
 popup uses a scrolling viewport bounded to 320 logical pixels in height, with
 a vertical scrollbar when needed. When the option list exceeds that height,
-the popup includes the scrollbar width in its size request. Keyboard focus
+the popup includes the scrollbar width in its size request. GTK reports changes
+to the viewport's vertical adjustment as row styles change during navigation.
+The host remeasures after allocation so the reservation can change without a
+scene update. Keyboard focus
 scrolls rows into view. Enter or Space opens it, and arrows move provisional
 focus and selection inside the popup. Enter,
 Space or a pointer activation accepts the choice and closes it. Escape or
@@ -1440,7 +1445,10 @@ so replacing an entire tree at the public limit does not exhaust staging.
 The Linux x64 scene protocol assigns opcodes 10–17 to button, entry, toggle,
 textview, password, pointer region, dropdown and list, in that order. An
 optional appearance record (18) immediately follows its matching control.
-Scene stacking also uses scroll-track targets (19). Selection changes use
+Scene stacking also uses scroll-track targets (19) and wheel-only viewport
+bodies (20). Both carry clipped bounds in their first four scalars. The
+host copies both into the ordered hit table and creates GTK input widgets
+only for tracks above native controls. Selection changes use
 event code 25. [The native input records](../src/runtime/gui-input-records.ts)
 define the 336-byte control stride and the per-kind fields used by the input,
 focus and scene transactions. The [mixed-control regression](../tests/gui-selection.test.ts)

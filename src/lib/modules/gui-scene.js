@@ -557,7 +557,7 @@ function layeredCommands(result) {
             }
             appendControl(commands, result.controls[control++]);
         } else if (c.op === 15) commands.push(result.pointers[pointer++]);
-        else if (c.op === 19) commands.push(c);
+        else if (c.op === 19 || c.op === 20) commands.push(c);
         else {
             while (opened < clips.length) {
                 commands.push({ op: 1, args: [] });

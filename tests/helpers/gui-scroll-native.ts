@@ -3,10 +3,17 @@
 import { RuntimeBuilder, slot, failIf } from "../../src/runtime/abi.js";
 import { prependFunctionBuiltin } from "../../src/runtime/function-builtin.js";
 import { guiControlProbe } from "./gui-controls-native.js";
+import { guiPointerProbe } from "./gui-pointer-native.js";
 import type { Assembler } from "../../src/backend/machine/context.js";
 
-export function guiScrollProbe(source: string, stress: boolean) {
-    const program = guiControlProbe(source, stress),
+export function guiScrollProbe(
+    source: string,
+    stress: boolean,
+    layered = false,
+) {
+    const program = layered
+            ? guiPointerProbe(source, stress, { layered })
+            : guiControlProbe(source, stress),
         b = new RuntimeBuilder();
     b.bundle = program;
     function replace(name: string, body: (a: Assembler) => void) {

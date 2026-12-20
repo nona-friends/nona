@@ -122,6 +122,10 @@ check(native(fractional)<0,'unsnapped target rejected');
 cover.update({x:0,y:0,width:90,height:100});
 root.update({scroll:true});
 check(!guiPointer(2,85,5,1,0),'ancestor track above pointer region');
+const panel=new Element('stack',{scroll:true,width:70,height:45});
+root.setChildren([entry,cover,panel]);
+check(guiPointer(2,10,5,1,0),'wheel-only panel preserves pointer eligibility');
+guiPointer(3,10,5,1,0);
 const track=new Uint32Array(w._scenePacket),before=guiStat(8);
 for(let i=0;i<track[10];i++)if(track[160+i*32]===19)
     new DataView(track.buffer).setFloat64(664+128*i,-1,true);

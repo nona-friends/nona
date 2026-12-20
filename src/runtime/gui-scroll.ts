@@ -153,32 +153,6 @@ export function guiScrolling(
             a.subsd("xmm0", slot(80 + axis * 8));
             a.storesd(slot(64 + axis * 8), "xmm0");
         }
-        // All native controls have a clipping scroller. Only the inner
-        // scroller with a GtkTextView child owns native wheel input.
-        a.load("r10", slot(48));
-        call(a, "gtk_widget_pick", [
-            { base: "r10" },
-            { double: slot(64) },
-            { double: slot(72) },
-            0,
-        ]);
-        const canvas = a.unique("canvas");
-        a.test("rax", "rax");
-        a.jcc("e", canvas);
-        a.store(slot(120), "rax");
-        call(a, "gtk_scrolled_window_get_type", []);
-        call(a, "gtk_widget_get_ancestor", [slot(120), "rax"]);
-        a.test("rax", "rax");
-        a.jcc("e", canvas);
-        call(a, "gtk_scrolled_window_get_child", ["rax"]);
-        a.test("rax", "rax");
-        a.jcc("e", canvas);
-        a.store(slot(120), "rax");
-        call(a, "gtk_text_view_get_type", []);
-        call(a, "g_type_check_instance_is_a", [slot(120), "rax"]);
-        a.test("rax", "rax");
-        a.jcc("ne", no);
-        a.label(canvas);
         a.load("r10", slot(48));
         a.load("rcx", { base: "r10", disp: 64 });
         a.load("rdx", { base: "r10" });
@@ -195,6 +169,44 @@ export function guiScrolling(
             a.load("r10", slot(56));
             a.storesd({ base: "r10", disp: axis * 8 }, "xmm0");
         }
+        // A later panel body participates in scene wheel order even when
+        // GTK can pick a textview through it. Only a winning textview (or
+        // native stacking) may hand the event to the native scroller.
+        const canvas = a.unique("canvas"),
+            pick = a.unique("pick");
+        a.load("rcx", slot(48));
+        a.load("rdx", slot(56));
+        a.call("gui.pointer.wheelHit");
+        a.test("rax", "rax");
+        a.jcc("e", pick);
+        a.cmp("rax", 13);
+        a.jcc("ne", canvas);
+        a.label(pick);
+        // All native controls have a clipping scroller. Only the inner
+        // scroller with a GtkTextView child owns native wheel input.
+        a.load("r10", slot(48));
+        call(a, "gtk_widget_pick", [
+            { base: "r10" },
+            { double: slot(64) },
+            { double: slot(72) },
+            0,
+        ]);
+        a.test("rax", "rax");
+        a.jcc("e", canvas);
+        a.store(slot(120), "rax");
+        call(a, "gtk_scrolled_window_get_type", []);
+        call(a, "gtk_widget_get_ancestor", [slot(120), "rax"]);
+        a.test("rax", "rax");
+        a.jcc("e", canvas);
+        call(a, "gtk_scrolled_window_get_child", ["rax"]);
+        a.test("rax", "rax");
+        a.jcc("e", canvas);
+        a.store(slot(120), "rax");
+        call(a, "gtk_text_view_get_type", []);
+        call(a, "g_type_check_instance_is_a", [slot(120), "rax"]);
+        a.test("rax", "rax");
+        a.jcc("ne", no);
+        a.label(canvas);
         a.mov("rax", 1);
         a.jmp(done);
         a.label(no);

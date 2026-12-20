@@ -562,6 +562,77 @@ export function guiControlProbe(
             );
             replace("gtk_popover_set_child", (a) => a.store(scroller, "rsi"));
             replace("gtk_popover_get_child", (a) => a.load("rax", scroller));
+            replace("gtk_scrolled_window_get_vadjustment", (a) => {
+                a.load("rax", scroller);
+                a.cmp("rdi", "rax");
+                failIf(a, "ne");
+                a.mov("rax", 0x7700);
+            });
+            replace("g_signal_connect_data", (a) => {
+                const other = a.unique("other");
+                a.cmp("rdi", 0x7700);
+                a.jcc("ne", other);
+                a.lea("rax", { rip: "gui.input.changed" });
+                a.cmp("rsi", "rax");
+                failIf(a, "ne");
+                a.store(m(248), "rdx");
+                a.store(m(256), "rcx");
+                a.label(other);
+                a.mov("rax", 12);
+            });
+            replace("g_idle_add_full", (a) => {
+                a.load("rax", m(264));
+                a.test("rax", "rax");
+                failIf(a, "ne"); // only one pending measurement per popup
+                a.store(m(264), "rsi");
+                a.store(m(272), "rdx");
+                a.mov("rax", 73);
+            });
+            replace("g_source_remove", (a) => {
+                a.cmp("rdi", 73);
+                failIf(a, "ne");
+                a.mov("rax", 0);
+                a.store(m(264), "rax");
+            });
+            prependFunctionBuiltin(
+                b,
+                "gui.popupResize",
+                "guiPopupResize",
+                0,
+                "rt.globalObject",
+            );
+            b.fn("gui.popupResize.code", 56, (a) => {
+                a.store(slot(48), "rcx");
+                a.load("rax", m(248));
+                a.test("rax", "rax");
+                failIf(a, "e");
+                a.mov("rdi", 0x7700);
+                a.load("rsi", m(256));
+                a.callRegister("rax");
+                a.load("rcx", slot(48));
+                a.mov("rax", 0);
+                a.store({ base: "rcx" }, "rax");
+            });
+            prependFunctionBuiltin(
+                b,
+                "gui.popupIdle",
+                "guiPopupIdle",
+                0,
+                "rt.globalObject",
+            );
+            b.fn("gui.popupIdle.code", 56, (a) => {
+                a.store(slot(48), "rcx");
+                a.load("rax", m(264));
+                a.test("rax", "rax");
+                failIf(a, "e");
+                a.load("rdi", m(272));
+                a.callRegister("rax");
+                a.test("rax", "rax");
+                failIf(a, "ne");
+                a.store(m(264), "rax");
+                a.load("rcx", slot(48));
+                a.store({ base: "rcx" }, "rax");
+            });
             replace("gtk_widget_measure", (a) => {
                 a.cmp("rsi", 1);
                 failIf(a, "ne");

@@ -416,6 +416,7 @@ test("fractional scene targets share clipped pixel edges with wheel and track ro
     assert.deepEqual(rect(11, 2), [0, 0, 111, 201]);
     assert.deepEqual(rect(11, 9), [0, 0, 102, 81]);
     assert.deepEqual(rect(19, 0), [0, 70, 92, 11]);
+    assert.deepEqual(rect(20, 0), [0, 0, 102, 81]);
     input(15, 10, 9);
     input(15, 10.9, 14.9);
     assert.equal(scroll.viewport.scrollY, 0);
@@ -564,6 +565,38 @@ test("ancestor scrollbar overlays own drags above nested scrolling content", () 
     assert.equal(inner.viewport.scrollX, 0);
     window.dispose();
 });
+
+test(
+    "layered wheel routing respects a scroll panel above a native textview",
+    { skip: !canRunGuiProbe },
+    () => {
+        // GTK picks the textview at window (31,36), canvas (24,25), even
+        // through the panel body. Only its track has a GTK input widget.
+        const source = `${guiWrapper}
+globalThis.__nonaIoLoop=()=>{};
+const view=new Element('textview',{width:200,height:100});
+const panel=new Element('column',{x:22,y:23,width:80,height:60,scroll:true,background:'#ffffff'},
+    [new Element('text',{height:300})]);
+const root=new Element('stack',{},[view,panel]);
+const w=new Window({width:200,height:100,stacking:'scene'}).setRoot(root).open();
+function wheel(expected){
+    if(guiScrollInject(6)!==expected)throw Error('wrong wheel owner');
+    const count=poller.poll(0);
+    for(let i=0;i<count;i++)poller.run(i);
+}
+wheel(1);
+if(panel.viewport.scrollY!==1.5)throw Error('panel did not move');
+root.setChildren([panel,view]);
+wheel(0);
+root.setChildren([view,panel]);
+panel.update({x:25});
+wheel(0);
+if(panel.viewport.scrollY!==1.5)throw Error('textview wheel leaked');
+w.dispose();`;
+        const result = runGuiProbe(guiScrollProbe(source, false, true));
+        assert.equal(result.status, 0, result.stderr + result.stdout);
+    },
+);
 
 test("native controls retain focus priority when their legacy scroll flag is set", () => {
     const m = managed(),
