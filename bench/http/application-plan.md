@@ -51,7 +51,7 @@ Coordinator prerequisite (this worker must not push or open a PR):
    the shared clone outside its writable sandbox. No commit or push was made.
    Preserve the failed
    artifact from run 50647226660; do not rerun its old source as validation of the
-   fix. Keep issue #728's existing harness claim and v0.41.0 milestone.
+   fix. Preserve issue #728's claim protocol and current v0.40.0 milestone.
 2. Dispatch `release-benchmark.yml` with `application_only=true` on that branch.
    First verify the native startup/query preflight succeeds, then review all
    156 matrix cells and retained request/lifecycle failures. Any new failure
