@@ -51,7 +51,8 @@ tests/http-application.test.mjs` passed 12 tests; the Linux process-metrics test
 was skipped on Windows. The intentionally failed lifecycle fixture remained in
 its report, and the suite completed successfully.
 
-Rechecked after review at source `64961beabb1ea426be32c43db88464bc59eea056`:
+Rechecked after review at source `30285702de22a04650aecf403d176e489e11fa04`
+(2026-12-20):
 `git ls-remote origin refs/heads/nona/issue-728` returned no branch, and
 `gh run list --repo nona-friends/nona --workflow release-benchmark.yml --branch
 nona/issue-728` returned no runs. The recent successful
