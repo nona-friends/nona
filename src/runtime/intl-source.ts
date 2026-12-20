@@ -203,7 +203,8 @@ export function intlPreludeSource(locales: readonly IntlLocale[] = []): string {
     segmenter ??= runtimeIntlSegmenter.replace('"@@GRAPHEME_TABLE@@"', () =>
         JSON.stringify(graphemeTable()),
     );
-    const source = intl + "\n" + segmenter;
+    // Segmenter shares the private locale negotiation helpers in intl.js.
+    const source = patchSource(intl, "// @@INTL_SEGMENTER@@", segmenter);
     sources.set(key, source);
     return source;
 }

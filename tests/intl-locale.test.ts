@@ -120,15 +120,19 @@ for (const key of ["language", "script", "baseName", "region", "calendar", "nume
     assert.equal(native(source, ["en"]), runOracle(source).stdout);
 });
 
-test("Segmenter reads Locale slots directly and in locale lists", () => {
+test("Segmenter negotiates Locale requests directly and in locale lists", () => {
     const source = `
 class Sub extends Intl.Locale { toString() { throw Error("coerced"); } }
-const direct = new Intl.Locale("en");
-const list = [new Sub("EN-us"), "en-US"];
+const direct = new Intl.Locale("en-u-kn");
+const list = [new Sub("zz-ZZ"), new Sub("EN-us"), "en-US"];
 Intl.getCanonicalLocales = () => { throw Error("replaced"); };
 for (const locales of [direct, list]) {
-    console.log(Intl.Segmenter.supportedLocalesOf(locales).join(),
+    console.log(Intl.Segmenter.supportedLocalesOf(locales, {localeMatcher: "lookup"}).join(),
         new Intl.Segmenter(locales).resolvedOptions().locale);
+}
+for (const options of [{localeMatcher: "invalid"}, null]) {
+    try { Intl.Segmenter.supportedLocalesOf(direct, options); console.log("accepted"); }
+    catch (e) { console.log(e.name); }
 }
 `;
     assert.equal(native(source, ["en"]), runOracle(source).stdout);

@@ -554,8 +554,9 @@
             found = available[0];
             keywords = undefined;
         }
-        var result = { dataLocale: found },
+        var result = objectCreate(null),
             supported = "";
+        result.dataLocale = found;
         for (var k = 0; k < relevantKeys.length; k++) {
             var key = relevantKeys[k],
                 values = localeData[key],
@@ -4486,6 +4487,7 @@
         configurable: true,
     });
 
+    // @@INTL_SEGMENTER@@
     defineProperty(globalThis, "Intl", {
         value: Intl,
         writable: true,

@@ -45,7 +45,7 @@ ru-RU русский - Россия
     assert.equal(native(source, ["ru", "en"]), english + russian);
 });
 
-test("DisplayNames negotiates canonical requests independently of the formatters", () => {
+test("DisplayNames negotiates canonical requests independently of other services", () => {
     const source = `
 const D = Intl.DisplayNames;
 const ru = new Intl.Locale("RU-ru-u-kn-true-x-ABC");
@@ -70,7 +70,7 @@ console.log(D.supportedLocalesOf(ru).length);
         native(
             source +
                 `
-for (const F of [Intl.NumberFormat, Intl.DateTimeFormat, Intl.Collator, Intl.PluralRules]) {
+for (const F of [Intl.NumberFormat, Intl.DateTimeFormat, Intl.Collator, Intl.Segmenter, Intl.PluralRules]) {
     console.log(F.supportedLocalesOf(list).join(), new F(ru).resolvedOptions().locale);
 }
 console.log(new Intl.NumberFormat(list).resolvedOptions().locale,
@@ -80,9 +80,22 @@ console.log(new Intl.NumberFormat(list).resolvedOptions().locale,
         ),
         "ru-RU-u-kn-x-abc,en-US-u-nu-latn ru en English\n".repeat(2) +
             "1\n" +
-            "en-US-u-nu-latn en-US\n".repeat(3) +
+            "en-US-u-nu-latn en-US\n".repeat(4) +
             "en-US-u-nu-latn en\nen-US-u-nu-latn en-u-kn\n",
     );
+});
+
+test("DisplayNames resolves its locale despite inherited setters and read-only properties", () => {
+    const source = `
+let calls = 0;
+for (const descriptor of [{set() { calls++; }}, {value: "ru", writable: false}]) {
+    Object.defineProperty(Object.prototype, "locale", {...descriptor, configurable: true});
+    const names = new Intl.DisplayNames("en", {type: "language"});
+    console.log(names.resolvedOptions().locale, names.of("ru"), calls);
+    delete Object.prototype.locale;
+}
+`;
+    assert.equal(native(source, ["en", "ru"]), runOracle(source).stdout);
 });
 
 test("DisplayNames uses CLDR 48.2 dialects, contextual scripts, widths and aliases", () => {

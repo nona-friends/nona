@@ -8,7 +8,7 @@ and locale metadata. Neither service needs installed ICU.
 
 ## Design
 
-- `NumberFormat`, `DateTimeFormat` and `Collator` match `en-US` and `en`
+- `NumberFormat`, `DateTimeFormat`, `Collator` and `Segmenter` match `en-US` and `en`
   by prefix. If no request matches, they default to `en-US`. `PluralRules`
   uses `en`. The optional name tables leave these choices unchanged.
 - The English formats follow Node.js ICU data. The tests in
@@ -143,6 +143,9 @@ They do not add formatter capabilities.
 - `Intl.Segmenter` and `Intl.Segmenter.supportedLocalesOf` use the same
   canonicalization as `Intl.getCanonicalLocales`. They read a Locale's stored
   tag directly, bypassing overridden `toString()` methods even in lists.
+  Both validate `localeMatcher`. For a request of `en-u-kn`,
+  `supportedLocalesOf` preserves the full tag and `resolvedOptions().locale`
+  returns `en` because segmentation uses no Unicode extension keys.
 - `maximize()` and `minimize()` use `likelySubtags` with hyphenated keys and
   language-script-region values. Keep the language of each display name
   and alias target, `und`, and all CLDR script/region exceptions with their
