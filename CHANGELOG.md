@@ -2,9 +2,10 @@
 
 ## Unreleased
 
-- Add opt-in constructor capacity and backing storage diagnostics with a
-  retained-object benchmark and an Acorn baseline. Add an experimental
-  repeated-overflow policy while keeping the current growth default
+- Add opt-in constructor capacity and backing storage diagnostics and a
+  [paired comparison](docs/constructor-capacity.md) of first and repeated
+  overflow on retained objects and Acorn. Keep first-overflow growth as
+  the default
   ([#747](https://github.com/nona-friends/nona/issues/747)).
 
 - Stabilize the fetch memory CI witness across allocator startup growth without

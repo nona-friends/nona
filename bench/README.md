@@ -382,7 +382,8 @@ Linux x64 with GNU time or Windows x64 with CPython 3 on PATH as `python`.
 npm run build
 node bench/real/fetch.mjs
 node bench/constructor-capacity.mjs --smoke
-node bench/constructor-capacity.mjs          # full matrix on hosted runners only
+node bench/constructor-capacity.mjs --paired --smoke
+node bench/constructor-capacity.mjs --paired # full comparison on hosted runners only
 ```
 
 Use `--synthetic` to skip Acorn and the fetch step, or `--acorn` to run only
@@ -396,6 +397,9 @@ Set `NONA_CONSTRUCTOR_CAPACITY` to `current` (default) or `repeated` before
 invoking the runner. The report records the compiler policy and shape
 threshold under `constructorCapacity`. Leave `NONA_CONSTRUCTOR_SHAPE_LIMIT`
 unset for comparisons. See the [growth and metadata limits](../docs/object-model.md#experimental-constructor-capacity).
+In paired mode the driver sets the policy per build, records both options
+under `builds` and requires the complete matrix. It writes `comparison.md`
+and `comparison.json` alongside the raw report. Smoke uses one pair.
 
 Each case runs serially in a fresh process per build and trial. Synthetic
 cases retain 100,000 instances plus a 10,000-instance tail. The two widths
@@ -430,7 +434,8 @@ Three builds separate the measurements.
   `reads` and `misses` exit counters across payload sites for the synthetic
   program (including warm-up and the final liveness read) and across all
   reported sites for Acorn. Keep this run free of census collections.
-- **Production.** Both diagnostics are off. Record seven fresh trials.
+- **Production.** Both diagnostics are off. Record seven fresh trials for
+  a single policy or twelve pairs in alternating order for a comparison.
   Use medians of instances per second (including the loop and array push)
   or parses per second, and whole-process peak resident bytes from GNU time
   or the Windows peak working set. Report the individual samples as well.

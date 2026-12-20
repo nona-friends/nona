@@ -40,6 +40,10 @@ counts as a promotion. The mode 4 histogram and counters have a
 [separate layout](../src/runtime/constructor-diagnostics.ts) from the JSON
 snapshots. [Accounting tests](../tests/constructor-capacity.test.ts) cover
 sharing, overflow, collection, class rounding and transition table replacement.
+The [capacity comparison](constructor-capacity.md) combines managed cell
+deltas with final process-wide shape and table sizes. This keeps warm-up
+metadata in the cost even after the warm-up instances die. Peak RSS comes
+from separate runs with both diagnostics disabled.
 
 ## Private JSON memory diagnostics
 

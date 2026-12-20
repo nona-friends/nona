@@ -156,6 +156,9 @@ combined. This excludes temporary overlap during table replacement, allocator
 overhead and separately collected key strings. Sampling adds zero bytes.
 The [capacity tests](../tests/constructor-capacity.test.ts) lower the threshold
 with `NONA_CONSTRUCTOR_SHAPE_LIMIT` to exercise exhaustion.
+The [capacity comparison](constructor-capacity.md) defines the space and
+throughput requirements for changing the default. Repeat it if the shared
+shape layout changes.
 
 ## Leaving shaped mode
 
