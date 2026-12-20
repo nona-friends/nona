@@ -53,6 +53,8 @@ jobs:
                     - {backend: wayland, scale: 2, gc: "on"}
         steps:
             - uses: actions/checkout@v4
+              with:
+                  ref: 54d788c2d734123ae93ac2aea2ba80df4b2daa3b
             - uses: actions/setup-node@v4
               with:
                   node-version: "26.9.0"
@@ -150,6 +152,8 @@ jobs:
                     - {backend: wayland, gc: "off", scale: 2}
         steps:
             - uses: actions/checkout@v4
+              with:
+                  ref: 54d788c2d734123ae93ac2aea2ba80df4b2daa3b
             - uses: actions/setup-node@v4
               with:
                   node-version: "26.9.0"
