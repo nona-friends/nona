@@ -7,9 +7,12 @@ import {
     valueChecksum,
 } from "./fixtures.mjs";
 
-export function oracle(spec) {
+// Optionally stage the exact document used for the expectation, avoiding a
+// second large fixture on the host during memory and stress runs.
+export function oracle(spec, stage) {
     if (spec.operation === "parse") {
         const input = prepareParseInput(spec);
+        stage?.(input);
         const parsed = JSON.parse(
             input,
             spec.variant === "reviver" ? reviver : undefined,
@@ -22,6 +25,7 @@ export function oracle(spec) {
     }
     const { value, replacer, space } = makeFixture(spec);
     const output = JSON.stringify(value, replacer, space);
+    stage?.(output);
     return {
         outputBytes: Buffer.byteLength(output),
         outputSha256: sha256(output),
