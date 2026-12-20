@@ -21,6 +21,19 @@ export const executionSettings = {
     gcStress: false,
     fullRuntime: false,
 };
+// A frozen selection may be executed more than once. Bind evidence to the
+// workflow execution, while leaving selection/comparison fingerprints stable.
+export function hostedExecution(env = process.env) {
+    const { GITHUB_RUN_ID: run, GITHUB_RUN_ATTEMPT: attempt } = env;
+    if (
+        !/^[1-9][0-9]*$/.test(run ?? "") ||
+        !/^[1-9][0-9]*$/.test(attempt ?? "")
+    )
+        throw Error(
+            "GitHub run ID and attempt required for audit execution identity",
+        );
+    return `github:${run}:${attempt}`;
+}
 export function exactSHA(value) {
     if (!/^[a-f0-9]{40}$/.test(value ?? ""))
         throw Error("Full lowercase commit SHA required");

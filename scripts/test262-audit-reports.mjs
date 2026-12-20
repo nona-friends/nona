@@ -33,12 +33,24 @@ export function atomicJSON(path, value) {
     }
 }
 
+export function validateExecution(execution) {
+    ensure(
+        typeof execution === "string" &&
+            /^(?:[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}|github:[1-9][0-9]*:[1-9][0-9]*)$/.test(
+                execution,
+            ),
+        "Missing/invalid audit execution identity; retain legacy evidence separately",
+    );
+    return execution;
+}
+
 export function validateManifest(manifest) {
     const { header, provenance, cases } = manifest;
     ensure(
         header?.schema === 2 && header.mode === "supported-contract",
-        "Unsupported audit schema/mode (legacy reports need reconstructed identities)",
+        "Unsupported audit schema/mode; retain legacy evidence separately",
     );
+    validateExecution(header.execution);
     ensure(
         Array.isArray(cases) && cases.length === header.cases,
         "Missing inventory cases",
@@ -94,7 +106,7 @@ export function reconcile(manifest, events) {
         ensure(inventory.has(event.id), `Unknown case: ${event.id}`);
         ensure(
             event.attempt ===
-                hash([manifest.header.identity, event.id, event.sequence]) &&
+                attemptIdentity(manifest.header, event.id, event.sequence) &&
                 Number.isSafeInteger(event.sequence) &&
                 event.sequence > 0,
             "Invalid attempt identity",
@@ -174,11 +186,13 @@ export function reconcile(manifest, events) {
     };
 }
 
+const attemptIdentity = (header, id, sequence) =>
+    hash([validateExecution(header.execution), header.identity, id, sequence]);
 export const attemptStart = (header, id, sequence) => ({
     event: "start",
     id,
     sequence,
-    attempt: hash([header.identity, id, sequence]),
+    attempt: attemptIdentity(header, id, sequence),
     time: new Date().toISOString(),
 });
 export const attemptFinish = (start, result) => ({
@@ -306,10 +320,13 @@ export function loadAudit(directory) {
         const { selectionHash, ...provenance } = manifest.provenance;
         if (common)
             ensure(
-                equal(common, provenance),
-                "Mismatched compiler/source/harness/selection metadata across shards",
+                equal(common, {
+                    execution: manifest.header.execution,
+                    provenance,
+                }),
+                "Mismatched compiler/source/harness/selection/execution metadata across shards",
             );
-        common = provenance;
+        common = { execution: manifest.header.execution, provenance };
         for (const row of manifest.cases) {
             ensure(
                 !caseIds.has(row.id),
@@ -373,7 +390,11 @@ export function summarize(audit, annotations = { schema: 1, entries: [] }) {
         audit.shards.flatMap((s) =>
             s.state.attempts.map((a) => [
                 a.attempt,
-                { ...a, provenance: s.manifest.header.identity },
+                {
+                    ...a,
+                    provenance: s.manifest.header.identity,
+                    execution: s.manifest.header.execution,
+                },
             ]),
         ),
     );
@@ -382,6 +403,7 @@ export function summarize(audit, annotations = { schema: 1, entries: [] }) {
         ensure(
             actual?.id === entry.id &&
                 actual.provenance === entry.identity &&
+                actual.execution === entry.execution &&
                 actual.result &&
                 actual.result.outcome !== "pass" &&
                 actual.result.outcome !== null,
@@ -434,6 +456,7 @@ export function summarize(audit, annotations = { schema: 1, entries: [] }) {
                 id: row.id,
                 attempt: row.attempt,
                 identity: shard.manifest.header.identity,
+                execution: shard.manifest.header.execution,
                 outcome: row.outcome,
                 disposition,
                 reviewed: !!reviewed,
@@ -494,6 +517,7 @@ export function summarize(audit, annotations = { schema: 1, entries: [] }) {
         provenance: audit.shards.map((s) => ({
             shard: s.id,
             identity: s.manifest.header.identity,
+            execution: s.manifest.header.execution,
             ...s.manifest.provenance,
         })),
     };

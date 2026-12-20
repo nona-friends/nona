@@ -1,5 +1,5 @@
 import { parseDocument } from "yaml";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import {
     readdirSync,
@@ -18,6 +18,7 @@ import {
     readJournal,
     validateRetainedReport,
     atomicJSON,
+    validateExecution,
 } from "./test262-audit-reports.mjs";
 
 export const sha256 = (bytes) =>
@@ -546,7 +547,7 @@ export function prepareEvidence(
             throw Error("Cannot replace an orphaned audit report");
         const priorReport = JSON.parse(readFileSync(report, "utf8"));
         if (
-            ["schema", "mode", "identity", "cases"].some(
+            ["schema", "mode", "identity", "execution", "cases"].some(
                 (key) => priorReport[key] !== previous.header[key],
             )
         )
@@ -556,6 +557,8 @@ export function prepareEvidence(
         throw Error("Cannot resume without the frozen input manifest");
     if (previous && !existsSync(progress))
         throw Error("Cannot resume frozen evidence without its audit journal");
+    if (previous) validateExecution(previous.header.execution);
+    if (hosted) validateExecution(hosted.execution);
     let files;
     if (previous) {
         const { selectionHash, test262, ...priorBase } = previous.provenance;
@@ -610,6 +613,8 @@ export function prepareEvidence(
         schema: 2,
         mode: "supported-contract",
         identity: identity(provenance),
+        execution:
+            hosted?.execution ?? previous?.header.execution ?? randomUUID(),
         cases: cases.length,
     };
     if (

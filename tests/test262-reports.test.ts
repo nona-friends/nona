@@ -11,12 +11,16 @@ import {
 import { resolve, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { spawnSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
 
 const reports = await import(
     pathToFileURL(resolve("scripts/test262-audit-reports.mjs")).href
 );
 const helpers = await import(
     pathToFileURL(resolve("scripts/test262-audit-helpers.mjs")).href
+);
+const { supportedContract } = await import(
+    pathToFileURL(resolve("scripts/test262-audit-config.mjs")).href
 );
 const copy = (value: any) => structuredClone(value);
 function fixture() {
@@ -83,6 +87,7 @@ function fixture() {
             schema: 2,
             mode: "supported-contract",
             identity: helpers.identity(provenance),
+            execution: randomUUID(),
             cases: cases.length,
         },
         provenance,
@@ -172,6 +177,42 @@ test("all five outcomes reconcile by variant with Intl separate and later featur
         audit.shards[0].report.attempts[1].result.runtime.stdout,
         "effect:1\neffect:2\n",
     );
+});
+
+test("Array.fromAsync and hashbang contribute to selected later-feature counts once per variant", (t) => {
+    const { manifest, events } = fixture();
+    manifest.provenance.config.supportedLaterFeatures =
+        supportedContract.supportedLaterFeatures;
+    const tags = [
+        ["Array.fromAsync", "hashbang"],
+        ["hashbang"],
+        ["Array.fromAsync"],
+    ];
+    for (const [i, features] of tags.entries()) {
+        manifest.cases[i].metadata.features = features;
+        events[i * 2 + 1].result.metadata.features = features;
+    }
+    reidentify(manifest);
+    const own = events.map((event) => ({
+        ...event,
+        attempt: reports.attemptStart(manifest.header, event.id, event.sequence)
+            .attempt,
+    }));
+    const summary = reports.summarize(store(temporary(t), manifest, own));
+    assert.deepEqual(summary.supportedLaterFeatures.counts, {
+        pass: 1,
+        fail: 1,
+        skip: 0,
+        timeout: 0,
+        crash: 0,
+    });
+    assert.deepEqual(summary.counts, {
+        pass: 2,
+        fail: 1,
+        skip: 1,
+        timeout: 1,
+        crash: 1,
+    });
 });
 
 test("interrupted and resumed attempts never fall back to older passes", (t) => {
@@ -289,6 +330,7 @@ test("existing report counts, complete flags, attempts and provenance are checke
         (r: any) => (r.complete = false),
         (r: any) => r.results.pop(),
         (r: any) => r.attempts.push(r.attempts[0]),
+        (r: any) => (r.execution = randomUUID()),
         (r: any) => (r.provenance.compiler.revision = "other"),
         (r: any) => (r.provenance.test262.revision = "other"),
         (r: any) => (r.provenance.tools.adapter = "other"),
@@ -345,11 +387,8 @@ test("different shards must partition cases and share all execution provenance",
             .filter((e) => selected.has(e.id))
             .map((e) => ({
                 ...e,
-                attempt: helpers.identity([
-                    m.header.identity,
-                    e.id,
-                    e.sequence,
-                ]),
+                attempt: reports.attemptStart(m.header, e.id, e.sequence)
+                    .attempt,
             }));
         const path = join(directory, name);
         mkdirSync(path + ".inputs", { recursive: true });
@@ -378,6 +417,11 @@ test("different shards must partition cases and share all execution provenance",
     writeShard(a, left);
     writeShard(b, right);
     assert.equal(reports.loadAudit(directory).complete, true);
+    const otherExecution = copy(right);
+    otherExecution.header.execution = randomUUID();
+    writeShard(b, otherExecution);
+    assert.throws(() => reports.loadAudit(directory), /Mismatched compiler/);
+    writeShard(b, right);
     for (const field of ["compiler", "test262", "tools", "filters"]) {
         const changed = copy(right);
         changed.provenance[field].incompatible = true;
@@ -473,6 +517,20 @@ test("execution resumption checks retained snapshots before changing any evidenc
         {},
         report,
     );
+    const freshDirectory = join(directory, "fresh");
+    const fresh = helpers.prepareEvidence(
+        freshDirectory,
+        join(freshDirectory, "progress"),
+        source,
+        base,
+        {},
+    );
+    assert.equal(fresh.header.identity, first.header.identity);
+    assert.notEqual(fresh.header.execution, first.header.execution);
+    assert.notEqual(
+        reports.attemptStart(fresh.header, fresh.cases[0].id, 1).attempt,
+        reports.attemptStart(first.header, first.cases[0].id, 1).attempt,
+    );
     const manifest = JSON.parse(
         readFileSync(join(evidence, "manifest.json"), "utf8"),
     );
@@ -503,6 +561,7 @@ test("execution resumption checks retained snapshots before changing any evidenc
     );
     assert.equal(resumed.results.size, 0);
     assert.equal(resumed.attempts.length, 2);
+    assert.deepEqual(resumed.header, first.header);
     const changedInventory = copy(manifest);
     changedInventory.cases.pop();
     reports.atomicJSON(join(evidence, "manifest.json"), changedInventory);
@@ -561,6 +620,7 @@ test("classifications require exact attempt provenance and evidence; source name
         id: row.id,
         attempt: row.attempt,
         identity: manifest.header.identity,
+        execution: manifest.header.execution,
         disposition: "contract-exception",
         reason: "Focused witness establishes computed runtime source",
         evidence: ["witnesses/dynamic-source.json"],
@@ -573,6 +633,8 @@ test("classifications require exact attempt provenance and evidence; source name
     for (const bad of [
         { ...entry, evidence: [] },
         { ...entry, identity: "wrong" },
+        { ...entry, execution: randomUUID() },
+        { ...entry, execution: undefined },
         { ...entry, attempt: "unknown" },
         { ...entry, disposition: "intl-data-gap" },
     ])
@@ -600,6 +662,59 @@ test("classifications require exact attempt provenance and evidence; source name
     assert.equal(summary.classificationCounts["intl-data-gap"], 1);
 });
 
+test("identical fresh execution inputs reject earlier Intl classifications for different failure evidence", (t) => {
+    const first = fixture(),
+        later = fixture();
+    assert.equal(
+        first.manifest.header.identity,
+        later.manifest.header.identity,
+    );
+    assert.notEqual(
+        first.manifest.header.execution,
+        later.manifest.header.execution,
+    );
+    first.events[9].result.outcome = "fail";
+    later.events[9].result.outcome = "fail";
+    // Keep the same case and outcome; only the observed failure has changed.
+    later.events[9].result.runtime.stderr = "different algorithm failure";
+    const before = store(temporary(t), first.manifest, first.events);
+    const after = store(temporary(t), later.manifest, later.events);
+    const entry = reports
+        .summarize(before)
+        .classifications.find((row: any) => row.id.startsWith("intl402/"));
+    entry.disposition = "intl-data-gap";
+    entry.reason = "Reviewed missing locale inventory";
+    entry.evidence = ["appendix/first-execution.json"];
+    const annotations = { schema: 1, entries: [entry] };
+    assert.equal(
+        reports.summarize(before, annotations).classificationCounts[
+            "intl-data-gap"
+        ],
+        1,
+    );
+    assert.throws(
+        () => reports.summarize(after, annotations),
+        /Stale\/unknown/,
+    );
+    const current = reports
+        .summarize(after)
+        .classifications.find((row: any) => row.id === entry.id);
+    assert.notEqual(current.attempt, entry.attempt);
+    // Even substituting the current attempt must not bypass execution validation.
+    assert.throws(
+        () =>
+            reports.summarize(after, {
+                schema: 1,
+                entries: [{ ...entry, attempt: current.attempt }],
+            }),
+        /Stale\/unknown/,
+    );
+    assert.equal(reports.compareAudits(after, before).equivalent.length, 6);
+    const legacy = copy(first.manifest);
+    delete legacy.header.execution;
+    assert.throws(() => reports.validateManifest(legacy), /execution identity/);
+});
+
 test("historical comparisons require equivalent variant/source/harness/selection identities", (t) => {
     const a = fixture(),
         b = fixture();
@@ -607,11 +722,8 @@ test("historical comparisons require equivalent variant/source/harness/selection
     reidentify(b.manifest);
     b.events = b.events.map((e: any) => ({
         ...e,
-        attempt: helpers.identity([
-            b.manifest.header.identity,
-            e.id,
-            e.sequence,
-        ]),
+        attempt: reports.attemptStart(b.manifest.header, e.id, e.sequence)
+            .attempt,
     }));
     b.events[1].result.outcome = "fail";
     b.events[3].result.outcome = "pass";

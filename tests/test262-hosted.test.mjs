@@ -19,6 +19,7 @@ import {
     digest,
     partitionCases,
     verifyHosted,
+    hostedExecution,
 } from "../scripts/test262-audit-plan.mjs";
 import {
     checkedPlan,
@@ -42,6 +43,10 @@ import { artifactInventory } from "../scripts/test262-audit-retrieve.mjs";
 
 const compiler = "a".repeat(40),
     tooling = "b".repeat(40);
+const execution = hostedExecution({
+    GITHUB_RUN_ID: "123",
+    GITHUB_RUN_ATTEMPT: "2",
+});
 function fixture() {
     const cases = Array.from({ length: 64 }, (_, i) => ({
         id: `${i < 32 ? "language" : "intl402"}/case-${i}.js#sloppy`,
@@ -73,7 +78,12 @@ function temporary(t) {
 function store(
     root,
     plan,
-    { cancelled = false, incompatible = false, missing = false } = {},
+    {
+        cancelled = false,
+        incompatible = false,
+        missing = false,
+        staleExecution = false,
+    } = {},
 ) {
     const files = Object.fromEntries(
         plan.cases.map((row) => ["test/" + row.path, row.sourceHash]),
@@ -109,6 +119,8 @@ function store(
                 schema: 2,
                 mode: "supported-contract",
                 identity: identity(provenance),
+                execution:
+                    staleExecution && index === 2 ? "github:123:1" : execution,
                 cases: cases.length,
             };
             const manifest = { header, provenance, cases },
@@ -159,6 +171,24 @@ function store(
         }
 }
 test("hosted gates require full pins, frozen checksum and identical partitions", () => {
+    assert.equal(
+        hostedExecution({ GITHUB_RUN_ID: "123", GITHUB_RUN_ATTEMPT: "2" }),
+        execution,
+    );
+    assert.notEqual(
+        hostedExecution({ GITHUB_RUN_ID: "123", GITHUB_RUN_ATTEMPT: "3" }),
+        execution,
+    );
+    assert.notEqual(
+        hostedExecution({ GITHUB_RUN_ID: "124", GITHUB_RUN_ATTEMPT: "2" }),
+        execution,
+    );
+    for (const env of [
+        {},
+        { GITHUB_RUN_ID: "123" },
+        { GITHUB_RUN_ID: "123", GITHUB_RUN_ATTEMPT: "0" },
+    ])
+        assert.throws(() => hostedExecution(env));
     for (const value of ["main", "v0.46.0", "abc", compiler.toUpperCase()])
         assert.throws(() => exactSHA(value));
     assert.equal(exactSHA(compiler), compiler);
@@ -207,18 +237,24 @@ test("both complete platform inventories reconcile, with Intl outside core count
     const root = temporary(t),
         plan = fixture();
     store(root, plan);
-    const report = reconcileHosted(root, plan);
+    const report = reconcileHosted(root, plan, execution);
     assert.equal(report.complete, true);
+    assert.equal(report.execution, execution);
     assert.equal(report.casesPerPlatform, 64);
     const intl = JSON.parse(readFileSync(join(root, "linux/intl402.json")));
     assert.equal(intl.counts.pass, 32);
 });
-for (const condition of ["cancelled", "missing", "incompatible"])
+for (const condition of [
+    "cancelled",
+    "missing",
+    "incompatible",
+    "staleExecution",
+])
     test(`${condition} shard evidence never produces a complete audit`, (t) => {
         const root = temporary(t),
             plan = fixture();
         store(root, plan, { [condition]: true });
-        assert.throws(() => reconcileHosted(root, plan));
+        assert.throws(() => reconcileHosted(root, plan, execution));
     });
 
 test("terminating a bounded child leaves its started attempt incomplete instead of restoring an older pass", (t) => {
@@ -253,7 +289,7 @@ test("terminating a bounded child leaves its started attempt incomplete instead 
             .join("\n") + "\n",
     );
     assert.throws(
-        () => reconcileHosted(root, plan),
+        () => reconcileHosted(root, plan, execution),
         /Incomplete linux coverage/,
     );
 });

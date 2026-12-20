@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Bind Test262 audit attempts and reviewed classifications to a distinct
+  execution identity, shared across hosted shards and retained on resumption,
+  and include Array.fromAsync and hashbang in later-feature coverage counts
+  ([#739](https://github.com/nona-friends/nona/issues/739)).
+
 - Add a gated hosted Test262 audit workflow with frozen candidate selections,
   bounded validation and sharding, cross-platform coverage reconciliation,
   separate Intl reports, original-artifact recovery and a bounded Node/native

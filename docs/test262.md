@@ -72,8 +72,16 @@ Schema-1 execution evidence and legacy path-only reports must be retained as
 originals rather than silently upgraded or merged into schema 2.
 
 Every attempt has a start record, monotonically increasing per-case sequence,
-and an identity derived from the run identity, exact `path#variant` and sequence.
-Its finish retains the case metadata and all diagnostics. Requests, compiler
+and an identity derived from the execution identity, provenance identity, exact
+`path#variant` and sequence. The manifest/report header's `identity` remains a
+deterministic provenance fingerprint. Its separate `execution` is a fresh UUID
+for a new local audit, retained unchanged on resumption. Hosted shards on both
+platforms share `github:<run-id>:<run-attempt>`; rerunning a workflow creates a
+new execution even with the same frozen selection. Aggregation rejects mixed
+executions. Neither execution IDs nor attempt IDs affect comparison fingerprints.
+Schema-2 evidence without an execution ID is also legacy evidence: retain it
+separately rather than inventing an identity or reusing its classifications.
+Each attempt's finish retains the case metadata and all diagnostics. Requests, compiler
 results and raw process output live under `.inputs/attempts/<attempt-id>/`.
 An interrupted start stays in the journal; ordinary resumption starts another
 attempt for each missing or infrastructure-failed case. To repeat completed
@@ -119,6 +127,7 @@ unexpected failures and Intl data gaps require an evidence-backed classification
             "id": "language/example.js#strict",
             "attempt": "EXACT_ATTEMPT_ID",
             "identity": "EXACT_RUN_IDENTITY",
+            "execution": "EXACT_EXECUTION_ID",
             "disposition": "contract-exception",
             "reason": "Describe the observed exception and applicable contract rule",
             "evidence": [
@@ -136,6 +145,8 @@ ordered effects and identity assertions in the referenced witness appendix,
 outside Test262 totals. Intl data gaps need evidence of missing locale/time-zone/
 calendar data; they are never inferred from a failing Intl path. Stale, unknown,
 duplicate and evidence-free annotations fail validation.
+Classifications must match the exact execution as well as provenance, case and
+attempt; a fresh execution cannot inherit earlier reviewed dispositions.
 
 `--compare` compares current reports only when case variants, source bytes,
 Test262 revision, harness, settings, host and selection metadata are equivalent;

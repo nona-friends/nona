@@ -10,7 +10,11 @@ import {
 import { join, resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { supportedContract } from "./test262-audit-config.mjs";
-import { validatePlan, digest } from "./test262-audit-plan.mjs";
+import {
+    validatePlan,
+    digest,
+    hostedExecution,
+} from "./test262-audit-plan.mjs";
 import { spawnSync } from "node:child_process";
 import {
     attemptStart,
@@ -183,7 +187,11 @@ export function runAudit() {
             )
         )
             throw Error("Frozen selection execution settings mismatch");
-        hosted = { plan, index: Number(process.env.TEST262_SHARD) };
+        hosted = {
+            plan,
+            index: Number(process.env.TEST262_SHARD),
+            execution: hostedExecution(),
+        };
     } else if (process.env.TEST262_SHARD)
         throw Error("Shard requires frozen selection");
     const base = {

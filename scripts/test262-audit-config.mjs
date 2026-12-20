@@ -38,6 +38,8 @@ export const supportedContract = {
         "regexp-match-indices",
         "top-level-await",
         "array-find-from-last",
+        "Array.fromAsync",
+        "hashbang",
         "change-array-by-copy",
         "String.prototype.isWellFormed",
         "well-formed-unicode-strings",

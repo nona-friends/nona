@@ -20,6 +20,7 @@ import {
     shardCount,
     validatePlan,
     verifyHosted,
+    hostedExecution,
 } from "./test262-audit-plan.mjs";
 import { supportedContract } from "./test262-audit-config.mjs";
 import {
@@ -78,7 +79,7 @@ export function verifyShardArtifacts(artifacts, run, attempt) {
             throw Error(`Missing/invalid raw or coverage artifact: ${prefix}`);
     }
 }
-export function reconcileHosted(root, plan) {
+export function reconcileHosted(root, plan, execution = hostedExecution()) {
     validatePlan(plan);
     const summaries = {};
     const problems = [];
@@ -187,10 +188,11 @@ export function reconcileHosted(root, plan) {
                             key !== "node" &&
                             provenance.settings[key] !== value,
                     ) ||
-                    provenance.selection?.hash !== planHash
+                    provenance.selection?.hash !== planHash ||
+                    manifest.header.execution !== execution
                 )
                     throw Error(
-                        "Incompatible hosted shard provenance/selection",
+                        "Incompatible hosted shard provenance/selection/execution",
                     );
                 const { selectionHash, ...common } = provenance;
                 const currentHash = digest(JSON.stringify(common));
@@ -233,6 +235,7 @@ export function reconcileHosted(root, plan) {
                 summary.provenance.push({
                     shard: String(index),
                     identity: manifest.header.identity,
+                    execution: manifest.header.execution,
                     commonHash,
                     manifest: `shard-${index}/${name}.inputs/manifest.json`,
                 });
@@ -306,6 +309,7 @@ export function reconcileHosted(root, plan) {
         compiler: plan.compiler,
         tooling: plan.tooling,
         test262: plan.test262,
+        execution,
         complete: true,
         casesPerPlatform: plan.cases.length,
         platforms: summaries,
@@ -406,6 +410,7 @@ async function main() {
             tooling: plan.tooling,
             test262: plan.test262,
             selectionSHA256: digest(bytes),
+            execution: hostedExecution(),
             index,
             platform: process.platform,
             arch: process.arch,
