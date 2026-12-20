@@ -1076,14 +1076,20 @@ layout. Native GTK minimums can exceed the content allocation and are clipped
 by the control viewport. By default controls form an overlay above the Cairo
 scene in retained traversal order.
 Ancestor scroll offsets and rectangular clipping apply to the control viewport.
+
+### Native control appearance
+
 Native widgets use the system theme by default. Set the optional `appearance`
 object to override supported presentation properties on a native control.
 Consumers can detect this API via `capabilities.controlAppearance` from
 `nona:gui`.
 The frozen `capabilities.controlAppearanceFields` and
 `capabilities.controlAppearanceStates` arrays list the supported fields and
-states. An appearance can supply any of the following fields directly or in
-a state object.
+states. Check the [backend matrix](gui.md#control-appearance-and-backend-support)
+before choosing a target. If a host lacks the flag, omit `appearance`. If it
+supports a subset, send only advertised fields and states. Unknown properties,
+nested state overrides and invalid values reject the update. Supply fields
+directly or in a state object.
 
 - `background`, `color`, `borderColor` accept GUI hex colors.
 - `radius`, `borderWidth`, `minWidth`, `minHeight` and `padding` use nonnegative
@@ -1104,13 +1110,22 @@ states, including focus within an editor, checked toggles and selected rows.
 A widget that never enters a state ignores that override. The GTK backend
 targets native descendants including indicators, editable text, dropdown
 triggers and rows. It leaves native focus outlines and text selection intact.
-Adapters translate framework styles into these values outside Nona.
+The trigger and the popup rows use their own interaction states. A list styles
+its rows, with normal fill and text styling on the list surface. A toggle's
+indicator shares the outer colors and border. GTK still draws the check glyph,
+arrow, caret and selection. Framework adapters resolve CSS, variables and
+selectors into these values outside the compiler.
 
 The object and its nested values are copied and frozen. Each update replaces
 the complete appearance atomically with the scene. A failed update retains
 the previous appearance and `appearance: null` restores the theme.
 See the [appearance example](../site/samples/gui-appearance.linux.mjs).
 Rounded ancestor clipping of native controls is rectangular for now.
+
+The GTK renderer scopes a provider to one control and its native descendants.
+The [hosted X11 driver](../tests/fixtures/gui/appearance_desktop.py) compares
+the reset button with an always-themed sibling and checks native identity,
+focus, editing and physical input across scene updates.
 
 Control properties add `text`, `enabled` (default true), `accessibleName` and,
 for toggles, `checked` (default false). `role` may assert the kind's native role:
@@ -1416,10 +1431,12 @@ Each window has 256 native control records for the 128 live widgets and up to
 128 staged replacements. The synthetic shortcut record has separate storage,
 so replacing an entire tree at the public limit does not exhaust staging.
 
-The Linux x64 scene protocol assigns opcodes 13–17 to textview, password,
-passive pointer, dropdown and list, in that order. Selection changes use
+The Linux x64 scene protocol assigns opcodes 10–17 to button, entry, toggle,
+textview, password, pointer region, dropdown and list, in that order. An
+optional appearance record (18) immediately follows its matching control.
+Scene stacking also uses scroll-track targets (19). Selection changes use
 event code 25. [The native input records](../src/runtime/gui-input-records.ts)
-define the 320-byte control stride and the per-kind fields used by the input,
+define the 336-byte control stride and the per-kind fields used by the input,
 focus and scene transactions. The [mixed-control regression](../tests/gui-selection.test.ts)
 exercises these private records together, including reconciliation and cleanup.
 

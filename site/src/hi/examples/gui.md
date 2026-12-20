@@ -55,3 +55,16 @@ and [X11/Wayland acceptance protocol](/reference/gui#multiline-desktop-acceptanc
 Hosted acceptance for the final revision remains pending.
 
 See the [virtual list, log and SQL table interfaces](/reference/gui-virtual) and [99-card runnable sample](https://github.com/40oleg/nona/blob/main/site/samples/gui-virtual.linux.mjs) for bounded rows, stable focus/selection and navigation (#699).
+
+## नेटिव कंट्रोल की शैली
+
+`capabilities.controlAppearance` उपलब्ध हो तो हर स्थिति की शैली चुनें। `appearance: null` से GTK की थीम वापस आती है। `capabilities.sceneStacking` उपलब्ध हो तो `stacking: "scene"` से बटन के ऊपर चित्र बना सकते हैं। नारंगी निशान पर दो बार क्लिक करें। दूसरा क्लिक Details बटन तक पहुँचता है।
+
+[स्थितियों की प्राथमिकता](/reference/gui-elements#native-control-appearance) · [प्लैटफ़ॉर्म समर्थन](/reference/gui#control-appearance-and-backend-support)
+
+```sh
+node dist/cli.js build site/samples/gui-appearance.linux.mjs --target linux-x64 -o work/gui-appearance
+./work/gui-appearance
+```
+
+<<< ../../../samples/gui-appearance.linux.mjs{js}

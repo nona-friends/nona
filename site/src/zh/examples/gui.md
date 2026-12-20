@@ -55,3 +55,16 @@ and [X11/Wayland acceptance protocol](/reference/gui#multiline-desktop-acceptanc
 Hosted acceptance for the final revision remains pending.
 
 See the [virtual list, log and SQL table interfaces](/reference/gui-virtual) and [99-card runnable sample](https://github.com/40oleg/nona/blob/main/site/samples/gui-virtual.linux.mjs) for bounded rows, stable focus/selection and navigation (#699).
+
+## 原生控件样式
+
+启用 `capabilities.controlAppearance` 的平台支持按状态设置样式。`appearance: null` 恢复 GTK 主题。若支持 `capabilities.sceneStacking`，可用 `stacking: "scene"` 在按钮上方绘图。点击橙色标记两次，第二次点击会触发下方的 Details 按钮。
+
+[状态优先级](/reference/gui-elements#native-control-appearance) · [平台支持](/reference/gui#control-appearance-and-backend-support)
+
+```sh
+node dist/cli.js build site/samples/gui-appearance.linux.mjs --target linux-x64 -o work/gui-appearance
+./work/gui-appearance
+```
+
+<<< ../../../samples/gui-appearance.linux.mjs{js}

@@ -5,10 +5,6 @@ Ubuntu 24.04 x86-64 with GTK 4.14. Its executable uses the system graphics libra
 without a browser, DOM, WebView, Electron or Node.js. Stock Ubuntu 20.04 and 22.04
 do not meet the supported library floor. Native acceptance receipts are pending.
 
-The [GUI element reference](../reference/gui-elements.md) documents the
-optional `appearance` overrides for native controls, including colors, borders,
-radii and font size/weight.
-
 The sample has a service list and scrolling stdout log, a settings page with a
 toggle and system folder chooser, local image/font assets, custom drawing, native
 text entry, focus navigation, shortcuts and application-state updates. A real
@@ -132,3 +128,25 @@ has 99 three-action cards, 5000-record log bursts and wide selectable SQL values
 See the [public interfaces, limits and hosted validation status](/reference/gui-virtual).
 
 <<< ../../samples/gui-virtual.linux.mjs{js}
+
+## Styled native controls
+
+Use Tab and Shift+Tab to move focus, then Space or Enter to save. Compare the
+styled button with the system button below it. Ctrl+R restores the theme and
+Ctrl+G prints native bounds. Click the orange badge twice. The first click
+turns it yellow and the second reaches Details beneath it.
+
+Check `capabilities.controlAppearance` before supplying `appearance`. Each
+property resolves from direct fields through normal, checked, focus, hover,
+pressed and disabled. `appearance: null` restores GTK styling.
+`capabilities.sceneStacking` enables the optional `stacking: "scene"` order.
+By default native controls sit above drawings. See the
+[field reference](/reference/gui-elements#native-control-appearance) and
+[backend support](/reference/gui#control-appearance-and-backend-support).
+
+```sh
+node dist/cli.js build site/samples/gui-appearance.linux.mjs --target linux-x64 -o work/gui-appearance
+./work/gui-appearance
+```
+
+<<< ../../samples/gui-appearance.linux.mjs{js}
