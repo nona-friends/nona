@@ -21,3 +21,32 @@ Review focus: truncated responses, child exit during startup/load, missing
 runtimes, database setup failures and cleanup failures must remain visible.
 Event-loop timer drift is a coarse observation, not a correctness threshold.
 Allocation/GC pause data are unavailable unless supplied by separate profiling.
+
+## Review follow-up: hosted evidence remains blocked (2026-12-20)
+
+The blocking review finding is still unresolved. The checked implementation is
+commit `72d1059346464d8fc10ad0e82c215fd2f436ce29`. Read-only checks against
+`nona-friends/nona` found no remote `refs/heads/nona/issue-728` and no
+`release-benchmark.yml` runs for that branch. Consequently there is no measured
+four-runtime Linux/PostgreSQL report or artifact to publish. The owner explicitly
+prohibits this worker from pushing or opening a PR; dispatching another source
+revision would not validate this implementation.
+
+The coordinator must push the implementation before the following handoff can
+complete (this worker has not performed these steps):
+
+1. Dispatch `release-benchmark.yml` on the pushed implementation branch with
+   `application_only=true`; verify the run's head SHA matches the pushed source.
+2. Inspect the application tests, benchmark and evidence-validation outcomes.
+   Investigate every failed or unsupported cell; retain the original failures
+   and rerun corrected source where needed. A dispatch alone is not acceptance.
+3. Retain the uploaded artifact and record its URL, ID and digest. Publish the
+   generated application table in `PERFORMANCE.md`, with the exact measured
+   source, machine, runtime versions, protocol and remaining limitations.
+4. Keep #728 unresolved until that evidence has been reviewed. Local Windows
+   smoke and focused tests do not satisfy hosted performance acceptance.
+
+Focused verification of this source: `node --test --test-concurrency=1
+tests/http-application.test.mjs` passed 12 tests; the Linux process-metrics test
+was skipped on Windows. The intentionally failed lifecycle fixture remained in
+its report, and the suite completed successfully.
