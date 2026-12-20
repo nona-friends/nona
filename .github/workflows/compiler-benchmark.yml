@@ -10,6 +10,17 @@ on:
             - "!**/*.md"
     workflow_dispatch:
         inputs:
+            mode:
+                description: "Pinned historical protocol or separate matched revision comparison"
+                type: choice
+                options: [historical, comparison]
+                default: historical
+            baseline_sha:
+                description: "Comparison only: full 40-character baseline commit SHA"
+                type: string
+            candidate_sha:
+                description: "Comparison only: full 40-character candidate commit SHA"
+                type: string
             long:
                 description: "Run bounded 90s/300s comparisons, diagnostic bootstrap and overhead measurements"
                 type: boolean
@@ -24,6 +35,7 @@ env:
     RELEASE_SHA: "1eaeb279fdd7305f6dff21299be4e395a6a970ac"
 jobs:
     compiler:
+        if: ${{ github.event_name != 'workflow_dispatch' || inputs.mode != 'comparison' }}
         runs-on: ubuntu-24.04
         timeout-minutes: 360
         defaults:
@@ -180,3 +192,114 @@ jobs:
                       work/compiler/inputs
                       work/compiler/report
                       work/compiler/pg-report
+    comparison:
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.mode == 'comparison' }}
+        runs-on: ubuntu-24.04
+        timeout-minutes: 360
+        defaults:
+            run:
+                shell: bash
+        env:
+            BASELINE_SHA: ${{ inputs.baseline_sha }}
+            CANDIDATE_SHA: ${{ inputs.candidate_sha }}
+        steps:
+            - uses: actions/checkout@v4
+            - uses: actions/setup-node@v4
+              with:
+                  node-version: ${{ env.NODE_VERSION }}
+                  cache: npm
+            - name: Require exact revisions and record tooling and machine
+              run: |
+                  [[ "$BASELINE_SHA" =~ ^[0-9a-f]{40}$ ]]
+                  [[ "$CANDIDATE_SHA" =~ ^[0-9a-f]{40}$ ]]
+                  if ! command -v strace >/dev/null; then
+                    sudo apt-get update
+                    sudo apt-get install -y strace
+                  fi
+                  mkdir -p work/current/evidence
+                  git rev-parse HEAD > work/current/evidence/tooling-sha.txt
+                  git status --porcelain=v1 > work/current/evidence/tooling-status.txt
+                  cp docs/compiler-performance.md work/current/evidence/
+                  find bench/compiler -type f -print0 | sort -z | xargs -0 sha256sum > work/current/evidence/tooling-sha256.txt
+                  {
+                    date --utc --iso-8601=seconds
+                    uname -a
+                    cat /etc/os-release
+                    lscpu
+                    free -h
+                    taskset -pc $$
+                    node --version
+                    npm --version
+                    python3 --version
+                    strace --version
+                    for governor in /sys/devices/system/cpu/cpu*/cpufreq/scaling_governor; do
+                      if [ -r "$governor" ]; then printf '%s: %s\n' "$governor" "$(cat "$governor")"; fi
+                    done
+                    printf '%s\n' 'Shared hosted infrastructure; contention unknown; serial commands; no filesystem cache flush.'
+                  } > work/current/evidence/machine.txt
+            - run: npm ci
+            - run: npm run build
+            - name: Focused serial protocol tests
+              run: node --test --test-concurrency=1 dist/tests/compiler-benchmark.test.js
+            - uses: actions/checkout@v4
+              with:
+                  ref: ${{ inputs.baseline_sha }}
+                  path: work/current/baseline/source
+            - uses: actions/checkout@v4
+              with:
+                  ref: ${{ inputs.candidate_sha }}
+                  path: work/current/candidate/source
+            - name: Build each exact revision's Node and uninstrumented native CLI serially
+              run: |
+                  for role in baseline candidate; do
+                    revision="$BASELINE_SHA"
+                    if [ "$role" = candidate ]; then revision="$CANDIDATE_SHA"; fi
+                    root="$GITHUB_WORKSPACE/work/current/$role"
+                    mkdir -p "$root/native" "$root/evidence" "$root/bootstrap-home/tmp"
+                    (
+                      cd "$root/source"
+                      test "$(git rev-parse HEAD)" = "$revision"
+                      git show -s --format=fuller HEAD > "$root/evidence/source.txt"
+                      npm ci
+                      npm run build
+                      git diff --exit-code
+                      cp package.json package-lock.json "$root/evidence/"
+                      npm ls --all --json > "$root/evidence/dependencies.json"
+                      env -i PATH="$PATH" HOME="$root/bootstrap-home" TMPDIR="$root/bootstrap-home/tmp" LANG=C.UTF-8 LC_ALL=C.UTF-8 TZ=UTC NONA_CACHE_DIR="$root/bootstrap-cache" timeout --signal=TERM --kill-after=10s 3600s node scripts/bootstrap-selfhost.mjs linux-x64 "$root/native/nona" --cli
+                      chmod +x "$root/native/nona"
+                    ) > "$root/evidence/build.stdout.txt" 2> "$root/evidence/build.stderr.txt"
+                    node bench/compiler/prepare.mjs work/current --record-build "$role" "$revision"
+                  done
+            - name: Prepare identical pinned workloads and comparison plan
+              run: node bench/compiler/prepare.mjs work/current --compare "$BASELINE_SHA" "$CANDIDATE_SHA"
+            - name: Measure three serial cold and retained pairs per compiler and workload
+              run: node bench/compiler/run.mjs work/current/comparison-config.json work/current/results > work/current/evidence/report.stdout.md 2> work/current/evidence/report.stderr.txt
+            - name: Verify complete comparison and RSS receipts
+              run: |
+                  node --input-type=module <<'JS'
+                  import {readFileSync} from 'node:fs';
+                  const read=name=>JSON.parse(readFileSync('work/current/results/'+name+'.json','utf8'));
+                  const receipt=read('completion');
+                  const attempts=read('attempts');
+                  if(!receipt.complete || !receipt.ok || attempts.length!==120) throw new Error('Incomplete or invalid matched comparison');
+                  if(attempts.some(a=>a.peakRssKiB<=0 || (a.execution && a.execution.peakRssKiB<=0))) throw new Error('Missing RSS receipts');
+                  JS
+            - name: Publish complete or partial comparison
+              if: always()
+              run: |
+                  if [ -f work/current/results/report.md ]; then
+                    cat work/current/results/report.md >> "$GITHUB_STEP_SUMMARY"
+                  fi
+            - name: Retain raw builds, binaries, sources, inputs, caches and process receipts
+              if: always()
+              uses: actions/upload-artifact@v4
+              with:
+                  name: compiler-comparison-${{ github.sha }}-${{ github.run_attempt }}
+                  retention-days: 90
+                  if-no-files-found: error
+                  include-hidden-files: true
+                  path: |
+                      work/current
+                      !work/current/baseline/source/node_modules/**
+                      !work/current/candidate/source/node_modules/**
+                      !work/current/**/.git/**

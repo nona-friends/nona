@@ -15,6 +15,143 @@ export const compareResults = (a, b) =>
 export const overhead = (plain, diagnostic) =>
     plain > 0 && diagnostic > 0 ? diagnostic / plain : null;
 
+// Timing fields are deliberately excluded from semantic equality, but must be
+// present, finite and nonnegative. No extra output, keys or stderr are ignored.
+export function validateWorkload(result, validation) {
+    if (!successful(result) || result.stderr !== "") return false;
+    if (validation.stdout !== undefined)
+        return result.stdout === validation.stdout;
+    try {
+        const value = JSON.parse(result.stdout);
+        const keys = ["check", ...validation.timingFields].sort();
+        return (
+            JSON.stringify(Object.keys(value).sort()) ===
+                JSON.stringify(keys) &&
+            value.check === validation.check &&
+            validation.timingFields.every(
+                (key) =>
+                    typeof value[key] === "number" &&
+                    Number.isFinite(value[key]) &&
+                    value[key] >= 0,
+            )
+        );
+    } catch {
+        return false;
+    }
+}
+
+export function summarizeComparison(attempts, config) {
+    const rows = [];
+    const median = (values) => {
+        const sorted = [...values].sort((a, b) => a - b);
+        const n = sorted.length;
+        return n
+            ? (sorted[Math.floor(n / 2)] + sorted[Math.floor((n - 1) / 2)]) / 2
+            : null;
+    };
+    for (const input of config.cases)
+        for (const host of ["source", "native"])
+            for (const cacheState of ["empty", "retained"]) {
+                const results = {};
+                for (const role of ["baseline", "candidate"]) {
+                    const samples = attempts.filter(
+                        (a) =>
+                            a.compiler === `${role}-${host}` &&
+                            a.caseName === input.name &&
+                            a.cacheState === cacheState,
+                    );
+                    const valid =
+                        samples.length === config.repetitions &&
+                        samples.every((a) => successful(a) && a.validated);
+                    results[role] = {
+                        valid,
+                        recorded: samples.length,
+                        buildMedianSeconds: valid
+                            ? median(samples.map((a) => a.elapsedSeconds))
+                            : null,
+                        executionMedianSeconds: valid
+                            ? median(
+                                  samples.map(
+                                      (a) => a.execution.elapsedSeconds,
+                                  ),
+                              )
+                            : null,
+                        peakRssKiB: samples.length
+                            ? Math.max(...samples.map((a) => a.peakRssKiB))
+                            : null,
+                        populated: samples.map((a) => a.cachePopulatedBefore),
+                        cacheReads: samples.map(
+                            (a) => a.cacheAudit?.cacheReadFiles ?? null,
+                        ),
+                    };
+                }
+                const targetSeconds =
+                    host === "native" && cacheState === "empty"
+                        ? (input.targetSeconds ?? null)
+                        : null;
+                rows.push({
+                    caseName: input.name,
+                    host,
+                    cacheState,
+                    ...results,
+                    candidateOverBaseline:
+                        results.baseline.valid && results.candidate.valid
+                            ? overhead(
+                                  results.baseline.buildMedianSeconds,
+                                  results.candidate.buildMedianSeconds,
+                              )
+                            : null,
+                    targetSeconds,
+                    targetMet:
+                        targetSeconds !== null && results.candidate.valid
+                            ? results.candidate.buildMedianSeconds <
+                              targetSeconds
+                            : null,
+                });
+            }
+    for (const row of rows) {
+        const source = rows.find(
+            (r) =>
+                r.caseName === row.caseName &&
+                r.cacheState === row.cacheState &&
+                r.host === "source",
+        );
+        for (const role of ["baseline", "candidate"])
+            row[role].nativeOverSourceBuildMedian =
+                row.host === "native" && row[role].valid && source[role].valid
+                    ? overhead(
+                          source[role].buildMedianSeconds,
+                          row[role].buildMedianSeconds,
+                      )
+                    : null;
+    }
+    return {
+        scope: config.provenance.scope,
+        baseline: config.comparison.baseline,
+        candidate: config.comparison.candidate,
+        rows,
+    };
+}
+
+export function renderComparison(summary) {
+    const lines = [
+        "\n## Matched revision comparison\n",
+        summary.scope,
+        `\nBaseline: ${summary.baseline}; candidate: ${summary.candidate}.\n`,
+        "| Case | Host | Cache | Baseline build median, s | Candidate build median, s | Candidate/baseline | Candidate execution median, s | Candidate peak RSS, KiB | Cold native target, s |",
+        "| --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |",
+    ];
+    const number = (n) => (n == null ? "—" : n.toFixed(3));
+    for (const r of summary.rows)
+        lines.push(
+            `| ${r.caseName} | ${r.host} | ${r.cacheState} | ${number(r.baseline.buildMedianSeconds)} | ${number(r.candidate.buildMedianSeconds)} | ${number(r.candidateOverBaseline)} | ${number(r.candidate.executionMedianSeconds)} | ${r.candidate.peakRssKiB ?? "—"} | ${r.targetSeconds === null ? "—" : `${r.targetSeconds} (${r.targetMet === null ? "unassessed" : r.targetMet ? "met" : "missed"})`} |`,
+        );
+    lines.push(
+        "\nOnly complete, semantically validated groups have medians or ratios. Targets apply to these new workloads, not the unknown original applications. Raw comparison.json retains baseline and candidate execution times, RSS, cache population and separate untimed cache-read audits. File reads establish observed cache use, not successful cache decoding; accepted cache hits are unavailable without compiler instrumentation.\n",
+    );
+    return lines.join("\n");
+}
+
 // A cleanly supervised timeout is publishable as a censored observation.
 // Incomplete cleanup/cancellation is an invalid run even on the final attempt.
 export function acceptableAttempt(r) {

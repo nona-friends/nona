@@ -2,11 +2,141 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
+import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import {
     generateFixture,
     copyPgFixture,
     pgFixtureProvenance,
+    hashTree,
+    comparisonWorkloads,
 } from "./fixture.mjs";
+
+export function exactRevision(source, expected) {
+    if (!/^[0-9a-f]{40}$/.test(expected))
+        throw new Error("Expected a full revision SHA");
+    const git = (...args) =>
+        execFileSync("git", ["-C", source, ...args], {
+            encoding: "utf8",
+        }).trim();
+    if (
+        git("rev-parse", "HEAD") !== expected ||
+        git("status", "--porcelain", "--untracked-files=no")
+    )
+        throw new Error(
+            "Measured source must be clean and at the exact revision",
+        );
+    if (existsSync(join(source, "diagnostic-patch.json")))
+        throw new Error("Diagnostic source is not a baseline compiler");
+    return git("rev-parse", "HEAD^{tree}");
+}
+
+// Called only after the hosted job builds BOTH CLIs from this clean checkout.
+export function recordComparisonBuild(directory, role, expected) {
+    if (!["baseline", "candidate"].includes(role))
+        throw new Error("Invalid comparison role");
+    const root = resolve(directory, role),
+        source = join(root, "source");
+    const sourceTree = exactRevision(source, expected);
+    if (
+        !existsSync(join(source, "dist/cli.js")) ||
+        !existsSync(join(root, "native/nona"))
+    )
+        throw new Error("Build both matching comparison compilers first");
+    const receipt = {
+        revision: expected,
+        sourceTree,
+        kind: "uninstrumented-revision-build",
+        node: process.version,
+        dist: hashTree(join(source, "dist")),
+        native: hashTree(join(root, "native")),
+        lockSha256: createHash("sha256")
+            .update(readFileSync(join(source, "package-lock.json")))
+            .digest("hex"),
+    };
+    writeFileSync(join(root, "build.json"), JSON.stringify(receipt, null, 2));
+    return receipt;
+}
+
+export function comparisonCompilers(directory, baseline, candidate) {
+    const compilers = [];
+    for (const [role, expected] of [
+        ["baseline", baseline],
+        ["candidate", candidate],
+    ]) {
+        const root = resolve(directory, role),
+            source = join(root, "source");
+        const receipt = JSON.parse(
+            readFileSync(join(root, "build.json"), "utf8"),
+        );
+        if (
+            receipt.revision !== expected ||
+            receipt.kind !== "uninstrumented-revision-build" ||
+            receipt.sourceTree !== exactRevision(source, expected) ||
+            receipt.node !== process.version ||
+            receipt.lockSha256 !==
+                createHash("sha256")
+                    .update(readFileSync(join(source, "package-lock.json")))
+                    .digest("hex")
+        )
+            throw new Error("Comparison build receipt revision/host mismatch");
+        for (const [host, hashRoot, command] of [
+            [
+                "source",
+                join(source, "dist"),
+                [process.execPath, join(source, "dist/cli.js")],
+            ],
+            ["native", join(root, "native"), [join(root, "native/nona")]],
+        ]) {
+            const tree = hashTree(hashRoot);
+            if (
+                tree.sha256 !==
+                receipt[host === "source" ? "dist" : "native"].sha256
+            )
+                throw new Error(
+                    "Comparison compiler changed since build receipt",
+                );
+            compilers.push({
+                name: `${role}-${host}`,
+                role,
+                host,
+                command,
+                hashRoot,
+                revision: expected,
+                kind: receipt.kind,
+                receipt: join(root, "build.json"),
+            });
+        }
+    }
+    return compilers;
+}
+
+export function prepareComparison(directory, baseline, candidate) {
+    directory = resolve(directory);
+    const compilers = comparisonCompilers(directory, baseline, candidate);
+    const config = {
+        schemaVersion: 1,
+        comparison: {
+            kind: "matched-revisions",
+            baseline,
+            candidate,
+            cacheAudit: true,
+        },
+        provenance: {
+            issue: "https://github.com/nona-friends/nona/issues/738",
+            scope: "New matched-revision baselines; not a reproduction of the unreceipted af78a57 observations",
+        },
+        compilers,
+        cases: comparisonWorkloads(join(directory, "comparison-inputs")),
+        budgets: [300],
+        repetitions: 3,
+    };
+    writeFileSync(
+        join(directory, "comparison-config.json"),
+        JSON.stringify(config, null, 2),
+    );
+    return config;
+}
 
 export const revision = "1eaeb279fdd7305f6dff21299be4e395a6a970ac";
 export const archiveSha256 =
@@ -154,8 +284,17 @@ if (
     process.argv[1] &&
     import.meta.url === pathToFileURL(resolve(process.argv[1])).href
 )
-    prepare(process.argv[2], {
-        long: process.argv.includes("--long"),
-        diagnostics: process.argv.includes("--diagnostics"),
-        pgLoad: process.argv.includes("--pg-load"),
-    });
+    if (process.argv[3] === "--record-build")
+        recordComparisonBuild(
+            process.argv[2],
+            process.argv[4],
+            process.argv[5],
+        );
+    else if (process.argv[3] === "--compare")
+        prepareComparison(process.argv[2], process.argv[4], process.argv[5]);
+    else
+        prepare(process.argv[2], {
+            long: process.argv.includes("--long"),
+            diagnostics: process.argv.includes("--diagnostics"),
+            pgLoad: process.argv.includes("--pg-load"),
+        });

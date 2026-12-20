@@ -7,6 +7,131 @@ process cleanup and attempt receipts. The report and future performance conclusi
 rely on these guarantees. These tools do not change compiler optimization or runtime
 benchmark results.
 
+## Matched current-revision baselines (#738, step 1)
+
+This mode is separate from the pinned v0.36.0 protocol and its historical pg
+classifications below. It establishes evidence infrastructure; it does not
+attribute phase/function costs, optimize the compiler, prove bootstrap
+reproducibility or integrate release performance reports. Those are later steps
+of [#738](https://github.com/nona-friends/nona/issues/738).
+
+Dispatch `compiler-benchmark` with `mode: comparison`, `baseline_sha` and
+`candidate_sha`. Both inputs must be full 40-character commit SHAs. Select the
+workflow revision containing the desired benchmark tools separately. For an
+initial current-revision baseline, supply the same measured SHA twice: each role
+still gets an independent build and cache namespace. The job neither merges nor
+publishes anything. No hosted measurements from this new protocol have been
+recorded yet; the performance targets remain unassessed.
+
+### Compiler identity and build receipts
+
+One Ubuntu 24.04 x64 hosted job builds both revisions serially, each in its own
+checkout with `npm ci`, `npm run build`, and its own
+`node scripts/bootstrap-selfhost.mjs linux-x64 ../native/nona --cli`. The bootstrap
+uses that revision's Node compiler, adapters and bootstrap script, rather than a
+downloaded compiler or candidate-produced baseline. These are ordinary native CLI
+builds without diagnostic patches or profiling enabled. Bootstrap sources and
+stdout/stderr remain in the artifact. This step measures stage-1 native CLIs;
+it does not establish stage-2 fixed-point reproducibility.
+
+`prepare.mjs <directory> --record-build <baseline|candidate> <sha>` rejects a
+wrong HEAD, tracked source changes or a diagnostic patch and writes a build
+receipt. The receipt binds the source tree, Node version, built distribution,
+native executable and adapted bootstrap sources, and dependency lock.
+The workflow retains the exact package/lock bytes and dependency inventory too.
+`prepare.mjs <directory> --compare <baseline-sha> <candidate-sha>` verifies the
+receipts and writes `comparison-config.json`. The runner checks those identities
+again before measurement. Node-hosted and native compilers at each revision use
+the same locked source build; the four compilers use identical input snapshots
+and `build <absolute-entry> -o <fresh-output> --target linux-x64` flags.
+
+### Workload recovery and semantic results
+
+The issue reports Linux native times at
+`af78a57e91340618533d66db665c2099e5769c44`: Hello World 4.08/0.77 s,
+filesystem application 49.15/6.48 s and log processing application 44.18/3.02 s
+with empty/retained caches. The issue body and available comments provide no
+entry paths, full flags, application/dependency snapshots, environment, binary
+hashes or raw process receipts for those observations. Finding benchmark files
+at that commit does not identify them as the measured applications.
+
+The new mode therefore uses **new repository-backed workloads**, not claimed
+reproductions. The original bytes of `bench/01_hello.js`, `bench/12_fs.mjs` and
+`bench/real/log-scan.js` at that full SHA are retained under
+[`bench/compiler/fixtures/current`](../bench/compiler/fixtures/current/provenance.json),
+with source paths and SHA-256 pins. Every compiler uses those same bytes even
+when baseline and candidate sources differ. Preparation rejects a changed pin.
+
+| Workload       | Input and deterministic validation                                                                                                      | Cold native target |
+| -------------- | --------------------------------------------------------------------------------------------------------------------------------------- | -----------------: |
+| hello          | Exact `hello` line from `01_hello.js`                                                                                                   |             <0.5 s |
+| filesystem     | 100 one-MiB writes and full read; `check: 104857600`                                                                                    |               <5 s |
+| log-processing | 200,000 generated rows; independently calculated checksum over lengths, counts and durations                                            |               <5 s |
+| commonjs       | Eight packages, conditional exports, subpaths, shared JSON, optional missing import and CommonJS cycle; `graph 8 95`                    |                  — |
+| esm            | Package type/conditional exports/subpath, shared object identity, JSON import attributes and deferred live-binding cycle; `esm 15 true` |                  — |
+
+`SCALE=1` is set explicitly for workload execution. The filesystem source has one
+declared adaptation: `/tmp/bench_io.bin` becomes `./bench_io.bin`. Each oracle and
+executable runs in its own scratch working directory outside the hashed input
+tree; its data file is removed afterwards. Compilation still runs from the
+input root. No benchmark writes to a shared global path.
+
+For timing-printing programs the validator requires exit 0, empty stderr,
+exact JSON keys, finite nonnegative timing fields and the deterministic checksum.
+The log checksum oracle counts independently without RegExp, sorting, Map or a
+large log allocation. Timings may differ; missing fields, extra output and
+incorrect checks fail. Hello and dependency graph outputs require exact text.
+The Node oracle must also pass the known semantic check before any compiler
+measurement. Raw stdout/stderr and their byte hashes are always retained.
+
+### Serial pairs, cache evidence and reports
+
+Run `node bench/compiler/run.mjs <comparison-config.json> <fresh-results>` on
+the hosted machine. The plan has three repetitions, one 300 s build budget,
+five workloads, four compilers and two cache states: **120 timed builds**.
+Compiler order alternates by repetition. Each compiler/workload/repetition has
+its own cache, first empty and then retained immediately for the next timed
+build. Caches never cross revision, compiler host, workload or repetition.
+Bootstrap, oracle and execution caches are separate. The controlled environment
+removes inherited profiling, cache-disable flags and `NODE_OPTIONS`.
+
+Every attempt records actual before/after cache inventories and population;
+`retained` alone is not proof of a hit. After each successful retained build,
+a separate bounded `strace -f -yy -s 0 -e trace=openat,read,close` probe runs the
+same binary, entry and flags with a separate output. Positive reads from that
+pair's `.bin` cache files are listed in `cacheAudit.cacheReadFiles`; EOF,
+failed reads and other cache namespaces do not count. The probe has its own raw
+trace and supervisor receipt, and checks that cache contents stayed unchanged.
+`acceptedHits: null` explicitly records that successful decoding/acceptance
+cannot be observed through syscalls alone. Never infer accepted hits or an
+optimization from populated caches. The probe is excluded from all speed and RSS
+samples; it executes an unmodified compiler but incurs tracing overhead.
+
+Compilation and executable execution have separate elapsed/peak-RSS receipts.
+The existing Linux supervisor enforces deadlines, drains/reaps descendants and
+records interruption/cleanup; the suite stops if cleanup is incomplete. Timeouts
+are censored observations, never build times. A ratio or median requires all
+three successful, semantically validated samples in that group. `comparison.json`
+and the Markdown report separate cold/retained times, baseline/candidate ratios,
+execution times, RSS and the three native cold targets. Those targets concern
+the new inputs and cannot establish progress on the unknown original applications.
+Executable hashes are retained for later reproducibility analysis, without
+claiming a deterministic-bootstrap result in this step.
+
+The job retains raw builds, binaries, adapted sources, dependency receipts,
+workload snapshots, caches, exact commands/environments, build/execution output,
+RSS, syscall audits, incremental reports and partial completion evidence for
+90 days, including on failure or cancellation. Machine/tooling identity includes
+Node/npm/Python/strace versions, CPU affinity, governors and memory. Filesystem
+caches are not flushed, infrastructure contention is unknown, and results from
+different hosted machines must not be presented as a matched pair. A failed or
+partial job is evidence to inspect, not a completed baseline.
+
+Local validation is limited to focused serial protocol tests. Native bootstraps,
+the comparison and long measurements run only on hosted runners. Preserve the
+historical measurements and classification rules in the remainder of this
+reference when collecting new results.
+
 ## Evidence status: 2026-11-29
 
 The VI Toolkit port reported that native v0.36.0 exceeded its 90-second probe

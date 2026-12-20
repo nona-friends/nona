@@ -22,6 +22,292 @@ function scratch(t: { after: (fn: () => void) => void }): string {
     return dir;
 }
 
+test("comparison receipts bind both CLIs to clean exact revisions and unchanged build bytes", async (t) => {
+    const {
+        exactRevision,
+        recordComparisonBuild,
+        comparisonCompilers,
+        prepareComparison,
+    } = await moduleAt("prepare.mjs");
+    const { validateComparisonPlan, validateObservationPlan } =
+        await moduleAt("run.mjs");
+    const dir = scratch(t);
+    const revisions: string[] = [];
+    for (const role of ["baseline", "candidate"]) {
+        const root = join(dir, role),
+            source = join(root, "source");
+        mkdirSync(join(source, "dist"), { recursive: true });
+        mkdirSync(join(source, "node_modules"));
+        mkdirSync(join(root, "native"));
+        const git = (...args: string[]) => {
+            const result = spawnSync("git", ["-C", source, ...args], {
+                encoding: "utf8",
+            });
+            assert.equal(result.status, 0, result.stderr);
+            return result.stdout.trim();
+        };
+        writeFileSync(join(source, ".gitignore"), "dist/\nnode_modules/\n");
+        writeFileSync(join(source, "compiler.js"), `// ${role}\n`);
+        writeFileSync(join(source, "package-lock.json"), "{}\n");
+        git("init", "-q");
+        git("add", ".");
+        git(
+            "-c",
+            "user.name=helgus",
+            "-c",
+            "user.email=oleg.merkulov701@gmail.com",
+            "commit",
+            "-qm",
+            "fixture",
+        );
+        const sha = git("rev-parse", "HEAD");
+        revisions.push(sha);
+        assert.throws(
+            () => exactRevision(source, sha.slice(0, 7)),
+            /full revision/,
+        );
+        assert.throws(
+            () => exactRevision(source, "0".repeat(40)),
+            /exact revision/,
+        );
+        assert.throws(
+            () => recordComparisonBuild(dir, role, sha),
+            /both matching/,
+        );
+        writeFileSync(join(source, "dist/cli.js"), "// Node identity stub\n");
+        writeFileSync(join(root, "native/nona"), "native identity stub\n");
+        recordComparisonBuild(dir, role, sha);
+        writeFileSync(join(source, "compiler.js"), "// dirty\n");
+        assert.throws(() => exactRevision(source, sha), /clean/);
+        writeFileSync(join(source, "compiler.js"), `// ${role}\n`);
+    }
+    const config = prepareComparison(dir, ...revisions);
+    assert.equal(config.observation, undefined);
+    assert.equal(existsSync(join(dir, "config.json")), false);
+    assert.equal(config.compilers.length, 4);
+    assert.deepEqual(
+        config.compilers.map((c: any) => c.revision),
+        [revisions[0], revisions[0], revisions[1], revisions[1]],
+    );
+    validateComparisonPlan(config);
+    validateObservationPlan(config);
+    assert.throws(
+        () => validateComparisonPlan({ ...config, observation: {} }),
+        /separate/,
+    );
+    assert.throws(
+        () =>
+            validateComparisonPlan({
+                ...config,
+                compilers: config.compilers.map((c: any) => ({
+                    ...c,
+                    profile: true,
+                })),
+            }),
+        /identity/,
+    );
+    assert.throws(
+        () => comparisonCompilers(dir, revisions[1], revisions[0]),
+        /mismatch/,
+    );
+    writeFileSync(join(dir, "candidate/native/nona"), "foreign binary");
+    assert.throws(() => comparisonCompilers(dir, ...revisions), /changed/);
+});
+
+test("new pinned workloads validate semantic results, timings and both dependency graph kinds", async (t) => {
+    const { comparisonWorkloads, hashTree, logScanCheck } =
+        await moduleAt("fixture.mjs");
+    const { validateWorkload } = await moduleAt("report.mjs");
+    const dir = scratch(t);
+    const a = comparisonWorkloads(join(dir, "a"));
+    const b = comparisonWorkloads(join(dir, "b"));
+    assert.equal(a.length, 5);
+    for (let i = 0; i < a.length; i++)
+        assert.equal(hashTree(a[i].root).sha256, hashTree(b[i].root).sha256);
+    const fs = a.find((x: any) => x.name === "filesystem");
+    assert.equal(fs.validation.check, 104857600);
+    assert.match(readFileSync(fs.entry, "utf8"), /"\.\/bench_io.bin"/);
+    assert.match(fs.provenance.classification, /Not reproductions/);
+    assert.equal(
+        fs.provenance.sourceRevision,
+        "af78a57e91340618533d66db665c2099e5769c44",
+    );
+    const good = {
+        status: 0,
+        stdout: '{"write100MB":1,"read100MB":2,"check":104857600}\n',
+        stderr: "",
+    };
+    assert.equal(validateWorkload(good, fs.validation), true);
+    assert.equal(
+        validateWorkload(
+            { ...good, stdout: good.stdout.replace('":1,', '":17,') },
+            fs.validation,
+        ),
+        true,
+    );
+    for (const stdout of [
+        good.stdout.replace("104857600", "0"),
+        good.stdout.replace('":1,', '":-1,'),
+        good.stdout.replace('":1,', '":null,'),
+        good.stdout.replace('":1,', '":1e999,'),
+        good.stdout.replace(',"read100MB":2', ""),
+        good.stdout.replace('"check":', '"extra":0,"check":'),
+        good.stdout + "extra\n",
+    ])
+        assert.equal(
+            validateWorkload({ ...good, stdout }, fs.validation),
+            false,
+            stdout,
+        );
+    assert.equal(
+        validateWorkload({ ...good, stderr: "warning\n" }, fs.validation),
+        false,
+    );
+    assert.equal(
+        validateWorkload({ ...good, status: 1 }, fs.validation),
+        false,
+    );
+    assert.equal(
+        logScanCheck(),
+        a.find((x: any) => x.name === "log-processing").validation.check,
+    );
+    for (const input of a.filter((x: any) => x.name !== "filesystem")) {
+        const result = spawnSync(process.execPath, [input.entry], {
+            encoding: "utf8",
+            timeout: 10000,
+            env: { ...process.env, SCALE: "1" },
+        });
+        assert.equal(result.status, 0, result.stderr);
+        assert.equal(
+            validateWorkload(result, input.validation),
+            true,
+            result.stdout,
+        );
+    }
+});
+
+test("comparison pairs isolate all revisions and hosts; cache receipts distinguish reads from assumed hits", async () => {
+    const { planAttempts, cacheReadEvidence } = await moduleAt("run.mjs");
+    const plan = planAttempts(
+        [
+            "baseline-source",
+            "baseline-native",
+            "candidate-source",
+            "candidate-native",
+        ],
+        ["hello", "filesystem", "log-processing", "commonjs", "esm"],
+        [300],
+        3,
+    );
+    assert.equal(plan.length, 120);
+    assert.equal(new Set(plan.map((a: any) => a.cacheKey)).size, 60);
+    for (let i = 0; i < plan.length; i += 2) {
+        assert.equal(plan[i].cacheState, "empty");
+        assert.deepEqual(plan[i + 1], { ...plan[i], cacheState: "retained" });
+    }
+    const observed = cacheReadEvidence(
+        '1 read(4</cache/pair/a.bin>, ""..., 4096) = 4096\n1 read(4</cache/pair/a.bin>, "", 4096) = 0\n1 read(4</cache/pair/b.bin>, "", 4096) = -1 EIO\n1 read(4</cache/other/c.bin>, "", 4096) = 12\n1 read(4</cache/pair-extra/c.bin>, "", 4096) = 12\n',
+        "/cache/pair",
+    );
+    assert.deepEqual(observed.cacheReadFiles, ["a.bin"]);
+    assert.equal(observed.acceptedHits, null);
+    assert.deepEqual(cacheReadEvidence("", "/cache/pair").cacheReadFiles, []);
+});
+
+test("comparison reporting separates build and execution times and rejects partial or invalid speed ratios", async () => {
+    const { summarizeComparison, renderComparison } =
+        await moduleAt("report.mjs");
+    const config = {
+        comparison: { baseline: "a", candidate: "b" },
+        provenance: { scope: "new workloads" },
+        cases: [{ name: "hello", targetSeconds: 0.5 }],
+        repetitions: 3,
+    };
+    const attempts = ["baseline", "candidate"].flatMap((role) =>
+        [1, 2, 3].map((repetition) => ({
+            compiler: role + "-native",
+            caseName: "hello",
+            cacheState: "empty",
+            repetition,
+            status: 0,
+            validated: true,
+            elapsedSeconds: role === "baseline" ? repetition : repetition / 2,
+            peakRssKiB: 100,
+            execution: { elapsedSeconds: 9 },
+        })),
+    );
+    const summary = summarizeComparison(attempts, config);
+    const row = summary.rows.find(
+        (r: any) => r.host === "native" && r.cacheState === "empty",
+    );
+    assert.equal(row.candidateOverBaseline, 0.5);
+    assert.equal(row.candidate.executionMedianSeconds, 9);
+    assert.equal(row.targetSeconds, 0.5);
+    assert.equal(row.targetMet, false);
+    assert.match(renderComparison(summary), /Baseline: a; candidate: b/);
+    for (const bad of [
+        attempts.slice(1),
+        attempts.map((a: any, i: number) =>
+            i === 0 ? { ...a, timedOut: true } : a,
+        ),
+        attempts.map((a: any) => ({ ...a, validated: false })),
+    ]) {
+        const result = summarizeComparison(bad, config).rows.find(
+            (r: any) => r.host === "native" && r.cacheState === "empty",
+        );
+        assert.equal(result.candidateOverBaseline, null);
+    }
+});
+
+test(
+    "Linux cache audit records actual positive reads with the real strace format",
+    { skip: process.platform !== "linux" },
+    async (t) => {
+        if (spawnSync("strace", ["--version"]).status !== 0)
+            return t.skip("strace is installed by the hosted comparison job");
+        const { measureAttempt, controlledEnvironment, cacheReadEvidence } =
+            await moduleAt("run.mjs");
+        const { hashTree } = await moduleAt("fixture.mjs");
+        const dir = scratch(t),
+            cache = join(dir, "cache"),
+            trace = join(dir, "reads.strace");
+        mkdirSync(cache);
+        mkdirSync(join(dir, "home/tmp"), { recursive: true });
+        writeFileSync(join(cache, "base.bin"), "cache bytes");
+        const before = hashTree(cache).sha256;
+        const result = await measureAttempt({
+            directory: join(dir, "probe"),
+            command: [
+                "strace",
+                "-f",
+                "-yy",
+                "-s",
+                "0",
+                "-e",
+                "trace=openat,read,close",
+                "-o",
+                trace,
+                process.execPath,
+                "--input-type=module",
+                "-e",
+                "import {readFileSync} from 'node:fs';readFileSync(process.argv[1]);",
+                join(cache, "base.bin"),
+            ],
+            cwd: dir,
+            env: controlledEnvironment(cache, join(dir, "home")),
+            timeoutSeconds: 10,
+        });
+        assert.equal(result.status, 0, result.stderr);
+        assert.equal(result.cleanupComplete, true);
+        assert.deepEqual(
+            cacheReadEvidence(readFileSync(trace, "utf8"), cache)
+                .cacheReadFiles,
+            ["base.bin"],
+        );
+        assert.equal(hashTree(cache).sha256, before);
+    },
+);
+
 test("pg fixture preserves the supplied #672 source and lock bytes without installing packages", async (t) => {
     const { copyPgFixture, verifyPgFixture, pgFixtureProvenance } =
         await moduleAt("fixture.mjs");
@@ -321,33 +607,42 @@ test("CommonJS graph is location-independent, deterministic, and checks shared m
     assert.throws(() => generateFixture(join(dir, "invalid"), 0), /size/);
 });
 
-test("small compiler graph executable agrees with the Node oracle", async (t) => {
-    const { generateFixture } = await moduleAt("fixture.mjs");
+test("small CommonJS and ES module graph executables agree with the Node oracle", async (t) => {
+    const { generateFixture, generateEsmFixture } =
+        await moduleAt("fixture.mjs");
     const { compile } = await import(
         pathToFileURL(resolve("dist/src/compiler.js")).href
     );
     const dir = scratch(t);
-    const fixture = generateFixture(join(dir, "input"), 4);
     const target = `${process.platform === "win32" ? "win32" : "linux"}-x64`;
     if (
         !["win32", "linux"].includes(process.platform) ||
         process.arch !== "x64"
     )
         return t.skip("x64 reference smoke");
-    const result = compile(readFileSync(fixture.entry, "utf8"), {
-        fileName: fixture.entry,
-        target,
-    });
-    assert.equal(result.ok, true, JSON.stringify(result.diagnostics));
-    const output = join(
-        dir,
-        process.platform === "win32" ? "program.exe" : "program",
-    );
-    writeFileSync(output, result.image);
-    chmodSync(output, 0o755);
-    const native = spawnSync(output, [], { encoding: "utf8", timeout: 10000 });
-    assert.equal(native.status, 0, native.stderr);
-    assert.equal(native.stdout, "graph 4 41\n");
+    for (const [name, fixture] of [
+        ["commonjs", generateFixture(join(dir, "commonjs"), 4)],
+        ["esm", generateEsmFixture(join(dir, "esm"))],
+    ]) {
+        const result = compile(readFileSync(fixture.entry, "utf8"), {
+            fileName: fixture.entry,
+            target,
+            module: name === "esm",
+        });
+        assert.equal(result.ok, true, JSON.stringify(result.diagnostics));
+        const output = join(
+            dir,
+            name + (process.platform === "win32" ? ".exe" : ""),
+        );
+        writeFileSync(output, result.image);
+        chmodSync(output, 0o755);
+        const native = spawnSync(output, [], {
+            encoding: "utf8",
+            timeout: 10000,
+        });
+        assert.equal(native.status, 0, native.stderr);
+        assert.equal(native.stdout, fixture.expectedStdout);
+    }
 });
 
 test("cache plans retain only one compiler/case/budget's repeated cache and isolate cold attempts", async () => {
