@@ -14,6 +14,7 @@ export type Operation =
           dest: number;
           target: string;
           method?: boolean;
+          /** Static property spelling for bounded inline candidate discovery; never a function identity guarantee. */ methodKey?: string;
           classConstructor?: boolean;
           arrow?: boolean;
           generator?: boolean;
@@ -119,6 +120,7 @@ export type Operation =
           /** That function reads neither this nor new.target (usesFrameThis): the call passes no receiver. */ directNoThis?: boolean;
           /** The call passes exactly that function's parameters: it enters at `<direct>.direct`. */ directEntry?: boolean;
           /** `object.name(...)` (src/ir/calls.ts): a plain function callee's code is called directly. */ method?: boolean;
+          /** Static lookup spelling used only to select guarded inline candidates. */ methodKey?: string;
           /**
            * `f.call(thisArg, ...args)` or `f.apply(thisArg, list)` (src/ir/calls.ts): when the callee is
            * %Function.prototype.call% / %Function.prototype.apply% and `f` a function object, `f` is called

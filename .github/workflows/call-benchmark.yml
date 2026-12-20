@@ -1,0 +1,158 @@
+name: call-benchmark
+on:
+    workflow_dispatch:
+    # Bootstrap this new workflow before it exists on the default branch.
+    # The harness publishes this branch; local review fixes must not push it.
+    push:
+        branches: ["nona/issue-716"]
+        paths:
+            - "bench/calls/**"
+            - "src/backend/x64/method-sites.ts"
+            - "src/backend/x64/operations.ts"
+            - "src/runtime/property-cache.ts"
+            - "src/runtime/call-sites.ts"
+            - "src/runtime/prologue.ts"
+            - "src/ir/calls.ts"
+            - "src/ir/inline.ts"
+            - "src/ir/model.ts"
+            - "src/ir/lower/**"
+            - "tests/inlining.test.ts"
+            - "tests/method-calls.test.ts"
+            - "tests/direct-calls.test.ts"
+            - "tests/call-overhead.test.ts"
+            - "tests/prologue-stub.test.ts"
+            - "src/compiler.ts"
+            - ".github/workflows/call-benchmark.yml"
+    pull_request:
+        paths:
+            - "bench/calls/**"
+            - "src/backend/x64/method-sites.ts"
+            - "src/backend/x64/operations.ts"
+            - "src/runtime/property-cache.ts"
+            - "src/runtime/call-sites.ts"
+            - "src/runtime/prologue.ts"
+            - "src/ir/calls.ts"
+            - "src/ir/inline.ts"
+            - "src/ir/model.ts"
+            - "src/ir/lower/**"
+            - "tests/inlining.test.ts"
+            - "tests/method-calls.test.ts"
+            - "tests/direct-calls.test.ts"
+            - "tests/call-overhead.test.ts"
+            - "tests/prologue-stub.test.ts"
+            - "src/compiler.ts"
+            - ".github/workflows/call-benchmark.yml"
+permissions:
+    contents: read
+concurrency:
+    # Serialize push and PR measurements of the same branch.
+    group: call-benchmark-${{ github.head_ref || github.ref_name }}
+    cancel-in-progress: false
+jobs:
+    validate:
+        strategy:
+            max-parallel: 1
+            fail-fast: false
+            matrix:
+                os: [ubuntu-24.04, windows-2025]
+        runs-on: ${{ matrix.os }}
+        timeout-minutes: 45
+        steps:
+            - uses: actions/checkout@v4
+              with:
+                  ref: ${{ github.event.pull_request.head.sha || github.sha }}
+            - uses: actions/setup-node@v4
+              with:
+                  node-version: "26.9.0"
+            - run: npm ci
+            - run: npm run build
+            - name: Call, rooting, unwind and staging regressions with GC stress
+              run: node --test --test-concurrency=1 dist/tests/inlining.test.js dist/tests/method-calls.test.js dist/tests/direct-calls.test.js dist/tests/call-overhead.test.js dist/tests/prologue-stub.test.js
+              env:
+                  NONA_GC_STRESS: "on"
+                  NONA_GC_STRESS_SCOPE: all
+            - name: Call regressions without GC stress
+              run: node --test --test-concurrency=1 dist/tests/inlining.test.js dist/tests/method-calls.test.js dist/tests/direct-calls.test.js dist/tests/call-overhead.test.js dist/tests/prologue-stub.test.js
+              env:
+                  NONA_GC_STRESS: "off"
+            - run: npm run check:doc-links
+    measure:
+        needs: validate
+        strategy:
+            max-parallel: 1
+            # Keep both hosts' evidence when the first comparison finds a regression.
+            fail-fast: false
+            matrix:
+                os: [ubuntu-24.04, windows-2025]
+        # Always hosted; do not fall back to the owner's self-hosted machine.
+        runs-on: ${{ matrix.os }}
+        timeout-minutes: 120
+        steps:
+            - uses: actions/checkout@v4
+              with:
+                  ref: ${{ github.event.pull_request.head.sha || github.sha }}
+            - uses: actions/checkout@v4
+              with:
+                  # Step 1's unchanged compiler and identical focused/acceptance inputs.
+                  ref: 05872ef80771172f4718b19b01c900ec89f21d6f
+                  path: work/calls-before-source
+            - uses: actions/setup-node@v4
+              with:
+                  node-version: "26.9.0"
+            - run: npm ci
+            - run: npm run build
+            - run: npm ci
+              working-directory: work/calls-before-source
+            - run: npm run build
+              working-directory: work/calls-before-source
+            - run: node --test --test-concurrency=1 bench/calls/calls.test.mjs bench/calls/measurement-plan.test.mjs bench/calls/trace-report.test.mjs
+            - name: Alternate baseline and candidate for every build and runtime sample
+              id: timings
+              run: node bench/calls/run.mjs --before work/calls-before-source --before-out work/calls-before --out work/calls-after --runs 10 --builds 5 --iterations 1000000 --scale 0.1
+            # A diagnostic failure must not hide completed timing receipts.
+            - name: Report all phases, compile costs and sizes; require improvements
+              run: node bench/calls/compare.mjs work/calls-before work/calls-after work/calls-comparison
+            - name: Install QEMU for bounded source-site traces
+              id: qemu
+              if: ${{ !cancelled() && runner.os == 'Linux' && steps.timings.outcome == 'success' }}
+              run: sudo apt-get update && sudo apt-get install -y qemu-user
+            - name: Count baseline lookup and guard misses independently
+              id: trace_before
+              if: ${{ !cancelled() && runner.os == 'Linux' && steps.qemu.outcome == 'success' }}
+              working-directory: work/calls-before-source
+              # Use the compatible reader on both compilers, leaving baseline
+              # compiler sources and generated instructions unchanged.
+              run: |
+                  node -e "for (const file of ['trace-reader.mjs', 'trace.mjs']) require('node:fs').copyFileSync('../../bench/calls/' + file, 'bench/calls/' + file)"
+                  node bench/calls/trace.mjs --out ../calls-trace-before --iterations 30
+            - name: Count candidate lookup and guard misses independently
+              id: trace_after
+              if: ${{ !cancelled() && runner.os == 'Linux' && steps.qemu.outcome == 'success' }}
+              run: node bench/calls/trace.mjs --out work/calls-trace-after --iterations 30
+            - name: Report paired source-site counts; require complete trace matrices
+              if: ${{ !cancelled() && runner.os == 'Linux' && steps.trace_before.outcome == 'success' && steps.trace_after.outcome == 'success' }}
+              run: node bench/calls/report-traces.mjs work/calls-trace-before work/calls-trace-after work/calls-comparison
+            - uses: actions/upload-artifact@v4
+              id: receipt
+              if: always()
+              with:
+                  name: call-benchmark-${{ matrix.os }}-${{ github.event.pull_request.head.sha || github.sha }}-${{ github.run_attempt }}
+                  retention-days: 90
+                  if-no-files-found: error
+                  path: |
+                      work/calls-before
+                      work/calls-after
+                      work/calls-trace-before
+                      work/calls-trace-after
+                      work/calls-comparison
+            - name: Publish comparison and raw artifact reference
+              if: always()
+              shell: bash
+              env:
+                  RAW_URL: ${{ steps.receipt.outputs.artifact-url }}
+                  RAW_DIGEST: ${{ steps.receipt.outputs.artifact-digest }}
+              run: |
+                  if test -f work/calls-comparison/comparison.md; then
+                    cat work/calls-comparison/comparison.md >> "$GITHUB_STEP_SUMMARY"
+                  fi
+                  printf '\nRaw artifact: %s\nSHA-256: %s\n' "$RAW_URL" "$RAW_DIGEST" >> "$GITHUB_STEP_SUMMARY"
