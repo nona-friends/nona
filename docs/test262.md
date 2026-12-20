@@ -4,11 +4,10 @@
 
 Issue #739 step 1 adds an explicit `TEST262_MODE=supported-contract` mode to
 `scripts/test262-smoke.mjs`. Default smoke/filtered CI behavior is unchanged.
-The shell and PowerShell audit wrappers still select the historical filtered
-mode; they are not yet a complete supported-contract audit entry point.
+The shell and PowerShell audit wrappers select the supported-contract mode and
+use one sequential immutable inventory, including Intl and root-level tests.
 This adapter has focused execution tests, not current conformance measurements.
-The full candidate audit, accountable comparisons and hosted handoff remain
-separate work.
+The full candidate audit and hosted handoff remain separate work.
 
 The configuration in `scripts/test262-audit-config.mjs` starts with the
 [ES2020 contract](es2020-contract.md), adds the implemented features documented
@@ -48,8 +47,9 @@ sequentially, enables asynchronous cases, fixes `TZ=UTC` and the host locale to
 `C`, and records GC stress, full-runtime and unhandled-rejection settings.
 `TEST262_COMPILE_TIMEOUT_MS` and `TEST262_RUNTIME_TIMEOUT_MS` independently bound
 compiler and native processes (defaults 60000 and 30000 ms, maximum 600000).
-Each process has a 4 MiB output capture limit; exceeding it records an adapter
-limitation and preserves partial output, never a pass.
+Each audit process writes untruncated stdout/stderr to separate files in its
+attempt directory. The report also retains decoded output, status, signal,
+spawn errors and timeout status; original bytes remain in those files.
 Full audits remain hosted-only work under the owner's release-candidate gate.
 
 The report's `.inputs` directory preserves original test, fixture and harness
@@ -59,7 +59,91 @@ records retain compiler diagnostics/process output and native stdout/stderr.
 Results distinguish pass, fail, skip, timeout and crash. A per-case marker is
 written before compilation and execution, so a hung compiler cannot erase the
 identity of the active case. Resumption requires identical provenance and case
-selection and rejects unknown or duplicate completed case IDs.
+selection and rejects unknown cases and duplicate attempt events.
+
+### Accountable reports and attempt policy
+
+The runner establishes schema-2 `.inputs/manifest.json`: complete case variants,
+source hashes, harness/tool hashes, compiler build provenance and all selection
+settings. Resumption verifies frozen inputs and reconciles an existing report
+against the append-only `.progress` journal before accepting it. A final report
+is an atomic JSON snapshot; its presence alone never means execution completed.
+Schema-1 execution evidence and legacy path-only reports must be retained as
+originals rather than silently upgraded or merged into schema 2.
+
+Every attempt has a start record, monotonically increasing per-case sequence,
+and an identity derived from the run identity, exact `path#variant` and sequence.
+Its finish retains the case metadata and all diagnostics. Requests, compiler
+results and raw process output live under `.inputs/attempts/<attempt-id>/`.
+An interrupted start stays in the journal; ordinary resumption starts another
+attempt for each missing or infrastructure-failed case. To repeat completed
+cases, set `TEST262_RERUN_IDS` to a UTF-8 file with one exact `path#variant` per
+line. Duplicate or unknown IDs fail. Keep the original selection unchanged.
+`TAG`, `rN` directory precedence and path-only replacement are no longer accepted.
+
+**Final-result policy:** the latest started attempt determines a case's result.
+An unfinished attempt or infrastructure failure cannot fall back to an older
+pass. All earlier attempts remain available. Only that final attempt contributes
+one of pass, fail, skip, timeout or crash. Infrastructure failures (for example,
+failure to spawn or a malformed adapter result) have `outcome: null`, outside
+those five totals. Missing cases and unresolved infrastructure failures make
+`complete` false and cause execution and summary commands to exit unsuccessfully.
+Conformance failures, timeouts and crashes also make execution exit unsuccessfully.
+A torn JSONL tail is rejected; retain the original and explicitly repair a copy
+before resuming. No repair or truncated-record removal is automatic.
+
+`audit-set.json` is the explicit shard and case inventory. The wrappers currently
+produce one shard. The summary requires every registered shard and exact union
+of case IDs, rejecting duplicates, extra reports, missing shards, inconsistent
+counts and incompatible compiler/source/harness/host/selection metadata.
+It needs no live Test262 checkout. `summary.json` includes disjoint outcome totals,
+separate `intl402`, all exclusion settings, current and superseded infrastructure
+attempts, and a non-additive supported-later-feature tag view. `complete` describes
+execution accounting; `coverage.fullSelection` separately identifies scoped runs.
+Neither field claims full ECMAScript conformance. Untagged newer semantics stay
+selected but are not inferred into the later-feature view.
+
+Failure dispositions are independent of outcomes. Metadata-backed unsupported
+features, explicit selection filters and observed host/harness limitations are
+reported separately. Other failures default to **unreviewed unexpected failures**.
+The summary never searches sources for `eval` or post-ES2020 syntax to excuse
+failures. Reviewed contract exceptions, unsupported features, harness limitations,
+unexpected failures and Intl data gaps require an evidence-backed classification:
+
+```json
+{
+    "schema": 1,
+    "entries": [
+        {
+            "id": "language/example.js#strict",
+            "attempt": "EXACT_ATTEMPT_ID",
+            "identity": "EXACT_RUN_IDENTITY",
+            "disposition": "contract-exception",
+            "reason": "Describe the observed exception and applicable contract rule",
+            "evidence": [
+                "appendix/focused-witness.json",
+                "docs/es2020-contract.md"
+            ]
+        }
+    ]
+}
+```
+
+Pass this file with `--classifications classifications.json`. Evidence references
+are reviewer-supplied, not automatically verified proofs. Retain phase, completion,
+ordered effects and identity assertions in the referenced witness appendix,
+outside Test262 totals. Intl data gaps need evidence of missing locale/time-zone/
+calendar data; they are never inferred from a failing Intl path. Stale, unknown,
+duplicate and evidence-free annotations fail validation.
+
+`--compare` compares current reports only when case variants, source bytes,
+Test262 revision, harness, settings, host and selection metadata are equivalent;
+compiler provenance may differ. It reports selection-only cases and incompatible
+identities explicitly as non-comparable. A prior pass changing to fail, timeout
+or crash is a regression candidate requiring investigation, not an automatic
+defect diagnosis. For recovered legacy originals, it reconciles original counts
+and reports missing identity evidence instead of inventing regression counts.
+Original reports and ZIPs under `docs/evidence/test262/739/raw/` remain unchanged.
 
 Parse negatives accept only attributable lexical/syntax diagnostics of the
 expected `SyntaxError` type. Other diagnostics and compiler crashes never count
@@ -206,9 +290,9 @@ exclusions and every path/file/shard filter in an immutable run manifest. Both
 platforms must use the same compiler and selection. Freeze test sources and
 harness bytes too; any adaptation gets its own hash and explanation.
 
-**The commands below document the existing legacy tools, not a completion-ready
-#739 workflow.** Restoring the preceding coverage/accounting infrastructure and
-freezing the candidate remain prerequisites. Full/long execution belongs on
+**The commands below use the accountable adapter; they are not a hosted workflow
+or candidate approval.** Freezing the candidate and the later hosted handoff
+remain prerequisites. Full/long execution belongs on
 hosted runners; do not run it on the owner's shared PC. These examples use one
 worker and no unit-suite option. Use a fresh hosted checkout for the candidate;
 do not switch a harness worker's branch. Replace `APPROVED_COMPILER_SHA` with the
@@ -255,7 +339,7 @@ printed SHAs against the manifest and verify Test262 is clean before running.
 Use Git metadata, not the legacy `.nona-test262-revision` escape hatch, for a
 release audit. Preserve the dependency lockfile and installation/build logs.
 
-### Existing commands: run, resume, rerun and summarize
+### Accountable commands: run, resume, rerun and summarize
 
 Start with no inherited `TEST262_*`, `JOBS` or `TAG` variables. The following
 reset is intentional on the dedicated hosted worker. Use a new output directory
@@ -270,9 +354,9 @@ bash scripts/test262-audit.sh work/audit-linux-x64
 # Resume the same frozen run after verifying its manifest and completed reports:
 cp -a work/audit-linux-x64 work/audit-linux-x64-attempt1
 bash scripts/test262-audit.sh work/audit-linux-x64
-# Targeted rerun; preserve the original report and attempt logs:
-TAG=r1 bash scripts/test262-audit.sh work/audit-linux-x64 built-ins/Array
-node scripts/test262-summary.mjs work/audit-linux-x64 --others work/audit-linux-x64/others.txt --evals work/audit-linux-x64/evals.txt > work/audit-linux-x64/summary.txt
+# Write exact case IDs from the inventory to rerun-ids.txt, then append attempts:
+TEST262_RERUN_IDS=rerun-ids.txt bash scripts/test262-audit.sh work/audit-linux-x64
+node scripts/test262-summary.mjs work/audit-linux-x64 --classifications classifications.json
 # Only after establishing an equivalent historical selection:
 node scripts/test262-summary.mjs work/audit-linux-x64 --compare work/equivalent-v0.8.0-linux-x64 > work/audit-linux-x64/compare.txt
 ```
@@ -282,27 +366,28 @@ Windows:
 ```powershell
 Get-ChildItem Env:TEST262_* | Remove-Item
 Remove-Item Env:JOBS, Env:TAG -ErrorAction SilentlyContinue
-powershell -NoProfile -File scripts/test262-audit.ps1 -Out work/audit-win32-x64 -Jobs 1
+powershell -NoProfile -File scripts/test262-audit.ps1 -Out work/audit-win32-x64
 # Resume the same frozen run after verifying its manifest and completed reports:
 Copy-Item -LiteralPath work/audit-win32-x64 -Destination work/audit-win32-x64-attempt1 -Recurse
-powershell -NoProfile -File scripts/test262-audit.ps1 -Out work/audit-win32-x64 -Jobs 1
-# Targeted rerun; preserve the original report and attempt logs:
-powershell -NoProfile -File scripts/test262-audit.ps1 -Out work/audit-win32-x64 -Jobs 1 -Dirs 'built-ins/Array' -Tag r1
-node scripts/test262-summary.mjs work/audit-win32-x64 --others work/audit-win32-x64/others.txt --evals work/audit-win32-x64/evals.txt > work/audit-win32-x64/summary.txt
+powershell -NoProfile -File scripts/test262-audit.ps1 -Out work/audit-win32-x64
+# Write exact case IDs from the inventory to rerun-ids.txt, then append attempts:
+$env:TEST262_RERUN_IDS = 'rerun-ids.txt'
+powershell -NoProfile -File scripts/test262-audit.ps1 -Out work/audit-win32-x64
+Remove-Item Env:TEST262_RERUN_IDS
+node scripts/test262-summary.mjs work/audit-win32-x64 --classifications classifications.json
 # Only after establishing an equivalent historical selection:
 node scripts/test262-summary.mjs work/audit-win32-x64 --compare work/equivalent-v0.8.0-win32-x64 > work/audit-win32-x64/compare.txt
 ```
 
-The wrappers enumerate immediate subdirectories of `language`, `annexB` and
-`built-ins`; they omit root-level files and `intl402`. They force
-`TEST262_EXCLUDE_FEATURES=post-es2020`, `TEST262_RUN_ASYNC=1`,
-`TEST262_DELETE_BINARIES=1` and `TEST262_RUNTIME_TIMEOUT_MS=60000`.
-With the reset above, path filters/file lists/shards are unset, `directOnly`,
-full-runtime linking and GC stress are off. Linux `JOBS` and Windows `-Jobs`
-set the worker count. Atomics is part of built-ins but the summary reports it
-separately. The current summary does not recognize Intl as a separate category.
+The wrappers enumerate all configured roots recursively in one inventory and
+always use concurrency 1. Async cases are enabled. With the reset above, path
+filters/file lists are unset, and direct-only, full-runtime linking and GC stress
+are off. Default compile/runtime timeouts are 60000/30000 ms. Atomics and Intl
+have separate summary categories. Summarization writes `summary.json` atomically;
+classification and comparison output do not rewrite raw attempts.
 
-The complete current expansion of `post-es2020` is:
+For historical context, the filtered CI runner's `post-es2020` macro expands
+to the following list. The supported-contract audit rejects this macro:
 
 ```text
 Iterator.prototype.join
@@ -381,11 +466,12 @@ Do not remove an incomplete report until its original bytes are archived.
 Only resume after compiler SHA, tool/source hashes and every selection setting
 match the frozen manifest; otherwise start a separate audit directory.
 
-The summary loads `t262-*.json` and overlays `r1`, `r2`, … by path, without
-checking compiler revision or source mode. `-Tag`/`TAG` must use that `rN` form
-to be included. Its `--compare` is path-only and its `eval`/`post`/`other`
-categories are source-text heuristics. Keep the printed summary as diagnostic
-output; it is not the required machine-readable five-way classification.
+The historical summary loaded `t262-*.json` and overlaid `r1`, `r2`, … by path,
+without checking compiler revision or source mode. Its `--compare` was path-only
+and its `eval`/`post`/`other` categories were source-text heuristics. Retained
+historical printed summaries are diagnostic output, not the required
+machine-readable five-way classification. Current commands use the accountable
+attempt policy above and reject legacy rerun directories.
 
 Other legacy harness limitations:
 
@@ -541,7 +627,8 @@ The pinned Test262 (2026) sometimes asserts behaviour introduced after ES2020
 without a post-ES2020 feature tag. Policy (issue #17): where a later edition
 only removed an observable ES2020 quirk that programs do not depend on, Nona
 follows the pinned Test262; everything else stays ES2020 and is classified
-`post` by `scripts/test262-summary.mjs` or listed as a known deviation.
+`post` by the historical summary or listed as a known deviation. The accountable
+summary requires reviewed evidence for such a disposition.
 Following Test262:
 
 - TypedArray `[[Set]]`, `[[GetOwnProperty]]` and `[[DefineOwnProperty]]`
@@ -877,7 +964,8 @@ whole `built-ins/TypedArray` directory, without exclusions, passed 1304/1453 bef
 `resizableArrayBufferUtils.js`, whose `subClass` helper creates
 `MyUint8Array`, `MyFloat32Array` and `MyBigInt64Array` with `new Function` from a
 string built at run time (the documented dynamic function exception;
-`scripts/test262-summary.mjs` classifies them `eval`). With that helper
+the historical summary classified them `eval`; current classifications require
+an exact attempt and reviewed evidence). With that helper
 replaced by class expressions, all 304 tests that use the feature in
 `built-ins/Array`, `built-ins/TypedArray` and `built-ins/TypedArrayConstructors`
 pass except the 10 `TypedArray.prototype.with` tests. The Array

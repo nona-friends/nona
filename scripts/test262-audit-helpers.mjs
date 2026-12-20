@@ -7,10 +7,17 @@ import {
     mkdirSync,
     writeFileSync,
     existsSync,
+    openSync,
+    closeSync,
 } from "node:fs";
 import { resolve, join, dirname } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { supportedContract } from "./test262-audit-config.mjs";
+import {
+    readJournal,
+    validateRetainedReport,
+    atomicJSON,
+} from "./test262-audit-reports.mjs";
 
 export const sha256 = (bytes) =>
     createHash("sha256").update(bytes).digest("hex");
@@ -184,6 +191,34 @@ export function prepareSource(bytes, variant, harness, ownStrict = false) {
 }
 
 export function boundedProcess(command, args, options) {
+    const { outputDirectory, ...processOptions } = options;
+    if (outputDirectory) {
+        mkdirSync(outputDirectory, { recursive: true });
+        const paths = ["stdout", "stderr"].map((name) =>
+            join(outputDirectory, name),
+        );
+        const descriptors = paths.map((path) => openSync(path, "wx"));
+        let run;
+        try {
+            run = spawnSync(command, args, {
+                windowsHide: true,
+                ...processOptions,
+                stdio: ["ignore", ...descriptors],
+            });
+        } finally {
+            descriptors.forEach(closeSync);
+        }
+        return {
+            status: run.status,
+            signal: run.signal,
+            stdout: readFileSync(paths[0], "utf8"),
+            stderr: readFileSync(paths[1], "utf8"),
+            outputFiles: paths,
+            error: run.error?.message,
+            errorCode: run.error?.code,
+            timedOut: run.error?.code === "ETIMEDOUT",
+        };
+    }
     const run = spawnSync(command, args, {
         encoding: "utf8",
         windowsHide: true,
@@ -517,6 +552,8 @@ export function prepareEvidence(
     }
     if (!previous && existsSync(progress))
         throw Error("Cannot resume without the frozen input manifest");
+    if (previous && !existsSync(progress))
+        throw Error("Cannot resume frozen evidence without its audit journal");
     let files;
     if (previous) {
         const { selectionHash, test262, ...priorBase } = previous.provenance;
@@ -567,27 +604,48 @@ export function prepareEvidence(
         selectionHash: identity(cases),
     };
     const header = {
-        schema: 1,
+        schema: 2,
         mode: "supported-contract",
         identity: identity(provenance),
         cases: cases.length,
     };
-    if (previous && !isDeepStrictEqual(previous.header, header))
-        throw Error("Incompatible audit evidence identity");
-    const results = existsSync(progress)
-        ? resumeResults(header, cases, readFileSync(progress, "utf8"))
-        : new Map();
+    if (
+        previous &&
+        (!isDeepStrictEqual(previous.header, header) ||
+            !isDeepStrictEqual(previous.cases, cases) ||
+            !isDeepStrictEqual(previous.provenance, provenance))
+    )
+        throw Error("Incompatible audit evidence identity or inventory");
+    const manifest = { header, provenance, cases };
+    const journal = existsSync(progress)
+        ? readJournal(manifest, readFileSync(progress, "utf8"))
+        : { events: [], results: [], attempts: [] };
+    if (report && existsSync(report)) {
+        const retained = JSON.parse(readFileSync(report, "utf8"));
+        validateRetainedReport(
+            manifest,
+            retained,
+            readFileSync(progress, "utf8"),
+        );
+    }
+    const results = new Map(journal.results.map((row) => [row.id, row]));
     const filesPath = join(directory, "files.json");
     // No retained input or progress evidence is replaced before validation.
     writeFileSync(filesPath, JSON.stringify(files) + "\n");
-    writeFileSync(
-        manifestPath,
-        JSON.stringify({ header, provenance, cases }, null, 2) + "\n",
-    );
+    if (!previous) atomicJSON(manifestPath, manifest);
     mkdirSync(dirname(progress), { recursive: true });
     if (!existsSync(progress))
         writeFileSync(progress, JSON.stringify(header) + "\n");
-    return { header, filesPath, cases, results, provenance, snapshot };
+    return {
+        header,
+        filesPath,
+        cases,
+        results,
+        provenance,
+        snapshot,
+        events: journal.events,
+        attempts: journal.attempts,
+    };
 }
 
 export function treeHashes(root, directory) {

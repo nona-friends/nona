@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Make Test262 audit reports coverage-accountable with immutable inventories,
+  explicit retained attempts, atomic snapshots, separate infrastructure failures,
+  evidence-backed classifications and equivalent-identity comparisons. Preserve
+  historical originals and keep full candidate measurements pending
+  ([#739](https://github.com/nona-friends/nona/issues/739)).
+
 - Add an opt-in supported-contract Test262 execution adapter with YAML metadata,
   strict/script/module/raw variants, reasoned exclusions, verified source/build
   provenance and separately bounded compiler/runtime processes. Preserve the

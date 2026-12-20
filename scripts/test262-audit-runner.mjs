@@ -11,6 +11,12 @@ import { join, resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { supportedContract } from "./test262-audit-config.mjs";
 import {
+    attemptStart,
+    attemptFinish,
+    makeReport,
+    atomicJSON,
+} from "./test262-audit-reports.mjs";
+import {
     sha256,
     identity,
     gitSources,
@@ -112,7 +118,7 @@ export function runAudit() {
             ].map((key) => [key, process.env[key] || ""]),
         ),
         cache: false,
-        maxOutputBytes: 4 * 1024 * 1024,
+        outputCapture: "untruncated-files",
         deleteBinaries: true,
     };
     requireCleanAuditSource(project);
@@ -141,6 +147,7 @@ export function runAudit() {
             "test262-audit-helpers.mjs",
             "test262-audit-runner.mjs",
             "test262-audit-compile.mjs",
+            "test262-audit-reports.mjs",
         ].map((name) => [
             name,
             sha256(readFileSync(join(project, "scripts", name))),
@@ -163,14 +170,16 @@ export function runAudit() {
         filters,
         settings,
     };
-    const { header, filesPath, cases, results, snapshot } = prepareEvidence(
-        evidence,
-        progress,
-        source,
-        base,
-        filters,
-        report,
-    );
+    const {
+        header,
+        filesPath,
+        cases,
+        results,
+        snapshot,
+        provenance,
+        events,
+        attempts,
+    } = prepareEvidence(evidence, progress, source, base, filters, report);
     const toolchain = join(evidence, "toolchain");
     const nodeName = process.platform === "win32" ? "node.exe" : "node";
     const toolHashes = {
@@ -188,8 +197,6 @@ export function runAudit() {
         [nodeName]: process.execPath,
     });
     const filesHash = sha256(readFileSync(filesPath));
-    const scratch = join(evidence, "active");
-    mkdirSync(scratch, { recursive: true });
     const env = {
         ...process.env,
         TZ: "UTC",
@@ -198,129 +205,204 @@ export function runAudit() {
         NONA_CACHE: "0",
     };
     delete env.NODE_V8_COVERAGE;
-    const save = (row) => {
-        appendFileSync(progress, JSON.stringify(row) + "\n");
-        results.set(row.id, row);
+    const manifest = { header, provenance, cases };
+    const reruns = process.env.TEST262_RERUN_IDS
+        ? readFileSync(resolve(process.env.TEST262_RERUN_IDS), "utf8")
+              .split(/\r?\n/)
+              .filter(Boolean)
+        : [];
+    if (
+        new Set(reruns).size !== reruns.length ||
+        reruns.some((id) => !cases.some((row) => row.id === id))
+    )
+        throw Error("Unknown or duplicate explicit rerun case IDs");
+    const save = (event) => {
+        appendFileSync(progress, JSON.stringify(event) + "\n");
+        events.push(event);
     };
     try {
         for (const row of cases) {
-            if (results.has(row.id)) continue;
-            if (row.reasons.length) {
-                save({ ...row, outcome: "skip", phase: "selection" });
-                continue;
-            }
-            const token = "NONA_TEST262_" + identity([header.identity, row.id]);
-            const image = join(
-                scratch,
-                "case" + (process.platform === "win32" ? ".exe" : ""),
-            );
-            const resultPath = join(scratch, "compiled.json");
-            const requestPath = join(scratch, "request.json");
-            rmSync(resultPath, { force: true });
-            rmSync(image, { force: true });
-            writeFileSync(
-                requestPath,
-                JSON.stringify({
-                    row,
-                    snapshot,
-                    filesPath,
-                    filesHash,
-                    options: {
-                        target: settings.target,
-                        gcStress: settings.gcStress,
-                        fullRuntime: settings.fullRuntime,
-                        unhandledRejections: settings.unhandledRejections,
-                    },
-                    token,
-                    image,
-                    result: resultPath,
-                }),
-            );
-            // This marker survives termination even if compilation never returns.
-            writeFileSync(
-                join(evidence, "active-case.json"),
-                JSON.stringify({
-                    id: row.id,
-                    phase: "compile",
-                    request: readFileSync(requestPath, "utf8"),
-                }) + "\n",
-            );
-            const compilerProcess = boundedProcess(
-                join(toolchain, nodeName),
-                [
-                    join(toolchain, "scripts/test262-audit-compile.mjs"),
-                    requestPath,
-                ],
-                { timeout: settings.compileTimeout, env },
-            );
-            let compiled = compilerProcess;
-            if (
-                !compilerProcess.error &&
-                !compilerProcess.signal &&
-                compilerProcess.status === 0 &&
-                existsSync(resultPath)
-            ) {
-                try {
-                    compiled = JSON.parse(readFileSync(resultPath, "utf8"));
-                } catch {
-                    compiled = { error: "Malformed compiler result" };
+            if (results.has(row.id) && !reruns.includes(row.id)) continue;
+            const sequence = attempts.filter((a) => a.id === row.id).length + 1;
+            const start = attemptStart(header, row.id, sequence);
+            save(start);
+            try {
+                if (row.reasons.length) {
+                    save(
+                        attemptFinish(start, {
+                            ...row,
+                            outcome: "skip",
+                            phase: "selection",
+                        }),
+                    );
+                    continue;
                 }
-            }
-            let outcome = compiled.adapter
-                ? {
-                      outcome: "skip",
-                      phase: "compile",
-                      reasonKind: "adapter",
-                      reason: compiled.adapter,
-                  }
-                : compileOutcome(row.metadata.negative, compiled);
-            let runtime;
-            if (!outcome) {
-                chmodSync(image, 0o755);
+                const scratch = join(evidence, "attempts", start.attempt);
+                mkdirSync(scratch, { recursive: true });
+                const token =
+                    "NONA_TEST262_" + identity([header.identity, row.id]);
+                const image = join(
+                    scratch,
+                    "case" + (process.platform === "win32" ? ".exe" : ""),
+                );
+                const resultPath = join(scratch, "compiled.json");
+                const requestPath = join(scratch, "request.json");
+                rmSync(resultPath, { force: true });
+                rmSync(image, { force: true });
+                writeFileSync(
+                    requestPath,
+                    JSON.stringify({
+                        row,
+                        snapshot,
+                        filesPath,
+                        filesHash,
+                        options: {
+                            target: settings.target,
+                            gcStress: settings.gcStress,
+                            fullRuntime: settings.fullRuntime,
+                            unhandledRejections: settings.unhandledRejections,
+                        },
+                        token,
+                        image,
+                        result: resultPath,
+                    }),
+                );
+                // This marker survives termination even if compilation never returns.
                 writeFileSync(
                     join(evidence, "active-case.json"),
-                    JSON.stringify({ id: row.id, phase: "runtime" }) + "\n",
+                    JSON.stringify({
+                        id: row.id,
+                        phase: "compile",
+                        request: readFileSync(requestPath, "utf8"),
+                    }) + "\n",
                 );
-                runtime = boundedProcess(image, [], {
-                    timeout: settings.runtimeTimeout,
-                    env,
-                });
-                outcome = runtimeOutcome(
-                    row.metadata.negative,
-                    row.metadata.flags.includes("async"),
-                    runtime,
-                    token,
+                const compilerProcess = boundedProcess(
+                    join(toolchain, nodeName),
+                    [
+                        join(toolchain, "scripts/test262-audit-compile.mjs"),
+                        requestPath,
+                    ],
+                    {
+                        timeout: settings.compileTimeout,
+                        env,
+                        outputDirectory: join(
+                            evidence,
+                            "attempts",
+                            start.attempt,
+                            "compile",
+                        ),
+                    },
+                );
+                let compiled = compilerProcess;
+                if (
+                    !compilerProcess.error &&
+                    !compilerProcess.signal &&
+                    compilerProcess.status === 0 &&
+                    existsSync(resultPath)
+                ) {
+                    try {
+                        compiled = JSON.parse(readFileSync(resultPath, "utf8"));
+                    } catch {
+                        compiled = {
+                            infrastructure: "Malformed compiler result",
+                        };
+                    }
+                }
+                let outcome =
+                    compilerProcess.error && !compilerProcess.timedOut
+                        ? {
+                              outcome: null,
+                              phase: "compile",
+                              infrastructure: compilerProcess.error,
+                          }
+                        : compiled.infrastructure ||
+                            (compilerProcess.status === 0 &&
+                                !existsSync(resultPath))
+                          ? {
+                                outcome: null,
+                                phase: "compile",
+                                infrastructure:
+                                    compiled.infrastructure ||
+                                    "Missing compiler result",
+                            }
+                          : compiled.adapter
+                            ? {
+                                  outcome: "skip",
+                                  phase: "compile",
+                                  reasonKind: "adapter",
+                                  reason: compiled.adapter,
+                              }
+                            : compileOutcome(row.metadata.negative, compiled);
+                let runtime;
+                if (!outcome) {
+                    chmodSync(image, 0o755);
+                    writeFileSync(
+                        join(evidence, "active-case.json"),
+                        JSON.stringify({ id: row.id, phase: "runtime" }) + "\n",
+                    );
+                    runtime = boundedProcess(image, [], {
+                        timeout: settings.runtimeTimeout,
+                        env,
+                        outputDirectory: join(
+                            evidence,
+                            "attempts",
+                            start.attempt,
+                            "runtime",
+                        ),
+                    });
+                    outcome =
+                        runtime.error && !runtime.timedOut
+                            ? {
+                                  outcome: null,
+                                  phase: "runtime",
+                                  infrastructure: runtime.error,
+                              }
+                            : runtimeOutcome(
+                                  row.metadata.negative,
+                                  row.metadata.flags.includes("async"),
+                                  runtime,
+                                  token,
+                              );
+                }
+                save(
+                    attemptFinish(start, {
+                        ...row,
+                        ...outcome,
+                        compilerProcess,
+                        compiled,
+                        ...(runtime ? { runtime } : {}),
+                    }),
+                );
+                rmSync(image, { force: true });
+                rmSync(join(evidence, "active-case.json"), { force: true });
+            } catch (error) {
+                if (
+                    events.at(-1)?.event === "finish" &&
+                    events.at(-1)?.attempt === start.attempt
+                )
+                    throw error;
+                save(
+                    attemptFinish(start, {
+                        ...row,
+                        outcome: null,
+                        infrastructure: String(error?.stack || error),
+                    }),
                 );
             }
-            save({
-                ...row,
-                ...outcome,
-                compilerProcess,
-                compiled,
-                ...(runtime ? { runtime } : {}),
-            });
-            rmSync(image, { force: true });
-            rmSync(join(evidence, "active-case.json"), { force: true });
         }
     } finally {
         // Progress is authoritative on interruption; the final report is a
         // convenient snapshot, not permission to silently skip existing work.
-        const counts = { pass: 0, fail: 0, skip: 0, timeout: 0, crash: 0 };
-        for (const result of results.values()) counts[result.outcome]++;
-        const final = {
-            ...header,
-            date: new Date().toISOString(),
-            complete: results.size === cases.length,
+        const final = makeReport(manifest, events, {
             revision: source.revision,
             target: settings.target,
             group: filters.group || "supported-contract",
-            counts,
             evidence,
-            results: [...results.values()],
-        };
-        writeFileSync(report, JSON.stringify(final, null, 2) + "\n");
+        });
+        atomicJSON(report, final);
+        const counts = final.counts;
         console.log(
-            `Test262 supported-contract: ${JSON.stringify(counts)} (${results.size}/${cases.length} variants)`,
+            `Test262 supported-contract: ${JSON.stringify(counts)} (${final.results.length}/${cases.length} variants; infrastructure ${final.infrastructure.length})`,
         );
         if (counts.fail || counts.timeout || counts.crash || !final.complete)
             process.exitCode = 1;
