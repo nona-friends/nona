@@ -63,6 +63,55 @@ test("audit children cannot inherit unrecorded compiler switches or disable requ
     });
 });
 
+test("audit environment canonicalizes Windows aliases without mutating the parent", () => {
+    const parent = {
+        Path: process.env.Path ?? process.env.PATH,
+        SystemRoot: process.env.SystemRoot,
+        nona_no_inline: "1",
+        NoNa_Gc_StReSs: "off",
+        nona_cache: "1",
+        node_options: "--require=untrusted.cjs",
+        node_v8_coverage: "coverage",
+        tz: "Europe/Moscow",
+        lang: "ru_RU",
+        lc_all: "ru_RU",
+    };
+    const before = { ...parent };
+    const env = runner.auditEnvironment(parent);
+    assert.deepEqual(env, {
+        Path: parent.Path,
+        SystemRoot: parent.SystemRoot,
+        NODE_V8_COVERAGE: undefined,
+        NONA_NO_INLINE: "1",
+        NONA_CACHE: "0",
+        TZ: "UTC",
+        LANG: "C",
+        LC_ALL: "C",
+    });
+    assert.deepEqual(parent, before);
+    assert.throws(
+        () =>
+            runner.auditEnvironment({
+                NONA_NO_INLINE: "1",
+                nona_no_inline: "0",
+            }),
+        /conflicting/i,
+    );
+});
+
+test("production audit compiler and native children use the recorded isolated environment", () => {
+    const child = spawnSync(
+        process.execPath,
+        [
+            "--experimental-test-module-mocks",
+            "tests/fixtures/test262-audit-isolation.mjs",
+            "runner",
+        ],
+        { encoding: "utf8", windowsHide: true, timeout: 120000 },
+    );
+    assert.equal(child.status, 0, child.stdout + child.stderr);
+});
+
 test("frontmatter handles YAML block/flow lists, comments and reordered negatives", () => {
     const m = metadata(
         `description: >\n  flags: [raw] is prose\nfeatures:\n  - 'regexp-match-indices' # supported\nincludes: [\"assert.js\",\n  propertyHelper.js]\nnegative: {type: SyntaxError, phase: parse}\nflags:\n  - onlyStrict`,

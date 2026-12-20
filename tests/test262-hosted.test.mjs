@@ -43,6 +43,32 @@ import { artifactInventory } from "../scripts/test262-audit-retrieve.mjs";
 
 const compiler = "a".repeat(40),
     tooling = "b".repeat(40);
+
+test("production witnesses isolate Node parsing, oracle, compiler and native execution", () => {
+    const child = spawnSync(
+        process.execPath,
+        [
+            "--experimental-test-module-mocks",
+            "tests/fixtures/test262-audit-isolation.mjs",
+            "witnesses",
+        ],
+        { encoding: "utf8", windowsHide: true, timeout: 120000 },
+    );
+    assert.equal(child.status, 0, child.stdout + child.stderr);
+});
+
+test("hosted shard launch removes Windows aliases of inherited settings and filters", () => {
+    const child = spawnSync(
+        process.execPath,
+        [
+            "--experimental-test-module-mocks",
+            "tests/fixtures/test262-audit-isolation.mjs",
+            "hosted",
+        ],
+        { encoding: "utf8", windowsHide: true, timeout: 30000 },
+    );
+    assert.equal(child.status, 0, child.stdout + child.stderr);
+});
 const execution = hostedExecution({
     GITHUB_RUN_ID: "123",
     GITHUB_RUN_ATTEMPT: "2",

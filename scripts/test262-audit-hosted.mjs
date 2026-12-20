@@ -36,6 +36,7 @@ import {
     summarize,
 } from "./test262-audit-reports.mjs";
 import { runWitnesses } from "./test262-audit-witnesses.mjs";
+import { auditEnvironment } from "./test262-audit-runner.mjs";
 
 export function checkedPlan(bytes, expectedHash) {
     if (
@@ -421,12 +422,11 @@ async function main() {
             image: process.env.ImageOS,
             imageVersion: process.env.ImageVersion,
         });
-        const env = Object.fromEntries(
-            Object.entries(process.env).filter(
-                ([key]) =>
-                    !key.startsWith("TEST262_") &&
-                    !key.startsWith("NONA_") &&
-                    key !== "NODE_OPTIONS",
+        const env = auditEnvironment(
+            Object.fromEntries(
+                Object.entries(process.env).filter(
+                    ([key]) => !/^(TEST262_|NONA_)/i.test(key),
+                ),
             ),
         );
         const run = spawnSync(process.execPath, ["scripts/test262-smoke.mjs"], {

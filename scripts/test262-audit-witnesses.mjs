@@ -10,6 +10,10 @@ import { isDeepStrictEqual as equal } from "node:util";
 import { witnessCases, witnessSource } from "./test262-witness-cases.mjs";
 import { boundedProcess, sha256 } from "./test262-audit-helpers.mjs";
 import { supportedContract } from "./test262-audit-config.mjs";
+import {
+    auditEnvironment,
+    auditEnvironmentProvenance,
+} from "./test262-audit-runner.mjs";
 
 export function observation(run) {
     const rows = run.stdout
@@ -35,6 +39,7 @@ export function runWitnesses(directory, compiler, revisions) {
     directory = resolve(directory);
     compiler = resolve(compiler);
     mkdirSync(directory, { recursive: true });
+    const env = auditEnvironment();
     const report = {
         schema: 1,
         outsideTest262Totals: true,
@@ -42,6 +47,7 @@ export function runWitnesses(directory, compiler, revisions) {
         ...revisions,
         node: process.version,
         platform: process.platform,
+        environment: auditEnvironmentProvenance(env),
         cases: [],
     };
     writeFileSync(
@@ -64,7 +70,7 @@ export function runWitnesses(directory, compiler, revisions) {
             row.mode === "module"
                 ? ["--check", file]
                 : ["-e", scriptCheck, file],
-            { timeout: 5000, outputDirectory: join(folder, "node-parse") },
+            { timeout: 5000, env, outputDirectory: join(folder, "node-parse") },
         );
         if (check.timedOut || check.error || check.signal)
             throw Error(`Node witness parsing did not complete: ${row.id}`);
@@ -82,6 +88,7 @@ export function runWitnesses(directory, compiler, revisions) {
                         : ["-e", scriptRun, nodeFile],
                     {
                         timeout: 5000,
+                        env,
                         outputDirectory: join(folder, "node-runtime"),
                     },
                 ),
@@ -144,13 +151,7 @@ export function runWitnesses(directory, compiler, revisions) {
             ["scripts/test262-witness-compile.mjs", request],
             {
                 timeout: 60000,
-                env: {
-                    ...process.env,
-                    NONA_CACHE: "0",
-                    TZ: "UTC",
-                    LANG: "C",
-                    LC_ALL: "C",
-                },
+                env,
                 outputDirectory: join(folder, "compile"),
             },
         );
@@ -162,6 +163,7 @@ export function runWitnesses(directory, compiler, revisions) {
             native.phase = "runtime";
             native.process = boundedProcess(image, [], {
                 timeout: 5000,
+                env,
                 outputDirectory: join(folder, "native-runtime"),
             });
             native.observation = observation(native.process);

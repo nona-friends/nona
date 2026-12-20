@@ -5,6 +5,7 @@ on:
             - ".github/workflows/test262-audit.yml"
             - "scripts/test262-*"
             - "tests/test262-*.test.*"
+            - "tests/fixtures/test262-audit-*.mjs"
             - "docs/test262.md"
             - "docs/evidence/test262/739/**"
             - "site/src/**/test262.md"

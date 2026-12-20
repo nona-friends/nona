@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Isolate Test262 audit and witness subprocess environments, record effective
+  settings and prevent inherited GC-stress disabling, Windows key aliases and
+  Node coverage injection from changing audit execution. Add production launch
+  fixtures and exclude interrupted fixture scratch files from commits
+  ([#739](https://github.com/nona-friends/nona/issues/739)).
+
 - Bind Test262 audit attempts and reviewed classifications to a distinct
   execution identity, shared across hosted shards and retained on resumption,
   and include Array.fromAsync and hashbang in later-feature coverage counts

@@ -37,6 +37,69 @@ import {
 } from "./test262-audit-helpers.mjs";
 
 const project = fileURLToPath(new URL("..", import.meta.url));
+const supportedEnvironment = [
+    "NONA_NO_ARRAY_PIPELINES",
+    "NONA_NO_BUILTIN_PRUNING",
+    "NONA_NO_INLINE",
+    "NONA_DEBUG_FAIL_PHASE",
+    "NONA_SHAPE_STATS",
+    "NONA_FN_NAMES",
+];
+
+// Environment keys are case-insensitive on Windows. Strip aliases before
+// assigning canonical keys so spawn cannot choose an inherited value instead.
+export function auditEnvironment(parent = process.env) {
+    const env = {};
+    const supported = {};
+    for (const [key, value] of Object.entries(parent)) {
+        const canonical = key.toUpperCase();
+        if (supportedEnvironment.includes(canonical) && value !== undefined) {
+            if (
+                Object.hasOwn(supported, canonical) &&
+                supported[canonical] !== value
+            )
+                throw Error(
+                    `Conflicting audit environment aliases: ${canonical}`,
+                );
+            supported[canonical] = value;
+        } else if (
+            !/^(NONA_|NODE_OPTIONS$|NODE_V8_COVERAGE$|TZ$|LANG$|LC_)/.test(
+                canonical,
+            )
+        ) {
+            env[key] = value;
+        }
+    }
+    return {
+        ...env,
+        ...supported,
+        NONA_CACHE: "0",
+        TZ: "UTC",
+        LANG: "C",
+        LC_ALL: "C",
+        // Node re-injects parent coverage when this own property is missing.
+        // An explicit undefined blocks that injection and is omitted at spawn.
+        NODE_V8_COVERAGE: undefined,
+    };
+}
+
+// Record only controlled settings, never unrelated host variables or secrets.
+// null means absent in the effective child environment, not an empty value.
+export function auditEnvironmentProvenance(env) {
+    return Object.fromEntries(
+        [
+            ...supportedEnvironment,
+            "NONA_CACHE",
+            "NONA_GC_STRESS",
+            "NODE_OPTIONS",
+            "NODE_V8_COVERAGE",
+            "TZ",
+            "LANG",
+            "LC_ALL",
+        ].map((key) => [key, env[key] ?? null]),
+    );
+}
+
 const list = (value = "") =>
     value
         .split(",")
@@ -96,10 +159,15 @@ export function runAudit() {
     )
         throw Error("Audit requires native Windows x64 or Linux x64");
     const filters = auditSettings();
-    if (process.env.NODE_OPTIONS || process.env.NONA_ELF_MAP)
+    if (
+        Object.entries(process.env).some(
+            ([key, value]) => key.toUpperCase() === "NODE_OPTIONS" && value,
+        )
+    )
         throw Error(
-            "Audit cannot verify NODE_OPTIONS preloads or external NONA_ELF_MAP outputs",
+            "Audit cannot verify NODE_OPTIONS preloads in its parent process",
         );
+    const env = auditEnvironment();
     const settings = {
         compileTimeout: timeout("TEST262_COMPILE_TIMEOUT_MS", 60000),
         runtimeTimeout: timeout("TEST262_RUNTIME_TIMEOUT_MS", 30000),
@@ -112,17 +180,7 @@ export function runAudit() {
         timeZone: "UTC",
         locale: "C",
         canBlock: true,
-        // Capture all environment knobs that can affect compilation/runtime.
-        environment: Object.fromEntries(
-            [
-                "NONA_NO_ARRAY_PIPELINES",
-                "NONA_NO_BUILTIN_PRUNING",
-                "NONA_NO_INLINE",
-                "NONA_DEBUG_FAIL_PHASE",
-                "NONA_SHAPE_STATS",
-                "NONA_FN_NAMES",
-            ].map((key) => [key, process.env[key] || ""]),
-        ),
+        environment: auditEnvironmentProvenance(env),
         cache: false,
         outputCapture: "untruncated-files",
         deleteBinaries: true,
@@ -261,14 +319,6 @@ export function runAudit() {
         "package.json": join(compilerRoot, "package.json"),
     });
     const filesHash = sha256(readFileSync(filesPath));
-    const env = {
-        ...process.env,
-        TZ: "UTC",
-        LANG: "C",
-        LC_ALL: "C",
-        NONA_CACHE: "0",
-    };
-    delete env.NODE_V8_COVERAGE;
     const manifest = { header, provenance, cases };
     const reruns = process.env.TEST262_RERUN_IDS
         ? readFileSync(resolve(process.env.TEST262_RERUN_IDS), "utf8")

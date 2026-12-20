@@ -45,6 +45,29 @@ For a scoped execution on an identified candidate, build first and set
 The ordinary path/file-list/exclusion filters are recorded. Audit mode runs
 sequentially, enables asynchronous cases, fixes `TZ=UTC` and the host locale to
 `C`, and records GC stress, full-runtime and unhandled-rejection settings.
+`auditEnvironment` supplies the same isolated environment to compiler and native
+children. It removes inherited `NONA_*` switches case-insensitively, retaining
+only `NONA_NO_ARRAY_PIPELINES`, `NONA_NO_BUILTIN_PRUNING`, `NONA_NO_INLINE`,
+`NONA_DEBUG_FAIL_PHASE`, `NONA_SHAPE_STATS` and `NONA_FN_NAMES`. These explicitly
+supported diagnostic/optimization overrides are canonicalized and recorded;
+conflicting case aliases fail admission. Cache is always disabled (`NONA_CACHE=0`).
+In particular, inherited `NONA_GC_STRESS=off` is removed so it cannot defeat
+`TEST262_GC_STRESS=1`. Node preloads and coverage injection are absent in children;
+an explicit undefined coverage property prevents Node's automatic reinjection
+from the parent. Direct audit startup rejects a parent `NODE_OPTIONS` preload.
+`settings.environment` describes effective controlled child settings, using
+`null` for absent values, without publishing unrelated host variables or secrets.
+Ordinary OS environment entries (such as Windows `Path` and `SystemRoot`) survive.
+
+The hosted shard launcher additionally discards all inherited `TEST262_*` and
+`NONA_*` overrides, regardless of key case, before supplying its frozen selection.
+The witness appendix uses the same isolation for Node parsing, Node execution,
+Nona compilation and native execution, and records it as `environment`. It stays
+outside Test262 totals. Tests exercise these production launch paths with tiny
+synthetic inputs, including actual Windows/native children; they do not supply
+candidate measurements. Interrupted `work-test262-*` fixture directories are
+ignored by Git and must never be treated as retained audit evidence.
+
 `TEST262_COMPILE_TIMEOUT_MS` and `TEST262_RUNTIME_TIMEOUT_MS` independently bound
 compiler and native processes (defaults 60000 and 30000 ms, maximum 600000).
 Each audit process writes untruncated stdout/stderr to separate files in its
@@ -332,6 +355,18 @@ Its scope includes reproducible execution, accountable reports, the hosted
 workflow and bounded witness infrastructure, alongside historical evidence
 preservation. It does not complete the issue.
 The pull request must retain this non-closing reference and leave #739 open.
+The isolation follow-up passed the build and all **52 focused infrastructure
+tests** on Windows x64 with Node.js 26.9.0, concurrency 1, affinity mask 3 and
+BelowNormal priority on 2026-12-20. The tested files are
+`tests/test262-audit.test.ts`, `tests/test262-reports.test.ts` and
+`tests/test262-hosted.test.mjs`; these counts are not Test262 measurements.
+Documentation links passed locally. Bounded hosted Linux/Windows validation,
+the hosted site build and applicable PR checks remain unavailable until the
+harness publishes the branch; no PR existed for it at this verification.
+The worker cannot push or open a PR, and this checkout's read-only external Git
+index also prevents its local commit. The [handoff](evidence/test262/739/handoff.json)
+records the verified working-tree scope and the harness's remaining publication
+and validation gates, including the pre-push CI-label check.
 Candidate pinning, both full platform audits, regression comparison and
 investigations, confirmed-defect follow-ups, the candidate witness appendix and
 final measured publication remain outstanding. See the
