@@ -31,6 +31,21 @@ this task, so a hosted run of this source cannot be dispatched here. No hosted
 results or performance acceptance are claimed. The blocking review finding
 remains unresolved.
 
+A subsequent review check on 2026-12-20 examined the full current source SHA
+`cf45eaa24a1ed7b8cb6fb725549ef1a65716c21d` with:
+
+```powershell
+git ls-remote origin refs/heads/nona/issue-733
+gh api 'repos/nona-friends/nona/actions/runs?head_sha=cf45eaa24a1ed7b8cb6fb725549ef1a65716c21d' --jq '{total_count,workflow_runs: [.workflow_runs[] | {id,name,head_sha,status,conclusion,html_url}]}'
+```
+
+Both commands succeeded. The first returned no branch; the second returned
+`{"total_count":0,"workflow_runs":[]}`. No PR exists for this branch either.
+Consequently there is still no hosted run URL or artifact to retain. Dispatching
+the workflow on another ref would not validate this source SHA. The explicit
+no-push instruction remains in force; this evidence update does not resolve
+the blocking finding or establish any of the pending acceptance results.
+
 After the harness pushes the final branch commit, use the workflow file
 `.github/workflows/json-numbers.yml` (display name
 `json-number-formatting-evidence`). Its PR trigger excludes Markdown-only
