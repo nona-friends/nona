@@ -1,6 +1,7 @@
 // npm run build, then node bench/json/run.mjs --out work/json-smoke
 // --only accepts comma-separated matrix IDs. Full sizes are for hosted runs.
 // --diagnostics adds separate one-operation RSS and allocation probes.
+import { execFileSync } from "node:child_process";
 import {
     appendFileSync,
     existsSync,
@@ -78,10 +79,12 @@ export function samples(stdout, warmups, iterations) {
     };
 }
 
+export class VerificationError extends Error {}
+
 export function verifyOutput(expected, stdout, bytes) {
     if (expected.valueChecksum !== undefined) {
         if (stdout !== String(expected.valueChecksum))
-            throw new Error("Parsed checksum mismatch");
+            throw new VerificationError("Parsed checksum mismatch");
         return { valueChecksum: Number(stdout) };
     }
     const outputSha256 = sha256(bytes);
@@ -90,7 +93,7 @@ export function verifyOutput(expected, stdout, bytes) {
         bytes.length !== expected.outputBytes ||
         outputSha256 !== expected.outputSha256
     )
-        throw new Error(
+        throw new VerificationError(
             "Output mismatch: " +
                 bytes.length +
                 " bytes, SHA-256 " +
@@ -114,7 +117,7 @@ export function controls(mode) {
     ];
 }
 
-function settings(args, installed) {
+export function parseOptions(args, extra = []) {
     const { values } = parseArgs({
         args,
         options: {
@@ -128,10 +131,15 @@ function settings(args, installed) {
                     "iterations",
                     "runtimes",
                     "only",
+                    ...extra,
                 ].map((k) => [k, { type: "string" }]),
             ),
         },
     });
+    return values;
+}
+
+function settings(values, installed) {
     const mode = values.mode ?? "smoke";
     let cases = selectCases(mode);
     if (values.only !== undefined) {
@@ -145,14 +153,14 @@ function settings(args, installed) {
         ...(installed.bun ? ["bun"] : []),
         "nona",
     ];
-    if (
-        new Set(runtimes).size !== runtimes.length ||
-        runtimes.some(
-            (rt) => !["node", "bun", "nona"].includes(rt) || !installed[rt],
-        )
-    )
+    if (new Set(runtimes).size !== runtimes.length)
+        throw new Error("Duplicate JSON runtime selection");
+    const missing = runtimes.filter(
+        (rt) => !["node", "bun", "nona"].includes(rt) || !installed[rt],
+    );
+    if (missing.length)
         throw new Error(
-            "Invalid or unavailable runtime selection: " + runtimes,
+            "Invalid or unavailable runtime: " + missing.join(", "),
         );
     const runs = Number(values.runs ?? (mode === "smoke" ? 2 : 5));
     const warmups = Number(values.warmups ?? (mode === "smoke" ? 1 : 2));
@@ -180,9 +188,17 @@ function settings(args, installed) {
     };
 }
 
-export async function run(args) {
+export function run(args) {
+    return runSelected(parseOptions(args));
+}
+
+export async function runSelected(values) {
     const installed = versions();
-    const config = settings(args, installed);
+    installed.commit = execFileSync("git", ["rev-parse", "HEAD"], {
+        cwd: root,
+        encoding: "utf8",
+    }).trim();
+    const config = settings(values, installed);
     const { mode, out, cases, runtimes, runs, warmups, iterations } = config;
     const cwd = join(out, "child");
     mkdirSync(cwd, { recursive: true });
@@ -279,7 +295,9 @@ export async function run(args) {
                     actual.metrics.check !== expected.metrics.check ||
                     actual.hash !== expected.hash
                 )
-                    throw new Error("Release control mismatch: " + script);
+                    throw new VerificationError(
+                        "Release control mismatch: " + script,
+                    );
                 if (i < 0) row.warmup = actual;
                 else row.processes.push(actual);
             }
@@ -406,7 +424,7 @@ export async function run(args) {
                     index: i,
                 });
                 if (child.stdout !== "hello")
-                    throw new Error("Startup control failed");
+                    throw new VerificationError("Startup control failed");
                 report.startup.push({ rt, ...child });
             }
         }
