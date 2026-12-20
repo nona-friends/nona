@@ -20,3 +20,42 @@ copies. Full hosted evidence remains **pending**: the local-only task forbids
 pushing this workflow. The prepared `json-number-formatting-evidence` workflow
 must complete after the harness pushes the branch; retain its exact-commit
 artifact and report before accepting the performance portion of #733.
+
+## Review follow-up: hosted evidence is still blocking
+
+On 2026-12-20, the reviewed source commit was
+`91eed4c2a705db217706da5a2b01237f1547ddb1`. GitHub's Actions API returned zero
+runs for that exact SHA in `nona-friends/nona`, and `git ls-remote origin
+refs/heads/nona/issue-733` returned no branch. The owner prohibits pushing from
+this task, so a hosted run of this source cannot be dispatched here. No hosted
+results or performance acceptance are claimed. The blocking review finding
+remains unresolved.
+
+After the harness pushes the final branch commit, use the workflow file
+`.github/workflows/json-numbers.yml` (display name
+`json-number-formatting-evidence`). Its PR trigger excludes Markdown-only
+updates, so explicitly dispatch it if no run exists for the final SHA:
+
+```powershell
+gh workflow run json-numbers.yml --repo nona-friends/nona --ref nona/issue-733
+gh run list --repo nona-friends/nona --workflow json-numbers.yml --branch nona/issue-733
+gh run view RUN_ID --repo nona-friends/nona --json headSha,status,conclusion,url
+gh run download RUN_ID --repo nona-friends/nona --dir work/json-number-hosted-RUN_ID
+```
+
+Require `headSha` to equal the final pushed branch SHA and the run to complete
+successfully. Retain the run URL and the entire `json-numbers-SHA-ATTEMPT`
+artifact before its 90-day expiry, including `identity.json`, `rows.json`,
+`report.md`, build logs, differential execution receipts and the test log.
+Check that the identity records the same SHA, a clean source tree and
+`smoke: false`. The tests must pass both 100,000-pattern sink/growth cases,
+numeric diagnostics and ordinary Number formatting. Report all before/after
+timing, allocation, selection, emission and copy columns for each workload
+and sink from the retained report; the integer rows remain the control.
+Only then can the performance finding be resolved. This handoff does not
+authorize merging, release work or dependent work.
+
+Local follow-up validation: `npm run build` passed, and
+`node --test --test-concurrency=1 dist/tests/json-number-diagnostics.test.js`
+passed its single test. These checks verify the diagnostic path, not the
+hosted performance or full differential acceptance criteria.
