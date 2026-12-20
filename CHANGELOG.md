@@ -27,7 +27,7 @@
 - Add a hosted three-arm GC profiling benchmark for GC churn, json-big and
   sustained HTTP, with controlled exit/drain, paired overhead/size reports,
   retained raw evidence and focused evidence/cleanup tests. Document the
-  reproducible protocol and pending hosted measurements
+  reproducible protocol, hosted comparisons and collector-design limits
   ([#722](https://github.com/nona-friends/nona/issues/722), step 3).
 
 - Attribute GC profiles to final allocation kinds and bounded function/site IDs;

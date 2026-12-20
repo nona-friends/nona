@@ -1,4 +1,41 @@
-# GC profiling evidence — 2026-12-18
+# GC profiling evidence — 2026-12-18 and 2026-12-20
+
+## Integrated remeasurement — 2026-12-20
+
+The exact [hosted run 50609086239](https://github.com/nona-friends/nona/actions/runs/50609086239)
+completed on Linux x64 (Intel Xeon 6975P-C, four vCPUs, 15.3 GiB RAM,
+Node.js v26.9.0), measuring source
+[`bac70c9d`](https://github.com/nona-friends/nona/commit/bac70c9ddf4339f976b98a4938761464698f0e29)
+against the fixed prechange baseline `1723aaec`.
+All three workload comparisons completed with three interleaved measured
+runs per arm. Validation passed, and all nine sustained HTTP processes
+completed with 26,286,346 requests and zero unexpected failures.
+
+| Workload | Enabled / off elapsed or throughput change | Enabled / off paired peak RSS (median, max) | Disabled / baseline executable size delta |
+| -------- | ------------------------------------------ | ------------------------------------------- | ----------------------------------------- |
+| GC loop  | +73.41% elapsed                            | +6.68%, +6.68%                              | +4,096 bytes                              |
+| json-big | +16.59% elapsed                            | +0.19%, +0.19%                              | 0 bytes                                   |
+| HTTP     | −0.26% throughput                          | +5.68%, +6.15%                              | +4,096 bytes                              |
+
+All measured enabled-to-disabled RSS increases were within the 10% limit.
+The HTTP median paired p99 change was +1.00%. The disabled JSON arm reduced
+peak RSS by 48.36% against the historical baseline, with a 15.91% increase in
+elapsed time; the integrated candidate also includes the JSON memory work
+from #718. That baseline comparison includes those changes, so it cannot
+isolate profiling bookkeeping overhead.
+
+The profiler remains opt-in. The retained HTTP allocation-lifetime prefix
+dropped more than 217 million later lifetime samples in each round.
+As in the earlier measurement, these bounded observations do not justify a
+generational or incremental-sweeping collector change on their own. Obtain
+representative steady-state per-epoch sampling and correlated sweep and
+tail-latency measurements before selecting a collector experiment.
+
+The [raw hosted artifact 17364462788](https://github.com/nona-friends/nona/actions/runs/50609086239/artifacts/17364462788)
+contains the full report, per-arm evidence, and checksum manifest. GitHub
+reports SHA-256 `623441ef93136c0f50b83577bc60b77f115b97878b670ac7ca5b9122316f803a`.
+
+## Earlier measurement — 2026-12-18
 
 [Hosted run 50373807568](https://github.com/nona-friends/nona/actions/runs/50373807568)
 completed on Ubuntu 24.04 x64 with four logical CPUs (AMD EPYC 9V74),
