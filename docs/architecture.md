@@ -360,19 +360,55 @@ would be incorrect. The original header and renamed copy retain their own
 definitions. This permits, for example, the unchanged `i < 4096` loops in
 `bench/17_typed_arrays.js` to use the existing guarded element path.
 
-The producer still requires stable receiver sources, the tested index at every
-access, and the existing primitive/effect whitelist. `rt.typedLoopGuard` checks
-the integer nonnegative start, Number bound, every view length, intrinsic length
-getter, and fixed, attached, non-shared ArrayBuffers. Calls, cells, other
-properties and receiver/bound writes retain fallback. Ordinary matrices, holes,
-getters, resizable buffers and potentially detaching calls acquire no new proof.
-Fractional bounds use the same ordered Number comparison; an int32 counter
-requires its separate representation proof. Lengths and byte offsets are wide
-fields, never uint32 masks.
+### Affine typed array loops (#782)
+
+The native optimizer shares [counter matching](../src/ir/loop-analysis.ts)
+between versioning and representation analysis. It matches IR bindings and
+back edges, including swapped comparisons, and tracks where the true edge of
+the header still describes the counter. A second update or an access after
+the update loses that proof. Each update must have the same nonzero int32
+constant step in the comparison direction. Inner loops are considered first.
+For example, in `a[row * 4 + i]` the inner guard checks the current row
+on each entry. The proof expires when that invocation ends.
+
+Within a block, copies, addition, subtraction and multiplication by constants
+can establish `slope * i + factor * invariant + offset` with nonzero slope.
+Interval transfer rejects unsafe integer intermediates even when later terms
+would cancel. The invariant must be a slot unchanged by the loop. The
+[entry guard](../src/runtime/typed-loop-guard.ts) requires integral Numbers of
+magnitude at most 2^34 for start, base bound and invariant. A literal bound
+adjustment of magnitude at most 2^30 and the strict-test adjustment leave
+the tested counter within ±2^35. The guard rounds the distance down to a
+multiple of the stride to obtain the last visited counter, also for descending
+loops. Empty ranges take the original edge. The simpler single-view
+`i < bound` path with direct keys still accepts a fractional Number bound
+up to the view length and requires a nonnegative integral start.
+
+Every receiver must have an intrinsic length getter, a supported element
+kind and a fixed view over an attached, fixed, nonshared ArrayBuffer. The
+extended guard tests both index endpoints, then scales by the element width
+and adds the view byte offset in 64 bits. It checks the exclusive byte end
+against the backing size. On the same backing buffer, intersecting byte
+intervals involving a write require identical element type, slope and low
+byte. With common counter endpoints this means identical addresses for each
+iteration. Read-only overlaps are allowed. Interleaved but disjoint elements
+whose enclosing spans intersect can conservatively fall back. This test
+does not authorize reordering effects within an iteration.
+
+The compiler retains the original loop for failed checks, unstable sources,
+unproved keys, mapped arguments, calls and other possible user effects.
+Primitive checks cover coercions, including stores. The clone carries
+`typedAccess` descriptors and `numericKey` on proven accesses. Only the clone
+can skip element checks. The bound and the key can still require their own
+arithmetic, and the proof does not imply int32 induction. Versioning permits
+up to six distinct descriptors in addition to the base budget of 16 guard
+arguments. The guard allocates no collected storage and invokes no JS.
+[Native and IR regressions](../tests/typed-array-bce.test.ts) check guard
+decisions separately from Node differential execution under GC stress.
 
 The consumers in `element-sites.ts`, `register-loops.ts` and `operations.ts`
-receive the existing `unchecked` and representation facts. Their write-back,
-GC stack-map, exception and suspension contracts are unchanged. Typed elements
+receive `unchecked` with its access descriptor and final representation facts.
+Their write-back, GC stack-map, exception and suspension contracts are unchanged. Typed elements
 can still be BigInts, so this extension creates no Number-result annotation.
 Versioning skips functions over 4,000 blocks and regions over 64 blocks or 600
 operations, and stops adding guards when eight are present, counting existing guards.

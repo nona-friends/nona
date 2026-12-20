@@ -1,4 +1,13 @@
 export type Constant = undefined | null | boolean | number | bigint | string;
+/** Index = slope * counter + factor * invariant + offset on the guarded edge.
+ * The descriptor number identifies the checked access, with no frame slots
+ * to invalidate on inlining. */
+export interface TypedAccessIR {
+    descriptor: number;
+    slope: number;
+    factor: number;
+    offset: number;
+}
 export type Operation =
     /** The closure of realm-local function `target` (compiled per realm) in the realm of `ctor`, when `ctor` is that realm's %Function%; otherwise undefined. */
     | {
@@ -234,6 +243,7 @@ export type Operation =
           /** The read is the callee of a method call `object.name(...)` (src/ir/calls.ts): its cache record has method entries (MethodCacheLayout). */ method?: boolean;
           /** The key is a Number (src/ir/numbers.ts): a typed array element may be read inline. */ numericKey?: boolean;
           /** In a loop versioned by src/ir/typed-loops.ts: object is a typed array over a fixed-length attached buffer and key an integer index below its length. */ unchecked?: boolean;
+          typedAccess?: TypedAccessIR;
           /** In a loop versioned by src/ir/typed-loops.ts: `object.length` of such a typed array, read from the view (the getter is the intrinsic one). */ typedLength?: boolean;
       }
     | {
@@ -248,6 +258,7 @@ export type Operation =
           /** The initial definition of element `literalElement` of the array literal `object` (a newObject with elements). */ literalElement?: number;
           /** The key is a Number (src/ir/numbers.ts): a typed array element may be written inline. */ numericKey?: boolean;
           /** As for property: the element is known to exist (src/ir/typed-loops.ts); the value is a primitive. */ unchecked?: boolean;
+          typedAccess?: TypedAccessIR;
       }
     | {
           kind: "defineAccessor";

@@ -44,11 +44,11 @@ export function optimizeFunction(
         if (scalars === folded) break;
         folded = simplifyControlFlow(foldConstants(propagateCopies(scalars)));
     }
-    return annotateRepresentations(
-        versionTypedLoops(
-            coalesceMoves(
-                propagateCopies(markNumericOperations(propagateCopies(folded))),
-            ),
-        ),
+    const numeric = coalesceMoves(
+        propagateCopies(markNumericOperations(propagateCopies(folded))),
     );
+    // Structural matching consumes the coalesced bindings. Recompute range,
+    // escape and induction facts only once the guard and both CFGs exist.
+    const versioned = versionTypedLoops(numeric);
+    return annotateRepresentations(versioned);
 }

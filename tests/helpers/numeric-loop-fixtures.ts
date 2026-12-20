@@ -38,3 +38,22 @@ try{sum4(new BigInt64Array([1n,2n,3n,4n]))}catch(e){console.log(e.name)}
 `;
 export const constantBoundProbeOutput =
     "30 30 NaN\n10 NaN 0 24\n5,6,7,8,9\ntrue\nTypeError\n";
+
+// The row is invariant for one inner invocation. Both directions have
+// non-unit strides, and the last visited counter may miss the bound.
+export const affineRows = `
+function rows(a,n){
+    let s=0;
+    for(let row=0;row<n;row++)
+        for(let i=3;i>=0;i-=2)s+=a[row*4+i];
+    return s;
+}
+function walk(a,b,n){
+    for(let i=0;i<n;i+=2)b[i+1]=a[i]+1;
+}
+function reverse(a){
+    let s=0;
+    for(let i=1;i<a.length-1;i++)s+=a[i-1]+a[i+1];
+    return s;
+}
+`;

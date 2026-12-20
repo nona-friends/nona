@@ -46,7 +46,9 @@ function typedElement(
     const { a } = s,
         integer = s.integerKey?.(key);
     // In a loop versioned by src/ir/typed-loops.ts the guard has established
-    // all of it but the integer conversion of the key.
+    // both endpoints of this affine key. Use its original value (including
+    // -0), never recompute it with wrapping integer arithmetic. Element
+    // kind dispatch and store conversions remain at the individual sites.
     if (unchecked) {
         a.load("r10", s.payload(object));
         a.load("r11", { base: "r10", disp: TypedArrayLayout.buffer });
@@ -138,7 +140,7 @@ export function emitTypedElementGet(
         other = a.unique("elementOther"),
         number = a.unique("elementNumber"),
         done = a.unique("elementDone");
-    typedElement(s, op.object, op.key, slow, op.unchecked);
+    typedElement(s, op.object, op.key, slow, op.unchecked && !!op.typedAccess);
     a.cmp("r9", 9);
     a.jcc("ne", other);
     a.shl("rax", 3);
@@ -202,7 +204,7 @@ export function emitTypedElementSet(
     a.load("rax", s.value(op.source));
     a.cmp("rax", 3);
     a.jcc("ne", slow);
-    typedElement(s, op.object, op.key, slow, op.unchecked);
+    typedElement(s, op.object, op.key, slow, op.unchecked && !!op.typedAccess);
     a.movsd("xmm0", s.payload(op.source));
     a.cmp("r9", 9);
     a.jcc("ne", other);

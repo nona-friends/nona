@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Extend native typed array loop guards to descending and strided counters,
+  affine offsets and nested row accesses. Fall back on possible cross-iteration
+  writes through overlapping views
+  ([#782](https://github.com/nona-friends/nona/issues/782)).
+
 - Compare [native Nona](bench/fast6/README.md) against Rust and C++ on 50
   mixed workloads in hosted CI. Each median must meet the 1.5× limit against
   both baselines. Keep the experimental Fast 6 comparison separate

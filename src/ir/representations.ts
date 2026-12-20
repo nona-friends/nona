@@ -22,6 +22,12 @@ import {
     solveForwardMust,
     stepNumbers,
 } from "./numbers.js";
+import {
+    isInt32,
+    matchCounter,
+    matchStep,
+    testedEntries,
+} from "./loop-analysis.js";
 import { naturalLoops } from "./typed-loops.js";
 
 /**
@@ -132,21 +138,7 @@ const suspendKinds = new Set<Operation["kind"]>([
     "generatorInitialSuspend",
 ]);
 
-const isInt32 = (value: unknown): value is number =>
-    typeof value === "number" &&
-    Number.isInteger(value) &&
-    value >= int32Min &&
-    value <= int32Max &&
-    !Object.is(value, -0);
-
 type Comparison = InductionVariableIR["operator"];
-const flipped: Record<Comparison, Comparison> = {
-    "<": ">",
-    "<=": ">=",
-    ">": "<",
-    ">=": "<=",
-};
-
 /** Removes the facts of an earlier run (inlining optimizes a function again). */
 function strip(fn: FunctionIR): FunctionIR {
     let changed = false;
@@ -226,26 +218,6 @@ function inductionShape(
 ): Candidate | undefined {
     if (header === fn.blocks[0]!.id || handlerTargets.has(header))
         return undefined;
-    const head = byId.get(header)!,
-        t = head.terminator;
-    if (
-        t.kind !== "branch" ||
-        t.yes === t.no ||
-        !blocks.has(t.yes) ||
-        blocks.has(t.no)
-    )
-        return undefined;
-    const ops = head.operations;
-    let at = -1;
-    for (let k = ops.length - 1; k >= 0 && at < 0; k--)
-        if (definitions(ops[k]!).includes(t.condition)) at = k;
-    const compare = ops[at];
-    if (
-        compare?.kind !== "binary" ||
-        !(compare.operator in flipped) ||
-        compare.left === compare.right
-    )
-        return undefined;
     const loopDefs = new Map<number, Operation[]>();
     for (const id of blocks)
         for (const op of byId.get(id)!.operations)
@@ -253,33 +225,11 @@ function inductionShape(
                 if (!loopDefs.has(d)) loopDefs.set(d, []);
                 loopDefs.get(d)!.push(op);
             }
-    const changes = (slot: number) => loopDefs.has(slot);
-    let slot: number, bound: number, operator: Comparison;
-    if (changes(compare.left) && !changes(compare.right)) {
-        slot = compare.left;
-        bound = compare.right;
-        operator = compare.operator as Comparison;
-    } else if (changes(compare.right) && !changes(compare.left)) {
-        slot = compare.right;
-        bound = compare.left;
-        operator = flipped[compare.operator as Comparison];
-    } else {
-        // The bound may be a temporary the header sets to a constant.
-        const headerConstant = (s: number) =>
-            ops
-                .slice(0, at)
-                .some((op) => op.kind === "constant" && op.dest === s);
-        if (headerConstant(compare.right) && !headerConstant(compare.left)) {
-            slot = compare.left;
-            bound = compare.right;
-            operator = compare.operator as Comparison;
-        } else if (headerConstant(compare.left)) {
-            slot = compare.right;
-            bound = compare.left;
-            operator = flipped[compare.operator as Comparison];
-        } else return undefined;
-    }
-    if (ops.some((op) => definitions(op).includes(slot))) return undefined;
+    const head = byId.get(header)!;
+    const test = matchCounter(head, blocks, loopDefs);
+    if (!test) return undefined;
+    const { slot, bound, operator, at, body } = test,
+        ops = head.operations;
     // The bound: unchanged in the loop, or one constant set in the header.
     let boundValue: number | undefined;
     const boundDefs = loopDefs.get(bound);
@@ -306,65 +256,15 @@ function inductionShape(
     const steps: Step[] = [];
     let largest = 0;
     for (const op of loopDefs.get(slot)!) {
-        let delta: number | undefined,
-            constant = -1;
-        if (op.kind === "unary" && op.argument === slot && op.dest === slot)
-            delta =
-                op.operator === "increment"
-                    ? 1
-                    : op.operator === "decrement"
-                      ? -1
-                      : undefined;
-        else if (
-            op.kind === "binary" &&
-            op.dest === slot &&
-            (op.operator === "+" || op.operator === "-")
-        ) {
-            constant =
-                op.left === slot
-                    ? op.right
-                    : op.operator === "+" && op.right === slot
-                      ? op.left
-                      : -1;
-            const value =
-                constant >= 0 && constant !== slot
-                    ? constantSlot(fn, constant, allDefs)
-                    : undefined;
-            if (isInt32(value)) delta = op.operator === "+" ? value : -value;
-        }
-        if (delta === undefined || (delta > 0 && !up) || (delta < 0 && up))
-            return undefined;
+        const step = matchStep(op, slot, (s) => constantSlot(fn, s, allDefs));
+        if (!step) return undefined;
+        const { delta, constant } = step;
+        if ((delta > 0 && !up) || (delta < 0 && up)) return undefined;
         largest = Math.max(largest, Math.abs(delta));
         steps.push({ op, constant });
     }
     // Every step is taken where the comparison held, i unchanged since.
-    const checkedIn = new Map<number, boolean>();
-    for (const id of blocks) checkedIn.set(id, id !== header);
-    for (let changed = true; changed;) {
-        changed = false;
-        const clear = (target: number) => {
-            if (blocks.has(target) && checkedIn.get(target)) {
-                checkedIn.set(target, false);
-                changed = true;
-            }
-        };
-        for (const id of blocks) {
-            const block = byId.get(id)!;
-            let checked = id !== header && checkedIn.get(id)!;
-            for (const op of block.operations) {
-                if (op.kind === "pushHandler") clear(op.target);
-                if (definitions(op).includes(slot)) checked = false;
-            }
-            if (block.exceptionTarget !== undefined)
-                clear(block.exceptionTarget);
-            for (const target of terminatorTargets(block.terminator))
-                if (
-                    target !== header &&
-                    !(id === header ? target === t.yes : checked)
-                )
-                    clear(target);
-        }
-    }
+    const checkedIn = testedEntries(byId, blocks, header, body, slot);
     for (const id of blocks) {
         let checked = checkedIn.get(id)!;
         for (const op of byId.get(id)!.operations) {

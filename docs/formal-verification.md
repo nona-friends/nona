@@ -700,6 +700,17 @@ final update; `byte_span` includes the whole element and nonzero offset.
 separate signed-zero distinction. Both `Nona.lean` and `Audit.lean` import the
 module, and the audit names every statement.
 
+For [affine versioning](architecture.md#affine-typed-array-loops-782),
+`tested_index` still applies to the direct ascending case. Its nonnegative
+index and upper-bound premises cannot be assumed for a signed affine
+expression. The new guard establishes the element bound separately for
+each endpoint before applying the view invariant used by `byte_span`.
+`unit_step_int32` remains restricted to its original step. The model does
+not prove interval propagation, last-iteration rounding for either direction,
+or the same-index exception for overlapping byte spans. The #782 cases in
+[`typed-array-bce.test.ts`](../tests/typed-array-bce.test.ts) exercise those
+production decisions, including overlapping and adjacent subviews, directly.
+
 These statements do not establish that the TypeScript recognizer proves their
 preconditions. Header-definition dominance, binary64-to-scaled-integer
 correspondence, heap stability, view-construction span invariants, pointer

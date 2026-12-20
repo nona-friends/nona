@@ -7,6 +7,7 @@ import { runTypedBoundsFixture } from "./helpers/typed-loop-bounds.js";
 import { runOnHost } from "./helpers/host.js";
 import { runOracle } from "./helpers/oracle.js";
 import {
+    affineRows,
     capturedCounter,
     flatTypedLoop,
     nestedMatrix,
@@ -47,11 +48,11 @@ test("which loops are versioned", () => {
     assert.equal(versioned(loop("b[i] = a[i] + 1;")), 1);
     assert.equal(versioned(loop("const v = a[i]; s = s + v;")), 1);
     assert.equal(versioned(loop("if (a[i] > 1) s++; else s--;")), 1);
-    // A call, a property other than length, a reassigned receiver, another key.
+    // A call, a property other than length, a reassigned receiver, an unproved key.
     assert.equal(versioned(loop("s += g(a[i]);")), 0);
     assert.equal(versioned(loop("s += a[i] + b.x;")), 0);
     assert.equal(versioned(loop("s += a[i]; a = b;")), 0);
-    assert.equal(versioned(loop("s += a[i + 1];")), 0);
+    assert.equal(versioned(loop("s += a[i + 1];")), 1);
     assert.equal(versioned(loop("s += a[i]; i += 2;")), 0);
     assert.equal(versioned(loop("s += a[i] instanceof g;")), 0);
     // A bound the loop changes.
@@ -87,7 +88,7 @@ test("720: header constants version with stable receivers; rows and calls do not
     );
     assert.equal(
         versioned(flatTypedLoop.replace("a[i]*a[i]", "a[i+1]*a[i]")),
-        0,
+        1,
     );
 });
 
@@ -530,4 +531,156 @@ test("the versioned loop body of a Float64Array sum calls no element stub", () =
     const rest = afterGuard.slice(end);
     assert.match(rest, /call rt\.getLengthCached/);
     assert.match(rest, /call rt\.elementGet/);
+});
+
+test("782: affine guards dominate only the renamed accesses", () => {
+    const ir = compileToIR(affineRows);
+    for (const name of ["rows", "walk", "reverse"]) {
+        const f = ir.functions.find((f) => f.name === name)!;
+        const byId = new Map(f.blocks.map((b) => [b.id, b]));
+        const guards = f.blocks.filter((b) =>
+            b.operations.some(
+                (op) => op.kind === "call" && op.target === "rt.typedLoopGuard",
+            ),
+        );
+        assert.equal(guards.length, 1, name);
+        const edge = guards[0]!.terminator;
+        assert.ok(edge.kind === "branch");
+        const reads = (header: number) => {
+            const loop = naturalLoops(f, byId).find(
+                (x) => x.header === header,
+            )!;
+            return [...loop.blocks]
+                .flatMap((id) => byId.get(id)!.operations)
+                .filter(
+                    (op) => op.kind === "property" || op.kind === "setProperty",
+                )
+                .filter((op) => !op.keyName);
+        };
+        const fast = reads(edge.yes),
+            generic = reads(edge.no);
+        assert.equal(fast.length, generic.length);
+        assert.ok(
+            fast.every((op) => op.unchecked && op.numericKey && op.typedAccess),
+        );
+        assert.ok(generic.every((op) => !op.unchecked && !op.typedAccess));
+        if (name === "rows") {
+            assert.equal(fast[0]!.typedAccess!.factor, 4);
+            for (const header of [edge.yes, edge.no]) {
+                const iv = f.representations!.find((x) => x.header === header)!
+                    .induction[0]!;
+                assert.equal(iv.operator, ">=");
+                assert.equal(iv.step, 2);
+            }
+        } else
+            assert.deepEqual(
+                fast.map((op) => op.typedAccess!.offset),
+                name === "walk" ? [0, 1] : [-1, 1],
+            );
+        assert.equal(versionTypedLoops(f), f);
+    }
+    const loop = (key: string) =>
+        `function f(a,n){let s=0;for(let j=0;n>j;j+=3)s+=a[${key}];return s}`;
+    assert.equal(versioned(loop("9-2*j")), 1);
+    for (const key of [
+        "j*j",
+        "j+0.25",
+        "j*2147483647-2147483646*j",
+        "j++",
+        "j+(n++)",
+    ])
+        assert.equal(versioned(loop(key)), 0, key);
+    assert.equal(
+        versioned("function f(a,n){for(let i=0;i<n;i++){let i=n;a[i]=1}}"),
+        0,
+    );
+});
+
+test("782: only the guarded strided copy omits native receiver and bounds tests", () => {
+    const source =
+        "function f(a,n){let s=0;for(let i=1;i<n;i+=2)s+=a[i-1];return s}";
+    const f = compileToIR(source).functions.find((f) => f.name === "f")!;
+    const guard = f.blocks.find((b) =>
+        b.operations.some(
+            (op) => op.kind === "call" && op.target === "rt.typedLoopGuard",
+        ),
+    )!.terminator;
+    assert.ok(guard.kind === "branch");
+    const result = compile(source, {
+        fileName: "/app.js",
+        target: "linux-x64",
+        printAsm: true,
+    });
+    assert.ok(result.ok);
+    const registerBody = (header: number) => {
+        const label = `${f.id}.block.${header}.r`;
+        const start = result.assembly!.indexOf(label + ":");
+        const end = result.assembly!.indexOf("jmp " + label + "\n", start);
+        assert.ok(start >= 0 && end > start);
+        return result.assembly!.slice(start, end);
+    };
+    const fast = registerBody(guard.yes),
+        slow = registerBody(guard.no);
+    assert.match(fast, /movsd xmm0, \[r11\]/);
+    assert.doesNotMatch(fast, /cmp rax, 0xd\n|cmp rax, r9\n/);
+    assert.match(slow, /cmp rax, 0xd\n/);
+    assert.match(slow, /cmp rax, r9\n/);
+});
+
+test("782: real range guard checks last visited index and backing bytes", () => {
+    const result = runTypedBoundsFixture(`
+// Two receivers and two access records, with stride two.
+function ok(a,b,start,end,flags,offset,base){
+ return probeRanges(544+flags,start,end,a,b,2,0,a,1,0,0,0,0,b,1,offset,base,1,1);
+}
+const a=new Uint8Array(16), left=a.subarray(0,8);
+console.log(ok(left,a,0,8,0,0,0),ok(left,a.subarray(2),0,8,0,0,0),ok(left,a.subarray(8),0,8,0,0,0));
+console.log(ok(left,a,0,8,0,1,0),ok(left,a,0,8,0,0,8),ok(left,new Uint16Array(a.buffer),0,8,0,0,0));
+// Matched byte addresses despite different view offsets, reversed
+// slope with the same span, and a read-only overlap.
+console.log(ok(left,a.subarray(1),2,8,0,-1,0),
+ probeRanges(544,0,8,a,a,2,0,a,1,0,0,0,0,a,-1,6,0,0,1),
+ probeRanges(544,0,8,a,a,2,0,a,1,0,0,0,0,a,-1,6,0,0,0));
+const b=new Uint8Array(8);
+console.log(ok(left,b,0,8,0,1,0),ok(left,b,0,8,4,0,0),ok(left,b,7,0,6,-1,0),ok(left,b,6,0,6,-1,0));
+console.log(ok(left,b,0,8,0,0,2**32),ok(left,b,0,8,0,0,0.5),ok(left,b,0,8,0,0,"0"));
+const t=new Uint8Array(new ArrayBuffer(8,{maxByteLength:16}),0,8);
+console.log(ok(left,t,0,8,0,0,0),ok(left,new Uint8Array(new SharedArrayBuffer(8)),0,8,0,0,0));
+b.buffer.transfer();console.log(ok(left,b,0,8,0,0,0));
+`);
+    assert.equal(result.status, 0, result.stderr.toString());
+    assert.equal(
+        result.stdout.toString(),
+        "true false true\nfalse true false\ntrue false true\ntrue false true false\nfalse false false\nfalse false\nfalse\n",
+    );
+});
+
+test("782: affine fast paths and fallbacks agree with Node under GC stress", () => {
+    expectOracle(
+        affineRows +
+            `
+const a=new Float64Array([2,3,4,5,6,7,8,9]);
+for(const n of [0,1,2,3])console.log(rows(a,n));
+function scan(v,k,n){let s=0;for(let i=0;i<n;i++)s+=v[k+i];return s}
+function backwards(v){let s=0;for(let i=v.length-1;i>=0;i--)s+=v[i];return s}
+console.log(backwards(a),backwards(new Float64Array(0)),reverse(a));
+function flipped(v,n){let s=0;for(let j=0;n>j;j+=3)s+=v[7-2*j];return s}
+console.log(flipped(a,6),flipped(a,7));
+function caught(v){let s=0;try{for(let i=3;i>=0;i--)s+=v[i+1]}catch(e){return e.name+":"+s}return s}
+console.log(caught(a),caught(new BigInt64Array(5)));
+for(const k of [0,-1,0.5,2**32,2**53,"1"])console.log(scan(a,k,3));
+for(const n of [0,4,6.5,8,9]){const b=new Float64Array(8);walk(a,b,n);console.log(b.join())}
+walk(a.subarray(0,6),a.subarray(1),6);console.log(a.join());
+walk(a,a,8);console.log(a.join());
+const r=new Uint8Array(new ArrayBuffer(8,{maxByteLength:16}));r.fill(2);
+console.log(rows(r,2));r.buffer.resize(4);console.log(rows(r,2));
+let calls=0;
+const key={valueOf(){calls++;if(r.length)r.buffer.transfer();return 0}};
+console.log(scan(r,key,3),calls,rows(r,1),backwards(r));
+const x=new Int32Array(8);
+Object.defineProperty(x,"length",{get(){calls++;return 5}});
+console.log(reverse(x),calls);
+try{console.log(rows(new BigInt64Array(8),2))}catch(e){console.log(e.name)}
+`,
+    );
 });
