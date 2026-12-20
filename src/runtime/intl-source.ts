@@ -1,4 +1,8 @@
-import { runtimeIntl, runtimeIntlSegmenter } from "../lib/sources.generated.js";
+import {
+    runtimeIntl,
+    runtimeIntlLocale,
+    runtimeIntlSegmenter,
+} from "../lib/sources.generated.js";
 import type { IntlLocale } from "../link.js";
 import { patchSource } from "../source-patch.js";
 import { intlEnData } from "./data/intl-en-data.js";
@@ -183,15 +187,16 @@ export function intlPreludeSource(locales: readonly IntlLocale[] = []): string {
     if (cached !== undefined) return cached;
     let intl = runtimeIntl;
     if (locales.length) {
-        const data = JSON.stringify({
-            shared: intlSharedData,
-            en: locales.includes("en") ? intlEnData : undefined,
-            ru: locales.includes("ru") ? intlRuData : undefined,
-        });
+        // Decode the shared metadata independently of the larger name tables.
+        const data = {
+            shared: JSON.stringify(intlSharedData),
+            en: locales.includes("en") ? JSON.stringify(intlEnData) : undefined,
+            ru: locales.includes("ru") ? JSON.stringify(intlRuData) : undefined,
+        };
         intl = patchSource(
             intl,
             "// @@INTL_LOCALE_DATA@@",
-            `var intlLocaleData = ${JSON.stringify(data)};`,
+            `var intlLocaleData = ${JSON.stringify(data)};\n${runtimeIntlLocale}`,
         );
     }
     segmenter ??= runtimeIntlSegmenter.replace('"@@GRAPHEME_TABLE@@"', () =>
