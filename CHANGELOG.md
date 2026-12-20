@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Extend fixed frame entry to functions with five through eight parameters
+  ([#800](https://github.com/nona-friends/nona/issues/800)).
+
 - Read only complete newline-terminated JSON records from the GTK clipboard
   test peer while it appends large UTF-8 payloads; verify split characters and
   malformed complete records. Allow bounded observation time for forced-GC
