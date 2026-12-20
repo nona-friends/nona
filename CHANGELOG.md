@@ -14,6 +14,10 @@
   navigation with popup visibility and verify the selected label
   ([#714](https://github.com/nona-friends/nona/issues/714)).
 
+- Retry a transient startup accessibility snapshot RPC timeout within the
+  existing observation budget, preserving incomplete receipts and requiring a
+  fresh complete tree ([#714](https://github.com/nona-friends/nona/issues/714)).
+
 - Fuse eligible dense Number `map` → `filter` → `reduce` pipelines after a
   bounded callback-effect proof and inert intrinsic/storage guards. Keep the
   original stages for observable callbacks, intermediate identity and exotic
