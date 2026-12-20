@@ -276,11 +276,113 @@ A package that loads a module Nona does not provide (`dgram`, `cluster`, …) fa
 `dns`/`node:dns` provide callback `lookup` on Linux and Windows x64; see the
 [supported surface, resolver limits and PostgreSQL integration evidence](network.md#nodedns).
 
+## Automated compatibility reports
+
+The `npm compatibility` jobs of [check.yml](../.github/workflows/check.yml)
+run the [locked fixture](../tests/fixtures/npm-compat/package-lock.json) on
+GitHub-hosted Linux x64 and Windows x64, with Node.js **26.9.0**. The same
+jobs run for admitted pull requests and pushes to `main`. The
+[runner](../scripts/npm-compat.mjs) copies the fixture to a fresh directory,
+installs it using `npm ci --ignore-scripts --no-bin-links --install-links`,
+verifies every installed version by path, and compares each probe with the
+separate Node oracle. It builds using the normal `nona build` CLI, without
+a bundler. Before running the native images it checks ELF64 or PE32+ x86-64
+headers, deletes the project including `node_modules`, and restricts each
+executable's `PATH` to its own directory. These probes declare no runtime data.
+
+The required expectations are fixed for both targets:
+
+| Tier | Exact packages and probe scope                                                | Expected                                        |
+| ---- | ----------------------------------------------------------------------------- | ----------------------------------------------- |
+| 1    | lodash 4.18.1 (CJS), lodash-es 4.18.1 (ESM)                                   | Pass                                            |
+| 1    | dayjs 1.11.19, semver 7.7.3, minimist 1.2.8, eventemitter3 5.0.1, zod 3.25.76 | Pass                                            |
+| 1    | is-odd 3.0.1 with nested is-number 6.0.0 alongside root is-number 7.0.0       | Pass                                            |
+| 1    | nona-dual 1.0.0 (local fixture with distinct `import` and `require` exports)  | Pass                                            |
+| 2    | uuid 11.1.1, @vue/reactivity 3.5.22, vue 3.5.22                               | Pass                                            |
+| 2    | axios 1.15.2, express 5.2.1, rxjs 7.8.2                                       | Pass                                            |
+| 2    | fastify 5.8.3 (load and route registration)                                   | Unsupported: missing `node:diagnostics_channel` |
+
+Pass means a successful compile and native run with exit status, stdout and
+stderr matching a successful, nonempty oracle. Fastify is an explicit known
+limitation observed on Windows x64 during fixture development. The same
+missing-builtin error is expected on Linux x64 because the builtin is absent
+from the shared runtime. Hosted evidence is needed for that expectation. It
+must compile successfully, then reproduce the specific missing-module error
+at runtime with exit 1 and empty stdout. A different error, oracle failure,
+timeout, missing row, regression or unexpected pass fails the job. Both tiers
+are always attempted. The Fastify compatibility follow-up
+[#806](https://github.com/nona-friends/nona/issues/806) waits outside the
+runnable harness queue for the initial hosted evidence and merged runner.
+The [resolver and interop tests](../tests/npm.test.ts)
+and [resource tests](../tests/npm-resources.test.ts) complement the real-package
+probes with negative cases and initialization semantics.
+
+Download `npm-compatibility-linux-x64` and `npm-compatibility-win32-x64`
+from the corresponding [check workflow run](https://github.com/nona-friends/nona/actions/workflows/check.yml).
+Each artifact contains `report-v1.json` (schema version 1, acceptance result,
+source commit, compiler version, fixture lock SHA-256, target, runner, Node version, installed
+versions by path, per-probe expectation, outcome, raw oracle/compile/run
+results and failure reason) and `report-v1.md` (human-readable matrix).
+Reports are uploaded on failure too, including fixture setup errors. A failure
+before checkout or Node execution can prevent report creation and fails CI.
+
+The runner records elapsed wall-clock milliseconds for each fresh compiler
+process with `NONA_CACHE=0`, and executable byte size before staging. Retain
+the first complete hosted reports for the exact source commit as cold
+baselines before changing optimizations. Compare future measurements on the
+same target, runner image, Node version, fixture lockfile and flags. A single
+measurement is a baseline observation. It has no performance threshold.
+Keep module initialization and side effects intact. Any future use of
+`sideEffects` metadata requires its own correctness tests and measured evidence.
+
+During report integration on 2026-12-21, a targeted local Windows x64 run
+(Windows 10.0.26300, Node 26.9.0, Nona 0.38.0 compiler at `44b50501`)
+produced the following cold observations. All three probes matched the oracle
+after the fixture was deleted. Hosted measurements use their own runner image.
+
+| Probe      | Cold compile (ms) | PE image (bytes) |
+| ---------- | ----------------: | ---------------: |
+| conditions |           1,171.4 |        1,721,856 |
+| transitive |           2,704.0 |        1,767,424 |
+| minimist   |           3,625.9 |        3,748,352 |
+
+The matrix above specifies the CI contract. Until both hosted reports exist
+for the submitted commit, complete hosted compatibility and baseline evidence
+remain pending. These small probes exercise particular APIs and package
+entry points. Full Vue and Angular native application and GUI acceptance is
+tracked separately in [#772](https://github.com/nona-friends/nona/issues/772).
+
+## Remaining cache acceptance
+
+[#777](https://github.com/nona-friends/nona/issues/777) remains open until
+hosted evidence and the npm-specific cache acceptance in
+[#740](https://github.com/nona-friends/nona/issues/740) are available. Use
+the persistent cache from #740 after it merges. For each case below, compare
+the warm build's outputs, diagnostics, dependency decisions and native behavior
+with a fresh cache-disabled build and the pinned Node oracle where applicable.
+Record cache hit/miss or invalidation evidence alongside time and image size.
+
+| Change between builds                                                      | Required result                                    |
+| -------------------------------------------------------------------------- | -------------------------------------------------- |
+| None                                                                       | Warm reuse of unchanged work and equivalent output |
+| Application or transitive source, JSON or embedded resource                | Invalidate affected code/data and dependencies     |
+| Lockfile or installed versions                                             | Correct package selection and cache invalidation   |
+| Install layout, nested versions, symlink/workspace realpath                | Re-resolve and invalidate affected graph entries   |
+| `package.json` metadata (`exports`, `imports`, `type`, `main`, conditions) | Re-resolve entries, preserve initialization order  |
+| Active `--conditions`                                                      | Use the newly selected entry points                |
+| Compiler version, target or compilation flags                              | No reuse of incompatible outputs                   |
+
+Include edits that add or remove a previously missing dependency, and changes
+that restore the original inputs. Exercise both ELF and PE. Independently
+shippable compatibility fixes and optimizer work should be tracked as linked
+issues under #777. Cache implementation and native application acceptance
+remain with their respective linked issues.
+
 ## Tested packages
 
-Every package below is compiled with a small program and its output compared
-with Node.js (`tests/npm.test.ts` covers the mechanisms; the package list is
-checked by hand for now):
+The following historical manual checks also compiled a small program and
+compared its output with Node.js. Their versions and API coverage vary. The
+automated report above supplies the current pinned regression evidence:
 
 acorn, ansi-styles, axios (HTTP requests to `http:` URLs), big.js, bignumber.js, chalk, classnames, commander,
 date-fns, dayjs, debug, decimal.js, deepmerge, diff, escape-html, express

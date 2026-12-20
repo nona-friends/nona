@@ -129,23 +129,60 @@ test("oracle comparison rejects mismatches, timeouts and empty successes", async
     assert.match(compare(empty, empty), /nonempty/);
 });
 
-test("only the measured Fastify failure is classified as unsupported", async () => {
-    const { outcome } = await runner();
+test("only the specific Fastify runtime failure satisfies the known limitation", async () => {
+    const { outcome, passed } = await runner();
+    const stderr =
+        "Error: Cannot find module 'node:diagnostics_channel'\nRequire stack:\n";
+    const failure = "exit 1: " + stderr.trim();
     const row = {
         name: "fastify",
+        oracle: ok,
+        compile: ok,
+        imageBytes: 1024,
+        match: false,
+        outcome: "unsupported",
+        failure: "run: " + failure,
         run: {
             status: 1,
-            stderr: "Error: Cannot find module 'node:diagnostics_channel'\nRequire stack:\n",
+            stdout: "",
+            stderr,
+            failure,
         },
     };
-    assert.equal(outcome(row, "win32-x64"), "unsupported");
-    assert.equal(outcome(row, "linux-x64"), "failed");
-    assert.equal(
-        outcome({ ...row, run: ok, match: true }, "win32-x64"),
-        "passed",
-    );
-    row.run.stderr = "another failure";
-    assert.equal(outcome(row, "win32-x64"), "failed");
+    for (const target of ["win32-x64", "linux-x64"]) {
+        const report = {
+            schemaVersion: 1,
+            target,
+            node: "26.9.0",
+            install: ok,
+            versions,
+            rows: [row],
+        };
+        assert.equal(outcome(row, target), "unsupported");
+        assert.equal(passed(report, [row.name]), true);
+        const fixed = {
+            ...row,
+            outcome: "passed",
+            run: ok,
+            match: true,
+            failure: undefined,
+        };
+        assert.equal(outcome(fixed, target), "passed");
+        for (const changed of [
+            fixed,
+            { ...row, run: { ...row.run, failure: "ETIMEDOUT" } },
+            { ...row, run: { ...row.run, stderr: "another failure" } },
+            { ...row, run: { ...row.run, stdout: "unexpected output" } },
+            { ...row, oracle: { ...ok, failure: "ETIMEDOUT" } },
+            { ...row, oracle: { ...ok, stdout: "" } },
+            { ...row, compile: { ...ok, status: 1 } },
+            { ...row, imageBytes: null },
+        ])
+            assert.equal(
+                passed({ ...report, rows: [changed] }, [row.name]),
+                false,
+            );
+    }
 });
 
 test("a successful subset cannot stand in for a complete compatibility report", async () => {
@@ -161,6 +198,7 @@ test("a successful subset cannot stand in for a complete compatibility report", 
         imageBytes: 1024,
     };
     const report = {
+        schemaVersion: 1,
         target: "linux-x64",
         node: "26.9.0",
         install: ok,
@@ -176,6 +214,8 @@ test("a successful subset cannot stand in for a complete compatibility report", 
         { node: "26.0.0" },
         { install: null },
         { target: undefined },
+        { schemaVersion: 2 },
+        { failure: "cleanup failed" },
     ])
         assert.equal(passed({ ...report, ...change }, selected), false);
     for (const change of [
@@ -191,4 +231,37 @@ test("a successful subset cannot stand in for a complete compatibility report", 
             passed({ ...report, rows: [{ ...row, ...change }] }, selected),
             false,
         );
+});
+
+test("versioned reports retain failed setup, expected rows and missing evidence", async (t) => {
+    const { runCompatibility, writeReports, probes } = await runner();
+    const dir = scratch(t);
+    const setup = process.env.NONA_NPM_COMPAT_SETUP;
+    process.env.NONA_NPM_COMPAT_SETUP = "failure";
+    let report;
+    try {
+        report = runCompatibility();
+    } finally {
+        if (setup === undefined) delete process.env.NONA_NPM_COMPAT_SETUP;
+        else process.env.NONA_NPM_COMPAT_SETUP = setup;
+    }
+    assert.equal(report.accepted, false);
+    assert.equal(report.rows.length, probes.length);
+    assert.match(report.failure, /CI prerequisite failed/);
+    report.rows.pop();
+    writeReports(report, dir);
+    const machine = JSON.parse(
+        readFileSync(join(dir, "report-v1.json"), "utf8"),
+    );
+    const human = readFileSync(join(dir, "report-v1.md"), "utf8");
+    assert.equal(machine.schemaVersion, 1);
+    assert.equal(machine.accepted, false);
+    assert.match(human, /Result: \*\*fail\*\*/);
+    assert.match(human, /CI prerequisite failed/);
+    assert.match(
+        human,
+        /node_modules\/is-odd\/node_modules\/is-number@6\.0\.0/,
+    );
+    assert.match(human, /node:diagnostics_channel/);
+    assert.match(human, /\| rxjs \|.*\| missing \|/);
 });

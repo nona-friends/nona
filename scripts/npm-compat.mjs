@@ -1,7 +1,9 @@
 // After npm run build: node scripts/npm-compat.mjs [probe ...] > report.json
-// Both tiers run by default. A failed probe remains in the report and sets exit 1.
+// Both tiers run by default. NONA_NPM_COMPAT_REPORT_DIR writes JSON and Markdown.
+// An unexpected outcome remains in the report and sets exit 1.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import {
     copyFileSync,
     cpSync,
@@ -12,7 +14,9 @@ import {
     readdirSync,
     readFileSync,
     rmSync,
+    writeFileSync,
 } from "node:fs";
+import { release } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -45,6 +49,37 @@ export const probes = [
 
 const json = (path) => JSON.parse(readFileSync(path, "utf8"));
 const pins = json(join(fixture, "package-lock.json")).packages;
+const schemaVersion = 1;
+const fastifyFailure = "Error: Cannot find module 'node:diagnostics_channel'";
+const packagePaths = {
+    "vue-reactivity": ["node_modules/@vue/reactivity"],
+    conditions: ["node_modules/nona-dual"],
+    transitive: [
+        "node_modules/is-odd",
+        "node_modules/is-number",
+        "node_modules/is-odd/node_modules/is-number",
+    ],
+};
+
+function expectedPackages(name) {
+    return Object.fromEntries(
+        (packagePaths[name] ?? ["node_modules/" + name]).map((path) => [
+            path,
+            pins[path].version,
+        ]),
+    );
+}
+
+function expectation(name) {
+    return name === "fastify" &&
+        pins["node_modules/fastify"].version === "5.8.3"
+        ? {
+              outcome: "unsupported",
+              reason: "Fastify 5.8.3 requires the unimplemented node:diagnostics_channel builtin",
+          }
+        : { outcome: "passed" };
+}
+
 const remove = (path) =>
     rmSync(path, { recursive: true, force: true, maxRetries: 3 });
 
@@ -211,12 +246,14 @@ function build(row, project, env, executable, target) {
 export function outcome(row, target) {
     if (row.match === true) return "passed";
     if (
-        target === "win32-x64" &&
+        targets.includes(target) &&
         row.name === "fastify" &&
+        row.match === false &&
         row.run?.status === 1 &&
-        row.run.stderr.startsWith(
-            "Error: Cannot find module 'node:diagnostics_channel'\n",
-        )
+        row.run.stdout === "" &&
+        row.run.stderr?.startsWith(fastifyFailure + "\n") &&
+        row.run.failure === "exit 1: " + row.run.stderr.trim() &&
+        row.failure === "run: " + row.run.failure
     )
         return "unsupported";
     return "failed";
@@ -233,19 +270,33 @@ export function runCompatibility(names = probes) {
     const rows = names.map((name) => ({
         name,
         tier: core.includes(name) ? 1 : 2,
+        packages: expectedPackages(name),
+        expected: expectation(name),
         oracle: null,
         compile: null,
         imageBytes: null,
         run: null,
         match: null,
     }));
-    const report = { target, node: process.versions.node, rows };
-    const work = join(root, "work");
-    mkdirSync(work, { recursive: true });
-    const temp = mkdtempSync(join(work, "npm-compat-"));
-    const project = join(temp, "project");
-    const output = (row) =>
-        join(temp, row.name, target === "win32-x64" ? "app.exe" : "app");
+    const report = {
+        schemaVersion,
+        target,
+        node: process.versions.node,
+        compilerVersion: json(join(root, "package.json")).version,
+        sourceCommit: process.env.GITHUB_SHA ?? null,
+        fixtureLockSha256: createHash("sha256")
+            .update(readFileSync(join(fixture, "package-lock.json")))
+            .digest("hex"),
+        runner: {
+            environment: process.env.RUNNER_ENVIRONMENT ?? "local",
+            image: process.env.ImageOS ?? null,
+            imageVersion: process.env.ImageVersion ?? null,
+            osRelease: release(),
+        },
+        cache: "disabled",
+        rows,
+    };
+    let temp;
     const env = {
         ...process.env,
         NODE_OPTIONS: "",
@@ -255,12 +306,27 @@ export function runCompatibility(names = probes) {
         TZ: "UTC",
     };
     try {
+        assert(
+            !process.env.NONA_NPM_COMPAT_SETUP ||
+                process.env.NONA_NPM_COMPAT_SETUP === "success",
+            "CI prerequisite failed: " + process.env.NONA_NPM_COMPAT_SETUP,
+        );
         assert.equal(
             report.node,
             oracleVersion,
             "Run with Node " + oracleVersion,
         );
         assert(targets.includes(target), "Unsupported host: " + target);
+        if (process.env.NONA_NPM_COMPAT_TARGET) {
+            assert.equal(target, process.env.NONA_NPM_COMPAT_TARGET);
+            assert.equal(report.runner.environment, "github-hosted");
+        }
+        const work = join(root, "work");
+        mkdirSync(work, { recursive: true });
+        temp = mkdtempSync(join(work, "npm-compat-"));
+        const project = join(temp, "project");
+        const output = (row) =>
+            join(temp, row.name, target === "win32-x64" ? "app.exe" : "app");
         report.install = install(project, env);
         if (report.install.failure) throw new Error(report.install.failure);
         report.versions = verifyVersions(project);
@@ -297,14 +363,22 @@ export function runCompatibility(names = probes) {
         report.failure = error.message;
         for (const row of rows) row.failure ??= "setup: " + error.message;
     } finally {
-        remove(temp);
+        if (temp) {
+            try {
+                remove(temp);
+            } catch (error) {
+                report.failure ??= "cleanup: " + error.message;
+            }
+        }
     }
     for (const row of rows) row.outcome = outcome(row, target);
+    report.accepted = passed(report, names);
     return report;
 }
 
 export function passed(report, names = probes) {
     return (
+        report.schemaVersion === schemaVersion &&
         !report.failure &&
         targets.includes(report.target) &&
         report.node === oracleVersion &&
@@ -315,30 +389,109 @@ export function passed(report, names = probes) {
         ) &&
         names.length > 0 &&
         new Set(names).size === names.length &&
-        report.rows?.length === names.length &&
+        Array.isArray(report.rows) &&
+        report.rows.length === names.length &&
         names.every((name, index) => {
             const row = report.rows[index];
             return (
                 probes.includes(name) &&
                 row?.name === name &&
-                !row.failure &&
-                row.outcome === "passed" &&
-                row.match === true &&
                 row.compile?.status === 0 &&
                 !row.compile.failure &&
+                Number.isFinite(row.compile.durationMs) &&
                 row.compile.durationMs > 0 &&
+                Number.isSafeInteger(row.imageBytes) &&
                 row.imageBytes > 0 &&
                 row.oracle &&
-                row.run &&
-                !compare(row.oracle, row.run)
+                !compare(row.oracle, row.oracle) &&
+                row.outcome === expectation(name).outcome &&
+                row.outcome === outcome(row, report.target) &&
+                (row.outcome === "unsupported" ||
+                    (!row.failure && row.run && !compare(row.oracle, row.run)))
             );
         })
+    );
+}
+
+export function markdownReport(report, names = probes) {
+    const cell = (value) =>
+        String(value ?? "—")
+            .replace(/\|/g, "\\|")
+            .replace(/\r?\n/g, "<br>");
+    const status = (result) =>
+        result
+            ? result.failure
+                ? `failed (exit ${result.status ?? "unavailable"})`
+                : `exit ${result.status}`
+            : "not run";
+    const lines = [
+        "# npm compatibility report v" + report.schemaVersion,
+        "",
+        `Target **${report.target}** · Node **${report.node}** · Nona **${report.compilerVersion}**`,
+        `Source commit: ${report.sourceCommit ?? "local checkout"}`,
+        `Fixture lock SHA-256: ${report.fixtureLockSha256}`,
+        `Runner: ${report.runner.environment}, ${report.runner.image ?? report.runner.osRelease} ${report.runner.imageVersion ?? ""}`,
+        `Compiler cache: ${report.cache}. Result: **${passed(report, names) ? "pass" : "fail"}**.`,
+        "",
+        `Fixture install: ${status(report.install)}. ${cell(report.failure ?? report.install?.failure ?? "")}`,
+        "",
+        "| Probe | Pinned packages | Tier | Oracle | Compile | Native | Cold compile (ms) | Image (bytes) | Expected | Actual | Reason |",
+        "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |",
+    ];
+    for (const name of names) {
+        const row = report.rows?.find((row) => row.name === name);
+        const expected = expectation(name);
+        lines.push(
+            "| " +
+                [
+                    name,
+                    Object.entries(expectedPackages(name))
+                        .map(([path, version]) => path + "@" + version)
+                        .join("; "),
+                    row?.tier,
+                    status(row?.oracle),
+                    status(row?.compile),
+                    status(row?.run),
+                    row?.compile?.durationMs?.toFixed(1),
+                    row?.imageBytes,
+                    expected.outcome,
+                    row?.outcome ?? "missing",
+                    [expected.reason, row?.failure].filter(Boolean).join("; "),
+                ]
+                    .map(cell)
+                    .join(" | ") +
+                " |",
+        );
+    }
+    lines.push(
+        "",
+        "The JSON report contains all installed versions by path, raw process outputs and timings.",
+        "",
+    );
+    return lines.join("\n");
+}
+
+export function writeReports(report, directory, names = probes) {
+    mkdirSync(directory, { recursive: true });
+    writeFileSync(
+        join(directory, "report-v1.json"),
+        JSON.stringify(
+            { ...report, accepted: passed(report, names) },
+            null,
+            2,
+        ) + "\n",
+    );
+    writeFileSync(
+        join(directory, "report-v1.md"),
+        markdownReport(report, names),
     );
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === script) {
     const names = process.argv.length > 2 ? process.argv.slice(2) : probes;
     const report = runCompatibility(names);
+    if (process.env.NONA_NPM_COMPAT_REPORT_DIR)
+        writeReports(report, process.env.NONA_NPM_COMPAT_REPORT_DIR, names);
     console.log(JSON.stringify(report, null, 2));
     if (!passed(report, names)) process.exitCode = 1;
 }

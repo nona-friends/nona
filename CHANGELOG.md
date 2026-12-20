@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Run pinned npm package compatibility probes on hosted Linux and Windows x64
+  against Node.js 26.9.0. Publish JSON and Markdown evidence with cold compile
+  times, executable sizes, expected limitations and regression results
+  ([#777](https://github.com/nona-friends/nona/issues/777)).
+
 - Embed individual UTF-8 files and binary buffers with static `nona:text:`
   and `nona:bytes:` imports from relative paths or public package subpaths
   ([#777](https://github.com/nona-friends/nona/issues/777)).

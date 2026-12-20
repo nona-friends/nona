@@ -102,6 +102,50 @@ jobs:
             - run: npm run build
             - name: Verify DNS callback contracts and existing net behavior
               run: node --test --test-concurrency=1 dist/tests/dns.test.js dist/tests/net.test.js dist/tests/net-send-source.test.js
+    npm-compatibility:
+        # Clean pinned installs and standalone native images on the two x64 hosts.
+        name: npm compatibility (${{ matrix.target }})
+        runs-on: ${{ matrix.os }}
+        timeout-minutes: 85
+        strategy:
+            fail-fast: false
+            max-parallel: 1
+            matrix:
+                include:
+                    - os: ubuntu-latest
+                      target: linux-x64
+                    - os: windows-latest
+                      target: win32-x64
+        steps:
+            - uses: actions/checkout@v4
+            - name: Verify GitHub-hosted x64 runner
+              shell: bash
+              run: |
+                  test '${{ runner.environment }}' = github-hosted
+                  test "$RUNNER_ARCH" = X64
+            - uses: actions/setup-node@v4
+              with:
+                  node-version: ${{ env.NODE_VERSION }}
+                  architecture: x64
+                  cache: npm
+            - run: npm ci
+            - run: npm run build
+            # The runner copies the locked fixture, runs npm ci there, compiles
+            # each probe directly and removes the install before native execution.
+            - name: Run pinned compatibility probes and record cold baselines
+              if: always()
+              run: node scripts/npm-compat.mjs
+              env:
+                  RUNNER_ENVIRONMENT: ${{ runner.environment }}
+                  NONA_NPM_COMPAT_SETUP: ${{ job.status }}
+                  NONA_NPM_COMPAT_TARGET: ${{ matrix.target }}
+                  NONA_NPM_COMPAT_REPORT_DIR: work/npm-compatibility-evidence
+            - uses: actions/upload-artifact@v4
+              if: always()
+              with:
+                  name: npm-compatibility-${{ matrix.target }}
+                  path: work/npm-compatibility-evidence/
+                  if-no-files-found: error
     postgres:
         # Required real-package ELF integration (#665); never runs on the owner's PC.
         runs-on: ubuntu-latest
