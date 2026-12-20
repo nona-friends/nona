@@ -1,0 +1,758 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import {
+    mkdtempSync,
+    mkdirSync,
+    writeFileSync,
+    readFileSync,
+    rmSync,
+} from "node:fs";
+import { resolve, join } from "node:path";
+import { pathToFileURL } from "node:url";
+import { spawnSync } from "node:child_process";
+
+const audit = await import(
+    pathToFileURL(resolve("scripts/test262-audit-helpers.mjs")).href
+);
+const metadata = (text = "") => audit.parseMetadata(`/*---\n${text}\n---*/\n`);
+
+test("frontmatter handles YAML block/flow lists, comments and reordered negatives", () => {
+    const m = metadata(
+        `description: >\n  flags: [raw] is prose\nfeatures:\n  - 'regexp-match-indices' # supported\nincludes: [\"assert.js\",\n  propertyHelper.js]\nnegative: {type: SyntaxError, phase: parse}\nflags:\n  - onlyStrict`,
+    );
+    assert.deepEqual(m.features, ["regexp-match-indices"]);
+    assert.deepEqual(m.includes, ["assert.js", "propertyHelper.js"]);
+    assert.deepEqual(m.negative, { type: "SyntaxError", phase: "parse" });
+    assert.deepEqual(audit.variants(m), ["strict"]);
+    assert.deepEqual(audit.variants(metadata("flags: [module, onlyStrict]")), [
+        "module",
+    ]);
+});
+
+test("invalid frontmatter fails closed rather than silently losing selection metadata", () => {
+    for (const text of [
+        "flags: [module\n",
+        "flags: [raw]\nflags: [module]",
+        "negative: {phase: parse}",
+        "negative: null",
+        "flags: [onlyStrict, noStrict]",
+        "includes: [../escape.js]",
+        "flags: [futureFlag]",
+    ])
+        assert.throws(() => metadata(text));
+    assert.throws(() => audit.parseMetadata("var x = 1;"));
+});
+
+test("all required source variants are enumerated", () => {
+    for (const [flags, expected] of [
+        [[], ["sloppy", "strict"]],
+        [["noStrict"], ["sloppy"]],
+        [["onlyStrict"], ["strict"]],
+        [["module"], ["module"]],
+        [["raw"], ["raw"]],
+        [["async"], ["sloppy", "strict"]],
+    ])
+        assert.deepEqual(audit.variants({ flags }), expected);
+});
+
+test("supported additions stay selected and every filtered variant retains its reasons", () => {
+    const paths = [
+        "language/root.js",
+        "built-ins/root.js",
+        "built-ins/Atomics/a.js",
+        "annexB/root.js",
+        "intl402/root.js",
+    ];
+    const source = Buffer.from(
+        "/*---\nfeatures: [WeakRef, regexp-match-indices, regexp-v-flag, well-formed-unicode-strings, String.prototype.replaceAll, change-array-by-copy, Array.fromAsync, arbitrary-module-namespace-names, promise-with-resolvers]\n---*/\n",
+    );
+    const rows = audit.selectCases(paths, () => source, {});
+    assert.equal(rows.length, 10);
+    assert.ok(rows.every((row: any) => row.reasons.length === 0));
+    assert.equal(
+        rows.find((row: any) => row.path.startsWith("intl402/")).category,
+        "intl402",
+    );
+    assert.equal(
+        rows.find((row: any) => row.path.includes("Atomics/")).category,
+        "Atomics",
+    );
+    const excluded = audit.selectCases(
+        ["language/root.js"],
+        () =>
+            Buffer.from(
+                "/*---\nfeatures: [Temporal, IsHTMLDDA]\nflags: [CanBlockIsFalse]\n---*/",
+            ),
+        { pathFilter: "other", excludePathFilters: ["root.js"] },
+    );
+    assert.deepEqual(
+        excluded[0].reasons.map((r: any) => r.kind),
+        ["path", "path", "feature", "host", "host"],
+    );
+});
+
+test("raw and strict sources retain the original source bytes", () => {
+    const bytes = Buffer.from(
+        '\ufeff/*---\nflags: [raw]\n---*/\r\n// x\rvar text = "\u2028";\r\n',
+    );
+    assert.deepEqual(audit.prepareSource(bytes, "raw", "IGNORED"), bytes);
+    const strict = audit.prepareSource(bytes, "strict", "var harness = 1;");
+    assert.ok(strict.subarray(-bytes.length).equals(bytes));
+    assert.ok(strict.toString().startsWith('"use strict";\n'));
+});
+
+test("negative parse success requires only attributable syntax diagnostics", () => {
+    const expected = { phase: "parse", type: "SyntaxError" };
+    assert.equal(
+        audit.compileOutcome(expected, {
+            ok: false,
+            diagnostics: [{ code: "E_SYNTAX" }],
+        }).outcome,
+        "pass",
+    );
+    for (const code of ["E_INTERNAL", "E_MODULE", "E_FFI_STATIC", "E_BIND"])
+        assert.notEqual(
+            audit.compileOutcome(expected, {
+                ok: false,
+                diagnostics: [{ code }],
+            }).outcome,
+            "pass",
+        );
+    assert.equal(
+        audit.compileOutcome(expected, {
+            ok: false,
+            diagnostics: [{ code: "E_LEX" }, { code: "E_INTERNAL" }],
+        }).outcome,
+        "crash",
+    );
+    assert.equal(audit.compileOutcome(expected, { ok: true }).outcome, "fail");
+    assert.notEqual(
+        audit.compileOutcome(
+            { phase: "runtime", type: "SyntaxError" },
+            { ok: false, diagnostics: [{ code: "E_SYNTAX" }] },
+        ).outcome,
+        "pass",
+    );
+    assert.notEqual(
+        audit.compileOutcome(
+            { phase: "parse", type: "ReferenceError" },
+            { ok: false, diagnostics: [{ code: "E_SYNTAX" }] },
+        ).outcome,
+        "pass",
+    );
+    assert.notEqual(
+        audit.compileOutcome(expected, {
+            ok: false,
+            entryFile: "entry.js",
+            diagnostics: [{ code: "E_SYNTAX", file: "dependency.js" }],
+        }).outcome,
+        "pass",
+    );
+});
+
+test("runtime results require typed uncaught completion rather than text resembling an error", () => {
+    const expected = { phase: "runtime", type: "TypeError" };
+    const run = { status: 1, stdout: "", stderr: "TypeError: something" };
+    assert.equal(
+        audit.runtimeOutcome(expected, false, run, "token").outcome,
+        "fail",
+    );
+    assert.equal(
+        audit.runtimeOutcome(
+            expected,
+            false,
+            { ...run, stdout: "token:throw:TypeError\n" },
+            "token",
+        ).outcome,
+        "fail",
+    );
+    assert.equal(
+        audit.runtimeOutcome(
+            expected,
+            false,
+            { ...run, stdout: "token:ready\ntoken:throw:TypeError\n" },
+            "token",
+        ).outcome,
+        "pass",
+    );
+    assert.notEqual(
+        audit.runtimeOutcome(
+            expected,
+            false,
+            { ...run, stdout: "token:throw:TypeError\ntoken:ready\n" },
+            "token",
+        ).outcome,
+        "pass",
+    );
+    assert.equal(
+        audit.runtimeOutcome(
+            expected,
+            false,
+            { ...run, stdout: "token:throw:RangeError\n" },
+            "token",
+        ).outcome,
+        "fail",
+    );
+    assert.notEqual(
+        audit.runtimeOutcome(
+            expected,
+            false,
+            { ...run, status: 0, stdout: "token:throw:TypeError\n" },
+            "token",
+        ).outcome,
+        "pass",
+    );
+    assert.equal(
+        audit.runtimeOutcome(
+            expected,
+            false,
+            { ...run, status: 0xc0000005, stdout: "token:throw:TypeError\n" },
+            "token",
+        ).outcome,
+        "crash",
+    );
+});
+
+test("async success requires exactly one successful completion and successful process exit", () => {
+    const result = (stdout: string, status = 0) =>
+        audit.runtimeOutcome(
+            undefined,
+            true,
+            { stdout, stderr: "", status },
+            "t",
+        ).outcome;
+    assert.equal(result("t:done\n"), "pass");
+    for (const output of [
+        "",
+        "t:done\nt:done\n",
+        "t:done\nt:async-failure:TypeError\n",
+        "prefix t:done suffix\n",
+    ])
+        assert.equal(result(output), "fail");
+    assert.equal(result("t:done\n", 1), "fail");
+    for (const stdout of [
+        "t:ready\nt:async-failure:Error\nt:throw:TypeError\n",
+        "t:ready\nt:done\nt:done\nt:throw:TypeError\n",
+    ])
+        assert.equal(
+            audit.runtimeOutcome(
+                { phase: "runtime", type: "TypeError" },
+                true,
+                { status: 1, stdout },
+                "t",
+            ).outcome,
+            "fail",
+        );
+});
+
+test("an actually invoked unavailable host capability cannot become a negative pass", () => {
+    const run = {
+        status: 1,
+        stdout: "t:ready\nt:adapter:evalScript\nt:throw:EvalError\n",
+        stderr: "",
+    };
+    const result = audit.runtimeOutcome(
+        { phase: "runtime", type: "EvalError" },
+        false,
+        run,
+        "t",
+    );
+    assert.equal(result.outcome, "skip");
+    assert.equal(result.reasonKind, "adapter");
+});
+
+test("output capture limits are explicit adapter limitations rather than negative passes or crashes", () => {
+    const run = {
+        status: null,
+        signal: "SIGTERM",
+        error: "output limit",
+        errorCode: "ENOBUFS",
+        stdout: "partial",
+    };
+    for (const result of [
+        audit.compileOutcome({ phase: "parse", type: "SyntaxError" }, run),
+        audit.runtimeOutcome(
+            { phase: "runtime", type: "TypeError" },
+            false,
+            run,
+            "t",
+        ),
+    ]) {
+        assert.equal(result.outcome, "skip");
+        assert.equal(result.reasonKind, "adapter");
+    }
+});
+
+test("compilation and execution processes are separately bounded and retain partial output", () => {
+    for (const phase of ["compile", "runtime"]) {
+        const run = audit.boundedProcess(
+            process.execPath,
+            ["-e", "console.log('started');setInterval(()=>{},1000)"],
+            { timeout: 2000 },
+        );
+        assert.equal(run.timedOut, true);
+        assert.match(run.stdout, /started/);
+        const outcome =
+            phase === "compile"
+                ? audit.compileOutcome(undefined, run)
+                : audit.runtimeOutcome(undefined, false, run, "t");
+        assert.equal(outcome.outcome, "timeout");
+        assert.equal(outcome.phase, phase);
+    }
+});
+
+test("resume rejects different provenance, unknown cases and duplicate results", () => {
+    const header = { schema: 1, identity: "frozen" };
+    const cases = [{ id: "language/a.js#strict" }];
+    assert.equal(
+        audit.resumeResults(
+            header,
+            cases,
+            JSON.stringify(header) +
+                '\n{"id":"language/a.js#strict","outcome":"pass"}\n',
+        ).size,
+        1,
+    );
+    for (const log of [
+        JSON.stringify({ ...header, identity: "other" }) + "\n",
+        JSON.stringify(header) + '\n{"id":"unknown","outcome":"pass"}\n',
+        JSON.stringify(header) +
+            '\n{"id":"language/a.js#strict","outcome":"pass"}\n{"id":"language/a.js#strict","outcome":"pass"}\n',
+    ])
+        assert.throws(() => audit.resumeResults(header, cases, log));
+});
+
+test("frozen evidence rejects changed inputs or settings before replacing retained files", () => {
+    const dir = mkdtempSync(resolve("work-test262-evidence-"));
+    try {
+        const config = {
+            roots: ["language"],
+            unsupportedPaths: [],
+            unsupportedFeatures: [],
+            hostFeatures: {},
+        };
+        const bytes = Buffer.from("/*---\n---*/\nvar x=1;\r\n");
+        const source = {
+            revision: "pin",
+            blobs: { "test/language/root.js": "oid" },
+            materialize(snapshot: string) {
+                mkdirSync(join(snapshot, "test/language"), { recursive: true });
+                writeFileSync(join(snapshot, "test/language/root.js"), bytes);
+                return { "test/language/root.js": audit.sha256(bytes) };
+            },
+        };
+        const base = {
+            config,
+            test262: { revision: source.revision, blobs: source.blobs },
+            settings: { runtimeTimeout: 1000 },
+        };
+        const progress = join(dir, "progress");
+        const first = audit.prepareEvidence(dir, progress, source, base, {});
+        assert.equal(first.cases.length, 2);
+        const manifest = readFileSync(join(dir, "manifest.json"));
+        assert.equal(
+            audit.prepareEvidence(dir, progress, source, base, {}).header
+                .identity,
+            first.header.identity,
+        );
+        assert.throws(() =>
+            audit.prepareEvidence(
+                dir,
+                progress,
+                source,
+                { ...base, settings: { runtimeTimeout: 2000 } },
+                {},
+            ),
+        );
+        assert.deepEqual(readFileSync(join(dir, "manifest.json")), manifest);
+        writeFileSync(join(dir, "sources/test/language/root.js"), "changed");
+        assert.throws(() =>
+            audit.prepareEvidence(dir, progress, source, base, {}),
+        );
+        assert.equal(
+            readFileSync(join(dir, "sources/test/language/root.js"), "utf8"),
+            "changed",
+        );
+    } finally {
+        rmSync(dir, { recursive: true, force: true });
+    }
+});
+
+test("orphaned and incompatible reports are rejected before replacing retained evidence", () => {
+    const dir = mkdtempSync(resolve("work-test262-report-"));
+    try {
+        const report = join(dir, "report.json"),
+            evidence = join(dir, "inputs"),
+            progress = join(dir, "progress");
+        const retained =
+            '{"identity":"previous","results":[{"outcome":"pass"}]}\n';
+        writeFileSync(report, retained);
+        assert.throws(
+            () =>
+                audit.prepareEvidence(
+                    evidence,
+                    progress,
+                    { blobs: {} },
+                    {},
+                    {},
+                    report,
+                ),
+            /report/,
+        );
+        assert.equal(readFileSync(report, "utf8"), retained);
+        mkdirSync(evidence, { recursive: true });
+        writeFileSync(
+            join(evidence, "manifest.json"),
+            JSON.stringify({ header: { identity: "different" } }),
+        );
+        writeFileSync(progress, "{}");
+        assert.throws(
+            () =>
+                audit.prepareEvidence(
+                    evidence,
+                    progress,
+                    { blobs: {} },
+                    {},
+                    {},
+                    report,
+                ),
+            /report/,
+        );
+        assert.equal(readFileSync(report, "utf8"), retained);
+    } finally {
+        rmSync(dir, { recursive: true, force: true });
+    }
+});
+
+test("toolchain snapshots keep verified compiler bytes stable across later local rebuilds", () => {
+    const dir = mkdtempSync(resolve("work-test262-toolchain-"));
+    try {
+        const source = join(dir, "source"),
+            frozen = join(dir, "frozen");
+        mkdirSync(join(source, "dist/src"), { recursive: true });
+        writeFileSync(
+            join(source, "dist/src/compiler.js"),
+            "verified compiler",
+        );
+        const hashes = {
+            "dist/src/compiler.js": audit.sha256("verified compiler"),
+        };
+        audit.freezeToolchain(source, frozen, hashes);
+        writeFileSync(join(source, "dist/src/compiler.js"), "rebuilt compiler");
+        audit.freezeToolchain(source, frozen, hashes);
+        assert.equal(
+            readFileSync(join(frozen, "dist/src/compiler.js"), "utf8"),
+            "verified compiler",
+        );
+        assert.throws(() =>
+            audit.freezeToolchain(source, join(dir, "new"), hashes),
+        );
+        writeFileSync(
+            join(frozen, "dist/src/compiler.js"),
+            "changed frozen compiler",
+        );
+        assert.throws(() => audit.freezeToolchain(source, frozen, hashes));
+    } finally {
+        rmSync(dir, { recursive: true, force: true });
+    }
+});
+
+test("pinned Git sources use original blobs despite working-tree newline conversion", () => {
+    const dir = mkdtempSync(resolve("work-test262-source-"));
+    const git = (...args: string[]) => {
+        const r = spawnSync("git", ["-C", dir, ...args], { encoding: "utf8" });
+        assert.equal(r.status, 0, r.stderr);
+        return r.stdout.trim();
+    };
+    try {
+        git("init", "-q");
+        git("config", "core.autocrlf", "false");
+        mkdirSync(join(dir, "test/language"), { recursive: true });
+        mkdirSync(join(dir, "harness"));
+        const bytes = Buffer.from("/*---\n---*/\nvar x=1;\r// exact\r\n");
+        writeFileSync(join(dir, "test/language/root.js"), bytes);
+        writeFileSync(join(dir, "harness/sta.js"), "// harness\n");
+        git("add", ".");
+        git(
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=test@example.invalid",
+            "commit",
+            "-qm",
+            "fixture",
+        );
+        const pin = git("rev-parse", "HEAD");
+        const source = audit.gitSources(dir, pin);
+        assert.deepEqual(source.read("test/language/root.js"), bytes);
+        const snapshot = join(dir, "snapshot");
+        const hashes = source.materialize(snapshot);
+        assert.deepEqual(
+            readFileSync(join(snapshot, "test/language/root.js")),
+            bytes,
+        );
+        assert.equal(hashes["test/language/root.js"], audit.sha256(bytes));
+        writeFileSync(join(dir, "test/language/root.js"), "unverified");
+        assert.deepEqual(source.read("test/language/root.js"), bytes);
+        assert.throws(() => audit.gitSources(dir, pin));
+        assert.throws(() => source.read("test/missing.js"));
+        assert.ok(
+            readFileSync(join(dir, "test/language/root.js")).equals(
+                Buffer.from("unverified"),
+            ),
+        );
+    } finally {
+        rmSync(dir, { recursive: true, force: true });
+    }
+});
+
+test("compiler build verification rejects changed sources and emitted code", () => {
+    const dir = mkdtempSync(resolve("work-test262-build-"));
+    try {
+        mkdirSync(join(dir, "src"));
+        mkdirSync(join(dir, "scripts"));
+        mkdirSync(join(dir, "dist/src"), { recursive: true });
+        for (const path of [
+            "src/compiler.ts",
+            "dist/src/compiler.js",
+            "package.json",
+            "package-lock.json",
+            "tsconfig.json",
+            "scripts/build.mjs",
+            "scripts/lib-sources.mjs",
+        ])
+            writeFileSync(join(dir, path), "original");
+        const stamp = audit.buildProvenance(dir);
+        // Non-Git builds are permitted for normal builds but not audit evidence.
+        assert.equal(stamp.revision, null);
+        assert.throws(() => audit.verifyBuild(dir, stamp));
+        const git = (...args: string[]) => {
+            const run = spawnSync("git", ["-C", dir, ...args], {
+                encoding: "utf8",
+            });
+            assert.equal(run.status, 0, run.stderr);
+        };
+        git("init", "-q");
+        git("add", ".");
+        git(
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=test@example.invalid",
+            "commit",
+            "-qm",
+            "fixture",
+        );
+        const verified = audit.buildProvenance(dir);
+        audit.verifyBuild(dir, verified);
+        writeFileSync(join(dir, "src/compiler.ts"), "changed");
+        assert.throws(() => audit.verifyBuild(dir, verified));
+        writeFileSync(join(dir, "src/compiler.ts"), "original");
+        writeFileSync(join(dir, "dist/src/compiler.js"), "changed");
+        assert.throws(() => audit.verifyBuild(dir, verified));
+    } finally {
+        rmSync(dir, { recursive: true, force: true });
+    }
+});
+
+test("AOT agent extraction refuses partial programs while preserving filtered mode", async () => {
+    const host = await import(
+        pathToFileURL(resolve("scripts/test262-host.mjs")).href
+    );
+    const source =
+        '$262.agent.start("static"); $262.agent.start(String("dynamic"));';
+    assert.deepEqual(host.agentSources(source), ["static"]);
+    assert.throws(() => host.agentSources(source, true), /statically/);
+    assert.deepEqual(host.agentSources('$262.agent.start("static");', true), [
+        "static",
+    ]);
+});
+
+test("isolated compiler rejects a changed input manifest before compiling", () => {
+    const dir = mkdtempSync(resolve("work-test262-manifest-"));
+    try {
+        // Start the retained executable and modules, not the live checkout.
+        const frozen = join(dir, "toolchain");
+        const nodeName = process.platform === "win32" ? "node.exe" : "node";
+        const outputs = JSON.parse(
+            readFileSync(resolve("dist/test262-build.json"), "utf8"),
+        ).outputs;
+        const hashes = {
+            ...outputs,
+            ...audit.treeHashes(resolve("."), "node_modules/yaml"),
+            "package.json": audit.sha256(readFileSync(resolve("package.json"))),
+            [nodeName]: audit.sha256(readFileSync(process.execPath)),
+        };
+        for (const name of [
+            "test262-audit-compile.mjs",
+            "test262-audit-helpers.mjs",
+            "test262-audit-config.mjs",
+            "test262-host.mjs",
+        ])
+            hashes["scripts/" + name] = audit.sha256(
+                readFileSync(resolve("scripts", name)),
+            );
+        audit.freezeToolchain(resolve("."), frozen, hashes, {
+            [nodeName]: process.execPath,
+        });
+        writeFileSync(join(dir, "files.json"), "{}");
+        writeFileSync(
+            join(dir, "request.json"),
+            JSON.stringify({
+                filesPath: join(dir, "files.json"),
+                filesHash: audit.sha256("different"),
+            }),
+        );
+        const run = audit.boundedProcess(
+            join(frozen, nodeName),
+            [
+                join(frozen, "scripts/test262-audit-compile.mjs"),
+                join(dir, "request.json"),
+            ],
+            { timeout: 10000 },
+        );
+        assert.notEqual(run.status, 0);
+        assert.match(run.stderr, /Changed audit input manifest/);
+    } finally {
+        rmSync(dir, {
+            recursive: true,
+            force: true,
+            maxRetries: 10,
+            retryDelay: 100,
+        });
+    }
+});
+
+test("isolated adapter executes scripts, modules, raw bytes, async and typed negatives", () => {
+    const dir = mkdtempSync(resolve("work-test262-worker-"));
+    try {
+        mkdirSync(join(dir, "test/language"), { recursive: true });
+        mkdirSync(join(dir, "harness"));
+        const files: Record<string, string> = {};
+        const put = (path: string, text: string) => {
+            writeFileSync(join(dir, path), text);
+            files[path] = audit.sha256(text);
+        };
+        put(
+            "harness/assert.js",
+            "function assert(value){if(!value)throw new Error('assertion failed')}\n",
+        );
+        put("harness/sta.js", "// synthetic harness\n");
+        put(
+            "harness/doneprintHandle.js",
+            "function $DONE(error){print(error?'Test262:AsyncTestFailure:'+error:'Test262:AsyncTestComplete')}\n",
+        );
+        put("test/language/value_FIXTURE.js", "export const value = {};\n");
+        const fixtures = [
+            {
+                text: '"use strict";assert((function(){return this})()===undefined);',
+                variant: "sloppy",
+                outcome: "pass",
+            },
+            {
+                text: "assert((function(){return this})()===globalThis);",
+                variant: "sloppy",
+                outcome: "pass",
+            },
+            {
+                text: "assert((function(){return this})()===undefined);",
+                variant: "strict",
+                outcome: "pass",
+            },
+            {
+                text: "Promise.resolve().then(function(){$DONE()});",
+                flags: ["async"],
+                outcome: "pass",
+            },
+            {
+                text: "throw new TypeError('expected');",
+                negative: { phase: "runtime", type: "TypeError" },
+                outcome: "pass",
+            },
+            {
+                text: "let = ;",
+                negative: { phase: "parse", type: "SyntaxError" },
+                outcome: "pass",
+            },
+            {
+                text: "#! raw source\n/*---\nflags: [raw]\n---*/\nvar x = 1;\r\n",
+                variant: "raw",
+                outcome: "pass",
+            },
+            {
+                text: "import {value} from './value_FIXTURE.js';import {value as other} from './value_FIXTURE.js';assert(value===other);assert((function(){return this})()===undefined);",
+                variant: "module",
+                outcome: "pass",
+            },
+        ];
+        for (const [i, f] of fixtures.entries()) {
+            put("test/language/case.js", f.text);
+            writeFileSync(join(dir, "files.json"), JSON.stringify(files));
+            const image = join(
+                dir,
+                process.platform === "win32" ? "case.exe" : "case",
+            );
+            const result = join(dir, "compiled.json");
+            const request = join(dir, "request.json");
+            const row = {
+                path: "language/case.js",
+                variant: f.variant ?? "sloppy",
+                metadata: {
+                    flags: f.flags ?? [],
+                    includes: [],
+                    negative: f.negative,
+                },
+            };
+            writeFileSync(
+                request,
+                JSON.stringify({
+                    row,
+                    snapshot: dir,
+                    filesPath: join(dir, "files.json"),
+                    filesHash: audit.sha256(
+                        readFileSync(join(dir, "files.json")),
+                    ),
+                    options: {
+                        target:
+                            process.platform === "win32"
+                                ? "win32-x64"
+                                : "linux-x64",
+                        unhandledRejections: "ignore",
+                    },
+                    token: "fixture",
+                    image,
+                    result,
+                }),
+            );
+            const compilation = audit.boundedProcess(
+                process.execPath,
+                [resolve("scripts/test262-audit-compile.mjs"), request],
+                { timeout: 120000 },
+            );
+            assert.equal(compilation.status, 0, JSON.stringify(compilation));
+            const compiled = JSON.parse(readFileSync(result, "utf8"));
+            let actual = audit.compileOutcome(f.negative, compiled);
+            if (!actual) {
+                const run = audit.boundedProcess(image, [], { timeout: 5000 });
+                actual = audit.runtimeOutcome(
+                    f.negative,
+                    (f.flags ?? []).includes("async"),
+                    run,
+                    "fixture",
+                );
+                assert.equal(
+                    actual.outcome,
+                    f.outcome,
+                    `fixture ${i}: ${JSON.stringify({ compiled, run, actual })}`,
+                );
+            } else
+                assert.equal(
+                    actual.outcome,
+                    f.outcome,
+                    `fixture ${i}: ${JSON.stringify(compiled)}`,
+                );
+        }
+    } finally {
+        rmSync(dir, { recursive: true, force: true });
+    }
+});

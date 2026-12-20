@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Add an opt-in supported-contract Test262 execution adapter with YAML metadata,
+  strict/script/module/raw variants, reasoned exclusions, verified source/build
+  provenance and separately bounded compiler/runtime processes. Preserve the
+  existing filtered CI mode; no current full-audit totals are claimed
+  ([#739](https://github.com/nona-friends/nona/issues/739)).
+
 - Preserve filtered v0.8.0 Test262 evidence and document the unfinished audit
   status, comparison limits and future audit procedure as partial work; #739
   remains open, and current Linux/Windows and separate Intl measurements remain

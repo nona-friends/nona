@@ -3,6 +3,7 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { generateLibSources } from "./lib-sources.mjs";
+import { buildProvenance } from "./test262-audit-helpers.mjs";
 
 const projectRoot = dirname(dirname(fileURLToPath(import.meta.url)));
 // Keep both the Node compiler and browser compiler on the same package version.
@@ -47,4 +48,9 @@ writeFileSync(
     join(outputDirectory, "cli.js"),
     "import './src/cli.js';\n",
     "utf8",
+);
+// Audit mode verifies both build inputs and emitted compiler/runtime bytes.
+writeFileSync(
+    join(outputDirectory, "test262-build.json"),
+    JSON.stringify(buildProvenance(projectRoot), null, 2) + "\n",
 );

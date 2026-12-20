@@ -1,5 +1,83 @@
 # Test262 baseline
 
+## Supported-contract execution adapter
+
+Issue #739 step 1 adds an explicit `TEST262_MODE=supported-contract` mode to
+`scripts/test262-smoke.mjs`. Default smoke/filtered CI behavior is unchanged.
+The shell and PowerShell audit wrappers still select the historical filtered
+mode; they are not yet a complete supported-contract audit entry point.
+This adapter has focused execution tests, not current conformance measurements.
+The full candidate audit, accountable comparisons and hosted handoff remain
+separate work.
+
+The configuration in `scripts/test262-audit-config.mjs` starts with the
+[ES2020 contract](es2020-contract.md), adds the implemented features documented
+in the language support page and changelog, and records unsupported feature,
+path and host exclusions. It does not expand the historical `post-es2020`
+macro, which audit mode rejects. Language, built-ins, Atomics and Annex B are
+selected recursively, including tests directly below the category roots.
+`intl402` is a separate category; its limited locale data is recorded in the
+configuration, not silently filtered out or diagnosed as an algorithm defect.
+
+The adapter parses YAML frontmatter and enumerates default non-strict/strict,
+`onlyStrict`, `noStrict`, module and raw variants. A case is identified by its
+relative path and variant (`path#variant`). Filters retain each excluded variant
+with all applicable reasons. Raw sources remain byte-for-byte unchanged;
+strict scripts receive the prescribed directive before harness and source.
+An existing source directive prologue also retains its strict semantics when
+the harness is injected.
+Modules use the compiler's separate script prelude so their source mode and
+module graph remain intact. Original source and fixture bytes come from pinned
+Git blobs, including on Windows with automatic line-ending conversion.
+
+Audit mode requires a clean Git Test262 checkout at the configured revision and
+a committed, clean compiler/tool checkout. A revision marker alone is insufficient.
+`npm run build` writes `dist/test262-build.json` with the compiler commit, Node
+version and hashes of build inputs and emitted compiler/runtime files. Audit
+startup rejects missing or changed builds. Normal builds from source archives
+can still run, but cannot supply verifiable audit evidence.
+The verified emitted compiler, adapter, YAML dependency and Node executable are
+copied into the evidence directory and used for every case, so a later local
+rebuild cannot change an in-progress audit's compiler bytes.
+
+For a scoped execution on an identified candidate, build first and set
+`TEST262_MODE=supported-contract`, `TEST262_ROOT`, `TEST262_REPORT` and optionally
+`TEST262_PROGRESS_LOG`, then invoke `node scripts/test262-smoke.mjs <group>`.
+The ordinary path/file-list/exclusion filters are recorded. Audit mode runs
+sequentially, enables asynchronous cases, fixes `TZ=UTC` and the host locale to
+`C`, and records GC stress, full-runtime and unhandled-rejection settings.
+`TEST262_COMPILE_TIMEOUT_MS` and `TEST262_RUNTIME_TIMEOUT_MS` independently bound
+compiler and native processes (defaults 60000 and 30000 ms, maximum 600000).
+Each process has a 4 MiB output capture limit; exceeding it records an adapter
+limitation and preserves partial output, never a pass.
+Full audits remain hosted-only work under the owner's release-candidate gate.
+
+The report's `.inputs` directory preserves original test, fixture and harness
+bytes, their Git object IDs and SHA-256 hashes, effective configuration and
+filters, compiler/tool identities and the complete variant inventory. Progress
+records retain compiler diagnostics/process output and native stdout/stderr.
+Results distinguish pass, fail, skip, timeout and crash. A per-case marker is
+written before compilation and execution, so a hung compiler cannot erase the
+identity of the active case. Resumption requires identical provenance and case
+selection and rejects unknown or duplicate completed case IDs.
+
+Parse negatives accept only attributable lexical/syntax diagnostics of the
+expected `SyntaxError` type. Other diagnostics and compiler crashes never count
+as negative success. Runtime negatives use the public uncaught-exception
+capture callback and require the expected constructor name after successful
+harness setup, followed by exit code 1; matching diagnostic text is insufficient.
+Asynchronous positives require exactly one successful `$DONE` notification and
+a successful process exit. Tests execute in fresh native processes without
+wrapping script/module bodies in a function or `try` block.
+
+Adapter limitations are reported explicitly: raw modes requiring injected
+async/includes or a runtime-negative observer, unavailable host capabilities,
+unextractable AOT agent sources, and diagnostics that do not expose a trustworthy
+ECMAScript phase/type (notably module resolution). Such cases are not passes.
+Runtime-source eval remains the documented contract exception and must not be
+inferred solely from serialized error text. Reporting/classification work must
+keep these limitations distinct from unsupported features and compiler defects.
+
 ## Current audit status — unfinished
 
 This branch is **partial work** for the audit:
