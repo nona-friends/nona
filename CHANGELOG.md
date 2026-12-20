@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Compare [native Nona](bench/fast6/README.md) against Rust and C++ on 50
+  mixed workloads in hosted CI. Each median must meet the 1.5× limit against
+  both baselines. Keep the experimental Fast 6 comparison separate
+  ([#782](https://github.com/nona-friends/nona/issues/782)).
+
 - Stabilize the fetch memory CI witness across allocator startup growth without
   changing its growth limit or retain-all control. Synchronize GTK file-filter
   navigation with popup visibility and verify the selected label. Allow bounded

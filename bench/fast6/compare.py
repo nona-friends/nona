@@ -1,0 +1,355 @@
+"""Native Linux x64 acceptance gate. Every algorithm must beat both limits."""
+import hashlib
+import itertools
+import json
+import math
+import os
+import platform
+import re
+import struct
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent
+REPO = ROOT.parents[1]
+CLI = REPO / "dist/cli.js"
+OUT = REPO / "work/fast6"
+NATIVE = "Nona native linux-x64"
+GROUPS = {
+    "first": "sieve quick dijkstra radix matrix bfs floyd lev conv search fft".split(),
+    "second": "merge kmp lcs bag union topo kadane window prefix fenwick rle".split(),
+    "third": (
+        "insertion heapSort shellSort countingSort quickSelect lis nextGreater "
+        "rainWater pairCount majority zFunction manacher palSubsequence "
+        "commonSubstring coinChange rodCut matrixChain endGame trianglePath gridCost "
+        "components depthFirst prim bellmanFord weightedSchedule histogram sparseMin "
+        "distinctWindow"
+    ).split(),
+}
+CASES = [name for group in GROUPS.values() for name in group]
+ENGINES = ("Rust", "C++", "Nona")
+ORDERS = list(itertools.permutations(ENGINES)) * 2
+# first/suite.cpp throws on failed invariants. Never inherit the research
+# backend's -fno-exceptions or its runtime/linker flags.
+CPP = ["g++-13", "-std=c++20", "-O3", "-mavx2", "-ffp-contract=off"]
+RUST = ["rustc", "--edition=2021", "-C", "opt-level=3", "-C", "target-feature=+avx2",
+        "-C", "codegen-units=1", "-C", "panic=abort"]
+TARGETS = (("Nona", "js", None), ("C++", "cpp", CPP), ("Rust", "rs", RUST))
+TOOLS = ("node", "rustc", "gcc-13", "g++-13")
+TIMEOUT = 30
+SCHEDULE = [ENGINES, *ORDERS]
+
+
+def answer(name, output):
+    count = {"quick": 3, "radix": 3, "merge": 3, "search": 3, "fft": 18}.get(name, 2)
+    if not isinstance(output, str) or not output.isascii():
+        raise ValueError("expected ASCII output")
+    tokens = output.split()
+    pattern = r"-?[0-9]+(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?" if name == "fft" else r"-?[0-9]+"
+    if len(tokens) != count or not all(re.fullmatch(pattern, t) for t in tokens):
+        raise ValueError(f"{name} needs {count} numeric values, got {output[:200]!r}")
+    values = list(map(float if name == "fft" else int, tokens))
+    if not all(map(math.isfinite, values)):
+        raise ValueError("non-finite output")
+    return values
+
+
+def validate(sample, name, engine, index):
+    if not isinstance(sample, dict) or set(sample) != {
+        "id", "engine", "ns", "output", "stderr", "returncode", "status"
+    }:
+        raise ValueError(f"malformed {engine} sample")
+    ns = sample["ns"]
+    if (sample["id"] != f"{name}/{index}/{engine}" or sample["engine"] != engine
+            or type(ns) is not int or not 0 < ns <= TIMEOUT * 10**9
+            or type(sample["returncode"]) is not int or sample["returncode"] != 0
+            or sample["status"] != "ok" or not isinstance(sample["stderr"], str)):
+        raise ValueError(f"invalid {engine} sample in round {index}")
+    return answer(name, sample["output"])
+
+
+def assess(row):
+    name = row["name"]
+    if name not in CASES or "error" in row or row.get("status") != "complete":
+        raise ValueError(f"incomplete or failed row {name}")
+    expected = validate(row["oracle"], name, "Node", 0)
+    times = {engine: [] for engine in ENGINES}
+    for index, (order, batch) in enumerate(zip(SCHEDULE, row["runs"], strict=True)):
+        for engine, sample in zip(order, batch, strict=True):
+            observed = validate(sample, name, engine, index)
+            if name == "fft":
+                valid = all(math.isclose(x, y, rel_tol=2e-8, abs_tol=1e-5)
+                            for x, y in zip(expected, observed, strict=True))
+            else:
+                valid = observed == expected
+            if not valid:
+                raise ValueError(f"{engine} returned {observed}, expected {expected}")
+            if index:
+                times[engine].append(sample["ns"])
+    twice = {e: sum(sorted(v)[5:7]) for e, v in times.items()}
+    passed = all(2 * twice["Nona"] <= 3 * twice[e] for e in ("Rust", "C++"))
+    return twice, passed
+
+
+def evaluate(rows, backend=NATIVE):
+    manifest = [(g, n) for g, names in GROUPS.items() for n in names]
+    if ([len(names) for names in GROUPS.values()] != [11, 11, 28]
+            or len(set(CASES)) != 50
+            or [(r["group"], r["name"]) for r in rows] != manifest):
+        raise ValueError("expected the complete 50-algorithm manifest in order")
+    lines = ["| Algorithm | Rust ms | C++ ms | Nona ms | Nona/Rust | Nona/C++ | Result |",
+             "|---|---:|---:|---:|---:|---:|---|"]
+    successes = 0
+    for row in rows:
+        name = row["name"]
+        row["passed"] = False
+        row.pop("twice_median_ns", None)
+        try:
+            med, passed = assess(row)
+            values = " | ".join(f"{med[e] / 2e6:.3f}" for e in ENGINES)
+            ratios = " | ".join(f"{med['Nona'] / med[e]:.4f}×" for e in ENGINES[:2])
+            row.update(twice_median_ns=med, passed=passed)
+            lines.append(f"| {name} | {values} | {ratios} | {'PASS' if passed else 'FAIL'} |")
+            successes += passed
+        except (ValueError, KeyError, TypeError, OverflowError) as exc:
+            if row.get("status") == "complete":
+                row["error"] = str(exc)
+            state = "ERROR" if "error" in row else "INCOMPLETE"
+            lines.append(f"| {name} | — | — | — | — | — | {state} |")
+    title = f"## {backend} vs Rust and C++ · {successes}/50 within 1.5×\n"
+    return successes == 50, "\n".join([title, *lines, ""])
+
+
+def sha256(path):
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def verify_native(path):
+    if path.is_symlink() or not path.is_file() or not os.access(path, os.X_OK):
+        raise ValueError(f"missing or non-executable native output: {path}")
+    # Nona emits fixed-address, dependency-free ELF64 for these programs.
+    with path.open("rb") as f:
+        header = f.read(64)
+        if (len(header) != 64 or header[:7] != b"\x7fELF\x02\x01\x01"
+                or struct.unpack_from("<HH", header, 16) != (2, 62)):
+            raise ValueError("expected x86-64 ELF executable")
+        entry, offset = struct.unpack_from("<QQ", header, 24)
+        size, count = struct.unpack_from("<HH", header, 54)
+        if size != 56 or offset + count * size > path.stat().st_size:
+            raise ValueError("invalid program headers")
+        f.seek(offset)
+        executable = False
+        for _ in range(count):
+            kind, flags, start, addr, _, length, _, _ = struct.unpack("<II6Q", f.read(size))
+            if kind in (2, 3):
+                raise ValueError("unexpected dynamic loader or dependencies")
+            if kind == 1 and flags & 1 and addr <= entry < addr + length:
+                executable = start + length <= path.stat().st_size
+        if not executable:
+            raise ValueError("missing executable entry point")
+
+
+def build_native(source, target, log):
+    cmd = native_command(source, target)
+    log["command"] = cmd
+    subprocess.run(cmd, env=dict(os.environ, NONA_CACHE="0"), check=True,
+                   capture_output=True, timeout=180)
+    verify_native(target)
+
+
+def native_command(source, target):
+    return ["node", str(CLI), "build", str(source), "--target", "linux-x64", "-o", str(target)]
+
+
+def compile_group(group, out, builds, builder=build_native):
+    source = ROOT / group / "suite.js"
+    commands = {"Node": ["node", str(source)]}
+    for engine, suffix, flags in TARGETS:
+        target = out / f"{group}-{suffix}"
+        log = builds[engine] = {"target": str(target)}
+        target.unlink(missing_ok=True)
+        try:
+            if flags is None:
+                builder(source, target, log)
+                # All JS suites read process.argv[2]. Native argv[0] is the
+                # executable, so supply the script path explicitly at argv[1].
+                commands[engine] = [str(target), str(source)]
+            else:
+                cmd = [*flags, str(source.with_suffix("." + suffix)), "-o", str(target)]
+                log["command"] = cmd
+                subprocess.run(cmd, check=True, capture_output=True, timeout=120)
+                commands[engine] = [str(target)]
+            log["sha256"] = sha256(target)
+        except (subprocess.SubprocessError, OSError, ValueError, RuntimeError) as exc:
+            log["error"] = diagnostic(exc)
+            raise RuntimeError(f"{engine} compilation: {log['error']}") from exc
+    return commands
+
+
+def diagnostic(exc):
+    parts = [str(exc)]
+    for attr in ("stdout", "stderr"):
+        data = getattr(exc, attr, None)
+        if data:
+            parts.append(data.decode(errors="replace") if isinstance(data, bytes) else data)
+    return "\n".join(parts)
+
+
+def invoke(sample, commands, name, engine, index):
+    sample.update(id=f"{name}/{index}/{engine}", engine=engine, status="failed")
+    cmd = [*commands[engine], name]
+    start = time.perf_counter_ns()
+    try:
+        proc = subprocess.run(cmd, capture_output=True, timeout=TIMEOUT)
+    except subprocess.TimeoutExpired as exc:
+        sample.update(status="timeout", ns=time.perf_counter_ns() - start,
+                      output=(exc.stdout or b"").decode(errors="replace"),
+                      stderr=(exc.stderr or b"").decode(errors="replace"))
+        raise
+    elapsed = time.perf_counter_ns() - start
+    sample.update(ns=elapsed, output=proc.stdout.decode(errors="replace"),
+                  stderr=proc.stderr.decode(errors="replace"), returncode=proc.returncode)
+    if proc.returncode:
+        raise ValueError(f"{engine} exit {proc.returncode}: {sample['stderr'][:500]}")
+    sample["status"] = "ok"
+    validate(sample, name, engine, index)
+
+
+def measure(row, commands):
+    name = row["name"]
+    row.update(oracle={}, runs=[], status="running")
+    invoke(row["oracle"], commands, name, "Node", 0)
+    for index, order in enumerate(SCHEDULE):
+        batch = []
+        row["runs"].append(batch)
+        for engine in order:
+            sample = {}
+            batch.append(sample)
+            invoke(sample, commands, name, engine, index)
+    row["status"] = "complete"
+    assess(row)
+
+
+def checkpoint(report, out):
+    passed, table = evaluate(report["rows"], report["backend"])
+    report["passed"] = passed and report["finished"] and not report["errors"]
+    summary = [table, f"Commit: {report.get('commit', 'unavailable')}",
+               "See report.json for raw samples, versions and build commands."]
+    if not report["finished"]:
+        summary.append("**Incomplete run. No passing verdict.**")
+    errors = report["errors"] + [f"{r['name']}: {r['error']}" for r in report["rows"] if "error" in r]
+    if errors:
+        summary.extend(["\n### Diagnostics", *["    " + e.replace("\n", " ")[:240] for e in errors]])
+    for file, content in (("report.json", json.dumps(report, indent=2, allow_nan=False)),
+                          ("summary.md", "\n\n".join(summary) + "\n")):
+        temp = out / (file + ".tmp")
+        temp.write_text(content, encoding="utf-8")
+        temp.replace(out / file)
+
+
+def initialize(out, backend=NATIVE):
+    out.mkdir(parents=True, exist_ok=True)
+    rows = [dict(name=n, group=g, status="pending") for g, names in GROUPS.items() for n in names]
+    report = dict(rows=rows, backend=backend, cpp=CPP, rust=RUST, platform=platform.platform(),
+                  builds={}, commands={}, versions={"python": sys.version}, sources={},
+                  errors=[], finished=False, passed=False)
+    try:
+        report["commit"] = subprocess.check_output(
+            ["git", "rev-parse", "HEAD"], cwd=REPO, text=True, timeout=10).strip()
+        for p in sorted(ROOT.glob("*/suite.*")):
+            report["sources"][str(p.relative_to(ROOT))] = sha256(p)
+        for exe in TOOLS:
+            try:
+                report["versions"][exe] = subprocess.check_output(
+                    [exe, "--version"], text=True, timeout=15).splitlines()[0]
+            except (OSError, subprocess.SubprocessError, IndexError) as exc:
+                report["errors"].append(f"{exe}: {diagnostic(exc)}")
+    finally:
+        checkpoint(report, out)
+    return report
+
+
+def verify_report(out, commit):
+    """Recheck the persisted evidence before CI can accept it."""
+    report = json.loads((out / "report.json").read_text(encoding="utf-8"))
+    if (report["backend"] != NATIVE or report["commit"] != commit
+            or report["finished"] is not True or report["passed"] is not True
+            or report["errors"] != [] or report["cpp"] != CPP or report["rust"] != RUST
+            or not all(report["versions"][tool] for tool in (*TOOLS, "python"))
+            or any(row["passed"] is not True or row["twice_median_ns"] != assess(row)[0]
+                   for row in report["rows"])
+            or not evaluate(report["rows"])[0]):
+        raise ValueError("missing, incomplete or failing native comparison")
+    for path in ("dist/cli.js", "dist/src/cli.js"):
+        if report["sources"][path] != sha256(REPO / path):
+            raise ValueError("compiler changed during comparison")
+    for group in GROUPS:
+        source = ROOT / group / "suite.js"
+        commands = report["commands"][group]
+        if commands["Node"] != ["node", str(source)]:
+            raise ValueError("unexpected oracle")
+        for engine, suffix, flags in TARGETS:
+            target = out / f"{group}-{suffix}"
+            path = source.with_suffix("." + suffix)
+            build = report["builds"][group][engine]
+            if flags is None:
+                verify_native(target)
+                expected = native_command(source, target)
+                argv = [str(target), str(source)]
+            else:
+                expected = [*flags, str(path), "-o", str(target)]
+                argv = [str(target)]
+            if ("error" in build or build["command"] != expected or commands[engine] != argv
+                    or build["sha256"] != sha256(target)
+                    or report["sources"][str(path.relative_to(ROOT))] != sha256(path)):
+                raise ValueError(f"inconsistent {group} {engine} evidence")
+
+
+def run(out, backend, builder):
+    report = initialize(out, backend)
+    try:
+        if sys.platform != "linux" or platform.machine() != "x86_64":
+            raise RuntimeError("requires Linux x86-64")
+        if "avx2" not in Path("/proc/cpuinfo").read_text().split():
+            raise RuntimeError("AVX2 required by the reference builds")
+        report["sources"]["dist/cli.js"] = sha256(CLI)
+        report["sources"]["dist/src/cli.js"] = sha256(CLI.parent / "src/cli.js")
+        for group in GROUPS:
+            builds = report["builds"][group] = {}
+            try:
+                commands = compile_group(group, out, builds, builder)
+                report["commands"][group] = commands
+            except (OSError, RuntimeError) as exc:
+                report["errors"].append(f"{group}: {exc}")
+                print(group, exc, file=sys.stderr)
+                for row in report["rows"]:
+                    if row["group"] == group:
+                        row.update(status="failed", error="compilation failed (see build log)")
+                checkpoint(report, out)
+                continue
+            checkpoint(report, out)
+            for i, row in enumerate(report["rows"], 1):
+                if row["group"] != group:
+                    continue
+                print(f"{i}/50 {row['name']}", flush=True)
+                try:
+                    measure(row, commands)
+                except (subprocess.SubprocessError, ValueError, OSError, OverflowError) as exc:
+                    row.update(status="failed", error=diagnostic(exc))
+                    print(row["name"], row["error"], file=sys.stderr)
+                checkpoint(report, out)
+        report["finished"] = True
+    except (OSError, RuntimeError) as exc:
+        report["errors"].append(diagnostic(exc))
+    finally:
+        checkpoint(report, out)
+    print((out / "summary.md").read_text(encoding="utf-8"))
+    return 0 if report["passed"] else 1
+
+
+if __name__ == "__main__":
+    if len(sys.argv) != 1:
+        sys.exit("The native gate accepts no backend or subset overrides")
+    sys.exit(run(OUT, NATIVE, build_native))

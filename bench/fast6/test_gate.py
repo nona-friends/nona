@@ -1,0 +1,248 @@
+import itertools
+import json
+import re
+import struct
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+import compare
+
+
+def fixture(name="sieve", rust=2000000, cpp=2000000, nona=3000000):
+    group = next(g for g, cases in compare.GROUPS.items() if name in cases)
+    ns = dict(zip(compare.ENGINES, (rust, cpp, nona)))
+    count = {"quick": 3, "merge": 3, "radix": 3, "search": 3, "fft": 18}.get(name, 2)
+    output = "1 " * count
+
+    def sample(engine, index):
+        return dict(id=f"{name}/{index}/{engine}", engine=engine, ns=ns.get(engine, 1),
+                    output=output, stderr="", status="ok", returncode=0)
+
+    return dict(group=group, name=name, status="complete", oracle=sample("Node", 0), runs=[
+        [sample(e, i) for e in order] for i, order in enumerate(compare.SCHEDULE)
+    ])
+
+
+class Gate(unittest.TestCase):
+    def test_boundary_and_one_faster_reference(self):
+        for kw, expected in [({}, True), (dict(nona=3000001), False),
+                             (dict(rust=1999999), False), (dict(cpp=1999999), False)]:
+            self.assertEqual(compare.assess(fixture(**kw))[1], expected)
+
+    def test_median_ignores_warmup_but_keeps_half_nanosecond(self):
+        for engine in compare.ENGINES:
+            row = fixture()
+            row["runs"][0][2]["ns"] = 5000000
+            self.assertTrue(compare.assess(row)[1])
+            delta = 1 if engine == "Nona" else -1
+            for batch in row["runs"][1:7]:
+                next(s for s in batch if s["engine"] == engine)["ns"] += delta
+            twice, passed = compare.assess(row)
+            self.assertEqual(twice[engine], (6000000 if engine == "Nona" else 4000000) + delta)
+            self.assertFalse(passed)
+
+    def test_manifest_and_dispatch(self):
+        self.assertEqual([len(g) for g in compare.GROUPS.values()], [11, 11, 28])
+        self.assertEqual(len(set(compare.CASES)), 50)
+        self.assertEqual(compare.ORDERS, list(itertools.permutations(compare.ENGINES)) * 2)
+        for group, names in compare.GROUPS.items():
+            sizes = []
+            for lang in ("js", "cpp", "rs"):
+                source = (compare.ROOT / group / f"suite.{lang}").read_text(encoding="utf-8")
+                if lang == "js":
+                    self.assertIn("(process.argv[2])", source)
+                pattern = r'"(\w+)"\s*=>' if lang == "rs" else r'(?:which|c)\s*={2,3}\s*"(\w+)"'
+                self.assertEqual(set(re.findall(pattern, source)), set(names), lang)
+                if group == "third":
+                    cases = re.findall(r'"(\w+)"(?:\s*=>|\))\s*\{\s*(?:let|int) n\s*=\s*(\d+)', source)
+                    self.assertEqual([n for n, _ in cases], names)
+                    sizes.append(cases)
+            if sizes:
+                self.assertEqual(sizes, [sizes[0]] * 3)
+
+    def test_missing_or_duplicate(self):
+        rows = [fixture(n) for n in compare.CASES]
+        self.assertTrue(compare.evaluate(rows)[0])
+        rows[-1] = fixture(compare.CASES[-1], nona=3000001)
+        self.assertFalse(compare.evaluate(rows)[0])
+        for invalid in (rows[:-1], rows[:-1]+[rows[0]], rows+[rows[-1]]):
+            with self.assertRaises(ValueError):
+                compare.evaluate(invalid)
+        row = fixture()
+        row["runs"][7] = row["runs"][1]
+        with self.assertRaises(ValueError):
+            compare.assess(row)
+
+    def test_invalid_samples_including_oracle_and_warmup(self):
+        for prop, value in (("ns", 0), ("ns", True), ("ns", float("nan")), ("ns", 31*10**9),
+                            ("engine", "other"), ("output", "1 2"), ("output", ""),
+                            ("output", "1_0 1"), ("output", "1.0 1"), ("output", "1 1 1"),
+                            ("status", "skipped"), ("status", "timeout"), ("returncode", 1),
+                            ("returncode", False), ("error", "failed"), ("id", None)):
+            for index in (-1, 0, 12):
+                row = fixture()
+                sample = row["oracle"] if index < 0 else row["runs"][index][-1]
+                sample[prop] = value
+                with self.subTest(prop=prop, value=value, index=index), self.assertRaises(ValueError):
+                    compare.assess(row)
+        for key in ("runs", "batch"):
+            for delta in (-1, 1):
+                row = fixture()
+                items = row["runs"] if key == "runs" else row["runs"][4]
+                if delta < 0:
+                    items.pop()
+                else:
+                    items.append(items[0])
+                with self.assertRaises(ValueError):
+                    compare.assess(row)
+
+    def test_fft(self):
+        row = fixture("fft")
+        sample = row["runs"][-1][0]
+        sample["output"] = "1.000001 " * 18
+        self.assertTrue(compare.assess(row)[1])
+        for output in ("nan ", "inf ", "1e900 ", "1.001 "):
+            sample["output"] = output * 18
+            with self.assertRaises(ValueError):
+                compare.assess(row)
+
+    def test_exit_or_timeout(self):
+        commands = {e: [e] for e in (*compare.ENGINES, "Node")}
+        ok = subprocess.CompletedProcess("x", 0, b"1 1", b"")
+        failure = subprocess.CompletedProcess("x", 86, b"1 1", b"rejected")
+        timeout = subprocess.TimeoutExpired("x", 30, output=b"partial")
+        for bad, exception, status in ((timeout, subprocess.TimeoutExpired, "timeout"),
+                                        (failure, ValueError, "failed")):
+            for successes in (0, 1, 39):
+                row = {"name": "sieve"}
+                with patch("compare.subprocess.run", side_effect=[ok]*successes+[bad]):
+                    with self.assertRaises(exception):
+                        compare.measure(row, commands)
+                sample = row["runs"][-1][-1] if successes else row["oracle"]
+                self.assertEqual(sample["status"], status)
+                self.assertEqual(sample["output"], "partial" if bad is timeout else "1 1")
+
+    def test_native_build_and_argv(self):
+        self.assertNotIn("-fno-exceptions", compare.CPP)
+        with tempfile.TemporaryDirectory(dir=compare.ROOT) as folder:
+            out = Path(folder)
+            builds = {}
+
+            def compile_stub(cmd, **kwargs):
+                Path(cmd[cmd.index("-o")+1]).write_bytes(b"fake")
+
+            with patch("compare.subprocess.run", side_effect=compile_stub), \
+                    patch("compare.verify_native") as verify:
+                commands = compare.compile_group("first", out, builds)
+            source = str(compare.ROOT / "first/suite.js")
+            target = out / "first-js"
+            verify.assert_called_once_with(target)
+            self.assertEqual(builds["Nona"]["command"], [
+                "node", str(compare.CLI), "build", source, "--target", "linux-x64", "-o", str(target)])
+            self.assertEqual(commands["Nona"], [str(target), source])
+            self.assertEqual(commands["Node"], ["node", source])
+            self.assertEqual(commands["C++"], [str(out / "first-cpp")])
+            with patch("compare.subprocess.run", side_effect=subprocess.TimeoutExpired("node", 180)):
+                with self.assertRaisesRegex(RuntimeError, "Nona compilation"):
+                    compare.compile_group("first", out, {})
+            self.assertFalse(target.exists())
+
+            failure = subprocess.CalledProcessError(1, ["g++-13"], stderr=b"BFS exception")
+            with patch("compare.subprocess.run", side_effect=failure):
+                with self.assertRaisesRegex(RuntimeError, r"C\+\+ compilation"):
+                    compare.compile_group("first", out, builds,
+                                          lambda source, target, log: target.write_bytes(b"native"))
+            self.assertIn("BFS exception", builds["C++"]["error"])
+
+    def test_native_image(self):
+        with tempfile.TemporaryDirectory(dir=compare.ROOT) as folder:
+            path = Path(folder) / "test"
+            data = bytearray(128)
+            data[:7] = b"\x7fELF\x02\x01\x01"
+            struct.pack_into("<HH", data, 16, 2, 62)
+            struct.pack_into("<QQ", data, 24, 4096, 64)
+            struct.pack_into("<HH", data, 54, 56, 1)
+            struct.pack_into("<II6Q", data, 64, 1, 5, 120, 4096, 0, 8, 8, 1)
+            path.write_bytes(data)
+            path.chmod(0o755)
+            compare.verify_native(path)
+            for offset, value in ((0, 0), (18, 183), (64, 3), (64, 2), (68, 4), (96, 9)):
+                invalid = data.copy()
+                invalid[offset] = value
+                path.write_bytes(invalid)
+                with self.assertRaises(ValueError):
+                    compare.verify_native(path)
+
+    def test_saved_report_rejects_substitutions(self):
+        def compile_stub(cmd, **kwargs):
+            Path(cmd[cmd.index("-o")+1]).write_bytes(b"binary")
+
+        with tempfile.TemporaryDirectory(dir=compare.ROOT) as folder, \
+                patch("compare.verify_native"), patch("compare.platform.platform", return_value="host"), \
+                patch("compare.subprocess.check_output", return_value="revision"), \
+                patch("compare.subprocess.run", side_effect=compile_stub):
+            out = Path(folder)
+            report = compare.initialize(out)
+            report.update(rows=[fixture(n) for n in compare.CASES], finished=True)
+            for group in compare.GROUPS:
+                builds = report["builds"][group] = {}
+                report["commands"][group] = compare.compile_group(group, out, builds)
+            path = out / "report.json"
+            with patch("compare.REPO", out):
+                for file in ("dist/cli.js", "dist/src/cli.js"):
+                    (out / file).parent.mkdir(parents=True, exist_ok=True)
+                    (out / file).write_bytes(b"compiler")
+                    report["sources"][file] = compare.sha256(out / file)
+                compare.checkpoint(report, out)
+                compare.verify_report(out, "revision")
+                for target, key, value in (
+                    (report, "backend", "Experimental Fast 6"),
+                    (report, "commit", "different"),
+                    (report["commands"]["first"], "Nona", ["node", "suite.js"]),
+                    (report["builds"]["second"]["Nona"], "command", ["g++"]),
+                    (report["builds"]["third"]["Nona"], "sha256", "wrong"),
+                    (report["rows"][0], "status", "skipped"),
+                ):
+                    previous = target[key]
+                    target[key] = value
+                    path.write_text(json.dumps(report), encoding="utf-8")
+                    with self.assertRaises(ValueError):
+                        compare.verify_report(out, "revision")
+                    target[key] = previous
+
+    def test_failed_compilation_retains_partial_evidence(self):
+        def build(group, out, log, builder):
+            if group == "second":
+                raise RuntimeError("C++ compilation: error in suite.cpp")
+            return {}
+
+        def measure(row, commands):
+            row.update(fixture(row["name"]))
+
+        with tempfile.TemporaryDirectory(dir=compare.ROOT) as folder:
+            out = Path(folder)
+            with patch("compare.subprocess.check_output", return_value="revision"), \
+                    patch("compare.sys.platform", "linux"), patch("compare.platform.platform", return_value="host"), \
+                    patch("compare.platform.machine", return_value="x86_64"), \
+                    patch("compare.Path.read_text", return_value="avx2"), \
+                    patch("compare.sha256", return_value="hash"), patch("builtins.print"), \
+                    patch("compare.compile_group", side_effect=build), patch("compare.measure", side_effect=measure):
+                self.assertEqual(compare.run(out, compare.NATIVE, compare.build_native), 1)
+            report = json.loads((out / "report.json").read_text(encoding="utf-8"))
+            self.assertFalse(report["passed"])
+            self.assertEqual(report["commit"], "revision")
+            self.assertEqual(len(report["rows"]), 50)
+            self.assertEqual(len(report["rows"][-1]["runs"]), 13)
+            table = (out / "summary.md").read_text(encoding="utf-8")
+            self.assertIn("39/50", table)
+            self.assertIn("C++ compilation", table)
+            self.assertIn("| merge | — |", table)
+            with self.assertRaises(ValueError):
+                compare.verify_report(out, "revision")
+
+
+if __name__ == "__main__":
+    unittest.main()
