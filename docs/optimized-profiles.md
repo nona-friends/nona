@@ -126,14 +126,20 @@ The ID does not authenticate the file or identify an individual execution.
   mapped target. Inlined code retains the original source and caller chain.
 - `call` counts attempts before dispatch, including throws. `expected` is
   a prediction. Bound functions resolve to underlying code. Closures can
-  share a target. Function indices identify entries. High-bit IDs are
+  share a target. Function indices identify entries. Realm-local copies
+  of a function share its original target ID. High-bit IDs are
   opaque builtin or prelude targets valid only in the same linked image.
   The reader can validate their namespace but has no native symbol table.
-- `fallback` counts transfers to generic paths. `backedge` counts taken
-  loop latches, excluding initial entry. Latches retain their own loop
+- `fallback` counts generic transfers marked by explicit guards in the
+  optimized IR. Backend-only checks, including `Math.imul` operand checks
+  and non-inlined direct-call misses, emit no fallback event. A zero count
+  therefore does not rule out execution of generic code.
+- `backedge` counts taken loop latches, excluding initial entry. Spread
+  loops point to the spread element and array destructuring rest loops
+  point to the rest target. Latches retain their own loop
   spans and inline frames when optimization rotates the test into the
   latch or gives nested loops a shared destination.
-  Both use target `0xffffffff`,
+  Both `fallback` and `backedge` use target `0xffffffff`,
   also used by calls with unresolved or non-callable targets.
 - `read` identifies cache diagnostics only. It never occupies a counter slot.
 
@@ -154,8 +160,9 @@ extension neither section is present.
 
 **Property caches (#715).** `cache` contains `version: 1`, an ordered list
 of numeric read site IDs in `sites`, and `omitted`. The writer snapshots
-the first capacity emitted user caches, skipping runtime preludes. Additional
-physical copies of a read may share its ID. Each vector contains 23 u64
+the first `capacity` user caches in emission order, skipping runtime preludes.
+Realm copies share the original read site ID. Each physical cache consumes
+one slot or adds one to `omitted` when full. Each vector contains 23 u64
 counters in [layout order](../src/runtime/read-cache-layout.ts), from
 `reads` through `generic` then `hit0` through `hit7`. The existing
 [cache event semantics](own-read-cache.md) apply, including independent

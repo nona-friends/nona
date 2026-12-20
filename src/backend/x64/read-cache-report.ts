@@ -1,4 +1,5 @@
 import type { NamedFragment, NativeProgram } from "../machine/model.js";
+import { originalRealmSymbol } from "../realms.js";
 import type { Assembler } from "./assembler.js";
 import type { FunctionProfile } from "./profile.js";
 import type { FunctionIR } from "../../ir/model.js";
@@ -45,7 +46,7 @@ export function appendReadCache(
     if (options?.diagnostics && context.profile) {
         const site = context.profile.blocks.get(block)?.reads.get(index);
         if (site === undefined) throw new Error("Missing profile read site");
-        context.profile.reads.push({ site, cache });
+        context.profile.readSites.set(cache, site);
     } else if (options?.diagnostics) {
         const source = fn.id.startsWith("js.regexpVm.")
             ? "<runtime-prelude>"
@@ -59,44 +60,60 @@ export function appendReadCache(
     return cache;
 }
 
-export interface ProfileRead {
-    site: number;
-    cache: string;
-}
-
 // Keep the relocation table private. Only contiguous event counters go to
 // disk, excluding the cache's pointers, shape history and diagnostic labels.
 export function readCacheSnapshot(
     program: NativeProgram,
     options: ReadCacheOptions,
-    reads: ProfileRead[],
+    readSites: ReadonlyMap<string, number>,
+    capacity: number,
 ) {
-    const stride = readCacheEvents.length * 8;
-    if (reads.length) {
+    // Realm cloning happens after appendReadCache. Match physical records
+    // in emission order and count even the copies beyond the snapshot limit.
+    const sites: number[] = [];
+    const fixups: NamedFragment["fixups"] = [];
+    let omitted = 0;
+    if (readSites.size) {
         const addend = readCacheLayout(options).diagnostic;
+        for (const { section, name } of program.fragments) {
+            if (section !== ".data") continue;
+            const site = readSites.get(originalRealmSymbol(name));
+            if (site === undefined) continue;
+            if (sites.length === capacity) {
+                omitted++;
+                continue;
+            }
+            fixups.push({
+                offset: 8 * sites.length,
+                kind: "va64",
+                target: name,
+                addend,
+            });
+            sites.push(site);
+        }
+    }
+    const stride = readCacheEvents.length * 8;
+    if (sites.length) {
         program.fragments.push({
             name: "profile.reads",
             section: ".rdata",
             alignment: 8,
-            bytes: new Uint8Array(8 * reads.length),
+            bytes: new Uint8Array(8 * sites.length),
             symbols: {},
-            fixups: reads.map(({ cache }, i) => ({
-                offset: 8 * i,
-                kind: "va64",
-                target: cache,
-                addend,
-            })),
+            fixups,
         });
     }
     return {
-        size: stride * reads.length,
+        sites,
+        omitted,
+        size: stride * sites.length,
         emit(a: Assembler, offset: number) {
-            if (!reads.length) return;
+            if (!sites.length) return;
             const loop = a.unique("readCounters");
             a.lea("r8", { rip: "profile.reads" });
             a.lea("r9", { rip: "profile.counts" });
             a.add("r9", offset);
-            a.mov("r10", reads.length);
+            a.mov("r10", sites.length);
             a.label(loop);
             a.load("r11", { base: "r8" });
             for (let disp = 0; disp < stride; disp += 8) {

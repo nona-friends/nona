@@ -15,12 +15,13 @@ import { BoundDataLayout } from "../../runtime/bound-layout.js";
 import { FunctionKind, FunctionLayout } from "../../runtime/functions.js";
 import { ObjectLayout } from "../../runtime/object-layout.js";
 import type { NativeProgram } from "../machine/model.js";
+import { originalRealmSymbol } from "../realms.js";
 import type { Assembler, Mem } from "./assembler.js";
 import {
     readCacheEventVersion,
     type ReadCacheOptions,
 } from "../../runtime/read-cache-layout.js";
-import { readCacheSnapshot, type ProfileRead } from "./read-cache-report.js";
+import { readCacheSnapshot } from "./read-cache-report.js";
 import { addExitFile } from "./coverage.js";
 
 export interface ProfileOptions {
@@ -65,18 +66,18 @@ interface BlockProfile {
 }
 export interface FunctionProfile {
     entry: ProfileSite;
-    reads: ProfileRead[];
+    readSites: Map<string, number>;
     blocks: Map<number, BlockProfile>;
 }
 
 // Key by the actual function, so the independently lowered runtime prelude
 // never receives a user site (including on a cold base-cache build).
-export function indexProfile(module: ModuleIR, reads: ProfileRead[]) {
+export function indexProfile(module: ModuleIR, readSites: Map<string, number>) {
     const profiles = new Map<FunctionIR, FunctionProfile>();
     for (const site of module.profile!.sites) {
         const fn = module.functions[site.owner]!;
         if (site.kind === "entry") {
-            profiles.set(fn, { reads, entry: site, blocks: new Map() });
+            profiles.set(fn, { readSites, entry: site, blocks: new Map() });
             continue;
         }
         const { blocks } = profiles.get(fn)!;
@@ -144,20 +145,28 @@ function emitTargets(
     // addresses, keeping the address table private to the image. Other
     // callable code (builtins and prelude) has a separate high-bit ID space.
     const ids = new Map(module.functions.map((fn, i) => [fn.id, i]));
-    // Exclude OS adapters, which Darwin can replace after code generation.
-    const targets = program.fragments.filter(
-        (f) =>
-            f.section === ".text" &&
-            !f.name.startsWith("linux.") &&
-            (ids.has(f.name) ||
-                f.name.endsWith(".code") ||
-                f.name.includes("js.regexpVm.") ||
-                f.name === "rt.emptyFunction"),
-    );
-    const mapping = targets.map(
-        ({ name }, i) => [name, ids.get(name) ?? 0x80000000 + i] as const,
-    );
-    const bytes = new Uint8Array(16 * targets.length);
+    const mapping: [string, number][] = [];
+    for (const { section, name } of program.fragments) {
+        if (section !== ".text") continue;
+        // Keep every relocated address in text order, but attribute clones
+        // to the same function as the original entry.
+        const original = originalRealmSymbol(name);
+        // Exclude OS adapters, which Darwin can replace after code generation.
+        if (original.startsWith("linux.")) continue;
+        let id = ids.get(original);
+        if (id === undefined) {
+            if (
+                !original.endsWith(".code") &&
+                !original.includes("js.regexpVm.") &&
+                original !== "rt.emptyFunction"
+            )
+                continue;
+            id = 0x80000000 + mapping.length;
+            ids.set(original, id);
+        }
+        mapping.push([name, id]);
+    }
+    const bytes = new Uint8Array(16 * mapping.length);
     const view = new DataView(bytes.buffer);
     program.fragments.push({
         name: "profile.targets",
@@ -196,7 +205,7 @@ function emitTargets(
         a.load("rdx", { base: "rax", disp: FunctionLayout.code });
         a.lea("r11", { rip: "profile.targets" });
         a.mov("r8", 0);
-        a.mov("r9", targets.length);
+        a.mov("r9", mapping.length);
         a.label(search);
         a.cmp("r8", "r9");
         a.jcc("ae", other);
@@ -312,7 +321,7 @@ export function addProfile(
     link: RuntimeLink,
     baseKey: string,
     cache: ReadCacheOptions = {},
-    reads: ProfileRead[] = [],
+    readSites: ReadonlyMap<string, number> = new Map(),
 ): NativeProgram {
     const b = new RuntimeBuilder();
     const nativeTargets = emitTargets(b, module, program, link, baseKey);
@@ -330,8 +339,7 @@ export function addProfile(
         );
     const epochs = !!options.epochs;
     const offset = emitCounters(b, capacity, epochs);
-    const selected = reads.slice(0, capacity);
-    const snapshot = readCacheSnapshot(program, cache, selected);
+    const snapshot = readCacheSnapshot(program, cache, readSites, capacity);
     const size = offset + snapshot.size;
     b.data("profile.counts", new Uint8Array(size), ".data");
     const diagnostics: ProfileDiagnostics | undefined =
@@ -342,8 +350,8 @@ export function addProfile(
                   cache: cache.diagnostics
                       ? {
                             version: readCacheEventVersion,
-                            sites: selected.map((r) => r.site),
-                            omitted: reads.length - selected.length,
+                            sites: snapshot.sites,
+                            omitted: snapshot.omitted,
                         }
                       : undefined,
               }

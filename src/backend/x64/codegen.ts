@@ -1,4 +1,4 @@
-import { addReadCacheReport, type ProfileRead } from "./read-cache-report.js";
+import { addReadCacheReport } from "./read-cache-report.js";
 import type { ReadCacheOptions } from "../../runtime/read-cache-layout.js";
 import { createAssembler, currentNativeTarget } from "../machine/context.js";
 import {
@@ -216,7 +216,7 @@ function generateImage(
         listing?: boolean;
     } = {},
 ): NativeProgram {
-    const reads: ProfileRead[] = [];
+    const readSites = new Map<string, number>();
     const userGlobalCount = module.globalCount;
     const rejectionPolicy = options.unhandledRejections ?? "throw";
     // Syntax helper parts follow the calls of the program's IR (#278), also
@@ -462,7 +462,9 @@ function generateImage(
         });
         return name;
     };
-    const profiles = options.profile ? indexProfile(module, reads) : undefined;
+    const profiles = options.profile
+        ? indexProfile(module, readSites)
+        : undefined;
     const globalProperties = module.globalProperties ?? [];
     if (!base) {
         preludeFunctions().forEach((fn) => emitFunction(fn));
@@ -1278,7 +1280,7 @@ function generateImage(
               link,
               baseKey,
               options.propertyCache,
-              reads,
+              readSites,
           )
         : program;
 }

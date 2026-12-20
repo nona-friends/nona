@@ -130,9 +130,10 @@ export abstract class LowererBase {
             inline: [],
         };
     }
-    protected loopHeader(): BlockIR {
+    protected loopHeader(span?: Span): BlockIR {
         const block = this.block();
-        if (this.profileSpan) block.profileLoop = this.origin(this.profileSpan);
+        if (this.profileSpan)
+            block.profileLoop = this.origin(span ?? this.profileSpan);
         return block;
     }
     protected emit(op: Operation): void {

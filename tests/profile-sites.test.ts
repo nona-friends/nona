@@ -178,6 +178,43 @@ test("rotated inline loops keep their spans and caller frames with merged or sha
     }
 });
 
+test("array and argument spread loops retain each element and inline caller", () => {
+    for (const body of ["[...a, ...b]", "g(...a, ...b)"]) {
+        const source = "function f(a,b){return " + body + "} f(x,y); f(y,x);";
+        const edges = profile(source).sites.filter(
+            (s) => s.kind === "backedge",
+        );
+        assert.deepEqual(
+            edges.map((s) => [
+                slice(source)(s),
+                ...s.inline.map(slice(source)),
+            ]),
+            [
+                ["...a", "f(x,y)"],
+                ["...b", "f(x,y)"],
+                ["...a", "f(y,x)"],
+                ["...b", "f(y,x)"],
+                ["...a"],
+                ["...b"],
+            ],
+        );
+    }
+});
+
+test("destructuring rest loops identify their binding or assignment target", () => {
+    for (const source of [
+        "const [head, ...tail]=xs;",
+        "let tail; [...tail]=xs;",
+        "function f([...tail]){return tail}",
+    ]) {
+        const edges = profile(source).sites.filter(
+            (s) => s.kind === "backedge",
+        );
+        assert.deepEqual(edges.map(slice(source)), ["tail"]);
+        assert.equal(edges[0]!.start, source.indexOf("...tail") + 3);
+    }
+});
+
 test("a rotated outer loop keeps its origin when it returns to an inner loop", () => {
     for (const inner of ["while(g())h();", "while(n)n--;"]) {
         const outer = "while(n){" + inner + "n--;}";
@@ -409,10 +446,13 @@ test("scalar replacement retains the call miss and deferred property fallbacks",
 test("optional chains, spread, tagged templates and nested fallback calls retain their own spans", () => {
     const source =
         "fn?.()?.(); new C(...args); tag`abc`; response.end(JSON.stringify(data));";
+    const { sites } = profile(source);
     assert.deepEqual(
-        profile(source)
-            .sites.filter((s) => s.kind === "call")
-            .map(slice(source)),
+        sites.filter((s) => s.kind === "backedge").map(slice(source)),
+        ["...args"],
+    );
+    assert.deepEqual(
+        sites.filter((s) => s.kind === "call").map(slice(source)),
         [
             "fn?.()",
             "fn?.()?.()",

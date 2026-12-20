@@ -687,7 +687,7 @@ export abstract class ExpressionLowerer extends ControlLowerer {
                     next,
                     object,
                 });
-                const condition = this.block(),
+                const condition = this.loopHeader(item.span),
                     body = this.block(),
                     join = this.block();
                 this.end({ kind: "jump", target: condition.id });

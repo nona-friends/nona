@@ -135,6 +135,24 @@ test("rotated loops count returns to the body separately for each inline caller"
     );
 });
 
+test("inlined spread backedges count elements separately for each caller", (t) => {
+    const source = "function f(a){return [...a]} f([1]); f([2,3]);";
+    const rows = check(temporary(t), source, true).filter(
+        (r) => r.kind === "backedge",
+    );
+    assert.deepEqual(
+        rows.map(({ text, site, count }) => [
+            text,
+            site.inline.map((frame) => source.slice(frame.start, frame.end)),
+            count,
+        ]),
+        [
+            ["...a", ["f([1])"], 1],
+            ["...a", ["f([2,3])"], 2],
+        ],
+    );
+});
+
 test("threaded nested loops count the correct latches in original and inlined code", (t) => {
     const inner = "while(n<0)n++;";
     const outer = "do {" + inner + " n--}while(n>0);";
@@ -149,6 +167,59 @@ test("threaded nested loops count the correct latches in original and inlined co
             [inner, 0, 4],
         ],
     );
+});
+
+test("a realm-local Function shares its target ID and reports its own read cache", (t) => {
+    const source = `
+        var other = __nonaCreateRealm();
+        var f = other.Function("o", "return o.x");
+        console.log(f({x:41}));
+    `;
+    const oracle = runOracle(
+        "globalThis.__nonaCreateRealm=()=>require('node:vm').runInNewContext('globalThis');" +
+            source,
+    );
+    const collect = (capacity: number) => {
+        const directory = temporary(t);
+        const result = build(source, {
+            realms: 1,
+            gcStress: true,
+            propertyCache: { diagnostics: true },
+            profile: { directory, capacity },
+        });
+        assert.deepEqual(run(directory, result.image), {
+            status: 0,
+            stdout: oracle.stdout,
+            stderr: oracle.stderr,
+        });
+        return decodeProfile(
+            readFileSync(join(directory, files(directory)[0]!)),
+            result.profileBuildId,
+        );
+    };
+    const profile = collect(256);
+    assert.ok(profile.complete);
+    const call = profile.rows.find(
+        ({ site }) =>
+            site.kind === "call" &&
+            site.script === 0 &&
+            source.slice(site.start, site.end) === "f({x:41})",
+    )!;
+    const entry = profile.rows.find(
+        ({ site }) => site.kind === "entry" && site.owner === call.target,
+    );
+    assert.equal(entry?.count, 1n);
+    const reads = profile.reads!.filter(
+        ({ site }) => site.owner === call.target,
+    );
+    assert.deepEqual(
+        reads.map((r) => r.events.reads),
+        [0n, 1n],
+    );
+    assert.equal(reads[0]!.site.id, reads[1]!.site.id);
+    const bounded = collect(1);
+    assert.equal(bounded.reads!.length, 1);
+    assert.equal(bounded.omitted, profile.reads!.length - 1);
 });
 
 test("the pinned build ID distinguishes effective cache strategy and GC stress", (t) => {
