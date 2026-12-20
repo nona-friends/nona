@@ -44,6 +44,10 @@ export const memoryDiagnosticFields = [
     "unreachableRounded",
     "nativePrefixBytes",
     "peakPrefixBytes",
+    "jsonPlanBuilds",
+    "jsonPlanHits",
+    "jsonPlanCurrent",
+    "jsonPlanPeak",
 ] as const;
 const D = "rt.memdiag.";
 const saved = ["rax", "rcx", "rdx", "r8", "r9", "r10", "r11"] as const;
@@ -310,6 +314,9 @@ export function emitMemoryDiagnostics(b: RuntimeBuilder): void {
                 "finalCopied",
                 "accountedPeak",
                 "mappedPeak",
+                "jsonPlanBuilds",
+                "jsonPlanHits",
+                "jsonPlanPeak",
             ])
                 a.store({ rip: D + name }, "r10");
             a.jmp(output);

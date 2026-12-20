@@ -85,8 +85,9 @@ between requests.
 `JSON.stringify` and `nona:json` byte serialization own their native output
 buffers in a per-invocation stack record. They publish a cleanup-chain entry
 before any user callback. An ordinary cleanup entry is `[next, object]` and
-clears the object's cycle guard; a JSON owner entry is `[next, null, builder]`
-and releases native buffers. `rt.throw` processes entries only as far as the
+clears the object's cycle guard; a JSON owner entry is `[next, null, state]`
+and releases the state's native output buffers and key plans through
+`rt.jsonStringifyDispose`. `rt.throw` processes entries only as far as the
 selected handler's saved boundary. A nested callback that catches its own
 exception therefore keeps the outer serializer's storage and guards intact.
 Disposal does not allocate managed objects, call JS or reach a safepoint.
@@ -95,7 +96,8 @@ The contiguous builder can store Latin-1 code units in single bytes when
 pretty printing large arrays with a nonempty ASCII gap. In that mode plain
 appends are ASCII punctuation, indentation or number text. Quote checks
 each input string and promotes the builder to UTF-16 before emitting a
-non-Latin-1 code unit. Promotion preserves every logical output position,
+non-Latin-1 code unit. Cached key fragments likewise pack Latin-1 units or
+promote before copying a wide fragment. Promotion preserves every logical output position,
 including rollback positions for omitted properties. Other gaps and
 segmented pretty printing use UTF-16 from the start. A Latin-1 result widens
 directly into the managed UTF-16 string. During promotion, the old one-byte
@@ -111,6 +113,51 @@ replacer after output storage has been allocated.
 Normal completion, omitted roots and exceptions release the output storage;
 this does not claim to free managed intermediate values before the next GC or
 return the host allocator's cached pages to the OS.
+
+### Serialization-local key plans
+
+`json.ts` initializes an independent key-plan cache in each stringify state,
+including reentrant calls and direct UTF-8 byte serialization. The existing
+shaped-object path in `json-stringify.ts` admits plans on first use, for at most
+four shapes and at most 64 properties per plan. The aggregate requested storage
+is at most 65,536 bytes: 32 bytes of stack cache control, a 32-byte native header
+per plan, 32 bytes per member, and each quoted key-plus-colon fragment padded to
+an eight-byte boundary. Host allocator bookkeeping, the existing serialization
+frames and output buffers are outside this cache budget. Oversized plans,
+allocation failure and cache pressure use the previous shaped/key-list paths.
+The construction helper also uses fixed stack scratch for at most 64 key/length
+pairs; it does not retain storage proportional to a stream of unique shapes.
+
+Each plan has one exact-size `HeapAlloc` allocation. Entries are immutable and
+never evicted or overwritten before invocation cleanup, so their entire lifetime
+pins them for outer frames while inner values serialize. No fragment allocation
+is attached to a process-lifetime shape. Admission and disposal have no managed
+allocation, safepoint or user callback. Original keys need no additional roots:
+`shapes.ts` puts every immutable shape on `rt.shapeList`, whose keys the collector
+marks on every collection. Fragments are native copies, not managed strings.
+Values, holders and callback arguments keep the serializer's existing precise
+roots; plans contain no values, object pointers or slot-storage addresses.
+
+String calls cache UTF-16 fragments; byte calls cache preencoded UTF-8 fragments.
+The normal quote emitters create both, including escaped controls and lone
+surrogates. Exact fragment lengths let contiguous and segmented builders copy
+without quoting again. String fragments remain UTF-16 when a destination starts
+in Latin-1, and promotion leaves omission rollback positions valid.
+
+Success, an omitted root and exception unwinding release every entry together
+with output storage. A caught nested invocation's exception stops at its own
+cleanup boundary and preserves the outer cache. Private diagnostic builds expose
+`jsonPlanBuilds`, `jsonPlanHits`, `jsonPlanCurrent` and `jsonPlanPeak` (requested
+native plan payload bytes; the last two exclude stack control). They are subsets
+of native allocation accounting, not additional memory totals. Phase reset
+clears builds/hits/peak while retaining the current live byte count. The
+[JSON memory tests](../tests/json-memory.test.ts) verify reuse, entry and byte
+bounds under unique-shape streams, explicit collection between uses, Latin-1
+promotion and cleanup after recursive/caught exceptions. Admission-policy and
+comparative performance measurements remain a separate step of
+[#732](https://github.com/nona-friends/nona/issues/732).
+
+### Output builders
 
 Production output remains contiguous. Quoted appends retain the inexpensive
 worst-case reservation when it already fits; otherwise `rt.jsonQuotedLength`

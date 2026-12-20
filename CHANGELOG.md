@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Reuse bounded, invocation-local JSON key plans for repeated object shapes,
+  including prequoted UTF-16 and UTF-8 property fragments. Preserve mutation,
+  callback and omission behavior and release native plan storage on completion
+  or exceptions ([#732](https://github.com/nona-friends/nona/issues/732)).
+
 - Fuse eligible dense Number `map` → `filter` → `reduce` pipelines after a
   bounded callback-effect proof and inert intrinsic/storage guards. Keep the
   original stages for observable callbacks, intermediate identity and exotic

@@ -1,5 +1,6 @@
 import { RuntimeBuilder, slot, failIf, jsonBufferOptions } from "./abi.js";
 import { emitJsonBuilder, JsonBuilderLayout } from "./json-builder.js";
+import { jsonPlanState } from "./json-key-plans.js";
 import {
     jsonKeyCacheBytes,
     jsonValueCacheBytes,
@@ -704,6 +705,31 @@ export function emitJson(b: RuntimeBuilder): void {
         a.jmp(loop);
         a.label(done);
     });
+    // RCX native destination, RDX shape key, R8 UTF-8 flag -> RAX end.
+    // Caller has measured the fragment. Reuse the ordinary quote emitters so
+    // surrogate/control escaping cannot drift between cached and generic keys.
+    b.fn("rt.jsonWriteKeyFragment", 120, (a) => {
+        a.store(slot(72), "rdx");
+        a.load("rax", { base: "rdx" });
+        a.store(slot(96), "rax");
+        a.mov("r9", "rcx");
+        const bytes = a.unique("bytes"),
+            done = a.unique("done");
+        a.test("r8", "r8");
+        a.jcc("ne", bytes);
+        emitQuoteUnits(a);
+        a.mov("rax", 58);
+        a.store({ base: "r9" }, "rax", 16);
+        a.add("r9", 2);
+        a.jmp(done);
+        a.label(bytes);
+        emitQuoteBytes(a, false);
+        a.mov("rax", 58);
+        a.store({ base: "r9" }, "rax", 8);
+        a.add("r9", 1);
+        a.label(done);
+        a.mov("rax", "r9");
+    });
     // RCX string builder, RDX string record: appends JSON Quote of the string
     // directly. The common case keeps the existing reservation when it fits;
     // otherwise measure actual escaping before allocating (independent of growth).
@@ -856,7 +882,7 @@ export function emitJson(b: RuntimeBuilder): void {
         rootedFn(
             b,
             name,
-            248,
+            280,
             [
                 { kind: "output", register: "rcx" },
                 { kind: "range", register: "r8", count: "rdx" },
@@ -873,17 +899,25 @@ export function emitJson(b: RuntimeBuilder): void {
                     offset += 8
                 )
                     a.store(slot(offset), "rax");
-                // cleanupHead records with a null object own a JSON builder at +16.
-                a.store(slot(224), "rax");
-                a.lea("rax", slot(160));
-                a.store(slot(232), "rax");
+                // Cache control is part of the invocation state, outside the
+                // rooted Values and builder. Include its 32 bytes in the bound.
+                for (const offset of Object.values(jsonPlanState))
+                    a.store(slot(112 + offset), "rax");
+                a.mov("rax", 32);
+                a.store(slot(112 + jsonPlanState.bytes), "rax");
+                a.mov("rax", 0);
+                // A null-object cleanup record owns the complete stringify state.
+                a.store(slot(256), "rax");
+                a.lea("rax", slot(112));
+                a.store(slot(264), "rax");
                 a.load("rax", { rip: "rt.cleanupHead" });
-                a.store(slot(216), "rax");
-                a.lea("rax", slot(216));
+                a.store(slot(248), "rax");
+                a.lea("rax", slot(248));
                 a.store({ rip: "rt.cleanupHead" }, "rax");
                 if (utf8) {
                     a.mov("rax", 1);
                     a.store(slot(160 + BuilderLayout.mode), "rax");
+                    a.store(slot(112 + jsonPlanState.mode), "rax");
                 }
                 a.test("rdx", "rdx");
                 const supplied = a.unique("supplied");
@@ -1007,9 +1041,9 @@ export function emitJson(b: RuntimeBuilder): void {
                           : "rt.builderFinish",
                 );
                 a.label(omitted);
-                a.lea("rcx", slot(160));
-                a.call("rt.jsonBuilderDispose");
-                a.load("rax", slot(216));
+                a.lea("rcx", slot(112));
+                a.call("rt.jsonStringifyDispose");
+                a.load("rax", slot(248));
                 a.store({ rip: "rt.cleanupHead" }, "rax");
             },
         );

@@ -45,13 +45,13 @@ export function emitExceptions(b: RuntimeBuilder): void {
             next = a.unique("next");
         a.test("r8", "r8");
         a.jcc("ne", object);
-        // JSON owner records are [next, null, builder]. Freeing native scratch
+        // JSON owner records are [next, null, stringify state]. Freeing native scratch
         // cannot call JS or collect; preserve the selected handler and boundary.
         a.store(slot(40), "r11");
         a.store(slot(48), "r9");
         a.store(slot(56), "r10");
         a.load("rcx", { base: "r10", disp: 16 });
-        a.call("rt.jsonBuilderDispose");
+        a.call("rt.jsonStringifyDispose");
         a.load("r11", slot(40));
         a.load("r9", slot(48));
         a.load("r10", slot(56));

@@ -129,6 +129,36 @@ only marks their keys.
   miss.
 - A shape has at most 128 properties; a program has at most 2^20 shapes.
 
+## JSON key-plan consumers
+
+`json-stringify.ts` relies on the immutable shape's ordered slots and enumerable
+own non-index string data-property guarantee to reuse a serialization-local key
+plan. It admits only ordinary shaped objects without indexed elements and with
+at most 64 properties. Replacer arrays keep their explicit property-list order
+and bypass plans. Plans snapshot original keys, slot indices, exact fragment
+lengths and quoted key-plus-colon copies; they never retain values or establish
+that a value has no custom `toJSON` behavior. See the
+[ownership and bounds](runtime-memory.md#serialization-local-key-plans).
+
+Before every direct member read the serializer compares the holder's current
+shape to the snapshot shape, resolves the current inline/out-of-line slot and
+checks `CellTag`. Shape changes, deletion, accessor/attribute redefinition and
+materialization send that member through generic property access using the
+original key. Serialization continues from that member without restarting or
+replaying earlier effects. A write that keeps the shape still reads the current
+value, not a cached one. Cached quoted keys remain a valid enumeration snapshot
+even after mutation.
+
+Key eligibility is independent of value conversion. Every member still enters
+the existing value serializer, including `rt.jsonNoToJSON` and its prototype
+guards or generic `toJSON` lookup, the replacer, circular detection and omission
+rollback. A nested conversion can therefore change a later value's prototype or
+replace that value without invalidating key metadata or hiding its effects.
+Accessors, Proxies and dictionary-mode objects keep their existing generic
+paths. [String tests](../tests/json.test.ts) and
+[byte tests](../tests/json-bytes.test.ts) compare these cases with Node under
+GC stress, including alternating shapes and recursive cache pressure.
+
 ## Leaving shaped mode
 
 `rt.shapeMaterialize` turns a shaped object into a dictionary object with the

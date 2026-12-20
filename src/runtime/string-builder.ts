@@ -145,6 +145,69 @@ function emitAppendInteger(a: Assembler, width: 1 | 2): void {
 }
 
 export function emitStringBuilder(b: RuntimeBuilder): void {
+    // RCX builder, RDX prequoted JSON fragment, R8 exact unit/byte length.
+    // UTF-8 fragments are already encoded. String fragments are always UTF-16,
+    // including when the destination temporarily stores Latin-1 code units.
+    b.fn("rt.builderAppendJsonFragment", 72, (a) => {
+        a.store(slot(40), "rcx");
+        a.store(slot(48), "rdx");
+        a.store(slot(56), "r8");
+        const ready = a.unique("ready"),
+            scan = a.unique("scan"),
+            promote = a.unique("promote"),
+            bytes = a.unique("bytes"),
+            packed = a.unique("packed"),
+            done = a.unique("done");
+        a.load("rax", { base: "rcx", disp: B.mode });
+        a.cmp("rax", latin1BuilderMode);
+        a.jcc("ne", ready);
+        a.mov("r10", "rdx");
+        a.mov("r11", "r8");
+        a.label(scan);
+        a.test("r11", "r11");
+        a.jcc("e", ready);
+        a.load("rax", { base: "r10" }, 16);
+        a.cmp("rax", 255);
+        a.jcc("a", promote);
+        a.add("r10", 2);
+        a.sub("r11", 1);
+        a.jmp(scan);
+        a.label(promote);
+        a.call("rt.builderPromoteLatin1");
+        a.label(ready);
+        a.load("rcx", slot(40));
+        a.load("rdx", slot(56));
+        a.call("rt.builderReserve");
+        a.load("r10", slot(40));
+        a.load("r8", slot(56));
+        a.load("rax", { base: "r10", disp: B.length });
+        a.mov("r11", "rax");
+        a.add("r11", "r8");
+        a.store({ base: "r10", disp: B.length }, "r11");
+        a.load("r11", { base: "r10", disp: B.mode });
+        a.test("r11", "r11");
+        a.jcc("ne", bytes);
+        a.shl("rax", 1);
+        a.shl("r8", 1);
+        a.label(bytes);
+        a.load("rcx", { base: "r10", disp: B.buffer });
+        a.add("rcx", "rax");
+        a.load("rdx", slot(48));
+        a.cmp("r11", latin1BuilderMode);
+        a.jcc("e", packed);
+        a.call("rt.copyBytes");
+        a.jmp(done);
+        a.label(packed);
+        a.test("r8", "r8");
+        a.jcc("e", done);
+        a.load("rax", { base: "rdx" }, 16);
+        a.store({ base: "rcx" }, "rax", 8);
+        a.add("rdx", 2);
+        a.add("rcx", 1);
+        a.sub("r8", 1);
+        a.jmp(packed);
+        a.label(done);
+    });
     // RCX destination, RDX source, R8 length. Each byte widens to one code unit.
     b.fn("rt.builderWidenLatin1", 40, (a) => {
         const loop = a.unique("loop"),
