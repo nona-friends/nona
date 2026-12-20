@@ -254,7 +254,8 @@ export async function main({ spawnServer = spawn } = {}) {
                         "dist/cli.js",
                         "build",
                         script,
-                        "--module",
+                        // Let the CLI detect .mjs versus .cjs. Forcing module
+                        // mode bypasses the PostgreSQL entry's CommonJS wrapper.
                         "--target",
                         process.platform === "win32"
                             ? "win32-x64"

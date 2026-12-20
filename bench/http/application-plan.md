@@ -22,44 +22,46 @@ runtimes, database setup failures and cleanup failures must remain visible.
 Event-loop timer drift is a coarse observation, not a correctness threshold.
 Allocation/GC pause data are unavailable unless supplied by separate profiling.
 
-## Review follow-up: hosted evidence remains blocked (2026-12-20)
+## Hosted failure and corrected-source handoff (2026-12-20)
 
-The blocking review finding is still unresolved. The checked implementation is
-commit `72d1059346464d8fc10ad0e82c215fd2f436ce29`. Read-only checks against
-`nona-friends/nona` found no remote `refs/heads/nona/issue-728` and no
-`release-benchmark.yml` runs for that branch. Consequently there is no measured
-four-runtime Linux/PostgreSQL report or artifact to publish. The owner explicitly
-prohibits this worker from pushing or opening a PR; dispatching another source
-revision would not validate this implementation.
+The coordinator pushed `e6093734205ff1fa3048e6e448ebc8f40db77d99` and dispatched
+[run 50647226660](https://github.com/nona-friends/nona/actions/runs/50647226660).
+The application tests passed; the matrix and completeness assertion failed.
+The [failure receipt](evidence/2026-12-20-hosted-failed/README.md) records all 156
+cells and retained raw evidence. This supersedes the earlier missing-push blocker.
 
-The coordinator must push the implementation before the following handoff can
-complete (this worker has not performed these steps):
+All three Nona PostgreSQL cells built but exited before readiness with
+`ReferenceError: require is not defined`. The benchmark forced `--module` on its
+CommonJS entrypoint, bypassing the wrapper that provides `require`. Removing that
+flag lets the CLI select the correct entry format. The new opt-in native
+regression reproduced the startup exit before the fix, then passed with complete
+HTTP 500/JSON evidence for a deliberately unavailable database. This proves
+startup and failure preservation, not a successful PostgreSQL query or throughput.
+The full focused test file passed 13 tests with one Linux-only skip on Windows.
 
-1. Dispatch `release-benchmark.yml` on the pushed implementation branch with
-   `application_only=true`; verify the run's head SHA matches the pushed source.
-2. Inspect the application tests, benchmark and evidence-validation outcomes.
-   Investigate every failed or unsupported cell; retain the original failures
-   and rerun corrected source where needed. A dispatch alone is not acceptance.
-3. Retain the uploaded artifact and record its URL, ID and digest. Publish the
-   generated application table in `PERFORMANCE.md`, with the exact measured
-   source, machine, runtime versions, protocol and remaining limitations.
-4. Keep #728 unresolved until that evidence has been reviewed. Local Windows
-   smoke and focused tests do not satisfy hosted performance acceptance.
+The workflow now runs that regression and a short real PostgreSQL route preflight
+before measuring the unchanged 156-cell protocol. Both retain their logs and
+reports separately, including on failure; smoke samples never enter the matrix.
 
-Focused verification of this source: `node --test --test-concurrency=1
-tests/http-application.test.mjs` passed 12 tests; the Linux process-metrics test
-was skipped on Windows. The intentionally failed lifecycle fixture remained in
-its report, and the suite completed successfully.
+Coordinator prerequisite (this worker must not push or open a PR):
 
-Rechecked after review at source `30285702de22a04650aecf403d176e489e11fa04`
-(2026-12-20):
-`git ls-remote origin refs/heads/nona/issue-728` returned no branch, and
-`gh run list --repo nona-friends/nona --workflow release-benchmark.yml --branch
-nona/issue-728` returned no runs. The recent successful
-[run 50610378954](https://github.com/nona-friends/nona/actions/runs/50610378954)
-measured `923fd489ccfe78db7bef4a39c63a67b2d086bef6`; its job steps contain
-the existing HTTP protocol measurements, but no HTTP application workload step.
-It cannot supply the missing 156-cell application evidence. The focused test
-command above again passed 12 tests with one Windows skip. No hosted dispatch
-was attempted against a substitute revision, and the blocking finding remains
-open until the coordinator pushes this branch and obtains the required results.
+1. Commit the reviewed changes from this worktree as the repository owner, then
+   push this corrected branch and record its full commit. The worker's commit
+   attempt could not create `index.lock`: the worktree's Git metadata resides in
+   the shared clone outside its writable sandbox. No commit or push was made.
+   Preserve the failed
+   artifact from run 50647226660; do not rerun its old source as validation of the
+   fix. Keep issue #728's existing harness claim and v0.41.0 milestone.
+2. Dispatch `release-benchmark.yml` with `application_only=true` on that branch.
+   First verify the native startup/query preflight succeeds, then review all
+   156 matrix cells and retained request/lifecycle failures. Any new failure
+   remains blocking and requires investigation on its exact source.
+3. Match the run head, `source-sha.txt` and report `source` to the pushed commit.
+   Record the new artifact URL, ID and digest. Require separate warm-up, five
+   measured repeats, complete response validation, all latency percentiles,
+   Linux RSS/CPU, timer drift and variability. Do not weaken validation or use
+   tail latency as a correctness threshold.
+4. Publish the complete measured comparison in PERFORMANCE.md only after the
+   corrected run passes; include JSON and slice/RegExp pairs, machine, versions,
+   protocol and telemetry limitations. Keep #728 acceptance incomplete until
+   this evidence is reviewed and published. Do not merge or prepare a release.

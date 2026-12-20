@@ -47,6 +47,7 @@ test("summary retains failed repeats and computes median and variability only fr
 });
 import { request, load } from "../bench/http/application-run.mjs";
 import http from "node:http";
+import net from "node:net";
 
 test("load preserves non-success responses as failed measurements", async () => {
     const server = http.createServer((req, res) => {
@@ -340,3 +341,74 @@ test("unconfigured PostgreSQL remains visible as unsupported instead of disappea
     assert.equal(report.cells[0].status, "unsupported");
     assert.match(report.cells[0].errors[0], /PostgreSQL not configured/);
 });
+
+test(
+    "native PostgreSQL entry starts and retains database connection failures",
+    { skip: process.env.NONA_HTTP_APPLICATION_NATIVE !== "1" },
+    async () => {
+        // Use a closed ephemeral port: startup must work without a database,
+        // then complete HTTP 500 responses must survive in the failed report.
+        const reservation = net.createServer();
+        await new Promise((resolve) =>
+            reservation.listen(0, "127.0.0.1", resolve),
+        );
+        const port = reservation.address().port;
+        await new Promise((resolve) => reservation.close(resolve));
+        mkdirSync("work", { recursive: true });
+        const out = mkdtempSync(resolve("work/http-application-native-pg-"));
+        const run = spawnSync(
+            process.execPath,
+            ["bench/http/application-run.mjs"],
+            {
+                env: {
+                    ...process.env,
+                    APP_OUT: out,
+                    APP_RUNTIMES: "nona",
+                    APP_ROUTES: "postgres",
+                    APP_CONCURRENCY: "1",
+                    APP_RUNS: "1",
+                    APP_SECONDS: ".01",
+                    APP_WARMUP: ".01",
+                    APP_POSTGRES: "1",
+                    NONA_PG_PORT: String(port),
+                    NONA_CACHE_DIR: resolve(out, "cache"),
+                },
+                encoding: "utf8",
+                timeout: 150000,
+            },
+        );
+        assert.equal(run.error, undefined, run.error?.message);
+        assert.equal(run.status, 1, run.stderr + run.stdout);
+        const report = JSON.parse(
+            readFileSync(resolve(out, "report.json"), "utf8"),
+        );
+        assert.equal(
+            report.builds["bench/http/application-postgres.cjs"].status,
+            0,
+        );
+        const [cell] = report.cells;
+        assert.deepEqual(cell.errors, [], JSON.stringify(cell));
+        assert.equal(cell.status, "failed");
+        // A failed warm-up preflight prevents every timed measurement.
+        assert.deepEqual(
+            cell.samples.map((sample) => sample.phase),
+            ["warmup"],
+        );
+        assert.equal(cell.summary.successful, 0);
+        for (const sample of cell.samples) {
+            assert.equal(sample.ok, false);
+            assert.equal(sample.preflight.status, 500);
+            assert.equal(sample.preflight.contentType, "application/json");
+            const body = JSON.parse(
+                Buffer.from(sample.preflight.actualBase64, "base64"),
+            );
+            assert.match(body.error, /connect|ECONNREFUSED/i);
+        }
+        assert.match(
+            readFileSync(resolve(out, "nona-postgres-1.stdout.log"), "utf8"),
+            /READY/,
+        );
+        assert.ok(cell.exit);
+        assert.equal(report.status, "incomplete-or-failed");
+    },
+);

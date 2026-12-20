@@ -234,11 +234,28 @@ jobs:
                   BENCHMARK_HTTP_RAW: ${{ github.workspace }}/work/release-benchmark/http-wrk.samples.jsonl
               run: bash -x bench/http/run.sh > work/release-benchmark/http-wrk.md 2> work/release-benchmark/http-wrk.trace.log
             - name: Install pinned PostgreSQL benchmark driver
+              id: application_driver
               if: ${{ !cancelled() && steps.build.outcome == 'success' }}
               run: npm ci --ignore-scripts --prefix tests/fixtures/postgres
+            - name: Verify native PostgreSQL application startup and query
+              id: application_preflight
+              if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.application_driver.outcome == 'success' }}
+              env:
+                  NONA_HTTP_APPLICATION_NATIVE: "1"
+                  APP_OUT: work/release-benchmark/http-application-postgres-preflight
+                  APP_RUNTIMES: nona
+                  APP_ROUTES: postgres
+                  APP_POSTGRES: "1"
+                  APP_CONCURRENCY: "1"
+                  APP_RUNS: "1"
+                  APP_SECONDS: "0.05"
+                  APP_WARMUP: "0.03"
+              run: |
+                  node --test --test-concurrency=1 --test-name-pattern='native PostgreSQL entry' tests/http-application.test.mjs 2>&1 | tee work/release-benchmark/http-application-native-test.log
+                  taskset -c "$CLIENT_CPU" node bench/http/application-run.mjs 2>&1 | tee work/release-benchmark/http-application-postgres-preflight.log
             - name: HTTP application workloads across all four runtimes
               id: http_application
-              if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+              if: ${{ !cancelled() && steps.application_preflight.outcome == 'success' }}
               env:
                   APP_OUT: work/release-benchmark/http-application
                   APP_POSTGRES: "1"
@@ -428,4 +445,7 @@ jobs:
                   if-no-files-found: error
                   path: |
                       work/release-benchmark
+                      work/http-application-native-pg-*/report.json
+                      work/http-application-native-pg-*/samples.jsonl
+                      work/http-application-native-pg-*/*.log
                       bench/build/profile-*.json

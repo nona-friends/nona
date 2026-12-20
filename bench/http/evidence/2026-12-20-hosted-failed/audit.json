@@ -1,0 +1,15 @@
+{
+    "source": "e6093734205ff1fa3048e6e448ebc8f40db77d99",
+    "cells": 156,
+    "completeCells": 153,
+    "failedCells": 3,
+    "unsupportedCells": 0,
+    "samples": 918,
+    "warmupSamples": 153,
+    "measuredSamples": 765,
+    "individualLatencies": 51586257,
+    "samplesBytes": 984777203,
+    "samplesSha256": "3d31b09158372ddf8920510079c93df77b5bb7ea5a2415730092bb67ee13f1a3",
+    "artifactId": 17376203514,
+    "artifactSha256": "82b298a266d25113f91cc4fe3879e681139205f67e57aa5baae1513c97d08c32"
+}

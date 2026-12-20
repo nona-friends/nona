@@ -663,8 +663,10 @@ Record its run URL and exact source commit when publishing results; do not
 substitute local smoke measurements for hosted evidence.
 
 For #728, hosted validation and results publication remain blocking review
-requirements. The coordinator must first push the selected branch, then dispatch
-the workflow on that branch (this does not prepare or publish a release):
+requirements. The [first hosted attempt](http/evidence/2026-12-20-hosted-failed/README.md)
+retains three Nona PostgreSQL startup failures. The coordinator must push the
+corrected selected branch, then dispatch the workflow on that branch (this does
+not prepare or publish a release):
 
 ```sh
 gh workflow run release-benchmark.yml --repo nona-friends/nona --ref nona/issue-728 -f application_only=true
@@ -680,6 +682,18 @@ measured table, exact runtime versions, source SHA and durable run/artifact link
 in `PERFORMANCE.md`. Keep #728 unresolved until that evidence is reviewed and
 published. If the run fails, retain its evidence and fix the cause before
 repeating on the new pushed commit; do not present smoke timings as a substitute.
+
+The Nona build command leaves entry format detection to the CLI: `.mjs` is an ES
+module and `.cjs` receives the CommonJS wrapper. Do not force `--module` on the
+PostgreSQL entry. After building and installing the pinned driver, hosted runs
+enable `NONA_HTTP_APPLICATION_NATIVE=1` for the focused native startup regression
+in `tests/http-application.test.mjs`. That test deliberately uses an unavailable
+database and retains the complete HTTP 500 response. A separate PostgreSQL query
+preflight then validates the real route with one short warm-up and one short
+sample before the full matrix. Its report and logs are retained separately under
+`http-application-postgres-preflight`; they are smoke evidence, never part of
+the five measured repeats. A preflight failure prevents the full matrix, fails
+validation and still uploads the regression/preflight evidence.
 
 Timer drift reads include an overdue interval even before its callback executes,
 then reset both the maximum and time boundary. A stall belongs to the interval

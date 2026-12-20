@@ -8,13 +8,17 @@ unverified; local smoke results do not replace the released measurements below.
 
 Issue [#728](https://github.com/nona-friends/nona/issues/728) adds the
 [application protocol](bench/README.md#http-application-workloads-728).
-The four-runtime Linux/PostgreSQL release comparison is **pending hosted execution**;
-these local results do not replace the release measurements below.
-The application-only hosted dispatch is available in `release-benchmark` with
-`application_only=true`. This validation step cannot dispatch its changed source
-until the harness pushes the branch: the implementing worker is explicitly
-prohibited from pushing. No hosted comparison, Linux resource measurements or
-durable artifact link are claimed here without that execution.
+The four-runtime Linux/PostgreSQL comparison is **incomplete**. Hosted
+[run 50647226660](https://github.com/nona-friends/nona/actions/runs/50647226660)
+measured `e6093734205ff1fa3048e6e448ebc8f40db77d99`: 153 of 156 cells completed,
+but all three Nona PostgreSQL cells exited before readiness. The
+[failure receipt and retained artifact](bench/http/evidence/2026-12-20-hosted-failed/README.md)
+record the source, versions, protocol and review. The benchmark's forced module
+flag bypassed its CommonJS entry wrapper; the corrected invocation passes the
+native startup regression locally. The coordinator must push the corrected source
+and dispatch `release-benchmark` with `application_only=true` before this section
+can publish a complete measured comparison. These local smoke results do not
+replace hosted measurements or the release results below.
 
 A short Windows x64 correctness smoke on the shared owner's machine used Node.js
 v26.9.0 and Nona 0.38.0 from base `9446dc5ebfe888dfe67a9a26fe319f6454679c32`
@@ -42,8 +46,8 @@ latencies remain in the compressed [report](bench/http/evidence/2026-12-20-windo
 and [raw samples](bench/http/evidence/2026-12-20-windows-smoke/samples.jsonl.gz).
 The hosted workflow now measures all 156 runtime/workload/concurrency cells and
 retains failed/unsupported cells, raw observations and process logs. Publish its
-generated table and workflow artifact link here after the run; no hosted result
-is claimed by this implementation smoke.
+generated table here after a complete corrected-source run; the failed hosted
+attempt and this implementation smoke do not establish acceptance.
 
 ## Current release (v0.38.0) against Node.js, Deno and Bun
 
