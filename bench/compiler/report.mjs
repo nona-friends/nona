@@ -15,6 +15,184 @@ export const compareResults = (a, b) =>
 export const overhead = (plain, diagnostic) =>
     plain > 0 && diagnostic > 0 ? diagnostic / plain : null;
 
+// Executable identity is a within-revision contract. A legitimate codegen change
+// may change every byte between baseline and candidate without violating it.
+export function summarizeDeterminism(attempts, config) {
+    const groups = [];
+    const plain = (config.compilers ?? []).filter(
+        (c) => !c.patch && !c.profile,
+    );
+    for (const revision of new Set(plain.map((c) => c.revision)))
+        for (const input of config.cases) {
+            const names = plain
+                .filter((c) => c.revision === revision)
+                .map((c) => c.name);
+            const samples = attempts.filter(
+                (a) => names.includes(a.compiler) && a.caseName === input.name,
+            );
+            const expected = names.flatMap((compiler) =>
+                (config.budgets ?? [90]).flatMap((timeoutSeconds) =>
+                    Array.from({ length: config.repetitions ?? 2 }, (_, i) =>
+                        ["empty", "retained"].map((cacheState) => ({
+                            compiler,
+                            timeoutSeconds,
+                            repetition: i + 1,
+                            cacheState,
+                        })),
+                    ).flat(),
+                ),
+            );
+            const complete =
+                samples.length === expected.length &&
+                expected.every(
+                    (e) =>
+                        samples.filter((a) =>
+                            Object.entries(e).every(
+                                ([key, value]) => a[key] === value,
+                            ),
+                        ).length === 1,
+                );
+            const hashes = [
+                ...new Set(
+                    samples
+                        .filter(
+                            (a) =>
+                                successful(a) &&
+                                /^[0-9a-f]{64}$/.test(a.outputSha256 ?? ""),
+                        )
+                        .map((a) => a.outputSha256),
+                ),
+            ];
+            const valid =
+                Boolean(revision) &&
+                complete &&
+                hashes.length === 1 &&
+                samples.every(
+                    (a) =>
+                        successful(a) &&
+                        a.validated &&
+                        a.outputSha256 === hashes[0],
+                );
+            groups.push({
+                revision,
+                caseName: input.name,
+                compilers: names,
+                expected: expected.length,
+                recorded: samples.length,
+                complete,
+                hashes,
+                mismatch: hashes.length > 1,
+                valid,
+            });
+        }
+    return {
+        scope: "Uninstrumented executable bytes within each revision across hosts, repetitions and cold/warm caches; never across revisions",
+        ok: groups.length > 0 && groups.every((g) => g.valid),
+        groups,
+    };
+}
+
+export function renderDeterminism(summary) {
+    return [
+        "\n## Deterministic executable output\n",
+        summary.scope,
+        "\n| Revision | Case | Recorded / expected | Byte identity |",
+        "| --- | --- | ---: | --- |",
+        ...summary.groups.map(
+            (g) =>
+                `| ${g.revision} | ${g.caseName} | ${g.recorded} / ${g.expected} | ${g.mismatch ? "FAILED: different hashes" : g.valid ? "verified" : "unestablished (incomplete or invalid)"} |`,
+        ),
+        "\nRaw hashes are retained in determinism.json. Semantic correctness and bootstrap stage equality require their own receipts.\n",
+    ].join("\n");
+}
+
+export function summarizeRelease(attempts, config, identities) {
+    const determinism = summarizeDeterminism(attempts, config);
+    const rows = config.cases.flatMap((input) =>
+        config.compilers.flatMap((compiler) =>
+            ["empty", "retained"].map((cacheState) => {
+                const samples = attempts.filter(
+                    (a) =>
+                        a.compiler === compiler.name &&
+                        a.caseName === input.name &&
+                        a.cacheState === cacheState,
+                );
+                const valid =
+                    determinism.groups.some(
+                        (g) =>
+                            g.revision === compiler.revision &&
+                            g.caseName === input.name &&
+                            g.valid,
+                    ) &&
+                    samples.every(
+                        (a) =>
+                            Number.isFinite(a.elapsedSeconds) &&
+                            a.elapsedSeconds > 0 &&
+                            Number.isFinite(a.peakRssKiB) &&
+                            a.peakRssKiB > 0,
+                    );
+                const times = samples
+                    .map((a) => a.elapsedSeconds)
+                    .sort((a, b) => a - b);
+                const buildMedianSeconds = valid
+                    ? (times[Math.floor(times.length / 2)] +
+                          times[Math.floor((times.length - 1) / 2)]) /
+                      2
+                    : null;
+                const targetSeconds =
+                    compiler.host === "native" && cacheState === "empty"
+                        ? (input.targetSeconds ?? null)
+                        : null;
+                return {
+                    caseName: input.name,
+                    compiler: compiler.name,
+                    host: compiler.host,
+                    revision: compiler.revision,
+                    cacheState,
+                    valid,
+                    buildMedianSeconds,
+                    peakRssKiB: valid
+                        ? Math.max(...samples.map((a) => a.peakRssKiB))
+                        : null,
+                    targetSeconds,
+                    targetMet:
+                        targetSeconds !== null && valid
+                            ? buildMedianSeconds < targetSeconds
+                            : null,
+                    targetRatio:
+                        targetSeconds !== null && valid
+                            ? buildMedianSeconds / targetSeconds
+                            : null,
+                };
+            }),
+        ),
+    );
+    return {
+        revision: config.release.revision,
+        provenance: config.provenance,
+        identities,
+        rssScope:
+            "Maximum individual process high-water mark (wait4), not simultaneous tree RSS; maximum across repetitions",
+        determinism,
+        rows,
+        ok: determinism.ok && rows.every((r) => r.valid),
+    };
+}
+
+export function renderRelease(summary) {
+    return [
+        "\n## Native and Node-hosted compiler build performance\n",
+        `Measured revision: ${summary.revision}. ${summary.provenance.scope}\n`,
+        "| Case | Host | Cache | Build median, s | Peak RSS, KiB | Cold target, s | Time / target |",
+        "| --- | --- | --- | ---: | ---: | --- | ---: |",
+        ...summary.rows.map(
+            (r) =>
+                `| ${r.caseName} | ${r.host} | ${r.cacheState} | ${r.buildMedianSeconds?.toFixed(3) ?? "—"} | ${r.peakRssKiB ?? "—"} | ${r.targetSeconds === null ? "—" : `${r.targetSeconds} (${r.targetMet === null ? "unassessed" : r.targetMet ? "met" : "missed"})`} | ${r.targetRatio?.toFixed(3) ?? "—"} |`,
+        ),
+        "\nEmpty/retained refer to isolated compiler caches; filesystem caches are uncontrolled. Peak RSS is the maximum individual build process high-water mark (wait4) across repetitions, not simultaneous tree RSS or executable RSS. Targets apply to the new pinned inputs, not the unidentified original applications. Compiler/input hashes, commands and raw samples remain in compiler-raw/.\n",
+    ].join("\n");
+}
+
 // Timing fields are deliberately excluded from semantic equality, but must be
 // present, finite and nonnegative. No extra output, keys or stderr are ignored.
 export function validateWorkload(result, validation) {
@@ -41,6 +219,7 @@ export function validateWorkload(result, validation) {
 }
 
 export function summarizeComparison(attempts, config) {
+    const determinism = summarizeDeterminism(attempts, config);
     const rows = [];
     const median = (values) => {
         const sorted = [...values].sort((a, b) => a - b);
@@ -62,7 +241,13 @@ export function summarizeComparison(attempts, config) {
                     );
                     const valid =
                         samples.length === config.repetitions &&
-                        samples.every((a) => successful(a) && a.validated);
+                        samples.every((a) => successful(a) && a.validated) &&
+                        determinism.groups.some(
+                            (g) =>
+                                g.revision === config.comparison[role] &&
+                                g.caseName === input.name &&
+                                g.valid,
+                        );
                     results[role] = {
                         valid,
                         recorded: samples.length,
@@ -129,6 +314,7 @@ export function summarizeComparison(attempts, config) {
         scope: config.provenance.scope,
         baseline: config.comparison.baseline,
         candidate: config.comparison.candidate,
+        determinism,
         rows,
     };
 }

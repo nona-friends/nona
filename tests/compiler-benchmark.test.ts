@@ -32,6 +32,7 @@ test("comparison receipts bind both CLIs to clean exact revisions and unchanged 
         prepareComparison,
         prepareProfiles,
         profileCompilers,
+        prepareRelease,
     } = await moduleAt("prepare.mjs");
     const { validateComparisonPlan, validateObservationPlan } =
         await moduleAt("run.mjs");
@@ -98,6 +99,20 @@ test("comparison receipts bind both CLIs to clean exact revisions and unchanged 
         [revisions[0], revisions[0], revisions[1], revisions[1]],
     );
     validateComparisonPlan(config);
+    const release = prepareRelease(join(dir, ""), revisions[1]);
+    validateComparisonPlan(release);
+    assert.deepEqual(
+        release.compilers.map((c: any) => c.name),
+        ["candidate-source", "candidate-native"],
+    );
+    assert.deepEqual(
+        release.cases.map((c: any) => c.name),
+        ["hello", "filesystem", "log-processing", "commonjs", "esm"],
+    );
+    assert.throws(
+        () => validateComparisonPlan({ ...release, repetitions: 1 }),
+        /release measurement plan/,
+    );
     validateObservationPlan(config);
     assert.throws(
         () => validateComparisonPlan({ ...config, observation: {} }),
@@ -275,19 +290,29 @@ test("comparison reporting separates build and execution times and rejects parti
         provenance: { scope: "new workloads" },
         cases: [{ name: "hello", targetSeconds: 0.5 }],
         repetitions: 3,
+        budgets: [300],
+        compilers: ["baseline", "candidate"].map((role) => ({
+            name: role + "-native",
+            revision: role === "baseline" ? "a" : "b",
+        })),
     };
     const attempts = ["baseline", "candidate"].flatMap((role) =>
-        [1, 2, 3].map((repetition) => ({
-            compiler: role + "-native",
-            caseName: "hello",
-            cacheState: "empty",
-            repetition,
-            status: 0,
-            validated: true,
-            elapsedSeconds: role === "baseline" ? repetition : repetition / 2,
-            peakRssKiB: 100,
-            execution: { elapsedSeconds: 9 },
-        })),
+        [1, 2, 3].flatMap((repetition) =>
+            ["empty", "retained"].map((cacheState) => ({
+                compiler: role + "-native",
+                caseName: "hello",
+                cacheState,
+                timeoutSeconds: 300,
+                outputSha256: (role === "baseline" ? "a" : "b").repeat(64),
+                repetition,
+                status: 0,
+                validated: true,
+                elapsedSeconds:
+                    role === "baseline" ? repetition : repetition / 2,
+                peakRssKiB: 100,
+                execution: { elapsedSeconds: 9 },
+            })),
+        ),
     );
     const summary = summarizeComparison(attempts, config);
     const row = summary.rows.find(
@@ -310,6 +335,229 @@ test("comparison reporting separates build and execution times and rejects parti
         );
         assert.equal(result.candidateOverBaseline, null);
     }
+});
+
+test("deterministic output checks reject host, repetition and cache drift within revisions only", async () => {
+    const { planAttempts } = await moduleAt("run.mjs");
+    const { summarizeDeterminism, summarizeComparison, renderDeterminism } =
+        await moduleAt("report.mjs");
+    const compilers = ["baseline", "candidate"].flatMap((role) =>
+        ["source", "native"].map((host) => ({
+            name: `${role}-${host}`,
+            revision: role === "baseline" ? "a" : "b",
+        })),
+    );
+    const config = {
+        compilers,
+        cases: [{ name: "hello" }],
+        budgets: [300],
+        repetitions: 3,
+        comparison: { baseline: "a", candidate: "b" },
+        provenance: { scope: "test" },
+    };
+    const attempts = planAttempts(
+        compilers.map((c: any) => c.name),
+        ["hello"],
+        [300],
+        3,
+    ).map((a: any) => ({
+        ...a,
+        status: 0,
+        validated: true,
+        outputSha256: (a.compiler.startsWith("baseline") ? "a" : "b").repeat(
+            64,
+        ),
+        elapsedSeconds: 1,
+        peakRssKiB: 100,
+        execution: { elapsedSeconds: 1 },
+    }));
+    const summarize = (samples: any[]) => summarizeDeterminism(samples, config);
+    assert.equal(summarize(attempts).ok, true);
+    assert.equal(summarize(attempts).groups.length, 2);
+    assert.match(renderDeterminism(summarize(attempts)), /verified/);
+    // Every individual slot is covered, including the last retained native run.
+    for (let i = 0; i < attempts.length; i++) {
+        const changed = attempts.map((a: any, j: number) =>
+            j === i ? { ...a, outputSha256: "c".repeat(64) } : a,
+        );
+        const result = summarize(changed);
+        assert.equal(result.ok, false);
+        assert.equal(
+            result.groups.some((g: any) => g.mismatch),
+            true,
+        );
+        assert.match(renderDeterminism(result), /FAILED/);
+        assert.equal(
+            summarizeComparison(changed, config).rows.every(
+                (r: any) => r.candidateOverBaseline === null,
+            ),
+            true,
+        );
+    }
+    for (const invalid of [
+        attempts.slice(1),
+        [...attempts.slice(1), attempts[1]], // Same count, duplicated identity.
+        attempts.map((a: any, i: number) =>
+            i === 0 ? { ...a, outputSha256: undefined } : a,
+        ),
+        attempts.map((a: any, i: number) =>
+            i === 0 ? { ...a, timedOut: true } : a,
+        ),
+        attempts.map((a: any, i: number) =>
+            i === 0 ? { ...a, validated: false } : a,
+        ),
+    ]) {
+        assert.equal(summarize(invalid).ok, false);
+        assert.match(renderDeterminism(summarize(invalid)), /unestablished/);
+    }
+    assert.equal(summarize([]).ok, false);
+});
+
+test(
+    "Linux benchmark completion fails byte drift even when every executable agrees with Node",
+    { skip: process.platform !== "linux" },
+    async (t) => {
+        const { runSuite } = await moduleAt("run.mjs");
+        const dir = scratch(t);
+        const input = join(dir, "input"),
+            compilerRoot = join(dir, "compiler");
+        mkdirSync(input);
+        mkdirSync(compilerRoot);
+        const entry = join(input, "main.cjs"),
+            driver = join(compilerRoot, "driver.mjs");
+        writeFileSync(entry, "console.log('ok');\n");
+        writeFileSync(
+            driver,
+            `import {writeFileSync,chmodSync} from 'node:fs';
+        const output=process.argv[process.argv.indexOf('-o')+1];
+        writeFileSync(output, '#!/bin/sh\\nprintf "ok\\\\n"\\n# '+process.argv[2]+'\\n');chmodSync(output,0o755);`,
+        );
+        for (const drift of [false, true]) {
+            const out = join(dir, drift ? "drift" : "stable");
+            const config = {
+                compilers: ["source", "native"].map((host) => ({
+                    name: host,
+                    revision: "same-revision",
+                    kind: "test",
+                    hashRoot: compilerRoot,
+                    command: [
+                        process.execPath,
+                        driver,
+                        drift ? host : "stable",
+                    ],
+                })),
+                cases: [
+                    {
+                        name: "hello",
+                        root: input,
+                        cwd: input,
+                        entry,
+                        oracle: [process.execPath, entry],
+                    },
+                ],
+                budgets: [5],
+                repetitions: 2,
+            };
+            const result = await runSuite(config, out);
+            assert.equal(
+                result.attempts.every((a: any) => a.validated),
+                true,
+            );
+            assert.equal(result.ok, !drift);
+            const completion = JSON.parse(
+                readFileSync(join(out, "completion.json"), "utf8"),
+            );
+            const identity = JSON.parse(
+                readFileSync(join(out, "determinism.json"), "utf8"),
+            );
+            assert.equal(completion.complete, true);
+            assert.equal(completion.deterministicOutput, !drift);
+            assert.equal(identity.groups[0].mismatch, drift);
+        }
+    },
+);
+
+test("release compiler reporting retains provenance, RSS, cache separation and strict cold target progress", async () => {
+    const { planAttempts } = await moduleAt("run.mjs");
+    const { summarizeRelease, renderRelease } = await moduleAt("report.mjs");
+    const compilers = ["source", "native"].map((host) => ({
+        name: `candidate-${host}`,
+        host,
+        revision: "a",
+    }));
+    const cases = [
+        { name: "hello", targetSeconds: 0.5 },
+        { name: "filesystem", targetSeconds: 5 },
+        { name: "log-processing", targetSeconds: 5 },
+        { name: "commonjs" },
+        { name: "esm" },
+    ];
+    const config = {
+        release: { revision: "a" },
+        provenance: { scope: "new pinned inputs" },
+        compilers,
+        cases,
+        budgets: [300],
+        repetitions: 3,
+    };
+    const attempts = planAttempts(
+        compilers.map((c: any) => c.name),
+        cases.map((c: any) => c.name),
+        [300],
+        3,
+    ).map((a: any) => ({
+        ...a,
+        status: 0,
+        validated: true,
+        outputSha256: "a".repeat(64),
+        elapsedSeconds:
+            a.cacheState === "retained"
+                ? 0.1
+                : a.caseName === "hello"
+                  ? 0.5
+                  : a.caseName === "filesystem"
+                    ? 4
+                    : 6,
+        peakRssKiB: a.repetition * 100,
+    }));
+    const identities = {
+        compilerHashes: { test: "compiler" },
+        inputHashes: { test: "input" },
+    };
+    const report = summarizeRelease(attempts, config, identities);
+    assert.equal(report.ok, true);
+    assert.equal(attempts.length, 60);
+    assert.equal(report.rows.length, 20);
+    assert.deepEqual(report.identities, identities);
+    const targets = report.rows.filter((r: any) => r.targetSeconds !== null);
+    assert.deepEqual(
+        targets.map((r: any) => r.targetMet),
+        [false, true, false],
+    );
+    assert.deepEqual(
+        targets.map((r: any) => r.targetRatio),
+        [1, 0.8, 1.2],
+    );
+    assert.equal(
+        report.rows.every((r: any) => r.peakRssKiB === 300),
+        true,
+    );
+    assert.equal(
+        report.rows
+            .filter((r: any) => r.cacheState === "retained")
+            .every(
+                (r: any) =>
+                    r.buildMedianSeconds === 0.1 && r.targetSeconds === null,
+            ),
+        true,
+    );
+    assert.match(renderRelease(report), /unidentified original applications/);
+    for (const bad of [
+        attempts.slice(1),
+        attempts.map((a: any) => ({ ...a, peakRssKiB: 0 })),
+        attempts.map((a: any) => ({ ...a, elapsedSeconds: NaN })),
+    ])
+        assert.equal(summarizeRelease(bad, config, identities).ok, false);
 });
 
 test(

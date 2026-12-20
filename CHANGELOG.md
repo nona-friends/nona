@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Check compiler executable determinism across repetitions, cold/warm caches and
+  Node/native builds within each revision. Add hosted bootstrap dependency-graph
+  receipts and integrate native/source compiler times, peak RSS, provenance and
+  cold-target progress into future release benchmark reports. Current-revision
+  before/after measurements and hosted acceptance remain pending
+  ([#738](https://github.com/nona-friends/nona/issues/738), step 3).
+
 - Add a separate hosted compiler baseline/candidate protocol with exact revision
   builds, pinned semantic workloads, isolated cold/retained caches and raw RSS
   receipts. Add opt-in phase/function diagnostics with executed pass visits,

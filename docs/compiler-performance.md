@@ -11,8 +11,8 @@ benchmark results.
 
 This mode is separate from the pinned v0.36.0 protocol and its historical pg
 classifications below. Step 1 establishes matched speed measurements and separate
-phase/function diagnostics. Optimizing the measured bottlenecks, proving bootstrap
-reproducibility and integrating release performance reports remain later steps of
+phase/function diagnostics. Optimizing the measured bottlenecks and obtaining
+hosted reproducibility/performance receipts remain outstanding work for
 [#738](https://github.com/nona-friends/nona/issues/738).
 
 Dispatch `compiler-benchmark` with `mode: comparison`, `baseline_sha` and
@@ -115,8 +115,88 @@ three successful, semantically validated samples in that group. `comparison.json
 and the Markdown report separate cold/retained times, baseline/candidate ratios,
 execution times, RSS and the three native cold targets. Those targets concern
 the new inputs and cannot establish progress on the unknown original applications.
-Executable hashes are retained for later reproducibility analysis, without
-claiming a deterministic-bootstrap result in this step.
+Executable hashes are checked across both hosts, cache states and repetitions
+within each measured revision, as specified below. Bootstrap equality is a
+separate hosted check.
+
+## Reproducibility and release reporting (#738, step 3)
+
+The [dated integration status](../bench/compiler/baselines/2026-12-20-reporting-status.md)
+records the available evidence and the missing before/after and hosted results.
+It does not claim a measured optimization or completed issue acceptance.
+
+`run.mjs` writes `determinism.json`, grouping uninstrumented executable hashes by
+compiler revision and workload. Every planned Node/native, empty/retained and
+repeated build must succeed, pass semantic execution validation and emit the same
+SHA-256 within its group. Missing hashes, duplicate or missing sample identities,
+timeouts and byte differences cannot establish determinism. Comparison and release
+completion fail on an invalid group; comparison medians/ratios are suppressed for
+that revision/workload. Different revisions **may emit different executables**;
+code generation changes do not require candidate bytes to match the baseline.
+Instrumented compilers have their separate diagnostic byte checks. Regression
+coverage is in [compiler-benchmark.test.ts](../tests/compiler-benchmark.test.ts).
+
+### Release report protocol
+
+On hosted Linux x64, create a clean checkout at
+`<directory>/candidate/source`, run its `npm ci` and `npm run build`, and bootstrap
+its full native CLI to `<directory>/candidate/native/nona` using that checkout's
+`scripts/bootstrap-selfhost.mjs linux-x64 <absolute-output> --cli`. Then run:
+
+```sh
+node bench/compiler/prepare.mjs <directory> --record-build candidate <full-source-sha>
+node bench/compiler/prepare.mjs <directory> --release <full-source-sha>
+node bench/report.mjs --suite compiler --compiler-config <directory>/release-config.json --out <fresh-report-directory>
+```
+
+Preparation checks source cleanliness and binds the compiler bytes, dependency
+lock and Node version with the same receipts as the matched-revision mode. The
+runner rechecks these receipts after measurement. The release plan uses the five
+pinned workloads above, both compiler hosts, three repetitions and isolated
+empty/retained cache pairs: **60 timed builds**, with a 300 s per-build deadline.
+Oracles and executable checks run separately at `SCALE=1`. These builds use no
+profiling. Retained-cache labels describe inventory reuse, not proven cache hits;
+the separate syscall probes remain specific to matched-revision comparisons.
+
+`compiler.json`/`compiler.md` join the runtime report suites without contributing
+to runtime speed ratios. `compiler-raw/release.json` retains source revision,
+compiler/input hashes, build medians, maximum compiler peak RSS across repetitions
+in KiB (the largest individual process high-water mark from `wait4`, not
+simultaneous process-tree RSS), cold/warm separation, strict cold native targets (<0.5/<5/<5 s), target
+status and measured-time/target ratios. A missed target is a valid measurement;
+incomplete or incorrect builds fail report completeness. The raw directory also
+retains every command, environment, cache inventory, executable hash and process
+receipt. Machine/tool versions and bootstrap logs are retained alongside it by
+[release-benchmark.yml](../.github/workflows/release-benchmark.yml). This workflow
+now requests the compiler suite explicitly alongside its seven runtime suites;
+standalone default suite selection remains unchanged. No release is prepared or
+published by this reporting path.
+
+### Hosted bootstrap receipts
+
+The existing [self-hosting workflow](../.github/workflows/self-hosting.yml) runs
+`bootstrap-selfhost.mjs` and `verify-selfhost.mjs --cli` on Linux and Windows x64.
+The verifier already compares stage-1/stage-2 compiler bytes and checks native
+executable regressions with Node absent from native compilers' PATH. It now also
+builds both representative dependency graphs from the benchmark fixture generators
+with Node, stage 1 and stage 2: two independent empty/retained pairs per host.
+All twelve outputs per graph must be byte-identical and execute with the expected
+stdout, empty stderr and exit zero. This covers CommonJS cycles/shared modules and
+ES module exports/live-binding cycles/JSON attributes from the pinned graph plan.
+
+Only after all CLI, regression, relocation and graph checks succeed does the
+verifier write `work/selfhost-cli/verification.json`: source revision, target,
+Node version, both stage hashes, input hashes and each graph build/execution
+receipt. The workflow requires that receipt before packaging and uploads it with
+the existing self-hosting artifacts. Platform smoke runs do not claim stage-2
+equality. Benchmark determinism is not a substitute for these bootstrap receipts.
+
+Final acceptance requires exact-candidate hosted `check`, program corpus,
+formal-verification, platform and self-hosting successes, plus the paired
+uninstrumented before/after measurement artifacts. The coordinator must attach
+`full-ci` and `gc-stress` to the issue PR before the relevant push, retaining the
+issue's type/milestone. Local unit passes and historical workflow results cannot
+supply these receipts for an unpublished candidate.
 
 The job retains raw builds, binaries, adapted sources, dependency receipts,
 workload snapshots, caches, exact commands/environments, build/execution output,

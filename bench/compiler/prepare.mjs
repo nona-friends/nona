@@ -59,11 +59,19 @@ export function recordComparisonBuild(directory, role, expected) {
 }
 
 export function comparisonCompilers(directory, baseline, candidate) {
-    const compilers = [];
-    for (const [role, expected] of [
+    return builtCompilers(directory, [
         ["baseline", baseline],
         ["candidate", candidate],
-    ]) {
+    ]);
+}
+
+export function releaseCompilers(directory, expected) {
+    return builtCompilers(directory, [["candidate", expected]]);
+}
+
+function builtCompilers(directory, revisions) {
+    const compilers = [];
+    for (const [role, expected] of revisions) {
         const root = resolve(directory, role),
             source = join(root, "source");
         const receipt = JSON.parse(
@@ -109,6 +117,27 @@ export function comparisonCompilers(directory, baseline, candidate) {
         }
     }
     return compilers;
+}
+
+export function prepareRelease(directory, expected) {
+    directory = resolve(directory);
+    const config = {
+        schemaVersion: 1,
+        release: { revision: expected, directory },
+        provenance: {
+            issue: "https://github.com/nona-friends/nona/issues/738",
+            scope: "New pinned hello, filesystem, log-processing and dependency graph workloads; not the unidentified af78a57 applications",
+        },
+        compilers: releaseCompilers(directory, expected),
+        cases: comparisonWorkloads(join(directory, "release-inputs")),
+        budgets: [300],
+        repetitions: 3,
+    };
+    writeFileSync(
+        join(directory, "release-config.json"),
+        JSON.stringify(config, null, 2),
+    );
+    return config;
 }
 
 export function prepareComparison(directory, baseline, candidate) {
@@ -410,6 +439,8 @@ if (
         );
     else if (process.argv[3] === "--profiles")
         prepareProfiles(process.argv[2], process.argv[4]);
+    else if (process.argv[3] === "--release")
+        prepareRelease(process.argv[2], process.argv[4]);
     else if (process.argv[3] === "--compare")
         prepareComparison(process.argv[2], process.argv[4], process.argv[5]);
     else

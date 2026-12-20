@@ -10,7 +10,12 @@ import {
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { hashTree, verifyPgFixture } from "./fixture.mjs";
-import { revision, comparisonCompilers, profileCompilers } from "./prepare.mjs";
+import {
+    revision,
+    comparisonCompilers,
+    profileCompilers,
+    releaseCompilers,
+} from "./prepare.mjs";
 import {
     compareResults,
     successful,
@@ -28,6 +33,10 @@ import {
     renderProfile,
     diagnosticPairs,
     renderDiagnostics,
+    summarizeDeterminism,
+    renderDeterminism,
+    summarizeRelease,
+    renderRelease,
 } from "./report.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -87,6 +96,23 @@ export function planAttempts(compilers, cases, budgets, repetitions) {
 }
 
 export function validateComparisonPlan(config) {
+    if (config.release) {
+        if (
+            config.comparison ||
+            config.observation ||
+            config.diagnostics ||
+            config.repetitions !== 3 ||
+            JSON.stringify(config.budgets) !== "[300]" ||
+            JSON.stringify(config.compilers) !==
+                JSON.stringify(
+                    releaseCompilers(
+                        config.release.directory,
+                        config.release.revision,
+                    ),
+                )
+        )
+            throw new Error("Invalid uninstrumented release measurement plan");
+    }
     if (config.diagnostics) {
         if (
             config.comparison ||
@@ -275,12 +301,13 @@ export async function runSuite(config, outputDirectory) {
         };
     }
     for (const [name, input] of cases) inputHashes[name] = hashTree(input.root);
-    save(join(out, "identities.json"), {
+    const identities = {
         compilerHashes,
         inputHashes,
         filesystemCache:
             "uncontrolled; no drop_caches; later processes usually benefit from filesystem caching",
-    });
+    };
+    save(join(out, "identities.json"), identities);
     const home = join(out, "home");
     mkdirSync(join(home, "tmp"), { recursive: true });
     const oracle = {},
@@ -304,6 +331,10 @@ export async function runSuite(config, outputDirectory) {
     };
     const report = () =>
         renderReport(attempts) +
+        renderDeterminism(summarizeDeterminism(attempts, config)) +
+        (config.release
+            ? renderRelease(summarizeRelease(attempts, config, identities))
+            : "") +
         (config.comparison
             ? renderComparison(summarizeComparison(attempts, config))
             : "") +
@@ -315,10 +346,10 @@ export async function runSuite(config, outputDirectory) {
             : "");
     for (const [name, input] of cases) {
         const cwd =
-            config.comparison || config.diagnostics
+            config.comparison || config.diagnostics || config.release
                 ? join(out, "execution-work", "oracle", name)
                 : input.cwd;
-        if (config.comparison || config.diagnostics)
+        if (config.comparison || config.diagnostics || config.release)
             mkdirSync(cwd, { recursive: true });
         oracle[name] = await measureAttempt({
             directory: join(out, "oracle", name),
@@ -326,7 +357,7 @@ export async function runSuite(config, outputDirectory) {
             cwd,
             env: {
                 ...controlledEnvironment(join(out, "oracle-cache"), home),
-                ...(config.comparison || config.diagnostics
+                ...(config.comparison || config.diagnostics || config.release
                     ? { SCALE: "1" }
                     : {}),
             },
@@ -338,7 +369,7 @@ export async function runSuite(config, outputDirectory) {
         }
         if (!successful(oracle[name]))
             throw new Error("Node oracle failed: " + name);
-        if (config.comparison || config.diagnostics) {
+        if (config.comparison || config.diagnostics || config.release) {
             rmSync(cwd, { recursive: true, force: true });
             if (
                 !input.validation ||
@@ -403,10 +434,10 @@ export async function runSuite(config, outputDirectory) {
         if (existsSync(output)) record.outputSha256 = hashFile(output);
         if (successful(build) && record.outputExists) {
             const cwd =
-                config.comparison || config.diagnostics
+                config.comparison || config.diagnostics || config.release
                     ? join(out, "execution-work", String(i))
                     : input.cwd;
-            if (config.comparison || config.diagnostics)
+            if (config.comparison || config.diagnostics || config.release)
                 mkdirSync(cwd, { recursive: true });
             record.execution = await measureAttempt({
                 directory: join(directory, "execution"),
@@ -417,20 +448,22 @@ export async function runSuite(config, outputDirectory) {
                         join(out, "execution-cache"),
                         home,
                     ),
-                    ...(config.comparison || config.diagnostics
+                    ...(config.comparison ||
+                    config.diagnostics ||
+                    config.release
                         ? { SCALE: "1" }
                         : {}),
                 },
                 timeoutSeconds: input.executionTimeout ?? 10,
             });
             record.validated =
-                config.comparison || config.diagnostics
+                config.comparison || config.diagnostics || config.release
                     ? validateWorkload(record.execution, input.validation)
                     : compareResults(
                           record.execution,
                           oracle[attempt.caseName],
                       );
-            if (config.comparison || config.diagnostics)
+            if (config.comparison || config.diagnostics || config.release)
                 rmSync(cwd, { recursive: true, force: true });
         }
         if (existsSync(trace)) {
@@ -583,11 +616,20 @@ export async function runSuite(config, outputDirectory) {
         throw new Error("Inputs changed during measurements");
     inputsVerified = true;
     validateComparisonPlan(config);
+    const determinism = summarizeDeterminism(attempts, config);
+    save(join(out, "determinism.json"), determinism);
+    const release = config.release
+        ? summarizeRelease(attempts, config, identities)
+        : undefined;
+    if (release) save(join(out, "release.json"), release);
     const complete = attempts.length === plan.length;
     const ok =
         complete &&
+        !determinism.groups.some((g) => g.mismatch) &&
+        (!(config.comparison || config.release) || determinism.ok) &&
+        (!release || release.ok) &&
         attempts.every(acceptableAttempt) &&
-        (!(config.comparison || config.diagnostics) ||
+        (!(config.comparison || config.diagnostics || config.release) ||
             attempts.every((a) => successful(a) && a.validated)) &&
         (!config.diagnostics ||
             diagnosticPairs(attempts, config.compilers).every(
@@ -606,7 +648,11 @@ export async function runSuite(config, outputDirectory) {
             summarizeComparison(attempts, config),
         );
     const observed = observation();
-    const evidenceOk = observed ? complete && observed.evidenceOk : undefined;
+    const evidenceOk = observed
+        ? complete &&
+          observed.evidenceOk &&
+          !determinism.groups.some((g) => g.mismatch)
+        : undefined;
     if (observed) {
         save(join(out, "observation.json"), observed);
         writeFileSync(join(out, "report.md"), report());
@@ -614,6 +660,7 @@ export async function runSuite(config, outputDirectory) {
     save(join(out, "completion.json"), {
         complete,
         ok,
+        deterministicOutput: determinism.ok,
         planned: plan.length,
         recorded: attempts.length,
         unsuccessful: attempts.filter((a) => !a.validated).length,
@@ -629,6 +676,8 @@ export async function runSuite(config, outputDirectory) {
         ratios: [],
         complete,
         ok,
+        determinism,
+        ...(release ? { release } : {}),
         ...(observed ? { evidenceOk, observation: observed } : {}),
     };
 }
