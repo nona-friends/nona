@@ -50,6 +50,7 @@
                 "modules",
                 "compiler-inputs",
                 "npm",
+                "npm-compat",
                 "tail-calls",
                 "dynamic-functions",
                 "language-audit",
