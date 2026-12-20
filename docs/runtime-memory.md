@@ -51,8 +51,12 @@ translated targets. It retains no destination pointer after returning.
 
 `emitShortestDigits` selects the Schubfach significand and decimal scale before
 notation layout or width-dependent emission; rounding and ties-to-even do not
-depend on the destination. This boundary is available for later cost
-instrumentation. `rt.formatNumber` shares this finite formatter, stages UTF-16
+depend on the destination. Diagnostic builds time selection separately from
+digit extraction and emission, and count emitted bytes and managed numeric
+staging/copies; production builds contain none of these calls. The private
+`NONA_JSON_NUMBER_OUTPUT=managed` compiler experiment restores managed staging
+for the [paired numeric benchmark](../bench/README.md#json-number-formatting-733).
+It is included in the runtime cache identity. `rt.formatNumber` shares this finite formatter, stages UTF-16
 in its own frame, then allocates and copies an exact-length managed result.
 Its direct integer path below 2^53 is preserved. Ordinary Number conversion
 still produces `NaN`, `Infinity`, and `-Infinity` in the managed wrapper;
@@ -74,6 +78,12 @@ the maximum-length witness, untouched guard bytes, returned lengths,
 nonvolatile registers and an allocator trap. [Number conversion
 tests](../tests/number-to-string.test.ts) compare notation boundaries,
 subnormals, ties and general conversion behavior with Node.js.
+[JSON pattern tests](../tests/json-number-patterns.test.ts) compare 100,000
+deterministic double bit patterns plus decimal boundaries and tie cases with
+Node in both sinks and both storage strategies. Each scalar and array compares
+the sinks exactly; block lengths and digests are compared with Node to bound
+subprocess output. [Diagnostic tests](../tests/json-number-diagnostics.test.ts)
+check phase reset, temporary numeric copies and the integer control.
 
 ## Private JSON memory diagnostics
 

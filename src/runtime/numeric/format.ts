@@ -1,4 +1,4 @@
-import type { RuntimeBundle } from "../abi.js";
+import { memoryDiagnosticsEnabled, type RuntimeBundle } from "../abi.js";
 import { formatPow10x128Data } from "../data/pow10-data.js";
 import { Native } from "./native.js";
 
@@ -192,6 +192,7 @@ export function emitFormat(b: RuntimeBundle): void {
     a.sub("r15", 8);
     a.shr("r15", 1);
     a.mov("r13", "r15");
+    if (memoryDiagnosticsEnabled()) a.call("rt.memdiag.numberTemporary");
     a.mov("rcx", "r13");
     a.shl("rcx", 1);
     a.add("rcx", 8);
@@ -249,6 +250,7 @@ function emitFiniteBuffer(b: RuntimeBundle): void {
     a.and("r12", "rax");
     a.lea("rax", { base: "rsp", disp: 360 });
     f.set(2, "rax"); // at most 17 reversed digit bytes, reused for exponent
+    if (memoryDiagnosticsEnabled()) a.call("rt.memdiag.numberBegin");
     a.test("r12", "r12");
     a.jcc("ne", "fmtbuf.select");
     f.get("rbx", 6);
@@ -257,6 +259,10 @@ function emitFiniteBuffer(b: RuntimeBundle): void {
     a.jmp("fmtbuf.finish");
     a.label("fmtbuf.select");
     emitShortestDigits(f);
+    if (memoryDiagnosticsEnabled()) {
+        a.call("rt.memdiag.numberSelectionEnd");
+        a.call("rt.memdiag.numberBegin");
+    }
     // R12 = digits, R13 = decimal exponent: drop trailing zeros, then write
     // the digits reversed, dividing by 10 with a reciprocal multiply:
     // n / 10 = (n * 0xCCCCCCCCCCCCCCCD) >> 67, exact for every u64.
@@ -388,6 +394,10 @@ function emitFiniteBuffer(b: RuntimeBundle): void {
     f.get("rax", 4);
     a.sub("r15", "rax");
     a.mov("rax", "r15");
+    if (memoryDiagnosticsEnabled()) {
+        a.call("rt.memdiag.numberEmissionEnd");
+        a.call("rt.memdiag.numberEmitted");
+    }
     a.cmp("rbx", 2);
     a.jcc("ne", "fmtbuf.return");
     a.shr("rax", 1);

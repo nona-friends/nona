@@ -471,6 +471,24 @@ export function emitStringBuilder(b: RuntimeBuilder): void {
     b.fn("rt.builderAppendNumber", 56, (a) => {
         a.store(slot(40), "rcx");
         a.store(slot(48), "rdx");
+        // Compiler-side paired benchmark baseline: retain the same digit
+        // selection and integer dispatch, restore only managed staging/copying.
+        if (jsonBufferOptions().managedNumbers) {
+            a.movqToXmm("xmm0", "rdx");
+            a.call("rt.formatNumber");
+            a.load("rcx", slot(40));
+            a.mov("rdx", "rax");
+            if (b.memoryDiagnostics) {
+                a.load("r8", { base: "rdx" });
+                const bytes = a.unique("numberBytes");
+                ifByteBuilder(a, "rcx", bytes);
+                a.shl("r8", 1);
+                a.label(bytes);
+                a.call("rt.memdiag.numberBuilderCopy");
+            }
+            a.call("rt.builderAppend");
+            return;
+        }
         a.mov("rdx", FORMAT_FINITE_CAPACITY);
         a.call("rt.builderReserve");
         a.load("r10", slot(40));

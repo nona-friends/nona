@@ -1,5 +1,48 @@
 # Benchmarks
 
+## JSON number formatting (#733)
+
+Run `node bench/json-numbers.mjs --smoke --out work/json-number-smoke` after
+`npm run build` for a small, sequential tooling check. Full measurements require
+a GitHub-hosted Linux x64 runner; omit `--smoke`. The
+[hosted workflow](../.github/workflows/json-numbers.yml) runs the same protocol
+on issue-733 PR updates and retains raw samples, generated sources, binaries,
+build logs, source identity/patch and the Markdown report for 90 days. It also
+retains independent differential and Number conversion test evidence. No
+completed hosted evidence is implied by adding the workflow.
+
+The equivalent baseline uses the same compiler source with
+`NONA_JSON_NUMBER_OUTPUT=managed`, restoring numeric temporary-string allocation
+and copying into the builder. `direct` is the default. This isolates output
+staging from algorithm changes, preserves integer dispatch and avoids depending
+on the unfinished #731 suite. Both variants use contiguous/adaptive buffers;
+this benchmark does not claim comparative segmented-buffer performance.
+
+Integer arrays, deterministic floating-point arrays and mixed numeric objects
+run through both UTF-16 `JSON.stringify` and UTF-8 `stringifyToBuffer`. Each
+production binary runs in seven fresh processes; report the median. The
+variants use matched inputs, with consecutive samples per mode and mode order
+reversed between sinks. This is not interleaved sampling; account for temporal
+drift when interpreting the results. Separate
+diagnostic binaries run once with `NONA_MEMORY_DIAGNOSTICS=1`, reset counters
+after input construction and snapshot immediately after serialization. Report
+managed allocations, temporary numeric strings, shortest-digit selections,
+selection/emission ticks converted using the host counter frequency, emitted
+bytes, numeric temporary/builder copy bytes, growth copies and final copies.
+Selection ends before trailing-zero stripping, reversed-digit extraction and
+notation layout. Timings include timer-call overhead; treat them as upper
+bounds rather than subtracting them from uninstrumented elapsed time. The
+integer control should have zero selections and zero numeric staging copies.
+JSON handles non-finite values before the formatter; ordinary Number semantics
+remain covered separately. A zero frequency means no timed formatter call.
+
+Both variants and sinks must agree on output length and digest. The fixtures
+share their generator with the 100,000-pattern differential test. Mixed objects
+include both neighbours of notation boundaries, safe-integer/subnormal edges
+and known tie cases. Smoke results are tooling evidence only; complete hosted
+results are required before making performance or bottleneck claims. Retain
+the downloaded hosted artifact beyond its expiration when reporting results.
+
 [`regexp-capture/`](regexp-capture/README.md) provides the opt-in hosted Linux x64
 capture-cost profile for #713: pinned baseline/candidate/Node comparisons, the
 unchanged log-scan loop, isolated diagnostic phases and native allocation counts.

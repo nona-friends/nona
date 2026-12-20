@@ -38,16 +38,19 @@ export function jsonBufferOptions() {
     const env = globalThis.process?.env;
     const growth = env?.NONA_JSON_BUFFER ?? "contiguous";
     const reservation = env?.NONA_JSON_RESERVATION ?? "adaptive";
+    const numberOutput = env?.NONA_JSON_NUMBER_OUTPUT ?? "direct";
     const segmentBytes = Number(env?.NONA_JSON_SEGMENT_BYTES ?? 16384);
     if (
         !["contiguous", "segmented"].includes(growth) ||
         !["current", "adaptive"].includes(reservation) ||
+        !["direct", "managed"].includes(numberOutput) ||
         ![4096, 16384, 65536, 262144].includes(segmentBytes)
     )
         throw new Error("Invalid JSON buffer experiment options");
     return {
         segmented: growth === "segmented",
         adaptive: reservation === "adaptive",
+        managedNumbers: numberOutput === "managed",
         segmentBytes,
     };
 }

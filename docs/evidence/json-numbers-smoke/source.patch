@@ -1,0 +1,186 @@
+diff --git a/src/runtime/abi.ts b/src/runtime/abi.ts
+index dc3f822a..e436c274 100644
+--- a/src/runtime/abi.ts
++++ b/src/runtime/abi.ts
+@@ -38,16 +38,19 @@ export function jsonBufferOptions() {
+     const env = globalThis.process?.env;
+     const growth = env?.NONA_JSON_BUFFER ?? "contiguous";
+     const reservation = env?.NONA_JSON_RESERVATION ?? "adaptive";
++    const numberOutput = env?.NONA_JSON_NUMBER_OUTPUT ?? "direct";
+     const segmentBytes = Number(env?.NONA_JSON_SEGMENT_BYTES ?? 16384);
+     if (
+         !["contiguous", "segmented"].includes(growth) ||
+         !["current", "adaptive"].includes(reservation) ||
++        !["direct", "managed"].includes(numberOutput) ||
+         ![4096, 16384, 65536, 262144].includes(segmentBytes)
+     )
+         throw new Error("Invalid JSON buffer experiment options");
+     return {
+         segmented: growth === "segmented",
+         adaptive: reservation === "adaptive",
++        managedNumbers: numberOutput === "managed",
+         segmentBytes,
+     };
+ }
+diff --git a/src/runtime/memory-diagnostics.ts b/src/runtime/memory-diagnostics.ts
+index 9cc69942..a5eff483 100644
+--- a/src/runtime/memory-diagnostics.ts
++++ b/src/runtime/memory-diagnostics.ts
+@@ -44,6 +44,14 @@ export const memoryDiagnosticFields = [
+     "unreachableRounded",
+     "nativePrefixBytes",
+     "peakPrefixBytes",
++    "numberSelections",
++    "numberSelectionTicks",
++    "numberEmissionTicks",
++    "numberEmittedBytes",
++    "numberTemporaryStrings",
++    "numberTemporaryCopied",
++    "numberBuilderCopied",
++    "numberClockFrequency",
+ ] as const;
+ const D = "rt.memdiag.";
+ const saved = ["rax", "rcx", "rdx", "r8", "r9", "r10", "r11"] as const;
+@@ -81,8 +89,51 @@ export function emitMemoryDiagnostics(b: RuntimeBuilder): void {
+         "saved",
+         "savedCount",
+         "savedLimit",
++        "numberStart",
+     ])
+         b.data(D + name, new Uint8Array(8), ".data");
++    // Selection/emission are allocation-free and cannot re-enter JavaScript.
++    // Preserve all volatile integer registers; no XMM value is live at these
++    // integer-only formatter boundaries. Timings include timer-call overhead.
++    b.fn(D + "numberBegin", 104, (a) => {
++        saved.forEach((r, i) => a.store(slot(40 + i * 8), r));
++        a.lea("rcx", { rip: D + "numberStart" });
++        a.callImport("QueryPerformanceCounter");
++        saved.forEach((r, i) => a.load(r, slot(40 + i * 8)));
++    });
++    for (const phase of ["Selection", "Emission"]) {
++        b.fn(D + "number" + phase + "End", 120, (a) => {
++            saved.forEach((r, i) => a.store(slot(40 + i * 8), r));
++            a.lea("rcx", slot(96));
++            a.callImport("QueryPerformanceCounter");
++            a.load("r10", slot(96));
++            a.load("r11", { rip: D + "numberStart" });
++            a.sub("r10", "r11");
++            add(a, "number" + phase + "Ticks", "r10");
++            if (phase === "Selection") {
++                a.mov("r10", 1);
++                add(a, "numberSelections", "r10");
++            }
++            a.lea("rcx", { rip: D + "numberClockFrequency" });
++            a.callImport("QueryPerformanceFrequency");
++            saved.forEach((r, i) => a.load(r, slot(40 + i * 8)));
++        });
++    }
++    preserving(b, "numberEmitted", (a) => {
++        a.mov("r10", "r15");
++        add(a, "numberEmittedBytes", "r10");
++    });
++    preserving(b, "numberTemporary", (a) => {
++        a.mov("r10", "r13");
++        a.shl("r10", 1);
++        add(a, "numberTemporaryCopied", "r10");
++        a.mov("r10", 1);
++        add(a, "numberTemporaryStrings", "r10");
++    });
++    preserving(b, "numberBuilderCopy", (a) => {
++        // R8 = output bytes copied from a managed numeric string.
++        add(a, "numberBuilderCopied", "r8");
++    });
+     preserving(b, "event", (a) => {
+         a.load("r10", { rip: "rt.liveBytes" });
+         a.store({ rip: D + "managedAccounted" }, "r10");
+@@ -310,6 +361,13 @@ export function emitMemoryDiagnostics(b: RuntimeBuilder): void {
+                 "finalCopied",
+                 "accountedPeak",
+                 "mappedPeak",
++                "numberSelections",
++                "numberSelectionTicks",
++                "numberEmissionTicks",
++                "numberEmittedBytes",
++                "numberTemporaryStrings",
++                "numberTemporaryCopied",
++                "numberBuilderCopied",
+             ])
+                 a.store({ rip: D + name }, "r10");
+             a.jmp(output);
+diff --git a/src/runtime/numeric/format.ts b/src/runtime/numeric/format.ts
+index 534e544c..ccf08fd4 100644
+--- a/src/runtime/numeric/format.ts
++++ b/src/runtime/numeric/format.ts
+@@ -1,4 +1,4 @@
+-import type { RuntimeBundle } from "../abi.js";
++import { memoryDiagnosticsEnabled, type RuntimeBundle } from "../abi.js";
+ import { formatPow10x128Data } from "../data/pow10-data.js";
+ import { Native } from "./native.js";
+ 
+@@ -192,6 +192,7 @@ export function emitFormat(b: RuntimeBundle): void {
+     a.sub("r15", 8);
+     a.shr("r15", 1);
+     a.mov("r13", "r15");
++    if (memoryDiagnosticsEnabled()) a.call("rt.memdiag.numberTemporary");
+     a.mov("rcx", "r13");
+     a.shl("rcx", 1);
+     a.add("rcx", 8);
+@@ -249,6 +250,7 @@ function emitFiniteBuffer(b: RuntimeBundle): void {
+     a.and("r12", "rax");
+     a.lea("rax", { base: "rsp", disp: 360 });
+     f.set(2, "rax"); // at most 17 reversed digit bytes, reused for exponent
++    if (memoryDiagnosticsEnabled()) a.call("rt.memdiag.numberBegin");
+     a.test("r12", "r12");
+     a.jcc("ne", "fmtbuf.select");
+     f.get("rbx", 6);
+@@ -257,6 +259,10 @@ function emitFiniteBuffer(b: RuntimeBundle): void {
+     a.jmp("fmtbuf.finish");
+     a.label("fmtbuf.select");
+     emitShortestDigits(f);
++    if (memoryDiagnosticsEnabled()) {
++        a.call("rt.memdiag.numberSelectionEnd");
++        a.call("rt.memdiag.numberBegin");
++    }
+     // R12 = digits, R13 = decimal exponent: drop trailing zeros, then write
+     // the digits reversed, dividing by 10 with a reciprocal multiply:
+     // n / 10 = (n * 0xCCCCCCCCCCCCCCCD) >> 67, exact for every u64.
+@@ -388,6 +394,10 @@ function emitFiniteBuffer(b: RuntimeBundle): void {
+     f.get("rax", 4);
+     a.sub("r15", "rax");
+     a.mov("rax", "r15");
++    if (memoryDiagnosticsEnabled()) {
++        a.call("rt.memdiag.numberEmissionEnd");
++        a.call("rt.memdiag.numberEmitted");
++    }
+     a.cmp("rbx", 2);
+     a.jcc("ne", "fmtbuf.return");
+     a.shr("rax", 1);
+diff --git a/src/runtime/string-builder.ts b/src/runtime/string-builder.ts
+index 2cda77c6..5547fdc7 100644
+--- a/src/runtime/string-builder.ts
++++ b/src/runtime/string-builder.ts
+@@ -471,6 +471,24 @@ export function emitStringBuilder(b: RuntimeBuilder): void {
+     b.fn("rt.builderAppendNumber", 56, (a) => {
+         a.store(slot(40), "rcx");
+         a.store(slot(48), "rdx");
++        // Compiler-side paired benchmark baseline: retain the same digit
++        // selection and integer dispatch, restore only managed staging/copying.
++        if (jsonBufferOptions().managedNumbers) {
++            a.movqToXmm("xmm0", "rdx");
++            a.call("rt.formatNumber");
++            a.load("rcx", slot(40));
++            a.mov("rdx", "rax");
++            if (b.memoryDiagnostics) {
++                a.load("r8", { base: "rdx" });
++                const bytes = a.unique("numberBytes");
++                ifByteBuilder(a, "rcx", bytes);
++                a.shl("r8", 1);
++                a.label(bytes);
++                a.call("rt.memdiag.numberBuilderCopy");
++            }
++            a.call("rt.builderAppend");
++            return;
++        }
+         a.mov("rdx", FORMAT_FINITE_CAPACITY);
+         a.call("rt.builderReserve");
+         a.load("r10", slot(40));
