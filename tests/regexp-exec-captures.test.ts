@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { runOnHost, executionFailure } from "./helpers/host.js";
 import { runOracle } from "./helpers/oracle.js";
+import { checkCachePolicies, fillCache } from "./helpers/regexp-cache.js";
 import { regexpVmSource } from "../src/runtime/regexp-vm-source.js";
 
 // Exercise the public native dispatcher, not only an evaluated copy of the VM.
@@ -24,6 +25,33 @@ function shape(m) {
     present: Array.from(m, (_, i) => Object.hasOwn(m, i))
   };
 }`;
+
+test("interleaved exec across cache eviction matches Node under GC stress (#744)", () => {
+    checkCachePolicies(
+        shape +
+            String.raw`
+const pattern="(?<word>a+)(b)?", text="aaB Aab aab";
+const a=new RegExp(pattern,"dg"), b=new RegExp(pattern,"dg");
+const insensitive=new RegExp(pattern,"dgi"), sticky=new RegExp(pattern,"dy");
+function read(r) {
+  const m=r.exec(text);
+  console.log(r.flags,r.lastIndex,JSON.stringify(shape(m)));
+  return m;
+}
+const first=read(a), second=read(insensitive);
+read(b); read(b); read(sticky);
+${fillCache}
+for (const args of [["[z-a]","g"],[pattern,"gg"]]) {
+  try { new RegExp(args[0],args[1]); } catch(e) { console.log(e.name,a.lastIndex); }
+}
+read(a); read(insensitive); read(sticky); read(b);
+read(a); read(b); read(a);
+console.log(JSON.stringify(shape(first)),JSON.stringify(shape(second)));
+Object.defineProperty(a,"lastIndex",{writable:false});
+try { read(a); } catch(e) { console.log(e.name,a.lastIndex); }
+`,
+    );
+});
 
 test("public capturing exec handles digit hits, near misses and overlapping prefixes under GC stress", () => {
     expectOracle(

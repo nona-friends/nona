@@ -55,6 +55,7 @@ import {
     requiredSyntaxParts,
     runtimePartNames,
     type LinkedPart,
+    type RuntimeLink,
 } from "./link.js";
 import {
     detectHostTarget,
@@ -79,6 +80,8 @@ export type { Target } from "./target.js";
 /** The native target of the machine running the compiler (used by tests that compile to IR only). */
 export const hostTarget = detectHostTarget();
 export interface CompileOptions {
+    /** Private benchmark selector for the native RegExp prelude (#744). */
+    regexpCache?: RuntimeLink["regexpCache"];
     /** Own-read cache diagnostics and capacity controls (#715). */ propertyCache?: ReadCacheOptions;
     fileName: string;
     target: Target | undefined;
@@ -551,9 +554,12 @@ function compileOnTarget(
             usage.preludes[part] = true;
             reasons[part] ??= "a helper the compiled program calls";
         }
-        const link = options.fullRuntime
+        const selected = options.fullRuntime
             ? fullRuntimeLink
             : requestLink(usage, options.link ?? []);
+        const link = options.regexpCache
+            ? { ...selected, regexpCache: options.regexpCache }
+            : selected;
         const agentPrograms = agentIRs.map((agentIR) =>
             inPhase("codegen", () =>
                 generate(agentIR, {

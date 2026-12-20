@@ -5,6 +5,8 @@ import type { ModuleIR } from "./ir/model.js";
  * `fullRuntimeLink` links everything.
  */
 export interface RuntimeLink {
+    /** Private RegExp cache experiment. Omitted in normal builds. */
+    regexpCache?: "clear" | "protect";
     /** The RegExp engine: pattern compiler, matcher and case folding. */
     regexp: boolean;
     /** Unicode property tables for \p{…} and \P{…} in RegExp patterns. */
@@ -238,6 +240,7 @@ export function runtimeRegExpLink(
         link.regexp || link.preludes.buffer || linked.includes("process");
     return {
         regexp,
+        ...(link.regexpCache ? { regexpCache: link.regexpCache } : {}),
         unicodeProperties: regexp && link.unicodeProperties,
         unicodeSets:
             regexp && (link.unicodeSets || link.unicodeStringProperties),
