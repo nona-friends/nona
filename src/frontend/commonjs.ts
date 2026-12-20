@@ -546,6 +546,7 @@ export class NodeModuleHost implements ModuleHost {
             fs,
             options.conditions,
             options.isBuiltin,
+            options.isUnavailableBuiltin,
         );
     }
 

@@ -38,6 +38,30 @@ test("compile reports a module error with the module path", () => {
     );
 });
 
+test("a static path to a deferred graph still reports the original missing dependency", () => {
+    const result = compile("import './first.mjs'; import './second.mjs';", {
+        fileName: "/app.mjs",
+        target: "linux-x64",
+        module: true,
+        moduleHost: {
+            read: (path) =>
+                ({
+                    "/first.mjs":
+                        "function unused() { import('./plugin.mjs'); }",
+                    "/second.mjs": "import './plugin.mjs';",
+                    "/plugin.mjs": "import 'optional-peer-777';",
+                })[path],
+            resolve: (id) =>
+                id.startsWith("./") ? moduleHost.resolve(id) : undefined,
+        },
+    });
+    if (result.ok) assert.fail("static import should fail");
+    const diagnostic = result.diagnostics[0]!;
+    assert.equal(diagnostic.code, "E_MODULE");
+    assert.equal(diagnostic.file, "/plugin.mjs");
+    assert.match(diagnostic.message, /optional-peer-777/);
+});
+
 test("the command line positions a module error in the module", () => {
     const directory = mkdtempSync(join(tmpdir(), "nona-diagnostics-"));
     try {

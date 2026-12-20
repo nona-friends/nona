@@ -135,6 +135,7 @@ export class NodeResolver {
         readonly fs: NodeFileSystem,
         readonly extraConditions: readonly string[] = [],
         private readonly isBuiltin?: (specifier: string) => boolean,
+        private readonly isUnavailableBuiltin?: (specifier: string) => boolean,
     ) {}
 
     /** The package.json in this directory, if any. */
@@ -557,6 +558,11 @@ export class NodeResolver {
             // also load a bare builtin here, but require rejects its node: URL.
             if (this.isBuiltin?.(name))
                 return kind === "import" ? "node:" + name : undefined;
+            if (this.isUnavailableBuiltin?.(name)) {
+                result.failure = "unsupported-builtin";
+                result.reason = `Unsupported builtin '${name}' for this target`;
+                return undefined;
+            }
             return this.resolvePackage(
                 name,
                 result.package!.path,
@@ -599,8 +605,16 @@ export class NodeResolver {
             return fallback;
         }
         if (target === null || typeof target !== "object") return null;
+        // Array-index keys would be enumerated before the declared conditions.
+        const entries = Object.entries(target);
+        for (const [key] of entries) {
+            if (/^(0|[1-9]\d*)$/.test(key) && Number(key) < 0xffffffff)
+                throw new PackageConfigError(
+                    `Invalid package configuration: numeric condition '${key}'`,
+                );
+        }
         const conditions = [...this.extraConditions, ...nodeConditions, kind];
-        for (const [condition, value] of Object.entries(target)) {
+        for (const [condition, value] of entries) {
             if (!conditions.includes(condition)) continue;
             const found = this.selectTarget(value, kind, imports);
             if (found !== undefined) return found;

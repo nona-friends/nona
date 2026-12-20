@@ -41,8 +41,10 @@ Node.js 26.9.0 in CI. Nona resolves specifiers at build time.
   convention `"module"`. Building a package directory directly with
   `nona build` still selects its command from `"bin"`, then falls back to
   `"main"` or an index file.
-- **Conditions** match in package key order. Both loaders recognize `"node"`,
-  `"module-sync"` and `"default"`, plus `"import"` for `import` and `import()`
+- **Conditions** match in package key order. Array-index keys such as `"0"`
+  invalidate a condition object, even if it has a matching default.
+  Both loaders recognize `"node"`, `"module-sync"` and `"default"`, plus
+  `"import"` for `import` and `import()`
   or `"require"` for `require()`. Nona additionally matches `"nona"` and
   leaves `"node-addons"` inactive by default. `--conditions <name>` (or
   `-C <name>`, repeatable) adds conditions without changing key order.
@@ -51,6 +53,8 @@ Node.js 26.9.0 in CI. Nona resolves specifiers at build time.
   map to files of the package or to other packages. For builtins, prefer
   direct specifiers such as `node:path`. An alias mapped to bare `path`
   works with ESM import but fails with `require()` on Node 26.9.0 and Nona.
+  An installed package cannot shadow a builtin through an alias, even
+  when Nona lacks an implementation of that builtin.
 - **Self-reference**: a package that has `"exports"` can import itself by name.
 - **Symbolic links and junctions** resolve to their target, so a package
   linked from several places (pnpm's `node_modules/.pnpm` store, `npm link`,
@@ -67,9 +71,14 @@ example, `["./missing.js", "./ok.js"]` fails when the first file is absent.
 The same rule applies to a missing package selected by `"imports"`. Local
 targets name exact files, without extension or directory probing.
 
-An unresolved static ES import produces a compile error (`E_MODULE`) naming
-the importing file. A missing CommonJS dependency throws when its `require()`
-runs, so a guarded optional load can handle the failure.
+An unresolved ES import reachable from the entry through static imports or
+re-exports produces a compile error (`E_MODULE`) naming the importing file.
+If an ES module is reachable only through `require()` or `import()`, a missing
+static dependency in its graph throws from `require()` or rejects `import()`
+with `ERR_MODULE_NOT_FOUND` before evaluation. A guarded load can therefore
+handle an installed plugin with a missing peer. An unused load has no effect.
+
+A missing CommonJS dependency throws when its `require()` runs.
 Computed requests can use targets already compiled into the program.
 For example, a literal `require("pkg")` in a file makes that name available
 to `require(name)` in the same file even if the literal call never runs.
@@ -355,8 +364,9 @@ tracked separately in [#772](https://github.com/nona-friends/nona/issues/772).
 ## Remaining cache acceptance
 
 [#777](https://github.com/nona-friends/nona/issues/777) remains open until
-hosted evidence and the npm-specific cache acceptance in
-[#740](https://github.com/nona-friends/nona/issues/740) are available. Use
+the Linux and Windows x64 compatibility reports have both been verified
+and executable tests cover npm cache reuse and invalidation with
+[#740](https://github.com/nona-friends/nona/issues/740). Use
 the persistent cache from #740 after it merges. For each case below, compare
 the warm build's outputs, diagnostics, dependency decisions and native behavior
 with a fresh cache-disabled build and the pinned Node oracle where applicable.

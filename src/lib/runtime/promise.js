@@ -1358,7 +1358,14 @@ var __nonaPromiseDrainJobs = (function () {
             cycle.code = "ERR_REQUIRE_CYCLE_MODULE";
             throw cycle;
         }
-        if (record.linkError !== undefined) return record.linkError;
+        if (record.linkError !== undefined) {
+            // Syntax/link errors are strings. Deferred resolution failures
+            // carry [code, message] and throw before any module body runs.
+            if (typeof record.linkError === "string") return record.linkError;
+            var missing = new Error(record.linkError[1]);
+            missing.code = record.linkError[0];
+            throw missing;
+        }
         for (var i = 0; i < record.requests.length; i++) {
             var error = linkError(record.requests[i], seen, requiring);
             if (error !== undefined) return error;

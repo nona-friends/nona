@@ -3,7 +3,11 @@ import { lowerLiteralEval } from "./eval-aot.js";
 import { boundNames, collectDeclarations } from "./declarations.js";
 import type { Resolution } from "./node-resolution.js";
 import type { Span } from "../source.js";
-import { CompileError, resolutionMessage } from "../diagnostics.js";
+import {
+    CompileError,
+    type Diagnostic,
+    resolutionMessage,
+} from "../diagnostics.js";
 import type * as A from "./ast.js";
 import {
     collectSourceUsage,
@@ -19,8 +23,9 @@ export interface ModuleRecord {
     index: number;
     path: string;
     ast: A.Program;
-    /** Parse error of a module loaded for import(); reported when that import runs. */
+    /** Deferred parse or resolution error, reported before evaluation. */
     loadError?: string;
+    loadErrorCode?: string;
     /** Specifier text -> index of the resolved module, for static and literal dynamic requests. */
     requests: Map<string, number>;
     /** Modules this one imports statically, in source order (for evaluation). */
@@ -920,10 +925,23 @@ export function moduleRequests(
     return { static: statics, dynamic: dynamics, computed };
 }
 
+function resolutionErrorCode(failure: Resolution["failure"]): string {
+    switch (failure) {
+        case "invalid-config":
+            return "ERR_INVALID_PACKAGE_CONFIG";
+        case "blocked-exports":
+            return "ERR_PACKAGE_PATH_NOT_EXPORTED";
+        case "undefined-import":
+            return "ERR_PACKAGE_IMPORT_NOT_DEFINED";
+        default:
+            return "ERR_MODULE_NOT_FOUND";
+    }
+}
+
 /**
  * Load the module graph reachable from the entry through static imports and
- * string-literal dynamic imports and planned builtin lookups. A missing static dependency is a compile error;
- * a missing dynamic one rejects at run time.
+ * string-literal dynamic imports and planned builtin lookups. Only the
+ * entry's static closure must resolve at compile time.
  */
 export function loadModuleGraph(
     entryPath: string,
@@ -938,12 +956,13 @@ export function loadModuleGraph(
 ): ModuleRecord[] {
     const records: ModuleRecord[] = [],
         byPath = new Map<string, ModuleRecord>();
+    const failures = new Map<ModuleRecord, Diagnostic>();
     const load = (
         path: string,
         source: string,
-        dynamic = false,
+        deferred = false,
     ): ModuleRecord => {
-        let ast: A.Program, loadError: string | undefined;
+        let ast: A.Program, loadError: Diagnostic | undefined;
         const builtinAliases = host.builtinAliases?.(path);
         let deferredUsage: ModuleRecord["deferredUsage"];
         try {
@@ -962,14 +981,14 @@ export function loadModuleGraph(
             checkModuleNames(ast, path);
         } catch (error) {
             if (!(error instanceof CompileError)) throw error;
-            // A module first reached through import() fails when that import runs.
-            if (!dynamic)
-                throw new CompileError(
-                    error.diagnostics.map((d) => ({
-                        ...d,
-                        file: d.file || path,
-                    })),
-                );
+            // A module in a deferred graph fails when that graph is requested.
+            const diagnostics = error.diagnostics.map((d) => ({
+                ...d,
+                file: d.file || path,
+            }));
+            if (!deferred || !diagnostics.length)
+                throw new CompileError(diagnostics);
+            loadError = diagnostics[0];
             ast = {
                 kind: "Program",
                 body: [],
@@ -977,7 +996,6 @@ export function loadModuleGraph(
                 source: "",
                 span: { start: 0, end: 0 },
             };
-            loadError = error.diagnostics[0]?.message ?? "Invalid module";
         }
         const record: ModuleRecord = {
             index: records.length,
@@ -988,10 +1006,13 @@ export function loadModuleGraph(
             dynamicRequests: [],
             ...(builtinAliases ? { builtinAliases } : {}),
             ...(deferredUsage ? { deferredUsage } : {}),
-            ...(loadError === undefined ? {} : { loadError }),
         };
         records.push(record);
         byPath.set(path, record);
+        if (loadError) {
+            failures.set(record, loadError);
+            return record;
+        }
         const sites = requestSites();
         const requests = moduleRequests(ast, sites);
         if (!builtinAliases)
@@ -1019,39 +1040,33 @@ export function loadModuleGraph(
                       )
                     : { path: host.resolve(specifier, path) };
             const resolved = result.path;
-            if (resolved === undefined) {
-                if (isStatic) {
-                    const reason = resolutionMessage(result);
-                    throw new CompileError([
-                        {
-                            code:
-                                result.failure === "unavailable-builtin"
-                                    ? "E_HOST_MODULE"
-                                    : "E_MODULE",
-                            file: path,
-                            span: span ?? ast.span,
-                            message:
-                                `Cannot resolve module '${specifier}'` +
-                                (reason ? ": " + reason : ""),
-                            resolution: result,
-                        },
-                    ]);
-                }
-                continue;
-            }
-            let target = byPath.get(resolved);
+            let target =
+                resolved === undefined ? undefined : byPath.get(resolved);
             if (!target) {
-                const text = host.read(resolved);
-                if (text === undefined) {
-                    if (isStatic)
-                        fail(
-                            `Cannot read module '${specifier}' (${resolved})`,
-                            path,
-                            span ? { span } : undefined,
-                        );
-                    continue;
+                const text =
+                    resolved === undefined ? undefined : host.read(resolved);
+                if (resolved === undefined || text === undefined) {
+                    if (!isStatic) continue;
+                    const reason = resolutionMessage(result);
+                    const diagnostic: Diagnostic = {
+                        code:
+                            result.failure === "unavailable-builtin"
+                                ? "E_HOST_MODULE"
+                                : "E_MODULE",
+                        file: path,
+                        span: span ?? ast.span,
+                        message:
+                            resolved === undefined
+                                ? `Cannot resolve module '${specifier}'` +
+                                  (reason ? ": " + reason : "")
+                                : `Cannot read module '${specifier}' (${resolved})`,
+                        resolution: result,
+                    };
+                    if (!deferred) throw new CompileError([diagnostic]);
+                    failures.set(record, diagnostic);
+                    break;
                 }
-                target = load(resolved, text, !isStatic);
+                target = load(resolved, text, deferred || !isStatic);
             }
             record.requests.set(specifier, target.index);
             if (isStatic && !record.staticRequests.includes(target.index))
@@ -1074,6 +1089,30 @@ export function loadModuleGraph(
         if (byPath.has(resolved)) continue;
         const text = host.read(resolved);
         if (text !== undefined) load(resolved, text, true);
+    }
+    if (failures.size) {
+        // A later static path can reach a record first discovered lazily.
+        // Propagate the original failure through static importers only, even
+        // across cycles, before binding can mask it with a missing export.
+        const parents: ModuleRecord[][] = records.map(() => []);
+        for (const record of records)
+            for (const child of record.staticRequests)
+                parents[child]!.push(record);
+        // Map iteration also visits each newly added parent once.
+        for (const [record, diagnostic] of failures) {
+            if (entrySource !== null && record.index === 0)
+                throw new CompileError([diagnostic]);
+            for (const parent of parents[record.index]!)
+                if (!failures.has(parent)) failures.set(parent, diagnostic);
+            record.ast = { ...record.ast, body: [] };
+            record.loadError = diagnostic.message;
+            if (diagnostic.resolution) {
+                record.loadError += " imported from " + diagnostic.file;
+                record.loadErrorCode = resolutionErrorCode(
+                    diagnostic.resolution.failure,
+                );
+            }
+        }
     }
     return records;
 }

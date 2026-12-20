@@ -17,13 +17,15 @@
   ([#777](https://github.com/nona-friends/nona/issues/777)).
 
 - Evaluate synchronous ES modules when `require()` runs, preserving side-effect
-  order and shared instances. Report Node's error codes for immediate mixed
-  module cycles and missing dynamic imports
+  order and shared instances. Guarded loads can handle missing plugin peers.
+  Report Node's error codes for immediate mixed module cycles and missing
+  dynamic imports
   ([#777](https://github.com/nona-friends/nona/issues/777)).
 
 - Match Node.js package target selection for nested conditions, `module-sync`,
   wildcard exclusions and fallback arrays. A missing file no longer selects
-  a later fallback
+  a later fallback. Reject array-index condition keys and prevent packages
+  from shadowing builtin aliases
   ([#777](https://github.com/nona-friends/nona/issues/777)).
 
 - Stabilize the fetch memory CI witness across allocator startup growth without

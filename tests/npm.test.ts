@@ -12,7 +12,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname, resolve } from "node:path";
-import { compile } from "../src/compiler.js";
+import { compile, modulePath, nodeModuleHost } from "../src/compiler.js";
 import { requireHostTarget, type Target } from "../src/target.js";
 import { withBuiltinModules } from "../src/frontend/builtin-modules.js";
 import {
@@ -293,6 +293,8 @@ test("package targets match Node for import and require, including rejected requ
                     default: null,
                 },
                 "./nested": { node: { browser: null }, default: ok },
+                "./numeric": { "0": null, default: ok },
+                "./nonindex": { "01": null, "4294967295": null, default: ok },
                 "./sync": { "module-sync": ok, default: null },
                 "./blocked": { node: null, default: ok },
                 "./empty": { node: [], default: ok },
@@ -339,6 +341,8 @@ test("package targets match Node for import and require, including rejected requ
     const requests = [
         "dep",
         "dep/nested",
+        "dep/numeric",
+        "dep/nonindex",
         "dep/sync",
         "dep/blocked",
         "dep/empty",
@@ -374,6 +378,7 @@ for (const id of ${JSON.stringify(requests)}) {
             const file = kind === "import" ? (await import(id)).default : require(id);
             console.log("/app/" + relative(process.cwd(), file).split(sep).join("/"));
         } catch (error) {
+            if (id === "dep/numeric" && error.code !== "ERR_INVALID_PACKAGE_CONFIG") throw error;
             if (!["ERR_MODULE_NOT_FOUND", "MODULE_NOT_FOUND", "ERR_PACKAGE_PATH_NOT_EXPORTED",
                 "ERR_PACKAGE_IMPORT_NOT_DEFINED", "ERR_INVALID_PACKAGE_TARGET",
                 "ERR_INVALID_MODULE_SPECIFIER", "ERR_INVALID_PACKAGE_CONFIG"].includes(error.code)) throw error;
@@ -405,9 +410,15 @@ for (const id of ${JSON.stringify(requests)}) {
         assert.equal(expected.length, 2 * requests.length);
         for (const id of requests) {
             for (const kind of ["import", "require"] as const) {
+                const result = resolver.resolveRequest(
+                    id,
+                    "/app/oracle.mjs",
+                    kind,
+                );
+                if (id === "dep/numeric")
+                    assert.equal(result.failure, "invalid-config");
                 assert.equal(
-                    resolver.resolve(id, "/app/oracle.mjs", kind) ??
-                        "unresolved",
+                    result.path ?? "unresolved",
                     expected.shift(),
                     `${kind} ${id}`,
                 );
@@ -567,6 +578,36 @@ import("broken").catch(e=>console.log(e.code));
         native,
         "42\nMODULE_NOT_FOUND true true\ntrue\ntrue\ntrue\nMODULE_NOT_FOUND true\nERR_MODULE_NOT_FOUND\n",
     );
+});
+
+test("guarded and unused ES module graphs defer missing peers until require or import", () => {
+    const { native, oracle } = runProject(
+        {
+            "app.cjs": `
+function unused() { require("./unused.mjs"); import("./unused.mjs"); }
+try { require("plugin"); } catch (e) { console.log("fallback", e.code, e.message.includes("optional-peer-777")); }
+import("./lazy.mjs").catch(e => console.log("rejected", e.code, e.message.includes("optional-peer-777")));
+console.log("continued");
+`,
+            "node_modules/plugin/package.json": JSON.stringify({
+                main: "index.mjs",
+            }),
+            "node_modules/plugin/index.mjs":
+                "import 'optional-peer-777'; export const value = 1;",
+            "unused.mjs": "import 'unused-peer-777';",
+            "lazy.mjs":
+                "import './effect.mjs'; export {value} from './nested.mjs';",
+            "effect.mjs": "console.log('unexpected side effect');",
+            "nested.mjs":
+                "import './lazy.mjs'; import 'optional-peer-777'; export const value = 2;",
+        },
+        "app.cjs",
+    );
+    assert.equal(
+        oracle,
+        "fallback ERR_MODULE_NOT_FOUND true\ncontinued\nrejected ERR_MODULE_NOT_FOUND true\n",
+    );
+    assert.equal(native, oracle);
 });
 
 test("constants supports default and named ES module imports with CommonJS identity", () =>
@@ -1109,6 +1150,47 @@ module.exports = exports.alias + '/' + exports.optional;
         },
         "main.mjs",
     ));
+
+test("imports aliases cannot load packages shadowing supported or unsupported builtins", () => {
+    const directory = mkdtempSync(join(tmpdir(), "nona-npm-alias-"));
+    try {
+        writeTree(directory, {
+            "package.json": JSON.stringify({
+                imports: { "#path": "path", "#diag": "diagnostics_channel" },
+            }),
+            "node_modules/path/index.js": "throw Error('shadowed path');",
+            "node_modules/diagnostics_channel/index.js":
+                "throw Error('shadowed diagnostics_channel');",
+        });
+        const fileName = join(directory, "app.mjs");
+        const entry = modulePath(fileName);
+        const target = requireHostTarget();
+        const resolver = nodeModuleHost(target).resolver;
+        assert.equal(resolver.resolve("#path", entry, "import"), "node:path");
+        assert.equal(resolver.resolve("#path", entry, "require"), undefined);
+        for (const kind of ["import", "require"] as const) {
+            const result = resolver.resolveRequest("#diag", entry, kind);
+            assert.equal(result.path, undefined);
+            assert.equal(result.failure, "unsupported-builtin");
+            assert.match(
+                result.reason!,
+                /Unsupported builtin 'diagnostics_channel'/,
+            );
+        }
+        const result = compile("import '#diag';", {
+            fileName,
+            module: true,
+            target,
+        });
+        if (result.ok) assert.fail("alias must not load the installed package");
+        assert.equal(
+            result.diagnostics[0]!.resolution?.failure,
+            "unsupported-builtin",
+        );
+    } finally {
+        removeTemporaryDirectory(directory);
+    }
+});
 
 test("virtual workspace links preserve canonical Windows paths for nested lookup", () => {
     const resolver = new NodeResolver(

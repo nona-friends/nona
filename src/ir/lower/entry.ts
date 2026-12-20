@@ -108,7 +108,12 @@ export abstract class EntryLowerer extends AssignmentCallLowerer {
                 targets,
                 module.linkError === undefined
                     ? this.constant(undefined)
-                    : this.constant(module.linkError),
+                    : module.record.loadErrorCode
+                      ? this.arrayOf([
+                            this.constant(module.record.loadErrorCode),
+                            this.constant(module.linkError),
+                        ])
+                      : this.constant(module.linkError),
                 builtinAliases,
                 namespaceFactory,
                 ...(topLevelAwait ? [this.constant(true)] : []),
