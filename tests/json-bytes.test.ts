@@ -6,6 +6,11 @@ import {
     jsonBufferStrategies,
     withJsonBuffers,
 } from "./helpers/json-buffers.js";
+import {
+    jsonScannerSource,
+    jsonScannerVariants,
+    withJsonScanner,
+} from "./helpers/json-scanners.js";
 
 // nona:json stringifyToBuffer (#155) against Buffer.from(JSON.stringify(...))
 // in Node.js: the same program prints the bytes as hex on both sides.
@@ -17,15 +22,29 @@ const run=(...args)=>{try{console.log(show(toBytes(...args)))}catch(e){console.l
 `;
 
 function expectSameAsNode(body: string, gcStress = true) {
-    const { native, oracle: expected } = runModulesOnHost(
-        { "main.mjs": nona + prelude + body },
-        "main.mjs",
-        { gcStress, oracleSource: oracle + prelude + body },
-    );
+    const {
+        native,
+        oracle: expected,
+        oracleStatus,
+        oracleStderr,
+    } = runModulesOnHost({ "main.mjs": nona + prelude + body }, "main.mjs", {
+        gcStress,
+        oracleSource: oracle + prelude + body,
+    });
     assert.equal(native.error, undefined);
     assert.equal(native.status, 0, native.stderr);
+    assert.equal(oracleStatus, 0, oracleStderr);
     assert.equal(native.stdout, expected);
 }
+
+for (const [growth, reservation] of jsonBufferStrategies)
+    for (const scanner of jsonScannerVariants)
+        test(`JSON byte quote scanner ${scanner} ${growth}/${reservation}`, () =>
+            withJsonBuffers(growth, reservation, () =>
+                withJsonScanner(scanner, () =>
+                    expectSameAsNode(jsonScannerSource),
+                ),
+            ));
 
 for (const [growth, reservation] of jsonBufferStrategies)
     test(`JSON byte buffers ${growth}/${reservation} preserve UTF-8 and cross-segment rollback`, () =>

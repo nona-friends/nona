@@ -674,6 +674,46 @@ both. All smoke timings are sub-millisecond, shared-machine observations and
 cannot establish throughput ratios. Step 3 must use the retained hosted ten-run
 production measurements for those conclusions.
 
+## JSON quote scanner comparison (#734)
+
+```sh
+npm run build
+node bench/json-scanners.mjs --smoke --out=work/json-scanners-smoke
+# Full matrix on a GitHub-hosted native runner (x64 or ARM64).
+node bench/json-scanners.mjs --out=work/json-scanners
+# Isolated build, using a fresh output directory.
+node bench/json-scanners.mjs --scanners=scalar --out=work/json-scalar
+```
+
+The private compiler variable `NONA_JSON_SCANNER` accepts `scalar` and
+`swar` (default). Both UTF-16 quote writing and byte quote writing use this
+selection, with separate runtime cache entries. The experiment holds the
+contiguous/adaptive buffer strategy fixed. The Latin-1 promotion check and
+quoted-size reservation pass retain their existing implementations.
+
+The full matrix uses deterministic inputs from 8 to 1,048,576 UTF-16 content
+bytes, with requested escape densities of 0%, 0.1%, 1%, 10% and 50% of code
+units. The generator rounds the number of escapes to whole units and spreads
+them evenly. It covers ASCII, Latin-1, Cyrillic, CJK below and above 0x8000,
+and mixed Unicode with surrogate pairs. The escape sequence includes quotes,
+backslashes, controls and lone surrogates.
+
+Each native process parses the workload before timing, warms up each serializer
+once, then records five samples of repeated full serialization. The runner
+compares both final outputs byte-for-byte with Node's JSON text encoded as
+UTF-8 after timing. The smoke matrix uses two sizes, two escape densities and
+two alphabets with two iterations in one sample.
+
+`report.json` records the source revision, host, executable sizes and hashes,
+actual input units and UTF-8/UTF-16 byte counts, actual escape density, surrogate
+and high-unit counts, raw sample durations and iteration counts. Divide
+`inputUtf16Bytes * iterations` by a sample duration to compare input throughput.
+`swarUnits` and `swarBytes` model copied blocks, rejected block attempts and
+scalar tail units for the existing four-unit loops, including retries after
+individual units or pairs. These are workload-derived counts. Native setup and
+dispatch costs are included in the complete serializer timings. The driver
+and source diff are retained with the report.
+
 ## Numeric array pipelines
 
 The [#719 fusion contract](../docs/architecture.md#numeric-array-pipelines)

@@ -52,6 +52,14 @@ export function jsonBufferOptions() {
     };
 }
 
+/** Private compile-time selection for the JSON quote scanner experiment. */
+export function jsonScannerOptions(): "scalar" | "swar" {
+    const scanner = globalThis.process?.env?.NONA_JSON_SCANNER ?? "swar";
+    if (scanner !== "scalar" && scanner !== "swar")
+        throw new Error("Invalid JSON scanner experiment option");
+    return scanner;
+}
+
 export class RuntimeBuilder {
     bundle: RuntimeBundle = { fragments: [], imports: [], functions: [] };
     /** The float16 part is linked: Float16Array (element type 12) exists. */
