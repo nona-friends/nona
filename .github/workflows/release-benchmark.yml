@@ -14,10 +14,31 @@ concurrency:
     # destroy its raw results. All workloads run sequentially on one machine.
     cancel-in-progress: false
 jobs:
+    application-tests:
+        runs-on: ubuntu-24.04
+        timeout-minutes: 5
+        steps:
+            - uses: actions/checkout@v4
+            - uses: actions/setup-node@v4
+              with:
+                  node-version: ${{ env.NODE_VERSION }}
+            - run: node --test --test-concurrency=1 tests/http-application.test.mjs
     benchmark:
+        needs: application-tests
         if: github.event_name == 'workflow_dispatch' || startsWith(github.event.pull_request.title, '[nona] Release ')
         runs-on: ubuntu-24.04
         timeout-minutes: 240
+        services:
+            postgres:
+                image: postgres:17.6
+                env:
+                    POSTGRES_USER: nona
+                    POSTGRES_PASSWORD: nona-test-only
+                    POSTGRES_DB: nona
+                ports: ["5432:5432"]
+                options: >-
+                    --health-cmd "pg_isready -U nona -d nona"
+                    --health-interval 5s --health-timeout 5s --health-retries 10
         defaults:
             run:
                 shell: bash
@@ -204,12 +225,28 @@ jobs:
                   WARM: "2"
                   BENCHMARK_HTTP_RAW: ${{ github.workspace }}/work/release-benchmark/http-wrk.samples.jsonl
               run: bash -x bench/http/run.sh > work/release-benchmark/http-wrk.md 2> work/release-benchmark/http-wrk.trace.log
+            - name: Install pinned PostgreSQL benchmark driver
+              if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+              run: npm ci --ignore-scripts --prefix tests/fixtures/postgres
+            - name: HTTP application workloads across all four runtimes
+              id: http_application
+              if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+              env:
+                  APP_OUT: work/release-benchmark/http-application
+                  APP_POSTGRES: "1"
+                  APP_RUNS: "5"
+                  APP_SECONDS: "3"
+                  APP_WARMUP: "2"
+                  APP_CONCURRENCY: "1,16,64"
+              run: |
+                  taskset -c "$CLIENT_CPU" node bench/http/application-run.mjs
             - name: Check completeness and report workload failures
               if: ${{ always() && steps.report.outcome != 'skipped' }}
               env:
                   REPORT_OUTCOME: ${{ steps.report.outcome }}
                   HTTP_LOAD_OUTCOME: ${{ steps.http_load.outcome }}
                   HTTP_WRK_OUTCOME: ${{ steps.http_wrk.outcome }}
+                  HTTP_APPLICATION_OUTCOME: ${{ steps.http_application.outcome }}
               run: |
                   node --input-type=module <<'JS'
                   import { appendFileSync, existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
@@ -322,6 +359,13 @@ jobs:
                     }
                   }
                   if (process.env.REPORT_OUTCOME !== 'success') problems.push(`report command: ${process.env.REPORT_OUTCOME}`);
+                  const applicationFile = `${directory}/http-application/report.json`;
+                  if (process.env.HTTP_APPLICATION_OUTCOME !== 'success' || !existsSync(applicationFile)) problems.push('HTTP application suite failed or missing');
+                  else {
+                    const app = JSON.parse(readFileSync(applicationFile, 'utf8'));
+                    if (app.status !== 'ok' || app.cells.length !== 156 || app.config.runs !== 5 || app.config.seconds !== 3 || app.config.warmup !== 2) problems.push('HTTP application protocol incomplete');
+                    for (const cell of app.cells) if (cell.status !== 'ok' || cell.summary.successful !== 5 || cell.summary.failed) problems.push(`HTTP application ${cell.runtime}/${cell.route}/${cell.concurrency}: ${cell.status}`);
+                  }
                   const status = problems.length ? 'incomplete-or-failed' : limitations.length ? 'complete-with-documented-limitations' : 'complete';
                   const result = {status, problems, limitations};
                   writeFileSync(`${directory}/validation.json`, JSON.stringify(result, null, 2));

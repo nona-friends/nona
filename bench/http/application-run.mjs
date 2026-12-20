@@ -1,0 +1,527 @@
+import http from "node:http";
+import { createHash } from "node:crypto";
+import net from "node:net";
+import { spawn, spawnSync } from "node:child_process";
+import {
+    mkdirSync,
+    writeFileSync,
+    appendFileSync,
+    readFileSync,
+    existsSync,
+} from "node:fs";
+import { resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { cpus, platform, arch, release } from "node:os";
+import { setTimeout as sleep } from "node:timers/promises";
+import { input, routes, expected } from "./application-fixture.mjs";
+import {
+    percentile,
+    summarize,
+    validateResponse,
+} from "./application-metrics.mjs";
+
+export function request(port, path, agent) {
+    return new Promise((resolveRequest, reject) => {
+        const req = http.get(
+            { host: "127.0.0.1", port, path, agent },
+            (res) => {
+                const chunks = [];
+                res.on("data", (chunk) => chunks.push(chunk));
+                res.on("error", reject);
+                res.on("aborted", () =>
+                    reject(new Error("incomplete response")),
+                );
+                res.on("end", () =>
+                    res.complete
+                        ? resolveRequest({
+                              status: res.statusCode,
+                              type: res.headers["content-type"],
+                              body: Buffer.concat(chunks),
+                          })
+                        : reject(new Error("incomplete response")),
+                );
+            },
+        );
+        req.setTimeout(5000, () => req.destroy(new Error("request timeout")));
+        req.on("error", reject);
+    });
+}
+export async function load(port, path, concurrency, seconds) {
+    const agent = new http.Agent({ keepAlive: true, maxSockets: concurrency });
+    const latencies = [];
+    const errors = [];
+    let errorCount = 0;
+    let responses = 0;
+    const start = performance.now();
+    const deadline = start + seconds * 1000;
+    try {
+        await Promise.all(
+            Array.from({ length: concurrency }, async () => {
+                while (performance.now() < deadline) {
+                    const before = performance.now();
+                    try {
+                        const response = await request(port, path, agent);
+                        if (response.status !== 200)
+                            throw new Error("status " + response.status);
+                        // Drain the entire body in the timed loop, but compare bytes outside it.
+                        responses++;
+                        latencies.push(performance.now() - before);
+                    } catch (error) {
+                        errorCount++;
+                        if (errors.length < 20) errors.push(String(error));
+                    }
+                }
+            }),
+        );
+    } finally {
+        agent.destroy();
+    }
+    const elapsedMs = performance.now() - start;
+    latencies.sort((a, b) => a - b);
+    return {
+        ok: errorCount === 0 && responses > 0,
+        responses,
+        errorCount,
+        errors,
+        elapsedMs,
+        rps: responses / (elapsedMs / 1000),
+        p50: percentile(latencies, 0.5),
+        p95: percentile(latencies, 0.95),
+        p99: percentile(latencies, 0.99),
+        p999: percentile(latencies, 0.999),
+        latenciesMs: latencies,
+    };
+}
+async function freePort() {
+    const server = net.createServer();
+    await new Promise((resolvePort, reject) => {
+        server.once("error", reject);
+        server.listen(0, "127.0.0.1", resolvePort);
+    });
+    const port = server.address().port;
+    await new Promise((resolvePort) => server.close(resolvePort));
+    return port;
+}
+function usage(pid) {
+    if (process.platform !== "linux") return null;
+    const status = readFileSync("/proc/" + pid + "/status", "utf8");
+    const stat = readFileSync("/proc/" + pid + "/stat", "utf8")
+        .split(") ")[1]
+        .split(" ");
+    return {
+        peakRssKiB: Number(/VmHWM:\s+(\d+)/.exec(status)?.[1]),
+        ticks: Number(stat[11]) + Number(stat[12]),
+    };
+}
+async function stop(child, closed) {
+    if (closed.done) return null;
+    child.kill("SIGTERM");
+    for (let i = 0; i < 40 && !closed.done; i++) await sleep(25);
+    if (!closed.done) {
+        child.kill("SIGKILL");
+        for (let i = 0; i < 80 && !closed.done; i++) await sleep(25);
+        return closed.done
+            ? "required SIGKILL after SIGTERM timeout"
+            : "child did not close after SIGKILL";
+    }
+    return null;
+}
+async function main() {
+    const out = resolve(process.env.APP_OUT || "work/http-application");
+    mkdirSync(out, { recursive: true });
+    if (existsSync(resolve(out, "report.json")))
+        throw new Error(
+            "Output already contains a report; choose a fresh APP_OUT",
+        );
+    const config = {
+        runtimes: (process.env.APP_RUNTIMES || "nona,node,bun,deno").split(","),
+        routes: (process.env.APP_ROUTES || routes.join(",")).split(","),
+        concurrency: (process.env.APP_CONCURRENCY || "1,16,64")
+            .split(",")
+            .map(Number),
+        runs: Number(process.env.APP_RUNS || 5),
+        seconds: Number(process.env.APP_SECONDS || 3),
+        warmup: Number(process.env.APP_WARMUP || 2),
+    };
+    for (const value of [config.runs, ...config.concurrency])
+        if (!Number.isInteger(value) || value < 1)
+            throw new Error("runs/concurrency must be positive integers");
+    if (
+        ![config.seconds, config.warmup].every(
+            (value) => Number.isFinite(value) && value > 0,
+        )
+    )
+        throw new Error("durations must be positive");
+    if (config.routes.some((route) => !routes.includes(route)))
+        throw new Error("unknown route");
+    if (
+        config.runtimes.some(
+            (runtime) => !["node", "nona", "bun", "deno"].includes(runtime),
+        )
+    )
+        throw new Error("unknown runtime");
+    writeFileSync(resolve(out, "events.json"), input);
+    const git = spawnSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" });
+    const report = {
+        schema: 1,
+        date: new Date().toISOString(),
+        source: git.stdout?.trim(),
+        config,
+        machine: {
+            platform: platform(),
+            arch: arch(),
+            release: release(),
+            cpu: cpus()[0]?.model,
+        },
+        limitations: [
+            "Node HTTP client may bottleneck throughput; closed-loop load has coordinated omission.",
+            "Linux /proc peak RSS is lifetime high-water (includes startup/warm-up); CPU is server-only.",
+            "Event loop delay is maximum 20ms timer drift per interval, not a native histogram.",
+            "Allocation and GC pause telemetry unavailable; no inferred allocation/pause claims.",
+            "Latency percentiles are per-repeat observations, never correctness gates.",
+        ],
+        versions: {},
+        builds: {},
+        cells: [],
+    };
+    report.dirty = spawnSync("git", ["status", "--porcelain"], {
+        encoding: "utf8",
+    }).stdout;
+    report.sourceFiles = {};
+    for (const file of [
+        "bench/http/application-run.mjs",
+        "bench/http/application-server.mjs",
+        "bench/http/application-fixture.mjs",
+        "bench/http/application-metrics.mjs",
+        "bench/http/application-postgres.cjs",
+        "tests/fixtures/postgres/package-lock.json",
+        "tests/fixtures/postgres/config.cjs",
+        "package-lock.json",
+    ])
+        report.sourceFiles[file] = createHash("sha256")
+            .update(readFileSync(file))
+            .digest("hex");
+    report.expectedResponses = Object.fromEntries(
+        config.routes.map((route) => [
+            route,
+            createHash("sha256").update(expected(route)).digest("hex"),
+        ]),
+    );
+    const save = () =>
+        writeFileSync(
+            resolve(out, "report.json"),
+            JSON.stringify(report, null, 2),
+        );
+    const ticks =
+        Number(
+            spawnSync("getconf", ["CLK_TCK"], { encoding: "utf8" }).stdout,
+        ) || 100;
+    for (const runtime of config.runtimes) {
+        const version =
+            runtime === "nona"
+                ? spawnSync(
+                      process.execPath,
+                      ["-p", "require('./package.json').version"],
+                      { encoding: "utf8" },
+                  )
+                : spawnSync(runtime, ["--version"], { encoding: "utf8" });
+        report.versions[runtime] = {
+            status: version.status,
+            stdout: version.stdout,
+            stderr: version.stderr,
+            error: version.error?.message,
+        };
+        for (const database of [false, true]) {
+            if (
+                !config.routes.some(
+                    (route) => (route === "postgres") === database,
+                )
+            )
+                continue;
+            const script = database
+                ? "bench/http/application-postgres.cjs"
+                : "bench/http/application-server.mjs";
+            const binary = resolve(
+                out,
+                "server-" +
+                    (database ? "pg" : "app") +
+                    (process.platform === "win32" ? ".exe" : ""),
+            );
+            if (runtime === "nona") {
+                const build = spawnSync(
+                    process.execPath,
+                    [
+                        "dist/cli.js",
+                        "build",
+                        script,
+                        "--module",
+                        "--target",
+                        process.platform === "win32"
+                            ? "win32-x64"
+                            : "linux-x64",
+                        "-o",
+                        binary,
+                    ],
+                    {
+                        encoding: "utf8",
+                        timeout: 120000,
+                        maxBuffer: 16 * 1024 * 1024,
+                    },
+                );
+                report.builds[script] = {
+                    status: build.status,
+                    stdout: build.stdout,
+                    stderr: build.stderr,
+                    error: build.error?.message,
+                };
+            }
+            for (const route of config.routes.filter(
+                (route) => (route === "postgres") === database,
+            ))
+                for (const concurrency of config.concurrency) {
+                    const cell = {
+                        runtime,
+                        route,
+                        concurrency,
+                        samples: [],
+                        status: "running",
+                        errors: [],
+                    };
+                    report.cells.push(cell);
+                    save();
+                    if (version.status !== 0) {
+                        cell.status = "unsupported";
+                        cell.errors.push("runtime unavailable");
+                        save();
+                        continue;
+                    }
+                    if (database && process.env.APP_POSTGRES !== "1") {
+                        cell.status = "unsupported";
+                        cell.errors.push(
+                            "PostgreSQL not configured: set APP_POSTGRES=1 and install pinned fixture",
+                        );
+                        save();
+                        continue;
+                    }
+                    if (
+                        runtime === "nona" &&
+                        report.builds[script].status !== 0
+                    ) {
+                        cell.status = "failed";
+                        cell.errors.push("Nona build failed; see builds");
+                        save();
+                        continue;
+                    }
+                    const port = await freePort();
+                    const path =
+                        "/" +
+                        route +
+                        (route === "url" ? "?camera=cam-42&limit=10" : "");
+                    const args =
+                        runtime === "nona"
+                            ? []
+                            : runtime === "deno"
+                              ? ["run", "-A", script]
+                              : [script];
+                    let command = runtime === "nona" ? binary : runtime;
+                    if (
+                        process.env.SERVER_CPU &&
+                        process.platform === "linux"
+                    ) {
+                        args.unshift("-c", process.env.SERVER_CPU, command);
+                        command = "taskset";
+                    }
+                    cell.command = [command, ...args];
+                    const child = spawn(command, args, {
+                        env: {
+                            ...process.env,
+                            PORT: String(port),
+                            APP_FILE: resolve(out, "events.json"),
+                        },
+                        stdio: ["ignore", "pipe", "pipe"],
+                    });
+                    const closed = { done: false };
+                    child.on("error", (error) => {
+                        cell.errors.push(String(error));
+                    });
+                    child.on("close", (code, signal) => {
+                        closed.done = true;
+                        cell.exit = { code, signal };
+                    });
+                    const logPrefix = resolve(
+                        out,
+                        runtime + "-" + route + "-" + concurrency,
+                    );
+                    child.stdout.on("data", (data) =>
+                        appendFileSync(logPrefix + ".stdout.log", data),
+                    );
+                    child.stderr.on("data", (data) =>
+                        appendFileSync(logPrefix + ".stderr.log", data),
+                    );
+                    try {
+                        let ready = false;
+                        const startupDeadline = Date.now() + 10000;
+                        while (Date.now() < startupDeadline) {
+                            if (closed.done)
+                                throw new Error("server exited during startup");
+                            try {
+                                await request(port, "/metrics", false);
+                                ready = true;
+                                break;
+                            } catch {
+                                await sleep(50);
+                            }
+                        }
+                        if (!ready) throw new Error("startup timeout");
+                        for (let run = -1; run < config.runs; run++) {
+                            const sample = {
+                                phase: run < 0 ? "warmup" : "measure",
+                                run,
+                                ok: false,
+                            };
+                            cell.samples.push(sample);
+                            try {
+                                const before = await request(port, path, false);
+                                const validation = validateResponse(
+                                    route,
+                                    before.status,
+                                    before.type,
+                                    before.body,
+                                );
+                                sample.preflight = {
+                                    status: before.status,
+                                    contentType: before.type,
+                                    bytes: before.body.length,
+                                    error: validation,
+                                    actualBase64: validation
+                                        ? before.body.toString("base64")
+                                        : undefined,
+                                };
+                                if (validation) throw new Error(validation);
+                                await request(port, "/metrics", false);
+                                const startUsage = usage(child.pid);
+                                Object.assign(
+                                    sample,
+                                    await load(
+                                        port,
+                                        path,
+                                        concurrency,
+                                        run < 0
+                                            ? config.warmup
+                                            : config.seconds,
+                                    ),
+                                );
+                                const endUsage = usage(child.pid);
+                                sample.peakRssKiB =
+                                    endUsage?.peakRssKiB ?? null;
+                                sample.cpuPercent = endUsage
+                                    ? ((endUsage.ticks - startUsage.ticks) /
+                                          ticks /
+                                          (sample.elapsedMs / 1000)) *
+                                      100
+                                    : null;
+                                const metrics = await request(
+                                    port,
+                                    "/metrics",
+                                    false,
+                                );
+                                sample.eventLoopMaxMs = JSON.parse(
+                                    metrics.body.toString(),
+                                ).eventLoopMaxMs;
+                                const after = await request(port, path, false);
+                                sample.postflight = {
+                                    status: after.status,
+                                    bytes: after.body.length,
+                                    error: validateResponse(
+                                        route,
+                                        after.status,
+                                        after.type,
+                                        after.body,
+                                    ),
+                                };
+                                if (sample.postflight.error) {
+                                    sample.postflight.actualBase64 =
+                                        after.body.toString("base64");
+                                    throw new Error(sample.postflight.error);
+                                }
+                                if (closed.done)
+                                    throw new Error(
+                                        "server exited during measurement",
+                                    );
+                            } catch (error) {
+                                sample.ok = false;
+                                sample.error = String(error);
+                            }
+                            appendFileSync(
+                                resolve(out, "samples.jsonl"),
+                                JSON.stringify({
+                                    runtime,
+                                    route,
+                                    concurrency,
+                                    ...sample,
+                                }) + "\n",
+                            );
+                            delete sample.latenciesMs;
+                            save();
+                            if (!sample.ok) break;
+                        }
+                        cell.status =
+                            cell.samples.length === config.runs + 1 &&
+                            cell.samples.every((sample) => sample.ok)
+                                ? "ok"
+                                : "failed";
+                    } catch (error) {
+                        cell.status = "failed";
+                        cell.errors.push(String(error));
+                    } finally {
+                        const failure = await stop(child, closed);
+                        if (failure) {
+                            cell.errors.push("cleanup: " + failure);
+                            cell.status = "failed";
+                        }
+                        cell.summary = summarize(cell.samples);
+                        save();
+                    }
+                }
+        }
+    }
+    report.status = report.cells.every((cell) => cell.status === "ok")
+        ? "ok"
+        : "incomplete-or-failed";
+    save();
+    const fmt = (stat) =>
+        stat
+            ? `${stat.median.toFixed(2)} [${stat.min.toFixed(2)}–${stat.max.toFixed(2)}]; IQR ${stat.iqr.toFixed(2)}`
+            : "unavailable";
+    const lines = [
+        "# HTTP application benchmark",
+        "",
+        `Source: ${report.source}; ${report.date}. Status: ${report.status}.`,
+        "",
+        "Values: median [min–max]; IQR across successful measured repeats. Latencies in ms; RSS in KiB.",
+        "",
+        "| Runtime | Workload | Concurrency | Status | req/s | p50 | p95 | p99 | p99.9 | peak RSS | CPU % | max timer drift |",
+        "|---|---|---:|---|---|---|---|---|---|---|---|---|",
+    ];
+    for (const cell of report.cells)
+        lines.push(
+            `| ${cell.runtime} | ${cell.route} | ${cell.concurrency} | ${cell.status} (${cell.summary?.successful ?? 0}/${config.runs}) | ${["rps", "p50", "p95", "p99", "p999", "peakRssKiB", "cpuPercent", "eventLoopMaxMs"].map((key) => fmt(cell.summary?.[key])).join(" | ")} |`,
+        );
+    lines.push(
+        "",
+        ...report.limitations.map((line) => "- " + line),
+        "",
+        "See report.json for build/startup/cleanup errors and samples.jsonl for raw latency observations and validation failures.",
+    );
+    writeFileSync(resolve(out, "report.md"), lines.join("\n") + "\n");
+    console.log(lines.join("\n"));
+    if (report.status !== "ok") process.exitCode = 1;
+}
+if (
+    process.argv[1] &&
+    resolve(process.argv[1]) === fileURLToPath(import.meta.url)
+)
+    main().catch((error) => {
+        console.error(error);
+        process.exitCode = 1;
+    });

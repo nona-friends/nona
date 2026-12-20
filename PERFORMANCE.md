@@ -4,6 +4,42 @@ The [#718 JSON memory acceptance record](docs/issue-718-json-memory.md) tracks
 the paired hosted protocol and outstanding results. Its 400 MiB target remains
 unverified; local smoke results do not replace the released measurements below.
 
+## HTTP application suite: implementation smoke (2026-12-20)
+
+Issue [#728](https://github.com/nona-friends/nona/issues/728) adds the
+[application protocol](bench/README.md#http-application-workloads-728).
+The four-runtime Linux/PostgreSQL release comparison is **pending hosted execution**;
+these local results do not replace the release measurements below.
+
+A short Windows x64 correctness smoke on the shared owner's machine used Node.js
+v26.9.0 and Nona 0.38.0 from base `9446dc5ebfe888dfe67a9a26fe319f6454679c32`
+plus the uncommitted benchmark implementation (exact source hashes and dirty state
+are retained in the report). CPU: AMD Ryzen 9 9950X3D 16-Core Processor .
+All 12 non-database workloads passed byte/status/content-type checks at concurrency
+1 and 2, with one 30ms warm-up and two 50ms measured repeats per cell (48 cells).
+Median req/s at concurrency 1, shown only to demonstrate the reporting pipeline:
+
+| Workload    | Node.js |  Nona |
+| ----------- | ------: | ----: |
+| precomputed |    4792 | 10701 |
+| serialize   |    7367 |  7759 |
+| generic     |    7422 |  7154 |
+| parse       |    6022 |  6311 |
+| slice       |   12821 | 10873 |
+| regexp      |    8798 |  1003 |
+| file        |    2728 |  2602 |
+| mixed       |    2829 |  1321 |
+
+These intervals are too short to assess throughput rankings, variability or tail
+latency. Windows RSS/CPU are unavailable; Bun, Deno and PostgreSQL were not run.
+All per-repeat percentiles, variability, coarse timer drift and individual request
+latencies remain in the compressed [report](bench/http/evidence/2026-12-20-windows-smoke/report.json.gz)
+and [raw samples](bench/http/evidence/2026-12-20-windows-smoke/samples.jsonl.gz).
+The hosted workflow now measures all 156 runtime/workload/concurrency cells and
+retains failed/unsupported cells, raw observations and process logs. Publish its
+generated table and workflow artifact link here after the run; no hosted result
+is claimed by this implementation smoke.
+
 ## Current release (v0.38.0) against Node.js, Deno and Bun
 
 Measured on 2026-12-15 with 4 vCPUs on an Intel(R) Xeon(R) 6975P-C, 15.3 GiB of RAM and linux 7.0.0-1018-aws x64. Built from the feature-complete source before the release version bump. [Measured source 3e7e241](https://github.com/40oleg/nona/commit/3e7e241763ff2467c4f87fc3302d918ff642fc21) · [Hosted benchmark](https://github.com/40oleg/nona/actions/runs/49651390669)

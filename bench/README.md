@@ -650,3 +650,85 @@ details and the GitHub Actions workflow in `.github/workflows/http-soak.yml`.
 - Peak RSS is only available on Linux, where it is read from `/usr/bin/time` (GNU time).
 - Nona executables cannot run under valgrind (the frame prologue probes the pages of a large frame before moving RSP); `profile` uses QEMU for Nona and callgrind for Node.js.
 - Deno cannot import lodash's CommonJS `lodash.js` (no default export without a `"type"` in its package.json): the lodash rows have no Deno column.
+
+## HTTP application workloads (#728)
+
+The application suite is separate from the existing protocol microbenchmarks:
+
+```sh
+npm run build
+npm ci --ignore-scripts --prefix tests/fixtures/postgres
+# Use a disposable PostgreSQL 17.6 instance on 127.0.0.1:5432:
+# database/user nona, password nona-test-only, SSL disabled.
+APP_POSTGRES=1 APP_OUT=work/http-application-release node bench/http/application-run.mjs
+```
+
+Run from the repository root. Outputs must use a fresh directory: reusing a
+report directory is rejected so raw runs cannot silently accumulate. The release
+workflow provisions PostgreSQL and runs all four runtimes sequentially, with the
+server and client pinned to different CPUs. It records five measured repeats of
+three seconds after a two-second warm-up for each runtime/workload/concurrency
+cell (1, 16, 64). A fresh server process starts per cell. PostgreSQL uses a bounded
+four-connection pool and the same pinned `pg` driver on every runtime, with a
+constant typed query returning one row; it measures driver/query overhead, not
+storage throughput or a realistic database dataset. All non-database routes use
+identical `node:http` implementations. No alternate runtime-specific fast server
+API is substituted.
+
+There are 256 deterministic camera events, half active, with Unicode labels.
+`precomputed`, `serialize` and `generic` return identical JSON bytes. `serialize`
+keeps `res.end(JSON.stringify(events))` adjacent to exercise Nona's intrinsic
+UTF-8 lowering; `generic` materializes the string in a separate statement.
+`parse` reparses and filters; `transform` allocates new objects. `slice` and
+capturing `regexp` extract identical identifiers from the same paths. `url`
+parses a fixed query. `file` asynchronously reads the entire fixture on each
+request; `promises` reads it twice concurrently with `Promise.all`. `mixed`
+combines a file read, parse/filter, RegExp extraction, allocation and serialization.
+File reads are warm-cache OS reads; there is no cache eviction or disk-I/O claim.
+
+The driver validates status, JSON content type and complete response bytes before
+and after every warm-up and measured repeat, outside timing. It drains complete
+bodies during timing and counts status errors, truncated responses and timeouts.
+A failed preflight prevents measurement; a failed postflight invalidates the
+repeat. Successful requests' latencies are retained individually, including
+P50/P95/P99/P99.9; errors are counted separately, with the first 20 error details
+per repeat. RPS counts complete successful responses over actual elapsed time,
+including the drain of in-flight requests. This is a closed-loop Node HTTP client;
+coordinated omission and client saturation limit interpretation, especially at low
+concurrency. Tail values are observations, never correctness thresholds.
+
+`report.json` retains all cells, runtime versions, build logs, source identity,
+dirty state, SHA-256 source/expected-response hashes, response validation results,
+process exit and cleanup failures. `samples.jsonl` additionally retains every
+successful request latency and mismatched pre/post response bytes as base64.
+Child stdout/stderr are separate logs. Failures and unavailable runtimes/workloads
+remain visible; any unsuccessful or unsupported cell makes the command exit 1.
+`report.md` shows median, min–max and IQR across successful measured repeats only,
+with successful/expected counts so partial results cannot masquerade as complete.
+Warm-up samples remain in raw evidence but never enter these summaries.
+
+Linux server CPU is measured from `/proc/PID/stat` user+system time, as a percentage
+of one CPU during the request sample. RSS is `/proc/PID/status` lifetime `VmHWM`,
+including startup and warm-up; it is not a per-repeat allocation count. Other OSes
+mark both unavailable. Event-loop delay is coarse maximum drift of a 20ms server
+timer, reset before each repeat and read after it. It is not an event-loop
+histogram. Allocation/GC pause data are currently unavailable; do not infer a GC
+cause from throughput or timer drift alone. Correlate with separately collected
+allocation/pause profiles when available, preserving their configuration and raw
+evidence alongside these artifacts.
+
+For a short correctness smoke (not performance evidence):
+
+```sh
+APP_RUNTIMES=node APP_ROUTES=static,serialize,generic,slice,regexp,file \
+APP_CONCURRENCY=1 APP_RUNS=1 APP_SECONDS=0.05 APP_WARMUP=0.03 \
+APP_OUT=work/http-application-smoke node bench/http/application-run.mjs
+node --test --test-concurrency=1 tests/http-application.test.mjs
+```
+
+Supported configuration variables: `APP_RUNTIMES`, `APP_ROUTES`,
+`APP_CONCURRENCY` (comma-separated), `APP_RUNS`, `APP_SECONDS`, `APP_WARMUP`,
+`APP_OUT`, `APP_POSTGRES=1`, and optional Linux `SERVER_CPU`.
+Full release runs stay hosted. Publish their generated table in PERFORMANCE.md
+with the exact measured commit, versions, host description and workflow artifact
+link; preserve failed cells rather than substituting smoke numbers.

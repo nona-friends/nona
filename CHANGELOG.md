@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Add sequential HTTP application benchmarks across Nona, Node.js, Bun and Deno, with complete response validation, latency distributions, resource observations, failure-preserving artifacts and hosted PostgreSQL measurements ([#728](https://github.com/nona-friends/nona/issues/728)).
+
 - Fuse eligible dense Number `map` → `filter` → `reduce` pipelines after a
   bounded callback-effect proof and inert intrinsic/storage guards. Keep the
   original stages for observable callbacks, intermediate identity and exotic

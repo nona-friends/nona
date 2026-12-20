@@ -1,0 +1,166 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { expected, routes } from "../bench/http/application-fixture.mjs";
+import {
+    summarize,
+    validateResponse,
+} from "../bench/http/application-metrics.mjs";
+
+test("paired application stages return identical complete payloads", () => {
+    assert.equal(expected("precomputed"), expected("serialize"));
+    assert.equal(expected("serialize"), expected("generic"));
+    assert.equal(expected("slice"), expected("regexp"));
+    assert.equal(JSON.parse(expected("parse")).length, 128);
+    assert.ok(routes.includes("mixed"));
+});
+test("response validation rejects status, content type and byte differences", () => {
+    const body = Buffer.from(expected("static"));
+    assert.equal(
+        validateResponse("static", 200, "application/json", body),
+        null,
+    );
+    assert.match(
+        validateResponse("static", 500, "application/json", body),
+        /status/,
+    );
+    assert.match(
+        validateResponse("static", 200, "text/plain", body),
+        /content-type/,
+    );
+    assert.match(
+        validateResponse("static", 200, "application/json", body.subarray(1)),
+        /bytes/,
+    );
+});
+test("summary retains failed repeats and computes median and variability only from valid measurements", () => {
+    const result = summarize([
+        { phase: "warmup", ok: true, rps: 999 },
+        { phase: "measure", ok: true, rps: 10 },
+        { phase: "measure", ok: false, rps: 1000 },
+        { phase: "measure", ok: true, rps: 20 },
+    ]);
+    assert.equal(result.rps.median, 15);
+    assert.equal(result.rps.min, 10);
+    assert.equal(result.rps.max, 20);
+    assert.equal(result.failed, 1);
+    assert.equal(result.successful, 2);
+});
+import { request, load } from "../bench/http/application-run.mjs";
+import http from "node:http";
+
+test("load preserves non-success responses as failed measurements", async () => {
+    const server = http.createServer((req, res) => {
+        res.statusCode = 503;
+        res.end("unavailable");
+    });
+    await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+    try {
+        const result = await load(server.address().port, "/", 1, 0.02);
+        assert.equal(result.ok, false);
+        assert.ok(result.errorCount > 0);
+        assert.equal(result.responses, 0);
+    } finally {
+        await new Promise((resolve) => server.close(resolve));
+    }
+});
+test("truncated HTTP bodies reject rather than count as complete responses", async () => {
+    const server = http.createServer((req, res) => {
+        res.writeHead(200, { "content-length": "100" });
+        res.write("short");
+        setImmediate(() => res.destroy());
+    });
+    await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+    try {
+        await assert.rejects(
+            request(server.address().port, "/", false),
+            /incomplete|aborted|socket/,
+        );
+    } finally {
+        await new Promise((resolve) => server.close(resolve));
+    }
+});
+import { spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync } from "node:fs";
+import { resolve } from "node:path";
+
+test("all non-database routes validate complete live responses and preserve warm-up separately", () => {
+    mkdirSync("work", { recursive: true });
+    const out = mkdtempSync(resolve("work/http-application-test-"));
+    const run = spawnSync(
+        process.execPath,
+        ["bench/http/application-run.mjs"],
+        {
+            env: {
+                ...process.env,
+                APP_RUNTIMES: "node",
+                APP_ROUTES: routes
+                    .filter((route) => route !== "postgres")
+                    .join(","),
+                APP_CONCURRENCY: "1",
+                APP_RUNS: "1",
+                APP_SECONDS: ".01",
+                APP_WARMUP: ".01",
+                APP_OUT: out,
+            },
+            encoding: "utf8",
+            timeout: 30000,
+        },
+    );
+    assert.equal(run.status, 0, run.stderr + run.stdout);
+    const report = JSON.parse(
+        readFileSync(resolve(out, "report.json"), "utf8"),
+    );
+    assert.equal(report.cells.length, 12);
+    for (const cell of report.cells) {
+        assert.equal(cell.status, "ok", JSON.stringify(cell));
+        assert.equal(cell.summary.successful, 1);
+        assert.equal(cell.samples[0].phase, "warmup");
+        assert.equal(cell.samples[1].phase, "measure");
+        assert.ok(cell.samples[1].responses > 0);
+        assert.ok(cell.exit);
+    }
+    assert.equal(
+        readFileSync(resolve(out, "samples.jsonl"), "utf8").trim().split("\n")
+            .length,
+        24,
+    );
+    const repeat = spawnSync(
+        process.execPath,
+        ["bench/http/application-run.mjs"],
+        {
+            env: { ...process.env, APP_OUT: out },
+            encoding: "utf8",
+            timeout: 5000,
+        },
+    );
+    assert.notEqual(repeat.status, 0);
+    assert.match(repeat.stderr, /choose a fresh APP_OUT/);
+});
+
+test("unconfigured PostgreSQL remains visible as unsupported instead of disappearing", () => {
+    mkdirSync("work", { recursive: true });
+    const out = mkdtempSync(resolve("work/http-application-test-"));
+    const run = spawnSync(
+        process.execPath,
+        ["bench/http/application-run.mjs"],
+        {
+            env: {
+                ...process.env,
+                APP_OUT: out,
+                APP_RUNTIMES: "node",
+                APP_ROUTES: "postgres",
+                APP_CONCURRENCY: "1",
+                APP_POSTGRES: "0",
+            },
+            encoding: "utf8",
+            timeout: 5000,
+        },
+    );
+    assert.equal(run.status, 1);
+    const report = JSON.parse(
+        readFileSync(resolve(out, "report.json"), "utf8"),
+    );
+    assert.equal(report.status, "incomplete-or-failed");
+    assert.equal(report.cells[0].status, "unsupported");
+    assert.match(report.cells[0].errors[0], /PostgreSQL not configured/);
+});
