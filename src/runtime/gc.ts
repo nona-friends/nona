@@ -469,6 +469,9 @@ export function emitGc(
         a.load("rcx", slot(40));
         a.load("rcx", { base: "rcx", disp: RegExpLayout.flags });
         a.call("rt.gcMarkPointer");
+        a.load("rcx", slot(40));
+        a.load("rcx", { base: "rcx", disp: RegExpLayout.rejectUnits });
+        a.call("rt.gcMarkPointer");
         a.jmp(done);
         a.label(notRegExp);
         const notBuffer = a.unique("notBuffer"),

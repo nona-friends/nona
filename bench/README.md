@@ -330,6 +330,26 @@ artifact links; local smoke results establish accounting only.
 
 ## The report (`report.mjs`)
 
+The opt-in [string profiling experiment](../docs/string-profiling-714.md) (#714)
+separates Lodash helpers and Marked lexing/prebuilt-token rendering, retains the
+unchanged originals and plain-string `replaceAll`, and compares complete values
+with Node. Its [scoped branch-push workflow](../.github/workflows/string-profile.yml) runs
+the pinned baseline, candidate and Node 26.9.0 on one hosted Linux x64 runner at `SCALE=1`,
+with one process warm-up and ten samples. Artifacts retain medians/spread, RSS,
+checksums, full receipts, separate native/source counters and QEMU profiles for
+both compilers. The comparison records RSS/allocation deltas and tests the 10×
+target against the unchanged original Lodash strings phase.
+Hosted measurements and measured priorities await publication of the push trigger; the
+focused report documents the evidence gap, source/library pins and raw links.
+
+```sh
+# Hosted only, after building the pinned baseline in ../baseline:
+node bench/real/fetch.mjs
+node scripts/string-profile.mjs --baseline-root ../baseline --out work/string-profile --runs 10
+# Targeted local validation, after npm run build:
+node --test --test-concurrency=1 dist/tests/string-profile.test.js dist/tests/suites.test.js
+```
+
 ```
 npm run build
 node bench/real/fetch.mjs      # acorn, marked, lodash, prettier (pinned versions)
