@@ -83,6 +83,7 @@ Command line:
 ```text
 nona build <input.js|package directory> -o <output> [--target <target>] [--module]
            [--conditions name]... [--full-runtime] [--link part,...] [--print-link]
+       [--cache-stats] [--cache-cleanup]
        [--call-stats] [--coverage dir] [--print-asm]
            [--subsystem console|windows] [--icon app.ico] [--manifest app.manifest]
            [--version-info version.json]
@@ -250,7 +251,7 @@ JavaScript source (script or module graph)
 
 The compiler is written in TypeScript. It is developed and bootstrapped on Node.js, and the released compiler is that same code compiled by Nona. The runtime is written in an assembler DSL plus JavaScript preludes: values and objects with inline caches, a precise non-moving mark-and-sweep garbage collector with lazy sweeping, UTF-16 strings, exceptions with a catchable `RangeError` on stack overflow, the job queue, an event loop that waits on timers and sockets, and the host APIs.
 
-Compiler embedders can opt into [persistent parsing, resolution, module-local binding, lowering and optimization reuse](docs/incremental-cache.md#frontend-producers) through `CompileOptions.frontendCache`.
+The Node CLI reuses persistent application stages by default; `--cache-stats` reports JSON diagnostics and `--cache-cleanup` performs bounded cleanup. `NONA_CACHE=0` disables disk caching and `NONA_CACHE_DIR` sets its location. Compiler embedders can opt into [frontend/IR and safe x64 emission reuse](docs/incremental-cache.md#frontend-producers) through `CompileOptions.frontendCache` and `CompileOptions.emissionCache`.
 
 ## Limitations
 

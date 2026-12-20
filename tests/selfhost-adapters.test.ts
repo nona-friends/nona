@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import {
     compilerCryptoSource,
     compilerHomeSource,
+    compilerStageCacheSource,
     compilerUrlSource,
 } from "../src/selfhost-adapters.js";
 import { requireHostTarget } from "../src/target.js";
@@ -72,4 +73,18 @@ test("private compiler file URLs preserve coverage file names", () => {
     );
     assert.equal(native.status, 0, String(native.error ?? native.stderr));
     assert.equal(native.stdout, oracle);
+});
+
+test("native compiler explicitly bypasses unsupported persistent stage storage", () => {
+    const body = `const cache=buildStageCache();const stats=cache.statistics();console.log(cache.supported,stats.parsing.bypasses,stats.parsing.reasons['unsupported-host'],cache.cleanup().scanned);`;
+    const { native } = runModulesOnHost(
+        {
+            "main.mjs": "import {buildStageCache} from './stage.mjs';" + body,
+            "stage.mjs": compilerStageCacheSource,
+        },
+        "main.mjs",
+        { gcStress: false },
+    );
+    assert.equal(native.status, 0, String(native.error ?? native.stderr));
+    assert.equal(native.stdout, "false 1 1 0\n");
 });

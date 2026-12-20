@@ -59,3 +59,10 @@ interface ModuleHost {
 ```
 
 पाथ होस्ट द्वारा चुनी गई कैनोनिकल, `/` से अलग की गई स्ट्रिंग होते हैं। डिफ़ॉल्ट होस्ट रिलेटिव स्पेसिफ़ायर को संदर्भित करने वाली फ़ाइल के पास रिज़ॉल्व करता है और फ़ाइलें डिस्क से पढ़ता है। `candidates` उन मॉड्यूलों की सूची देता है जिनका नाम कोई computed `import()` ले सकता है, ताकि वे कंपाइल में शामिल हो जाएँ। बिल्ट-इन `nona:*` और `node:*` मॉड्यूल होस्ट से पूछने से पहले ही रिज़ॉल्व हो जाते हैं।
+
+Compiler embedders may provide `frontendCache` for frontend/IR stages and
+`emissionCache` for safe x64 emission. Both take a host-supplied
+`{store, compiler, hash}`; neither creates disk storage implicitly.
+`onBaseImage(event)` reports actual `memory`, `disk`, `miss` or `bypass` runtime
+image use independently. See the
+[cache contracts](https://github.com/nona-friends/nona/blob/main/docs/incremental-cache.md).

@@ -15,7 +15,7 @@ import {
     writeFileSync,
 } from "node:fs";
 import { dirname, join } from "node:path";
-import { defaultCacheDirectory } from "./cache.js";
+import { cacheReadFailure, defaultCacheDirectory } from "./cache.js";
 import {
     decodeStageValue,
     encodeStageValue,
@@ -124,10 +124,7 @@ export function fileStageCache(
             return { data: buffer.toString("utf8", 0, length) };
         } catch (error) {
             return {
-                reason:
-                    (error as NodeJS.ErrnoException).code === "ENOENT"
-                        ? "missing"
-                        : "inaccessible",
+                reason: cacheReadFailure(path, error),
             };
         } finally {
             if (fd !== undefined) {
@@ -142,6 +139,11 @@ export function fileStageCache(
 
     return {
         entryPath,
+        bypass(stage, reason) {
+            const stats = statistics[stage];
+            stats.bypasses++;
+            stats.reasons[reason] = (stats.reasons[reason] ?? 0) + 1;
+        },
         get<T>(
             request: StageRequest,
             validate: (value: unknown) => value is T,

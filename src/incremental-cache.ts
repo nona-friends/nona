@@ -6,7 +6,7 @@ export const stageSchemas = {
     binding: 2,
     lowering: 2,
     optimization: 2,
-    "emitted-fragments": 1,
+    "emitted-fragments": 2,
 } as const;
 export type CacheStage = keyof typeof stageSchemas;
 export type KeyValue =
@@ -87,6 +87,10 @@ export type InvalidationReason =
     | "payload-invalid"
     | "oversized"
     | "disabled"
+    | "instrumentation"
+    | "unsupported-target"
+    | "unsupported-host"
+    | "agent-program"
     | "schema-changed"
     | "compiler-changed"
     | "source-changed"
@@ -111,6 +115,8 @@ export type CacheLookup<T> =
     | { status: "miss" | "bypass"; key: string; reason: InvalidationReason };
 
 export interface StageCache {
+    /** Optional diagnostics for configurations whose side effects cannot be replayed. */
+    bypass?(stage: CacheStage, reason: InvalidationReason): void;
     get<T>(
         request: StageRequest,
         validate: (value: unknown) => value is T,

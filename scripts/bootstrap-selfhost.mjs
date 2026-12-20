@@ -15,6 +15,7 @@ import {
     compilerCryptoSource,
     compilerUrlSource,
     compilerHomeSource,
+    compilerStageCacheSource,
 } from "../dist/src/selfhost-adapters.js";
 import { nonaVersion } from "../dist/src/version.js";
 
@@ -88,6 +89,20 @@ writeFileSync(
     ),
 );
 if (cliMode) {
+    writeFileSync(
+        resolve(sources, "incremental-cache-history.js"),
+        compilerStageCacheSource,
+    );
+    const keysPath = resolve(sources, "incremental-cache-keys.js");
+    writeFileSync(
+        keysPath,
+        replaceChecked(
+            readFileSync(keysPath, "utf8"),
+            'from "node:crypto"',
+            "from './selfhost-crypto.js'",
+            "incremental-cache-keys.js",
+        ),
+    );
     writeFileSync(
         resolve(sources, "selfhost-crypto.js"),
         compilerCryptoSource(target),

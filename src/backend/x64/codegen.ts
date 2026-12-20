@@ -1,3 +1,9 @@
+import { pinnedLocalThreshold } from "../../ir/liveness.js";
+import { cachedEmission } from "../machine/emission-cache.js";
+import { registerLoopsEnabled } from "./register-loops.js";
+import type { FrontendCache } from "../../frontend/parse-cache.js";
+import type { OptimizationIdentity } from "../../ir/stage-cache.js";
+import type { BaseImageEvent } from "./base-image.js";
 import { addReadCacheReport } from "./read-cache-report.js";
 import type { ReadCacheOptions } from "../../runtime/read-cache-layout.js";
 import { createAssembler, currentNativeTarget } from "../machine/context.js";
@@ -14,6 +20,7 @@ import {
 import {
     Assembler,
     assemblerSerial,
+    assemblerInstrumentationEnabled,
     reserveAssemblerSerial,
     setCallCounter,
     setAssemblyListing,
@@ -96,6 +103,9 @@ export function generate(
         agentPrograms?: NativeProgram[];
         link?: RuntimeLink;
         baseCache?: BaseImageCache;
+        emissionCache?: FrontendCache;
+        emissionIdentity?: OptimizationIdentity;
+        onBaseImage?: (event: BaseImageEvent) => void;
         callStats?: boolean;
         coverage?: CoverageOptions;
         listing?: boolean;
@@ -197,6 +207,9 @@ function generateImage(
         agentPrograms?: NativeProgram[];
         link?: RuntimeLink;
         baseCache?: BaseImageCache;
+        emissionCache?: FrontendCache;
+        emissionIdentity?: OptimizationIdentity;
+        onBaseImage?: (event: BaseImageEvent) => void;
         callStats?: boolean;
         coverage?: CoverageOptions;
         listing?: boolean;
@@ -214,7 +227,14 @@ function generateImage(
     const regexpReplaceAll =
         hasPrelude && (regexpLink.regexp || linked.includes("regexpProtocol"));
     const realms = hasPrelude ? (options.realms ?? 0) : 0;
+    const shapeStatistics = !!globalThis.process?.env?.NONA_SHAPE_STATS;
+    const bypassBase =
+        !!options.callStats ||
+        shapeStatistics ||
+        assemblerInstrumentationEnabled();
     const baseKey = JSON.stringify({
+        pinnedLocalThreshold: String(pinnedLocalThreshold),
+        registerLoops: registerLoopsEnabled(),
         target: currentNativeTarget(),
         prelude: hasPrelude,
         rejectionPolicy,
@@ -229,14 +249,17 @@ function generateImage(
         propertyCache: options.propertyCache ?? {},
     });
     // A call-statistics build counts the runtime's calls too: it is generated afresh.
-    let base = options.callStats ? undefined : baseImages.get(baseKey);
-    if (!base && options.baseCache && !options.callStats) {
+    let base = bypassBase ? undefined : baseImages.get(baseKey);
+    let baseOrigin: BaseImageEvent = base ? "memory" : "miss";
+    if (!base && options.baseCache && !bypassBase) {
         base = options.baseCache.get(baseKey);
         if (base) {
+            baseOrigin = "disk";
             reserveAssemblerSerial(base.serial);
             baseImages.set(baseKey, base);
         }
     }
+    options.onBaseImage?.(bypassBase ? "bypass" : baseOrigin);
     // The prelude is lowered only when its code has to be generated.
     const lowerPrelude = (): ModuleIR => {
         const prelude = lowerRuntimePrelude(
@@ -454,7 +477,7 @@ function generateImage(
             literals: new Map(literals),
             serial: assemblerSerial(),
         };
-        if (!options.callStats) {
+        if (!bypassBase) {
             baseImages.set(baseKey, image);
             options.baseCache?.set(baseKey, image);
         }
@@ -512,44 +535,89 @@ function generateImage(
             savedRegisters,
         });
     }
-    function emitFunction(fn: FunctionIR): void {
+    function emitFunction(fn: FunctionIR, application = false): void {
         recordName(fn);
         // Only the linker-owned builtin module body captures these primitives.
         // Load the original callable directly: no global property exists before
         // evaluation, after evaluation, or in programs without these modules.
         const body = /^js\.module\.(\d+)$/.exec(fn.id),
             path = body && module.scripts?.[Number(body[1]) + 1];
-        emitFunctionCode(
+        const emit = () =>
+            emitFunctionCode(
+                {
+                    fragments,
+                    literal,
+                    constantValue,
+                    sourceRange,
+                    finish,
+                    options,
+                    sourceName:
+                        module.scripts?.[fn.source?.script ?? 0] ||
+                        options.sourceName ||
+                        "<script>",
+                    scripts: module.scripts,
+                    globalProperties,
+                    realmCodeTables,
+                    privateGlobal:
+                        path === "nona:internal/gui-elements"
+                            ? {
+                                  __nonaGuiFreeze: "rt.Object.freeze.fn",
+                                  __nonaGuiHasPangoSeparators:
+                                      "gui.hasPangoSeparators",
+                              }
+                            : path === "nona:internal/gui-scene"
+                              ? {
+                                    __nonaGuiCopy: "rt.arrayBufferCopy.fn",
+                                    __nonaGuiPackLines: "gui.packLines",
+                                    __nonaGuiWriteRecord: "gui.writeRecord",
+                                }
+                              : undefined,
+                },
+                fn,
+            );
+        // Runtime/prelude emission belongs exclusively to the base-image cache.
+        const cache = application ? options.emissionCache : undefined;
+        if (!cache) {
+            emit();
+            return;
+        }
+        const target = currentNativeTarget();
+        const bypass =
+            options.callStats ||
+            options.coverage ||
+            options.listing ||
+            shapeStatistics ||
+            assemblerInstrumentationEnabled()
+                ? "instrumentation"
+                : options.agent || options.agentPrograms?.length
+                  ? "agent-program"
+                  : target !== "linux-x64" && target !== "win32-x64"
+                    ? "unsupported-target"
+                    : undefined;
+        if (bypass) {
+            cache.store.bypass?.("emitted-fragments", bypass);
+            emit();
+            return;
+        }
+        cachedEmission(
+            cache,
             {
-                fragments,
-                literal,
-                constantValue,
-                sourceRange,
-                finish,
-                options,
-                sourceName:
-                    module.scripts?.[fn.source?.script ?? 0] ||
-                    options.sourceName ||
-                    "<script>",
-                scripts: module.scripts,
-                globalProperties,
-                realmCodeTables,
-                privateGlobal:
-                    path === "nona:internal/gui-elements"
-                        ? {
-                              __nonaGuiFreeze: "rt.Object.freeze.fn",
-                              __nonaGuiHasPangoSeparators:
-                                  "gui.hasPangoSeparators",
-                          }
-                        : path === "nona:internal/gui-scene"
-                          ? {
-                                __nonaGuiCopy: "rt.arrayBufferCopy.fn",
-                                __nonaGuiPackLines: "gui.packLines",
-                                __nonaGuiWriteRecord: "gui.writeRecord",
-                            }
-                          : undefined,
+                ...options.emissionIdentity,
+                target: target!,
+                runtimeABI:
+                    options.emissionIdentity?.runtimeABI ?? "nona-native-v1",
             },
             fn,
+            { fragments, functions, literals, sources, realmCodeTables },
+            {
+                baseKey,
+                globalProperties,
+                scripts: module.scripts ?? [],
+                sourceName: options.sourceName ?? "<script>",
+                registerLoops: registerLoopsEnabled(),
+                pinnedLocalThreshold: String(pinnedLocalThreshold),
+            },
+            emit,
         );
     }
     // --print-asm lists the program's own functions only (not the runtime or preludes).
@@ -557,7 +625,7 @@ function generateImage(
     if (options.listing) {
         setAssemblyListing(true);
         try {
-            module.functions.forEach((fn) => emitFunction(fn));
+            module.functions.forEach((fn) => emitFunction(fn, true));
         } finally {
             setAssemblyListing(false);
         }
@@ -568,7 +636,7 @@ function generateImage(
                 return renderListing(fn.id, f.bytes, f.listing ?? []);
             })
             .join("\n");
-    } else module.functions.forEach((fn) => emitFunction(fn));
+    } else module.functions.forEach((fn) => emitFunction(fn, true));
     // Per-realm addresses of the code and intrinsics realmFunction uses.
     for (const symbol of realmCodeTables)
         fragments.push({

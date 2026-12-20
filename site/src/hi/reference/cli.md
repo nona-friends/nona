@@ -6,6 +6,7 @@
 Nona 0.38.0 — JavaScript subset to native executables
 Usage: nona build <input.js|package directory> -o <output> [--target win32-x64|linux-x64|linux-arm64|win32-arm64|darwin-x64|darwin-arm64|freebsd-x64|openbsd-x64] [--module]
        [--conditions name]... [--full-runtime] [--link part,...] [--print-link]
+       [--cache-stats] [--cache-cleanup]
        [--call-stats] [--coverage dir] [--print-asm]
        [--subsystem console|windows] [--icon app.ico] [--manifest app.manifest]
        [--version-info version.json]
@@ -98,3 +99,14 @@ nona build app.js -o build/app --target linux-x64
 हर [रिलीज़](https://github.com/40oleg/nona/releases/latest) में आठों [नेटिव प्लेटफ़ॉर्म](/reference/native-platforms) में से हर एक के लिए `nona` नेटिव एक्ज़ीक्यूटेबल के रूप में आता है। इसे Nona ने ही बनाया है, इसे Node.js की ज़रूरत नहीं और यह `node dist/cli.js` जैसे ही विकल्प लेता है। रिपॉज़िटरी का क्लोन इसके बजाय Node.js 26 पर TypeScript कंपाइलर चलाता है। [बूटस्ट्रैप और सत्यापन गाइड](https://github.com/40oleg/nona/blob/main/docs/self-hosting.md) बताती है कि नेटिव कंपाइलर स्वयं को कैसे दोबारा बनाता है।
 
 DLL FFI डिक्लेरेशन केवल Windows टार्गेट के लिए कंपाइल होते हैं; रॉ सिस्टम-कॉल डिक्लेरेशन चुने गए Linux, Darwin या BSD टार्गेट के कर्नेल नंबर का उपयोग करते हैं (देखें [FFI](/hi/reference/ffi))।
+
+The Node CLI also caches application parsing, binding, IR and safe x64 emission.
+`--cache-stats` writes versioned JSON to stderr with stage hits, misses, bypass
+reasons and bytes read; runtime-base memory and disk hits are separate.
+`--cache-cleanup` performs one bounded stage-cache sweep (512 entries examined,
+64 removed, seven-day age and 256 MiB scanned-batch budget). It is not a disk
+quota and leaves legacy runtime images alone. Both flags are optional.
+`NONA_CACHE=0` disables persistent application stages too, and `NONA_CACHE_DIR`
+relocates both caches. The standalone native CLI bypasses application stages
+(`unsupported-host`) while retaining its runtime-base cache.
+[Cache contracts and supported modes](https://github.com/nona-friends/nona/blob/main/docs/incremental-cache.md).

@@ -1,10 +1,11 @@
 # Persistent stage-cache contracts
 
 Issue [#740](https://github.com/nona-friends/nona/issues/740) establishes storage,
-contracts and opt-in application parsing, resolution, module-local binding,
-lowering and optimization reuse. Graph linking and executable generation still run.
-CLI integration and project
-benchmarks belong to later steps; no project-level speedup is claimed here.
+contracts and application parsing, resolution, module-local binding,
+lowering, optimization and safe x64 emission reuse. The Node CLI enables these
+stages by default. Graph linking and final executable layout still run.
+Project benchmarks and final acceptance measurements belong to step 4;
+no project-level speedup is claimed here.
 
 ## Frontend producers
 
@@ -24,7 +25,12 @@ const frontendCache = {
     compiler: { version: nonaVersion, build: compilerFingerprint() },
     hash: sourceContentHash,
 };
-const result = compile(source, { fileName, target, frontendCache });
+const result = compile(source, {
+    fileName,
+    target,
+    frontendCache,
+    emissionCache: frontendCache,
+});
 const statistics = store.statistics();
 ```
 
@@ -136,8 +142,8 @@ must not be treated as permission to skip future custom-host discovery.
 
 `statistics().binding` counts local-analysis lookups, including cache bytes read,
 misses, disabled bypasses and invalid payloads. It does not claim reuse of graph
-linking. As with parsing, a new content-addressed key reports `missing` unless a
-caller supplies previous-request evidence. Source and metadata read bytes remain
+linking. A new content-addressed key reports `missing` unless the host supplies
+previous-request evidence; the CLI supplies the bounded receipts described below. Source and metadata read bytes remain
 attributed to the parsing and resolution producers; no physical reads are charged
 again merely for binding or hashing a manifest. The storage limits, cleanup and
 `NONA_CACHE=0` behavior below also apply to binding entries.
@@ -226,8 +232,121 @@ graph insertion/removal and resolution conditions. It exercises closures,
 initialization order, template/FFI allocation, mutable-store isolation, malformed
 payload rejection, two actual inlining/liveness configurations, cross-target
 output and independent ABI/profile identities. Each configuration is compared
-against its own deterministic clean output. These checks establish correctness
-and reuse, not benchmark speedups or safe machine-code fragment reuse.
+against its own deterministic clean output. These IR checks establish correctness
+and reuse, not benchmark speedups. The emission checks below cover machine code.
+
+## Application emission ownership
+
+The Node CLI enables `CompileOptions.emissionCache` alongside `frontendCache`.
+Embedders opt into each separately; neither API opens disk storage implicitly.
+The browser keeps its existing in-memory runtime images and does not import the
+Node stage store. A browser host may supply its own implementation of the same
+host-independent contracts.
+
+`src/backend/machine/emission-cache.ts` and `ApplicationEmission` establish a
+complete per-function emission transaction for `codegen.ts`. Payloads retain
+machine bytes, symbolic fixups and addends, fragment order, alignment and section,
+symbol definitions, stack-map/frame/site descriptors, mutable property-cache
+records, string/constant/source-table contributions, per-realm code references,
+and unwind records with saved registers. `recordName` runs even on hits.
+Codegen replays all contributions in the original function traversal order.
+The linker still owns relocation resolution and final deterministic layout.
+
+Keys contain the complete optimized function (including source/capture/storage
+facts), compiler build, target, runtime ABI, effective optimization flags,
+assumptions and profile identity. Codegen adds the actual runtime-base selection,
+GC-stress policy, effective pinned-local threshold, register-loop switch, global property bindings, script names
+and source name. Reuse additionally requires an identical incoming fragment
+count and ordered literal/source/realm allocation tables. This conservative
+precondition prevents stale descriptor and literal IDs. A changed allocation
+prefix can invalidate later functions even when their optimized bodies did not
+change; this step makes no claim of minimal machine-emission invalidation.
+
+Assembler serials are relocatable: the payload records the consumed interval,
+and replay renames internal label definitions and symbolic references into a
+fresh interval before reserving it. Offset-based bytes and relocations remain
+unchanged. Every hit receives independent byte buffers and mutable tables.
+Payload validation rejects invalid sections, offsets, relocation kinds,
+allocation intervals, contribution names and unwind records before mutation.
+
+Fragment reuse currently applies only to `win32-x64` and `linux-x64`.
+Other targets report `unsupported-target`: their instruction relocations,
+syscall registration and loader metadata need their own replay validation.
+Shape statistics, call counters, coverage and assembly listings report `instrumentation`, since
+they have observable emission hooks or listing state. Directly installed
+assembler hooks also bypass both image and fragment reuse, even without CLI
+instrumentation options. Agent programs and images
+containing agents report `agent-program`, since merged worker images require
+separate namespace contracts. These modes still use eligible frontend/IR stages.
+No cached machine bytes are trusted for these excluded configurations.
+
+The standalone native CLI reports `unsupported-host` for application stages:
+its filesystem adapter lacks descriptor reads, fsync and directory handles
+needed by this disk store. Its existing runtime-base disk cache remains enabled.
+The bootstrap installs an explicit adapter instead of importing unsupported
+filesystem APIs. `scripts/verify-selfhost.mjs` checks native cache statistics and
+byte equality on every hosted native CLI platform.
+
+[`tests/incremental-emission.test.ts`](../tests/incremental-emission.test.ts)
+checks cached/clean PE and ELF bytes, fresh-process and same-process reuse,
+label relocation, source text, closures, exceptions, GC stress, ABI/profile
+separation, mixed hits/misses, disabled/unwritable storage and repair of corrupt,
+incompatible and malformed stage entries. It runs two actual compiler writers
+only on CI; local runs keep one compiler active. Benchmarks remain step 4.
+
+## CLI diagnostics and previous-build evidence
+
+```sh
+node dist/cli.js build app.mjs -o app --target linux-x64 --cache-stats
+node dist/cli.js build app.mjs -o app --target linux-x64 --cache-cleanup --cache-stats
+```
+
+`--cache-stats` writes one JSON object to stderr after compilation, leaving
+assembly/link reports on stdout. It is opt-in and also reports failed compilation
+attempts that reached the compiler. The object has
+`kind: "nona-cache-statistics"`, `version: 1`, `stages`,
+`evidenceBytesRead` and optional `cleanup`.
+Each stage reports `hits`, `misses`, `bypasses`, `reasons` and
+`bytesRead: {source, metadata, cache}`. Counts describe actual lookups, so one
+module can contribute several parsing analyses, IR functions and emission entries.
+
+`stages["runtime-base"]` reports the image actually consumed by codegen,
+separately from application stages. Its `memoryHits` and `diskHits` distinguish
+process-local reuse from decoded persistent images. Memory hits do not read
+disk; `bytesRead.cache` counts the disk image bytes actually read, including
+rejected images. Call-statistics and shape-statistics builds bypass runtime-base reuse. Runtime
+images also partition effective register-loop and pinned-local settings, since
+prelude machine code uses those controls.
+`NONA_CACHE=0` preserves existing memory-base reuse while disabling all
+persistent reads, writes, history and cleanup. `NONA_CACHE_DIR` relocates both
+persistent cache families.
+
+The CLI retains best-effort prior requests under the canonical entry path.
+Stable identities include module paths, requester/specifier/kind pairs and
+function IDs. Parsing analyses without path identities use ordered language
+slots; graph insertions can reduce explanation precision. Missing keys can
+therefore report source, dependency, compiler, resolution-condition, target,
+flag, runtime-ABI, profile and assumption changes alongside storage causes.
+An older valid entry can still hit after a source change; reason counts explain
+misses, not every change since the previous build.
+
+History never determines cache validity. It is validated, read with a 4 MiB
+limit, and retains at most 4,096 lookup requests within a 4 MiB collection
+budget. Later requests lose explanation evidence once either limit is reached. Publication atomically replaces one diagnostic file; concurrent
+builds may replace each other's evidence without changing acceptance of entries.
+Absent, corrupt, incompatible or inaccessible evidence merely loses explanations.
+Its actual reads appear in `evidenceBytesRead`, outside stage input/cache bytes.
+Receipts live in cleanup-managed parsing entry directories, with disjoint keys.
+[`tests/incremental-history.test.ts`](../tests/incremental-history.test.ts)
+checks cross-process reasons, bounds, corruption and independent cache hits.
+
+`--cache-cleanup` explicitly performs one bounded sweep after compilation.
+It uses the existing defaults: at most 512 directory entries examined and
+64 removed, seven-day age, and a 256 MiB scanned-batch budget. It never scans
+automatically at startup, never deletes legacy runtime-base images, and is not
+a global disk quota. Combine it with `--cache-stats` to inspect the result.
+Repeated sweeps or removing `stages-v1` while idle can reclaim a larger cache.
+The programmatic `cleanup(options)` interface below exposes all limits.
 
 ## Ownership and key inputs
 
@@ -333,8 +452,10 @@ conflicting producers or cache graph correctness.
 reason counts and bytes actually read. Disk reads count as cache bytes, including
 corrupt entries. Producers call `recordRead` for source and metadata bytes; these
 are separate from cache reads. In-memory key hashing is not an input read. The
-reserved runtime-base namespace has independent counters; the legacy base-image
-cache is not silently counted as a parsing hit or instrumented by this step.
+runtime-base namespace is reserved for consumers of the legacy image cache.
+The CLI replaces its unused store counters with actual codegen reuse and disk
+read events, as described above; `fileStageCache.statistics()` alone does not
+instrument that separate cache.
 
 A caller retaining a previous request can pass it to `get`, or call
 `stageInvalidations`, to explain source, dependency, resolution, compiler, target,
@@ -350,4 +471,5 @@ schemas, interrupted writes, inaccessible storage, disabling, entry limits,
 immutable publication and reader/writer/cleanup races in independent processes.
 The existing [`tests/base-cache.test.ts`](../tests/base-cache.test.ts) remains the
 check for legacy runtime image behavior. Later stage integrations must extend the
-frontend's deterministic cold/incremental executable comparisons.
+frontend's deterministic cold/incremental executable comparisons. The CLI and
+emission checks above cover the integrated stages.

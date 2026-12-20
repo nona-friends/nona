@@ -59,3 +59,10 @@ interface ModuleHost {
 ```
 
 Las rutas son cadenas canónicas separadas por `/` que elige el host. El host predeterminado resuelve los especificadores relativos junto al archivo que los referencia y lee los archivos del disco. `candidates` enumera los módulos que puede nombrar un `import()` calculado, para que se compilen dentro del programa. Los módulos integrados `nona:*` y `node:*` se resuelven antes de consultar al host.
+
+Compiler embedders may provide `frontendCache` for frontend/IR stages and
+`emissionCache` for safe x64 emission. Both take a host-supplied
+`{store, compiler, hash}`; neither creates disk storage implicitly.
+`onBaseImage(event)` reports actual `memory`, `disk`, `miss` or `bypass` runtime
+image use independently. See the
+[cache contracts](https://github.com/nona-friends/nona/blob/main/docs/incremental-cache.md).

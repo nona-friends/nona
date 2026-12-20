@@ -59,3 +59,10 @@ interface ModuleHost {
 ```
 
 Пути — канонические строки с разделителем `/`, которые выбирает хост. Хост по умолчанию разрешает относительные спецификаторы относительно импортирующего файла и читает файлы с диска. `candidates` перечисляет модули, которые может назвать вычисляемый `import()`, чтобы они были скомпилированы в программу. Встроенные модули `nona:*` и `node:*` разрешаются раньше, чем запрос попадает к хосту.
+
+Compiler embedders may provide `frontendCache` for frontend/IR stages and
+`emissionCache` for safe x64 emission. Both take a host-supplied
+`{store, compiler, hash}`; neither creates disk storage implicitly.
+`onBaseImage(event)` reports actual `memory`, `disk`, `miss` or `bypass` runtime
+image use independently. See the
+[cache contracts](https://github.com/nona-friends/nona/blob/main/docs/incremental-cache.md).

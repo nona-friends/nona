@@ -11,7 +11,10 @@ import type { FfiDeclarationIR, ModuleIR } from "./ir/model.js";
 import { checkFfiNames } from "./ffi.js";
 import type { Program } from "./frontend/ast.js";
 import { generate } from "./backend/x64/codegen.js";
-import type { BaseImageCache } from "./backend/x64/base-image.js";
+import type {
+    BaseImageEvent,
+    BaseImageCache,
+} from "./backend/x64/base-image.js";
 import { linkPe } from "./backend/pe/writer.js";
 import {
     iconResources,
@@ -83,6 +86,9 @@ export interface CompileOptions {
     optimizationIdentity?: Omit<OptimizationIdentity, "target">;
     /** Opt-in persistent frontend/IR stages; supplied separately from the runtime base cache. */
     frontendCache?: FrontendCache;
+    /** Opt-in application fragments; no implicit disk dependency for embedders. */
+    emissionCache?: FrontendCache;
+    onBaseImage?: (event: BaseImageEvent) => void;
     /** Own-read cache diagnostics and capacity controls (#715). */ propertyCache?: ReadCacheOptions;
     fileName: string;
     target: Target | undefined;
@@ -633,6 +639,9 @@ function compileOnTarget(
             inPhase("codegen", () =>
                 generate(agentIR, {
                     agent: true,
+                    emissionCache: options.emissionCache,
+                    emissionIdentity: lowering.optimizationIdentity,
+                    onBaseImage: options.onBaseImage,
                     propertyCache: options.propertyCache,
                     unhandledRejections: options.unhandledRejections,
                     link,
@@ -667,6 +676,9 @@ function compileOnTarget(
             ]);
         const program = inPhase("codegen", () =>
             generate(ir, {
+                emissionCache: options.emissionCache,
+                emissionIdentity: lowering.optimizationIdentity,
+                onBaseImage: options.onBaseImage,
                 propertyCache: options.propertyCache,
                 sourceName: options.fileName,
                 unhandledRejections: options.unhandledRejections,

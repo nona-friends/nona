@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Integrate persistent application stages into the Node CLI, including safe PE/ELF
+  x64 emission transactions, relocatable labels, explicit unsupported-mode
+  bypasses, opt-in JSON statistics, bounded cleanup and previous-build invalidation
+  evidence. Preserve native CLI/browser fallback and runtime-base cache behavior
+  ([#740](https://github.com/nona-friends/nona/issues/740), step 3).
+
 - Reuse persistent lowering and optimized function/graph IR with validated,
   isolated payloads, deterministic template/FFI allocation and complete
   graph-wide optimization inputs. Partition optimized entries by effective

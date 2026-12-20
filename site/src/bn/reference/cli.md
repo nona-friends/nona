@@ -6,6 +6,7 @@
 Nona 0.38.0 — JavaScript subset to native executables
 Usage: nona build <input.js|package directory> -o <output> [--target win32-x64|linux-x64|linux-arm64|win32-arm64|darwin-x64|darwin-arm64|freebsd-x64|openbsd-x64] [--module]
        [--conditions name]... [--full-runtime] [--link part,...] [--print-link]
+       [--cache-stats] [--cache-cleanup]
        [--call-stats] [--coverage dir] [--print-asm]
        [--subsystem console|windows] [--icon app.ico] [--manifest app.manifest]
        [--version-info version.json]
@@ -98,3 +99,14 @@ nona build app.js -o build/app --target linux-x64
 প্রতিটি [রিলিজে](https://github.com/40oleg/nona/releases/latest) আটটি [নেটিভ প্ল্যাটফর্মের](/reference/native-platforms) প্রতিটির জন্য `nona` একটি নেটিভ এক্সিকিউটেবল হিসেবে দেওয়া হয়। এটি Nona নিজেই তৈরি করেছে, এর Node.js লাগে না এবং এটি `node dist/cli.js`-এর মতোই একই অপশন নেয়। রিপোজিটরির ক্লোন এর বদলে Node.js 26-এ TypeScript কম্পাইলার চালায়। নেটিভ কম্পাইলার কীভাবে নিজেকে আবার বিল্ড করে তা [বুটস্ট্র্যাপ ও যাচাই নির্দেশিকা](https://github.com/40oleg/nona/blob/main/docs/self-hosting.md)-য় বর্ণিত।
 
 DLL FFI ডিক্লারেশন কেবল Windows টার্গেটের জন্য কম্পাইল হয়; সরাসরি সিস্টেম-কল ডিক্লারেশন নির্বাচিত Linux, Darwin বা BSD টার্গেটের কার্নেল নম্বর ব্যবহার করে (দেখুন [FFI](/bn/reference/ffi))।
+
+The Node CLI also caches application parsing, binding, IR and safe x64 emission.
+`--cache-stats` writes versioned JSON to stderr with stage hits, misses, bypass
+reasons and bytes read; runtime-base memory and disk hits are separate.
+`--cache-cleanup` performs one bounded stage-cache sweep (512 entries examined,
+64 removed, seven-day age and 256 MiB scanned-batch budget). It is not a disk
+quota and leaves legacy runtime images alone. Both flags are optional.
+`NONA_CACHE=0` disables persistent application stages too, and `NONA_CACHE_DIR`
+relocates both caches. The standalone native CLI bypasses application stages
+(`unsupported-host`) while retaining its runtime-base cache.
+[Cache contracts and supported modes](https://github.com/nona-friends/nona/blob/main/docs/incremental-cache.md).

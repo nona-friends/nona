@@ -72,3 +72,10 @@ interface ModuleHost {
 ```
 
 Paths are canonical `/`-separated strings chosen by the host. The default host resolves relative specifiers next to the referring file and reads files from disk. `candidates` lists the modules a computed `import()` may name, so that they are compiled in. Built-in `nona:*` and `node:*` modules are resolved before the host is asked.
+
+Compiler embedders may provide `frontendCache` for frontend/IR stages and
+`emissionCache` for safe x64 emission. Both take a host-supplied
+`{store, compiler, hash}`; neither creates disk storage implicitly.
+`onBaseImage(event)` reports actual `memory`, `disk`, `miss` or `bypass` runtime
+image use independently. See the
+[cache contracts](https://github.com/nona-friends/nona/blob/main/docs/incremental-cache.md).

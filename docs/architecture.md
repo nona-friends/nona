@@ -148,7 +148,7 @@ covered rule changes, review its assumptions, matching production tests and Lean
 statement in the same PR. Model verification does not replace tests of the
 production compiler or Node/native and OS integration checks.
 
-Compiler embedders can reuse [persistent lowering and optimization stages](incremental-cache.md#lowering-and-optimization-ownership).
+Compiler embedders can reuse [persistent lowering and optimization stages](incremental-cache.md#lowering-and-optimization-ownership). The [application emission contract](incremental-cache.md#application-emission-ownership) specifies symbolic labels, shared allocation state, unwind replay and conservative target/mode bypasses; final linking always runs.
 The lowerer separates local IR from ordered template/FFI allocation and module
 registration. Graph-wide localization and capture facts are reconstructed before
 local optimization lookup; direct-call, inlining and fusion results use the

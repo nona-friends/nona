@@ -84,9 +84,10 @@ const arrays = new Set([
     "elementValues",
 ]);
 const booleans = new Set(
-    "strict method classConstructor arrow generator async allowMissing construct tail directStrict directNoThis directEntry unmapped elements numericKey unchecked typedLength define setter nonEnumerable prelude numeric int32 uint32".split(
-        " ",
-    ),
+    (
+        "strict method classConstructor arrow generator async allowMissing construct tail directStrict directNoThis directEntry " +
+        "unmapped elements numericKey unchecked typedLength define setter nonEnumerable prelude numeric int32 uint32"
+    ).split(" "),
 );
 
 /** Validate persisted data before optimizers/backend can index into its graph.

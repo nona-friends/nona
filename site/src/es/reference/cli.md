@@ -6,6 +6,7 @@
 Nona 0.38.0 — JavaScript subset to native executables
 Usage: nona build <input.js|package directory> -o <output> [--target win32-x64|linux-x64|linux-arm64|win32-arm64|darwin-x64|darwin-arm64|freebsd-x64|openbsd-x64] [--module]
        [--conditions name]... [--full-runtime] [--link part,...] [--print-link]
+       [--cache-stats] [--cache-cleanup]
        [--call-stats] [--coverage dir] [--print-asm]
        [--subsystem console|windows] [--icon app.ico] [--manifest app.manifest]
        [--version-info version.json]
@@ -101,3 +102,14 @@ nona build app.js -o build/app --target linux-x64
 Cada [versión](https://github.com/40oleg/nona/releases/latest) incluye `nona` como ejecutable nativo para cada una de las ocho [plataformas nativas](/reference/native-platforms). Lo construyó el propio Nona, no necesita Node.js y acepta las mismas opciones que `node dist/cli.js`. Un clon del repositorio ejecuta en su lugar el compilador de TypeScript sobre Node.js 26. La [guía de bootstrap y validación](https://github.com/40oleg/nona/blob/main/docs/self-hosting.md) describe cómo el compilador nativo se reconstruye a sí mismo.
 
 Las declaraciones FFI de DLL solo compilan para destinos Windows; las declaraciones de llamadas directas al sistema usan los números de kernel del destino Linux, Darwin o BSD elegido (consulta [FFI](/es/reference/ffi)).
+
+The Node CLI also caches application parsing, binding, IR and safe x64 emission.
+`--cache-stats` writes versioned JSON to stderr with stage hits, misses, bypass
+reasons and bytes read; runtime-base memory and disk hits are separate.
+`--cache-cleanup` performs one bounded stage-cache sweep (512 entries examined,
+64 removed, seven-day age and 256 MiB scanned-batch budget). It is not a disk
+quota and leaves legacy runtime images alone. Both flags are optional.
+`NONA_CACHE=0` disables persistent application stages too, and `NONA_CACHE_DIR`
+relocates both caches. The standalone native CLI bypasses application stages
+(`unsupported-host`) while retaining its runtime-base cache.
+[Cache contracts and supported modes](https://github.com/nona-friends/nona/blob/main/docs/incremental-cache.md).

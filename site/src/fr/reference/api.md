@@ -59,3 +59,10 @@ interface ModuleHost {
 ```
 
 Les chemins sont des chaînes canoniques séparées par `/`, choisies par l’hôte. L’hôte par défaut résout les spécificateurs relatifs à côté du fichier qui les référence et lit les fichiers sur le disque. `candidates` liste les modules qu’un `import()` calculé peut désigner, afin qu’ils soient compilés dans le programme. Les modules intégrés `nona:*` et `node:*` sont résolus avant que l’hôte ne soit sollicité.
+
+Compiler embedders may provide `frontendCache` for frontend/IR stages and
+`emissionCache` for safe x64 emission. Both take a host-supplied
+`{store, compiler, hash}`; neither creates disk storage implicitly.
+`onBaseImage(event)` reports actual `memory`, `disk`, `miss` or `bypass` runtime
+image use independently. See the
+[cache contracts](https://github.com/nona-friends/nona/blob/main/docs/incremental-cache.md).

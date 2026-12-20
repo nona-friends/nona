@@ -257,7 +257,10 @@ export function cachedOptimization<T extends FunctionIR | ModuleIR>(
             loweringKey: cache.hash(encodeStageValue({ input, facts })),
             target: identity.target,
             runtimeABI: identity.runtimeABI,
-            flags: identity.flags ?? {},
+            flags: {
+                ...identity.flags,
+                unit: "id" in input ? input.id : "graph",
+            },
             assumptions: identity.assumptions ?? {},
             profileIdentity: identity.profileIdentity ?? null,
         },

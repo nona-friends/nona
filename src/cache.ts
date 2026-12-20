@@ -14,6 +14,7 @@ import {
     readdirSync,
     readFileSync,
     renameSync,
+    statSync,
     unlinkSync,
     writeFileSync,
 } from "node:fs";
@@ -21,8 +22,30 @@ import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { BaseImage, BaseImageCache } from "./backend/x64/base-image.js";
+import type { InvalidationReason } from "./incremental-cache.js";
 
 const magic = "NONABAS1";
+
+/** Windows may return ENOENT for a child of a regular file as well as absence. */
+export function cacheReadFailure(
+    path: string,
+    error: unknown,
+): InvalidationReason {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT")
+        return "inaccessible";
+    let parent = dirname(path);
+    for (;;) {
+        try {
+            return statSync(parent).isDirectory() ? "missing" : "inaccessible";
+        } catch (probe) {
+            if ((probe as NodeJS.ErrnoException).code !== "ENOENT")
+                return "inaccessible";
+            const next = dirname(parent);
+            if (next === parent) return "inaccessible";
+            parent = next;
+        }
+    }
+}
 
 /** The default cache directory: NONA_CACHE_DIR, else the platform's user cache directory. */
 export function defaultCacheDirectory(
@@ -159,6 +182,7 @@ export function decodeBaseImage(data: Uint8Array): BaseImage | undefined {
 /** A BaseImageCache in `directory` (created on first write). */
 export function fileBaseImageCache(
     directory: string = defaultCacheDirectory(),
+    onRead?: (bytes: number, reason?: InvalidationReason) => void,
 ): BaseImageCache {
     const file = (key: string) =>
         join(
@@ -172,9 +196,18 @@ export function fileBaseImageCache(
         );
     return {
         get(key) {
+            let bytes = 0;
             try {
-                return decodeBaseImage(readFileSync(file(key)));
-            } catch {
+                const data = readFileSync(file(key));
+                bytes = data.byteLength;
+                const image = decodeBaseImage(data);
+                onRead?.(bytes, image ? undefined : "incompatible");
+                return image;
+            } catch (error) {
+                onRead?.(
+                    bytes,
+                    bytes ? "corrupt" : cacheReadFailure(file(key), error),
+                );
                 return undefined;
             }
         },

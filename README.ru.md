@@ -83,6 +83,7 @@ nona build server.mjs -o server
 ```text
 nona build <input.js|package directory> -o <output> [--target <target>] [--module]
            [--conditions name]... [--full-runtime] [--link part,...] [--print-link]
+       [--cache-stats] [--cache-cleanup]
        [--call-stats] [--coverage dir] [--print-asm]
            [--subsystem console|windows] [--icon app.ico] [--manifest app.manifest]
            [--version-info version.json]
@@ -254,7 +255,7 @@ the [cache measurements and validation limits](docs/own-read-cache.md) (English)
 
 Компилятор написан на TypeScript. Разработка и bootstrap идут на Node.js, а выпущенный компилятор — тот же код, скомпилированный самой Nona. Среда выполнения написана на ассемблерном DSL и JavaScript-прелюдиях: значения и объекты с inline-кэшами, точный неперемещающий сборщик мусора mark-and-sweep с ленивой очисткой, строки UTF-16, исключения с перехватываемым `RangeError` при переполнении стека, очередь заданий, цикл событий, который ждёт таймеры и сокеты, и host API.
 
-Compiler embedders can opt into [persistent parsing, resolution, module-local binding, lowering and optimization reuse](docs/incremental-cache.md#frontend-producers) through `CompileOptions.frontendCache` (English).
+The Node CLI reuses persistent application stages by default; `--cache-stats` reports JSON diagnostics and `--cache-cleanup` performs bounded cleanup. `NONA_CACHE=0` disables disk caching and `NONA_CACHE_DIR` sets its location. Compiler embedders can opt into [frontend/IR and safe x64 emission reuse](docs/incremental-cache.md#frontend-producers) through `CompileOptions.frontendCache` and `CompileOptions.emissionCache` (English).
 
 ## Ограничения
 
