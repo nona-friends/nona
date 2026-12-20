@@ -1076,6 +1076,8 @@ retained traversal order; Cairo content does not paint over native controls.
 Ancestor scroll offsets and rectangular clipping apply to the control viewport.
 Native widgets use the system theme by default. Set the optional `appearance`
 object to override supported presentation properties on a native control.
+Consumers can detect this API via `capabilities.controlAppearance` from
+`nona:gui`.
 It accepts `background`, `color`, `borderColor` (GUI hex colors), `radius`,
 `borderWidth`, `fontSize` (logical pixels), and `fontWeight` (100–1000).
 The object is copied and frozen, replacement is atomic with the scene update,

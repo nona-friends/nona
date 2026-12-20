@@ -36,6 +36,7 @@ import {
     createVirtualTable,
 } from "nona:internal/gui-virtual";
 export { Element, VirtualList, createVirtualLog, createVirtualTable };
+export const capabilities = Object.freeze({ controlAppearance: true });
 export function measureText(text, options = {}) {
     return measureGuiText(text, options, measureTextProperties);
 }
