@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Publish the unfinished Test262 audit status, recovered filtered v0.8.0 evidence,
+  comparison limits and repeatable audit procedure; current Linux/Windows and
+  separate Intl measurements remain unavailable
+  ([#739](https://github.com/nona-friends/nona/issues/739)).
+
 - Fuse eligible dense Number `map` → `filter` → `reduce` pipelines after a
   bounded callback-effect proof and inert intrinsic/storage guards. Keep the
   original stages for observable callbacks, intermediate identity and exotic

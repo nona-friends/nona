@@ -1,69 +1,421 @@
 # Test262 baseline
 
-The runner uses the upstream Test262 revision
-`7ab7fafa0003f73fc85c1b95d88094d33f7eb8bd`. It intentionally does not
-vendor Test262 into this repository. On Windows x64:
+## Current audit status — unfinished
 
-```powershell
-git clone --depth 1 --filter=blob:none --sparse https://github.com/tc39/test262.git work/test262
-git -C work/test262 sparse-checkout set harness test/language/expressions/coalesce test/language/expressions/arrow-function test/language/expressions/array test/language/expressions/call test/language/expressions/new test/language/expressions/template-literal test/language/rest-parameters test/language/statements/function test/language/statements/for-in test/language/statements/for-of test/built-ins/Symbol test/built-ins/Array/prototype/includes test/built-ins/Array/prototype/pop test/built-ins/Math/pow test/built-ins/Math/min test/built-ins/Math/max test/built-ins/Math/abs test/built-ins/Math/sign test/built-ins/Math/sqrt test/built-ins/Math/trunc test/built-ins/Math/floor test/built-ins/Math/ceil test/built-ins/Math/round test/built-ins/String/prototype/includes test/built-ins/Number/isFinite test/built-ins/Number/isInteger test/built-ins/Number/isNaN test/built-ins/Number/isSafeInteger
-git -C work/test262 rev-parse HEAD
-git -C work/test262 sparse-checkout add test/built-ins/Math/imul test/built-ins/Math/clz32
-# optional: Intl (see docs/intl.md); intl402 tests also need the harness testIntl.js
-git -C work/test262 sparse-checkout add test/intl402
-npm ci
-npm run test262:smoke
-node scripts/test262-smoke.mjs language/expressions/coalesce
-```
+As of 2026-12-20, [#739](https://github.com/nona-friends/nona/issues/739)
+has **no measured current release-candidate audit**. The preceding execution
+record is `blocked-before-dispatch`, not a successful audit. No candidate compiler
+commit or supported-contract selection has been frozen. The inspected source was
+`efde1bc0bc163b0a9415a40b385638f5e59c4cc4` (package `0.38.0`); the evidence
+was subsequently committed in `92ec12d4d3b556799e8988ae124cf10f5609ab5a`.
+Neither is an audited candidate. The retained Test262 pin is
+`7ab7fafa0003f73fc85c1b95d88094d33f7eb8bd`.
 
-The same runner also works on Linux x64: it then compiles `linux-x64` ELF
-images instead of PE files and retries the transient `ETXTBSY` exec race that
-worker threads can cause on Linux. Set `TEST262_DELETE_BINARIES=1` to remove
-each compiled test image after it runs; large catalogs otherwise leave several
-gigabytes in `work/test262-smoke`.
+The [machine-readable status](evidence/test262/739/status.json) and
+[execution index](evidence/test262/739/README.md) record the blockers:
+the required preceding infrastructure is absent from the inspected checkout,
+the actual v0.46.0 candidate has not been identified, and no hosted audit was
+dispatched. The [owner's candidate instruction](https://github.com/nona-friends/nona/issues/739#issuecomment-7888242065)
+requires preceding changes to land and forbids competing with v0.39.0 validation
+by running the full audit now. Advance documentation work does not supply these
+missing measurements.
 
-Tests are compiled like any program: the RegExp engine and the Unicode tables
-are linked only when a test can reach them ([#62](https://github.com/40oleg/nona/issues/62)).
-Set `TEST262_FULL_RUNTIME=1` to link the whole runtime into every test.
+Every cell below is **unmeasured** (`null` in the status), not zero. The category
+breakdown is also unavailable; the status has no completed category inventory.
 
-The checkout must be at the pinned revision. If upstream HEAD has advanced,
-fetch/check out that exact commit before running. `TEST262_ROOT` selects a
-different checkout and `TEST262_REPORT` selects a different JSON report path.
-`TEST262_JOBS` runs up to eight worker threads in parallel (the default is one)
-and preserves the report order. For example, set `TEST262_JOBS=4` before a
-large catalog run.
-`TEST262_PATH_FILTER` includes matching paths; `TEST262_EXCLUDE_PATH_FILTER`
-omits matching paths. Both are literal substring filters.
-The no-argument command runs the reviewed manifest in
-`tests/test262-smoke.json`; a relative directory argument runs every `.js`
-file beneath that Test262 group. Reports distinguish compile failures, runtime
-failures, and skips.
+| Platform    | Category                    | Pass       | Fail       | Skip       | Timeout    | Crash      |
+| ----------- | --------------------------- | ---------- | ---------- | ---------- | ---------- | ---------- |
+| Linux x64   | Language                    | unmeasured | unmeasured | unmeasured | unmeasured | unmeasured |
+| Linux x64   | Built-ins excluding Atomics | unmeasured | unmeasured | unmeasured | unmeasured | unmeasured |
+| Linux x64   | Atomics                     | unmeasured | unmeasured | unmeasured | unmeasured | unmeasured |
+| Linux x64   | Annex B                     | unmeasured | unmeasured | unmeasured | unmeasured | unmeasured |
+| Linux x64   | Supported later features    | unmeasured | unmeasured | unmeasured | unmeasured | unmeasured |
+| Linux x64   | Intl (separate)             | unmeasured | unmeasured | unmeasured | unmeasured | unmeasured |
+| Windows x64 | Language                    | unmeasured | unmeasured | unmeasured | unmeasured | unmeasured |
+| Windows x64 | Built-ins excluding Atomics | unmeasured | unmeasured | unmeasured | unmeasured | unmeasured |
+| Windows x64 | Atomics                     | unmeasured | unmeasured | unmeasured | unmeasured | unmeasured |
+| Windows x64 | Annex B                     | unmeasured | unmeasured | unmeasured | unmeasured | unmeasured |
+| Windows x64 | Supported later features    | unmeasured | unmeasured | unmeasured | unmeasured | unmeasured |
+| Windows x64 | Intl (separate)             | unmeasured | unmeasured | unmeasured | unmeasured | unmeasured |
+
+Supported later features are a coverage view of the language/built-in cases,
+not an additional amount to add to their totals. Intl must have its own selection
+and totals. A complete **supported-contract audit** measures the
+[documented contract](es2020-contract.md) and supported additions; it does not
+establish full ECMAScript conformance. Filtered CI groups and focused probes
+cannot replace it. Current regressions, five-way failure classifications and
+confirmed-defect follow-ups remain unfinished. No new defects were confirmed
+by the prerequisite checks. [#742](https://github.com/nona-friends/nona/issues/742)
+(RegExp index-pair identity) and [#748](https://github.com/nona-friends/nona/issues/748)
+(Intl locale data) are existing related work, not findings of this audit or
+prerequisites to implement here.
+
+## Historical v0.8.0 baseline and comparison limits
+
+The exact v0.8.0 tag compiler is
+`156192eb98a4c80851cdb89633f900c53b77c641`, with the same retained Test262 pin.
+Its [archived README](evidence/test262/739/raw/historical-source/README.md.txt)
+reported these Windows x64 aggregate results:
+
+| Historical category | Reported pass / applicable |
+| ------------------- | -------------------------- |
+| Language            | 22436 / 22492              |
+| Built-ins           | 15868 / 15933              |
+| Atomics             | 268 / 268                  |
+| Annex B             | 996 / 1016                 |
+
+These are **archival claims**, not a recovered case-level full-audit baseline.
+Do not infer missing skip/timeout/crash counts, disjointness or current conformance
+from these ratios. The complete original audit reports have not been recovered
+or rerun in this work. Source-text `eval`/`post` labels are not verified defect
+dispositions.
+
+The successful [exact-tag check run](https://github.com/nona-friends/nona/actions/runs/37238334238)
+provided the following retained **filtered CI selections only**. Their raw legacy
+pass/fail/skip counts reconcile with their unique path results. Timeout and crash
+counts are unavailable as separate outcomes for every row. All use the exact tag
+compiler and Test262 revision above.
+
+| Target      | Group                         | Pass | Fail | Skip | Feature exclusions                                                             | Literal path filters                                                                                                                                                                                                                                                                                                           |
+| ----------- | ----------------------------- | ---- | ---- | ---- | ------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `win32-x64` | `built-ins/Date`              | 583  | 0    | 0    | none                                                                           | include: none (empty string); exclude: `/prototype/toTemporalInstant/`, `proto-from-ctor-realm`                                                                                                                                                                                                                                |
+| `win32-x64` | `built-ins/TypedArray`        | 1117 | 0    | 0    | `resizable-arraybuffer`, `immutable-arraybuffer`                               | include: none (empty string); exclude: `/prototype/at/`, `/prototype/findLast/`, `/prototype/findLastIndex/`, `/prototype/toReversed/`, `/prototype/toSorted/`, `/prototype/with/`                                                                                                                                             |
+| `win32-x64` | `built-ins/DataView`          | 476  | 0    | 0    | `resizable-arraybuffer`, `immutable-arraybuffer`                               | include: none (empty string); exclude: `/prototype/getFloat16/`, `/prototype/setFloat16/`, `proto-from-ctor-realm`                                                                                                                                                                                                             |
+| `win32-x64` | `built-ins/JSON`              | 142  | 0    | 0    | `json-parse-with-source`                                                       | include: none (empty string); exclude: `/isRawJSON/`, `/rawJSON/`, `replacer-array-proxy-revoked-realm.js`, `value-bigint-cross-realm.js`                                                                                                                                                                                      |
+| `linux-x64` | `built-ins/Object/prototype`  | 54   | 0    | 0    | none                                                                           | include: `/__`; exclude: `/__proto__/`                                                                                                                                                                                                                                                                                         |
+| `win32-x64` | `built-ins/Promise`           | 522  | 0    | 0    | none                                                                           | include: none (empty string); exclude: `built-ins/Promise/any/`, `built-ins/Promise/allKeyed/`, `built-ins/Promise/allSettledKeyed/`, `built-ins/Promise/try/`, `built-ins/Promise/withResolvers/`, `ctx-non-ctor.js`, `proto-from-ctor-realm.js`                                                                              |
+| `win32-x64` | `built-ins/SharedArrayBuffer` | 59   | 0    | 0    | `growable-sharedarraybuffer`, `resizable-arraybuffer`, `immutable-arraybuffer` | include: none (empty string); exclude: `/prototype/grow/`, `/prototype/growable/`, `/prototype/maxByteLength/`, `options-maxbytelength-`, `options-non-object.js`, `proto-from-ctor-realm.js`                                                                                                                                  |
+| `win32-x64` | `built-ins/Reflect`           | 152  | 0    | 0    | none                                                                           | include: none (empty string); exclude: `arguments-list-is-not-array-like-but-still-valid.js`                                                                                                                                                                                                                                   |
+| `win32-x64` | `built-ins/ArrayBuffer`       | 82   | 0    | 0    | `resizable-arraybuffer`, `immutable-arraybuffer`                               | include: none (empty string); exclude: `/prototype/detached/`, `/prototype/immutable/`, `/prototype/maxByteLength/`, `/prototype/resizable/`, `/prototype/resize/`, `/prototype/sliceToImmutable/`, `/prototype/transfer/`, `/prototype/transferToFixedLength/`, `/prototype/transferToImmutable/`, `proto-from-ctor-realm.js` |
+
+An empty include string selects all paths within the group before exclusions.
+Across these reports there are 3,187 retained paths; this is not a complete suite
+or an overall conformance denominator. Each used four historical workers and
+`directOnly=false`; only Promise enabled async. Runtime timeout was 600,000 ms
+for TypedArray and 120,000 ms for the other reports. The original reports and
+all effective stored filters are indexed in
+[status.json](evidence/test262/739/status.json).
+
+A regression comparison requires equivalent Test262 path, source bytes, source
+mode, harness and selection. The legacy reports lack complete mode/source
+identities. Recover the original full reports or perform a compatible hosted
+historical rerun, reconstruct identities, and report selection/harness changes
+separately. Neither aggregate subtraction nor the legacy `--compare` output
+establishes a regression. Do not combine different compiler SHAs into one audit.
 
 ## Full audits
 
-`scripts/test262-audit.ps1` (Windows) and `scripts/test262-audit.sh` (Linux)
-run every Test262 directory under `language/`, `annexB/` and `built-ins/` with
-`TEST262_EXCLUDE_FEATURES=post-es2020`, one report per directory in
-`work/test262-audit` (resumable). `-Dirs 'a,b' -Tag r1` (PowerShell) or
-`TAG=r1 scripts/test262-audit.sh <out> a b` reruns selected directories into a
-subdirectory whose results override the full run. Summarize and classify:
+### Freeze and preflight
 
-```
-node scripts/test262-summary.mjs work/test262-audit --others work/others.txt
-node scripts/test262-summary.mjs work/test262-audit --compare work/previous-audit
+The operator must identify one approved candidate SHA and review the supported
+contract before either platform starts. Record compiler SHA, clean-tree state,
+Test262 SHA, Node version, OS/architecture, tool blob IDs, timeout, GC/runtime
+settings, source modes, complete selected-case inventory, expanded feature
+exclusions and every path/file/shard filter in an immutable run manifest. Both
+platforms must use the same compiler and selection. Freeze test sources and
+harness bytes too; any adaptation gets its own hash and explanation.
+
+**The commands below document the existing legacy tools, not a completion-ready
+#739 workflow.** Restoring the preceding coverage/accounting infrastructure and
+freezing the candidate remain prerequisites. Full/long execution belongs on
+hosted runners; do not run it on the owner's shared PC. These examples use one
+worker and no unit-suite option. Use a fresh hosted checkout for the candidate;
+do not switch a harness worker's branch. Replace `APPROVED_COMPILER_SHA` with the
+reviewed full SHA, never a moving branch or a newly guessed release tag.
+
+Linux x64 checkout and build (Bash, Node.js 26.9.0):
+
+```bash
+set -euo pipefail
+git clone https://github.com/nona-friends/nona.git audit-nona
+cd audit-nona
+git checkout --detach APPROVED_COMPILER_SHA
+test -z "$(git status --porcelain)" || exit 1
+git rev-parse HEAD
+git clone --no-checkout https://github.com/tc39/test262.git work/test262
+git -C work/test262 checkout --detach 7ab7fafa0003f73fc85c1b95d88094d33f7eb8bd
+git -C work/test262 rev-parse HEAD
+npm ci
+npm run build
 ```
 
-The summary classifies each failure as `eval` (the test uses eval; with
-compile-time eval sources these are mostly run-time sources, `$262.evalScript`
-or other realms; run-time sources are the intentional exception of
-[`es2020-contract.md`](es2020-contract.md), [#11](https://github.com/40oleg/nona/issues/11)), `post` (post-ES2020 semantics under an older or missing
-feature tag) or `other`, and lists `other` files (`--evals <file>` lists the
-eval ones). `TEST262_FILE_LIST=<file>` restricts a run of
-`scripts/test262-smoke.mjs <group>` to the listed paths, for example to rerun
-such a list. A checkout without git
-metadata (for example one copied to another machine) is accepted when
-`work/test262/.nona-test262-revision` contains the pinned commit hash; line
-terminator tests then read the files directly.
+Windows x64 checkout and build (PowerShell, Node.js 26.9.0):
+
+```powershell
+git clone https://github.com/nona-friends/nona.git audit-nona
+Set-Location audit-nona
+git checkout --detach APPROVED_COMPILER_SHA
+if ($LASTEXITCODE -ne 0) { throw 'Compiler checkout failed' }
+if (git status --porcelain) { throw 'Compiler checkout must be clean' }
+git rev-parse HEAD
+git clone --no-checkout https://github.com/tc39/test262.git work/test262
+if ($LASTEXITCODE -ne 0) { throw 'Test262 clone failed' }
+git -C work/test262 checkout --detach 7ab7fafa0003f73fc85c1b95d88094d33f7eb8bd
+if ($LASTEXITCODE -ne 0) { throw 'Test262 checkout failed' }
+git -C work/test262 rev-parse HEAD
+npm ci
+if ($LASTEXITCODE -ne 0) { throw 'Dependency installation failed' }
+npm run build
+if ($LASTEXITCODE -ne 0) { throw 'Compiler build failed' }
+```
+
+Require a full Test262 checkout, not the sparse smoke selection. Check both
+printed SHAs against the manifest and verify Test262 is clean before running.
+Use Git metadata, not the legacy `.nona-test262-revision` escape hatch, for a
+release audit. Preserve the dependency lockfile and installation/build logs.
+
+### Existing commands: run, resume, rerun and summarize
+
+Start with no inherited `TEST262_*`, `JOBS` or `TAG` variables. The following
+reset is intentional on the dedicated hosted worker. Use a new output directory
+for each compiler/selection/platform; the two platforms' directories stay apart.
+The wrapper rebuilds the compiler. Linux:
+
+```bash
+for name in ${!TEST262_@}; do unset "$name"; done
+unset JOBS TAG
+export JOBS=1
+bash scripts/test262-audit.sh work/audit-linux-x64
+# Resume the same frozen run after verifying its manifest and completed reports:
+cp -a work/audit-linux-x64 work/audit-linux-x64-attempt1
+bash scripts/test262-audit.sh work/audit-linux-x64
+# Targeted rerun; preserve the original report and attempt logs:
+TAG=r1 bash scripts/test262-audit.sh work/audit-linux-x64 built-ins/Array
+node scripts/test262-summary.mjs work/audit-linux-x64 --others work/audit-linux-x64/others.txt --evals work/audit-linux-x64/evals.txt > work/audit-linux-x64/summary.txt
+# Only after establishing an equivalent historical selection:
+node scripts/test262-summary.mjs work/audit-linux-x64 --compare work/equivalent-v0.8.0-linux-x64 > work/audit-linux-x64/compare.txt
+```
+
+Windows:
+
+```powershell
+Get-ChildItem Env:TEST262_* | Remove-Item
+Remove-Item Env:JOBS, Env:TAG -ErrorAction SilentlyContinue
+powershell -NoProfile -File scripts/test262-audit.ps1 -Out work/audit-win32-x64 -Jobs 1
+# Resume the same frozen run after verifying its manifest and completed reports:
+Copy-Item -LiteralPath work/audit-win32-x64 -Destination work/audit-win32-x64-attempt1 -Recurse
+powershell -NoProfile -File scripts/test262-audit.ps1 -Out work/audit-win32-x64 -Jobs 1
+# Targeted rerun; preserve the original report and attempt logs:
+powershell -NoProfile -File scripts/test262-audit.ps1 -Out work/audit-win32-x64 -Jobs 1 -Dirs 'built-ins/Array' -Tag r1
+node scripts/test262-summary.mjs work/audit-win32-x64 --others work/audit-win32-x64/others.txt --evals work/audit-win32-x64/evals.txt > work/audit-win32-x64/summary.txt
+# Only after establishing an equivalent historical selection:
+node scripts/test262-summary.mjs work/audit-win32-x64 --compare work/equivalent-v0.8.0-win32-x64 > work/audit-win32-x64/compare.txt
+```
+
+The wrappers enumerate immediate subdirectories of `language`, `annexB` and
+`built-ins`; they omit root-level files and `intl402`. They force
+`TEST262_EXCLUDE_FEATURES=post-es2020`, `TEST262_RUN_ASYNC=1`,
+`TEST262_DELETE_BINARIES=1` and `TEST262_RUNTIME_TIMEOUT_MS=60000`.
+With the reset above, path filters/file lists/shards are unset, `directOnly`,
+full-runtime linking and GC stress are off. Linux `JOBS` and Windows `-Jobs`
+set the worker count. Atomics is part of built-ins but the summary reports it
+separately. The current summary does not recognize Intl as a separate category.
+
+The complete current expansion of `post-es2020` is:
+
+```text
+Iterator.prototype.join
+iterator-chunking
+iterator-includes
+source-phase-imports-module-source
+Array.fromAsync
+arbitrary-module-namespace-names
+Atomics.pause
+Atomics.waitAsync
+change-array-by-copy
+decorators
+Error.isError
+explicit-resource-management
+hashbang
+immutable-arraybuffer
+import-assertions
+import-attributes
+import-defer
+import-bytes
+import-text
+iterator-sequencing
+joint-iteration
+json-modules
+json-parse-with-source
+legacy-regexp
+Math.sumPrecise
+promise-with-resolvers
+Promise.allKeyed
+regexp-duplicate-named-groups
+regexp-match-indices
+regexp-v-flag
+ShadowRealm
+source-phase-imports
+String.prototype.replaceAll
+Temporal
+uint8array-base64
+upsert
+WeakRef
+well-formed-unicode-strings
+await-dictionary
+Intl.Locale-info
+canonical-tz
+Intl.DurationFormat
+Intl.Era-monthcode
+error-stack-accessor
+caller
+IsHTMLDDA
+```
+
+This is a tooling exclusion list, **not a verified list of unsupported language
+features**. It excludes documented supported additions, including RegExp match
+indices and `v`, duplicate named groups, `Array.fromAsync`, and some Array
+change-by-copy methods. The reviewed candidate selection must account for all
+supported additions explicitly, including supported Intl, without silently
+inheriting this alias. Path/file filters remove cases before reporting; they do
+not appear as skips. Publish both omitted cases and executed cases.
+
+The runner's directory command is
+`node scripts/test262-smoke.mjs <group>`; `TEST262_ROOT`, `TEST262_REPORT` and
+`TEST262_PROGRESS_LOG` select its checkout and outputs. Literal substring
+inclusion uses `TEST262_PATH_FILTER`; exclusions use
+`TEST262_EXCLUDE_PATH_FILTER` and comma-separated `TEST262_EXCLUDE_PATH_FILTERS`.
+`TEST262_FILE_LIST` restricts paths and `TEST262_DIRECT_ONLY=1` removes nested
+files. `TEST262_TYPEDARRAY_PART` partitions selected paths. Retain their exact
+values, file-list bytes and shard coverage whenever used. A no-argument smoke
+run uses `tests/test262-smoke.json`, not the complete suite.
+
+### Resume safety, limitations and completion checks
+
+The legacy wrappers skip any existing report file without validating its
+completeness, provenance or selection. They overwrite `status.txt` and build
+logs on restart; preserve each attempt before resuming. An interrupted group
+has no final report and restarts from its beginning, not its last progress line.
+Do not remove an incomplete report until its original bytes are archived.
+Only resume after compiler SHA, tool/source hashes and every selection setting
+match the frozen manifest; otherwise start a separate audit directory.
+
+The summary loads `t262-*.json` and overlays `r1`, `r2`, … by path, without
+checking compiler revision or source mode. `-Tag`/`TAG` must use that `rN` form
+to be included. Its `--compare` is path-only and its `eval`/`post`/`other`
+categories are source-text heuristics. Keep the printed summary as diagnostic
+output; it is not the required machine-readable five-way classification.
+
+Other legacy harness limitations:
+
+- It runs one variant per path rather than enumerating all required strict,
+  non-strict and module variants with source hashes.
+- Parse and module-resolution negatives accept any compiler diagnostic without
+  verifying the required exception type or precise phase. Other negatives and
+  `raw` tests are skipped. `CanBlockIsFalse` tests are skipped for this host;
+  async tests require the async flag to be enabled.
+- Compiler crashes, runtime failures and timeouts share the legacy `fail`
+  outcome. Captured output is truncated. Missing harness files or harness
+  failures must not be silently classified as compiler defects.
+
+Before publication, reconcile the independently enumerated full supported
+inventory with exactly one terminal outcome per path/mode/source identity.
+Every omission needs a feature/path/host/harness reason. Require all expected
+groups and shards, valid final JSON, no missing/duplicate cases and no
+unreconciled reruns. Check build success, runner exit status, progress expected
+counts and final report counts; `ALL DONE` alone is insufficient. Publish
+pass/fail/skip/timeout/crash separately, define them as disjoint terminal outcomes
+(fail excludes separately counted timeout/crash), and keep infrastructure
+failures outside conformance totals. Independently reconcile categories and both
+platforms. No missing evidence is a zero or a pass.
+
+For each unexpected failure, retain original test/harness bytes, mode, parse
+versus execution phase, completion kind, ordered side effects, identity
+assertions, compiler diagnostics, exit status/signal, timeout and full logs.
+Review `eval` against the actual compile-time-source exception in the contract;
+a source-text match alone does not establish an allowed exception. Distinguish
+unsupported contract exclusions, harness limitations, unexpected failures and
+confirmed regressions. Intl missing locale/time-zone/calendar data must be a
+different disposition from algorithm defects. Investigate every newly failing
+equivalent case. Link a deduplicated issue for each confirmed unresolved defect,
+with the repository's type/milestone conventions; do not invent follow-ups from
+unmeasured totals or implement dependent work as part of this audit.
+
+### Evidence preservation and hosted validation
+
+Preserve manifests, full case inventories, raw JSON and progress records,
+stdout/stderr, build logs, all attempts/reruns, adaptations, classifications,
+comparison tables and witness appendix with SHA-256 checksums. Record hosted
+run URL/ID/attempt and artifact identities, hashes and retrieval date. Download
+artifacts into durable repository evidence or a versioned archive before their
+retention expires; an expiring Actions link alone is insufficient. Keep originals
+byte-for-byte and write derived classifications separately. Once all files for
+an attempt have been written, archive it without resuming or editing it. For
+example, on Linux (run from the repository root):
+
+```bash
+find work/audit-linux-x64 -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > work/audit-linux-x64/SHA256SUMS
+sha256sum -c work/audit-linux-x64/SHA256SUMS
+tar -czf work/audit-linux-x64.tar.gz -C work audit-linux-x64
+sha256sum work/audit-linux-x64.tar.gz > work/audit-linux-x64.tar.gz.sha256
+```
+
+On Windows (PowerShell 7, from the repository root):
+
+```powershell
+$auditRoot = (Resolve-Path work/audit-win32-x64).Path
+Get-ChildItem -LiteralPath $auditRoot -Recurse -File |
+    Where-Object Name -ne 'SHA256SUMS' |
+    Sort-Object FullName |
+    ForEach-Object {
+        $digest = (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+        $relative = [IO.Path]::GetRelativePath($auditRoot, $_.FullName).Replace('\', '/')
+        "$digest  $relative"
+    } | Set-Content -Encoding utf8 (Join-Path $auditRoot SHA256SUMS)
+tar -czf work/audit-win32-x64.tar.gz -C work audit-win32-x64
+if ($LASTEXITCODE -ne 0) { throw 'Evidence archive failed' }
+Get-FileHash -LiteralPath work/audit-win32-x64.tar.gz -Algorithm SHA256 |
+    Format-List | Out-File -Encoding utf8 work/audit-win32-x64.tar.gz.sha256
+```
+
+Verify the archive and per-file hashes again after upload/download, and record
+the durable archive location in the evidence index. Apply the same preservation
+steps to manifests, separate Intl results, comparisons and witness files.
+
+The durable evidence currently available is under
+[`docs/evidence/test262/739/`](evidence/test262/739/README.md):
+[status.json](evidence/test262/739/status.json),
+[retrieval.json](evidence/test262/739/retrieval.json),
+[local-provenance.json](evidence/test262/739/local-provenance.json),
+[SHA256SUMS](evidence/test262/739/SHA256SUMS), and the indexed `raw/` archives,
+reports, API responses and original Git blobs. The recovered archive digests
+matched GitHub metadata. There are no current-candidate raw reports or failure
+classification files to link yet. The evidence index's uncommitted-session note
+describes its original recording session; the files now exist in the evidence
+commit identified above.
+
+After documentation edits, run `npm run format` and `npm run check:doc-links`.
+The site reference includes this source via `site/scripts/sync-docs.mjs`; do not
+edit `site/generated/`. Locale reference wrappers must point to the authoritative
+source and avoid contradicting its status. Obtain the hosted site build and
+applicable PR CI at the actual published head, recording exact SHA/run URLs.
+Markdown-only PR validation is filtered out; do not report an excluded check as
+a pass. These hosted results remain unavailable for this unpublished step.
+Do not use `pages` manual dispatch as a harmless build check: that workflow's
+non-PR path also deploys. Publication does not authorize merging this work or
+publishing a release.
+
+### Separate Node-witness appendix
+
+The appendix is **pending**, outside Test262 totals, and must identify its Node
+version, Nona SHA, Test262 revision where applicable, source bytes/hash and mode.
+Retain script versus module pairs, async arrow versus call syntax, escaped
+identifiers, line breaks and ambiguous parentheses, inherited getters with
+another receiver, sparse-array `findLast`, and named/numbered RegExp index-pair
+identity ([#742](https://github.com/nona-friends/nona/issues/742)). For each pair
+record parse versus execution phase, normal/throw/async completion, ordered
+effects and explicit object-identity assertions, not only serialized output.
+Keep original Test262 cases unchanged and adaptations separate. No appendix
+execution or oracle agreement has been established by this evidence set.
+
+## Historical focused measurements
+
+The sections below retain earlier development measurements and explanations.
+They use different compiler revisions and selections, sometimes adapted harness
+sources. They are not current #739 measurements, are not added to the tables
+above, and do not establish current support or current failure dispositions.
+Statements such as “not implemented” describe the time of the recorded probe.
+The original full reports for these claims have not been revalidated here.
 
 ## Array change-by-copy methods
 
