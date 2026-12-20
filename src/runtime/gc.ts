@@ -477,6 +477,8 @@ export function emitGc(
         a.jcc("e", traceBuffer);
         a.cmp("rax", SharedArrayBufferKind);
         a.jcc("ne", notBuffer);
+        // Shared bytes are an owned OS allocation, outside the managed heap.
+        a.jmp(done);
         a.label(traceBuffer);
         a.load("rcx", slot(40));
         a.load("rcx", { base: "rcx", disp: ArrayBufferLayout.bytes });
@@ -1273,6 +1275,15 @@ export function emitGc(
         a.load("rax", slot(40));
         a.load("r11", { base: "rax", disp: H.size + O.kind });
         a.label(noMapIndex);
+        const noShared = a.unique("noShared");
+        a.cmp("r11", SharedArrayBufferKind);
+        a.jcc("ne", noShared);
+        a.load("rcx", { base: "rax", disp: H.size + ArrayBufferLayout.bytes });
+        a.mov("r10", 0);
+        a.store({ base: "rax", disp: H.size + ArrayBufferLayout.bytes }, "r10");
+        a.call("rt.sharedBackingRelease");
+        a.jmp(done);
+        a.label(noShared);
         a.cmp("r11", GeneratorKind);
         a.jcc("ne", done);
         a.load("rcx", { base: "rax", disp: H.size + G.stack });
@@ -1369,6 +1380,18 @@ export function emitGc(
         // Generator objects own their stack mappings (1 MiB each, counted in
         // rt.generatorStackBytes): their class is swept now, so dead coroutines
         // release them at the collection.
+        {
+            // Shared wrappers own unmanaged stores. Sweep their class now so
+            // the final owner releases storage/accounting at this collection,
+            // even when no subsequent allocation reuses the class.
+            const cell = (ArrayBufferLayout.size + H.size + 15) & -16;
+            const again = a.unique("sharedWrappers");
+            a.label(again);
+            a.mov("rcx", (cell - 48) >> 4);
+            a.call("rt.sweepClass");
+            a.test("rax", "rax");
+            a.jcc("ne", again);
+        }
         {
             const cell = (G.size + H.size + 15) & -16;
             if (cell > 1024)

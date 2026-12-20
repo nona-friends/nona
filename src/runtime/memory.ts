@@ -1313,6 +1313,7 @@ export function emitMemory(b: RuntimeBuilder): void {
     });
     // Releases every mapping (process exit, tests).
     b.fn("rt.dispose", 56, (a) => {
+        a.call("rt.sharedBackingDispose");
         const chunks = a.unique("chunks"),
             chunksDone = a.unique("chunksDone"),
             larges = a.unique("larges"),

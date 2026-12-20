@@ -22,7 +22,9 @@ export function emitProcessMemory(b: RuntimeBuilder): void {
         a.load("rax", { rip: "rt.blocks" });
         a.store({ base: "r9", disp: 24 }, "rax");
         // Ordinary ArrayBuffer backing stores are managed raw allocations. Shared
-        // stores use OS heap allocations without GC headers and are counted above.
+        // stores use reference-counted OS allocations without GC headers. Their
+        // creator's counter counts each reservation once, regardless of aliases,
+        // and the last owner decrements it (possibly in a different agent).
         const inspect = (prefix: string) => {
             const done = a.unique(prefix + "done"),
                 yes = a.unique(prefix + "buffer");

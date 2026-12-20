@@ -5,6 +5,9 @@
     "use strict";
     var call = Function.prototype.call.bind(Function.prototype.call),
         TypeErrorConstructor = TypeError,
+        ErrorConstructor = Error,
+        ArrayBufferConstructor = ArrayBuffer,
+        DataViewConstructor = DataView,
         MapConstructor = Map,
         SetConstructor = Set,
         ObjectKeys = Object.keys,
@@ -31,8 +34,24 @@
             ArrayBuffer.prototype,
             "detached",
         ),
-        bufferSlice = ArrayBuffer.prototype.slice,
-        bufferTransfer = ArrayBuffer.prototype.transfer,
+        bufferResizable = getOwnPropertyDescriptor(
+            ArrayBuffer.prototype,
+            "resizable",
+        ).get,
+        bufferMaximum = getOwnPropertyDescriptor(
+            ArrayBuffer.prototype,
+            "maxByteLength",
+        ).get,
+        bufferCopy = __nonaRegexpVm.arrayBufferCopy,
+        bufferSetLength = __nonaRegexpVm.arrayBufferResizable,
+        bufferMove = __nonaRegexpVm.arrayBufferMove,
+        sharedLength = getOwnPropertyDescriptor(
+            SharedArrayBuffer.prototype,
+            "byteLength",
+        ).get,
+        sharedAlias = __nonaRegexpVm.sharedArrayBufferAlias,
+        dataViewTracking = __nonaRegexpVm.dataViewTracking,
+        typedTracking = __nonaRegexpVm.typedArrayRawLength,
         viewBuffer = getOwnPropertyDescriptor(DataView.prototype, "buffer").get,
         viewOffset = getOwnPropertyDescriptor(
             DataView.prototype,
@@ -59,6 +78,11 @@
             TypedArray.prototype,
             "length",
         ).get,
+        typedByteLength = getOwnPropertyDescriptor(
+            TypedArray.prototype,
+            "byteLength",
+        ).get,
+        typedValues = TypedArray.prototype.values,
         booleanValue = Boolean.prototype.valueOf,
         numberValue = Number.prototype.valueOf,
         stringValue = String.prototype.valueOf,
@@ -106,6 +130,28 @@
     }
     function isDetached(buffer) {
         return bufferDetached ? call(bufferDetached.get, buffer) : false;
+    }
+    function allocateBuffer(source) {
+        var length = call(bufferLength, source);
+        var resizable = call(bufferResizable, source);
+        var maximum = call(bufferMaximum, source);
+        // Destinations are private placeholders until deserialization. Every RAB
+        // already reserves maximum storage; temporarily expose that extent for
+        // views serialized after a getter grows the source. Finalize its length
+        // only after all serialization callbacks and transfer commits.
+        return new ArrayBufferConstructor(
+            resizable ? maximum : length,
+            resizable ? { maxByteLength: maximum } : undefined,
+        );
+    }
+    function rememberView(state, buffer, offset, length) {
+        state.views.push({
+            buffer: buffer,
+            offset: offset,
+            length: length,
+            resizable:
+                brand(bufferLength, buffer) && call(bufferResizable, buffer),
+        });
     }
     function copyProperties(source, target, state) {
         var keys = ObjectKeys(source);
@@ -203,25 +249,58 @@
         if (brand(bufferLength, value)) {
             if (isDetached(value))
                 fail("An ArrayBuffer is detached and could not be cloned.");
-            result = call(bufferSlice, value, 0);
+            var length = call(bufferLength, value);
+            result = allocateBuffer(value);
+            bufferCopy(value, result, 0, length);
+            if (call(bufferResizable, value))
+                state.buffers.push({ buffer: result, length: length });
+            memo.set(value, result);
+            return result;
+        }
+        if (brand(sharedLength, value)) {
+            result = sharedAlias(value);
             memo.set(value, result);
             return result;
         }
         if (brand(typedTag, value) && call(typedTag, value) !== undefined) {
+            // Accessors return zero for invalid typed arrays. Validate first so
+            // an out-of-bounds or detached view cannot become an empty clone.
+            if (!brand(typedValues, value))
+                fail("An ArrayBufferView could not be cloned.");
             var buffer = clone(call(typedBuffer, value), state);
-            result = new typedConstructors[call(typedTag, value)](
+            var offset = call(typedOffset, value);
+            var tracking = typedTracking(value, true);
+            var Constructor = typedConstructors[call(typedTag, value)];
+            result = tracking
+                ? new Constructor(buffer, offset)
+                : new Constructor(buffer, offset, call(typedLength, value));
+            rememberView(
+                state,
                 buffer,
-                call(typedOffset, value),
-                call(typedLength, value),
+                offset,
+                tracking ? undefined : call(typedByteLength, value),
             );
             memo.set(value, result);
             return result;
         }
-        if (brand(viewLength, value)) {
-            result = new DataView(
-                clone(call(viewBuffer, value), state),
-                call(viewOffset, value),
-                call(viewLength, value),
+        if (brand(viewBuffer, value)) {
+            if (!brand(viewLength, value))
+                fail("An ArrayBufferView could not be cloned.");
+            var buffer = clone(call(viewBuffer, value), state);
+            var offset = call(viewOffset, value);
+            var tracking = dataViewTracking(value);
+            result = tracking
+                ? new DataViewConstructor(buffer, offset)
+                : new DataViewConstructor(
+                      buffer,
+                      offset,
+                      call(viewLength, value),
+                  );
+            rememberView(
+                state,
+                buffer,
+                offset,
+                tracking ? undefined : call(viewLength, value),
             );
             memo.set(value, result);
             return result;
@@ -246,7 +325,6 @@
             tag === "[object AsyncGenerator]"
         )
             fail(tag + " could not be cloned.");
-        if (tag === "[object SharedArrayBuffer]") return value;
         result = {};
         memo.set(value, result);
         copyProperties(value, result, state);
@@ -267,26 +345,55 @@
             throw new TypeErrorConstructor(
                 'The "options" argument must be of type object.',
             );
-        var state = { memo: new MapConstructor() };
+        var state = { memo: new MapConstructor(), views: [], buffers: [] };
         var transfer = [];
         var list = options == null ? undefined : options.transfer;
         if (list !== undefined) {
             for (var item of list) {
                 if (
-                    typeof item !== "object" ||
-                    item === null ||
-                    !brand(bufferLength, item)
+                    (typeof item !== "object" && typeof item !== "function") ||
+                    item === null
                 )
-                    fail("Value not transferable");
-                if (transfer.indexOf(item) >= 0 || isDetached(item))
-                    fail("Transfer list contains duplicate or detached buffer");
+                    throw new TypeErrorConstructor(
+                        "Transfer entry must be an object",
+                    );
                 transfer.push(item);
             }
+            // Web IDL first consumes the sequence of objects; only then does
+            // serialization validate brands, duplicates and detached buffers.
+            for (var i = 0; i < transfer.length; i++) {
+                var item = transfer[i];
+                if (!brand(bufferLength, item)) fail("Value not transferable");
+                if (transfer.indexOf(item) !== i || isDetached(item))
+                    fail("Transfer list contains duplicate or detached buffer");
+            }
         }
-        var result = clone(value, state);
-        // Transferring detaches the sources once the whole value was cloned.
+        // Populate memory before serializing the graph. Transfer data is read
+        // after getters, whereas ordinary buffers are copied when first visited.
         for (var i = 0; i < transfer.length; i++)
-            call(bufferTransfer, transfer[i]);
+            state.memo.set(transfer[i], allocateBuffer(transfer[i]));
+        var result = clone(value, state);
+        // No callbacks or managed allocations during this commit. A failed
+        // serialization leaves sources alone; deserialization can fail later.
+        for (var i = 0; i < transfer.length; i++)
+            bufferMove(transfer[i], state.memo.get(transfer[i]));
+        for (var i = 0; i < state.buffers.length; i++)
+            bufferSetLength(state.buffers[i].buffer, state.buffers[i].length);
+        for (var i = 0; i < state.views.length; i++) {
+            var view = state.views[i];
+            var length = brand(bufferLength, view.buffer)
+                ? call(bufferLength, view.buffer)
+                : call(sharedLength, view.buffer);
+            if (
+                view.offset > length ||
+                (view.resizable && !call(bufferResizable, view.buffer)) ||
+                (view.length !== undefined &&
+                    view.length > length - view.offset)
+            )
+                throw new ErrorConstructor(
+                    "Unable to deserialize cloned data.",
+                );
+        }
         return result;
     }
     defineProperty(globalThis, "structuredClone", {

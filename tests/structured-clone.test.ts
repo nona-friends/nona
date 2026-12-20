@@ -2,14 +2,76 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { runOnHost } from "./helpers/host.js";
 import { runOracle } from "./helpers/oracle.js";
+import { compileToIR } from "../src/compiler.js";
+import { collectSourceUsage } from "../src/frontend/lexer.js";
+import { fullRuntimeLink } from "../src/link.js";
+import {
+    resizableBufferFixture,
+    trackingViewsFixture,
+    sharedBufferFixture,
+    transferBufferFixture,
+    invalidViewsFixture,
+    transferOrderFixture,
+} from "./helpers/structured-clone.js";
+
+test("structuredClone preserves resizable ArrayBuffer intrinsic metadata (#729)", () =>
+    expectOracle(resizableBufferFixture));
+test("structuredClone preserves fixed and tracking buffer graphs (#729)", () =>
+    expectOracle(trackingViewsFixture));
+test("structuredClone creates distinct shared wrappers over shared storage (#729)", () =>
+    expectOracle(sharedBufferFixture));
+test("structuredClone transfers buffer graphs and metadata (#729)", () =>
+    expectOracle(transferBufferFixture));
+test("structuredClone rejects out-of-bounds and detached views (#729)", () =>
+    expectOracle(invalidViewsFixture));
+test("structuredClone transfer observes getter mutations and failure order (#729)", () =>
+    expectOracle(transferOrderFixture));
 
 // structuredClone (src/lib/runtime/structured-clone.js).
 function expectOracle(source: string): void {
     const expected = runOracle(source).stdout;
-    const run = runOnHost(source, { gcStress: true });
+    const { usage } = collectSourceUsage(() => compileToIR(source));
+    const run = runOnHost(source, { gcStress: true, link: usage });
     assert.equal(run.status, 0, run.stderr);
     assert.equal(run.stdout, expected);
 }
+
+for (const gcStress of [false, true])
+    test(`structuredClone buffer fixtures with explicit fullRuntimeLink, gcStress=${gcStress} (#729)`, () => {
+        // IIFEs keep each reusable fixture's top-level bindings independent.
+        const source = [
+            resizableBufferFixture,
+            trackingViewsFixture,
+            sharedBufferFixture,
+            transferBufferFixture,
+            invalidViewsFixture,
+            transferOrderFixture,
+        ]
+            .map((fixture) => `(function () { ${fixture} })();`)
+            .join("\n");
+        const run = runOnHost(source, { gcStress, link: fullRuntimeLink });
+        assert.equal(run.status, 0, run.stderr);
+        assert.equal(run.stdout, runOracle(source).stdout);
+    });
+
+test("structuredClone buffer fixtures with source-selected ordinary linking (#729)", () => {
+    const source = [
+        resizableBufferFixture,
+        trackingViewsFixture,
+        sharedBufferFixture,
+        transferBufferFixture,
+        invalidViewsFixture,
+        transferOrderFixture,
+    ]
+        .map((fixture) => `(function () { ${fixture} })();`)
+        .join("\n");
+    const { usage } = collectSourceUsage(() => compileToIR(source));
+    assert.equal(usage.preludes.structuredClone, true);
+    assert.equal(usage.preludes.buffer, false);
+    const run = runOnHost(source, { gcStress: false, link: usage });
+    assert.equal(run.status, 0, run.stderr);
+    assert.equal(run.stdout, runOracle(source).stdout);
+});
 
 test("structuredClone clones the issue example", () =>
     expectOracle(`

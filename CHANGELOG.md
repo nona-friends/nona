@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Preserve resizable buffer metadata, fixed and tracking view graphs, shared
+  wrapper identity and transfer ordering in `structuredClone`. Reclaim shared
+  backing stores and their allocation accounting after the final wrapper owner
+  is released; reject shared-storage aliases returned by slice species
+  ([#729](https://github.com/nona-friends/nona/issues/729)).
+
 - Fuse eligible dense Number `map` → `filter` → `reduce` pipelines after a
   bounded callback-effect proof and inert intrinsic/storage guards. Keep the
   original stages for observable callbacks, intermediate identity and exotic

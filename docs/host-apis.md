@@ -237,6 +237,21 @@ references are kept, class instances become plain objects, functions, symbols an
 weak collections throw a `DOMException` named `DataCloneError`, and `transfer`
 detaches the listed `ArrayBuffer`s.
 
+Buffer cloning preserves resizable `ArrayBuffer` metadata and the fixed-length
+or length-tracking behavior of typed arrays and `DataView`s, including nonzero
+offsets. All views and other references to one source buffer use one destination
+buffer. An ordinary clone has independent bytes; a `SharedArrayBuffer` clone is a
+distinct wrapper sharing bytes and, for growable buffers, the current length.
+Detached and out-of-bounds views cannot be serialized.
+
+Transfer consumes and validates the transfer list before reading the graph.
+Listed buffers are transferred after serialization, so getters can change the
+bytes or resize them before transfer. Serialization failure does not detach
+buffers; receiving an invalidated view can fail after detachment. A getter that
+detaches an already-validated transfer entry follows Node.js's behavior: the
+receiver gets an empty fixed buffer, or fails if its serialized views require
+the original extent or resizability. See the [buffer ownership guarantee](runtime-memory.md#buffer-backing-store-ownership).
+
 Nona supplies `Event`, `CustomEvent`, `EventTarget`, `AbortController`,
 `AbortSignal` and `DOMException` globals. Event targets support listener objects,
 capture matching, once listeners, signal removal, cancellation and dispatch
