@@ -3,6 +3,7 @@ import {
     type BlockIR,
     type Constant,
     type FunctionIR,
+    type ProfileOrigin,
     type Terminator,
 } from "./model.js";
 import { definitions } from "./copies.js";
@@ -86,6 +87,9 @@ function invertNegations(block: BlockIR): BlockIR {
 export function simplifyControlFlow(fn: FunctionIR): FunctionIR {
     let blocks = fn.blocks.map(invertNegations);
     const byId = new Map(blocks.map((block) => [block.id, block]));
+    // If threading bypasses an empty loop header, its destination can
+    // become the new header. Track this even for cycles of empty jumps.
+    let forwarded: Map<number, ProfileOrigin> | undefined;
     // Where an edge from `from` to `target` really leads (bounded: cycles of empty blocks stop).
     const follow = (
         target: number,
@@ -103,20 +107,24 @@ export function simplifyControlFlow(fn: FunctionIR): FunctionIR {
             return facts.find((f) => (alias.get(f.slot) ?? f.slot) === root)
                 ?.truthy;
         };
+        let loop: ProfileOrigin | undefined;
         for (let steps = 0; steps < 16; steps++) {
             const next = byId.get(target);
-            if (!next || next.operations.length || next === from) return target;
+            if (!next || next.operations.length || next === from) break;
             const t = next.terminator;
             if (t.kind === "jump") {
-                if (t.target === target) return target;
+                if (t.target === target) break;
+                if (next.profileLoop) loop = next.profileLoop;
                 target = t.target;
                 continue;
             }
-            if (t.kind !== "branch") return target;
+            if (t.kind !== "branch") break;
             const truthy = truthiness(t.condition);
-            if (truthy === undefined) return target;
+            if (truthy === undefined) break;
+            if (next.profileLoop) loop = next.profileLoop;
             target = truthy ? t.yes : t.no;
         }
+        if (loop) (forwarded ??= new Map()).set(target, loop);
         return target;
     };
     const retarget = (block: BlockIR): BlockIR => {
@@ -152,6 +160,11 @@ export function simplifyControlFlow(fn: FunctionIR): FunctionIR {
         return next === t ? block : { ...block, terminator: next };
     };
     blocks = reachable(blocks.map(retarget));
+    if (forwarded)
+        blocks = blocks.map((b) => {
+            const origin = forwarded?.get(b.id);
+            return origin && !b.profileLoop ? { ...b, profileLoop: origin } : b;
+        });
     return mergeBlocks(blocks === fn.blocks ? fn : { ...fn, blocks });
 }
 

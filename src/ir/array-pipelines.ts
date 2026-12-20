@@ -288,6 +288,7 @@ function fuse(
             const source = p.gets[0]!.object,
                 result = p.calls[2]!.dest;
             const initial = prepared.get(p.calls[2]!.arguments[1]!)!;
+            const origin = p.calls[2]!.profile;
             const admitted = fresh();
             guardOps.push({
                 kind: "call",
@@ -306,6 +307,9 @@ function fuse(
                     condition: admitted,
                     yes: entry,
                     no: fallback,
+                    ...(origin
+                        ? { profileGuard: { origin, fallback: "no" as const } }
+                        : {}),
                 },
             });
             cold.push({
@@ -326,7 +330,16 @@ function fuse(
                 id: number,
                 operations: Operation[],
                 terminator: BlockIR["terminator"],
-            ) => blocks.push({ id, ...handler, operations, terminator });
+                profileCallbacks?: BlockIR["profileCallbacks"],
+            ) =>
+                blocks.push({
+                    id,
+                    ...handler,
+                    operations,
+                    terminator,
+                    ...(origin && id === header ? { profileLoop: origin } : {}),
+                    ...(profileCallbacks ? { profileCallbacks } : {}),
+                });
             emit(
                 entry,
                 [
@@ -358,11 +371,25 @@ function fuse(
                 ],
                 { kind: "branch", condition, yes: body, no: exit },
             );
+            const bodySites: BlockIR["profileCallbacks"] = origin
+                ? []
+                : undefined;
+            const keepSites: BlockIR["profileCallbacks"] = origin
+                ? []
+                : undefined;
             const clone = (
-                proof: Callback,
+                stage: number,
                 args: number[],
                 operations: Operation[],
             ) => {
+                const proof = p.callbacks[stage]!;
+                const call = p.calls[stage]!;
+                if (call.profile)
+                    (stage === 2 ? keepSites : bodySites)?.push({
+                        before: operations.length,
+                        origin: call.profile,
+                        target: proof.body.id,
+                    });
                 const slots = new Map<number, number>();
                 for (let i = 0; i < proof.body.parameterCount; i++)
                     slots.set(i, args[i] ?? fresh());
@@ -418,24 +445,21 @@ function fuse(
                     arguments: [source, index],
                 },
             ];
-            const mapped = clone(p.callbacks[0]!, [value, index], expressions);
-            const selected = clone(
-                p.callbacks[1]!,
-                [mapped, index],
+            const mapped = clone(0, [value, index], expressions);
+            const selected = clone(1, [mapped, index], expressions);
+            emit(
+                body,
                 expressions,
+                {
+                    kind: "branch",
+                    condition: selected,
+                    yes: keep,
+                    no: advance,
+                },
+                bodySites,
             );
-            emit(body, expressions, {
-                kind: "branch",
-                condition: selected,
-                yes: keep,
-                no: advance,
-            });
             const reduction: Operation[] = [];
-            const reduced = clone(
-                p.callbacks[2]!,
-                [accumulator, mapped, compact],
-                reduction,
-            );
+            const reduced = clone(2, [accumulator, mapped, compact], reduction);
             reduction.push(
                 { kind: "copy", dest: accumulator, source: reduced },
                 {
@@ -447,7 +471,7 @@ function fuse(
                     numeric: true,
                 },
             );
-            emit(keep, reduction, { kind: "jump", target: advance });
+            emit(keep, reduction, { kind: "jump", target: advance }, keepSites);
             emit(
                 advance,
                 [
@@ -473,6 +497,7 @@ function fuse(
                 id: join,
                 operations: block.operations.slice(p.end + 1),
             };
+            delete block.profileLoop;
         }
     }
     return changed

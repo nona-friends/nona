@@ -1,0 +1,364 @@
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { test } from "node:test";
+import {
+    compileModuleToIR,
+    compileToIR,
+    loweringOptions,
+    modulePath,
+} from "../src/compiler.js";
+import { resolveRelative } from "../src/frontend/modules.js";
+import type { LowerOptions } from "../src/ir/lower.js";
+import type { ModuleIR, ProfileSpan } from "../src/ir/model.js";
+import type { ProfileMap } from "../src/ir/profile.js";
+import type { Target } from "../src/target.js";
+
+const digest = (s: string) => createHash("sha256").update(s).digest("hex");
+const slice =
+    (source: string) =>
+    ({ start, end }: ProfileSpan) =>
+        source.slice(start, end);
+
+// Compare the complete pre-instrumentation IR (including undefined, bigint,
+// coverage names, representations and slot numbers). Strip only our fields.
+function compare(build: (profile: boolean) => ModuleIR): ProfileMap {
+    const plain = build(false);
+    const ir = build(true);
+    const map = ir.profile!;
+    assert.ok(map);
+    delete ir.profile;
+    for (const fn of ir.functions) {
+        delete fn.profileEntry;
+        for (const block of fn.blocks) {
+            delete block.profileLoop;
+            delete block.profileCallbacks;
+            if (block.terminator.kind === "branch")
+                delete block.terminator.profileGuard;
+            for (const op of block.operations)
+                if ("profile" in op) delete op.profile;
+        }
+    }
+    assert.deepEqual(ir, plain);
+    assert.equal(map.version, 1);
+    assert.deepEqual(
+        map.sites.filter((s) => s.kind === "entry").map((s) => s.owner),
+        plain.functions.map((_, i) => i),
+    );
+    for (const [i, site] of map.sites.entries()) {
+        assert.equal(site.id, i);
+        const block = plain.functions[site.owner]!.blocks.find(
+            (b) => b.id === site.block,
+        )!;
+        assert.ok(block);
+        if ("before" in site) assert.ok(site.before <= block.operations.length);
+        if ("to" in site) {
+            const t = block.terminator;
+            assert.ok(
+                (t.kind === "jump" && t.target === site.to) ||
+                    (t.kind === "branch" &&
+                        (t.yes === site.to || t.no === site.to)),
+            );
+        }
+    }
+    return map;
+}
+function profile(
+    source: string,
+    options: LowerOptions = {},
+    target: Target = "linux-x64",
+) {
+    return compare((enabled) =>
+        compileToIR(
+            source,
+            undefined,
+            undefined,
+            target,
+            enabled
+                ? { ...options, profile: true }
+                : Object.keys(options).length
+                  ? options
+                  : undefined,
+        ),
+    );
+}
+
+test("two inline sites keep UTF-16 call spans, inner origins and a shared target", () => {
+    const source =
+        "/*🚀*/ function run(g){return g(1)} run(first); run(second);";
+    const { sites } = profile(source);
+    const calls = sites.filter((s) => s.kind === "call" && s.owner === 0);
+    const clones = calls.filter((s) => s.inline.length);
+    assert.deepEqual(clones.map(slice(source)), ["g(1)", "g(1)"]);
+    assert.deepEqual(
+        clones.map((s) => slice(source)(s.inline[0]!)),
+        ["run(first)", "run(second)"],
+    );
+    assert.deepEqual(
+        clones.map((s) => s.inline[0]!.target),
+        [1, 1],
+    );
+    assert.deepEqual(
+        calls
+            .filter((s) => !s.inline.length)
+            .map((s) => s.kind === "call" && s.expected),
+        [1, 1],
+    );
+    assert.equal(sites.filter((s) => s.kind === "inline").length, 2);
+    assert.equal(sites.filter((s) => s.kind === "fallback").length, 2);
+    assert.deepEqual(
+        sites
+            .filter((s) => s.owner === 1 && s.kind === "call")
+            .map((s) => s.inline),
+        [[]],
+    );
+});
+
+test("provenance does not consume the caller growth budget", () => {
+    const calls = Array.from({ length: 100 }, () => "f(globalThis.n)").join(
+        ",",
+    );
+    const { sites } = profile(
+        "function f(x){return x*x+x*3-x/2+1} consume(" + calls + ")",
+    );
+    const hits = sites.filter((s) => s.kind === "inline");
+    assert.ok(hits.length > 0 && hits.length < 100);
+    assert.equal(
+        sites.filter((s) => s.kind === "call" && s.expected === 1).length,
+        100,
+    );
+});
+
+test("module digests and inline chains exclude host paths, names and text", () => {
+    const source = "import {secret} from './hidden.js'; secret(callback);";
+    const dependency = "export function secret(f){return f('sensitive');}";
+    function build(dir: string, body: string) {
+        const file = dir + "/entry.js";
+        return compare((profile) =>
+            compileModuleToIR(
+                source,
+                file,
+                {
+                    resolve: resolveRelative,
+                    read: (p) =>
+                        p === modulePath(dir + "/hidden.js") ? body : undefined,
+                },
+                "",
+                "linux-x64",
+                { inline: true, profile },
+            ),
+        );
+    }
+    const map = build("private_directory", dependency);
+    assert.deepEqual(map.digests, ["", source, dependency].map(digest));
+    assert.doesNotMatch(
+        JSON.stringify(map),
+        /secret|hidden|callback|sensitive|private_directory|entry\.js|[\\/]/,
+    );
+    assert.deepEqual(map, build("relocated", dependency));
+    assert.notEqual(
+        map.buildId,
+        build("relocated", dependency.replace("sensitive", "different"))
+            .buildId,
+    );
+    const clone = map.sites.find((s) => s.kind === "call" && s.inline.length)!;
+    assert.equal(clone.script, 2);
+    assert.equal(slice(dependency)(clone), "f('sensitive')");
+    assert.equal(clone.inline[0]!.script, 1);
+    assert.equal(slice(source)(clone.inline[0]!), "secret(callback)");
+    for (const s of map.sites)
+        assert.ok(s.end <= ["", source, dependency][s.script]!.length);
+});
+
+test("each guarded method candidate has one success and only the final miss falls back", () => {
+    const source =
+        "'use strict';const a={privateKey(x){return x()}},b={privateKey(x){return x(1)}};function run(o,g){return 1+o.privateKey(g)}";
+    const map = profile(source);
+    const hits = map.sites.filter((s) => s.kind === "inline");
+    assert.deepEqual(hits.map(slice(source)), [
+        "o.privateKey(g)",
+        "o.privateKey(g)",
+    ]);
+    assert.equal(new Set(hits.map((s) => s.target)).size, 2);
+    assert.deepEqual(
+        map.sites
+            .filter((s) => s.inline.length)
+            .map((s) => s.inline[0]!.target),
+        hits.map((s) => s.target),
+    );
+    const misses = map.sites.filter((s) => s.kind === "fallback");
+    assert.equal(misses.length, 1);
+    const miss = misses[0]!;
+    assert.ok(
+        miss.kind === "fallback" &&
+            map.sites.some(
+                (s) =>
+                    s.kind === "call" &&
+                    s.block === miss.to &&
+                    s.owner === miss.owner &&
+                    s.start === miss.start &&
+                    !s.inline.length,
+            ),
+    );
+    assert.doesNotMatch(JSON.stringify(map), /privateKey/);
+});
+
+const chain = "a.map(x=>x*2).filter(x=>x%3===0).reduce((s,x)=>s+x,0)";
+const pipeline = "function pipeline(a){return " + chain + "}";
+test("pipeline planning observes the fused loop, callback positions and original slow calls", () => {
+    const { sites } = profile(pipeline);
+    const callbacks = sites.filter((s) => s.kind === "inline");
+    assert.equal(callbacks.length, 3);
+    assert.ok(callbacks.every((s) => "before" in s));
+    assert.deepEqual(
+        callbacks.map(slice(pipeline)),
+        sites.filter((s) => s.kind === "call").map(slice(pipeline)),
+    );
+    assert.deepEqual(
+        sites.filter((s) => s.kind === "backedge").map(slice(pipeline)),
+        [chain],
+    );
+    assert.deepEqual(
+        sites.filter((s) => s.kind === "fallback").map(slice(pipeline)),
+        [chain],
+    );
+    const disabled = profile(pipeline, { arrayPipelines: false });
+    assert.ok(
+        disabled.sites.every((s) => s.kind === "call" || s.kind === "entry"),
+    );
+});
+
+test("versioned loops have distinct backedges and one generic entry", () => {
+    const loop = "for(let i=0;i<a.length;i++){s+=a[i]}";
+    const source = "function sum(a){let s=0;" + loop + "return s}";
+    const { sites } = profile(source);
+    const edges = sites.filter((s) => s.kind === "backedge");
+    assert.deepEqual(edges.map(slice(source)), [loop, loop]);
+    assert.equal(new Set(edges.map((s) => "to" in s && s.to)).size, 2);
+    assert.deepEqual(
+        sites.filter((s) => s.kind === "fallback").map(slice(source)),
+        [loop],
+    );
+});
+
+test("only surviving dominance backedges count, including multiple latches and threaded headers", () => {
+    const loop = "while(n--){if(n)continue;g()}";
+    const source = "function f(n){" + loop + " while(false){h()} }";
+    const { sites } = profile(source);
+    assert.deepEqual(
+        sites.filter((s) => s.kind === "backedge").map(slice(source)),
+        [loop, loop],
+    );
+    assert.deepEqual(
+        sites.filter((s) => s.kind === "call").map(slice(source)),
+        ["g()"],
+    );
+    for (const body of ["for(;;){g()}", "for(;;);", "do{g()}while(n--);"]) {
+        const text = "function f(n){" + body + "} f(1)";
+        const edges = profile(text).sites.filter((s) => s.kind === "backedge");
+        assert.deepEqual(edges.map(slice(text)), [body, body]);
+        assert.equal(
+            slice(text)(edges.find((s) => s.owner === 0)!.inline[0]!),
+            "f(1)",
+        );
+    }
+});
+
+test("scalar replacement retains the call miss and deferred property fallbacks", () => {
+    const source =
+        "function pair(n){return {x:n,y:n+1}}function run(n){const a=pair(n);return a.x+a.y} run(1)";
+    const { sites } = profile(source);
+    assert.deepEqual(
+        sites.filter((s) => s.kind === "fallback").map(slice(source)),
+        ["pair(n)", "a.x", "a.y"],
+    );
+});
+
+test("optional chains, spread, tagged templates and nested fallback calls retain their own spans", () => {
+    const source =
+        "fn?.()?.(); new C(...args); tag`abc`; response.end(JSON.stringify(data));";
+    assert.deepEqual(
+        profile(source)
+            .sites.filter((s) => s.kind === "call")
+            .map(slice(source)),
+        [
+            "fn?.()",
+            "fn?.()?.()",
+            "new C(...args)",
+            "tag`abc`",
+            "JSON.stringify(data)",
+            "response.end(JSON.stringify(data))",
+        ],
+    );
+});
+
+test("build IDs are reproducible and include effective options even when layout is unchanged", () => {
+    const source = "unknown(123n)";
+    const map = profile(source);
+    assert.match(map.buildId, /^[0-9a-f]{64}$/);
+    assert.deepEqual(
+        map,
+        profile(source, { inline: true, arrayPipelines: true }),
+    );
+    for (const other of [
+        profile(source, { inline: false }),
+        profile(source, { arrayPipelines: false }),
+        profile(source, {}, "win32-x64"),
+        profile("unknown(456n)"),
+    ]) {
+        assert.deepEqual(map.sites, other.sites);
+        assert.notEqual(map.buildId, other.buildId);
+    }
+});
+
+test("coverage, call statistics and explicit switches retain their lowering policy", () => {
+    const source = pipeline + " function f(){return 1} f();";
+    const saved = [
+        process.env.NONA_NO_INLINE,
+        process.env.NONA_NO_ARRAY_PIPELINES,
+    ];
+    try {
+        delete process.env.NONA_NO_INLINE;
+        delete process.env.NONA_NO_ARRAY_PIPELINES;
+        for (const mode of [
+            { callStats: true },
+            { coverage: { directory: "dir", url: "file:///test" } },
+        ]) {
+            const options = loweringOptions(mode);
+            assert.deepEqual(options, { inline: false, arrayPipelines: false });
+            const { sites } = profile(source, options);
+            assert.ok(
+                sites.every((s) => s.kind === "entry" || s.kind === "call"),
+            );
+        }
+        process.env.NONA_NO_INLINE = "1";
+        assert.deepEqual(loweringOptions({}), {
+            inline: false,
+            arrayPipelines: true,
+        });
+        assert.equal(
+            profile(source, loweringOptions({})).sites.filter(
+                (s) => s.kind === "inline",
+            ).length,
+            3,
+        );
+        delete process.env.NONA_NO_INLINE;
+        process.env.NONA_NO_ARRAY_PIPELINES = "1";
+        assert.deepEqual(loweringOptions({}), {
+            inline: true,
+            arrayPipelines: false,
+        });
+        assert.equal(
+            profile(source, loweringOptions({})).sites.filter(
+                (s) => s.kind === "inline",
+            ).length,
+            1,
+        );
+    } finally {
+        for (const [i, key] of [
+            "NONA_NO_INLINE",
+            "NONA_NO_ARRAY_PIPELINES",
+        ].entries())
+            if (saved[i] === undefined) delete process.env[key];
+            else process.env[key] = saved[i];
+    }
+});

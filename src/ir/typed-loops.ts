@@ -122,11 +122,8 @@ function successors(block: BlockIR): number[] {
     return out;
 }
 
-/** Natural loops by header, smallest first: the header and every block that reaches a back edge's source without passing it. */
-export function naturalLoops(
-    fn: FunctionIR,
-    byId: ReadonlyMap<number, BlockIR>,
-): { header: number; blocks: Set<number> }[] {
+/** Include handler edges in dominance, even for clients observing only normal edges. */
+function dominance(fn: FunctionIR, byId: ReadonlyMap<number, BlockIR>) {
     // Reverse post-order from the entry, then the iterative dominator sets of
     // Cooper, Harvey and Kennedy.
     const order: number[] = [],
@@ -183,6 +180,31 @@ export function naturalLoops(
             n = up;
         }
     };
+    return { order, rank, predecessors, dominates };
+}
+
+/** Reachable normal edges whose destination dominates their source. */
+export function backedges(
+    fn: FunctionIR,
+    byId: ReadonlyMap<number, BlockIR>,
+): Map<number, number[]> {
+    const { order, dominates } = dominance(fn, byId);
+    const edges = new Map<number, number[]>();
+    for (const id of order) {
+        const headers = [
+            ...new Set(terminatorTargets(byId.get(id)!.terminator)),
+        ].filter((h) => dominates(h, id));
+        if (headers.length) edges.set(id, headers);
+    }
+    return edges;
+}
+
+/** Natural loops by header, smallest first: the header and every block that reaches a back edge's source without passing it. */
+export function naturalLoops(
+    fn: FunctionIR,
+    byId: ReadonlyMap<number, BlockIR>,
+): { header: number; blocks: Set<number> }[] {
+    const { order, rank, predecessors, dominates } = dominance(fn, byId);
     const loops = new Map<number, Set<number>>();
     for (const id of order)
         for (const h of successors(byId.get(id)!)) {
@@ -573,7 +595,7 @@ function retarget(t: Terminator, m: (id: number) => number): Terminator {
 }
 
 /** The guarded copy of a loop and its guard block, in front of the header. */
-function version(fn: FunctionIR, plan: Plan): FunctionIR {
+function version(fn: FunctionIR, plan: Plan, headerBlock: BlockIR): FunctionIR {
     let slotCount = fn.slotCount,
         nextBlock = Math.max(...fn.blocks.map((b) => b.id)) + 1;
     const slotMap = new Map(plan.renamed.map((n) => [n, slotCount++]));
@@ -589,6 +611,7 @@ function version(fn: FunctionIR, plan: Plan): FunctionIR {
         const t = block.terminator;
         clones.push({
             id: blockMap.get(block.id)!,
+            ...(block.profileLoop ? { profileLoop: block.profileLoop } : {}),
             ...(block.exceptionTarget !== undefined
                 ? { exceptionTarget: block.exceptionTarget }
                 : {}),
@@ -643,6 +666,7 @@ function version(fn: FunctionIR, plan: Plan): FunctionIR {
         target: "rt.typedLoopGuard",
         arguments: args,
     });
+    const origin = headerBlock.profileLoop;
     const guardBlock: BlockIR = {
         id: guard,
         operations,
@@ -651,6 +675,9 @@ function version(fn: FunctionIR, plan: Plan): FunctionIR {
             condition: passed,
             yes: blockMap.get(plan.header)!,
             no: plan.header,
+            ...(origin
+                ? { profileGuard: { origin, fallback: "no" as const } }
+                : {}),
         },
     };
     const entry = (id: number) => (id === plan.header ? guard : id);
@@ -720,7 +747,7 @@ export function versionTypedLoops(fn: FunctionIR): FunctionIR {
         }
         if (!plan) break;
         const before = new Set(fn.blocks.map((b) => b.id));
-        fn = version(fn, plan);
+        fn = version(fn, plan, byId.get(plan.header)!);
         // The copy's blocks are not versioned again.
         for (const b of fn.blocks) if (!before.has(b.id)) tried.add(b.id);
     }

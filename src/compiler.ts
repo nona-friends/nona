@@ -186,6 +186,17 @@ function prunedModuleGraph(
     });
     return records;
 }
+/** Call-counting modes need the original calls. Attribution alone never changes these decisions. */
+export function loweringOptions(
+    options: Pick<CompileOptions, "coverage" | "callStats">,
+): LowerOptions {
+    const optimizeCalls = !options.coverage && !options.callStats;
+    return {
+        arrayPipelines: optimizeCalls && !process.env.NONA_NO_ARRAY_PIPELINES,
+        inline: optimizeCalls && !process.env.NONA_NO_INLINE,
+    };
+}
+
 /** Frontend and lowering for a module graph rooted at the entry source. */
 export function compileModuleToIR(
     source: string,
@@ -193,7 +204,7 @@ export function compileModuleToIR(
     host?: ModuleHost,
     scriptPrelude = "",
     target: Target = requireHostTarget(),
-    lowering: LowerOptions = { inline: true },
+    lowering: LowerOptions = {},
 ): ModuleIR {
     host ??= nodeModuleHost(target, { fileName, source });
     // The entry's createRequire table, as for the modules it imports.
@@ -219,7 +230,9 @@ export function compileModuleToIR(
     const main: Program = { ...script, module: true, source: scriptPrelude };
     const bound = inPhase("bind", () => bind(main, records));
     return {
-        ...inPhase("lower", () => lower(bound, lowering)),
+        ...inPhase("lower", () =>
+            lower(bound, { inline: true, ...lowering }, target),
+        ),
         runtimePrelude: true,
     };
 }
@@ -238,7 +251,7 @@ export function compileToIR(
     fileName?: string,
     host?: ModuleHost,
     target: Target = requireHostTarget(),
-    lowering: LowerOptions = { inline: true },
+    lowering: LowerOptions = {},
 ): ModuleIR {
     // A script entry that is CommonJS (or an ES module by its syntax) is
     // compiled as the module graph it starts.
@@ -297,7 +310,9 @@ export function compileToIR(
     if (!dynamic.length) {
         const bound = inPhase("bind", () => bind(script));
         return {
-            ...inPhase("lower", () => lower(bound, lowering)),
+            ...inPhase("lower", () =>
+                lower(bound, { inline: true, ...lowering }, target),
+            ),
             runtimePrelude: true,
         };
     }
@@ -320,7 +335,9 @@ export function compileToIR(
         bind({ ...script, scriptPath: path, scriptRequests }, records),
     );
     return {
-        ...inPhase("lower", () => lower(bound, lowering)),
+        ...inPhase("lower", () =>
+            lower(bound, { inline: true, ...lowering }, target),
+        ),
         runtimePrelude: true,
     };
 }
@@ -490,18 +507,7 @@ function compileOnTarget(
                 options.conditions,
                 options.onReadFile,
             );
-        // Coverage and call statistics count every call: no call is inlined.
-        // NONA_NO_INLINE=1 disables the inliner (#235) to measure its effect.
-        const lowering: LowerOptions = {
-            arrayPipelines:
-                !options.coverage &&
-                !options.callStats &&
-                !process.env.NONA_NO_ARRAY_PIPELINES,
-            inline:
-                !options.coverage &&
-                !options.callStats &&
-                !process.env.NONA_NO_INLINE,
-        };
+        const lowering = loweringOptions(options);
         const {
             result: { ir: loweredIR, agentIRs },
             usage,

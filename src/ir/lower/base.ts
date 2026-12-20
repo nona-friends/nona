@@ -5,7 +5,13 @@ import type {
     BoundProgram,
     BoundFunction,
 } from "../../frontend/bound.js";
-import type { BlockIR, Operation, Terminator } from "../model.js";
+import type { Span } from "../../source.js";
+import type {
+    BlockIR,
+    Operation,
+    ProfileOrigin,
+    Terminator,
+} from "../model.js";
 import { internalError } from "../../diagnostics.js";
 import type { FfiDeclarationIR } from "../model.js";
 export type WithReference = { found: number; object: number };
@@ -110,6 +116,16 @@ export abstract class LowererBase {
     protected select(b: BlockIR): void {
         this.current = b;
         this.terminated = false;
+    }
+    protected profileSpan?: Span;
+    protected origin(span: Span): ProfileOrigin {
+        const script = (this.fn?.module ?? this.moduleIndex ?? -1) + 1;
+        return { script, start: span.start, end: span.end, inline: [] };
+    }
+    protected loopHeader(): BlockIR {
+        const block = this.block();
+        if (this.profileSpan) block.profileLoop = this.origin(this.profileSpan);
+        return block;
     }
     protected emit(op: Operation): void {
         this.current.operations.push(op);

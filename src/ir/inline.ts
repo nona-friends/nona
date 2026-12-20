@@ -3,6 +3,7 @@ import type {
     FunctionIR,
     ModuleIR,
     Operation,
+    ProfileOrigin,
     Terminator,
 } from "./model.js";
 import { optimizeFunction } from "./optimize.js";
@@ -386,6 +387,18 @@ function inlineInto(
             };
             for (const [candidateIndex, callee] of candidates.entries()) {
                 const base = slotCount;
+                const clonedOrigin = (origin: ProfileOrigin): ProfileOrigin => {
+                    if (!site.profile) return origin;
+                    const { inline, ...span } = site.profile;
+                    return {
+                        ...origin,
+                        inline: [
+                            ...origin.inline,
+                            { ...span, target: callee.id },
+                            ...inline,
+                        ],
+                    };
+                };
                 slotCount += callee.slotCount;
                 maxArguments = Math.max(maxArguments, callee.maxArguments);
                 const frame: Frame = {
@@ -419,6 +432,17 @@ function inlineInto(
                         condition: guard,
                         yes: entry,
                         no: miss,
+                        ...(site.profile
+                            ? {
+                                  profileGuard: {
+                                      origin: site.profile,
+                                      inline: callee.id,
+                                      ...(miss === fallback
+                                          ? { fallback: "no" as const }
+                                          : {}),
+                                  },
+                              }
+                            : {}),
                     },
                 });
                 // Parameters from the arguments, declared locals undefined.
@@ -451,9 +475,12 @@ function inlineInto(
                     },
                 });
                 for (const b of callee.blocks) {
-                    const operations = b.operations.map((op) =>
-                        remap(op, frame)!,
-                    );
+                    const operations = b.operations.map((op) => {
+                        const copy = remap(op, frame)!;
+                        if ("profile" in copy && copy.profile)
+                            copy.profile = clonedOrigin(copy.profile);
+                        return copy;
+                    });
                     const t = b.terminator;
                     let terminator: Terminator;
                     switch (t.kind) {
@@ -491,6 +518,16 @@ function inlineInto(
                                 condition: frame.slot(t.condition),
                                 yes: ids.get(t.yes)!,
                                 no: ids.get(t.no)!,
+                                ...(t.profileGuard
+                                    ? {
+                                          profileGuard: {
+                                              ...t.profileGuard,
+                                              origin: clonedOrigin(
+                                                  t.profileGuard.origin,
+                                              ),
+                                          },
+                                      }
+                                    : {}),
                             };
                             break;
                         case "switch":
@@ -506,12 +543,16 @@ function inlineInto(
                     }
                     blocks.push({
                         id: ids.get(b.id)!,
+                        ...(b.profileLoop
+                            ? { profileLoop: clonedOrigin(b.profileLoop) }
+                            : {}),
                         ...handler,
                         operations,
                         terminator,
                     });
                 }
                 guardBlock = { ...block, id: miss, operations: [] };
+                delete guardBlock.profileLoop;
             }
             cold.push({
                 id: fallback,
@@ -524,6 +565,7 @@ function inlineInto(
                 id: join,
                 operations: block.operations.slice(index + 1),
             };
+            delete block.profileLoop;
         }
     }
     if (!inlined) return undefined;

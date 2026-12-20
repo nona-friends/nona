@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Preserve source locations through optimization and plan build-specific
+  profiling sites for calls, guarded paths and loop backedges
+  ([#743](https://github.com/nona-friends/nona/issues/743)).
+
 - Stabilize the fetch memory CI witness across allocator startup growth without
   changing its growth limit or retain-all control. Synchronize GTK file-filter
   navigation with popup visibility and verify the selected label. Allow bounded

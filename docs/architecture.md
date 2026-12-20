@@ -164,6 +164,46 @@ production compiler or Node/native and OS integration checks.
 
 A temporary defined once by a constant has no frame location: the code generator keeps its Value in read-only data. Blocks are emitted in IR order, and a jump or the last conditional jump of a branch to the block emitted next is left out. A strict equality with an `undefined`, `null`, Boolean or Number constant operand is an inline tag test (with `ucomisd` for Numbers) instead of a call to `rt.strictEquals`; when the result only decides the block's branch, the test jumps to the branch targets directly. `switch` cases with such constants benefit the same way.
 
+### Optimized profile site map
+
+With `profile: true` in the lowering options, `compileToIR` and
+`compileModuleToIR` return a version 1 `ModuleIR.profile` map. This is a
+compiler interface. It emits no counters. Coverage and call statistics
+still disable inlining and pipeline fusion. The profile lowerer records
+origins without adding operations or changing growth budgets. The planner
+runs after reoptimization, loop versioning and pipeline fusion. A pass
+that changes block or operation positions afterwards must rebuild the map.
+
+- `digests[script]` is SHA-256 of the UTF-8 program source seen by the
+  frontend. Script zero is the entry script or module graph's script
+  prelude. Modules follow in record order. Generated code uses the
+  frontend's source and spans, including CommonJS wrappers. Each
+  `[start, end)` range uses UTF-16 code units. The map contains no file
+  paths, source text, property names, code labels or addresses.
+- `sites[id]` identifies one physical occurrence. Target IDs are zero-based
+  function indices. `owner` identifies the enclosing compiled function.
+  The `entry` site for each owner describes its source. Cloned sites retain
+  their original range and an `inline` array of caller ranges and entered
+  target IDs, innermost first.
+- Within `block`, `before` is a zero-based operation position. A `call`
+  marks a JavaScript invocation, including spread and forwarded
+  construction. Its optional `expected` target is a static prediction.
+  Runtime helper calls are excluded. Fused callback `inline` sites also
+  use `before`, which may equal the operation count.
+- An edge site applies only on transfer from `block` to `to`. Each guarded
+  candidate has an `inline` success edge. Only the last miss reaches
+  the shared `fallback`. Other explicit IR guards include fused pipelines
+  and typed loops. A `backedge` is a normal edge whose destination dominates
+  its source, with handler edges considered for dominance. Each version
+  and each latch gets its own site.
+- Consumers must match `buildId` before interpreting IDs. It hashes the
+  compiler version, effective inlining, pipeline and module settings,
+  schema version, native target, ordered source digests and final sites.
+  It identifies the IR layout and does not authenticate a native binary.
+
+See [the planner](../src/ir/profile.ts) and
+[IR equivalence tests](../tests/profile-sites.test.ts).
+
 ### Numeric array pipelines
 
 [`src/ir/array-pipelines.ts`](../src/ir/array-pipelines.ts) owns the callback

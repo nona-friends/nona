@@ -403,6 +403,14 @@ export abstract class CallLowerer extends ClassLowerer {
             condition: nullish,
             yes: slow.id,
             no: done.id,
+            ...(this.profileSpan
+                ? {
+                      profileGuard: {
+                          origin: this.origin(this.profileSpan),
+                          fallback: "yes" as const,
+                      },
+                  }
+                : {}),
         });
         this.select(done);
         this.emit({ kind: "copy", dest: result, source: fast });
@@ -410,7 +418,10 @@ export abstract class CallLowerer extends ClassLowerer {
         this.select(slow);
         const text = this.slot(),
             value = this.slot();
+        const previous = this.profileSpan;
+        if (this.profileSpan) this.profileSpan = inner.span;
         this.invokeWithArguments(text, fn, { fixed: args }, jsonRef.object);
+        this.profileSpan = previous;
         this.invokeWithArguments(value, end, { fixed: [text] }, endRef.object);
         this.emit({ kind: "copy", dest: result, source: value });
         this.end({ kind: "jump", target: join.id });
@@ -497,7 +508,10 @@ export abstract class CallLowerer extends ClassLowerer {
                 if (link.optional) optionalCheck(callee);
                 const args = this.lowerArguments(link.arguments),
                     dest = this.slot();
+                const previous = this.profileSpan;
+                if (this.profileSpan) this.profileSpan = link.span;
                 this.invokeWithArguments(dest, callee, args, receiver);
+                this.profileSpan = previous;
                 state = { kind: "value", slot: dest };
             }
         }

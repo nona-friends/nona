@@ -164,7 +164,7 @@ export abstract class ExpressionLowerer extends ControlLowerer {
                 arguments: [undefinedValue],
                 receiver: iterator,
             });
-            const inspect = this.block(),
+            const inspect = this.loopHeader(),
                 yielded = this.block(),
                 dispatch = this.block(),
                 again = this.block(),
