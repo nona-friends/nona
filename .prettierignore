@@ -25,6 +25,8 @@ bench/awfy/vendor/
 bench/results/
 # Generated #721 measurement evidence: retain the driver's exact report bytes.
 bench/promise-evidence/*.json
+# Historical #732 smoke inputs and reports: retain exact measured source bytes.
+bench/json-plan-evidence/2026-12-20-smoke/
 # Written by scripts/snapshot-program-corpus.mjs
 programs/manifest.json
 programs/*/cases.json

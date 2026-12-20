@@ -11,12 +11,43 @@ Do not mark #732 accepted from these results.
 
 The comparison baseline is the unchanged commit
 `9446dc5ebfe888dfe67a9a26fe319f6454679c32`. Step 1 is
-`1252189e` (bounded serialization-local key plans); this step starts there. The
+`1252189e` (bounded serialization-local key plans). Integration resumes the
+preserved `e2924ea61ed50c962b1b71c021d3bed6eeb166b6` implementation. The
 measurement runner records the exact candidate commit, tree, tracked patch,
 fixture/tool hashes, Node version, CPU/OS and GitHub run/attempt in `identity.json`.
 The workflow checks out both revisions on the **same hosted Ubuntu x64 runner**,
 builds them sequentially, and uses the candidate's fixture source for both.
 It does not implement or adopt the independent #731 benchmark project.
+
+On 2026-12-20 GitHub readback confirmed the issue is open, its resumed `blocked`
+claim and `enhancement`, `complex`, `nona-agent` labels are intact, and its
+milestone is v0.43.0. The owner's [resume authorization](https://github.com/nona-friends/nona/issues/732#issuecomment-7888252407)
+and [coordinator's resumed status](https://github.com/nona-friends/nona/issues/732#issuecomment-7889113868)
+refer to this retained work. The Development timeline contains no linked PR,
+and no PR exists for `nona/issue-732`; no merged PR resolves the issue. PR label
+readback, hosted run identities and policy selection therefore remain pending
+the harness's authorized publication. This integration work does not push,
+open a PR, merge, prepare a release or start dependent work.
+
+Integration registers `json-plans` in the builtins suite, formats the interrupted
+authored files, and protects only the exact historical smoke directory from
+Prettier. Runtime review confirms that the invocation's 32/112-byte control
+record ends before its cleanup record, that the construction scratch holds all
+64 key/length pairs, and that no cache entry outlives its invocation or crosses
+output encodings. Per-member shape/slot checks, value conversion and exception
+cleanup retain the existing continuation without replaying user effects.
+
+The integration also counts shaped `Object.keys` reconstruction above the
+64-property fast-path limit; a zero in that boundary cell would otherwise hide
+the generic path's shape walk. Regression fixtures warm the layout twice before
+testing conversion-driven mutations, so reuse admission exercises an already
+admitted plan. The complete semantics comparison checks the Node exit status.
+UTF-16 regression output uses complete scalar-valued text (JSON escapes lone
+surrogates in keys/values); UTF-8 additionally uses the native hex encoder for
+exact bytes. Constructing a UTF-16 Buffer in JavaScript solely to render hex
+caused the original GC-stress test to time out at 180 seconds. Avoiding that
+test-only allocation loop preserves coverage; hosted verification still retains
+complete UTF-16LE and UTF-8 output files and compares every byte.
 
 ## Admission experiments and cache budget
 
@@ -24,11 +55,11 @@ It does not implement or adopt the independent #731 benchmark project.
 selector, included in the compiler's runtime-cache identity. It is not a runtime
 environment switch in generated executables. Unset means `first`.
 
-| Policy | Admission | Fixed control/tracking bytes | Native plan bound |
-| --- | --- | ---: | ---: |
-| disabled | Previous shaped/key-list paths, no plan allocation | 32 | 0 |
-| first | First eligible occurrence | 32 | 65,504 |
-| reuse | Second occurrence while remembered in an eight-shape FIFO | 112 | 65,424 |
+| Policy   | Admission                                                 | Fixed control/tracking bytes | Native plan bound |
+| -------- | --------------------------------------------------------- | ---------------------------: | ----------------: |
+| disabled | Previous shaped/key-list paths, no plan allocation        |                           32 |                 0 |
+| first    | First eligible occurrence                                 |                           32 |            65,504 |
+| reuse    | Second occurrence while remembered in an eight-shape FIFO |                          112 |            65,424 |
 
 Every invocation has at most four immutable plans and a **65,536-byte total
 requested cache budget**, including the fixed stack control/tracking above.
@@ -56,8 +87,10 @@ binaries omit them. Fields extend the existing diagnostic ABI by appending:
 - `jsonPlanMisses`: eligible lookup attempts without an existing plan, including
   disabled, deferred and rejected admission.
 - `jsonPlanShapeWalks`: key-order reconstruction passes in plan construction or
-  the previous shaped-key snapshot path. It excludes `toJSON` eligibility scans
-  and dictionary enumeration; it counts passes, not individual chain nodes.
+  the previous shaped-key snapshot path, including shaped `Object.keys` snapshots
+  above 64 properties. It excludes `toJSON` eligibility scans, shape
+  materialization, dictionary and Proxy enumeration; it counts passes, not
+  individual chain nodes.
 - `jsonPlanKeyQuotes`: actual key quote writes, both fragment construction and
   uncached keys, including keys later omitted. Value-string quoting is excluded.
 - `jsonPlanRetainedCurrent/Peak`: native plan payload plus fixed stack cache
@@ -152,7 +185,33 @@ candidate SHA here; do not substitute a baseline-only or smoke run.
 
 ## Local mechanical evidence (2026-12-20)
 
-Commands run in this Windows checkout:
+The resumed integration passed 18 targeted tests on Windows x64 with Node
+v26.9.0. All test files ran sequentially with GC stress enabled, affinity mask 3
+and BelowNormal priority. The final command was:
+
+```sh
+NONA_GC_STRESS_SCOPE=all node --test --test-concurrency=1 --test-name-pattern='JSON .*plan|#732|suite' bench/json-plans.test.mjs dist/tests/suites.test.js dist/tests/json-plans.test.js dist/tests/json-memory.test.js
+```
+
+This includes five benchmark-tool checks, five plan memory/cleanup tests, six
+admission/complete-output tests and two manifest checks. Both encodings match
+Node under disabled, first-use and reuse admission. Mutation fixtures warm the
+plan before user code, and the 63/64/65 boundary asserts builds, hits, quoting
+and shape-walk counts. Full suites and long measurements were not run locally.
+The log and source/output/image identities for each native/oracle execution are
+retained locally under `work/json-plans-local/validated-tests.log` and
+`work/json-plans-local/validated-executions/`; these are targeted validation,
+not hosted acceptance artifacts. `npm run build`, formatting of all authored
+changes and `npm run check:doc-links` also pass.
+
+Local staging/commit is blocked: Git cannot create `index.lock` in the shared
+Git directory outside this worker's writable checkout. The verified changes
+remain unstaged on the existing branch for the coordinator to commit before
+publishing. A handoff patch is retained at
+`work/json-plans-local/implementation.patch`. No PR or hosted run has been
+created by this worker.
+
+Earlier smoke commands in this checkout:
 
 ```sh
 npm run build
@@ -177,11 +236,11 @@ Windows GNU-time RSS. Its time/RSS/binary figures are not performance acceptance
 
 For 12 event records in UTF-16:
 
-| Policy | Builds | Hits | Misses | Key walks | Key quotes | Retained peak bytes | Native allocations |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| disabled | 0 | 0 | 12 | 12 | 72 | 32 | 5 |
-| first | 1 | 11 | 1 | 1 | 6 | 392 | 6 |
-| reuse | 1 | 10 | 2 | 2 | 12 | 472 | 6 |
+| Policy   | Builds | Hits | Misses | Key walks | Key quotes | Retained peak bytes | Native allocations |
+| -------- | -----: | ---: | -----: | --------: | ---------: | ------------------: | -----------------: |
+| disabled |      0 |    0 |     12 |        12 |         72 |                  32 |                  5 |
+| first    |      1 |   11 |      1 |         1 |          6 |                 392 |                  6 |
+| reuse    |      1 |   10 |      2 |         2 |         12 |                 472 |                  6 |
 
 At both 40 and 400 unique objects, UTF-16 retained peaks were 32 / 576 / 112
 bytes for disabled / first / reuse. Both encodings returned current cache bytes

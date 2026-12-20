@@ -122,7 +122,11 @@ export function emitMemoryDiagnostics(b: RuntimeBuilder): void {
         add(a, "managedAllocations", "r10");
         a.call(D + "event");
     });
-    for (const name of ["jsonPlanMisses", "jsonPlanShapeWalks", "jsonPlanKeyQuotes"])
+    for (const name of [
+        "jsonPlanMisses",
+        "jsonPlanShapeWalks",
+        "jsonPlanKeyQuotes",
+    ])
         preserving(b, name + ".inc", (a) => {
             a.load("r10", { rip: D + name });
             a.add("r10", 1);

@@ -79,7 +79,8 @@ export function emitJsonKeyPlans(b: RuntimeBuilder): void {
         a.cmp("rax", jsonPlanPropertyLimit);
         a.jcc("a", no);
         if (admission === "reuse") {
-            const observed = a.unique("observed"), scan = a.unique("seen");
+            const observed = a.unique("observed"),
+                scan = a.unique("seen");
             a.mov("r10", 0);
             a.lea("r11", { base: "rcx", disp: C.seen });
             a.label(scan);

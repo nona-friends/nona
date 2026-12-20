@@ -36,6 +36,9 @@ jobs:
                   if [[ '${{ github.event_name }}' == pull_request ]]; then
                     test '${{ contains(github.event.pull_request.labels.*.name, 'full-ci') }}' = true
                     test '${{ contains(github.event.pull_request.labels.*.name, 'gc-stress') }}' = true
+                    test '${{ contains(github.event.pull_request.labels.*.name, 'enhancement') }}' = true
+                    test '${{ contains(github.event.pull_request.labels.*.name, 'bug') || contains(github.event.pull_request.labels.*.name, 'documentation') }}' = false
+                    test '${{ github.event.pull_request.milestone.title }}' = v0.43.0
                   fi
                   mkdir -p work/json-plans-evidence
                   cp "$GITHUB_EVENT_PATH" work/json-plans-evidence/event.json

@@ -230,6 +230,7 @@
                 "json",
                 "json-bytes",
                 "json-memory",
+                "json-plans",
                 "structured-clone",
                 "intl",
                 "uri",

@@ -119,7 +119,9 @@ return the host allocator's cached pages to the OS.
 `json.ts` initializes an independent key-plan cache in each stringify state,
 including reentrant calls and direct UTF-8 byte serialization. The existing
 shaped-object path in `json-stringify.ts` admits plans on first use, for at most
-four shapes and at most 64 properties per plan. The aggregate requested storage
+four shapes and at most 64 properties per plan. First-use admission remains
+provisional until the [hosted comparison](issue-732-json-plans.md) selects a
+policy; it is not a performance acceptance claim. The aggregate requested storage
 is at most 65,536 bytes: 32 bytes of stack cache control, a 32-byte native header
 per plan, 32 bytes per member, and each quoted key-plus-colon fragment padded to
 an eight-byte boundary. Host allocator bookkeeping, the existing serialization
@@ -127,6 +129,14 @@ frames and output buffers are outside this cache budget. Oversized plans,
 allocation failure and cache pressure use the previous shaped/key-list paths.
 The construction helper also uses fixed stack scratch for at most 64 key/length
 pairs; it does not retain storage proportional to a stream of unique shapes.
+
+The private compile-time `NONA_JSON_PLAN_ADMISSION=disabled|first|reuse`
+experiment is part of the compiler runtime-cache identity. `first` is the
+default and uses the 32-byte control record above. `reuse` adds an eight-shape
+FIFO and cursor, with 112 fixed bytes in total charged to the same 65,536-byte
+budget. `disabled` retains only 32 control bytes and allocates no plans. The
+invocation's output encoding is fixed even if its UTF-16 builder temporarily
+packs Latin-1 units; a plan never crosses invocation or encoding boundaries.
 
 Each plan has one exact-size `HeapAlloc` allocation. Entries are immutable and
 never evicted or overwritten before invocation cleanup, so their entire lifetime
@@ -154,8 +164,11 @@ clears builds/hits/peak while retaining the current live byte count. The
 [JSON memory tests](../tests/json-memory.test.ts) verify reuse, entry and byte
 bounds under unique-shape streams, explicit collection between uses, Latin-1
 promotion and cleanup after recursive/caught exceptions. Admission-policy and
-comparative performance measurements remain a separate step of
-[#732](https://github.com/nona-friends/nona/issues/732).
+comparative performance acceptance remain pending the final source revision's
+hosted runs; the [evidence protocol](issue-732-json-plans.md) identifies the
+unchanged baseline, required artifacts and remaining gates. The
+[admission tests](../tests/json-plans.test.ts) check all three policies,
+including the 63/64/65-property boundary, and compare both encodings with Node.
 
 ### Output builders
 

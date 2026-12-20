@@ -49,50 +49,128 @@ export function summarize(values) {
     if (!values.length || values.some((v) => !Number.isFinite(v) || v < 0))
         throw new Error("invalid samples");
     const sorted = [...values].sort((a, b) => a - b);
-    const median = (sorted[Math.floor((sorted.length - 1) / 2)] + sorted[Math.floor(sorted.length / 2)]) / 2;
+    const median =
+        (sorted[Math.floor((sorted.length - 1) / 2)] +
+            sorted[Math.floor(sorted.length / 2)]) /
+        2;
     const mean = values.reduce((a, b) => a + b, 0) / values.length;
-    const sd = Math.sqrt(values.reduce((s, v) => s + (v - mean) ** 2, 0) / values.length);
-    return { n: values.length, median, min: sorted[0], max: sorted.at(-1), mean, sd, cv: mean ? sd / mean : 0 };
+    const sd = Math.sqrt(
+        values.reduce((s, v) => s + (v - mean) ** 2, 0) / values.length,
+    );
+    return {
+        n: values.length,
+        median,
+        min: sorted[0],
+        max: sorted.at(-1),
+        mean,
+        sd,
+        cv: mean ? sd / mean : 0,
+    };
 }
 
 // Investigation threshold only; does not establish acceptance or significance.
 export function compare(before, after) {
-    const b = summarize(before), a = summarize(after);
+    const b = summarize(before),
+        a = summarize(after);
     const change = a.median / b.median - 1;
     const noise = Math.max(0.03, 2 * Math.max(b.cv, a.cv));
-    return { before: b, after: a, change, noise, investigate: change > noise, improvement: change < -noise };
+    return {
+        before: b,
+        after: a,
+        change,
+        noise,
+        investigate: change > noise,
+        improvement: change < -noise,
+    };
 }
 
 export function validateDiagnostics(rows) {
     for (const row of rows) {
         if (!policies.includes(row.variant)) continue;
         const c = row.metrics.counters;
-        if (c.jsonPlanCurrent !== 0 || c.jsonPlanRetainedCurrent !== 0 || c.builderCurrent !== 0 ||
-            !(c.jsonPlanRetainedPeak >= 0 && c.jsonPlanRetainedPeak <= 65536) || c.nativeAllocations < c.jsonPlanBuilds)
-            throw new Error("Cache budget, allocation accounting or cleanup failed");
+        if (
+            c.jsonPlanCurrent !== 0 ||
+            c.jsonPlanRetainedCurrent !== 0 ||
+            c.builderCurrent !== 0 ||
+            !(c.jsonPlanRetainedPeak >= 0 && c.jsonPlanRetainedPeak <= 65536) ||
+            c.nativeAllocations < c.jsonPlanBuilds
+        )
+            throw new Error(
+                "Cache budget, allocation accounting or cleanup failed",
+            );
         if (row.name.startsWith("events-")) {
-            const n = Number(row.name.slice(7)), disabled = row.variant === "disabled", first = row.variant === "first";
-            if (c.jsonPlanBuilds !== (disabled ? 0 : 1) || c.jsonPlanHits !== (disabled ? 0 : n - (first ? 1 : 2)) ||
+            const n = Number(row.name.slice(7)),
+                disabled = row.variant === "disabled",
+                first = row.variant === "first";
+            if (
+                c.jsonPlanBuilds !== (disabled ? 0 : 1) ||
+                c.jsonPlanHits !== (disabled ? 0 : n - (first ? 1 : 2)) ||
                 c.jsonPlanMisses !== (disabled ? n : first ? 1 : 2) ||
-                c.jsonPlanShapeWalks !== (disabled ? n : first ? 1 : 2) || c.jsonPlanKeyQuotes !== (disabled ? n * 6 : first ? 6 : 12))
-                throw new Error("Repeated event metadata was not reused as expected");
+                c.jsonPlanShapeWalks !== (disabled ? n : first ? 1 : 2) ||
+                c.jsonPlanKeyQuotes !== (disabled ? n * 6 : first ? 6 : 12)
+            )
+                throw new Error(
+                    "Repeated event metadata was not reused as expected",
+                );
+        }
+        const boundary = /^width-(\d+)-(63|64|65)$/.exec(row.name);
+        if (boundary) {
+            const [, count, width] = boundary;
+            const n = Number(count),
+                w = Number(width),
+                enabled = row.variant !== "disabled" && w <= 64,
+                uses = row.variant === "first" ? 1 : 2;
+            if (
+                c.jsonPlanBuilds !== (enabled ? 1 : 0) ||
+                c.jsonPlanHits !== (enabled ? n - uses : 0) ||
+                c.jsonPlanKeyQuotes !== w * (enabled ? uses : n) ||
+                c.jsonPlanShapeWalks !== (enabled ? uses : n)
+            )
+                throw new Error("Unexpected property-boundary plan reuse");
         }
     }
-    for (const encoding of ["utf16", "utf8"]) for (const policy of policies) {
-        const stream = rows.filter(r => r.encoding === encoding && r.variant === policy && /^unique-\d+$/.test(r.name));
-        if (new Set(stream.map(r => r.metrics.counters.jsonPlanRetainedPeak)).size > 1)
-            throw new Error("Unique-shape cache did not plateau");
-        if (stream.some(r => r.metrics.counters.jsonPlanBuilds !== (policy === "first" ? 4 : 0)))
-            throw new Error("Unexpected unique-shape admission");
-    }
+    for (const encoding of ["utf16", "utf8"])
+        for (const policy of policies) {
+            const stream = rows.filter(
+                (r) =>
+                    r.encoding === encoding &&
+                    r.variant === policy &&
+                    /^unique-\d+$/.test(r.name),
+            );
+            if (
+                new Set(
+                    stream.map((r) => r.metrics.counters.jsonPlanRetainedPeak),
+                ).size > 1
+            )
+                throw new Error("Unique-shape cache did not plateau");
+            if (
+                stream.some(
+                    (r) =>
+                        r.metrics.counters.jsonPlanBuilds !==
+                        (policy === "first" ? 4 : 0),
+                )
+            )
+                throw new Error("Unexpected unique-shape admission");
+        }
 }
 
 export function programSource({ encoding, mode, fields = [], node = false }) {
-    if (!["utf16", "utf8"].includes(encoding) || !["timing", "verify", "diagnostic"].includes(mode))
+    if (
+        !["utf16", "utf8"].includes(encoding) ||
+        !["timing", "verify", "diagnostic"].includes(mode)
+    )
         throw new Error("invalid program mode");
-    const imports = `import {writeFileSync} from 'node:fs';\nimport {Buffer} from 'node:buffer';\n` +
-        (encoding === "utf8" && !node ? "import {stringifyToBuffer} from 'nona:json';\n" : "");
-    const serialize = encoding === "utf16" ? "JSON.stringify(value)" : node ? "Buffer.from(JSON.stringify(value))" : "stringifyToBuffer(value)";
+    const imports =
+        `import {writeFileSync} from 'node:fs';\nimport {Buffer} from 'node:buffer';\n` +
+        (encoding === "utf8" && !node
+            ? "import {stringifyToBuffer} from 'nona:json';\n"
+            : "");
+    const serialize =
+        encoding === "utf16"
+            ? "JSON.stringify(value)"
+            : node
+              ? "Buffer.from(JSON.stringify(value))"
+              : "stringifyToBuffer(value)";
     const diagnostic = `
 const native=globalThis.__nonaMemoryDiagnostic;
 if(!native)throw new Error('diagnostics missing');
@@ -118,5 +196,9 @@ const elapsedMs=performance.now()-start;
 console.log(JSON.stringify({elapsedMs,iterations,perCallMs:elapsedMs/iterations,units:output.length}));
 `;
     const verify = `const output=${serialize};\nwriteFileSync('output.bin',${encoding === "utf16" ? "Buffer.from(output,'utf16le')" : "output"});\nconsole.log(output.length);\n`;
-    return imports + fixtureSource + (mode === "timing" ? timing : mode === "verify" ? verify : diagnostic);
+    return (
+        imports +
+        fixtureSource +
+        (mode === "timing" ? timing : mode === "verify" ? verify : diagnostic)
+    );
 }

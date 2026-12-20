@@ -157,7 +157,11 @@ replace that value without invalidating key metadata or hiding its effects.
 Accessors, Proxies and dictionary-mode objects keep their existing generic
 paths. [String tests](../tests/json.test.ts) and
 [byte tests](../tests/json-bytes.test.ts) compare these cases with Node under
-GC stress, including alternating shapes and recursive cache pressure.
+GC stress, including alternating shapes and recursive cache pressure. The
+[admission tests](../tests/json-plans.test.ts) compare complete UTF-16 and UTF-8
+outputs with Node under disabled, first-use and reuse admission, including
+63/64/65-property objects. The provisional default is first use; key eligibility
+and all per-value guards are identical under each policy.
 
 ## Leaving shaped mode
 

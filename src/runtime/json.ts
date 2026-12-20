@@ -1,4 +1,10 @@
-import { RuntimeBuilder, slot, failIf, jsonBufferOptions, jsonPlanOptions } from "./abi.js";
+import {
+    RuntimeBuilder,
+    slot,
+    failIf,
+    jsonBufferOptions,
+    jsonPlanOptions,
+} from "./abi.js";
 import { emitJsonBuilder, JsonBuilderLayout } from "./json-builder.js";
 import { jsonPlanState } from "./json-key-plans.js";
 import {
@@ -902,7 +908,11 @@ export function emitJson(b: RuntimeBuilder): void {
                 // Fixed admission tracking is charged to the same cache bound.
                 const { controlBytes } = jsonPlanOptions();
                 const cleanup = 248 + controlBytes - 32;
-                for (let offset = jsonPlanState.head; offset < jsonPlanState.head + controlBytes; offset += 8)
+                for (
+                    let offset = jsonPlanState.head;
+                    offset < jsonPlanState.head + controlBytes;
+                    offset += 8
+                )
                     a.store(slot(112 + offset), "rax");
                 a.mov("rax", controlBytes);
                 a.store(slot(112 + jsonPlanState.bytes), "rax");

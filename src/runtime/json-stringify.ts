@@ -763,7 +763,8 @@ export function emitJsonStringify(b: RuntimeBuilder): void {
                 a.store(slot(192), "r10");
                 a.jmp(filled);
                 a.label(uncached);
-                if (b.memoryDiagnostics) a.call("rt.memdiag.jsonPlanShapeWalks.inc");
+                if (b.memoryDiagnostics)
+                    a.call("rt.memdiag.jsonPlanShapeWalks.inc");
                 a.load("rax", slot(288));
                 a.mov("r10", 2);
                 a.store(slot(192), "r10");
@@ -785,6 +786,24 @@ export function emitJsonStringify(b: RuntimeBuilder): void {
                 a.jmp(loop);
             }
             a.label(listKeys);
+            if (b.memoryDiagnostics) {
+                // Object.keys still reconstructs a shaped key list above the
+                // direct-path width limit. Count that pass too; dictionary and
+                // Proxy enumeration are outside this shape-walk metric.
+                const genericKeys = a.unique("genericKeyList");
+                a.load("r10", slot(72));
+                a.load("rax", { base: "r10", disp: O.kind });
+                a.test("rax", "rax");
+                a.jcc("ne", genericKeys);
+                a.load("rax", { base: "r10", disp: O.shape });
+                a.test("rax", "rax");
+                a.jcc("e", genericKeys);
+                a.load("rax", { base: "r10", disp: O.elements });
+                a.test("rax", "rax");
+                a.jcc("ne", genericKeys);
+                a.call("rt.memdiag.jsonPlanShapeWalks.inc");
+                a.label(genericKeys);
+            }
             a.lea("rcx", slot(144));
             a.mov("rdx", 1);
             a.lea("r8", slot(64));

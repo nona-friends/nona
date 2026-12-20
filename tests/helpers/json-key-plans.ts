@@ -45,7 +45,10 @@ for(const mode of ['prototype','delete','getter','replace']){
         if(mode==='replace')o.later={toJSON(){effects.push('replacement');return 8}};
         return undefined;
     }},later:later,tail:9};
-    console.log(serialize([o,o]),effects.join('|'));
+    // Two prior uses admit this key plan even with reuse admission, before
+    // observable conversion mutates a later member of the same layout.
+    const warm={head:0,later:0,tail:0};
+    console.log(serialize([warm,warm,o,o]),effects.join('|'));
 }
 // Global prototype changes must affect a later same-shape value in this call.
 const protoRows=[{head:{toJSON(){Object.prototype.toJSON=function(){return 'inherited'};return 1}},tail:2},{head:3,tail:4}];
