@@ -1,7 +1,7 @@
 import type * as A from "./ast.js";
 import type { Span } from "../source.js";
 import { lex } from "./lexer.js";
-import { parse } from "./parser.js";
+import { parseGenerated as parse } from "./parser.js";
 import { bind } from "./binder.js";
 import { boundNames, collectDeclarations } from "./declarations.js";
 import {

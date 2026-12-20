@@ -114,14 +114,7 @@ export function generate(
         const error = profileOptionError(options);
         if (error || !module.profile)
             throw new Error(error ?? "Missing optimized profile map");
-        const reads: ProfileRead[] = [];
-        return addProfile(
-            module,
-            generateImage(module, options, reads),
-            options.profile,
-            options.propertyCache,
-            reads,
-        );
+        return generateImage(module, options);
     }
     if (!options.callStats && !options.coverage)
         return addReadCacheReport(
@@ -222,8 +215,8 @@ function generateImage(
         profile?: ProfileOptions;
         listing?: boolean;
     } = {},
-    reads: ProfileRead[] = [],
 ): NativeProgram {
+    const reads: ProfileRead[] = [];
     const userGlobalCount = module.globalCount;
     const rejectionPolicy = options.unhandledRejections ?? "throw";
     // Syntax helper parts follow the calls of the program's IR (#278), also
@@ -1267,11 +1260,21 @@ function generateImage(
         entry.ret();
         finish(entry, "entry", entryFrame, p);
     }
-    return {
+    const program: NativeProgram = {
         fragments,
         imports: runtime.imports,
         entry: "entry",
         functions,
         ...(assembly !== undefined ? { assembly } : {}),
     };
+    return options.profile
+        ? addProfile(
+              module,
+              program,
+              options.profile,
+              link,
+              options.propertyCache,
+              reads,
+          )
+        : program;
 }

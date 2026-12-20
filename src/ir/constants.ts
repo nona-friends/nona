@@ -365,7 +365,13 @@ export function foldConstants(fn: FunctionIR): FunctionIR {
         const terminator: Terminator =
             taken === undefined || t.kind !== "branch"
                 ? t
-                : { kind: "jump", target: taken ? t.yes : t.no };
+                : {
+                      kind: "jump",
+                      target: taken ? t.yes : t.no,
+                      ...(t.profileEdges
+                          ? { profileEdges: t.profileEdges }
+                          : {}),
+                  };
         if (terminator !== t) blockChanged = true;
         if (!blockChanged) return block;
         rewritten = true;

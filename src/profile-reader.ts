@@ -3,6 +3,9 @@ import { readFileSync, statSync } from "node:fs";
 import type { ProfileSpan } from "./ir/model.js";
 import {
     diagnosticLayoutId,
+    maxProfileBytes,
+    nativeBuildId,
+    type NativeProfileMap,
     type ProfileDiagnostics,
     type ProfileMap,
     type ProfileSite,
@@ -14,7 +17,6 @@ import {
 import { getTarget } from "./target.js";
 import { nonaVersion } from "./version.js";
 
-const maxBytes = 64 * 1024 * 1024;
 const unknown = 0xffffffff;
 
 interface Counter {
@@ -51,7 +53,8 @@ function verifyIdentity({
     digests,
     sites,
     buildId,
-}: ProfileMap) {
+    nativeTargets,
+}: NativeProfileMap) {
     const suffix = JSON.stringify({ version, target, digests, sites }).slice(1);
     for (const inline of [true, false])
         for (const arrayPipelines of [true, false])
@@ -60,13 +63,11 @@ function verifyIdentity({
                     nonaVersion,
                     options: { inline, arrayPipelines, module },
                 }).slice(0, -1);
-                if (
-                    createHash("sha256")
-                        .update(prefix + ",")
-                        .update(suffix)
-                        .digest("hex") === buildId
-                )
-                    return;
+                const irId = createHash("sha256")
+                    .update(prefix + ",")
+                    .update(suffix)
+                    .digest("hex");
+                if (nativeBuildId(irId, nativeTargets) === buildId) return;
             }
     throw new Error(
         "Profile build ID does not match the map. Use the reader from the compiler build that produced it.",
@@ -155,7 +156,7 @@ function validateSites(map: ProfileMap) {
 }
 
 function parseMap(bytes: Uint8Array, capacity: number, expected?: string) {
-    let raw: ProfileMap & {
+    let raw: NativeProfileMap & {
         diagnostics?: ProfileDiagnostics & { layoutId: string };
     };
     try {
@@ -167,7 +168,15 @@ function parseMap(bytes: Uint8Array, capacity: number, expected?: string) {
     }
     fields(
         raw,
-        ["version", "target", "digests", "sites", "buildId", "diagnostics"],
+        [
+            "version",
+            "target",
+            "digests",
+            "sites",
+            "buildId",
+            "nativeTargets",
+            "diagnostics",
+        ],
         "map",
     );
     const { diagnostics, ...map } = raw;
@@ -180,7 +189,8 @@ function parseMap(bytes: Uint8Array, capacity: number, expected?: string) {
         "invalid source digests",
     );
     check(
-        digest(map.buildId) &&
+        digest(map.nativeTargets) &&
+            digest(map.buildId) &&
             (expected === undefined || map.buildId === expected),
         "missing or mismatched build ID",
     );
@@ -248,7 +258,7 @@ function validTarget(site: ProfileSite, target: number, functions: number) {
 /** Decode a complete file. A successful read can still report counter loss. */
 export function decodeProfile(bytes: Uint8Array, expectedBuildId?: string) {
     check(
-        bytes.length >= 16 && bytes.length <= maxBytes,
+        bytes.length >= 16 && bytes.length <= maxProfileBytes,
         "truncated header or file exceeds 64 MiB",
     );
     const data = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
@@ -353,7 +363,7 @@ export function readProfile(path: string, expectedBuildId?: string): Profile {
     let bytes;
     try {
         const stat = statSync(path);
-        if (!stat.isFile() || stat.size > maxBytes) throw new Error();
+        if (!stat.isFile() || stat.size > maxProfileBytes) throw new Error();
         bytes = readFileSync(path);
     } catch {
         throw new Error(

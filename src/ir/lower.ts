@@ -1,3 +1,5 @@
+import { generatedSource } from "../frontend/parser.js";
+import type { Span } from "../source.js";
 import type * as A from "../frontend/ast.js";
 import type { BoundProgram } from "../frontend/bound.js";
 import type {
@@ -114,9 +116,23 @@ export function lower(
               (ast) => sourceDigest(ast.source ?? ""),
           )
         : undefined;
+    const generated = new Map<string, number>();
+    function profileLocation(span: Span, script: number) {
+        const text = generatedSource(span);
+        if (text !== undefined) {
+            let index = generated.get(text);
+            if (index === undefined) {
+                index = digests!.push(sourceDigest(text)) - 1;
+                generated.set(text, index);
+            }
+            script = index;
+        }
+        return { script, start: span.start, end: span.end };
+    }
     const FunctionLowerer = options.profile ? ProfileLowerer : Lowerer;
     const templateCaches = {
         next: bound.globals.length,
+        profileLocation: digests ? profileLocation : undefined,
         ffi: [] as FfiDeclarationIR[],
     };
     const functions = [
@@ -158,11 +174,12 @@ export function lower(
         for (const [i, module] of bound.modules.entries()) {
             for (const getter of module.getters)
                 getterScripts.set(getter.index, module.record.index + 1);
-            functions[1 + bound.modules.length + i]!.profileEntry = {
-                script: module.record.index + 1,
-                start: 0,
-                end: module.record.ast.span.end,
-            };
+            const entry = profileLocation(
+                module.record.ast.span,
+                module.record.index + 1,
+            );
+            functions[1 + i]!.profileEntry = entry;
+            functions[1 + bound.modules.length + i]!.profileEntry = entry;
         }
     }
     // Source ranges for coverage (V8 reports the script itself as an unnamed function).
@@ -186,13 +203,11 @@ export function lower(
         const lowered = new FunctionLowerer(bound, f, templateCaches).run(
             f.declaration.body.body,
         );
-        const script = getterScripts?.get(f.index);
-        if (script !== undefined)
-            lowered.profileEntry = {
-                script,
-                start: f.declaration.span.start,
-                end: f.declaration.span.end,
-            };
+        if (digests)
+            lowered.profileEntry = profileLocation(
+                f.declaration.span,
+                getterScripts?.get(f.index) ?? (f.module ?? -1) + 1,
+            );
         functions.push({
             ...lowered,
             source: {
@@ -364,7 +379,9 @@ class Lowerer extends EntryLowerer {
  * Lowering a nested argument or a statement must restore the caller's span. */
 class ProfileLowerer extends Lowerer {
     protected override profileSpan =
-        this.fn?.declaration.span ?? this.bound.ast.span;
+        this.fn?.declaration.span ??
+        this.bound.modules?.[this.moduleIndex ?? -1]?.record.ast.span ??
+        this.bound.ast.span;
 
     protected override expression(
         e: A.Expression,

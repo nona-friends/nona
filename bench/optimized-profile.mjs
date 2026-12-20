@@ -12,6 +12,7 @@ import {
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
+    compile,
     compileModuleToIR,
     loweringOptions,
     modulePath,
@@ -71,6 +72,7 @@ function plan(name) {
         delete fn.profileEntry;
         for (const block of fn.blocks) {
             delete block.profileLoop;
+            delete block.terminator.profileEdges;
             delete block.profileCallbacks;
             if (block.terminator.kind === "branch")
                 delete block.terminator.profileGuard;
@@ -80,12 +82,21 @@ function plan(name) {
     }
     assert.deepEqual(ir, plain, "Profile changed optimized workload IR");
     const known = sourceLabels(name);
-    const sources = ir.scripts.map(
-        (path) => known.find((f) => modulePath(f) === path) ?? null,
+    const sources = map.digests.map(
+        (_, i) => known.find((f) => modulePath(f) === ir.scripts[i]) ?? null,
     );
+    // The final ID also depends on the native target table. Plan it in
+    // this untimed process, independently of the measured CLI builds.
+    const result = compile(source, {
+        fileName: file,
+        module: true,
+        target,
+        profile: { directory: "." },
+    });
+    assert.ok(result.ok && result.profileBuildId);
     console.log(
         json({
-            buildId: map.buildId,
+            buildId: result.profileBuildId,
             digests: map.digests,
             sources,
             ordinaryIR: hash(json(plain)),

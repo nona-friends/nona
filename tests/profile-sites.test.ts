@@ -6,7 +6,10 @@ import {
     compileToIR,
     loweringOptions,
     modulePath,
+    nodeModuleHost,
 } from "../src/compiler.js";
+import { withBuiltinModules } from "../src/frontend/builtin-modules.js";
+import { generatedSource } from "../src/frontend/parser.js";
 import { resolveRelative } from "../src/frontend/modules.js";
 import type { LowerOptions } from "../src/ir/lower.js";
 import type { ModuleIR, ProfileSpan } from "../src/ir/model.js";
@@ -31,6 +34,7 @@ function compare(build: (profile: boolean) => ModuleIR): ProfileMap {
         delete fn.profileEntry;
         for (const block of fn.blocks) {
             delete block.profileLoop;
+            delete block.terminator.profileEdges;
             delete block.profileCallbacks;
             if (block.terminator.kind === "branch")
                 delete block.terminator.profileGuard;
@@ -81,6 +85,107 @@ function profile(
         ),
     );
 }
+
+function checkSpans(map: ProfileMap, sources: string[]) {
+    assert.deepEqual(map.digests, sources.map(digest));
+    return map.sites.map((site) => {
+        for (const { script, start, end } of [site, ...site.inline]) {
+            assert.ok(
+                start >= 0 && start <= end && end <= sources[script]!.length,
+                JSON.stringify(site),
+            );
+        }
+        return slice(sources[site.script]!)(site);
+    });
+}
+
+test("literal eval and Function retain the source of every site and inline frame", () => {
+    for (const [source, generated] of [
+        ['eval("g(1)")', "(function(){\ng(1)\n})"],
+        [
+            'Function("return g(1)")()',
+            "(function anonymous(\n) {\nreturn g(1)\n})",
+        ],
+    ] as const) {
+        const map = profile(source);
+        const text = checkSpans(map, [source, generated]);
+        assert.ok(
+            map.sites.some(
+                (s) =>
+                    s.kind === "call" &&
+                    s.script === 1 &&
+                    text[s.id] === "g(1)",
+            ),
+        );
+        if (source.startsWith("eval"))
+            assert.ok(
+                map.sites.some(
+                    (s) =>
+                        s.script === 1 &&
+                        s.inline.some(
+                            (frame) =>
+                                frame.script === 0 &&
+                                slice(source)(frame) === source,
+                        ),
+                ),
+            );
+    }
+});
+
+test("CommonJS factory header and wrapped body use separate sources", () => {
+    const fileName = "private.cjs",
+        source = "module.exports=g(1)";
+    const target = "linux-x64";
+    const map = compare((profile) =>
+        compileToIR(source, fileName, undefined, target, {
+            profile,
+            profileReads: profile,
+        }),
+    );
+    const host = nodeModuleHost(target, { fileName, source });
+    const path = modulePath(fileName);
+    const factory = host.program(path + "?commonjs")!;
+    const header = generatedSource(factory.span)!;
+    assert.match(header, /__nona_cjs_define/);
+    const text = checkSpans(map, [
+        "",
+        host.mainSource(path),
+        factory.source!,
+        withBuiltinModules(host, target).read("nona:internal/commonjs")!,
+        header,
+    ]);
+    assert.ok(map.sites.some((s) => s.script === 2 && text[s.id] === "g(1)"));
+    assert.ok(
+        map.sites.some((s) => s.script === 4 && text[s.id] === "new Map([])"),
+    );
+    assert.doesNotMatch(JSON.stringify(map), /private.cjs|__nona_cjs_define/);
+});
+
+test("threading nested headers keeps the loop of each transferred edge", () => {
+    const inner = "while(n<0)n++;";
+    const outer = "do {" + inner + " n--}while(n>0);";
+    for (const source of [
+        "let n=3; " + outer,
+        "function f(n){" + outer + "} f(3);",
+    ]) {
+        const map = profile(source);
+        const texts = checkSpans(map, [source]);
+        const edges = map.sites.filter((s) => s.kind === "backedge");
+        for (const owner of source.startsWith("let") ? [0] : [0, 1]) {
+            const pair = edges.filter((s) => s.owner === owner);
+            assert.deepEqual(
+                pair.map((s) => texts[s.id]),
+                [inner, outer],
+            );
+            assert.equal(new Set(pair.map((s) => "to" in s && s.to)).size, 1);
+            if (owner === 0 && source.startsWith("function"))
+                assert.deepEqual(
+                    pair.map((s) => slice(source)(s.inline[0]!)),
+                    ["f(3)", "f(3)"],
+                );
+        }
+    }
+});
 
 test("two inline sites keep UTF-16 call spans, inner origins and a shared target", () => {
     const source =

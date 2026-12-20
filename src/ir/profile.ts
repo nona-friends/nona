@@ -37,6 +37,17 @@ export interface ProfileMap {
     sites: ProfileSite[];
 }
 
+export const maxProfileBytes = 64 * 1024 * 1024;
+
+export interface NativeProfileMap extends ProfileMap {
+    /** Digest of the linked target IDs and their code identities. */
+    nativeTargets: string;
+}
+
+export function nativeBuildId(irId: string, nativeTargets: string) {
+    return sourceDigest(JSON.stringify({ irId, nativeTargets }));
+}
+
 export interface ProfileDiagnostics {
     version: 1;
     epochs: boolean;
@@ -136,10 +147,16 @@ export function planProfile(
                     add(id, origin, { kind: "fallback", to: t[fallback] });
             }
             for (const to of edges.get(id) ?? [])
-                add(id, byId.get(to)!.profileLoop ?? location, {
-                    kind: "backedge",
-                    to,
-                });
+                add(
+                    id,
+                    t.profileEdges?.get(to) ??
+                        byId.get(to)!.profileLoop ??
+                        location,
+                    {
+                        kind: "backedge",
+                        to,
+                    },
+                );
         }
     }
     const layout = { version: 1 as const, target, digests, sites };

@@ -79,7 +79,7 @@ function invertNegations(block: BlockIR): BlockIR {
                 .some((later) => definitions(later).includes(argument))
         )
             break;
-        t = { kind: "branch", condition: argument, yes: t.no, no: t.yes };
+        t = { ...t, condition: argument, yes: t.no, no: t.yes };
     }
     return t === block.terminator ? block : { ...block, terminator: t };
 }
@@ -87,9 +87,7 @@ function invertNegations(block: BlockIR): BlockIR {
 export function simplifyControlFlow(fn: FunctionIR): FunctionIR {
     let blocks = fn.blocks.map(invertNegations);
     const byId = new Map(blocks.map((block) => [block.id, block]));
-    // If threading bypasses an empty loop header, its destination can
-    // become the new header. Track this even for cycles of empty jumps.
-    let forwarded: Map<number, ProfileOrigin> | undefined;
+    let edges: Map<number, ProfileOrigin> | undefined;
     // Where an edge from `from` to `target` really leads (bounded: cycles of empty blocks stop).
     const follow = (
         target: number,
@@ -107,28 +105,31 @@ export function simplifyControlFlow(fn: FunctionIR): FunctionIR {
             return facts.find((f) => (alias.get(f.slot) ?? f.slot) === root)
                 ?.truthy;
         };
-        let loop: ProfileOrigin | undefined;
+        // Distinct latches can now land on the same header. Retain the first
+        // loop crossed by this transfer, including previously threaded edges.
+        let loop = from.terminator.profileEdges?.get(target);
         for (let steps = 0; steps < 16; steps++) {
             const next = byId.get(target);
             if (!next || next.operations.length || next === from) break;
             const t = next.terminator;
             if (t.kind === "jump") {
                 if (t.target === target) break;
-                if (next.profileLoop) loop = next.profileLoop;
+                loop ??= next.profileLoop ?? t.profileEdges?.get(t.target);
                 target = t.target;
                 continue;
             }
             if (t.kind !== "branch") break;
             const truthy = truthiness(t.condition);
             if (truthy === undefined) break;
-            if (next.profileLoop) loop = next.profileLoop;
             target = truthy ? t.yes : t.no;
+            loop ??= next.profileLoop ?? t.profileEdges?.get(target);
         }
-        if (loop) (forwarded ??= new Map()).set(target, loop);
+        if (loop) (edges ??= new Map()).set(target, loop);
         return target;
     };
     const retarget = (block: BlockIR): BlockIR => {
         const t = block.terminator;
+        edges = undefined;
         let next: Terminator = t;
         if (t.kind === "jump") {
             const target = follow(t.target, [], block);
@@ -157,14 +158,10 @@ export function simplifyControlFlow(fn: FunctionIR): FunctionIR {
             )
                 next = { ...t, targets, otherwise };
         }
+        if (edges) next = { ...next, profileEdges: edges };
         return next === t ? block : { ...block, terminator: next };
     };
     blocks = reachable(blocks.map(retarget));
-    if (forwarded)
-        blocks = blocks.map((b) => {
-            const origin = forwarded?.get(b.id);
-            return origin && !b.profileLoop ? { ...b, profileLoop: origin } : b;
-        });
     return mergeBlocks(blocks === fn.blocks ? fn : { ...fn, blocks });
 }
 

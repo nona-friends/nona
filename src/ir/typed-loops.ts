@@ -578,6 +578,13 @@ function renameOperation(op: Operation, r: (n: number) => number): Operation {
     }
 }
 function retarget(t: Terminator, m: (id: number) => number): Terminator {
+    if (t.profileEdges)
+        t = {
+            ...t,
+            profileEdges: new Map(
+                [...t.profileEdges].map(([id, origin]) => [m(id), origin]),
+            ),
+        };
     switch (t.kind) {
         case "jump":
             return { ...t, target: m(t.target) };

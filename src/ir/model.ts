@@ -311,7 +311,11 @@ export type Operation =
           /** The result is a uint32 Number when the operation completes (`>>>`, src/ir/representations.ts). */ uint32?: boolean;
       }
     | { kind: "call"; dest: number; target: string; arguments: number[] };
-export type Terminator =
+export type Terminator = ControlTransfer & {
+    /** Original loop crossed on the way to each threaded successor. */
+    profileEdges?: Map<number, ProfileOrigin>;
+};
+type ControlTransfer =
     | { kind: "throw"; value: number }
     | { kind: "jump"; target: number }
     | {

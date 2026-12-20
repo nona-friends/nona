@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { compileToIR } from "../dist/src/compiler.js";
+import { nativeBuildId } from "../dist/src/ir/profile.js";
 import { decodeProfile } from "../dist/src/profile-reader.js";
 import {
     hash,
@@ -34,6 +35,8 @@ function fixture() {
             arrayPipelines: true,
             profile: true,
         }).profile;
+        map.nativeTargets = hash("native targets");
+        map.buildId = nativeBuildId(map.buildId, map.nativeTargets);
         const raw = Buffer.from(JSON.stringify(map));
         const capacity = 256;
         const bytes = Buffer.alloc(32 + raw.length + capacity * 16);

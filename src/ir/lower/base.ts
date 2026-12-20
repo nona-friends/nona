@@ -10,6 +10,7 @@ import type {
     BlockIR,
     Operation,
     ProfileOrigin,
+    ProfileSpan,
     Terminator,
 } from "../model.js";
 import { internalError } from "../../diagnostics.js";
@@ -85,7 +86,11 @@ export abstract class LowererBase {
     constructor(
         protected bound: BoundProgram,
         protected fn: BoundFunction | null,
-        protected templateCaches: { next: number; ffi: FfiDeclarationIR[] },
+        protected templateCaches: {
+            next: number;
+            ffi: FfiDeclarationIR[];
+            profileLocation?: (span: Span, script: number) => ProfileSpan;
+        },
         protected moduleIndex?: number,
     ) {
         this.slots = fn?.locals.length ?? bound.mainLocals.length;
@@ -120,7 +125,10 @@ export abstract class LowererBase {
     protected profileSpan?: Span;
     protected origin(span: Span): ProfileOrigin {
         const script = (this.fn?.module ?? this.moduleIndex ?? -1) + 1;
-        return { script, start: span.start, end: span.end, inline: [] };
+        return {
+            ...this.templateCaches.profileLocation!(span, script),
+            inline: [],
+        };
     }
     protected loopHeader(): BlockIR {
         const block = this.block();

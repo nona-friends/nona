@@ -70,10 +70,11 @@ function summarize(file, expectedBuildId) {
 `decodeProfile(bytes, expectedBuildId?)` accepts a Uint8Array. Both readers
 return the map, individual rows, totals and optional diagnostics with
 `bigint` counts. They throw on malformed data, mismatched identity or files
-over 64 MiB. Use the reader from the producing compiler version. For a
-known input, the expected ID is available from the matching lowered
-`ModuleIR.profile.buildId`. Keep the same module graph, target, optimizer
-switches and cache diagnostics setting when obtaining it.
+over 64 MiB. The compiler rejects layouts that exceed this limit, including
+the header, map, counters and optional sections. Use the reader from the
+producing compiler version. Save `result.profileBuildId` from a successful
+profiled `compile` call to pin the linked build. The IR planner's
+`ModuleIR.profile.buildId` is an intermediate ID.
 
 ## Version 1 format
 
@@ -91,10 +92,13 @@ after the counter table.
 | Optional epochs | One u64 per counter slot in table order, then u64 exit epoch         |
 | Optional cache  | One vector per `diagnostics.cache.sites` element, in order           |
 
-The map contains `version`, native `target`, ordered `digests`, `sites`
-and `buildId`. Each script digest hashes the frontend source as UTF-8 with
-SHA-256. Script zero is the entry script or module prelude. Modules
-follow in graph order. Resolve `script` against `digests` and slice the
+The map contains `version`, native `target`, ordered `digests`, `sites`,
+`nativeTargets` and `buildId`. Each script digest hashes the frontend
+source as UTF-8 with SHA-256. Script zero is the entry script or module prelude. Modules
+follow in graph order. Extra sources, including literal eval and Function
+wrappers and CommonJS factory headers, follow the modules in order of
+first use during lowering. Identical generated texts share an index.
+Resolve `script` against `digests` and slice the
 matching local source by UTF-16 offsets `[start,end)`. Generated wrappers
 use frontend coordinates. Inline frames give the caller span and entered
 function index, innermost first. The map excludes source text, paths,
@@ -103,11 +107,15 @@ keys, labels and addresses. Digests can still identify known sources.
 `sites[id]` identifies an operation in physical function `owner`, IR
 `block`, and, where applicable, operation index `before` or successor
 block `to`. The [planner](../src/ir/profile.ts) computes the lowercase
-SHA-256 build ID from compact JSON in compiler field order over
+SHA-256 IR ID from compact JSON in compiler field order over
 `{nonaVersion, options, version, target, digests, sites}`. The reader tries
 the eight combinations of `inline`, `arrayPipelines` and `module` because
-v1 stores these booleans only in the hash. The ID covers IR layout.
-It neither authenticates the file nor identifies an individual execution.
+v1 stores these booleans only in the hash. The native writer hashes the
+runtime link selection and ordered symbol/target ID pairs into
+`nativeTargets`. The final build ID hashes compact JSON
+`{irId, nativeTargets}` with SHA-256. The reader recomputes this ID and
+rejects maps without the native digest, including earlier prototypes.
+The ID does not authenticate the file or identify an individual execution.
 
 - `entry` counts physical entries with target equal to the owner.
 - `inline` counts selected guard successes and fused callbacks with the
@@ -118,7 +126,9 @@ It neither authenticates the file nor identifies an individual execution.
   opaque builtin or prelude targets valid only in the same linked image.
   The reader can validate their namespace but has no native symbol table.
 - `fallback` counts transfers to generic paths. `backedge` counts taken
-  loop latches, excluding initial entry. Both use target `0xffffffff`,
+  loop latches, excluding initial entry. Latches retain their own loop
+  spans when optimization gives nested loops a shared destination.
+  Both use target `0xffffffff`,
   also used by calls with unresolved or non-callable targets.
 - `read` identifies cache diagnostics only. It never occupies a counter slot.
 

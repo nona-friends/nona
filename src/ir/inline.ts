@@ -541,6 +541,13 @@ function inlineInto(
                             };
                             break;
                     }
+                    if (t.profileEdges)
+                        terminator.profileEdges = new Map(
+                            [...t.profileEdges].map(([id, origin]) => [
+                                ids.get(id)!,
+                                clonedOrigin(origin),
+                            ]),
+                        );
                     blocks.push({
                         id: ids.get(b.id)!,
                         ...(b.profileLoop

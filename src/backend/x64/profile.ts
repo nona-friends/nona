@@ -1,6 +1,12 @@
+import { CompileError } from "../../diagnostics.js";
+import type { RuntimeLink } from "../../link.js";
 import type { FunctionIR, ModuleIR } from "../../ir/model.js";
 import {
     diagnosticLayoutId,
+    nativeBuildId,
+    maxProfileBytes,
+    sourceDigest,
+    type NativeProfileMap,
     type ProfileDiagnostics,
     type ProfileSite,
 } from "../../ir/profile.js";
@@ -131,6 +137,7 @@ function emitTargets(
     b: RuntimeBuilder,
     module: ModuleIR,
     program: NativeProgram,
+    link: RuntimeLink,
 ) {
     // Linkers preserve text fragment order. Binary search the relocated
     // addresses, keeping the address table private to the image. Other
@@ -146,6 +153,9 @@ function emitTargets(
                 f.name.includes("js.regexpVm.") ||
                 f.name === "rt.emptyFunction"),
     );
+    const mapping = targets.map(
+        ({ name }, i) => [name, ids.get(name) ?? 0x80000000 + i] as const,
+    );
     const bytes = new Uint8Array(16 * targets.length);
     const view = new DataView(bytes.buffer);
     program.fragments.push({
@@ -154,8 +164,8 @@ function emitTargets(
         alignment: 8,
         bytes,
         symbols: {},
-        fixups: targets.map(({ name }, i) => {
-            view.setUint32(16 * i + 8, ids.get(name) ?? 0x80000000 + i, true);
+        fixups: mapping.map(([name, id], i) => {
+            view.setUint32(16 * i + 8, id, true);
             return { offset: 16 * i, kind: "va64", target: name, addend: 0 };
         }),
     });
@@ -210,6 +220,9 @@ function emitTargets(
         a.mov("rdx", unknown);
         a.jmp("profile.count");
     });
+    // Optional preludes can reuse the same numbered js.regexpVm symbols.
+    // Include the link selection as well as the exact emitted table.
+    return sourceDigest(JSON.stringify({ link, mapping }));
 }
 
 // Fixed-size open addressing with bounded probes even when completely full.
@@ -277,22 +290,41 @@ function emitCounters(b: RuntimeBuilder, capacity: number, epochs: boolean) {
     return epochOffset + (epochs ? 8 * (capacity + 1) : 0);
 }
 
+export function checkProfileSize(mapBytes: number, dataBytes: number) {
+    if (16 + mapBytes + dataBytes > maxProfileBytes)
+        throw new CompileError([
+            {
+                code: "E_RESOURCE",
+                file: "",
+                span: { start: 0, end: 0 },
+                message:
+                    "Profile exceeds the 64 MiB file limit. Reduce the program size, counter capacity or optional diagnostics.",
+            },
+        ]);
+}
+
 export function addProfile(
     module: ModuleIR,
     program: NativeProgram,
     options: ProfileOptions,
+    link: RuntimeLink,
     cache: ReadCacheOptions = {},
     reads: ProfileRead[] = [],
 ): NativeProgram {
-    const map = module.profile!;
+    const b = new RuntimeBuilder();
+    const nativeTargets = emitTargets(b, module, program, link);
+    const map: NativeProfileMap = {
+        ...module.profile!,
+        nativeTargets,
+        buildId: nativeBuildId(module.profile!.buildId, nativeTargets),
+    };
+    program.profileBuildId = map.buildId;
     const capacity =
         options.capacity ??
         Math.min(
             maxCapacity,
             2 ** Math.ceil(Math.log2(Math.max(256, 4 * map.sites.length))),
         );
-    const b = new RuntimeBuilder();
-    emitTargets(b, module, program);
     const epochs = !!options.epochs;
     const offset = emitCounters(b, capacity, epochs);
     const selected = reads.slice(0, capacity);
@@ -326,6 +358,7 @@ export function addProfile(
             },
         }),
     );
+    checkProfileSize(json.length, size);
     const header = new Uint8Array(16 + json.length);
     header.set(new TextEncoder().encode("NONAPRF1"));
     const view = new DataView(header.buffer);

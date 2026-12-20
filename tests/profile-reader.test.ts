@@ -6,6 +6,8 @@ import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { compile, compileToIR, hostTarget } from "../src/compiler.js";
 import { decodeProfile, readProfile, topSites } from "../src/profile-reader.js";
+import { nativeBuildId, maxProfileBytes } from "../src/ir/profile.js";
+import { checkProfileSize } from "../src/backend/x64/profile.js";
 import { removeTemporaryDirectory } from "./helpers/cleanup.js";
 import { runOracle } from "./helpers/oracle.js";
 
@@ -35,15 +37,29 @@ function rewrite(bytes: Buffer, edit: (raw: any) => void) {
     return copy;
 }
 
+test("the writer checks the full file against the reader limit", () => {
+    const data = 16 + 16 * 256;
+    const map = maxProfileBytes - 16 - data;
+    checkProfileSize(map, data);
+    assert.throws(() => checkProfileSize(map + 1, data), /64 MiB/);
+    assert.throws(() => checkProfileSize(map, data + 8), /64 MiB/);
+});
+
 // Synthetic buckets put ties and multiple targets in deliberately reversed order.
 function fixture() {
-    const map = compileToIR(
+    const plan = compileToIR(
         "function a(){} function b(){} g()",
         undefined,
         undefined,
         hostTarget,
         { profile: true },
     ).profile!;
+    const nativeTargets = "a".repeat(64);
+    const map = {
+        ...plan,
+        nativeTargets,
+        buildId: nativeBuildId(plan.buildId, nativeTargets),
+    };
     const call = map.sites.find((s) => s.kind === "call")!;
     const json = Buffer.from(JSON.stringify(map));
     const start = 16 + json.length;
@@ -131,6 +147,7 @@ test("reject missing, truncated, malformed and mismatched data before reporting"
     assert.equal(decodeProfile(inconsistent).complete, false);
     bad((m) => (m.version = 2), /version/);
     bad((m) => (m.target = "private"), /target/);
+    bad((m) => (m.nativeTargets = "f".repeat(64)), /build ID/);
     bad((m) => (m.buildId = "f".repeat(64)), /build ID/);
     bad((m) => (m.digests[0] = "b".repeat(64)), /build ID/);
     bad((m) => (m.sites[0].id = 1), /ID/);

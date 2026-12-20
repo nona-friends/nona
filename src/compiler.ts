@@ -252,6 +252,7 @@ export type CompileResult =
     | {
           ok: true;
           image: Uint8Array;
+          /** Final profile identity including the linked native targets. */ profileBuildId?: string;
           imports: string[];
           /** With printAsm: the program's functions as assembly text. */ assembly?: string;
           /** With reportLink: the linked optional runtime parts and why. */ linked?: LinkedPart[];
@@ -664,6 +665,9 @@ function compileOnTarget(
         return {
             ok: true,
             image,
+            ...(program.profileBuildId
+                ? { profileBuildId: program.profileBuildId }
+                : {}),
             imports:
                 descriptor.format === "pe"
                     ? program.imports

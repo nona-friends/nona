@@ -1,4 +1,5 @@
 import { CompileError } from "../diagnostics.js";
+import type { Span } from "../source.js";
 import type { Token, TokenStream } from "./token.js";
 import type * as A from "./ast.js";
 import { boundNames } from "./declarations.js";
@@ -30,6 +31,30 @@ export function parse(
         program = parser.program();
     // What the program can reach of the optional runtime parts (#438).
     recordProgramUsage(program, computedMembers);
+    return program;
+}
+
+// These subtrees are spliced into another program. Keep their own coordinates
+// separate from the enclosing program's source, without changing AST shape,
+// coverage ranges or Function.prototype.toString.
+const generatedSources = new WeakMap<Span, string>();
+export function generatedSource(span: Span) {
+    return generatedSources.get(span);
+}
+export function parseGenerated(
+    tokens: TokenStream,
+    options: { module?: boolean } = {},
+): A.Program {
+    const program = parse(tokens, options);
+    if (tokens.source === undefined) return program;
+    const pending: object[] = [program];
+    while (pending.length) {
+        const node = pending.pop()!;
+        if ("span" in node && node.span)
+            generatedSources.set(node.span as Span, tokens.source);
+        for (const value of Object.values(node))
+            if (value && typeof value === "object") pending.push(value);
+    }
     return program;
 }
 

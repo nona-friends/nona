@@ -18,7 +18,8 @@ import {
     loweringOptions,
     type CompileOptions,
 } from "../src/compiler.js";
-import type { ProfileMap } from "../src/ir/profile.js";
+import { decodeProfile } from "../src/profile-reader.js";
+import { nativeBuildId, type NativeProfileMap } from "../src/ir/profile.js";
 import { removeTemporaryDirectory } from "./helpers/cleanup.js";
 import { runOracle } from "./helpers/oracle.js";
 
@@ -63,7 +64,7 @@ function read(directory: string) {
     assert.equal(bytes.length, start + 16 + 16 * capacity);
     const json = bytes.toString("utf8", 16, start);
     assert.doesNotMatch(json, /private-path|nona-profile|[\\/]/);
-    const map = JSON.parse(json) as ProfileMap;
+    const map = JSON.parse(json) as NativeProfileMap;
     assert.match(map.buildId, /^[a-f0-9]{64}$/);
     const rows = [];
     for (let offset = start + 16; offset < bytes.length; offset += 16) {
@@ -96,22 +97,70 @@ function check(directory: string, source: string, gcStress = false) {
     const { map, rows, dropped, overflow } = read(directory);
     assert.equal(dropped, 0n);
     assert.equal(overflow, 0n);
-    assert.deepEqual(
-        map,
-        compileToIR(
-            source,
-            base.fileName,
-            undefined,
-            hostTarget,
-            loweringOptions({ profile: { directory } }),
-        ).profile,
-    );
+    const plan = compileToIR(
+        source,
+        base.fileName,
+        undefined,
+        hostTarget,
+        loweringOptions({ profile: { directory } }),
+    ).profile!;
+    assert.equal(map.buildId, result.profileBuildId);
+    assert.deepEqual(map, {
+        ...plan,
+        nativeTargets: map.nativeTargets,
+        buildId: nativeBuildId(plan.buildId, map.nativeTargets),
+    });
     return rows.map((r) => ({
         ...r,
         text: source.slice(r.site.start, r.site.end),
         kind: r.site.kind,
     }));
 }
+
+test("threaded nested loops count the correct latches in original and inlined code", (t) => {
+    const inner = "while(n<0)n++;";
+    const outer = "do {" + inner + " n--}while(n>0);";
+    const source = "function f(n){" + outer + "} f(3); [f][0](-4);";
+    const rows = check(temporary(t), source, true).filter(
+        (r) => r.kind === "backedge",
+    );
+    assert.deepEqual(
+        rows.map((r) => [r.text, r.site.inline.length, r.count]),
+        [
+            [outer, 1, 2],
+            [inner, 0, 4],
+        ],
+    );
+});
+
+test("the pinned build ID distinguishes optional float16 target tables", (t) => {
+    const source = "console.log(Math.floor(1.5),Math.abs(-1))";
+    const snapshots = [[], ["float16"]].map((link) => {
+        const directory = temporary(t);
+        const result = build(source, { link, profile: { directory } });
+        assert.equal(run(directory, result.image).status, 0);
+        const bytes = readFileSync(join(directory, files(directory)[0]!));
+        const { map, rows } = decodeProfile(bytes, result.profileBuildId);
+        assert.equal(result.profileBuildId, map.buildId);
+        assert.ok(
+            rows.some(
+                (r) =>
+                    r.site.kind === "call" &&
+                    r.target >= 0x80000000 &&
+                    r.target !== 0xffffffff,
+            ),
+        );
+        return { map, bytes };
+    });
+    const a = snapshots[0]!,
+        b = snapshots[1]!;
+    assert.deepEqual(a.map.sites, b.map.sites);
+    assert.notEqual(a.map.nativeTargets, b.map.nativeTargets);
+    assert.throws(
+        () => decodeProfile(b.bytes, a.map.buildId),
+        /mismatched build ID/,
+    );
+});
 
 test("two cloned callers keep distinct sites and the actual shared target under GC stress", (t) => {
     const source =
