@@ -4,6 +4,8 @@
 এই পৃষ্ঠাটি ইংরেজি পৃষ্ঠা [Performance](/guide/performance)-এর অনুবাদ, যা [`PERFORMANCE.md`](https://github.com/40oleg/nona/blob/main/PERFORMANCE.md) থেকে তৈরি। ইংরেজি সংস্করণটিই প্রামাণিক এবং সেটি আরও নতুন হতে পারে। `node bench/run.mjs` পরিমাপগুলো পুনরায় তৈরি করে।
 :::
 
+[Linux x64 পরীক্ষায়](https://github.com/nona-friends/nona/issues/782) ৫০টি অ্যালগরিদমে নেটিভ Nona-র সঙ্গে Rust ও C++-এর তুলনা করা হয়। প্রতিটি অ্যালগরিদমে সময়ের মধ্যক দুই ভাষার প্রত্যেকটির মধ্যকের ১.৫ গুণের মধ্যে থাকতে হবে। CI-এর ফল এখনও পাওয়া যায়নি।
+
 ::: tip
 অপ্টিমাইজড C++-এর সঙ্গে তুলনা (গাণিতিক অপারেশন, ফাংশন কল ও UTF-16 স্ট্রিং; 2026-10-20) [docs/perf-cpp.md](https://github.com/40oleg/nona/blob/main/docs/perf-cpp.md)-এ আছে (ইংরেজিতে)।
 :::

@@ -1,5 +1,6 @@
 import itertools
 import json
+import os
 import re
 import struct
 import subprocess
@@ -9,6 +10,18 @@ from pathlib import Path
 from unittest.mock import patch
 
 import compare
+
+
+def compile_stub(cmd, **kwargs):
+    if cmd[0] == "node" and cmd[1] == str(compare.EVIDENCE):
+        target = Path(cmd[3])
+        target.with_suffix(".asm").write_bytes(b"listing")
+        target.with_suffix(".ir.json").write_bytes(b"[]")
+        evidence = dict(sha256=compare.sha256(target), sites=[dict(guards=1, packed=1)])
+        return subprocess.CompletedProcess(cmd, 0, json.dumps(evidence).encode())
+    if "-o" in cmd:
+        Path(cmd[cmd.index("-o")+1]).write_bytes(b"binary")
+    return subprocess.CompletedProcess(cmd, 0, b"probe output")
 
 
 def fixture(name="sieve", rust=2000000, cpp=2000000, nona=3000000):
@@ -131,12 +144,16 @@ class Gate(unittest.TestCase):
             out = Path(folder)
             builds = {}
 
-            def compile_stub(cmd, **kwargs):
-                Path(cmd[cmd.index("-o")+1]).write_bytes(b"fake")
-
-            with patch("compare.subprocess.run", side_effect=compile_stub), \
+            with patch.dict(os.environ, NONA_AVX2="off", NONA_REGISTER_LOOPS="off",
+                            NONA_NO_INLINE="1", NODE_OPTIONS="--require=other"), \
+                    patch("compare.subprocess.run", side_effect=compile_stub) as run, \
                     patch("compare.verify_native") as verify:
                 commands = compare.compile_group("first", out, builds)
+            for call in run.call_args_list[:2]:
+                env = call.kwargs["env"]
+                self.assertEqual(env["NONA_CACHE"], "0")
+                self.assertFalse(set(env) & {"NONA_AVX2", "NONA_REGISTER_LOOPS",
+                                             "NONA_NO_INLINE", "NODE_OPTIONS"})
             source = str(compare.ROOT / "first/suite.js")
             target = out / "first-js"
             verify.assert_called_once_with(target)
@@ -176,10 +193,24 @@ class Gate(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     compare.verify_native(path)
 
-    def test_saved_report_rejects_substitutions(self):
-        def compile_stub(cmd, **kwargs):
-            Path(cmd[cmd.index("-o")+1]).write_bytes(b"binary")
+    def test_real_scalar_only_build_cannot_pass_as_optimized(self):
+        with tempfile.TemporaryDirectory(dir=compare.ROOT) as folder:
+            target = Path(folder) / "scalar"
+            env = dict(os.environ, NONA_CACHE="0", NONA_AVX2="off")
+            subprocess.run(compare.native_command(compare.PROBE, target),
+                           check=True, timeout=180, env=env)
+            compare.verify_native(target)
+            # A matching scalar listing is insufficient. A listing from a
+            # different, optimized build cannot be attached to it either.
+            for setting, reason in (("off", b"missing guarded AVX2 emission"),
+                                    ("auto", b"CLI image mismatch")):
+                result = subprocess.run(compare.evidence_command(compare.PROBE, target),
+                                        capture_output=True, timeout=180,
+                                        env=dict(env, NONA_AVX2=setting))
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(reason, result.stderr)
 
+    def test_saved_report_rejects_substitutions(self):
         with tempfile.TemporaryDirectory(dir=compare.ROOT) as folder, \
                 patch("compare.verify_native"), patch("compare.platform.platform", return_value="host"), \
                 patch("compare.subprocess.check_output", return_value="revision"), \
@@ -187,15 +218,19 @@ class Gate(unittest.TestCase):
             out = Path(folder)
             report = compare.initialize(out)
             report.update(rows=[fixture(n) for n in compare.CASES], finished=True)
+            for file in (compare.PROBE, compare.EVIDENCE):
+                report["sources"][file.name] = compare.sha256(file)
+            report["probe"] = {"passed": True}
+            compare.run_probe(out, report["probe"])
             for group in compare.GROUPS:
                 builds = report["builds"][group] = {}
                 report["commands"][group] = compare.compile_group(group, out, builds)
             path = out / "report.json"
             with patch("compare.REPO", out):
-                for file in ("dist/cli.js", "dist/src/cli.js"):
+                for file in ("dist/cli.js", "dist/src/cli.js", "dist/src/compiler.js"):
                     (out / file).parent.mkdir(parents=True, exist_ok=True)
                     (out / file).write_bytes(b"compiler")
-                    report["sources"][file] = compare.sha256(out / file)
+                report["compiler"] = compare.compiler_hashes()
                 compare.checkpoint(report, out)
                 compare.verify_report(out, "revision")
                 for target, key, value in (
@@ -204,6 +239,11 @@ class Gate(unittest.TestCase):
                     (report["commands"]["first"], "Nona", ["node", "suite.js"]),
                     (report["builds"]["second"]["Nona"], "command", ["g++"]),
                     (report["builds"]["third"]["Nona"], "sha256", "wrong"),
+                    (report["builds"]["third"]["Nona"]["emission"], "sha256", "other image"),
+                    (report["builds"]["first"]["Nona"]["emission"], "sites", []),
+                    (report["builds"]["second"]["Nona"]["emission"]["sites"][0], "packed", 0),
+                    (report["probe"], "native", "different answer"),
+                    (report["probe"], "passed", False),
                     (report["rows"][0], "status", "skipped"),
                 ):
                     previous = target[key]
@@ -212,6 +252,13 @@ class Gate(unittest.TestCase):
                     with self.assertRaises(ValueError):
                         compare.verify_report(out, "revision")
                     target[key] = previous
+                compare.checkpoint(report, out)
+                for file in ("first-js.asm", "second-js.ir.json", "probe.asm", "dist/src/compiler.js"):
+                    original = (out / file).read_bytes()
+                    (out / file).write_bytes(b"substituted")
+                    with self.assertRaises(ValueError):
+                        compare.verify_report(out, "revision")
+                    (out / file).write_bytes(original)
 
     def test_failed_compilation_retains_partial_evidence(self):
         def build(group, out, log, builder):
@@ -229,6 +276,7 @@ class Gate(unittest.TestCase):
                     patch("compare.platform.machine", return_value="x86_64"), \
                     patch("compare.Path.read_text", return_value="avx2"), \
                     patch("compare.sha256", return_value="hash"), patch("builtins.print"), \
+                    patch("compare.run_probe"), \
                     patch("compare.compile_group", side_effect=build), patch("compare.measure", side_effect=measure):
                 self.assertEqual(compare.run(out, compare.NATIVE, compare.build_native), 1)
             report = json.loads((out / "report.json").read_text(encoding="utf-8"))

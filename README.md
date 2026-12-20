@@ -233,6 +233,8 @@ Node.js v26.9.0 and Nona v0.38.0 ran the same HTTP program on the same machine o
 
 [PERFORMANCE.md](PERFORMANCE.md) retains the complete comparison and documented limitations, including Deno's lodash import failure. The [optimized C++ comparison](docs/perf-cpp.md) is a separate historical measurement from 2026-10-20.
 
+The [50-algorithm Linux x64 gate](bench/fast6/README.md) checks each native Nona median against both Rust and C++ at 1.5×. It records guarded scalar and AVX2 code alongside the CLI executables. The [first experimental run](https://github.com/nona-friends/nona/actions/runs/50635645784) stopped before timing. Native hosted results are pending.
+
 ## How it works
 
 ```text

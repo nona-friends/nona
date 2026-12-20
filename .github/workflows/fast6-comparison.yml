@@ -15,7 +15,7 @@ jobs:
     mixed-50:
         name: Native Nona vs Rust and C++ (50 algorithms, 1.5x)
         runs-on: ubuntu-24.04
-        timeout-minutes: 120
+        timeout-minutes: 145
         defaults:
             run:
                 shell: bash
@@ -37,6 +37,8 @@ jobs:
                   mkdir -p work/fast6
                   exec > >(tee work/fast6/setup.txt) 2>&1
                   git rev-parse HEAD | tee work/fast6/commit.txt
+                  test "$(cat work/fast6/commit.txt)" = "$GITHUB_SHA"
+                  test ! -e dist
                   lscpu | tee work/fast6/cpu.txt
                   grep -qw avx2 /proc/cpuinfo
                   rustup toolchain install 1.85.1 --profile minimal
@@ -44,12 +46,20 @@ jobs:
                   g++-13 --version
                   npm ci
                   npm run build
+                  git diff --exit-code HEAD -- src scripts package.json package-lock.json bench/fast6
             - name: Verify the gate and experimental compiler guards
               working-directory: bench/fast6
               timeout-minutes: 10
               run: |
                   python3 -m unittest -v test_gate 2>&1 | tee ../../work/fast6/tests.txt
                   python3 check6.py 2>&1 | tee ../../work/fast6/research-checks.txt
+            - name: Check production IR, guards and GC-stressed execution
+              if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+              timeout-minutes: 20
+              run: |
+                  node --test --test-concurrency=1 --test-name-pattern='^782:' \
+                      dist/tests/{typed-array-bce,guarded-scalars,mixed-kernels,register-loops}.test.js \
+                      2>&1 | tee work/fast6/production-checks.txt
             - name: Compare all 50 algorithms with native Nona
               if: ${{ !cancelled() && steps.build.outcome == 'success' }}
               run: |
@@ -71,7 +81,12 @@ jobs:
                       work/fast6/*.json
                       work/fast6/*.txt
                       work/fast6/*.md
+                      work/fast6/*.asm
+                      work/fast6/*-js
+                      work/fast6/probe
                       bench/fast6/*/suite.*
+                      bench/fast6/probe.js
+                      bench/fast6/evidence.mjs
                       bench/fast6/compare.py
                       bench/fast6/test_gate.py
                   if-no-files-found: error

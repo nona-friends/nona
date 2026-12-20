@@ -22,7 +22,9 @@
 
 - Compare [native Nona](bench/fast6/README.md) against Rust and C++ on 50
   mixed workloads in hosted CI. Each median must meet the 1.5× limit against
-  both baselines. Keep the experimental Fast 6 comparison separate
+  both baselines. Retain the CLI executables, optimized IR and assembly,
+  require byte-identical diagnostic builds and check guard failures against
+  Node. The experimental Fast 6 comparison runs separately
   ([#782](https://github.com/nona-friends/nona/issues/782)).
 
 - Stabilize the fetch memory CI witness across allocator startup growth without

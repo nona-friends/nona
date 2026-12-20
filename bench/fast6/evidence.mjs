@@ -1,0 +1,117 @@
+// Independently reproduce the shipping CLI image with listings enabled.
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { readFileSync, writeFileSync } from "node:fs";
+import { compile, compileToIR } from "../../dist/src/compiler.js";
+
+const [fileName, binary, mode] = process.argv.slice(2);
+const target = "linux-x64";
+const source = readFileSync(fileName, "utf8");
+const result = compile(source, { fileName, target, printAsm: true });
+if (!result.ok) throw new Error(JSON.stringify(result.diagnostics));
+const { assembly, image } = result;
+writeFileSync(binary + ".asm", assembly);
+const digest = createHash("sha256").update(image).digest("hex");
+assert.ok(
+    Buffer.from(image).equals(readFileSync(binary)),
+    "CLI image mismatch",
+);
+
+// Mirror compile()'s default script lowering. Keep the IR (including
+// functions without optimized loops) for investigation of slow rows.
+const { functions } = compileToIR(source, fileName, undefined, target, {
+    inline: true,
+    arrayPipelines: true,
+});
+writeFileSync(
+    binary + ".ir.json",
+    JSON.stringify(
+        functions,
+        (_, v) => (typeof v === "bigint" ? String(v) + "n" : v),
+        2,
+    ),
+);
+const listing = new Map();
+for (const part of assembly.split(/(?=^js\.(?:main|fn\.\d+):$)/m)) {
+    listing.set(part.split(":", 1)[0], part);
+}
+const guards = (f) =>
+    f.blocks.filter((b) =>
+        b.operations.some(
+            (op) => op.kind === "call" && op.target === "rt.typedLoopGuard",
+        ),
+    );
+const sites = functions.map((f) => {
+    const code = listing.get(f.id);
+    assert.ok(code, f.id);
+    const calls = code.match(/call rt\.typedLoopGuard\b/g)?.length ?? 0;
+    assert.equal(calls, guards(f).length, f.id);
+    const packed = code.match(/\bvzeroupper\b/g)?.length ?? 0;
+    if (packed) {
+        assert.match(
+            code,
+            /call rt\.typedLoopGuard[\s\S]*cpuid[\s\S]*xgetbv[\s\S]*cpuid[\s\S]*vmovdqu \[r\d+\], ymm0[\s\S]*vzeroupper/,
+        );
+    }
+    return { id: f.id, name: f.name, guards: calls, packed };
+});
+assert.ok(
+    sites.some((s) => s.packed),
+    "missing guarded AVX2 emission",
+);
+
+function checkVersions(name) {
+    const f = functions.find((f) => f.name === name);
+    const [guard] = guards(f);
+    const edge = guard.terminator;
+    assert.equal(edge.kind, "branch");
+    const version = (header) => {
+        const loop = f.representations.find((l) => l.header === header);
+        const ops = f.blocks
+            .filter((b) => loop.blocks.includes(b.id))
+            .flatMap((b) => b.operations);
+        const accesses = ops.filter((op) =>
+            ["property", "setProperty"].includes(op.kind),
+        );
+        assert.equal(accesses.length, 2);
+        return { loop, ops, accesses };
+    };
+    const fast = version(edge.yes);
+    const fallback = version(edge.no);
+    assert.ok(fast.accesses.every((op) => op.unchecked && op.typedAccess));
+    assert.ok(
+        fallback.accesses.every((op) => !op.unchecked && !op.typedAccess),
+    );
+    assert.equal(fast.loop.induction[0].step, 1);
+    return { ...fast, code: listing.get(f.id) };
+}
+
+if (mode === "--probe") {
+    const words = checkVersions("remap");
+    assert.deepEqual(words.loop.integerViews, [0]);
+    const product = words.ops.find(
+        (op) => op.kind === "binary" && op.operator === "*",
+    );
+    const range = words.loop.unboxed.find(
+        (x) => x.slot === product.dest,
+    ).integerRange;
+    assert.deepEqual(range, { min: -(2 ** 31) * 5, max: (2 ** 32 - 1) * 5 });
+    assert.match(
+        words.code,
+        /vpmulld [\s\S]*vpaddd [\s\S]*vzeroupper[\s\S]*imul r\d+, r\d+/,
+    );
+    const clip = checkVersions("clip");
+    assert.equal(clip.loop.induction[0].operator, ">=");
+    assert.equal(
+        new Set(clip.accesses.map((op) => op.typedAccess.descriptor)).size,
+        2,
+    );
+    const select = clip.ops.find((op) => op.kind === "selectNumber");
+    assert.equal(
+        clip.accesses.find((op) => op.kind === "setProperty").source,
+        select.dest,
+    );
+    assert.match(clip.code, /vpcmpgtd [\s\S]*vpblendvb/);
+    assert.match(clip.code, /vcmppd [\s\S]*vpblendvb/);
+}
+console.log(JSON.stringify({ sha256: digest, sites }));

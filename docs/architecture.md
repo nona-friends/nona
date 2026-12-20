@@ -544,6 +544,17 @@ reloads it and handles the tail, exit, polls and GC stress. A failed
 feature or lane check reaches that entry without advancing the counter.
 The outer guard still selects the generic loop on unsupported data.
 
+The [native comparison verifier](../bench/fast6/evidence.mjs) checks the
+shipping CLI image against a second compilation with listings enabled.
+It matches the per-function guard calls to a separate lowering of the same
+script and checks the [probe](../bench/fast6/probe.js) for induction and
+range facts, guarded access descriptors, generic accesses, numeric selection,
+scalar integer multiplication and packed code. This evidence depends on
+deterministic Linux x64 image generation with identical filenames and
+compiler defaults. Static sites count emitted paths, including alternatives
+for different element kinds. They give no execution frequency or speed
+guarantee. See the [measurement protocol](../bench/fast6/README.md#protocol).
+
 ### Inlining budgets and measured effect
 
 The inliner is bounded by these constants in `src/ir/inline.ts`:

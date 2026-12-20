@@ -15,7 +15,10 @@ binutils. From a clean checkout with those tools installed, run
 npm ci
 npm run build
 (cd bench/fast6 && python3 -m unittest -v test_gate && python3 check6.py)
+node --test --test-concurrency=1 --test-name-pattern='^782:' \
+    dist/tests/{typed-array-bce,guarded-scalars,mixed-kernels,register-loops}.test.js
 python3 bench/fast6/compare.py
+(cd bench/fast6 && python3 -c 'import compare, sys; compare.verify_report(compare.OUT, sys.argv[1])' "$(git rev-parse HEAD)")
 ```
 
 The last command runs the complete native comparison. There is no subset
@@ -33,7 +36,7 @@ For the experimental comparison only, use the same setup and run
 traces and vectorization diagnostics go to `work/fast6-experimental/`.
 The hosted job checks the research regression probes separately.
 
-## Evidence
+## Production evidence
 
 The job summary and `work/fast6/summary.md` show the native table.
 `work/fast6/report.json` records the commit, versions, flags, build and run
@@ -42,10 +45,57 @@ raw nanoseconds. CI uploads the suite sources (including their generators),
 host details, logs and reports even on failure. A failed group leaves its
 rows in the table and the comparison continues with subsequent groups.
 An incomplete run cannot pass. CI rechecks the saved results, commands,
-hashes and commit before accepting them.
+hashes and commit before accepting them. On a PR the commit is GitHub's
+tested merge revision. Download `fast6-native-<sha>-<attempt>` from the
+[workflow runs](https://github.com/nona-friends/nona/actions/workflows/fast6-comparison.yml).
+
+The job starts without `dist/`. The gate clears compiler overrides and Node
+preloads for both builds and hashes the compiled JS modules. For each CLI
+ELF, [evidence.mjs](evidence.mjs) independently calls the checkout's
+`compile` with listings enabled and requires byte-for-byte equality.
+It saves the user assembly and separately lowers the same script with the
+default inlining and array pipeline options. It checks guard counts by
+function against the listing and requires guarded AVX2 emission in every
+suite. For a slow or incorrect row, find its group and samples in
+`report.json`, look up function names and IDs in the group's
+`Nona.emission.sites`, then inspect `<group>-js.ir.json` and
+`<group>-js.asm` alongside the retained `<group>-js` executable.
+The report counts static guard calls and packed paths ending in
+`vzeroupper`. They cannot show which paths a particular input took.
+
+The untimed [probe](probe.js) goes through the same build and image check.
+The verifier checks the induction step, product interval, integer view
+guard, checked and unchecked versions, distinct access descriptors,
+`selectNumber` and packed integer and double instructions. The job
+compares stdout with Node for empty, whole and partial vectors, wrapping
+arithmetic, fractional bounds, short views, shifted overlap and signed
+zero. The focused tests also exercise the runtime guard directly and
+run with GC stress and AVX2 disabled. See the [loop contracts](../../docs/architecture.md#affine-typed-array-loops-782)
+and [supported lanes and scalar fallbacks](../../docs/simd.md#automatic-vectorization-of-typed-loops).
+
+To reproduce just the emission check from the repository root after building,
+run the following in Bash with default compiler settings.
+
+```sh
+mkdir -p work/fast6
+export NONA_CACHE=0
+node dist/cli.js build bench/fast6/probe.js --target linux-x64 -o work/fast6/probe
+node bench/fast6/evidence.mjs bench/fast6/probe.js work/fast6/probe --probe
+```
+
+## Observations
+
+With compiler revision `0cb0dcdd6fe2193b04caff2494a9ab1f12184db0` on
+Windows x64 (Node 22.22.3), the Linux x64 cross-builds reproduced all
+three CLI images. The first, second and third suites emitted 27, 7 and 34
+typed loop guards and 13, 3 and 8 packed paths respectively. For example,
+the second group's packed paths occur only in `real` and `unionFind`.
+The Windows x64 probe matched Node. These are local compiler and
+correctness checks only.
 
 [Run 50635645784](https://github.com/nona-friends/nona/actions/runs/50635645784)
-failed before measurement because the experimental driver's
+tested PR head `7b80e4c210cd88323a9a3ddc84d796d9d8915415` in merge
+revision `f672746`. It failed before measurement because the experimental driver's
 `-fno-exceptions` flag reached the C++ baseline's BFS check. The historical
 17 wins in 22 cases refer to the experimental backend. Neither observation
 establishes a native speed ratio. Native hosted results are pending.
@@ -96,5 +146,5 @@ re-enter a stock build before output is committed when a guard fails.
 `experimental.py` builds without a fallback binary and sets
 `NONA6_REQUIRE_FAST=1`. The regression probes exercise both paths, including
 aliasing, partial and empty vectors, both traversal directions, overflow and
-alternate inputs. The native gate measures the optimizations already in the
-shipping compiler. It does not establish which compiler passes ran.
+alternate inputs. Only the production comparison checks the shipping
+compiler's output against its assembly and IR evidence.

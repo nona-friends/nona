@@ -15,6 +15,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent
 REPO = ROOT.parents[1]
 CLI = REPO / "dist/cli.js"
+PROBE = ROOT / "probe.js"
+EVIDENCE = ROOT / "evidence.mjs"
 OUT = REPO / "work/fast6"
 NATIVE = "Nona native linux-x64"
 GROUPS = {
@@ -151,16 +153,70 @@ def verify_native(path):
             raise ValueError("missing executable entry point")
 
 
+def compiler_hashes():
+    files = [REPO / "dist/cli.js", *sorted((REPO / "dist/src").rglob("*.js"))]
+    return {p.relative_to(REPO).as_posix(): sha256(p) for p in files}
+
+
+def evidence_command(source, target):
+    cmd = ["node", str(EVIDENCE), str(source), str(target)]
+    return cmd + (["--probe"] if source == PROBE else [])
+
+
+def check_emission(source, target, log):
+    evidence = log["emission"]
+    if (log["diagnostic_command"] != evidence_command(source, target)
+            or evidence["sha256"] != sha256(target)
+            or not any(site["guards"] > 0 and site["packed"] > 0 for site in evidence["sites"])):
+        raise ValueError("missing optimized native emission or different CLI image")
+    for suffix in (".asm", ".ir.json"):
+        path = target.with_suffix(suffix)
+        if not path.stat().st_size or evidence[suffix] != sha256(path):
+            raise ValueError(f"missing or changed {path.name}")
+
+
 def build_native(source, target, log):
+    # Ignore inherited compiler experiments and Node preload hooks in both
+    # processes. Only the ordinary CLI writes the executable we time.
+    env = {k: v for k, v in os.environ.items()
+           if not k.startswith("NONA_") and k not in ("NODE_OPTIONS", "NODE_PATH")}
+    env["NONA_CACHE"] = "0"
     cmd = native_command(source, target)
     log["command"] = cmd
-    subprocess.run(cmd, env=dict(os.environ, NONA_CACHE="0"), check=True,
-                   capture_output=True, timeout=180)
+    for suffix in (".asm", ".ir.json"):
+        target.with_suffix(suffix).unlink(missing_ok=True)
+    subprocess.run(cmd, env=env, check=True, capture_output=True, timeout=180)
     verify_native(target)
+    cmd = log["diagnostic_command"] = evidence_command(source, target)
+    result = subprocess.run(cmd, env=env, check=True, capture_output=True, timeout=180)
+    evidence = log["emission"] = json.loads(result.stdout)
+    for suffix in (".asm", ".ir.json"):
+        evidence[suffix] = sha256(target.with_suffix(suffix))
+    check_emission(source, target, log)
 
 
 def native_command(source, target):
     return ["node", str(CLI), "build", str(source), "--target", "linux-x64", "-o", str(target)]
+
+
+def run_probe(out, log):
+    target = out / "probe"
+    target.unlink(missing_ok=True)
+    build_native(PROBE, target, log)
+    for name, executable in (("oracle", "node"), ("native", str(target))):
+        proc = subprocess.run([executable, str(PROBE)], check=True,
+                              capture_output=True, timeout=TIMEOUT)
+        log[name] = proc.stdout.decode()
+    check_probe(out, log)
+
+
+def check_probe(out, log):
+    target = out / "probe"
+    verify_native(target)
+    check_emission(PROBE, target, log)
+    if (log["command"] != native_command(PROBE, target) or not log["oracle"].strip()
+            or log["native"] != log["oracle"]):
+        raise ValueError("native guard probe differs from Node or uses an unexpected build")
 
 
 def compile_group(group, out, builds, builder=build_native):
@@ -237,6 +293,15 @@ def checkpoint(report, out):
     report["passed"] = passed and report["finished"] and not report["errors"]
     summary = [table, f"Commit: {report.get('commit', 'unavailable')}",
                "See report.json for raw samples, versions and build commands."]
+    if report["backend"] == NATIVE:
+        summary.append("### Native emission (static sites, not execution counts)")
+        for group, builds in report["builds"].items():
+            sites = builds.get("Nona", {}).get("emission", {}).get("sites", [])
+            if sites:
+                summary.append(f"- {group} — {sum(s['guards'] for s in sites)} loop guards, "
+                               f"{sum(s['packed'] for s in sites)} packed paths")
+        if report.get("probe", {}).get("passed") is True:
+            summary.append("Guard and fallback probe matched Node.")
     if not report["finished"]:
         summary.append("**Incomplete run. No passing verdict.**")
     errors = report["errors"] + [f"{r['name']}: {r['error']}" for r in report["rows"] if "error" in r]
@@ -282,9 +347,12 @@ def verify_report(out, commit):
                    for row in report["rows"])
             or not evaluate(report["rows"])[0]):
         raise ValueError("missing, incomplete or failing native comparison")
-    for path in ("dist/cli.js", "dist/src/cli.js"):
-        if report["sources"][path] != sha256(REPO / path):
-            raise ValueError("compiler changed during comparison")
+    if (report["compiler"] != compiler_hashes() or "dist/src/compiler.js" not in report["compiler"]
+            or report["sources"][PROBE.name] != sha256(PROBE)
+            or report["sources"][EVIDENCE.name] != sha256(EVIDENCE)
+            or report["probe"]["passed"] is not True):
+        raise ValueError("compiler or diagnostic inputs changed, or missing probe")
+    check_probe(out, report["probe"])
     for group in GROUPS:
         source = ROOT / group / "suite.js"
         commands = report["commands"][group]
@@ -296,6 +364,7 @@ def verify_report(out, commit):
             build = report["builds"][group][engine]
             if flags is None:
                 verify_native(target)
+                check_emission(source, target, build)
                 expected = native_command(source, target)
                 argv = [str(target), str(source)]
             else:
@@ -314,8 +383,17 @@ def run(out, backend, builder):
             raise RuntimeError("requires Linux x86-64")
         if "avx2" not in Path("/proc/cpuinfo").read_text().split():
             raise RuntimeError("AVX2 required by the reference builds")
-        report["sources"]["dist/cli.js"] = sha256(CLI)
-        report["sources"]["dist/src/cli.js"] = sha256(CLI.parent / "src/cli.js")
+        if backend == NATIVE:
+            report["compiler"] = compiler_hashes()
+            for path in (PROBE, EVIDENCE):
+                report["sources"][path.name] = sha256(path)
+            probe = report["probe"] = {"passed": False}
+            try:
+                run_probe(out, probe)
+                probe["passed"] = True
+            except (OSError, ValueError, subprocess.SubprocessError) as exc:
+                report["errors"].append("native probe: " + diagnostic(exc))
+            checkpoint(report, out)
         for group in GROUPS:
             builds = report["builds"][group] = {}
             try:
