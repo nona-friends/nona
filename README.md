@@ -143,6 +143,8 @@ keeps a background timer running, discards cancelled drafts and reopens safely.
 Ubuntu x64 also has an experimental [native GTK GUI](docs/gui.md) with retained
 rows, columns and stacks, styled text/PNG images, clipping, scrolling and custom
 drawing, native buttons/text entry/toggles and asynchronous folder selection.
+Native controls can opt into `appearance` for explicit colors, borders, radii
+and font size/weight; see the [appearance sample](site/samples/gui-appearance.linux.mjs).
 Asynchronous [filtered file selection](docs/gui.md#asynchronous-filtered-file-selection)
 returns a local path or `null`; try the [media](site/samples/gui-media.linux.mjs)
 and [model](site/samples/gui-model.linux.mjs) samples. GTK may use a desktop portal

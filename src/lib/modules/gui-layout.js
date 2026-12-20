@@ -3,6 +3,7 @@ import {
     scrollBars,
     advancedTextLayout,
     selectionControlsLayout,
+    styledControlsLayout,
 } from "nona:internal/gui-elements";
 import {
     serviceScene,
@@ -1527,7 +1528,10 @@ export function scene(
               ? retained.layoutPlan
               : layoutPlan,
         hasTextLayout: !!(features & advancedTextLayout),
-        hasSelection: !!(features & selectionControlsLayout),
+        hasSelection: !!(
+            features &
+            (selectionControlsLayout | styledControlsLayout)
+        ),
         writer,
         committedProps,
     };

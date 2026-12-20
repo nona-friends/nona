@@ -3,6 +3,7 @@ import {
     selectionKind,
     selectionOrdinal,
     selectionPayload,
+    controlAppearanceCss,
     setWindowRoot,
     disposeWindowElements,
     state,
@@ -985,7 +986,7 @@ export class Window {
                             (s.kind === "password" ? "" : p.text),
                         s.kind === "button" ? p.src || "" : "",
                     );
-                else
+                else {
                     result.controls.push({
                         op: 10 + kind,
                         args,
@@ -1000,6 +1001,13 @@ export class Window {
                                   ? p.src || ""
                                   : "",
                     });
+                    if (p.appearance)
+                        result.controls.push({
+                            op: 18,
+                            args: [s.id, epoch],
+                            text: controlAppearanceCss(p.appearance),
+                        });
+                }
             }
         const { pointers, accessibleBounds, viewportCount } = sceneInputBounds(
             result,

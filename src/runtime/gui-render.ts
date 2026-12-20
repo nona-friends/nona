@@ -676,7 +676,7 @@ function sceneRenderer(b: RuntimeBuilder) {
         a.label(notText);
         a.cmp("rax", 1);
         a.jcc("b", invalid);
-        a.cmp("rax", 17);
+        a.cmp("rax", 18);
         a.jcc("a", invalid);
         const notSave = a.unique("notSave"),
             notRestore = a.unique("notRestore");

@@ -1,0 +1,34 @@
+name: Native GUI appearance
+on:
+    pull_request:
+        paths:
+            - "src/lib/modules/gui*.js"
+            - "src/runtime/gui*.ts"
+            - "site/samples/gui-appearance.linux.mjs"
+            - "tests/fixtures/gui/appearance_desktop.py"
+            - ".github/workflows/gui-appearance.yml"
+    workflow_dispatch:
+permissions:
+    contents: read
+jobs:
+    appearance:
+        runs-on: ubuntu-24.04
+        timeout-minutes: 20
+        steps:
+            - uses: actions/checkout@v4
+            - uses: actions/setup-node@v4
+              with:
+                  node-version: "26.9.0"
+                  cache: npm
+            - run: sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends libgtk-4-1 fonts-dejavu-core openbox xvfb xauth dbus-x11 python3-pyatspi python3-pil at-spi2-core xdotool scrot
+            - run: npm ci && npm run build
+            - run: node --test --test-concurrency=1 --test-name-pattern='GUI native control appearance' dist/tests/gui-elements.test.js
+            - run: |
+                  mkdir -p work/appearance
+                  node dist/cli.js build site/samples/gui-appearance.linux.mjs --target linux-x64 -o work/appearance/native
+                  dbus-run-session -- xvfb-run -a python3 tests/fixtures/gui/appearance_desktop.py work/appearance/native work/appearance
+            - uses: actions/upload-artifact@v4
+              if: always()
+              with:
+                  name: native-appearance
+                  path: work/appearance/

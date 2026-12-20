@@ -106,6 +106,11 @@ export const guiInputCalls: [string, string, string][] = [
         ["gtk_widget_activate", "p"],
         ["gtk_widget_add_controller", "pp"],
         ["gtk_widget_set_focusable", "pp"],
+        ["gtk_widget_get_style_context", "p"],
+        ["gtk_css_provider_new", ""],
+        ["gtk_css_provider_load_from_data", "ppp"],
+        ["gtk_style_context_add_provider", "ppp"],
+        ["gtk_style_context_remove_provider", "pp"],
         ["gtk_widget_insert_after", "ppp"],
         ["gtk_widget_compute_bounds", "ppp"],
         ["gtk_widget_compute_point", "pppp"],
@@ -815,6 +820,18 @@ function inputControls(b: RuntimeBuilder) {
         a.load("rcx", slot(48));
         a.load("rax", { base: "rcx" });
         a.store(slot(56), "rax");
+        for (const field of [C.appearance, C.pendingAppearance]) {
+            a.load("r10", slot(48));
+            a.load("rcx", f(field));
+            const noProvider = a.unique("noProvider");
+            a.test("rcx", "rcx");
+            a.jcc("e", noProvider);
+            a.mov("rax", 0);
+            a.store(f(field), "rax");
+            call(a, "g_object_unref", ["rcx"]);
+            a.label(noProvider);
+        }
+        a.load("rcx", slot(48));
         a.mov("rax", 0);
         a.store({ base: "rcx" }, "rax");
         // The private buffer never outlives the GTK control or a reused slot.
@@ -986,6 +1003,15 @@ function controlsTransaction(b: RuntimeBuilder) {
             if (rollback) {
                 releaseSelectionSnapshot(a, 48, C.pendingSelection);
                 a.load("r10", slot(48));
+                const noAppearance = a.unique("noAppearance");
+                a.load("rcx", f(C.pendingAppearance));
+                a.test("rcx", "rcx");
+                a.jcc("e", noAppearance);
+                a.mov("rax", 0);
+                a.store(f(C.pendingAppearance), "rax");
+                call(a, "g_object_unref", ["rcx"]);
+                a.label(noAppearance);
+                a.load("r10", slot(48));
             }
             a.load("rax", f(C.widget));
             a.test("rax", "rax");
@@ -1137,6 +1163,8 @@ function controlsTransaction(b: RuntimeBuilder) {
             C.selectionSignal,
             C.closedSignal,
             C.programmaticFocus,
+            C.appearance,
+            C.pendingAppearance,
             C.buffer,
             C.scroller,
             C.preedit,
@@ -1354,7 +1382,37 @@ function controlsTransaction(b: RuntimeBuilder) {
         // Even a reused button receives only independently owned candidate
         // content here. No GTK mutation of the committed button before commit.
         a.store(slot(112), "r10");
+        // The optional style record follows its control; stage the provider
+        // without modifying the live widget. The next transaction can reset it.
+        const noAppearance = a.unique("noAppearance");
+        a.load("rax", slot(64));
+        a.cmp("rax", 1);
+        a.jcc("be", noAppearance);
+        a.load("r11", slot(72));
+        a.load("rax", { base: "r11", disp: 128 }, 32);
+        a.cmp("rax", 18);
+        a.jcc("ne", noAppearance);
+        for (const offset of [8, 16]) {
+            a.load("rax", { base: "r11", disp: offset });
+            a.load("rdx", { base: "r11", disp: 128 + offset });
+            a.cmp("rax", "rdx");
+            a.jcc("ne", failed);
+        }
+        a.load("rax", { base: "r11", disp: 132 }, 32);
+        a.test("rax", "rax");
+        a.jcc("e", failed);
+        a.load("rdx", slot(56));
+        a.add("rax", "rdx");
+        a.store(slot(128), "rax");
+        call(a, "gtk_css_provider_new", []);
+        a.test("rax", "rax");
+        a.jcc("e", failed);
+        a.load("r10", slot(112));
+        a.store(f(C.pendingAppearance), "rax");
+        call(a, "gtk_css_provider_load_from_data", ["rax", slot(128), -1]);
+        a.label(noAppearance);
         const noContent = a.unique("noContent");
+        a.load("r10", slot(112));
         a.load("rax", f(C.kind));
         a.cmp("rax", 10);
         a.jcc("ne", noContent);
@@ -1467,6 +1525,36 @@ function controlsTransaction(b: RuntimeBuilder) {
         a.store(f(C.muted), "rax");
         a.load("rax", f(C.widget));
         a.store(slot(96), "rax");
+        // Replace the per-widget provider only after preparation succeeded.
+        const appearanceDone = a.unique("appearanceDone");
+        a.load("rax", f(C.appearance));
+        a.load("rdx", f(C.pendingAppearance));
+        a.or("rax", "rdx");
+        a.jcc("e", appearanceDone);
+        call(a, "gtk_widget_get_style_context", [slot(96)]);
+        a.store(slot(144), "rax");
+        a.load("r10", slot(80));
+        const oldAppearance = a.unique("oldAppearance"),
+            newAppearance = a.unique("newAppearance");
+        a.load("rax", f(C.appearance));
+        a.test("rax", "rax");
+        a.jcc("e", oldAppearance);
+        a.store(slot(112), "rax");
+        call(a, "gtk_style_context_remove_provider", [slot(144), slot(112)]);
+        call(a, "g_object_unref", [slot(112)]);
+        a.label(oldAppearance);
+        a.load("r10", slot(80));
+        a.load("rax", f(C.pendingAppearance));
+        a.store(f(C.appearance), "rax");
+        a.mov("rdx", 0);
+        a.store(f(C.pendingAppearance), "rdx");
+        a.test("rax", "rax");
+        a.jcc("e", newAppearance);
+        call(a, "gtk_style_context_add_provider", [slot(144), "rax", 800]);
+        a.label(newAppearance);
+        a.label(appearanceDone);
+        a.load("r10", slot(80));
+        a.load("rax", slot(96));
         // GtkFixed owns the inner scroller for a textview and the outer
         // widget for every other control. Passwords use this field for the
         // GtkText delegate, which is owned by GtkPasswordEntry.

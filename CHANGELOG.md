@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Add opt-in `appearance` for native GUI controls, with per-widget GTK
+  background, foreground, border, radius and font overrides while retaining
+  the native control and its event/accessibility behavior
+  ([#786](https://github.com/nona-friends/nona/issues/786)).
+
 - Fuse eligible dense Number `map` → `filter` → `reduce` pipelines after a
   bounded callback-effect proof and inert intrinsic/storage guards. Keep the
   original stages for observable callbacks, intermediate identity and exotic

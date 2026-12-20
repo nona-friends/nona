@@ -133,6 +133,44 @@ test("GUI element defaults remain immutable own properties and updates are isola
     assert.deepEqual(json(b.properties.padding), [0, 0, 0, 0]);
 });
 
+test("GUI native control appearance is immutable and has a separate scene record", () => {
+    const m = managed();
+    const appearance = { background: "#526ed3", color: "#ffffff", radius: 12 };
+    const button = new m.Element("button", { text: "Save", appearance });
+    const window = new m.Window().setRoot(button).open();
+    appearance.radius = 99;
+    assert.equal(button.properties.appearance.radius, 12);
+    assert.ok(Object.isFrozen(button.properties.appearance));
+    const packet = m.current!;
+    const view = new DataView(packet.buffer);
+    const offset = Array.from(
+        { length: packet[10]! },
+        (_, index) => 640 + index * 128,
+    ).find((start) => view.getUint32(start, true) === 18)!;
+    assert.ok(offset);
+    const start = view.getUint32(offset + 4, true);
+    const bytes = new Uint8Array(packet.buffer);
+    const css = new TextDecoder().decode(
+        bytes.subarray(start, bytes.indexOf(0, start)),
+    );
+    assert.match(css, /background-color:#526ed3/);
+    assert.match(css, /border-radius:12px/);
+    assert.throws(
+        () => button.update({ appearance: { color: "red;" } }),
+        /GUI color/,
+    );
+    button.update({ appearance: null });
+    assert.equal(button.properties.appearance, null);
+    assert.equal(
+        Array.from(
+            { length: m.current![10]! },
+            (_, index) => m.current![160 + index * 32],
+        ).includes(18),
+        false,
+    );
+    window.dispose();
+});
+
 test("GUI constructor getters normalize once and publish stable frozen snapshots before rollback", () => {
     const m = managed(),
         reads: string[] = [],

@@ -1074,9 +1074,17 @@ layout. Native GTK minimums can exceed the content allocation and are clipped
 by the control viewport. Controls form an overlay above the Cairo scene, in
 retained traversal order; Cairo content does not paint over native controls.
 Ancestor scroll offsets and rectangular clipping apply to the control viewport.
-Native widgets retain the system theme, fonts and corner treatment; the precise
-text/font/drawing properties documented above apply to rendered text/drawing
-elements. Rounded ancestor clipping of native controls is rectangular for now.
+Native widgets use the system theme by default. Set the optional `appearance`
+object to override supported presentation properties on a native control.
+It accepts `background`, `color`, `borderColor` (GUI hex colors), `radius`,
+`borderWidth`, `fontSize` (logical pixels), and `fontWeight` (100–1000).
+The object is copied and frozen, replacement is atomic with the scene update,
+and `appearance: null` restores the theme. The GTK backend applies a private
+per-widget style provider, preserving the existing native role, input and focus.
+This initial subset styles the control itself; internal popup rows, child
+indicators, explicit state variants and arbitrary CSS are outside this API.
+See the [appearance example](../site/samples/gui-appearance.linux.mjs).
+Rounded ancestor clipping of native controls is rectangular for now.
 
 Control properties add `text`, `enabled` (default true), `accessibleName` and,
 for toggles, `checked` (default false). `role` may assert the kind's native role:

@@ -48,7 +48,8 @@ export function sceneRole(role) {
     return sceneRoles[role || "label"];
 }
 export const advancedTextLayout = 1,
-    selectionControlsLayout = 2;
+    selectionControlsLayout = 2,
+    styledControlsLayout = 4;
 export function selectionKind(kind) {
     return kind === "dropdown" || kind === "list";
 }
@@ -258,6 +259,47 @@ function color(value) {
         )
             throw new TypeError("GUI color must be #RRGGBB or #RRGGBBAA");
     return value;
+}
+function nativeAppearance(value) {
+    if (value === null) return null;
+    if (!value || typeof value !== "object" || Array.isArray(value))
+        throw new TypeError("Expected GUI native control appearance or null");
+    const out = {};
+    for (const key of Object.keys(value)) {
+        const item = value[key];
+        if (["background", "color", "borderColor"].includes(key))
+            out[key] = color(item);
+        else if (["radius", "borderWidth", "fontSize"].includes(key))
+            out[key] = finite(item, key === "fontSize" ? 1 : 0);
+        else if (key === "fontWeight") {
+            if (!Number.isInteger(item) || item < 100 || item > 1000)
+                throw new RangeError("Invalid GUI appearance fontWeight");
+            out[key] = item;
+        } else throw new TypeError("Unknown GUI appearance property: " + key);
+    }
+    return Object.freeze(out);
+}
+export function controlAppearanceCss(appearance) {
+    if (!appearance) return "";
+    const names = {
+        background: "background-color",
+        color: "color",
+        borderColor: "border-color",
+        radius: "border-radius",
+        borderWidth: "border-width",
+        fontSize: "font-size",
+        fontWeight: "font-weight",
+    };
+    let css = "* {";
+    for (const key of Object.keys(appearance)) {
+        let value = appearance[key];
+        if (key === "radius" || key === "borderWidth" || key === "fontSize")
+            value += "px";
+        css += names[key] + ":" + value + ";";
+        if (key === "background") css += "background-image:none;";
+        if (key === "borderWidth") css += "border-style:solid;";
+    }
+    return css + "}";
 }
 // LF-only text can use separate single-line records. Pango needs the complete
 // string to size and place other line and paragraph separators.
@@ -499,6 +541,10 @@ function properties(kind, input, previous, keys) {
                     "GUI selected state must be boolean or null",
                 );
             out.selected = value;
+        } else if (key === "appearance") {
+            if (!controlRoles[kind])
+                throw new TypeError("GUI appearance requires a native control");
+            out.appearance = nativeAppearance(value);
         } else if (key === "checked" || key === "enabled") {
             if (
                 !controlRoles[kind] ||
@@ -805,6 +851,12 @@ function childLayoutFeatures(children) {
         features |= state(children[i]).layoutFeatures;
     return features;
 }
+function ownLayoutFeatures(kind, props) {
+    return kind === "text" && textLayoutOptions(props)
+        ? advancedTextLayout
+        : (selectionKind(kind) ? selectionControlsLayout : 0) |
+              (props.appearance ? styledControlsLayout : 0);
+}
 function setLayoutFeatures(s, features) {
     while (s.layoutFeatures !== features) {
         s.layoutFeatures = features;
@@ -816,8 +868,8 @@ function setLayoutFeatures(s, features) {
 // Invalidate the edited subtree and its private ancestor certificates. The
 // immutable sizing rules stay usable when their exact inputs still match.
 export function invalidateLayout(s) {
-    if (s.kind === "text") {
-        const features = textLayoutOptions(s.props) ? advancedTextLayout : 0;
+    if (s.kind === "text" || controlRoles[s.kind]) {
+        const features = ownLayoutFeatures(s.kind, s.props);
         if (s.layoutFeatures !== features) setLayoutFeatures(s, features);
     }
     for (;;) {
@@ -948,12 +1000,7 @@ export class Element {
             bounds: null,
             viewport: null,
             layout: null,
-            layoutFeatures:
-                kind === "text" && textLayoutOptions(normalized)
-                    ? advancedTextLayout
-                    : kind === "dropdown" || kind === "list"
-                      ? selectionControlsLayout
-                      : 0,
+            layoutFeatures: ownLayoutFeatures(kind, normalized),
             version: 0,
             listeners: null,
             epoch: 0,
