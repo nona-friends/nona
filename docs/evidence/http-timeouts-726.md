@@ -123,8 +123,9 @@ source-level pooling checks.
 
 Closes #726
 
-Keep the issue and eventual PR at type `bug`, label `complex`, milestone
-`v0.41.0`. The harness claim is retained. Before the CI-triggering push, the
+Keep the issue and PR at type `bug`, label `complex`, milestone
+`v0.40.0` (consolidated from `v0.41.0`). Respect the harness claim protocol.
+Before the CI-triggering push, the
 harness must add and verify **both `full-ci` and `gc-stress`** on the PR.
 Require the hosted full check and behavioral comparison, the Linux/Windows
 HTTP timeout/keep-alive/backpressure/Agent selections, and the retained
