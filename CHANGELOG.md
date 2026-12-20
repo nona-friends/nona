@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Add opt-in JSON.parse key-cache and shape diagnostics and a cold-process
+  benchmark for repeated object layouts
+  ([#736](https://github.com/nona-friends/nona/issues/736)).
+
 - Stabilize the fetch memory CI witness across allocator startup growth without
   changing its growth limit or retain-all control. Synchronize GTK file-filter
   navigation with popup visibility and verify the selected label. Allow bounded

@@ -1,6 +1,8 @@
 import { RuntimeBuilder, slot } from "./abi.js";
 import { minimumGcThreshold } from "./memory.js";
 import { emptyLiteralCapacity } from "./shapes.js";
+import { ObjectLayout as O } from "./object-layout.js";
+import { collectAtArrayComma, countJsonParse } from "./memory-diagnostics.js";
 import { rootedFn } from "./root-scope.js";
 import { stringLiteral } from "./value.js";
 import type { Assembler } from "../backend/machine/context.js";
@@ -312,11 +314,29 @@ export function emitJsonParser(b: RuntimeBuilder): void {
                 a.load("r9", slot(168));
                 a.call("rt.jsonParseAt");
                 a.store(slot(56), "rax");
+                if (b.memoryDiagnostics) {
+                    // Save the immutable shape, not a managed pointer, across the call.
+                    a.load("rax", slot(88));
+                    a.load("rax", { base: "rax", disp: O.shape });
+                    a.store(slot(144), "rax");
+                }
                 a.lea("rcx", slot(80));
                 a.lea("rdx", slot(96));
                 a.lea("r8", slot(112));
                 a.mov("r9", 1);
                 a.call("rt.setProperty");
+                if (b.memoryDiagnostics) {
+                    // Overwrites and dictionary writes do not advance a shape.
+                    const skip = a.unique("noTransition");
+                    a.load("rax", slot(88));
+                    a.load("rax", { base: "rax", disp: O.shape });
+                    a.test("rax", "rax");
+                    a.jcc("e", skip);
+                    a.cmpMemory("rax", slot(144));
+                    a.jcc("e", skip);
+                    countJsonParse(a, "ordinaryShapeTransitions");
+                    a.label(skip);
+                }
                 a.jmp(member);
                 a.label(close);
                 advance();
@@ -353,6 +373,19 @@ export function emitJsonParser(b: RuntimeBuilder): void {
                 a.jcc("ne", invalid);
                 a.jmp(close);
                 a.label("rt.jsonParseAt.nextElement");
+                if (b.memoryDiagnostics) {
+                    // The previous element is already in the rooted array. Leave
+                    // cache epochs untouched to exercise normal invalidation.
+                    const skip = a.unique("noCollection");
+                    a.load("rax", { rip: collectAtArrayComma });
+                    a.test("rax", "rax");
+                    a.jcc("e", skip);
+                    a.mov("rax", 0);
+                    a.store({ rip: collectAtArrayComma }, "rax");
+                    a.call("rt.collect");
+                    countJsonParse(a, "forcedCollections");
+                    a.label(skip);
+                }
                 advance();
                 a.label(first);
                 a.call("rt.safepoint");
@@ -915,6 +948,8 @@ function emitJsonStringCache(
         a.sub("rcx", 1);
         a.jmp(compare);
         a.label(hit);
+        if (b.memoryDiagnostics && maxUnits === null)
+            countJsonParse(a, "keyCacheHits");
         a.load("rcx", slot(40));
         a.mov("rax", 4);
         a.store({ base: "rcx" }, "rax");
@@ -924,6 +959,8 @@ function emitJsonStringCache(
         a.jmp(done);
         // Decode it, then remember the record (after any collection the decode ran).
         a.label(miss);
+        if (b.memoryDiagnostics && maxUnits === null)
+            countJsonParse(a, "keyCacheMisses");
         a.load("rcx", slot(40));
         a.load("rdx", slot(48));
         a.load("r8", slot(56));
@@ -946,6 +983,8 @@ function emitJsonStringCache(
         a.load("rax", slot(80));
         a.jmp(done);
         a.label(slow);
+        if (b.memoryDiagnostics && maxUnits === null)
+            countJsonParse(a, "keyCacheBypasses");
         a.load("rcx", slot(40));
         a.load("rdx", slot(48));
         a.load("r8", slot(56));

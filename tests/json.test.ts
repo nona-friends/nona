@@ -149,6 +149,84 @@ test("JSON.parse defines __proto__ as data and rejects trailing commas", () => {
         "true 2\nSyntaxError\nSyntaxError\nSyntaxError\n",
     );
 });
+test("JSON.parse handles layout changes and visits only final own properties", () => {
+    const input = String.raw`[
+        {"id":1,"name":"one","active":true},
+        {"id":2,"name":"two","active":false},
+        {"id":3,"note":"changed","active":true},
+        {"id":4,"name":"short"},
+        {"id":5,"name":"extra","active":true,"drop":1},
+        {"name":"first","id":6,"active":false},
+        {"id":7,"name":"old","id":70,"active":true,"n\u0061me":"last"},
+        {"id":8,"n\u0061me":"escaped","active":true},
+        {"id":9,"name":"nine","active":false},
+        {"漢😀":1,"10":"ten","2":"two","01":1,"__proto__":{"x":1}},
+        {"漢😀":2,"10":"X","2":"II","01":2,"__proto__":null},
+        {"\u6f22\ud83d\ude00":3,"10":0,"2":1,"10":2,"01":3,"__proto__":1,"__proto__":{"x":3}},
+        {"id":10,"children":[{"k":1,"v":2},{"k":3,"v":4}]},
+        {"id":11,"children":[{"k":5,"v":6},{"k":7,"w":8}]}
+    ]`;
+    const source = `
+        const text = ${JSON.stringify(input)};
+        const plain = JSON.parse(text);
+        const trace = [];
+        const rows = JSON.parse(text, function(k, v) {
+            trace.push([k, typeof v === 'object' && v !== null ? Object.keys(v) : v, this[k] === v]);
+            if (k === 'drop') return undefined;
+            return k === 'id' ? v + 1 : v;
+        });
+        console.log(JSON.stringify(plain), JSON.stringify(trace), JSON.stringify(rows));
+        for (const row of plain) {
+            const d = Object.getOwnPropertyDescriptor(row, '__proto__');
+            console.log(Object.keys(row).join('|'), Object.getPrototypeOf(row) === Object.prototype,
+                d && d.enumerable, d && d.configurable, d && d.writable, d && d.value === row.__proto__);
+        }
+    `;
+    const run = runOnHost(source, { gcStress: true });
+    assert.equal(run.status, 0, run.stderr);
+    assert.equal(run.stdout, runOracle(source).stdout);
+});
+
+test("JSON.parse preserves error offsets after a repeated key prefix without calling the reviver", () => {
+    const prefix = '[{"😀":1,"b":2},{"😀":3,"b":4},{"😀":5,';
+    const inputs = [
+        '"b" 6}]',
+        '"c" 6}]',
+        '"b\\q":6}]',
+        '"b":6,}]',
+        '"b":6}]x',
+        '"b":',
+    ].map((tail) => prefix + tail);
+    const source = `
+        let visits = 0;
+        for (const text of ${JSON.stringify(inputs)}) {
+            try { JSON.parse(text, () => { visits++; }); }
+            catch (e) { console.log(e.name, visits, e.message); }
+        }
+    `;
+    const run = runOnHost(source, { gcStress: true });
+    assert.equal(run.status, 0, run.stderr);
+    const normalize = (s: string) =>
+        s
+            .trim()
+            .split("\n")
+            .map((line) => [
+                ...line.split(" ").slice(0, 2),
+                line.match(/position (\d+)/)?.[1],
+            ]);
+    assert.deepEqual(
+        normalize(run.stdout),
+        normalize(runOracle(source).stdout),
+    );
+    assert.deepEqual(run.stdout.trim().split("\n"), [
+        ...["6", "6", "q", "}"].map(
+            (token, i) =>
+                `SyntaxError 0 Unexpected token '${token}' in JSON at position ${prefix.length + [4, 4, 3, 6][i]!}`,
+        ),
+        `SyntaxError 0 Unexpected non-whitespace character after JSON at position ${prefix.length + 7}`,
+        "SyntaxError 0 Unexpected end of JSON input",
+    ]);
+});
 test("JSON.parse reviver visits children then root", () =>
     expectProgram(
         `let log=[];let x=JSON.parse('{"b":[1,2],"a":3}',function(k,v){log.push(k);return v});console.log(log.length,'['+log.join('|')+']',x.b[1],x.a)`,

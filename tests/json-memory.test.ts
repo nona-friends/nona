@@ -1,7 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { runOnHost } from "./helpers/host.js";
-import { memoryDiagnosticFields as fields } from "../src/runtime/memory-diagnostics.js";
+import {
+    memoryDiagnosticFields as fields,
+    jsonParseDiagnosticFields as parserFields,
+} from "../src/runtime/memory-diagnostics.js";
 import { runOracle } from "./helpers/oracle.js";
 import {
     jsonBufferStrategies,
@@ -110,6 +113,74 @@ for (const [growth, reservation] of jsonBufferStrategies)
         }
     });
 
+diagnosticTest(
+    "JSON.parse invalidates cached keys at a forced collection between records",
+    () => {
+        const previous = process.env.NONA_MEMORY_DIAGNOSTICS;
+        configureDiagnostics();
+        try {
+            const input = String.raw`[{"a":1,"b":2},{"a":3,"b":4},{"a":5,"b":6,"a":7,"\u0062":8}]`;
+            const source = `
+            const snap = globalThis.__nonaMemoryDiagnostic;
+            const out = new Uint32Array(${fields.length * 2});
+            const text = ${JSON.stringify(input)};
+            for (const force of [false, true, false]) {
+                if (snap) {
+                    snap(out, 1);
+                    if (force) snap(out, 5);
+                }
+                const rows = JSON.parse(text);
+                if (snap) {
+                    snap(out, 4);
+                    console.log("counts", ${parserFields.map((_, i) => `out[${2 * i}]`).join(",")});
+                }
+                console.log(JSON.stringify(rows), Object.keys(rows[2]).join("|"));
+            }
+        `;
+            const run = runOnHost(source, { gcStress: false });
+            assert.equal(run.status, 0, run.stderr);
+            const counts: Record<string, number>[] = [];
+            const output = run.stdout.replace(
+                /^counts (.*)\n/gm,
+                (_, row: string) => {
+                    const values = row.split(" ").map(Number);
+                    counts.push(
+                        Object.fromEntries(
+                            parserFields.map((key, i) => [key, values[i]!]),
+                        ),
+                    );
+                    return "";
+                },
+            );
+            assert.equal(output, runOracle(source).stdout);
+            const baseline = {
+                keyCacheHits: 5,
+                keyCacheMisses: 2,
+                keyCacheBypasses: 1,
+                sequencePredictions: 0,
+                sequenceMatchedKeys: 0,
+                sequenceMismatches: 0,
+                ordinaryShapeTransitions: 6,
+                reusedShapeTransitions: 0,
+                forcedCollections: 0,
+            };
+            assert.deepEqual(counts, [
+                baseline,
+                {
+                    ...baseline,
+                    keyCacheHits: 3,
+                    keyCacheMisses: 4,
+                    forcedCollections: 1,
+                },
+                baseline,
+            ]);
+        } finally {
+            if (previous === undefined)
+                delete process.env.NONA_MEMORY_DIAGNOSTICS;
+            else process.env.NONA_MEMORY_DIAGNOSTICS = previous;
+        }
+    },
+);
 test("JSON memory diagnostics are absent from ordinary builds", () => {
     const previous = process.env.NONA_MEMORY_DIAGNOSTICS;
     delete process.env.NONA_MEMORY_DIAGNOSTICS;

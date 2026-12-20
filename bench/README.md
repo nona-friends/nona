@@ -372,6 +372,58 @@ Every program prints or produces something that is compared between runtimes (th
 
 Third-party code is not kept in the repository: `real/fetch.mjs` unpacks pinned npm packages into `real/vendor/`, `awfy/fetch.mjs` makes a sparse, shallow clone of [smarr/are-we-fast-yet](https://github.com/smarr/are-we-fast-yet) at a pinned commit into `awfy/vendor/` together with its `LICENSE.md` (MIT for the SOM-derived benchmarks, Sun's terms for Richards and DeltaBlue, Apache 2.0 for Havlak). The `game/` programs were written for this repository after the problem descriptions of the [Computer Language Benchmarks Game](https://benchmarksgame-team.pages.debian.net/benchmarksgame/) and are MIT like the rest of Nona; their outputs match the game's expected outputs for the sizes it publishes (n-body 1000, fannkuch-redux 7, spectral-norm 100, binary-trees 10, k-nucleotide and regex-redux on fasta 1000). N and INPUT come from the environment because Nona's `process.argv` has no script path.
 
+## JSON.parse repeated layouts (#736, opt-in)
+
+Use the #718 runner's `--parse-layouts` mode. The comparison baseline is the
+**step 1 commit** adding the parser diagnostics and this runner, before any
+sequence reuse. Its parent `4fdcedcce9a754920ad0d3e57cdf78fd38fe359e` has the
+same production parser and 64-entry key cache but lacks the parser counters.
+Retain the step 1 SHA and its raw artifacts before measuring step 2. Build both
+clean revisions with `npm ci` and `npm run build` in their own checkouts.
+Use one tooling revision for both runs and put the baseline checkout under
+`work/layout-before` on the hosted runner.
+
+```sh
+# Local correctness only, one sample per build and layout
+node --test --test-concurrency=1 bench/json-memory.test.mjs
+node bench/json-memory.mjs --parse-layouts --smoke --out work/layout-smoke
+
+# GitHub-hosted Linux x64 only, sequentially on the same machine
+node bench/json-memory.mjs --parse-layouts --compiler-root work/layout-before --out work/layout-baseline
+node bench/json-memory.mjs --parse-layouts --out work/layout-candidate
+```
+
+Each input is a compact ASCII array just under 1, 10, 20 or 100 decimal MB
+(16 KiB in smoke). Every row contributes 106 bytes including its separator.
+The eight fixed keys `k0` through `k7` have distinct key-cache indices and the
+same seven-digit integer values per row in all three fixtures. Homogeneous
+arrays use one order, alternating arrays swap the first two keys every other
+row, and highly polymorphic arrays cycle through 1,024 permutations. This
+varies sequence predictability independently of individual key locality.
+Smoke uses only the first 154 rows.
+
+Each sample starts a fresh process, reads the file, and times one parse with
+`performance.now()`. There is no prior stringify, warm-up or forced collection.
+Every sample checks length and a sparse checksum against Node. Separate Node
+and native verification processes also require exact reserialization of the
+entire input, including key order. Verification runs are excluded from medians.
+Compare `fixtures.json` hashes, `identity.json` compiler commits, tooling hashes,
+machine details and clean status before pairing results. Retain both output
+directories, including generated sources, binaries, build logs and raw runs.
+
+For each size and layout, compare the medians of ten samples in `summary.json`
+and inspect `samples.json` for outliers. Report production parse throughput
+(input bytes per second) and whole-process peak RSS (GNU time maximum RSS in
+KiB converted to bytes, including startup, file read and checksum). Windows
+smoke reports null RSS. Production has no allocation counters. Compare managed
+and native allocation counts and requested managed bytes in the separate
+diagnostic runs, which bracket the timed parse and timer calls with snapshots.
+Keep diagnostic throughput and RSS separate because instrumentation changes
+both. Report candidate/baseline ratios within each mode and the raw
+[parser counters](../docs/runtime-memory.md#private-json-memory-diagnostics).
+The baseline should have zero predictions, matched keys, mismatches and reused
+transitions. Ordinary transitions still include following existing shape edges.
+
 ## JSON memory attribution (#718, opt-in)
 
 The [focused acceptance record](../docs/issue-718-json-memory.md) identifies

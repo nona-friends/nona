@@ -11,11 +11,15 @@ import { resolve, relative, isAbsolute, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { cpus, totalmem, release } from "node:os";
 import { diagnosticSource, sampleProcess, sha256 } from "./lib/json-memory.mjs";
-import { memoryDiagnosticFields } from "../dist/src/runtime/memory-diagnostics.js";
+import {
+    memoryDiagnosticFields,
+    jsonParseDiagnosticFields,
+} from "../dist/src/runtime/memory-diagnostics.js";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const args = process.argv.slice(2);
 const smoke = args.includes("--smoke");
+const layouts = args.includes("--parse-layouts");
 const destination = args.indexOf("--out");
 const compilerAt = args.indexOf("--compiler-root");
 const compilerRoot =
@@ -29,12 +33,17 @@ if (
     throw new Error("Compiler must be inside this checkout");
 if (destination < 0 || !args[destination + 1])
     throw new Error(
-        "Usage: node bench/json-memory.mjs [--smoke] [--compiler-root work/before] --out work/json-memory-UNIQUE",
+        "Usage: node bench/json-memory.mjs [--smoke] [--parse-layouts] [--compiler-root work/before] --out work/json-memory-UNIQUE",
     );
 if (
     args.some(
         (arg, i) =>
-            !["--smoke", "--out", "--compiler-root"].includes(arg) &&
+            ![
+                "--smoke",
+                "--out",
+                "--compiler-root",
+                "--parse-layouts",
+            ].includes(arg) &&
             i !== destination + 1 &&
             !(compilerAt >= 0 && i === compilerAt + 1),
     )
@@ -57,8 +66,10 @@ const rel = relative(root, out);
 if (!rel || rel.startsWith("..") || isAbsolute(rel) || existsSync(out))
     throw new Error("Output must be a fresh directory inside this checkout");
 mkdirSync(out, { recursive: true });
-const source = readFileSync(join(root, "bench/real/json-big.mjs"), "utf8");
-const fixtureHash = sha256(readFileSync(join(root, "bench/real/json-big.mjs")));
+const source = layouts
+    ? null
+    : readFileSync(join(root, "bench/real/json-big.mjs"), "utf8");
+const fixtureHash = layouts ? undefined : sha256(source);
 const scale = smoke ? "0.0001" : "1";
 const runs = smoke ? 1 : 10;
 const save = (name, value) =>
@@ -80,20 +91,23 @@ if (resolve(git("rev-parse", "--show-toplevel")) !== resolve(compilerRoot))
     throw new Error(
         "Compiler root must be its own Git checkout, not an unversioned copy",
     );
-const compilerFields = (
-    await import(
-        pathToFileURL(
-            join(compilerRoot, "dist/src/runtime/memory-diagnostics.js"),
-        ).href
-    )
-).memoryDiagnosticFields;
-if (JSON.stringify(compilerFields) !== JSON.stringify(memoryDiagnosticFields))
+const compilerDiagnostics = await import(
+    pathToFileURL(join(compilerRoot, "dist/src/runtime/memory-diagnostics.js"))
+        .href
+);
+if (
+    JSON.stringify(compilerDiagnostics.memoryDiagnosticFields) !==
+        JSON.stringify(memoryDiagnosticFields) ||
+    (layouts &&
+        JSON.stringify(compilerDiagnostics.jsonParseDiagnosticFields) !==
+            JSON.stringify(jsonParseDiagnosticFields))
+)
     throw new Error(
         "Compiler diagnostic field ABI differs from the measurement tooling",
     );
-const compilerFixtureHash = sha256(
-    readFileSync(join(compilerRoot, "bench/real/json-big.mjs")),
-);
+const compilerFixtureHash = layouts
+    ? undefined
+    : sha256(readFileSync(join(compilerRoot, "bench/real/json-big.mjs")));
 if (compilerFixtureHash !== fixtureHash)
     throw new Error("Compiler revision's fixture differs");
 const productionEnv = { ...process.env };
@@ -124,7 +138,7 @@ const runtimes = [
 save("identity.json", {
     date: new Date().toISOString(),
     smoke,
-    scale,
+    ...(layouts ? { benchmark: "json-parse-layouts" } : { scale }),
     runs,
     commit: git("rev-parse", "HEAD"),
     sourceTree: git("rev-parse", "HEAD^{tree}"),
@@ -132,10 +146,11 @@ save("identity.json", {
     fixtureSha256: fixtureHash,
     compilerFixtureHash,
     tooling: Object.fromEntries(
-        ["bench/json-memory.mjs", "bench/lib/json-memory.mjs"].map((name) => [
-            name,
-            sha256(readFileSync(join(root, name))),
-        ]),
+        [
+            "bench/json-memory.mjs",
+            "bench/lib/json-memory.mjs",
+            ...(layouts ? ["bench/lib/json-parse-layouts.mjs"] : []),
+        ].map((name) => [name, sha256(readFileSync(join(root, name)))]),
     ),
     sources: Object.fromEntries(
         [
@@ -240,6 +255,20 @@ function metrics(stdout) {
     if (!Number.isFinite(row.check) || !Number.isFinite(row.bytes))
         throw new Error("Missing workload checksum");
     return row;
+}
+if (layouts) {
+    const { measureLayouts } = await import("./lib/json-parse-layouts.mjs");
+    measureLayouts({
+        out,
+        smoke,
+        runs,
+        save,
+        build,
+        productionEnv,
+        memoryDiagnosticFields,
+        jsonParseDiagnosticFields,
+    });
+    process.exit(0);
 }
 let expected;
 const baseline = [];
