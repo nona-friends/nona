@@ -46,6 +46,7 @@ import { emitHasCaches } from "./has-cache.js";
 import { emitStringBuilder } from "./string-builder.js";
 import { emitObjectCoercion } from "./object-coercion.js";
 import { emitGc } from "./gc.js";
+import { emitGcProfile } from "./gc-profile.js";
 import { emitFunctions } from "./functions.js";
 import { emitCallSites } from "./call-sites.js";
 import { emitEnvironments } from "./environments.js";
@@ -176,6 +177,7 @@ export function emitRuntime(
     b.propertyCache = request.propertyCache ?? {};
     const float16 = request.float16 !== false;
     b.float16 = float16;
+    b.gcProfile = request.gcProfile !== undefined;
     emitMemory(b);
     emitDateClock(b);
     emitDateCalendar(b);
@@ -309,6 +311,7 @@ export function emitRuntime(
     emitGc(b, request.realms ?? 0, float16);
     emitIo(b);
     emitRealmTables(b, request.realms ?? 0);
+    if (request.gcProfile !== undefined) emitGcProfile(b, request.gcProfile);
     const n = emitNumericRuntime();
     b.bundle.fragments.push(...n.fragments);
     b.bundle.functions.push(...n.functions);

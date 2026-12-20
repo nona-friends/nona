@@ -149,6 +149,9 @@ exact reservation is checked for escape-heavy output as well as ASCII. In a
 diagnostic build the byte-output tests also require zero outstanding builder
 capacity after each repeated callback/cycle/BigInt failure and omitted root.
 
+The opt-in collection/allocation timing, survival and storage-ownership contract is documented in
+[GC profiling](gc-profiling.md) (English).
+
 ## Аллокации и обход графа
 
 Header перед payload: next, payload bytes, kind, marked, greyNext (40 байт).

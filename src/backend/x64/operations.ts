@@ -187,6 +187,7 @@ export interface EmitContext {
     };
     sourceName?: string;
     scripts?: string[];
+    gcProfileSite?: number;
     globalProperties: NonNullable<ModuleIR["globalProperties"]>;
     /** Symbols whose per-realm addresses realmFunction reads. */
     realmCodeTables: Set<string>;
@@ -260,6 +261,8 @@ export function emitFunction(context: EmitContext, fn: FunctionIR): void {
         newTargetBase = thisBase + 16,
         superReceiverBase = newTargetBase + 16,
         argsBase = superReceiverBase + 16;
+    if (context.gcProfileSite !== undefined)
+        a.allocationProfileSite = () => context.gcProfileSite!;
     let argumentsObjectCount = 0;
     for (const block of fn.blocks)
         for (const op of block.operations) {

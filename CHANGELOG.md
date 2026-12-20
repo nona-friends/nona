@@ -33,6 +33,22 @@
   Record the published baseline and pending focused attribution evidence
   ([#716](https://github.com/nona-friends/nona/issues/716), step 1).
 
+- Add a hosted three-arm GC profiling benchmark for GC churn, json-big and
+  sustained HTTP, with controlled exit/drain, paired overhead/size reports,
+  retained raw evidence and focused evidence/cleanup tests. Document the
+  reproducible protocol and pending hosted measurements
+  ([#722](https://github.com/nona-friends/nona/issues/722), step 3).
+
+- Attribute GC profiles to final allocation kinds and bounded function/site IDs;
+  report survival by epoch, inclusive allocation latency and delayed sweep cost,
+  occupied/surviving bytes, mapping caches, side tables, generator stacks and
+  ordinary/shared backing ownership ([#722](https://github.com/nona-friends/nona/issues/722), step 2).
+
+- Add opt-in `--gc-profile <path>` collection diagnostics, bounded native event
+  capture, separate collector phases and delayed chunk sweeping, and an offline
+  JSON pause/byte reporter. Compose with coverage and preserve exit status on
+  output failures ([#722](https://github.com/nona-friends/nona/issues/722), step 1).
+
 - Keep private constants in their synchronous module evaluation frames when
   all uses are local to the frame. Use a compact buffer for pretty printing
   large arrays with ASCII indentation. The [JSON memory report](docs/issue-718-json-memory.md)

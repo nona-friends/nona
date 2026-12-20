@@ -2,6 +2,10 @@
 editLink: false
 ---
 
+::: info GC profiling (#722)
+The [hosted GC comparison protocol and dated evidence record](https://github.com/40oleg/nona/blob/main/docs/gc-profile-bench-2026-12-16.md) (English) describes paired diagnostics off/on overhead and a prechange disabled-size baseline. Hosted measurements and collector-design conclusions are pending.
+:::
+
 ::: info Source
 This page is [`PERFORMANCE.md`](https://github.com/40oleg/nona/blob/main/PERFORMANCE.md) from the repository. The current v0.38.0 measurements (2026-12-15) include the measured source, protocol and raw artifact hashes; `node bench/report.mjs` reproduces the report suites.
 :::
