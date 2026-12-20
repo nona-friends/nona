@@ -866,21 +866,7 @@ export function emitJson(b: RuntimeBuilder): void {
                 a.store(slot(40), "rcx");
                 a.store(slot(48), "rdx");
                 a.store(slot(56), "r8");
-                a.mov("rax", 0);
-                for (
-                    let offset = 160;
-                    offset < 160 + JsonBuilderLayout.size;
-                    offset += 8
-                )
-                    a.store(slot(offset), "rax");
-                // cleanupHead records with a null object own a JSON builder at +16.
-                a.store(slot(224), "rax");
-                a.lea("rax", slot(160));
-                a.store(slot(232), "rax");
-                a.load("rax", { rip: "rt.cleanupHead" });
-                a.store(slot(216), "rax");
-                a.lea("rax", slot(216));
-                a.store({ rip: "rt.cleanupHead" }, "rax");
+                startJsonBuilder(a);
                 if (utf8) {
                     a.mov("rax", 1);
                     a.store(slot(160 + BuilderLayout.mode), "rax");
@@ -995,22 +981,45 @@ export function emitJson(b: RuntimeBuilder): void {
                 a.load("rax", { base: "rcx" });
                 a.test("rax", "rax");
                 a.jcc("e", omitted);
-                a.lea("rcx", slot(160));
-                a.load("rdx", slot(40));
-                a.call(
-                    segmented
-                        ? utf8
-                            ? "rt.jsonBuilderFinishBytes"
-                            : "rt.jsonBuilderFinish"
-                        : utf8
-                          ? "rt.builderFinishBytes"
-                          : "rt.builderFinish",
-                );
+                finishJsonBuilder(a, utf8);
                 a.label(omitted);
-                a.lea("rcx", slot(160));
-                a.call("rt.jsonBuilderDispose");
-                a.load("rax", slot(216));
-                a.store({ rip: "rt.cleanupHead" }, "rax");
+                disposeJsonBuilder(a);
             },
         );
+}
+
+// Shared frame layout for generic and retained-literal serialization:
+// result pointer at 40, builder at 160 and exception cleanup at 216.
+export function startJsonBuilder(a: Assembler): void {
+    a.mov("rax", 0);
+    for (let offset = 160; offset < 160 + JsonBuilderLayout.size; offset += 8)
+        a.store(slot(offset), "rax");
+    // cleanupHead records with a null object own a JSON builder at +16.
+    a.store(slot(224), "rax");
+    a.lea("rax", slot(160));
+    a.store(slot(232), "rax");
+    a.load("rax", { rip: "rt.cleanupHead" });
+    a.store(slot(216), "rax");
+    a.lea("rax", slot(216));
+    a.store({ rip: "rt.cleanupHead" }, "rax");
+}
+export function finishJsonBuilder(a: Assembler, utf8: boolean): void {
+    const { segmented } = jsonBufferOptions();
+    a.lea("rcx", slot(160));
+    a.load("rdx", slot(40));
+    a.call(
+        segmented
+            ? utf8
+                ? "rt.jsonBuilderFinishBytes"
+                : "rt.jsonBuilderFinish"
+            : utf8
+              ? "rt.builderFinishBytes"
+              : "rt.builderFinish",
+    );
+}
+export function disposeJsonBuilder(a: Assembler): void {
+    a.lea("rcx", slot(160));
+    a.call("rt.jsonBuilderDispose");
+    a.load("rax", slot(216));
+    a.store({ rip: "rt.cleanupHead" }, "rax");
 }

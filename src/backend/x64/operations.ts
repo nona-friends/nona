@@ -36,6 +36,7 @@ import { emitSwitchTable } from "./switch-table.js";
 import { emitFastSite, type SiteFrame } from "./method-sites.js";
 import { emitNameCheck } from "./name-checks.js";
 import { emitGlobalRead } from "./global-reads.js";
+import { emitJsonSite } from "./json-templates.js";
 import { emitStringIndexSite } from "./string-index-site.js";
 import type { Assembler, Mem, Condition, Reg, Xmm } from "./assembler.js";
 import type { NamedFragment, UnwindFunction } from "../machine/model.js";
@@ -2229,6 +2230,10 @@ export function emitFunction(context: EmitContext, fn: FunctionIR): void {
                         callSite,
                         fragments,
                     };
+                    if (op.jsonTemplate !== undefined) {
+                        emitJsonSite(frame, op, literalSites);
+                        break;
+                    }
                     if (emitStringIndexSite(frame, op)) break;
                     if (emitFastSite(frame, op)) break;
                     if (!op.direct) {

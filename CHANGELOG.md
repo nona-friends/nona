@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Share pre-escaped keys for eligible `JSON.stringify` object literals and
+  preserve the original call when a guard fails
+  ([#737](https://github.com/nona-friends/nona/issues/737)).
+
 - Stabilize the fetch memory CI witness across allocator startup growth without
   changing its growth limit or retain-all control. Synchronize GTK file-filter
   navigation with popup visibility and verify the selected label. Allow bounded

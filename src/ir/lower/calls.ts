@@ -72,7 +72,7 @@ export abstract class CallLowerer extends ClassLowerer {
         newTarget?: number,
         tail = false,
         hasOwn?: "method" | "call",
-        intrinsic?: "imul",
+        intrinsic?: "imul" | "jsonStringify",
         stringIndex?: "charCodeAt" | "charAt",
         calleeNode?: A.Expression,
     ): void {
@@ -189,11 +189,25 @@ export abstract class CallLowerer extends ClassLowerer {
         const name = callee.property.value;
         return name === "charCodeAt" || name === "charAt" ? name : undefined;
     }
-    /** `Math.imul(a, b)`: the call may be computed inline when the callee is %Math.imul% at run time (#426). */
+    /** Syntax only. Lookup and argument evaluation stay on the ordinary call path. */
     protected intrinsicCall(
-        callee: A.Member,
+        call: A.Call,
         args: { fixed: number[] } | { array: number },
-    ): "imul" | undefined {
+    ): "imul" | "jsonStringify" | undefined {
+        const callee = call.callee;
+        if (callee.kind !== "Member") return undefined;
+        if (
+            call.arguments.length === 1 &&
+            call.arguments[0]!.kind === "ObjectLiteral" &&
+            callee.object.kind === "Identifier" &&
+            callee.object.name === "JSON" &&
+            this.binding(callee.object).kind === "globalProperty" &&
+            !this.bound.withChains.has(callee.object) &&
+            !computedMembers.has(callee) &&
+            callee.property.kind === "Literal" &&
+            callee.property.value === "stringify"
+        )
+            return "jsonStringify";
         return "fixed" in args &&
             args.fixed.length === 2 &&
             callee.object.kind === "Identifier" &&

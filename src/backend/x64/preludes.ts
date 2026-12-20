@@ -167,7 +167,7 @@ export function lowerRuntimePrelude(
                     process.env.NONA_FN_NAMES + ".prelude.js",
                     source,
                 );
-            return lower(bind(parse(lex(source))));
+            return lower(bind(parse(lex(source))), { jsonMode: "generic" });
         };
         // The preludes themselves may need syntax helper parts (a class with
         // fields in a stream prelude): add them until nothing is missing.
