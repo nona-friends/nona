@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Read only complete newline-terminated JSON records from the GTK clipboard
+  test peer while it appends large UTF-8 payloads; verify split characters and
+  malformed complete records ([#722](https://github.com/nona-friends/nona/issues/722)).
+
 - Fuse eligible dense Number `map` → `filter` → `reduce` pipelines after a
   bounded callback-effect proof and inert intrinsic/storage guards. Keep the
   original stages for observable callbacks, intermediate identity and exotic
