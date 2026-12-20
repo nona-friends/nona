@@ -651,6 +651,8 @@ export function emitFunction(context: EmitContext, fn: FunctionIR): void {
         op: Extract<Operation, { kind: "isFunctionCode" }>,
         differ: string,
     ) => {
+        const trace = a.unique("callbench.guard");
+        a.label(trace.replace(".guard$", ".guard.enter$"));
         a.load("rax", value(op.callee));
         a.cmp("rax", 5);
         a.jcc("ne", differ);
@@ -662,6 +664,7 @@ export function emitFunction(context: EmitContext, fn: FunctionIR): void {
         a.lea("r10", { rip: op.target });
         a.cmp("rax", "r10");
         a.jcc("ne", differ);
+        a.label(trace.replace(".guard$", ".guard.hit$"));
     };
     // Operands proven Numbers by src/ir/numbers.ts: no tag checks, no runtime fallback.
     const knownArithmetic: Record<
@@ -2131,9 +2134,10 @@ export function emitFunction(context: EmitContext, fn: FunctionIR): void {
                             !op.tail
                                 ? op.notCallableMessage
                                 : undefined;
+                        const callee = value(op.callee);
                         const { bytes, fixups } = callSiteDescriptor(
                             argsBase - frameBias,
-                            value(op.callee),
+                            callee,
                             op.receiver === undefined
                                 ? { rip: "rt.undefinedValue" }
                                 : value(op.receiver),
@@ -2166,6 +2170,7 @@ export function emitFunction(context: EmitContext, fn: FunctionIR): void {
                                       ? "construct"
                                       : "invoke",
                                 op.arguments.length,
+                                op.receiver === undefined && !("rip" in callee),
                             ),
                         );
                     };
@@ -2427,6 +2432,9 @@ export function emitFunction(context: EmitContext, fn: FunctionIR): void {
                             op,
                         );
                         a.lea("r9", { rip: cache });
+                        // Source-site identity in the optional ELF symbol map;
+                        // a label emits no bytes and needs no runtime counter.
+                        a.label(a.unique("callbench.lookup." + op.keyName));
                         a.call(op.method ? "rt.icMethod" : "rt.icGet");
                         break;
                     }

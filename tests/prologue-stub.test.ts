@@ -15,6 +15,37 @@ const agree = (source: string, gcStress = true) => {
     assert.equal(run.stdout, runOracle(source).stdout);
 };
 
+test("inlined method wrappers preserve 15/16/17 argument calls and tail fallbacks (#716)", () => {
+    const source = [15, 16, 17]
+        .map((arity) => {
+            const params = Array.from({ length: arity - 1 }, (_, i) => `p${i}`);
+            return `class A${arity} {
+            go(n,${params.join(",")}) { if(n===0)return this.v+${params.join("+")}; return this.go(n-1,${params.join(",")}); }
+            wrap(n,${params.join(",")}) { return this.go(n,${params.join(",")}); }
+        }
+        const a${arity}=new A${arity}();a${arity}.v=${arity};
+        console.log(a${arity}.wrap(80,${params.map((_, i) => i + 1).join(",")}));`;
+        })
+        .join("\n");
+    const ir = compileToIR(source);
+    const wrappers = ir.functions
+        .flatMap((f) => f.blocks.flatMap((b) => b.operations))
+        .filter((op) => op.kind === "newFunction" && op.methodKey === "wrap");
+    const targets = ir.functions
+        .find((f) => f.id === "js.main")!
+        .blocks.flatMap((b) => b.operations)
+        .filter((op) => op.kind === "isFunctionCode")
+        .map((op) => op.target);
+    assert.equal(wrappers.length, 3);
+    assert.ok(
+        wrappers.every(
+            (op) => op.kind === "newFunction" && targets.includes(op.target),
+        ),
+        "wrapper inline paths exist",
+    );
+    agree(source, false);
+});
+
 test("functions share one prologue stub and keep a short inline prologue", () => {
     const program = generate(
         compileToIR(

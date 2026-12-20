@@ -21,6 +21,16 @@ The earlier experiment
 accepted production coverage. This scope does not imply a whole-compiler proof
 or a verification percentage.
 
+Guarded method inlining ([#716](https://github.com/40oleg/nona/issues/716))
+introduces no changes to the modeled move, numeric or switch rules or their
+assumptions. Its receiver remapping creates ordinary copies into fresh caller
+slots, which the existing production move passes process. The Lean models do
+not establish method lookup/evaluation order, code identity guards, the call ABI,
+GC stack maps or exception unwinding. Those guarantees have native oracle and
+optimized-IR regressions in `inlining`, `method-calls`, `direct-calls`,
+`call-overhead` and `prologue-stub`, explicitly scheduled on hosted Windows and
+Linux x64 by the [call workflow](../.github/workflows/call-benchmark.yml).
+
 ## Run the checker
 
 Install [Lean via elan](https://lean-lang.org/install/), then run from the
