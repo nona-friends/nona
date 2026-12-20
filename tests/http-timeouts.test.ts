@@ -67,7 +67,7 @@ function checkerFixture() {
         "net",
         "IncomingMessage",
         "ServerResponse",
-        "performance",
+        "receiveNow",
         "receiveInterval",
         "clearInterval",
         "codedError",
@@ -77,7 +77,7 @@ function checkerFixture() {
         { Server: Transport },
         class {},
         class {},
-        { now: () => now },
+        () => now,
         (callback: () => void, delay: number) => {
             periods.push(delay);
             const id = nextTimer++;
@@ -190,6 +190,8 @@ const conversation = String.raw`
 const http = process.getBuiltinModule('node:http');
 const net = process.getBuiltinModule('node:net');
 const native = typeof process.versions.nona === 'string';
+// Public clocks are writable; receive deadlines must use the internal clock.
+performance.now = () => 0;
 const D = 1200, tick = 40;
 const cases = ['silent', 'first-byte', 'headers', 'fixed', 'chunked',
     'terminal-chunk', 'trailers', 'disabled', 'headers-disabled',

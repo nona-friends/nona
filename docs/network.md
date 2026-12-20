@@ -273,6 +273,8 @@ An initial silent connection starts its deadline at acceptance. Its first data
 starts a new reception timestamp. Subsequent sequential or pipelined requests
 start when their first bytes are parsed; an idle keep-alive connection has no
 receive deadline. Incoming bytes do not extend an active reception deadline.
+Reception timestamps use the scheduler's private monotonic clock; replacing
+`performance.now` does not change deadline enforcement.
 Header completion disables only the header deadline. The last Content-Length
 byte, a bodyless request, or the complete chunked terminator including trailers
 removes reception tracking immediately. Finishing an early response does not

@@ -4,6 +4,10 @@
 // as it does the host functions.
 (function () {
     var vm = __nonaRegexpVm;
+    Object.defineProperty(globalThis, "__nonaHttpReceiveNow", {
+        value: vm.receiveNow,
+        configurable: true,
+    });
     Object.defineProperty(globalThis, "__nonaHttpReceiveInterval", {
         value: function (callback, delay) {
             return vm.scheduleUnreferencedInterval(callback, delay);

@@ -16,6 +16,7 @@ import {
     jsonBytes,
     registerHttpJson,
     receiveInterval,
+    receiveNow,
 } from "nona:internal/native";
 const bufferPrototype = Buffer.prototype;
 
@@ -2073,7 +2074,7 @@ function checkReceiveDeadlines(server) {
         request = swap;
     }
     if (headers === 0 && request === 0) return;
-    const now = performance.now(),
+    const now = receiveNow(),
         expired = [];
     for (
         let connection = server._receiveHead;
@@ -2276,7 +2277,7 @@ class ServerConnection {
     }
     startReceive() {
         if (this.receiveStart >= 0 || this.receiveExpired) return;
-        this.receiveStart = performance.now();
+        this.receiveStart = receiveNow();
         this.receiveSerial++;
         this.headersComplete = false;
         const server = this.server,
@@ -2309,7 +2310,7 @@ class ServerConnection {
             this.receivedData = true;
             this.receiveExpired = false;
             if (this.receiveStart < 0) this.startReceive();
-            else this.receiveStart = performance.now();
+            else this.receiveStart = receiveNow();
         }
         let data = bytes,
             end = n,
