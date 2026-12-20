@@ -25,6 +25,10 @@ gigabytes in `work/test262-smoke`.
 Tests are compiled like any program: the RegExp engine and the Unicode tables
 are linked only when a test can reach them ([#62](https://github.com/40oleg/nona/issues/62)).
 Set `TEST262_FULL_RUNTIME=1` to link the whole runtime into every test.
+Locale tables require a separate opt-in. `TEST262_INTL_LOCALES` takes the
+same comma-separated list as `--intl-locales` and records the normalized
+selection in the report. The [focused Intl cases](intl.md#focused-test262-and-cldr-checks)
+use `en,ru` without the `post-es2020` filter to include `Intl.Locale-info`.
 
 The checkout must be at the pinned revision. If upstream HEAD has advanced,
 fetch/check out that exact commit before running. `TEST262_ROOT` selects a

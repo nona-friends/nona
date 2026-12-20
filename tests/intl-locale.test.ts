@@ -54,7 +54,7 @@ function native(
 test("Locale canonicalization, extension precedence and round trips agree with Node", () => {
     const source = `
 for (const tag of ["RU-cyRL-ru", "iw", "sh", "sh-Cyrl-SU", "hy-SU", "cnr", "en-qaai-bu",
-    "en-variant-heploc", "und-Cyrl", "zh-hant-tw", "zz-GB", "sr-Latn-RS-variant-u-hc-h12-x-abc",
+    "en-variant-heploc", "zh-hant-tw", "zz-GB", "sr-Latn-RS-variant-u-hc-h12-x-abc",
     "EN-U-zzz-aaa-KN-true-CA-gregory-ca-buddhist-A-bb-x-u-kn", "de-t-en-us-z0-bar-a0-foo"]) {
     const l = new Intl.Locale(tag);
     console.log(l.toString(), l.baseName, l.language, l.script, l.region,
@@ -69,6 +69,20 @@ console.log(x.toString(), x.calendar, x.collation, x.hourCycle, x.caseFirst, x.n
 console.log(new Intl.Locale("en", {numeric: "false"}).toString());
 `;
     assert.equal(native(source), runOracle(source).stdout);
+});
+
+// ECMA-402 edition 13 §15.5.2 returns the first subtag, including "und".
+// Node 22.22.3 returns undefined for this language getter.
+test("Locale keeps und as the language until maximization", () => {
+    assert.equal(
+        native(`
+const l = new Intl.Locale("und-Cyrl");
+console.log(l.toString(), l.baseName, l.language, l.script, l.region,
+    l.maximize().toString(), l.minimize().toString(), new Intl.Locale(l).toString(),
+    Intl.getCanonicalLocales(["und-Cyrl", l, l.toString()]).join());
+`),
+        "und-Cyrl und-Cyrl und Cyrl undefined ru-Cyrl-RU ru und-Cyrl und-Cyrl\n",
+    );
 });
 
 test("Locale internal slots survive subclassing and bypass user coercion", () => {

@@ -108,7 +108,9 @@ buffering guarantees with tests](network.md#global-fetch).
 
 ## Internationalization (`Intl`)
 
-Nona has its own `Intl` for the `en`/`en-US` locale (`NumberFormat`, `DateTimeFormat`, `Collator`, `PluralRules`, `getCanonicalLocales`, `supportedLocalesOf`) and `toLocaleString`, `toLocaleDateString`, `toLocaleTimeString` and `localeCompare` delegate to it. Other locales fall back to `en-US`; the time zone is UTC. It is linked only when a program names one of these. See [intl](intl.md).
+Nona's `Intl` provides English (`en`/`en-US`) number and date formatting, collation, plural rules and grapheme segmentation. The default time zone is UTC. The corresponding `toLocale*String` methods and `localeCompare` use these services.
+
+Build the [language picker](../examples/language-picker.js) with `--intl-locales=en,ru` for English and Russian display names. Selecting `en`, `ru` or both enables a subset of `Intl.DisplayNames` and `Intl.Locale` when Intl is linked. This also extends alias handling in `Intl.getCanonicalLocales`. Currency names cover the 59 codes in `Intl.supportedValuesOf("currency")`. The option leaves formatting locales unchanged. See [Intl coverage](intl.md) and [startup and size](intl.md#startup-and-size).
 
 ## Paths (`node:path`)
 

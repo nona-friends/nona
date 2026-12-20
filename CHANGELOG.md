@@ -2,9 +2,11 @@
 
 ## Unreleased
 
-- Add reproducible English, Russian and shared CLDR tables for the planned
-  `Intl.DisplayNames` and `Intl.Locale` subset. Use `--intl-locales` to embed
-  selected tables when Intl is linked. Builds omit them by default
+- Enable a subset of `Intl.DisplayNames` and `Intl.Locale` with
+  `--intl-locales=en`, `ru` or `en,ru`. The [language picker](examples/language-picker.js)
+  uses CLDR 48.2 language and region names. Script and currency names are
+  also available. Formatting stays English-only. Builds omit these tables by
+  default. See [coverage and measurements](docs/intl.md#startup-and-size)
   ([#748](https://github.com/nona-friends/nona/issues/748)).
 
 - Stabilize the fetch memory CI witness across allocator startup growth without

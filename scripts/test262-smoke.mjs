@@ -18,6 +18,7 @@ import {
     workerData,
 } from "node:worker_threads";
 import { compile, fileModuleHost } from "../dist/src/compiler.js";
+import { normalizeIntlLocales } from "../dist/src/link.js";
 // Computed import() specifiers in Test262 name the test's own fixtures; the
 // host declares those files as the modules such imports may load.
 const moduleHost = {
@@ -141,6 +142,16 @@ const directOnly = process.env.TEST262_DIRECT_ONLY === "1";
 const runAsync = process.env.TEST262_RUN_ASYNC === "1";
 // TEST262_FULL_RUNTIME=1 links the whole runtime instead of the parts each test can reach.
 const fullRuntime = process.env.TEST262_FULL_RUNTIME === "1";
+// Keep the default compiler selection and report shape for existing audits.
+const localeOptions = {};
+if (process.env.TEST262_INTL_LOCALES !== undefined) {
+    const locales = normalizeIntlLocales(
+        process.env.TEST262_INTL_LOCALES.split(","),
+    );
+    if (!locales)
+        throw new Error("TEST262_INTL_LOCALES must select en, ru or en,ru");
+    localeOptions.intlLocales = locales;
+}
 // Opt in independently of the focused test runner's GC-stress scope.
 const gcStress = process.env.TEST262_GC_STRESS === "1";
 const deleteBinaries = process.env.TEST262_DELETE_BINARIES === "1";
@@ -411,6 +422,7 @@ async function runCase(path) {
     ) {
         const parsed = moduleCase
             ? compile(source, {
+                  ...localeOptions,
                   fileName: join(root, "test", path),
                   target,
                   module: true,
@@ -419,7 +431,7 @@ async function runCase(path) {
               })
             : compile(
                   `${flags.includes("onlyStrict") ? '"use strict";\n' : ""}${source}`,
-                  { fileName: path, target, gcStress },
+                  { fileName: path, target, gcStress, ...localeOptions },
               );
         return {
             path,
@@ -478,6 +490,7 @@ async function runCase(path) {
     );
     const compiled = moduleCase
         ? compile(source, {
+              ...localeOptions,
               fileName: join(root, "test", path),
               target,
               module: true,
@@ -490,6 +503,7 @@ async function runCase(path) {
               fullRuntime,
           })
         : compile(program, {
+              ...localeOptions,
               gcStress,
               fileName: join(root, "test", path),
               target,
@@ -591,6 +605,7 @@ if (!isMainThread) {
             progressPath,
             JSON.stringify({
                 revision: PIN,
+                ...localeOptions,
                 group: group || "smoke-manifest",
                 pathFilter,
                 excludePathFilters,
@@ -661,6 +676,7 @@ if (!isMainThread) {
         shard,
         date: new Date().toISOString(),
         revision: PIN,
+        ...localeOptions,
         target,
         group: group || "smoke-manifest",
         pathFilter,

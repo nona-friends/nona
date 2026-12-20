@@ -91,6 +91,8 @@ nona --help | --version
 
 `.mjs` inputs (or `--module`) are compiled as ES modules, together with the modules they import. A CommonJS input is compiled with everything it `require`s, and a package directory builds its `"bin"` command or `"main"` module. `--full-runtime` links every runtime part instead of only the reachable ones; `--link part,...` adds single parts and `--print-link` shows what was linked and why. `--print-asm` prints the x86-64 assembly generated for the program's own functions (`-o` may then be omitted). The [CLI reference](https://nona-friends.github.io/nona/reference/cli) describes every option, and the `examples` directory has more programs, including a [matrix calculator](docs/matrix-calculator.md).
 
+Build the [language picker](examples/language-picker.js) with `nona build examples/language-picker.js --intl-locales=en,ru -o picker.exe`. Choose `en`, `ru` or both to enable the [`Intl.DisplayNames` and `Intl.Locale` subset](docs/intl.md#locale-data-for-displaynames-and-locale). The tables are omitted by default. Formatting stays English-only. Adding Russian to the English build cost 41,984 bytes in the [Windows startup benchmark](docs/intl.md#startup-and-size).
+
 The output cannot replace any file successfully read for compilation or package resolution, including imported or required sources, JSON modules, `package.json` files and explicit icon, manifest or version information files. Canonical paths and hard-link identity protect aliases too; a refused build preserves the existing files and removes temporary output.
 
 ## What is supported
@@ -254,7 +256,7 @@ The compiler is written in TypeScript. It is developed and bootstrapped on Node.
 
 - `eval`, `Function`, `GeneratorFunction` and `AsyncFunction` need source text known at compile time.
 - Later additions are supported individually; the list above is not a claim of complete newer ECMAScript editions.
-- Node.js modules outside the table above (`dgram`, `readline`, `vm`, …), `worker_threads` workers, Brotli and `fork()` (`node:http2` loads, but its functions throw), npm packages that need them, native add-ons and browser APIs are not available. `Intl` is Nona's own and knows only the `en`/`en-US` locale ([docs/intl.md](docs/intl.md)). Networking runs on Linux and Windows; TLS and https are client-only and TLS 1.3-only, see [networking](docs/network.md#security-limitations).
+- Node.js modules outside the table above (`dgram`, `readline`, `vm`, …), `worker_threads` workers, Brotli and `fork()` (`node:http2` loads, but its functions throw), npm packages that need them, native add-ons and browser APIs are not available. Networking runs on Linux and Windows; TLS and https are client-only and TLS 1.3-only, see [networking](docs/network.md#security-limitations).
 - Plain computation is much slower than in a JIT.
 - Broader npm and platform readiness is not established; see the [completeness audit](docs/completeness-audit.md) (v0.20.0) and its [independent review](docs/completeness-review.md#step-6-final-independent-review).
 

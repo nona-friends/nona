@@ -196,6 +196,37 @@ for (const type of ["calendar","dateTimeField"]) {
     );
 });
 
+test("native names and likely subtags match the upstream CLDR 48.2.0 fixtures", () => {
+    // Compare directly to the inputs, independently of the generator and host ICU.
+    const read = (path: string) =>
+        JSON.parse(
+            readFileSync("scripts/cldr/48.2.0/" + path + ".json", "utf8"),
+        );
+    const likely = read("cldr-core/supplemental/likelySubtags").supplemental
+        .likelySubtags;
+    const expected = ["en", "ru"].map((locale) => {
+        const names = (key: string) =>
+            read(`cldr-localenames-full/main/${locale}/${key}`).main[locale]
+                .localeDisplayNames[key];
+        return [
+            likely[locale],
+            names("languages")[locale === "en" ? "saz" : "en"],
+            names("territories").GB,
+            names("scripts").Cyrl,
+            read(`cldr-numbers-full/main/${locale}/currencies`).main[locale]
+                .numbers.currencies.RUB.displayName,
+        ].join("|");
+    });
+    const source = `
+for (const locale of ["en", "ru"]) {
+    const name = (type, code) => new Intl.DisplayNames(locale, {type, fallback:"none"}).of(code);
+    console.log([new Intl.Locale(locale).maximize().toString(),
+        name("language", locale === "en" ? "saz" : "en"), name("region","GB"),
+        name("script","Cyrl"), name("currency","RUB")].join("|"));
+}`;
+    assert.equal(native(source, ["en", "ru"]), expected.join("\n") + "\n");
+});
+
 test("DisplayNames covers every supported currency in both languages", () => {
     const source = `
 const codes = Intl.supportedValuesOf("currency");

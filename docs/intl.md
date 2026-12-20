@@ -1,19 +1,18 @@
 # Intl
 
-Nona has its own `Intl` ([#300](https://github.com/40oleg/nona/issues/300)):
-ECMA-402 for the **`en` locale only**, without ICU and without data for other
-locales. It is a JavaScript prelude, `src/lib/runtime/intl.js`, compiled into
-the executable only when the program needs it.
+Nona implements a subset of ECMA-402 in a JavaScript prelude compiled into
+programs that need it. Formatting, collation, plural rules and segmentation
+use English data ([#300](https://github.com/40oleg/nona/issues/300)).
+[Opt in at build time](#build-selection) for English or Russian display names
+and locale metadata. Neither service needs installed ICU.
 
 ## Design
 
-- The available locales are `en` and `en-US`. Any other requested locale
-  (`de-DE`, `ja`, `zh-TW`, …) falls back to the default locale `en-US`, and
-  `resolvedOptions().locale` reports the fallback. `supportedLocalesOf` returns
-  only `en` and `en-US` (and their `-u-` extension forms).
-- The formats follow ICU's `en` data as Node.js uses it, so the same program
-  prints the same text on Nona and on Node.js for en-US (the tests in
-  `tests/intl.test.ts` compare against Node.js through `runOracle`).
+- `NumberFormat`, `DateTimeFormat` and `Collator` match `en-US` and `en`
+  by prefix. If no request matches, they default to `en-US`. `PluralRules`
+  uses `en`. The optional name tables leave these choices unchanged.
+- The English formats follow Node.js ICU data. The tests in
+  `tests/intl.test.ts` compare en-US output against Node.js through `runOracle`.
 - The time zone is UTC: Nona's local time zone is UTC. `timeZone` accepts
   `UTC`, `Etc/UTC`, `GMT` and fixed offsets (`+05:30`); named IANA zones are
   not available (`RangeError`).
@@ -41,13 +40,15 @@ the executable only when the program needs it.
 | `Intl.PluralRules`                                                                   | `type` `cardinal`, `ordinal` (English rules), `notation`, `compactDisplay`; `select`, `resolvedOptions`                                                                                                                                                                                                                                                                                                                                                                                                  |
 | `Intl.Segmenter`                                                                     | `granularity: "grapheme"` only (UAX #29 extended grapheme clusters); `segment`, `resolvedOptions`, `supportedLocalesOf` (`granularity: "word"` and `"sentence"` throw `RangeError`)                                                                                                                                                                                                                                                                                                                      |
 | `Intl.getCanonicalLocales`, `Intl.supportedValuesOf`                                 | structurally valid BCP 47 tags are canonicalized; `supportedValuesOf` knows `calendar`, `collation`, `currency`, `numberingSystem`, `timeZone`, `unit`                                                                                                                                                                                                                                                                                                                                                   |
-| `Intl.*.supportedLocalesOf`                                                          | on every constructor                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| `Intl.DisplayNames` (opt-in)                                                         | Language, region, script and currency names in the selected languages. `of`, `resolvedOptions`, `supportedLocalesOf`.                                                                                                                                                                                                                                                                                                                                                                                    |
+| `Intl.Locale` (opt-in)                                                               | Locale IDs, keyword properties, `maximize`, `minimize` and [selected metadata methods](#locale-identifiers-and-metadata).                                                                                                                                                                                                                                                                                                                                                                                |
+| `Intl.*.supportedLocalesOf`                                                          | on service constructors, excluding `Intl.Locale`                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
 | `Number`/`BigInt`/`Date.prototype.toLocale*String`, `String.prototype.localeCompare` | delegate to the constructors above                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
 
-Not implemented: `Intl.RelativeTimeFormat`, `ListFormat`, `DisplayNames`,
-`Locale`, `DurationFormat`; `Segmenter` granularities `"word"` and `"sentence"`; `NumberFormat` `style: "unit"` and
-`formatRange`; non-Latin numbering systems; non-Gregorian calendars; named time
-zones; data for any locale other than `en`.
+`Intl.RelativeTimeFormat`, `ListFormat`, `DurationFormat`, word and sentence
+segmentation, `NumberFormat` unit style and range formatting remain unsupported.
+Selecting Russian names does not add Russian formatting, alternative calendar
+or numbering systems, or named time zones.
 
 ## Locale data for DisplayNames and Locale
 
@@ -55,8 +56,8 @@ zones; data for any locale other than `en`.
 [ECMA-402, 13th edition (June 2026)](https://402.ecma-international.org/13.0/)
 with [Unicode CLDR 48.2](https://cldr.unicode.org/downloads/cldr-48)
 ([CLDR JSON 48.2.0](https://github.com/unicode-org/cldr-json/tree/48.2.0/cldr-json)).
-The compiler can embed the tables. **The constructors are still pending.**
-The support matrix above describes the current runtime.
+Both constructors and the additional alias data for `Intl.getCanonicalLocales`
+require an explicit selection.
 
 ### Build selection
 
@@ -73,11 +74,25 @@ Without the option all these paths omit the new tables. Existing formatters
 keep their current locale support. Use `--print-link` to see the effective
 selection beside the reason for linking `intl`.
 
+Build and run the [language picker](../examples/language-picker.js) from
+the repository root with the compiler on your path.
+
+```sh
+nona build examples/language-picker.js --intl-locales=en,ru -o picker.exe
+./picker.exe
+```
+
+The picker enumerates supported languages, parses each tag with `Intl.Locale`
+and looks up its language and region separately. For `ru-RU`, the English
+section prints `ru-RU Russian - Russia` and the Russian section prints
+`ru-RU русский - Россия`. Selecting just `ru` prints only the Russian section.
+
 ### Display names
 
-The planned `Intl.DisplayNames` service uses the selected English (`en`) and
+The `Intl.DisplayNames` service uses the selected English (`en`) and
 Russian (`ru`) name tables. Both locale matchers use prefix lookup, so
-`ru-RU` can match `ru` when selected. `supportedLocalesOf` keeps canonical
+`ru-RU` can match `ru` when selected. If no request matches, the constructor
+uses `en` when available, otherwise `ru`. `supportedLocalesOf` keeps canonical
 requests that match without falling back to the default. `resolvedOptions`
 reports the selected locale, type, style and fallback, plus `languageDisplay`
 only for languages. Other formatters keep their existing locale sets.
@@ -158,7 +173,7 @@ git diff --exit-code -- src/runtime/data/intl-*-data.ts
 The generator checks every input against `scripts/cldr/sha256.json` before
 parsing. Paths under `scripts/cldr/48.2.0/` mirror the upstream tag's
 `cldr-json/` directory byte for byte. To refresh, copy the listed files
-from the reviewed release, check its license in `THIRD_PARTY_NOTICES.md`,
+from the reviewed release, check its license in [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md),
 update the version and SHA-256 pins and review the regenerated tables and
 reference tests together. Treat name changes between releases separately
 from option handling or canonicalization failures.
@@ -170,11 +185,97 @@ contains no translated names. Regeneration runs offline and uses no host
 or run this generator. Generated programs need no installed ICU, network
 access or additional shared library for these tables.
 
+Distribute [LICENSE](../LICENSE) and [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md)
+with the generated program, including the Unicode License V3 notice.
+
+## Startup and size
+
+Run `npm run build` then `node bench/intl-locales.mjs` on x64. The
+[benchmark](../bench/intl-locales.mjs) builds the same `console.log("ready")`
+program four times. It forces `--link intl` for the last three builds to
+isolate startup from lazy CLDR decoding. Each image gets one discarded
+warm-up, then 21 fresh processes in rotating order. Wall time includes
+process creation, prelude initialization, output and exit. The JSON includes
+all samples, source commit and machine details.
+
+Windows x64 smoke measurement, 2026-12-20 UTC, compiler
+`ddccd8db1ac77e3f90a45bd0ed30d5c9a7e77fa5`, Node.js 22.22.3,
+Windows 10.0.26300, AMD Ryzen 9 9950X3D, 32 logical CPUs, 31.1 GiB RAM.
+
+| Build             | Executable bytes | Median startup (ms) |
+| ----------------- | ---------------: | ------------------: |
+| No Intl           |        1,319,936 |                 5.7 |
+| Default Intl      |        2,397,696 |                 6.1 |
+| Intl with `en`    |        2,658,304 |                 6.2 |
+| Intl with `en,ru` |        2,700,288 |                 6.0 |
+
+English adds 260,608 bytes over default Intl, including shared metadata and
+constructor code. Russian adds another 41,984 bytes. Small timing differences
+on a shared machine do not establish a speed difference. All four images
+imported only `KERNEL32.dll` and `KERNELBASE.dll`. The benchmark checks for
+distinctive table strings. [Link tests](../tests/intl-link.test.ts) also check
+the complete serialized tables and compare unlinked images byte for byte.
+
+The bilingual picker ran on Windows with those same two DLL imports. Its
+cross-compiled Linux x64 ELF had four `PT_LOAD` segments and no `PT_INTERP`
+or `PT_DYNAMIC` segment. This checks the file's dependencies without running
+the Linux program.
+
+Hosted Linux measurements are pending. The [Intl workflow](../.github/workflows/intl-locales.yml)
+runs the same benchmark on Ubuntu x64, checks for an ELF interpreter or
+shared library dependencies with `readelf` and saves `cost.json` and
+`test262.json` in the commit-specific artifact. Linux samples include the
+GNU time wrapper and peak RSS in MiB (median of per-process peaks).
+Windows has no GNU time measurement and reports RSS as `null`.
+
+## Focused Test262 and CLDR checks
+
+After `npm run build`, use the [pinned Test262 checkout](test262.md)
+including `test/intl402` and run this command from the repository root.
+
+```sh
+TEST262_EXCLUDE_FEATURES= TEST262_INTL_LOCALES=en,ru TEST262_JOBS=1 \
+  TEST262_FILE_LIST=tests/test262-intl-locales.txt \
+  TEST262_REPORT=work/intl-locales.json node scripts/test262-smoke.mjs intl402
+```
+
+The [eight selected cases](../tests/test262-intl-locales.txt) ran on Windows
+x64 against the compiler above at Test262 revision
+`7ab7fafa0003f73fc85c1b95d88094d33f7eb8bd`. All eight passed with zero skips.
+The usual `post-es2020` filter excludes both `Intl.Locale-info` tests here.
+Clear it for this list. Omit `TEST262_INTL_LOCALES` for default compilation.
+
+| Group                      | Passed | Checks                                                                |
+| -------------------------- | -----: | --------------------------------------------------------------------- |
+| `DisplayNames`             |      3 | Invalid fallback option, ill-formed region, resolved language display |
+| `Locale`                   |      2 | Week info keys and first day from Unicode extension                   |
+| `Intl/getCanonicalLocales` |      2 | Locale objects and duplicate removal                                  |
+| `Intl/supportedValuesOf`   |      1 | Agreement with currency display name coverage                         |
+
+- **Semantics.** No failures in this selection. [Native tests](../tests/intl-display-names.test.ts)
+  also check negotiation, malformed and unknown codes, fallback and the
+  language picker. [Locale tests](../tests/intl-locale.test.ts) cover aliases,
+  option order and metadata. For `und-Cyrl`, Node.js 22.22.3 reported
+  `undefined` for `.language`. Nona returns `"und"` as required by
+  [GetLocaleLanguage](https://402.ecma-international.org/13.0/#sec-getlocalelanguage).
+  The test checks this getter directly against the standard.
+- **Data versions.** Native names in all four categories and likely subtags
+  for both locales matched the pinned CLDR JSON fixtures. English `saz` is
+  “Sourashtra” in [48.2.0](../scripts/cldr/48.2.0/cldr-localenames-full/main/en/languages.json).
+  Node.js 22.22.3 with ICU 78.2 returned “Saurashtra”, matching
+  [CLDR 48.0.0](https://github.com/unicode-org/cldr-json/blob/48.0.0/cldr-json/cldr-localenames-full/main/en/languages.json).
+- **Outside the subset.** Calendar and date-time field display names, full
+  alias coverage and the unavailable locale information methods described
+  above are outside these counts. This selection does not measure the whole
+  `intl402` suite.
+
 ## Test262 `intl402`
 
-The runner (`scripts/test262-smoke.mjs`) needs no changes: it already supplies
-the `testIntl.js` includes, and the prelude is linked because the tests name
-`Intl`. Revision `7ab7fafa0003f73fc85c1b95d88094d33f7eb8bd`, Windows x64,
+The following historical audit predates the opt-in constructors and alias
+tables. Its totals and failure categories describe that original build.
+The focused run above is independent.
+
+Revision `7ab7fafa0003f73fc85c1b95d88094d33f7eb8bd`, Windows x64,
 `TEST262_EXCLUDE_FEATURES=post-es2020` (which already drops `Temporal`,
 `Intl.Locale-info`, `Intl.DurationFormat` and `Intl.Era-monthcode`). Sparse
 checkout: add `test/intl402` to the directories in
