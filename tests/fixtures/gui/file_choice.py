@@ -160,10 +160,11 @@ def drive(binary, destination, backend, scenario):
     def close_owner():
         if backend == "x11": run(["wmctrl","-ic",hex(int(await_value(lambda:xid(title),"owner window")))])
         else: weston("close-title " + title)
-    def observe_files(visible, hidden):
+    def observe_files(visible, hidden, *, seconds=15):
         # Require an observed matching row before testing absence, so a missing
         # dialog/empty traversal cannot prove a filter rejected every file.
-        for name in visible: await_value(lambda: lookup(name), "visible file " + name)
+        for name in visible:
+            await_value(lambda: lookup(name), "visible file " + name, seconds=seconds)
         time.sleep(0.15)
         class Observation:
             def tree(self, value): self.value = value
@@ -203,7 +204,11 @@ def drive(binary, destination, backend, scenario):
                 receipt["filter_switch"] = select_chooser_filter(
                     root, app.pid, scope, "Models" if scenario=="switch" else "Text MIME",
                     click_target, key, pyatspi.STATE_SHOWING)
-                observe_files(["model.gguf"] if scenario=="switch" else ["model.gguf","note.txt"],["match.png","猫 café.png"])
+                # GTK can expose the new combo label before its filtered
+                # directory model finishes refreshing. Keep both visibility
+                # and absence assertions, with a bounded wait for this switch.
+                observe_files(["model.gguf"] if scenario=="switch" else ["model.gguf","note.txt"],
+                              ["match.png","猫 café.png"], seconds=30)
             if expected:
                 click(expected); click("Open","push button")
             elif scenario == "owner-close":

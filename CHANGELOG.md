@@ -4,7 +4,9 @@
 
 - Stabilize the fetch memory CI witness across allocator startup growth without
   changing its growth limit or retain-all control. Synchronize GTK file-filter
-  navigation with popup visibility and verify the selected label
+  navigation with popup visibility and verify the selected label. Allow bounded
+  observation of forced-GC resize and file-filter refresh; read complete UTF-8
+  clipboard records and retry transient Windows Test262 executable locks
   ([#714](https://github.com/nona-friends/nona/issues/714)).
 
 - Fuse eligible dense Number `map` → `filter` → `reduce` pipelines after a
@@ -22,6 +24,21 @@
   probes and an investigation of guarded inlined records, with unchanged-workload
   baseline evidence and a hosted measurement workflow
   ([#717](https://github.com/nona-friends/nona/issues/717)).
+
+- Restore inherited method cache hits by reading the signed slot sentinel
+  independently of its adjacent offset. Exclude empty prototype entries
+  ([#716](https://github.com/nona-friends/nona/issues/716)).
+
+- Inline small strict inherited and polymorphic methods behind bounded code
+  identity guards, retaining a general fallback with the original lookup result,
+  receiver and evaluated arguments. Keep the call ABI and frame-copy policy;
+  add native rooting, evaluation-order and unwind regressions on both x64 hosts
+  ([#716](https://github.com/nona-friends/nona/issues/716), step 2).
+
+- Add focused call-cost benchmarks, serial hosted measurement jobs and bounded
+  source-site lookup/guard traces, preserving the existing acceptance workloads.
+  Record the published baseline and pending focused attribution evidence
+  ([#716](https://github.com/nona-friends/nona/issues/716), step 1).
 
 - Map proven ASCII casing directly, reuse unchanged inputs and bulk-copy unchanged
   prefixes while retaining the Unicode fallback. Correct replacement callback

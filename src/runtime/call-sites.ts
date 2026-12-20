@@ -113,11 +113,14 @@ export function closureStub(flags: number): string {
 }
 /** Sites with at most this many arguments have a stub for their count. */
 export const unrolledArguments = 4;
-/** The stub for a general call site of `kind` with `count` arguments. */
+const bareSlotStub = "rt.invokeSite0Bare";
+/** bareSlot denotes an implicit undefined receiver and an RBP-relative callee. */
 export function callSiteStub(
     kind: "invoke" | "construct" | "tail",
     count: number,
+    bareSlot = false,
 ): string {
+    if (kind === "invoke" && !count && bareSlot) return bareSlotStub;
     const name = {
         invoke: "rt.invokeSite",
         construct: "rt.constructSite",
@@ -473,6 +476,20 @@ export function emitCallSites(b: RuntimeBuilder): void {
         a.call("rt.throwNotCallableMessage");
         a.label(generic);
         a.call("rt.throwNotCallable");
+    });
+    // A bare call with no arguments and a frame-local callee has no
+    // variable operand kinds. Keep R11 and the real argument area for the
+    // usual dispatch, including proxies, sloppy receivers and site errors.
+    b.raw(bareSlotStub, (a) => {
+        a.mov("r11", "rdx");
+        a.lea("rax", { rip: "rt.undefinedValue" });
+        a.store(slot(40), "rax");
+        a.loadSigned32("r9", { base: "r11", disp: CallSiteDescriptor.area });
+        a.add("r9", "rbp");
+        a.loadSigned32("rdx", { base: "r11", disp: CallSiteDescriptor.callee });
+        a.add("rdx", "rbp");
+        a.mov("r8", 0);
+        a.tailJump("rt.invokeFromSite");
     });
     // RCX result Value*, RDX CallSiteDescriptor: copies the arguments into the
     // caller's argument area, stores the receiver and (construct) new.target

@@ -18,6 +18,24 @@ const agree = (source: string, gcStress = true) => {
     assert.equal(run.stdout, runOracle(source).stdout);
 };
 
+test("bare nullary calls skip operand decoding and retain general dispatch (#716)", () => {
+    const source = `
+function bare(f) { const v=f(); return v; }
+function strict() { "use strict"; return this===undefined; }
+function sloppy() {return this===globalThis;}
+function bound() {return this.x;}
+const owner={x:7};
+const proxy = new Proxy(strict,{apply(t,r,args){return args.length+3;}});
+console.log(bare(strict),bare(sloppy),bare(bound.bind(owner)),bare(proxy),bare(()=>9));
+try { bare(1); } catch(e) {console.log(e instanceof TypeError,e.message);}
+`;
+    const ir = compileToIR(source);
+    const fn = ir.functions.find((f) => f.name === "bare");
+    const fragment = generate(ir).fragments.find((f) => f.name === fn?.id);
+    assert.ok(fragment?.fixups.some((f) => f.target === "rt.invokeSite0Bare"));
+    agree(source);
+});
+
 test("closure creation and general calls go through site descriptors", () => {
     const program = generate(
         compileToIR(`
