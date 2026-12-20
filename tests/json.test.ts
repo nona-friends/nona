@@ -29,8 +29,10 @@ test("JSON quote scanner variants use separate runtime base images", () => {
             });
         }),
     );
-    for (let i = 0; i < sizes[0]!.length; i++)
+    for (let i = 0; i < sizes[0]!.length; i++) {
         assert.ok(sizes[1]![i]! > sizes[0]![i]!);
+        assert.ok(sizes[2]![i]! > sizes[1]![i]!);
+    }
 });
 
 for (const [growth, reservation] of jsonBufferStrategies)

@@ -1,4 +1,5 @@
 import type { ReadCacheOptions } from "./read-cache-layout.js";
+import { getTarget } from "../target.js";
 import {
     createAssembler,
     currentNativeTarget,
@@ -52,12 +53,23 @@ export function jsonBufferOptions() {
     };
 }
 
-/** Private compile-time selection for the JSON quote scanner experiment. */
-export function jsonScannerOptions(): "scalar" | "swar" {
-    const scanner = globalThis.process?.env?.NONA_JSON_SCANNER ?? "swar";
-    if (scanner !== "scalar" && scanner !== "swar")
-        throw new Error("Invalid JSON scanner experiment option");
-    return scanner;
+/** Private compile-time selection. Forced SIMD starts at one complete vector. */
+export function jsonScannerOptions() {
+    const scanner = globalThis.process?.env?.NONA_JSON_SCANNER;
+    switch (scanner) {
+        case "scalar":
+        case "swar":
+            return { swar: scanner === "swar", simdMinUnits: 0 };
+        case "simd":
+            return { swar: true, simdMinUnits: 8 };
+        case undefined: {
+            // Provisional until native measurements. NEON broadcasts in one instruction.
+            const arch = getTarget(currentNativeTarget() ?? "")?.arch;
+            return { swar: true, simdMinUnits: arch === "arm64" ? 16 : 32 };
+        }
+        default:
+            throw new Error("Invalid JSON scanner experiment option");
+    }
 }
 
 export class RuntimeBuilder {

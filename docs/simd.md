@@ -162,6 +162,35 @@ Step 5 adds `src/runtime/typed-array-kernels.ts`:
 
 The test262 directories `built-ins/TypedArray/prototype/{copyWithin,fill,includes,indexOf,lastIndexOf,set,slice}` pass on Linux x64.
 
+### JSON string quoting
+
+For [#734](https://github.com/nona-friends/nona/issues/734), the UTF-16 and
+byte writers in `src/runtime/json.ts` share an eight-unit scan. The provisional
+entry and restart cutoffs are 32 remaining UTF-16 units on x64 (SSE2) and 16
+on ARM64 (NEON). These are initial choices pending native measurements.
+The writers broadcast constants once per qualifying string. A run of safe
+blocks continues while at least eight units remain. Shorter runs use the
+four-unit SWAR and scalar paths. No optional CPU features are required.
+
+The scanner rejects controls below U+0020, quotes and backslashes. The
+UTF-16 writer also rejects U+D800 through U+DFFF and copies other BMP text
+unchanged. Byte writers reject every non-ASCII unit and narrow safe blocks
+to exactly eight bytes. On a hit, the first set bit divided by twice
+`vectorMaskBitsPerByte` gives the safe prefix length in units (round down).
+The scalar writer handles the hit, including surrogate lookahead, UTF-8
+encoding and Latin-1 output. The builder checks for Latin-1 promotion before
+reserving space.
+
+For both keys and values, `rt.builderAppendQuoted` reserves one contiguous
+region using either the six-per-unit bound plus delimiters or the exact
+`rt.jsonQuotedLength`. The standalone `rt.jsonQuote` uses the upper bound.
+Every remaining input unit needs at least one output unit or byte, even
+in a surrogate pair. Thus eight remaining units guarantee space for the
+corresponding store and the closing quote. Unaligned loads and stores stay
+within those bounds. No calls or allocations occur during the scan.
+The [differential cases](../tests/helpers/json-scanners.ts) exercise forced
+scalar, SWAR and SIMD builds under both reservation strategies.
+
 ### Garbage collection
 
 The vector work on the collector is the 16-byte zeroing of `rt.alloc` (step 4). Sweeping stays scalar. Its share, from the profiles of this page:

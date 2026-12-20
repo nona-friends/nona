@@ -94,17 +94,131 @@ function emitQuoteUnitsSwar(a: Assembler, loop: string): void {
     a.label(single);
 }
 
+type QuoteScanner = ReturnType<typeof jsonScannerOptions>;
+
+// Both writers start at index zero. Only volatile registers are used, and
+// neither scalar writer calls out or touches the broadcast constants XMM3-5.
+// Fall through at the first exceptional unit with RAX and slot(104) in sync.
+function emitQuoteScan(
+    a: Assembler,
+    { swar, simdMinUnits }: QuoteScanner,
+    bytes: boolean,
+    loop: string,
+    end: string,
+): void {
+    const single = a.unique("quoteSingle"),
+        tail = a.unique("quoteTail");
+    a.mov("rax", 0);
+    a.store(slot(104), "rax");
+    if (simdMinUnits) {
+        a.load("r10", slot(96));
+        a.cmp("r10", simdMinUnits);
+        a.jcc("b", tail);
+        a.mov("r8", 34);
+        a.vectorBroadcast16("xmm3", "r8");
+        a.mov("r8", 92);
+        a.vectorBroadcast16("xmm4", "r8");
+        a.mov("r8", bytes ? 3 : 0xd800 >>> 11);
+        a.vectorBroadcast16("xmm5", "r8");
+    }
+    a.label(loop);
+    a.load("rax", slot(104));
+    a.load("r10", slot(96));
+    if (simdMinUnits) {
+        const scan = a.unique("quoteVector"),
+            hit = a.unique("quoteHit"),
+            prefix = a.unique("quotePrefix"),
+            ready = a.unique("quoteReady");
+        // On re-entry from scalar or SWAR the index only increases, so short
+        // strings that bypassed setup can never enter the vector loop.
+        a.lea("r8", { base: "rax", disp: simdMinUnits });
+        a.cmp("r8", "r10");
+        a.jcc("a", tail);
+        a.sub("r10", "rax");
+        a.load("r8", slot(72));
+        a.add("r8", 8);
+        a.add("r8", "rax");
+        a.add("r8", "rax");
+        a.label(scan);
+        // R10 >= 8. Even an exact reservation leaves at least one output
+        // unit (or byte) per remaining input unit, plus the closing quote.
+        a.loadXmm128("xmm0", { base: "r8" });
+        a.vectorMove("xmm2", "xmm0");
+        a.vectorShiftRight16("xmm2", 5);
+        a.vectorZero("xmm1");
+        a.vectorEqual16("xmm1", "xmm2"); // controls
+        if (bytes) {
+            // The shifted lanes are 0..2047, so signed > 3 rejects all non-ASCII.
+            a.vectorGreaterSigned16("xmm2", "xmm5");
+        } else {
+            // Exactly D800..DFFF share the same top five bits.
+            a.vectorShiftRight16("xmm2", 6);
+            a.vectorEqual16("xmm2", "xmm5");
+        }
+        a.vectorOr("xmm1", "xmm2");
+        for (const special of ["xmm3", "xmm4"] as const) {
+            a.vectorMove("xmm2", "xmm0");
+            a.vectorEqual16("xmm2", special);
+            a.vectorOr("xmm1", "xmm2");
+        }
+        a.vectorMask("rdx", "xmm1");
+        a.test("rdx", "rdx");
+        a.jcc("ne", hit);
+        if (bytes) {
+            a.vectorNarrowAscii("xmm0");
+            a.storesd({ base: "r9" }, "xmm0");
+        } else a.storeXmm128({ base: "r9" }, "xmm0");
+        a.add("r9", bytes ? 8 : 16);
+        a.add("rax", 8);
+        a.add("r8", 16);
+        a.sub("r10", 8);
+        a.cmp("r10", 8);
+        a.jcc("ae", scan);
+        a.store(slot(104), "rax");
+        a.jmp(loop);
+
+        // Copy only the safe prefix. Leave even a high surrogate in the
+        // last lane for the scalar writer's bounded lookahead.
+        a.label(hit);
+        a.bitScanForward("rdx", "rdx");
+        a.shr("rdx", Math.log2(a.vectorMaskBitsPerByte) + 1);
+        a.add("rax", "rdx");
+        a.store(slot(104), "rax");
+        a.test("rdx", "rdx");
+        a.jcc("e", ready);
+        a.label(prefix);
+        a.load("r11", { base: "r8" }, 16);
+        a.store({ base: "r9" }, "r11", bytes ? 8 : 16);
+        a.add("r8", 2);
+        a.add("r9", bytes ? 1 : 2);
+        a.sub("rdx", 1);
+        a.jcc("ne", prefix);
+        a.label(ready);
+        a.jmp(single);
+    }
+    a.label(tail);
+    a.cmp("rax", "r10");
+    a.jcc("ae", end);
+    if (swar) {
+        if (bytes) emitQuoteBytesSwar(a, loop);
+        else emitQuoteUnitsSwar(a, loop);
+    }
+    a.label(single);
+    a.shl("rax", 1);
+    a.load("r8", slot(72));
+    a.add("r8", "rax");
+    a.load("r11", { base: "r8", disp: 8 }, 16);
+}
+
 /**
  * Writes JSON Quote of the string record at slot(72) (length at slot(96)) to
  * R9, which advances past the closing quote. Uses slot(104) as the index and
- * RAX, R8, R10, R11; calls nothing, so it runs between safepoints.
+ * volatile registers. Calls nothing, so it runs between safepoints.
  */
-function emitQuoteUnits(a: Assembler, swar: boolean): void {
+function emitQuoteUnits(a: Assembler, scanner: QuoteScanner): void {
     a.mov("r10", 34);
     a.store({ base: "r9" }, "r10", 16);
     a.add("r9", 2);
-    a.mov("rax", 0);
-    a.store(slot(104), "rax");
     const emit = (code: number) => {
         a.mov("r10", code);
         a.store({ base: "r9" }, "r10", 16);
@@ -135,16 +249,7 @@ function emitQuoteUnits(a: Assembler, swar: boolean): void {
         control = a.unique("control"),
         surrogate = a.unique("surrogate"),
         next = a.unique("next");
-    a.label(loop);
-    a.load("rax", slot(104));
-    a.load("r10", slot(96));
-    a.cmp("rax", "r10");
-    a.jcc("ae", end);
-    if (swar) emitQuoteUnitsSwar(a, loop);
-    a.shl("rax", 1);
-    a.load("r8", slot(72));
-    a.add("r8", "rax");
-    a.load("r11", { base: "r8", disp: 8 }, 16);
+    emitQuoteScan(a, scanner, false, loop, end);
     a.cmp("r11", 34);
     a.jcc("e", escape);
     a.cmp("r11", 92);
@@ -288,7 +393,7 @@ function emitQuoteBytesSwar(a: Assembler, loop: string): void {
 function emitQuoteBytes(
     a: Assembler,
     allowLatin1: boolean,
-    swar: boolean,
+    scanner: QuoteScanner,
 ): void {
     const emit = (code: number) => {
         a.mov("r10", code);
@@ -314,8 +419,6 @@ function emitQuoteBytes(
         }
     };
     emit(34);
-    a.mov("rax", 0);
-    a.store(slot(104), "rax");
     const loop = a.unique("loop"),
         end = a.unique("end"),
         plain = a.unique("plain"),
@@ -325,16 +428,7 @@ function emitQuoteBytes(
         three = a.unique("three"),
         surrogate = a.unique("surrogate"),
         next = a.unique("next");
-    a.label(loop);
-    a.load("rax", slot(104));
-    a.load("r10", slot(96));
-    a.cmp("rax", "r10");
-    a.jcc("ae", end);
-    if (swar) emitQuoteBytesSwar(a, loop);
-    a.shl("rax", 1);
-    a.load("r8", slot(72));
-    a.add("r8", "rax");
-    a.load("r11", { base: "r8", disp: 8 }, 16);
+    emitQuoteScan(a, scanner, true, loop, end);
     a.cmp("r11", 34);
     a.jcc("e", escape);
     a.cmp("r11", 92);
@@ -436,7 +530,7 @@ export function emitJson(b: RuntimeBuilder): void {
     b.data("rt.jsonParseHintAfterGc", new Uint8Array(8), ".data");
     emitJsonBuilder(b);
     const { segmented, adaptive } = jsonBufferOptions();
-    const swar = jsonScannerOptions() === "swar";
+    const scanner = jsonScannerOptions();
     b.bundle.fragments.push({
         name: "rt.JSON",
         section: ".data",
@@ -802,7 +896,7 @@ export function emitJson(b: RuntimeBuilder): void {
         a.load("r9", { base: "rcx", disp: BuilderLayout.buffer });
         a.add("r9", "rax");
         a.store(slot(48), "r9");
-        emitQuoteUnits(a, swar);
+        emitQuoteUnits(a, scanner);
         a.load("r10", slot(48));
         a.sub("r9", "r10");
         a.shr("r9", 1);
@@ -813,7 +907,7 @@ export function emitJson(b: RuntimeBuilder): void {
         a.load("r9", { base: "rcx", disp: BuilderLayout.buffer });
         a.add("r9", "rax");
         a.store(slot(48), "r9");
-        emitQuoteBytes(a, !segmented, swar);
+        emitQuoteBytes(a, !segmented, scanner);
         a.load("r10", slot(48));
         a.sub("r9", "r10");
         a.label(appended);
@@ -846,7 +940,7 @@ export function emitJson(b: RuntimeBuilder): void {
             a.store(slot(80), "r10");
             a.store(slot(88), "rax");
             a.lea("r9", { base: "rax", disp: 8 });
-            emitQuoteUnits(a, swar);
+            emitQuoteUnits(a, scanner);
             a.load("rax", slot(88));
             a.add("rax", 8);
             a.sub("r9", "rax");

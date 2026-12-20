@@ -992,6 +992,25 @@ export class Arm64Assembler extends Assembler {
             (opcode | (this.vector(src) << 16) | (d << 5) | d) >>> 0,
         );
     }
+    override vectorMove(dst: Xmm, src: Xmm): void {
+        const s = this.vector(src);
+        // orr vd.16b, vs.16b, vs.16b
+        this.nativeWord(0x4ea01c00 | (s << 16) | (s << 5) | this.vector(dst));
+    }
+    override vectorShiftRight16(dst: Xmm, count: number): void {
+        if (!Number.isInteger(count) || count < 1 || count > 16)
+            throw new RangeError("Invalid 16-bit vector shift");
+        const d = this.vector(dst);
+        // ushr vd.8h, vd.8h, #count
+        this.nativeWord(0x6f000400 | ((32 - count) << 16) | (d << 5) | d);
+    }
+    override vectorGreaterSigned16(dst: Xmm, src: Xmm): void {
+        this.vectorBinary(dst, src, 0x4e603400); // cmgt vd.8h, vd.8h, vs.8h
+    }
+    override vectorNarrowAscii(dst: Xmm): void {
+        const d = this.vector(dst);
+        this.nativeWord(0x0e212800 | (d << 5) | d); // xtn vd.8b, vd.8h
+    }
     override vectorEqual16(dst: Xmm, src: Xmm): void {
         this.vectorBinary(dst, src, 0x6e608c00); // cmeq vd.8h, vd.8h, vs.8h
     }

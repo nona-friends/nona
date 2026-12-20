@@ -21,11 +21,11 @@ const smoke = args.includes("--smoke");
 const outArg = args.find((arg) => arg.startsWith("--out="))?.slice(6);
 const scanners = (
     args.find((arg) => arg.startsWith("--scanners="))?.slice(11) ??
-    "scalar,swar"
+    "scalar,swar,simd"
 ).split(",");
 if (
     !outArg ||
-    scanners.some((scanner) => !["scalar", "swar"].includes(scanner)) ||
+    scanners.some((scanner) => !["scalar", "swar", "simd"].includes(scanner)) ||
     new Set(scanners).size !== scanners.length ||
     args.some(
         (arg) =>
@@ -35,7 +35,7 @@ if (
     )
 )
     throw new Error(
-        "Usage: node bench/json-scanners.mjs [--smoke] [--scanners=scalar,swar] --out=work/UNIQUE",
+        "Usage: node bench/json-scanners.mjs [--smoke] [--scanners=scalar,swar,simd] --out=work/UNIQUE",
     );
 if (
     !smoke &&

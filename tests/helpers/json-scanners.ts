@@ -1,4 +1,4 @@
-export const jsonScannerVariants = ["scalar", "swar"] as const;
+export const jsonScannerVariants = ["scalar", "swar", "simd"] as const;
 
 export function withJsonScanner<T>(
     scanner: (typeof jsonScannerVariants)[number],
@@ -56,6 +56,13 @@ const caseLiteral = JSON.stringify([...new Set(cases)]).replace(
 );
 export const jsonScannerSource = `
 const cases = ${caseLiteral};
+// Hit each lane, then load a full vector starting 1..8 units later.
+// The suffix ends exactly on the last input unit at each alignment.
+for (let lane = 0; lane < 8; lane++) {
+    for (const special of ['"', '\\\\', '\\x1f', '\\udfff', '😀', 'é', '龍']) {
+        cases.push('a'.repeat(lane) + special + '01234567');
+    }
+}
 // The same text occurs as a key and a value, alongside a root string.
 const records = [];
 for (const s of cases) {
@@ -65,6 +72,10 @@ for (const s of cases) {
 }
 run('');
 run('abcdefghi');
+// Six output units for the quotes in the payload and two delimiters.
+// Adaptive reservation fills 4096 units/bytes exactly, including the final
+// unaligned vector store immediately before the closing quote.
+run('"""' + 'abcdefgh'.repeat(511));
 run(records);
 // Large pretty arrays select the contiguous Latin-1 builder. A later wide
 // string promotes it after escaped Latin-1 content has already been written.

@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Scan eight UTF-16 units at a time with SSE2 or NEON when quoting long JSON
+  strings and narrow safe ASCII blocks for direct UTF-8 output
+  ([#734](https://github.com/nona-friends/nona/issues/734)).
+
 - Stabilize the fetch memory CI witness across allocator startup growth without
   changing its growth limit or retain-all control. Synchronize GTK file-filter
   navigation with popup visibility and verify the selected label. Allow bounded

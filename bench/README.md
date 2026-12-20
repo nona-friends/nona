@@ -685,9 +685,12 @@ node bench/json-scanners.mjs --out=work/json-scanners
 node bench/json-scanners.mjs --scanners=scalar --out=work/json-scalar
 ```
 
-The private compiler variable `NONA_JSON_SCANNER` accepts `scalar` and
-`swar` (default). Both UTF-16 quote writing and byte quote writing use this
-selection, with separate runtime cache entries. The experiment holds the
+The private compiler variable `NONA_JSON_SCANNER` accepts `scalar`, `swar`
+and `simd`. The driver compares all three by default. Forced SIMD starts
+at eight UTF-16 units. Leaving the variable unset in ordinary builds uses
+the [target-specific cutoffs](../docs/simd.md#json-string-quoting).
+Both UTF-16 and byte quote writers use the selection, with separate runtime
+cache entries. The experiment holds the
 contiguous/adaptive buffer strategy fixed. The Latin-1 promotion check and
 quoted-size reservation pass retain their existing implementations.
 
