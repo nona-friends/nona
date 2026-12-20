@@ -72,7 +72,9 @@
             "description": "Paired performance measurement adapters and hosted Linux native diagnostic validation (Linux check job).",
             "files": [
                 "performance-regression-runner",
-                "performance-regression-http"
+                "performance-regression-http",
+                "performance-regression-comparison",
+                "performance-regression-hosted"
             ]
         },
         "native-packaging": {

@@ -103,6 +103,84 @@ test("stable regressions and improvements require independent paired confidence 
     assert.ok(good.confidence.high < -10);
 });
 
+test("the full measurement plan can confirm build, size, RSS and repeated-process changes", async () => {
+    const { measurementPlan, profiles, compareSamples } = await load();
+    const plan = [...measurementPlan(["hello", "log-scan"], profiles.full)];
+    for (const [factor, outcome] of [
+        [2, "regression"],
+        [0.5, "improvement"],
+        [1, "inconclusive"],
+    ] as const) {
+        const raw = plan.map((event: any) => {
+            const value = 100 * (event.revision === "base" ? 1 : factor);
+            return {
+                ...event,
+                ok: true,
+                cleanupComplete: true,
+                wallMs: value,
+                executableBytes: value,
+                peakRssBytes: value,
+                phases: { execute: value },
+                iterations: [
+                    ...Array.from(
+                        { length: profiles.full.innerWarmups },
+                        () => ({
+                            warmup: true,
+                            wallMs: 99999,
+                            result: { execute: 99999 },
+                        }),
+                    ),
+                    ...Array.from({ length: profiles.full.iterations }, () => ({
+                        warmup: false,
+                        wallMs: value,
+                        result: { execute: value },
+                    })),
+                ],
+            };
+        });
+        const { metrics } = compareSamples(raw);
+        for (const workload of ["hello", "log-scan"]) {
+            const expected = [
+                ...["disabled", "retained"].flatMap((cache) =>
+                    ["compile-node", "compile-native"].flatMap((kind) => [
+                        [kind, cache, "wallMs"],
+                        [kind, cache, "executableBytes"],
+                        [kind + "-rss", cache, "peakRssBytes"],
+                    ]),
+                ),
+                ["fresh-process", "disabled", "wallMs"],
+                ["fresh-process", "disabled", "phases.execute"],
+                ["in-process", "disabled", "repeatedMs"],
+                ["in-process", "disabled", "repeatedPhases.execute"],
+                ["rss", "disabled", "peakRssBytes"],
+            ];
+            for (const [kind, cache, name] of expected) {
+                const label = `${workload}/${kind}/${cache}/${name}/${factor}`;
+                const m = metrics.find(
+                    (m: any) =>
+                        m.workload === workload &&
+                        m.kind === kind &&
+                        m.cache === cache &&
+                        m.metric === name,
+                );
+                assert.ok(m, label);
+                assert.equal(m.outcome, outcome, label);
+                assert.ok(m.counts.paired >= 6, label);
+                assert.ok(m.order["base-first"].n >= 3, label);
+                assert.ok(m.order["candidate-first"].n >= 3, label);
+                assert.ok(m.confidence.coverage >= 0.95, label);
+                if (kind === "in-process")
+                    assert.equal(
+                        m.counts.baseInnerIterations,
+                        m.counts.paired * profiles.full.iterations,
+                        label,
+                    );
+            }
+        }
+        assert.equal(metrics.length, 34);
+    }
+});
+
 test("unchanged, noisy, marginal and sparse measurements remain inconclusive", async () => {
     for (const changes of [
         Array(9).fill(0),

@@ -7,6 +7,8 @@ export const profiles = Object.freeze({
     pr: Object.freeze({
         runs: 3,
         builds: 1,
+        repeatedRuns: 1,
+        rssRuns: 1,
         warmups: 1,
         iterations: 3,
         innerWarmups: 1,
@@ -18,7 +20,9 @@ export const profiles = Object.freeze({
     }),
     full: Object.freeze({
         runs: 9,
-        builds: 3,
+        builds: 6,
+        repeatedRuns: 6,
+        rssRuns: 6,
         warmups: 2,
         iterations: 9,
         innerWarmups: 2,
@@ -33,7 +37,15 @@ export const profiles = Object.freeze({
 export function validateProfile(profile) {
     if (
         !profile ||
-        ["runs", "builds", "warmups", "iterations", "innerWarmups"].some(
+        [
+            "runs",
+            "builds",
+            "repeatedRuns",
+            "rssRuns",
+            "warmups",
+            "iterations",
+            "innerWarmups",
+        ].some(
             (key) =>
                 !Number.isInteger(profile[key]) ||
                 profile[key] < 1 ||
@@ -86,14 +98,16 @@ export function* measurementPlan(workloads, profile) {
                         capturesFirstInvocation: true,
                     });
                 }
-                yield* emit({
-                    workload,
-                    kind: kind + "-rss",
-                    compiler: kind,
-                    cache,
-                    included: true,
-                    capturesFirstInvocation: true,
-                });
+                for (let sample = 0; sample < profile.rssRuns; sample++)
+                    yield* emit({
+                        workload,
+                        kind: kind + "-rss",
+                        compiler: kind,
+                        cache,
+                        sample,
+                        included: true,
+                        capturesFirstInvocation: true,
+                    });
             }
         yield* emit({
             workload,
@@ -110,18 +124,22 @@ export function* measurementPlan(workloads, profile) {
                 sample,
                 warmup: sample < profile.warmups,
             });
-        yield* emit({
-            workload,
-            kind: "in-process",
-            cache: "disabled",
-            included: true,
-        });
-        yield* emit({
-            workload,
-            kind: "rss",
-            cache: "disabled",
-            included: true,
-        });
+        for (let sample = 0; sample < profile.repeatedRuns; sample++)
+            yield* emit({
+                workload,
+                kind: "in-process",
+                cache: "disabled",
+                sample,
+                included: true,
+            });
+        for (let sample = 0; sample < profile.rssRuns; sample++)
+            yield* emit({
+                workload,
+                kind: "rss",
+                cache: "disabled",
+                sample,
+                included: true,
+            });
     }
 }
 

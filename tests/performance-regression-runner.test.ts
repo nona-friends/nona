@@ -99,10 +99,32 @@ test("paired plans alternate globally, retain warmups, and separate compilation,
         ),
     );
     assert.throws(() => [...measurementPlan([], profiles.pr)], /workload/);
-    assert.throws(
-        () => [...measurementPlan(["hello"], { ...profiles.pr, runs: 10000 })],
-        /bound/,
-    );
+    for (const key of ["runs", "builds", "repeatedRuns", "rssRuns"])
+        assert.throws(
+            () => [
+                ...measurementPlan(["hello"], { ...profiles.pr, [key]: 10000 }),
+            ],
+            /bound/,
+        );
+    for (const [kind, count] of [
+        ["compile-node", 1],
+        ["compile-node-rss", 1],
+        ["fresh-process", 3],
+        ["in-process", 1],
+        ["rss", 1],
+    ] as const)
+        assert.equal(
+            plan.filter(
+                (event: any) =>
+                    event.workload === "hello" &&
+                    event.kind === kind &&
+                    event.cache === "disabled" &&
+                    event.revision === "base" &&
+                    event.included,
+            ).length,
+            count,
+            `lightweight PR profile: ${kind}`,
+        );
 });
 
 test("summary excludes warmups, partial pairs and unavailable RSS without inventing improvements", async () => {

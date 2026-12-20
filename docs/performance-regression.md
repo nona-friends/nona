@@ -104,9 +104,10 @@ complete identical-revision runs across dates and runner instances, record exact
 run/artifact/driver/source identities here, inspect ranges/IQR and order drift,
 and count spurious regressions and improvements. Do not select only successful
 or low-noise metrics/runs. One calibration cannot establish a false-positive rate;
-the small PR sample counts cannot confirm a change, build/RSS counts in `full`
-remain insufficient, and HTTP smoke p99 remains observational. No automatic
-threshold promotion or variance-based retry is implemented.
+the small PR sample counts cannot confirm a change, and HTTP smoke p99 remains
+observational. Sufficient full-profile sample counts alone do not establish
+measurement stability. No automatic threshold promotion or variance-based retry
+is implemented.
 
 After the harness publishes this branch, validate a PR run and manually dispatch
 a full run at explicit SHAs. Confirm actual sequential attempts, alternating
@@ -194,7 +195,9 @@ reused output directories are rejected.
 | Setting                                     | `pr`        | `full`                   |
 | ------------------------------------------- | ----------- | ------------------------ |
 | Fresh-process measured samples              | 3           | 9                        |
-| Compilation samples per cache condition     | 1           | 3                        |
+| Compilation samples per cache condition     | 1           | 6                        |
+| Independent repeated-process samples        | 1           | 6                        |
+| RSS samples per workload/compiler/cache     | 1           | 6                        |
 | Excluded process/build warm-ups             | 1           | 2                        |
 | Measured iterations in one repeated process | 3           | 9                        |
 | Excluded iterations inside that process     | 1           | 2                        |
@@ -401,9 +404,19 @@ or inner iterations. Repeated inner iterations are reduced to one median per
 process before pairing; their counts are disclosed separately. Warm-ups and
 instrumented diagnostics never contribute. At least six independent pairs are
 needed for a finite interval, with at least three pairs in each revision order.
-The existing PR profile has only three runtime/HTTP pairs, and even the full
-profile has only three build pairs and one RSS/repeated-process pair: those
-measurements remain descriptive/inconclusive. Hosted integration preserves these counts.
+The PR profile keeps three fresh-process/HTTP pairs and one build, RSS and
+repeated-process pair, so its measurements remain descriptive/inconclusive.
+The full profile collects six independent build, RSS and repeated-process pairs
+per workload and applicable compiler/cache condition, with three pairs in each
+revision order; fresh-process and HTTP measurements retain nine pairs. Each
+repeated-process sample starts a separate process with its own excluded inner
+warm-ups. RSS attempts remain separate from final timings. These full-profile
+counts permit findings when all confidence and health guards pass; the overall
+5,400-second budget still applies, and exhausted budgets remain failures.
+The deterministic plan-to-comparator test in
+[`tests/performance-regression-comparison.test.ts`](../tests/performance-regression-comparison.test.ts)
+checks doubled, halved and unchanged metrics across both compiler drivers and
+cache conditions without running native workloads or claiming measured stability.
 
 The entire confidence interval must exceed the provisional threshold to confirm
 a change. Timing endpoints are widened by `resolutionMs` on each receipt, with
