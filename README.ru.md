@@ -254,7 +254,7 @@ the [cache measurements and validation limits](docs/own-read-cache.md) (English)
 
 Компилятор написан на TypeScript. Разработка и bootstrap идут на Node.js, а выпущенный компилятор — тот же код, скомпилированный самой Nona. Среда выполнения написана на ассемблерном DSL и JavaScript-прелюдиях: значения и объекты с inline-кэшами, точный неперемещающий сборщик мусора mark-and-sweep с ленивой очисткой, строки UTF-16, исключения с перехватываемым `RangeError` при переполнении стека, очередь заданий, цикл событий, который ждёт таймеры и сокеты, и host API.
 
-Compiler embedders can opt into [persistent frontend parsing, resolution and module-local binding reuse](docs/incremental-cache.md#frontend-producers) through `CompileOptions.frontendCache` (English).
+Compiler embedders can opt into [persistent parsing, resolution, module-local binding, lowering and optimization reuse](docs/incremental-cache.md#frontend-producers) through `CompileOptions.frontendCache` (English).
 
 ## Ограничения
 

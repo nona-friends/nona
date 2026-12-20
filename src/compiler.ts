@@ -6,6 +6,7 @@ import { CompileError, inPhase, internalError } from "./diagnostics.js";
 import { parseSource, type FrontendCache } from "./frontend/parse-cache.js";
 import { bind } from "./frontend/binder.js";
 import { lower, type LowerOptions } from "./ir/lower.js";
+import type { OptimizationIdentity } from "./ir/stage-cache.js";
 import type { FfiDeclarationIR, ModuleIR } from "./ir/model.js";
 import { checkFfiNames } from "./ffi.js";
 import type { Program } from "./frontend/ast.js";
@@ -78,7 +79,9 @@ export type { Target } from "./target.js";
 /** The native target of the machine running the compiler (used by tests that compile to IR only). */
 export const hostTarget = detectHostTarget();
 export interface CompileOptions {
-    /** Opt-in persistent frontend stages; supplied separately from the runtime base cache. */
+    /** Effective additional assumptions for optimized IR. Implements no PGO. */
+    optimizationIdentity?: Omit<OptimizationIdentity, "target">;
+    /** Opt-in persistent frontend/IR stages; supplied separately from the runtime base cache. */
     frontendCache?: FrontendCache;
     /** Own-read cache diagnostics and capacity controls (#715). */ propertyCache?: ReadCacheOptions;
     fileName: string;
@@ -197,6 +200,7 @@ export function compileModuleToIR(
     lowering: LowerOptions = { inline: true },
     frontendCache: FrontendCache | undefined = host?.frontendCache,
 ): ModuleIR {
+    lowering = irLoweringOptions(lowering, target, frontendCache);
     host ??= nodeModuleHost(
         target,
         { fileName, source },
@@ -251,6 +255,7 @@ export function compileToIR(
     lowering: LowerOptions = { inline: true },
     frontendCache: FrontendCache | undefined = host?.frontendCache,
 ): ModuleIR {
+    lowering = irLoweringOptions(lowering, target, frontendCache);
     // A script entry that is CommonJS (or an ES module by its syntax) is
     // compiled as the module graph it starts.
     if (
@@ -350,6 +355,25 @@ export function compileToIR(
     return {
         ...inPhase("lower", () => lower(bound, lowering)),
         runtimePrelude: true,
+    };
+}
+/** Lowering is target independent. Optimized entries reserve the effective
+ * backend/ABI identity; compiler build fingerprints cover ABI implementation.
+ */
+function irLoweringOptions(
+    options: LowerOptions,
+    target: Target,
+    cache?: FrontendCache,
+): LowerOptions {
+    return {
+        ...options,
+        cache: cache ?? options.cache,
+        optimizationIdentity: {
+            ...options.optimizationIdentity,
+            target,
+            runtimeABI:
+                options.optimizationIdentity?.runtimeABI ?? "nona-native-v1",
+        },
     };
 }
 /** PE resources from compile options; a GUI program gets a default manifest. */
@@ -522,6 +546,25 @@ function compileOnTarget(
         // Coverage and call statistics count every call: no call is inlined.
         // NONA_NO_INLINE=1 disables the inliner (#235) to measure its effect.
         const lowering: LowerOptions = {
+            optimizationIdentity: {
+                ...options.optimizationIdentity,
+                target: options.target,
+                runtimeABI:
+                    options.optimizationIdentity?.runtimeABI ??
+                    "nona-native-v1",
+                flags: {
+                    ...options.optimizationIdentity?.flags,
+                    coverage: !!options.coverage,
+                    callStats: !!options.callStats,
+                    gcStress: !!options.gcStress,
+                    realms: options.realms ?? 1,
+                    unhandledRejections: options.unhandledRejections ?? "throw",
+                    propertyCache: {
+                        strategy: options.propertyCache?.strategy ?? "adaptive",
+                        diagnostics: !!options.propertyCache?.diagnostics,
+                    },
+                },
+            },
             arrayPipelines:
                 !options.coverage &&
                 !options.callStats &&

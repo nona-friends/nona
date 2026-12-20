@@ -1,8 +1,8 @@
 # Persistent stage-cache contracts
 
 Issue [#740](https://github.com/nona-friends/nona/issues/740) establishes storage,
-contracts and opt-in application parsing, resolution and module-local binding
-reuse. Graph linking, IR, optimization and emitted fragments are still rebuilt.
+contracts and opt-in application parsing, resolution, module-local binding,
+lowering and optimization reuse. Graph linking and executable generation still run.
 CLI integration and project
 benchmarks belong to later steps; no project-level speedup is claimed here.
 
@@ -146,9 +146,88 @@ The focused frontend tests compare complete cached/uncached binding graphs and
 deterministic images, including fresh compiler processes, leaf/shared edits,
 graph insertion/removal, changed exports, ambiguous reexports, cycles, condition
 and package edits, script globals, private fields, nested `super()` calls and
-invalid local indices. Lowering, whole-program optimization and code generation
-still run on every build. No reusable emitted fragment or project benchmark is
-introduced by this binding step.
+invalid local indices. No reusable emitted fragment or project benchmark is
+introduced by this step.
+
+## Lowering and optimization ownership
+
+`CompileOptions.frontendCache` also enables the IR producers in `src/ir/lower.ts`.
+The lowerer caches individual module evaluation bodies, namespace factories and
+functions, including generated getters. A classic script without modules can
+reuse its entry body too. Registration of the current module graph, static and
+dynamic dependency tables, deferred link errors and initial evaluation order
+remain deterministic program assembly and always run again.
+
+The lowering context projects the current source unit's AST, computed syntax,
+binding/scope maps, declarations, functions, capture owners, script strictness
+and source text, namespace/meta storage and shared main-frame layout. Module
+entries additionally use the binder's dependency-aware identity. Resolved global
+slots, frame indices and function labels are explicit inputs. Inserting a module
+or changing export layout therefore invalidates affected lowering entries; this
+step does not attempt symbolic relocation of binding-owned storage or labels.
+An unrelated module's body is not a universal key input. Conservative misses from
+changed shared frame layout or transitive binding evidence are intentional;
+unchanged module-local binding analysis remains independently reusable.
+
+Each lower producer uses a private template-slot counter and FFI table, rather
+than inheriting earlier producers' allocation state. Cache payloads retain local
+template relocations and local FFI declarations. Program assembly replays these
+in the existing body/namespace/function order, allocates template globals after
+bound globals, and deduplicates FFI declarations using the existing library,
+symbol and signature rules. The first declaration retains its span and library
+spelling. Module and function source ranges are assigned from the current graph;
+property source-script annotations are restored before cross-function inlining.
+Both cached and uncached lowering use this same assembly path.
+
+The current graph establishes these optimization inputs on every build:
+
+- `localizePrivateModuleConstants` scans all current global accesses before
+  converting eligible private module globals to frame slots. Its resulting
+  function IR participates in local optimization keys.
+- `initializedCaptures` recomputes its fixed point from all current creators.
+  A local `optimizeFunction` entry uses the actual localized function and exactly
+  that function's initialized capture set. Changes elsewhere that do not affect
+  these inputs leave the entry reusable.
+- A separate graph optimization entry covers `annotateDirectCalls`,
+  `inlineDirectCalls` and array-pipeline fusion. Its key hashes the complete
+  ordered module IR and capture map, so it includes all global stores, callable
+  bodies, parameter/this facts, method candidates, callback effects and traversal
+  order. The inliner's total-size growth budget and the fusion pass's shared
+  128-site budget are functions of this input and the fingerprinted compiler.
+  A graph change invalidates this entry without evicting unrelated local entries.
+
+Optimized keys include the effective native target, runtime ABI identity,
+inlining/fusion flags, observed-call modes, backend controls and effective
+`NONA_PINNED_LOCALS` threshold. The compiler fingerprint covers the implementation
+of fixed budgets, ABI and transformation rules. Embedders can supply additional
+`optimizationIdentity.flags`, `.assumptions`, `.runtimeABI` and nullable
+`.profileIdentity` through `CompileOptions`; `LowerOptions.optimizationIdentity`
+offers the same contract to IR-only consumers. The compiler supplies the actual
+target and its default `nona-native-v1` ABI identity. Extra identities must describe
+effective inputs of the embedding backend; they do not enable a transformation.
+There is no profile loading or PGO. Changing profile identity partitions optimized
+entries while leaving parsing, binding and lowering reusable.
+
+Lowering and optimization payload schemas are version 2. Validation checks
+function identity, counts, block identities/edges, required operation fields,
+operand bounds, source metadata, representation facts and local template/FFI
+relocations. Graph optimization payloads must preserve assembly metadata and
+function order. Invalid payloads are discarded and recomputed. Every get and set
+isolates mutable graphs, even with an in-memory store that returns shared objects.
+The existing byte accounting and `NONA_CACHE=0` behavior apply to these namespaces.
+Statistics distinguish local lowering, optimized function and graph entry lookups
+from the separate runtime base-image cache; the last two share the `optimization`
+namespace. Cache misses without previous-request evidence still report `missing`.
+
+[`tests/incremental-ir.test.ts`](../tests/incremental-ir.test.ts) compares cached
+and disabled-cache executable bytes and native behavior in fresh compiler
+processes for unchanged builds, leaf/shared dependency edits, changed exports,
+graph insertion/removal and resolution conditions. It exercises closures,
+initialization order, template/FFI allocation, mutable-store isolation, malformed
+payload rejection, two actual inlining/liveness configurations, cross-target
+output and independent ABI/profile identities. Each configuration is compared
+against its own deterministic clean output. These checks establish correctness
+and reuse, not benchmark speedups or safe machine-code fragment reuse.
 
 ## Ownership and key inputs
 

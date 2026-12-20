@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Reuse persistent lowering and optimized function/graph IR with validated,
+  isolated payloads, deterministic template/FFI allocation and complete
+  graph-wide optimization inputs. Partition optimized entries by effective
+  target, ABI, flags, assumptions and nullable profile identity without PGO
+  ([#740](https://github.com/nona-friends/nona/issues/740)).
+
 - Reuse persistent module-local binding analysis while reconstructing slots,
   function identities and namespace getters from the current graph. Track
   transitive source, export, resolution and package dependencies separately from

@@ -51,6 +51,7 @@
                 "compiler-inputs",
                 "incremental-cache-store",
                 "incremental-frontend",
+                "incremental-ir",
                 "npm",
                 "tail-calls",
                 "dynamic-functions",

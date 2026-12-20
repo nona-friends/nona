@@ -250,7 +250,7 @@ JavaScript source (script or module graph)
 
 The compiler is written in TypeScript. It is developed and bootstrapped on Node.js, and the released compiler is that same code compiled by Nona. The runtime is written in an assembler DSL plus JavaScript preludes: values and objects with inline caches, a precise non-moving mark-and-sweep garbage collector with lazy sweeping, UTF-16 strings, exceptions with a catchable `RangeError` on stack overflow, the job queue, an event loop that waits on timers and sockets, and the host APIs.
 
-Compiler embedders can opt into [persistent frontend parsing, resolution and module-local binding reuse](docs/incremental-cache.md#frontend-producers) through `CompileOptions.frontendCache`.
+Compiler embedders can opt into [persistent parsing, resolution, module-local binding, lowering and optimization reuse](docs/incremental-cache.md#frontend-producers) through `CompileOptions.frontendCache`.
 
 ## Limitations
 

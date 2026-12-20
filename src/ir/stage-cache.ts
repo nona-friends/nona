@@ -1,0 +1,325 @@
+import type * as A from "../frontend/ast.js";
+import type {
+    Binding,
+    BoundFunction,
+    BoundProgram,
+} from "../frontend/bound.js";
+import {
+    cloneFrontendValue,
+    computedSyntax,
+    type FrontendCache,
+} from "../frontend/parse-cache.js";
+import { encodeStageValue } from "../incremental-cache-codec.js";
+import type { EffectiveFlags, StageRequest } from "../incremental-cache.js";
+import type { FfiDeclarationIR, FunctionIR, ModuleIR } from "./model.js";
+import { validFunctionIR } from "./validate-cache.js";
+
+/** No profile is consumed today; its identity partitions optimized results only. */
+export interface OptimizationIdentity {
+    target: string;
+    runtimeABI: string;
+    flags?: EffectiveFlags;
+    assumptions?: EffectiveFlags;
+    profileIdentity?: string | null;
+}
+export interface AllocationState {
+    next: number;
+    ffi: FfiDeclarationIR[];
+}
+interface Lowered {
+    fn: FunctionIR;
+    templates: number;
+    ffi: FfiDeclarationIR[];
+}
+
+/** Template slots are local relocations, disjoint from binding-owned globals. */
+const templateBase = -0x100000000;
+
+/** Project exactly the binding data lowering can consume for this source unit.
+ * Resolved storage and function indices intentionally participate: a layout
+ * change rebuilds affected lowering rather than trusting stale graph identities.
+ * No unrelated module body or graph-wide optimization fact enters this key.
+ */
+export function loweringContext(
+    bound: BoundProgram,
+    owner: number | undefined,
+    cache: FrontendCache,
+): string {
+    const module = owner === undefined ? undefined : bound.modules![owner]!;
+    const ast = module?.record.ast ?? bound.ast;
+    const functions = bound.functions.filter((fn) => fn.module === owner);
+    const nodes = new Set<object>();
+    const pending: unknown[] = [ast, ...functions.map((fn) => fn.declaration)];
+    while (pending.length) {
+        const value = pending.pop();
+        if (!value || typeof value !== "object" || nodes.has(value)) continue;
+        nodes.add(value);
+        pending.push(...Object.values(value));
+    }
+    const label = (fn: BoundFunction) => ({
+        index: fn.index,
+        realmLocal: fn.realmLocal,
+    });
+    const binding = (b: Binding): unknown =>
+        b.kind === "globalProperty"
+            ? b
+            : {
+                  ...b,
+                  knownFunction: b.knownFunction && label(b.knownFunction),
+                  // capturedByValue reads the owning function's parameter syntax.
+                  parameterOwner:
+                      b.kind === "parameter"
+                          ? bound.functions[b.owner]?.declaration
+                          : undefined,
+              };
+    const fn = (f: BoundFunction): unknown => ({
+        ...f,
+        parent: f.parent && label(f.parent),
+        parameters: f.parameters.map(binding),
+        locals: f.locals.map(binding),
+        captures: f.captures.map(binding),
+        declarations: f.declarations.map(label),
+        restParameter: f.restParameter && binding(f.restParameter),
+        self: f.self && binding(f.self),
+        argumentsBinding: f.argumentsBinding && binding(f.argumentsBinding),
+    });
+    const entries = <T>(
+        map: Map<A.Node, T> | undefined,
+        project: (value: T) => unknown,
+    ) =>
+        [...(map ?? [])]
+            .filter(([node]) => nodes.has(node))
+            .map(([node, value]) => [node, project(value)]);
+    return cache.hash(
+        encodeStageValue({
+            ast,
+            computed: computedSyntax(ast),
+            functions: functions.map(fn),
+            declarations: bound.declarations
+                .filter((f) => f.module === owner)
+                .map(label),
+            // Module evaluation frames share the main frame's layout and prologue.
+            mainLocals: bound.mainLocals.map(binding),
+            script: {
+                strict: bound.ast.strict,
+                source: bound.ast.source,
+                module: bound.ast.module,
+            },
+            bindings: entries(bound.bindings, binding),
+            functionNodes: entries(bound.functionNodes, fn),
+            withChains: entries(bound.withChains, (list) => list.map(binding)),
+            lexicalScopes: entries(bound.lexicalScopes, (list) =>
+                list.map(binding),
+            ),
+            scopeFunctions: entries(bound.scopeFunctions, (list) =>
+                list.map(fn),
+            ),
+            annexBFunctions: entries(bound.annexBFunctions, binding),
+            module: module && {
+                index: module.record.index,
+                path: module.record.path,
+                namespace: binding(module.namespace),
+                meta: binding(module.meta),
+                exportNames: module.exportNames,
+                getters: module.getters.map(fn),
+            },
+        }),
+    );
+}
+
+/** Lower producers use private allocation tables; assembly replays allocation in
+ * the original body/namespace/function order, including FFI deduplication.
+ */
+export function cachedLowering(
+    cache: FrontendCache | undefined,
+    context: string | undefined,
+    bindingKey: string | undefined,
+    id: string,
+    globalCount: number,
+    shared: AllocationState,
+    produce: (allocation: AllocationState) => FunctionIR,
+): FunctionIR {
+    const request: StageRequest<"lowering"> | undefined =
+        cache && context
+            ? {
+                  stage: "lowering",
+                  compiler: cache.compiler,
+                  inputs: {
+                      bindingKey: bindingKey || context,
+                      flags: { context, id },
+                  },
+                  dependencies: { version: 1, entries: [] },
+              }
+            : undefined;
+    const validate = (value: unknown): value is Lowered => {
+        const p = value as Lowered | null;
+        return (
+            !!p &&
+            Number.isSafeInteger(p.templates) &&
+            p.templates >= 0 &&
+            Array.isArray(p.ffi) &&
+            p.ffi.every(
+                (f) =>
+                    !!f &&
+                    typeof f.dll === "string" &&
+                    typeof f.name === "string" &&
+                    typeof f.signature === "string" &&
+                    Number.isSafeInteger(f.span?.start) &&
+                    Number.isSafeInteger(f.span?.end) &&
+                    (f.libraries === undefined ||
+                        Object.entries(f.libraries).every(
+                            ([k, v]) =>
+                                ["win32", "linux", "darwin"].includes(k) &&
+                                typeof v === "string",
+                        )),
+            ) &&
+            validFunctionIR(p.fn) &&
+            p.fn.id === id &&
+            p.templates <=
+                p.fn.blocks.reduce((n, b) => n + b.operations.length, 0) &&
+            p.ffi.length <=
+                p.fn.blocks.reduce((n, b) => n + b.operations.length, 0) &&
+            p.fn.blocks.every((b) =>
+                b.operations.every(
+                    (op) =>
+                        ((op.kind !== "loadGlobal" &&
+                            op.kind !== "storeGlobal") ||
+                            op.prelude ||
+                            (op.index >= 0 && op.index < globalCount) ||
+                            (op.index >= templateBase &&
+                                op.index < templateBase + p.templates)) &&
+                        (op.kind !== "call" ||
+                            !op.target.startsWith("ffi.") ||
+                            (/^ffi\.\d+\.get$/.test(op.target) &&
+                                Number(op.target.split(".")[1]) <
+                                    p.ffi.length)),
+                ),
+            )
+        );
+    };
+    const found = request && cache!.store.get(request, validate);
+    let value: Lowered;
+    if (found?.status === "hit") value = cloneFrontendValue(found.value);
+    else {
+        const allocation: AllocationState = { next: templateBase, ffi: [] };
+        value = {
+            fn: produce(allocation),
+            templates: allocation.next - templateBase,
+            ffi: allocation.ffi,
+        };
+        if (request) cache!.store.set(request, cloneFrontendValue(value));
+    }
+    const ffi = value.ffi.map((declaration) => {
+        let index = shared.ffi.findIndex(
+            (d) =>
+                d.dll.toLowerCase() === declaration.dll.toLowerCase() &&
+                d.name === declaration.name &&
+                d.signature.replace(/\s+/g, "") ===
+                    declaration.signature.replace(/\s+/g, ""),
+        );
+        if (index < 0) {
+            index = shared.ffi.length;
+            shared.ffi.push(declaration);
+        }
+        return index;
+    });
+    for (const block of value.fn.blocks)
+        for (const op of block.operations) {
+            if (
+                (op.kind === "loadGlobal" || op.kind === "storeGlobal") &&
+                !op.prelude &&
+                op.index < 0
+            )
+                op.index = shared.next + op.index - templateBase;
+            if (op.kind === "call" && op.target.startsWith("ffi."))
+                op.target = `ffi.${ffi[Number(op.target.split(".")[1])]!}.get`;
+        }
+    shared.next += value.templates;
+    return value.fn;
+}
+
+/** Local entries depend on the actual localized function and its capture facts.
+ * Graph entries depend on ordered IR and all captures: inlining and fusion spend
+ * shared budgets, and candidate discovery can inspect every function.
+ */
+export function cachedOptimization<T extends FunctionIR | ModuleIR>(
+    cache: FrontendCache | undefined,
+    identity: OptimizationIdentity | undefined,
+    input: T,
+    facts: unknown,
+    produce: () => T,
+): T {
+    if (!cache || !identity) return produce();
+    const request: StageRequest<"optimization"> = {
+        stage: "optimization",
+        compiler: cache.compiler,
+        inputs: {
+            loweringKey: cache.hash(encodeStageValue({ input, facts })),
+            target: identity.target,
+            runtimeABI: identity.runtimeABI,
+            flags: identity.flags ?? {},
+            assumptions: identity.assumptions ?? {},
+            profileIdentity: identity.profileIdentity ?? null,
+        },
+        dependencies: { version: 1, entries: [] },
+    };
+    const validate = (value: unknown): value is T => {
+        const sameSource = (fn: FunctionIR, before: FunctionIR) =>
+            fn.id === before.id &&
+            fn.name === before.name &&
+            encodeStageValue([fn.source, fn.origin]) ===
+                encodeStageValue([before.source, before.origin]);
+        if ("id" in input) {
+            if (!validFunctionIR(value) || !sameSource(value, input))
+                return false;
+            const globals = new Set(
+                input.blocks.flatMap((b) =>
+                    b.operations.flatMap((op) =>
+                        (op.kind === "loadGlobal" ||
+                            op.kind === "storeGlobal") &&
+                        !op.prelude
+                            ? [op.index]
+                            : [],
+                    ),
+                ),
+            );
+            return value.blocks.every((b) =>
+                b.operations.every(
+                    (op) =>
+                        (op.kind !== "loadGlobal" &&
+                            op.kind !== "storeGlobal") ||
+                        op.prelude ||
+                        globals.has(op.index),
+                ),
+            );
+        }
+        const p = value as ModuleIR | null;
+        return (
+            !!p &&
+            p.globalCount === input.globalCount &&
+            Array.isArray(p.functions) &&
+            p.functions.length === input.functions.length &&
+            p.functions.every(
+                (fn, i) =>
+                    validFunctionIR(fn) &&
+                    sameSource(fn, input.functions[i]!) &&
+                    fn.blocks.every((b) =>
+                        b.operations.every(
+                            (op) =>
+                                (op.kind !== "loadGlobal" &&
+                                    op.kind !== "storeGlobal") ||
+                                op.prelude ||
+                                (op.index >= 0 && op.index < input.globalCount),
+                        ),
+                    ),
+            ) &&
+            encodeStageValue({ ...p, functions: [] }) ===
+                encodeStageValue({ ...input, functions: [] })
+        );
+    };
+    const found = cache.store.get(request, validate);
+    if (found.status === "hit") return cloneFrontendValue(found.value);
+    const result = produce();
+    cache.store.set(request, cloneFrontendValue(result));
+    return result;
+}
