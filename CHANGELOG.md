@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Add opt-in constructor capacity and backing storage diagnostics with a
+  retained-object benchmark and an Acorn baseline
+  ([#747](https://github.com/nona-friends/nona/issues/747)).
+
 - Stabilize the fetch memory CI witness across allocator startup growth without
   changing its growth limit or retain-all control. Synchronize GTK file-filter
   navigation with popup visibility and verify the selected label. Allow bounded

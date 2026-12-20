@@ -144,6 +144,13 @@ export function emitObjects(b: RuntimeBuilder): void {
         }
         a.load("rcx", slot(40));
         a.store({ base: "rcx", disp: 8 }, "rax");
+        // Both cached and generic constructor paths allocate here. The
+        // diagnostic filters out shared literal roots (including fallbacks).
+        if (b.memoryDiagnostics) {
+            a.mov("rcx", "rax");
+            a.call("rt.memdiag.instance");
+            a.load("rcx", slot(40));
+        }
         a.mov("rax", 5);
         a.store({ base: "rcx" }, "rax");
     });

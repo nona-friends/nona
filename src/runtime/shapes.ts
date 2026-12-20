@@ -694,9 +694,14 @@ export function emitShapes(b: RuntimeBuilder): void {
                 a.jmp(copy);
                 a.label(copied);
             }
+            if (b.memoryDiagnostics) {
+                a.mov("rdx", "rax");
+                a.call("rt.memdiag.backing");
+                a.load("rcx", slot(40));
+            }
             a.store({ base: "rcx", disp: O.keys }, "rax");
-            // The constructor's later instances start with as many inline slots as
-            // this one now has properties.
+            // Only the first overflow of this constructor root installs a
+            // successor. Further list growth leaves that successor alone.
             a.load("r10", slot(64));
             a.load("rdx", { base: "r10", disp: S.count });
             a.load("r10", { base: "r10", disp: S.root });
@@ -770,6 +775,8 @@ export function emitShapes(b: RuntimeBuilder): void {
         a.call("rt.shapeAllocate");
         a.load("r10", slot(48));
         a.store({ base: "r10", disp: S.successor }, "rax");
+        if (b.memoryDiagnostics)
+            a.incrementMemory({ rip: "rt.memdiag.rootPromotions" });
         a.label(done);
         a.load("rcx", slot(40));
     });
