@@ -398,6 +398,8 @@ export interface ImportMeta extends Node {
 export interface ImportCall extends Node {
     kind: "ImportCall";
     argument: Expression;
+    /** Only generated require-table getters evaluate a resolved ESM synchronously. */
+    requireSync?: boolean;
 }
 export interface Try extends Node {
     kind: "Try";

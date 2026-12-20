@@ -231,6 +231,18 @@
         }
         return "/" + parts.join("/");
     }
+    // Generated getters only. The require table rejects graphs with top-level
+    // await before reaching here. Share evaluation and the namespace with import().
+    __nonaRegexpVm.requireModule = function (specifier, referrer) {
+        var index = moduleTable[referrer].resolved[specifier],
+            record = moduleTable[index];
+        if (record.status !== 2) {
+            var failure = graphLinkError(index, objectCreate(null), true);
+            if (failure !== undefined) throw new SyntaxError(failure);
+        }
+        evaluateModule(index);
+        return record.namespace;
+    };
     // Replaced by the asynchronous module evaluation (top-level-await.js).
     core.evaluateImport = function (target, promise) {
         try {
@@ -258,16 +270,30 @@
                 if (path !== undefined && hasOwn.call(modulePaths, path))
                     target = modulePaths[path];
             }
-            if (target === undefined)
-                throw new TypeError("Cannot find module '" + text + "'");
-            var failure = graphLinkError(target, objectCreate(null));
-            if (failure !== undefined) throw new SyntaxError(failure);
-            enqueueCallback(function () {
-                core.evaluateImport(target, promise);
-            });
         } catch (error) {
             settle(promise, 2, error);
+            return promise;
         }
+        // Report resolution and link failures asynchronously, before the
+        // evaluation job of a subsequent import runs its module body.
+        enqueueCallback(function () {
+            try {
+                if (target === undefined) {
+                    var missing = new Error(
+                        "Cannot find module '" + text + "'",
+                    );
+                    missing.code = "ERR_MODULE_NOT_FOUND";
+                    throw missing;
+                }
+                var failure = graphLinkError(target, objectCreate(null));
+                if (failure !== undefined) throw new SyntaxError(failure);
+                enqueueCallback(function () {
+                    core.evaluateImport(target, promise);
+                });
+            } catch (error) {
+                settle(promise, 2, error);
+            }
+        });
         return promise;
     };
 })();

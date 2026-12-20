@@ -450,6 +450,7 @@ export const syntaxHelperParts: Readonly<Record<string, OptionalPrelude>> = {
     createNamespace: "moduleRecords",
     registerModule: "moduleRecords",
     registerScript: "moduleRecords",
+    requireModule: "moduleRecords",
     dynamicImport: "moduleRecords",
     endJson: "jsonResponse",
 };

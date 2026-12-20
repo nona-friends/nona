@@ -1345,13 +1345,22 @@ var __nonaPromiseDrainJobs = (function () {
     }
     __nonaRegexpVm.evaluateModule = evaluateModule;
     // Link errors anywhere in the static graph of an imported module.
-    function linkError(index, seen) {
+    function linkError(index, seen, requiring) {
         if (seen[index]) return undefined;
         seen[index] = true;
         var record = moduleTable[index];
+        // A require(esm) graph may contain ordinary ESM cycles, but it
+        // cannot reach back into a module already evaluating on this stack.
+        if (requiring && record.status === 1) {
+            var cycle = new Error(
+                "Cannot require() ES Module " + record.path + " in a cycle.",
+            );
+            cycle.code = "ERR_REQUIRE_CYCLE_MODULE";
+            throw cycle;
+        }
         if (record.linkError !== undefined) return record.linkError;
         for (var i = 0; i < record.requests.length; i++) {
-            var error = linkError(record.requests[i], seen);
+            var error = linkError(record.requests[i], seen, requiring);
             if (error !== undefined) return error;
         }
         return undefined;

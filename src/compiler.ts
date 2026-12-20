@@ -252,7 +252,8 @@ export function compileToIR(
         if (format === "commonjs" || format === "json")
             return compileModuleToIR(
                 node.mainSource(path),
-                fileName,
+                // Keep the real path available for the entry's import facade.
+                fileName + "?main",
                 node,
                 "",
                 target,

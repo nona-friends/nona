@@ -177,6 +177,15 @@ function load(record, parent, main) {
 
 /** An import of a CommonJS file: its module.exports. */
 export function importDefault(record) {
+    // Only a CommonJS require may observe a factory's partial exports.
+    const cached = cache[record.filename];
+    if (cached && cached.loaded === false) {
+        const error = new Error(
+            "Cannot import CommonJS Module " + record.filename + " in a cycle.",
+        );
+        error.code = "ERR_REQUIRE_CYCLE_MODULE";
+        throw error;
+    }
     return load(record, null, false);
 }
 

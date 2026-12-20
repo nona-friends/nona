@@ -18,11 +18,11 @@ import type { ModuleHost } from "./modules.js";
  *   and exports what `define` of `nona:internal/commonjs` makes of it: the
  *   function, the module's file names and its `require` table. The table
  *   lists every `require('literal')` of the file, resolved now: a CommonJS
- *   dependency is the default export of its own factory record, an ES module
- *   or a builtin its namespace. Evaluating a factory record runs no code of
- *   the file, so the graph of factories (cycles included) can be linked
- *   eagerly while `require` keeps CommonJS order: a module runs when it is
- *   first required, and a cycle sees the partial `module.exports`.
+ *   dependency is the default export of its own factory record, a builtin
+ *   its namespace and an ES module a lazy graph edge evaluated by the getter.
+ *   The graph of factories (cycles included) can be linked eagerly because
+ *   evaluating a factory record runs no code of the file. A module runs
+ *   when first required and a cycle sees the partial `module.exports`.
  * - the *facade* record (`<path>`) is what an `import` of the file sees: it
  *   runs the module (once, through the same cache as `require`) and exports
  *   `module.exports` as the default export, plus the names a static scan of
@@ -32,10 +32,9 @@ import type { ModuleHost } from "./modules.js";
  * compiled in global scope: like code from `Function`, its free names are
  * globals, never the factory record's own imports.
  *
- * A `require` with a computed argument, or of a file that is not found, throws
- * MODULE_NOT_FOUND when it runs, as in Node; `try { require('optional') }`
- * keeps working. A `.json` file is a CommonJS module whose exports are the
- * parsed JSON.
+ * A `require` without a matching table entry throws MODULE_NOT_FOUND when
+ * it runs, so `try { require('optional') }` keeps working. A `.json` file is
+ * a CommonJS module whose exports are the parsed JSON.
  *
  * An ES module that calls `module.createRequire` gets a require table too:
  * the literal `require('x')` calls through the functions it makes (see
@@ -777,6 +776,14 @@ export class NodeModuleHost implements ModuleHost {
                 );
                 return;
             }
+            // Use the already selected require target, not the package's import
+            // condition. A static namespace import would run it before the call.
+            if (found.kind === 1) {
+                entries.push(
+                    `[${JSON.stringify(specifier)}, [${JSON.stringify(found.native)}, () => import(${JSON.stringify(found.path)}), 1]]`,
+                );
+                return;
+            }
             const local = `__nona_cjs_d${index}`;
             imports.push(
                 found.kind === 0
@@ -798,6 +805,17 @@ export class NodeModuleHost implements ModuleHost {
         return { imports, entries };
     }
 
+    // Mark the generated getters before inserting any user code. They use
+    // import()'s graph discovery but never enqueue a job or return a promise.
+    private parseTable(source: string): A.Program {
+        const program = parse(lex(source, { module: true }), { module: true });
+        walk(program.body, (node) => {
+            if (node.kind === "ImportCall")
+                (node as A.ImportCall).requireSync = true;
+        });
+        return program;
+    }
+
     /** The record that registers an ES module's createRequire table. */
     private requireTableProgram(path: string): A.Program {
         const analysis = this.moduleRequires.get(path) ?? {
@@ -809,7 +827,7 @@ export class NodeModuleHost implements ModuleHost {
             `import {defineRequire as __nona_cjs_define_require} from 'nona:internal/commonjs';\n` +
             imports.join("\n") +
             `\n__nona_cjs_define_require(${JSON.stringify(nativePath(path))}, new Map([${entries.join(", ")}]));\n`;
-        return parse(lex(source, { module: true }), { module: true });
+        return this.parseTable(source);
     }
 
     private factoryProgram(path: string): A.Program {
@@ -822,7 +840,7 @@ export class NodeModuleHost implements ModuleHost {
         const header =
             imports.join("\n") +
             `\nexport default __nona_cjs_define(${JSON.stringify(nativePath(path))}, ${JSON.stringify(nativeDirname(path))}, null, new Map([${entries.join(", ")}]));\n`;
-        const program = parse(lex(header, { module: true }), { module: true });
+        const program = this.parseTable(header);
         // The wrapper's own Function(...) and eval(...) are compiled ahead of time
         // in its scope; their hoisted helpers move into the wrapper's body.
         const lowered = lowerLiteralEval(

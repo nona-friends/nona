@@ -825,6 +825,92 @@ exports.sawPartial = 'a.done=' + a.done;
         "main.js",
     ));
 
+test("conditional loads share one CommonJS instance across import(), require and createRequire", () =>
+    agree(
+        {
+            "main.mjs": `
+import { createRequire as makeRequire } from 'node:module';
+import * as imported from 'dual';
+import load from './load.cjs';
+const req = makeRequire(import.meta.url);
+console.log('entry', imported.kind);
+const id = ['du', 'al'].join('');
+const required = req(id);
+console.log(required.kind, required === req('dual'), required.shared === imported.shared);
+console.log(load(id) === required, req('path') === req('node:path'));
+const sync = req('dual/sync');
+console.log('sync', sync.shared === imported.shared, sync === req('dual/sync'));
+const again = await import('dual');
+console.log(again === imported, await import(id) === again);
+`,
+            "load.cjs": `
+module.exports = id => {
+    try { require('@nona-fixture/missing-optional'); } catch (e) { console.log('optional', e.code); }
+    const value = require(id);
+    console.log(value === require('dual'));
+    return value;
+};
+`,
+            "node_modules/dual/package.json": JSON.stringify({
+                name: "dual",
+                exports: {
+                    ".": { import: "./import.mjs", require: "./require.cjs" },
+                    "./sync": { import: "./import.mjs", require: "./sync.mjs" },
+                },
+            }),
+            "node_modules/dual/import.mjs": `
+import shared from './shared.cjs';
+console.log('import branch');
+export { shared };
+export const kind = 'import';
+`,
+            "node_modules/dual/require.cjs": `
+console.log('require branch');
+exports.shared = require('./shared.cjs');
+exports.kind = 'require';
+`,
+            "node_modules/dual/sync.mjs":
+                "console.log('sync branch'); export { default as shared } from './shared.cjs';",
+            "node_modules/dual/shared.cjs":
+                "console.log('shared'); module.exports = {};",
+        },
+        "main.mjs",
+    ));
+
+test("a delayed import back to the CommonJS entry shares its completed exports", () =>
+    agree(
+        {
+            "main.cjs": `
+console.log('entry');
+exports.phase = 'starting';
+import('./back.mjs').then(ns => console.log('same', ns.entry === module.exports));
+exports.phase = 'ready';
+`,
+            "back.mjs": `
+import entry, { phase } from './main.cjs';
+console.log('back', phase);
+export { entry };
+`,
+        },
+        "main.cjs",
+    ));
+
+test("require(esm) runs at the call site and shares evaluation with import()", () =>
+    agree(
+        {
+            "main.cjs": `
+console.log('before');
+if (false) require('./unused.mjs');
+const first = require('./dep.mjs');
+console.log('after', first === require('./dep.mjs'));
+import('./dep.mjs').then(ns => console.log('import', ns.default === first.default));
+`,
+            "unused.mjs": "console.log('unused');",
+            "dep.mjs": "console.log('dep'); export default {};",
+        },
+        "main.cjs",
+    ));
+
 test("CommonJS code is sloppy unless it says use strict, and its free names are globals", () =>
     agree(
         {

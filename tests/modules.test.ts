@@ -74,6 +74,75 @@ const cases: [string, Record<string, string>][] = [
         },
     ],
     [
+        "a mixed cycle rejects require of the evaluating ESM but permits a later load",
+        {
+            "main.mjs": `
+import { token } from './root.mjs';
+import bridge from './bridge.cjs';
+console.log('ready', bridge.read() === token);
+`,
+            "root.mjs": `
+import './bridge.cjs';
+console.log('root');
+export const token = {};
+`,
+            "bridge.cjs": `
+exports.read = () => require('./root.mjs').token;
+try { exports.read(); } catch (e) { console.log('cycle', e.code); }
+`,
+        },
+    ],
+    [
+        "a mixed cycle rejects ESM import of an initializing CommonJS module",
+        {
+            "main.mjs": `
+import start from './loader.cjs';
+start();
+`,
+            "loader.cjs":
+                "module.exports = () => console.log('done', require('./a.cjs').phase);",
+            "a.cjs": `
+exports.phase = 'starting';
+try { require('./back.mjs'); } catch (e) { console.log('cycle', e.code); }
+exports.phase = 'ready';
+`,
+            "back.mjs":
+                "import a from './a.cjs'; console.log('back', a.phase);",
+        },
+    ],
+    [
+        "a mixed cycle through an evaluating CommonJS facade rejects before the ESM body",
+        {
+            "main.mjs": "import './a.cjs';",
+            "a.cjs": `
+try { require('./back.mjs'); } catch (e) { console.log('facade', e.code); }
+`,
+            "back.mjs": "import './a.cjs'; console.log('unreachable');",
+        },
+    ],
+    [
+        "a delayed ESM back edge shares partial CommonJS exports and named snapshots",
+        {
+            "main.mjs": `
+import a, { phase } from './a.cjs';
+console.log('main', phase, a === a.peer);
+a.phase = 'changed';
+a.back().then(ns => console.log('back', ns.default === a, ns.phase, ns.default.phase));
+`,
+            "a.cjs": `
+exports.phase = 'starting';
+exports.peer = require('./b.cjs');
+exports.phase = 'ready';
+exports.back = () => import('./a.cjs');
+`,
+            "b.cjs": `
+const partial = require('./a.cjs');
+console.log('partial', partial.phase);
+module.exports = partial;
+`,
+        },
+    ],
+    [
         "dynamic import errors and caching",
         {
             "main.mjs":
@@ -97,7 +166,11 @@ const cases: [string, Record<string, string>][] = [
 ];
 for (const [name, files] of cases)
     test("modules: " + name, () => {
-        const { native, oracle } = runModulesOnHost(files, "main.mjs");
+        const { native, oracle, oracleStatus, oracleStderr } = runModulesOnHost(
+            files,
+            "main.mjs",
+        );
+        assert.equal(oracleStatus, 0, oracleStderr);
         assert.equal(native.error, undefined);
         assert.equal(native.status, 0, native.stderr);
         assert.equal(native.stdout, oracle);

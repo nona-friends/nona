@@ -70,10 +70,17 @@ targets name exact files, without extension or directory probing.
 An unresolved static ES import produces a compile error (`E_MODULE`) naming
 the importing file. A missing CommonJS dependency throws when its `require()`
 runs, so a guarded optional load can handle the failure.
-Specifiers computed at run time cannot be resolved ahead of
-time: `require(name)` with a variable `name` throws `MODULE_NOT_FOUND` when it
-runs, unless the same string is also required literally elsewhere in that
-file, or through [`module.createRequire`](#modulecreaterequire).
+Computed requests can use targets already compiled into the program.
+For example, a literal `require("pkg")` in a file makes that name available
+to `require(name)` in the same file even if the literal call never runs.
+An unknown name throws `MODULE_NOT_FOUND`. See also
+[`module.createRequire`](#modulecreaterequire).
+
+A literal `import("pkg")` also makes the specifier available to a computed
+`import(name)` in that module. Relative paths can name files already in the
+module graph. Unlike Node, Nona never searches the installed packages at
+run time. An unresolved `import()` returns a promise that rejects with
+`ERR_MODULE_NOT_FOUND`. Error messages and stack traces can differ from Node.
 
 ## CommonJS and ES modules
 
@@ -115,7 +122,8 @@ Between the two systems:
   re-exports through `module.exports = require(…)` and TypeScript's
   `__exportStar(require(…))`. `__esModule` is exported too, and, as in
   Node.js 23 and later, `module.exports` itself under the name
-  `"module.exports"`.
+  `"module.exports"`. Named exports are snapshots. Later mutations of the
+  exported object remain visible through the default import.
 - `require()` of an ES module returns its namespace object, as `require(esm)`
   does in Node.js 22 and later. An ES module graph with top-level `await` cannot be
   required: `require()` throws `ERR_REQUIRE_ASYNC_MODULE`, as in Node.js.
@@ -126,6 +134,16 @@ Between the two systems:
 
 A CommonJS module is compiled once with the rest of the program; its code runs
 when it is first required or imported, not before.
+
+For synchronous ES modules, the compiler records the target selected by the
+`require` condition in the require table. The loader evaluates it at the
+first call and shares that evaluation with static imports and `import()`
+of the same file. An immediate cycle through `require(esm)` throws
+`ERR_REQUIRE_CYCLE_MODULE`. Delay the back edge until initialization finishes,
+for example by moving the call into a function. Ordinary CommonJS cycles
+still expose partial exports. The [module tests](../tests/modules.test.ts)
+and [top-level await tests](../tests/top-level-await.test.ts) compare the
+order of side effects and error codes with Node.js.
 
 ## module.createRequire
 
