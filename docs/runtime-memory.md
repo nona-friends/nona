@@ -694,6 +694,27 @@ identity descriptor. Управляемые дескрипторы имеют `H
 точные временные корни. Lowering хранит iterator и next в отдельных IR slots;
 выход из тела цикла закрывает итератор, а исключение из next не закрывает его.
 
+## RegExp replacement miss checks
+
+For a pattern with only the global flag, the [RegExp compiler](../src/lib/runtime/regexp-vm-prelude.js)
+can return a string of possible first units. It returns an empty string for
+a single class that excludes ASCII and no string when no proof is available.
+The native constructor roots the result across allocation, stores the optional
+string pointer in the RegExp and marks it during collection. Recompilation
+copies the pointer together with the new pattern and flags, including a null
+pointer when the old proof no longer applies.
+
+After input and replacement coercion, the replacement protocol may return
+an unchanged ASCII string of at most 128 units when none of its units can
+start a match. The [native guard](../src/runtime/regexp-ascii.ts) requires
+an ordinary RegExp whose only own property is a writable, positive-zero
+`lastIndex`, the original prototype, all original flag getters and the original
+data property for `exec`. An unrecognized layout, possible match or other
+input uses the regular protocol. It reads global and Unicode mode from the
+observed flags string, avoiding a second observable read of `global`.
+The [replacement tests](../tests/regexp-replace.test.ts)
+cover reentrant coercion, recompilation, getters and frozen receivers under GC stress.
+
 ## RegExp capture result ownership
 
 The [RegExp VM](../src/lib/runtime/regexp-vm.js) reuses private matching registers
