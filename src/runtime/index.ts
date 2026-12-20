@@ -128,6 +128,7 @@ import { emitTypedArrayPrototype, emitTypedArray } from "./typed-array.js";
 import { emitTypedArrayIsProxy } from "./typed-array-proxy.js";
 import { emitViewBounds } from "./view-bounds.js";
 import { emitTypedLoopGuard } from "./typed-loop-guard.js";
+import { emitArrayPipelines } from "./array-pipelines.js";
 import { emitTypedArrayKernels } from "./typed-array-kernels.js";
 import { emitConsole } from "./console.js";
 /** Per-realm intrinsic tables indexed by realm (see constructor-prototype.ts), and the default (empty) agent entry list. */
@@ -249,6 +250,7 @@ export function emitRuntime(
     emitTypedArrayKernels(b);
     emitViewBounds(b);
     emitTypedLoopGuard(b);
+    emitArrayPipelines(b);
     emitNumberBuiltins(b);
     emitUri(b);
     emitSymbols(b);

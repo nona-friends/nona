@@ -493,6 +493,10 @@ function compileOnTarget(
         // Coverage and call statistics count every call: no call is inlined.
         // NONA_NO_INLINE=1 disables the inliner (#235) to measure its effect.
         const lowering: LowerOptions = {
+            arrayPipelines:
+                !options.coverage &&
+                !options.callStats &&
+                !process.env.NONA_NO_ARRAY_PIPELINES,
             inline:
                 !options.coverage &&
                 !options.callStats &&

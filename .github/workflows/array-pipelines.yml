@@ -1,0 +1,58 @@
+name: array-pipelines
+on:
+    pull_request:
+        paths:
+            - "src/**"
+            - "tests/array-pipelines.test.ts"
+            - "tests/helpers/array-pipeline-counters.ts"
+            - "bench/05_array.js"
+            - "bench/19_array_pipeline.js"
+            - "bench/array-pipelines.mjs"
+            - "package*.json"
+            - ".github/workflows/array-pipelines.yml"
+    workflow_dispatch:
+permissions:
+    contents: read
+concurrency:
+    group: array-pipelines-${{ github.event.pull_request.number || github.ref }}
+    cancel-in-progress: false
+jobs:
+    native:
+        strategy:
+            max-parallel: 1
+            fail-fast: false
+            matrix:
+                os: [ubuntu-24.04, windows-latest]
+        runs-on: ${{ matrix.os }}
+        timeout-minutes: 30
+        steps:
+            - uses: actions/checkout@v4
+              with:
+                  ref: ${{ github.event.pull_request.head.sha || github.sha }}
+            - uses: actions/setup-node@v4
+              with:
+                  node-version: "26.9.0"
+                  cache: npm
+            - run: npm ci
+            - run: npm run build
+            - name: Record exact source and runtime
+              run: |
+                  git rev-parse HEAD
+                  node -p "process.platform + '-' + process.arch + ' Node ' + process.version"
+            - name: Native and Node regressions, normal and GC stress, serially
+              run: node --test --test-concurrency=1 dist/tests/array-pipelines.test.js
+              env:
+                  NONA_GC_STRESS: "on"
+                  NONA_EXECUTION_EVIDENCE: work/array-pipeline-executions
+                  NONA_DIAGNOSTIC_SOURCE: ${{ github.event.pull_request.head.sha || github.sha }}
+            - name: Baseline, optimized and Node samples on one hosted machine
+              if: runner.os == 'Linux'
+              run: node bench/array-pipelines.mjs work/array-pipeline-benchmark
+            - uses: actions/upload-artifact@v4
+              if: always()
+              with:
+                  name: array-pipelines-${{ runner.os }}-${{ github.event.pull_request.head.sha || github.sha }}
+                  path: |
+                      work/array-pipeline-executions
+                      work/array-pipeline-benchmark
+                  if-no-files-found: error

@@ -148,7 +148,7 @@ covered rule changes, review its assumptions, matching production tests and Lean
 statement in the same PR. Model verification does not replace tests of the
 production compiler or Node/native and OS integration checks.
 
-`optimizeFunction()` in `src/ir/lower.ts` runs these passes on every function after lowering, in this order; `annotateDirectCalls()` then runs once over the module, followed by `inlineDirectCalls()`, which optimizes every caller it changes again. Each pass keeps ECMAScript semantics exactly: it only uses facts that hold on every path, and an operation that could run user code (a conversion of an object, a getter, a Proxy trap) or throw is never assumed to be pure. The catalogue of further transformations and their correctness conditions is [#146](https://github.com/40oleg/nona/issues/146).
+`optimizeFunction()` in `src/ir/lower.ts` runs these passes on every function after lowering, in this order; `annotateDirectCalls()` then runs once over the module, followed by `inlineDirectCalls()`, which optimizes every caller it changes again, and the module-level `fuseArrayPipelines()`. Each pass keeps ECMAScript semantics exactly: it only uses facts that hold on every path, and an operation that could run user code (a conversion of an object, a getter, a Proxy trap) or throw is never assumed to be pure. The catalogue of further transformations and their correctness conditions is [#146](https://github.com/40oleg/nona/issues/146).
 
 | Pass               | File                    | What it does                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
 | ------------------ | ----------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -164,6 +164,73 @@ production compiler or Node/native and OS integration checks.
 
 A temporary defined once by a constant has no frame location: the code generator keeps its Value in read-only data. Blocks are emitted in IR order, and a jump or the last conditional jump of a branch to the block emitted next is left out. A strict equality with an `undefined`, `null`, Boolean or Number constant operand is an inline tag test (with `ucomisd` for Numbers) instead of a call to `rt.strictEquals`; when the result only decides the block's branch, the test jumps to the branch targets directly. `switch` cases with such constants benefit the same way.
 
+### Numeric array pipelines
+
+[`src/ir/array-pipelines.ts`](../src/ir/array-pipelines.ts) owns the callback
+and ordering proof for contiguous `map` → `filter` → `reduce` chains
+([#719](https://github.com/nona-friends/nona/issues/719)). It reads the optimized
+`FunctionIR` bodies across the module. The first implementation requires inline,
+capture-free plain callback definitions within one block, a literal Number
+initial accumulator, and no `thisArg`. Intermediate results must have exactly
+their two expected uses as the next method's lookup receiver and call receiver.
+They cannot escape through a binding, callback argument, handler or later block.
+
+Each callback is one returning block with at most 32 operations and 128 slots.
+Only constants, copies, Number `+ - * / %`, unary `+ -`, and Number comparisons
+`< <= > >= === !==` qualify. Map and reduce return Numbers; filter returns a
+Number or Boolean. The proof tracks operand types at every operation, including
+parameter reassignment. It rejects heap/property reads, captures, unknown calls,
+allocation, `arguments`, rest inspection, observable `this`, third map/filter
+arguments, fourth reduce arguments, handlers and unsupported control flow.
+The resulting expressions terminate and cannot invoke coercion hooks or throw
+under the admitted inputs. No arithmetic is reassociated: NaN, signed zero and
+the left-to-right accumulator sequence retain the existing Number semantics.
+
+No callback/type facts cross block boundaries. A callback established on only
+one branch, an intervening unknown call, a prototype write, or a species lookup
+cannot establish eligibility. Chains inside loops are admitted anew on every
+iteration. Analysis is bounded to 64 operations per candidate, eight sites per
+original block, 128 sites per module, and callers of at most 512 blocks/20,000
+operations. There is no speculative fact cache to invalidate across calls.
+
+[`src/runtime/array-pipelines.ts`](../src/runtime/array-pipelines.ts) owns
+admission. It checks an ordinary non-proxy array with no own named properties,
+complete dense Number-tagged storage, no holes/indexed descriptor nodes, the
+exact local Array/Object prototype chain, and no recorded indexed prototype
+properties. It scans internal descriptor lists for the still-linked intrinsic
+map/filter/reduce methods, Array prototype constructor, Array constructor
+prototype, and default species getter. Their descriptor kinds and Values must
+match. Deleted/recreated descriptors, shaped intrinsics, other realms, proxy
+chains and custom species conservatively fall back. Scans are bounded to 256
+nodes. Checks read memory without getters, proxy traps, materialization or
+allocation. Callback code identities are validated with `isFunctionCode` and
+checked by admission; names and arities alone never authorize fusion.
+
+All admission checks, including a full element-tag scan, precede the first
+callback. The fast loop clones the proven expressions into fresh slots/blocks,
+using source indices for map/filter and compacted indices for reduce. This
+interleaving is allowed only because the callback proof excludes observable
+effects, exceptions and intermediate identity. On any proof failure the stages
+are retained; on any admission failure the original property lookups, argument
+evaluation and calls execute in their original order with the original exception
+target. Pure constants and capture-free closure creation may run speculatively;
+no observable argument work is duplicated and no executed stage is replayed.
+The ordinary fallback never inherits fast-path numeric assumptions.
+
+`NONA_NO_ARRAY_PIPELINES=1` disables fusion in the compiler for comparisons;
+`LowerOptions.arrayPipelines: false` does the same for IR clients. Coverage and
+call statistics disable fusion, following the inlining convention. Transformed
+callers drop stale loop representation annotations. The pass uses existing IR
+and arithmetic operations; it changes no move/numeric backend rule. The
+[Lean proof scope](formal-verification.md) does not establish fusion correctness.
+
+[`tests/array-pipelines.test.ts`](../tests/array-pipelines.test.ts) checks
+eligibility, original fallback structure, observable stage/index order, late
+throws, intermediate mutations, prototype/callback facts at joins and loops,
+and Node/native behavior with GC stress. Post-generation test instrumentation
+counts fast admissions and completed array/backing allocations independently
+of elapsed time; see the [benchmark protocol](../bench/README.md#numeric-array-pipelines).
+
 ### Numeric IR guarantee
 
 The binary operation's optional `numeric` annotation in
@@ -174,6 +241,12 @@ must-analysis, intersecting Number facts at control-flow joins, and
 `markNumericOperations()` checks the facts at each operation before annotating
 supported binary operators. A `typeof x === "number"` guard establishes a fact
 only on the edge where it holds; assignments update or invalidate that fact.
+
+The [array pipeline pass](#numeric-array-pipelines) is a second producer: it
+annotates only the cloned expressions and induction updates dominated by its
+full admission check. It proves Number operands from the guarded source and
+initial accumulator, numeric callback inputs and its bounded expression proof.
+No such annotation is added to the original generic stages.
 
 The consumer is [`src/backend/x64/operations.ts`](../src/backend/x64/operations.ts).
 For annotated addition, it uses `emitKnownNumberBinary()` to emit arithmetic
