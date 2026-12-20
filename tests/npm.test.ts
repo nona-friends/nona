@@ -20,7 +20,11 @@ import {
     parsePackageSpecifier,
     type NodeFileSystem,
 } from "../src/frontend/node-resolution.js";
-import { analyzeCommonJs, detectFormat } from "../src/frontend/commonjs.js";
+import {
+    analyzeCommonJs,
+    detectFormat,
+    NodeModuleHost,
+} from "../src/frontend/commonjs.js";
 import { lex } from "../src/frontend/lexer.js";
 import { parse } from "../src/frontend/parser.js";
 import { removeTemporaryDirectory } from "./helpers/cleanup.js";
@@ -561,7 +565,8 @@ try { require.resolve("broken"); } catch (e) { console.log(e.message.includes("I
 try { require("./addon.node"); } catch (e) { console.log(e.message.includes("Native addon")); }
 try { require("node:missing"); } catch (e) { console.log(e.message.includes("Unsupported builtin")); }
 try { require(["unknown"][0]); } catch (e) { console.log(e.code,e.message.includes("literal require")); }
-import("broken").catch(e=>console.log(e.code));
+import("broken").catch(e=>console.log(e.code, e.message.includes("Invalid package configuration")));
+import("blocked/private").catch(e=>console.log(e.code,e.message.includes("blocked@1.0.0"),e.message.includes("exports")));
 `,
             "ok.cjs": "module.exports=42;",
             "node_modules/blocked/package.json": JSON.stringify({
@@ -576,8 +581,92 @@ import("broken").catch(e=>console.log(e.code));
     );
     assert.equal(
         native,
-        "42\nMODULE_NOT_FOUND true true\ntrue\ntrue\ntrue\nMODULE_NOT_FOUND true\nERR_MODULE_NOT_FOUND\n",
+        "42\nERR_PACKAGE_PATH_NOT_EXPORTED true true\ntrue\ntrue\ntrue\nMODULE_NOT_FOUND true\nERR_INVALID_PACKAGE_CONFIG true\nERR_PACKAGE_PATH_NOT_EXPORTED true true\n",
     );
+});
+
+test("package errors match Node for require, require.resolve, direct and nested import()", () => {
+    const files: Record<string, string> = {
+        "package.json": JSON.stringify({ name: "app", imports: {} }),
+        "node_modules/pkg/package.json": JSON.stringify({
+            name: "pkg",
+            exports: { "./hidden": null },
+        }),
+        "node_modules/broken/package.json": "{",
+    };
+    const cases = [
+        ["pkg/hidden", "ERR_PACKAGE_PATH_NOT_EXPORTED"],
+        ["#undefined", "ERR_PACKAGE_IMPORT_NOT_DEFINED"],
+        ["broken", "ERR_INVALID_PACKAGE_CONFIG"],
+    ] as const;
+    files["app.cjs"] =
+        "(async () => {\n" +
+        cases
+            .map(([id], i) => {
+                files[`lazy${i}.mjs`] = `import "${id}";`;
+                return `
+try { require("${id}"); } catch (e) { console.log(e.code); }
+try { require.resolve("${id}"); } catch (e) { console.log(e.code); }
+try { await import("${id}"); } catch (e) { console.log(e.code); }
+try { await import("./lazy${i}.mjs"); } catch (e) { console.log(e.code); }
+`;
+            })
+            .join("") +
+        "})();";
+    const { native, oracle } = runProject(files, "app.cjs");
+    assert.equal(
+        oracle,
+        cases.map(([, code]) => (code + "\n").repeat(4)).join(""),
+    );
+    assert.equal(native, oracle);
+});
+
+test("malformed CommonJS facades fail only when their deferred graph loads", () =>
+    agree(
+        {
+            "app.cjs": `
+function unused() { return import("./unused.cjs"); }
+try { require("./plugin.mjs"); } catch (e) { console.log("guarded", e.name); }
+console.log("continued");
+import("./direct.cjs").catch(e => console.log("direct", e.name));
+`,
+            "plugin.mjs": "import './bad.cjs';",
+            "unused.cjs": "const = ;",
+            "bad.cjs": "const = ;",
+            "direct.cjs": "const = ;",
+        },
+        "app.cjs",
+    ));
+
+test("classic scripts defer facade errors and preserve package import failures", () =>
+    agree(
+        {
+            "package.json": JSON.stringify({ name: "app", imports: {} }),
+            "app.js": `
+function unused() { return import("./bad.cjs"); }
+import("#missing").catch(e => console.log(e.code));
+`,
+            "bad.cjs": "const = ;",
+        },
+        "app.js",
+    ));
+
+test("static imports still reject malformed CommonJS facades discovered lazily", () => {
+    const result = compile("import './first.mjs'; import './bad.cjs';", {
+        fileName: resolve("app.mjs"),
+        module: true,
+        target: "linux-x64",
+        moduleHost: new NodeModuleHost(
+            virtualFs({
+                [modulePath("first.mjs")]:
+                    "function unused() { import('./bad.cjs'); }",
+                [modulePath("bad.cjs")]: "const = ;",
+            }),
+        ),
+    });
+    if (result.ok) assert.fail("static import should fail");
+    assert.equal(result.diagnostics[0]!.file, modulePath("bad.cjs"));
+    assert.equal(result.diagnostics[0]!.code, "E_SYNTAX");
 });
 
 test("guarded and unused ES module graphs defer missing peers until require or import", () => {

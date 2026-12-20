@@ -8,6 +8,7 @@ import {
     CompileError,
     type Diagnostic,
     type ResolutionEvent,
+    resolutionErrorCode,
     resolutionMessage,
     packageLabel,
 } from "../diagnostics.js";
@@ -994,7 +995,7 @@ export class NodeModuleHost implements ModuleHost {
      * how the required file is reached: its own factory (0), as an ES module
      * namespace (1), as a builtin (2) or as an ES module graph with
      * top-level await (3), which require() rejects. A failed lookup (4)
-     * keeps its explanation for require() and require.resolve() to throw.
+     * keeps its explanation and error code for require() and require.resolve().
      */
     private requireTable(
         path: string,
@@ -1034,8 +1035,9 @@ export class NodeModuleHost implements ModuleHost {
                 ]
                     .filter(Boolean)
                     .join(": ");
+                const code = resolutionErrorCode(result.failure, "require");
                 entries.push(
-                    `[${JSON.stringify(specifier)}, [${JSON.stringify(detail)}, undefined, 4]]`,
+                    `[${JSON.stringify(specifier)}, [${JSON.stringify(detail)}, undefined, 4, ${JSON.stringify(code)}]]`,
                 );
                 return undefined;
             }

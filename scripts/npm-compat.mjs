@@ -13,11 +13,12 @@ import {
     mkdtempSync,
     readdirSync,
     readFileSync,
+    realpathSync,
     rmSync,
     writeFileSync,
 } from "node:fs";
-import { release } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { release, tmpdir } from "node:os";
+import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const script = fileURLToPath(import.meta.url);
@@ -82,6 +83,24 @@ function expectation(name) {
 
 const remove = (path) =>
     rmSync(path, { recursive: true, force: true, maxRetries: 3 });
+
+// Both Node and the compiler walk up from the importer. An empty PATH or
+// NODE_PATH alone cannot prevent an optional peer leaking in from the checkout.
+export function verifyIsolation(directory) {
+    const checkout = realpathSync(root);
+    for (let dir = realpathSync(directory); ; dir = dirname(dir)) {
+        assert(
+            relative(checkout, dir) !== "",
+            "Compatibility directory inside compiler checkout",
+        );
+        const modules = join(dir, "node_modules");
+        assert(
+            !existsSync(modules),
+            "Unexpected ancestor dependency directory: " + modules,
+        );
+        if (dir === dirname(dir)) return;
+    }
+}
 
 // Key by install path, since name alone would lose nested versions.
 export function verifyVersions(project) {
@@ -219,7 +238,13 @@ function build(row, project, env, executable, target) {
         ? ".mjs"
         : ".cjs";
     const entry = "probes/" + row.name + extension;
-    row.oracle = command(process.execPath, [entry], project, env, 30_000);
+    row.oracle = command(
+        process.execPath,
+        ["--no-global-search-paths", entry],
+        project,
+        env,
+        30_000,
+    );
     if (row.oracle.failure) throw new Error("oracle: " + row.oracle.failure);
     row.compile = command(
         process.execPath,
@@ -321,14 +346,15 @@ export function runCompatibility(names = probes) {
             assert.equal(target, process.env.NONA_NPM_COMPAT_TARGET);
             assert.equal(report.runner.environment, "github-hosted");
         }
-        const work = join(root, "work");
-        mkdirSync(work, { recursive: true });
+        const work = process.env.RUNNER_TEMP || tmpdir();
+        verifyIsolation(work);
         temp = mkdtempSync(join(work, "npm-compat-"));
         const project = join(temp, "project");
         const output = (row) =>
             join(temp, row.name, target === "win32-x64" ? "app.exe" : "app");
         report.install = install(project, env);
         if (report.install.failure) throw new Error(report.install.failure);
+        verifyIsolation(temp);
         report.versions = verifyVersions(project);
         for (const row of rows) {
             try {
@@ -344,6 +370,7 @@ export function runCompatibility(names = probes) {
             const executable = output(row);
             try {
                 const nativeEnv = stageEnvironment(executable, project);
+                verifyIsolation(dirname(executable));
                 row.run = command(
                     executable,
                     [],

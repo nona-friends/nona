@@ -9,6 +9,7 @@ import {
     writeFileSync,
 } from "node:fs";
 import { join, resolve } from "node:path";
+import { createRequire } from "node:module";
 import { test, type TestContext } from "node:test";
 import { pathToFileURL } from "node:url";
 
@@ -71,6 +72,26 @@ test("missing and different installed packages fail before compilation", async (
         }),
     );
     assert.throws(() => verifyVersions(dir), /expected .+, found 0\.0\.0/);
+});
+
+test("compatibility builds and stages reject reachable ancestor dependencies", async (t) => {
+    const { verifyIsolation } = await runner();
+    const dir = scratch(t);
+    const stage = join(dir, "stage");
+    mkdirSync(stage);
+    assert.equal(versions["node_modules/typescript"], undefined);
+    const require = createRequire(join(stage, "probe.cjs"));
+    assert.ok(require.resolve("typescript"));
+    assert.throws(
+        () => require(join(fixture, "probes/bridge.cjs")),
+        /Undeclared TypeScript peer resolved/,
+    );
+    assert.throws(() => verifyIsolation(dir), /inside compiler checkout/);
+    mkdirSync(join(dir, "node_modules"));
+    assert.throws(
+        () => verifyIsolation(stage),
+        /Unexpected ancestor dependency directory/,
+    );
 });
 
 test("staging rejects the installation and undeclared data and restricts PATH to the image directory", async (t) => {

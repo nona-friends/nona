@@ -57,6 +57,24 @@ export function resolutionMessage(result: Resolution): string {
         .join(": ");
 }
 
+export function resolutionErrorCode(
+    failure: Resolution["failure"],
+    kind: "import" | "require",
+): string {
+    switch (failure) {
+        case "invalid-config":
+            return "ERR_INVALID_PACKAGE_CONFIG";
+        case "blocked-exports":
+            return "ERR_PACKAGE_PATH_NOT_EXPORTED";
+        case "undefined-import":
+            return "ERR_PACKAGE_IMPORT_NOT_DEFINED";
+        default:
+            return kind === "require"
+                ? "MODULE_NOT_FOUND"
+                : "ERR_MODULE_NOT_FOUND";
+    }
+}
+
 export interface Diagnostic {
     importChain?: string[];
     importerPackage?: PackageIdentity;

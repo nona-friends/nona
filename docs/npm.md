@@ -38,7 +38,9 @@ Node.js 26.9.0 in CI. Nona resolves specifiers at build time.
 - **Package entry points** follow `"exports"` when present. An absent or
   top-level `null` field allows legacy lookup through `"main"` or `index.js`
   and direct access to subpaths. Both Node and Nona ignore the bundler
-  convention `"module"`. Building a package directory directly with
+  convention `"module"` by default. The proposed opt-in extension for that
+  field is deferred. Use conditional `"exports"` for separate import and
+  require entry points. Building a package directory directly with
   `nona build` still selects its command from `"bin"`, then falls back to
   `"main"` or an index file.
 - **Conditions** match in package key order. Array-index keys such as `"0"`
@@ -76,7 +78,10 @@ re-exports produces a compile error (`E_MODULE`) naming the importing file.
 If an ES module is reachable only through `require()` or `import()`, a missing
 static dependency in its graph throws from `require()` or rejects `import()`
 with `ERR_MODULE_NOT_FOUND` before evaluation. A guarded load can therefore
-handle an installed plugin with a missing peer. An unused load has no effect.
+handle an installed plugin with a missing peer. Parsing a CommonJS file to
+discover its named exports follows the same boundary. A syntax error rejects
+the dynamic import or throws from the guarded ES module load. An unused load
+has no effect.
 
 A missing CommonJS dependency throws when its `require()` runs.
 Computed requests can use targets already compiled into the program.
@@ -88,8 +93,12 @@ An unknown name throws `MODULE_NOT_FOUND`. See also
 A literal `import("pkg")` also makes the specifier available to a computed
 `import(name)` in that module. Relative paths can name files already in the
 module graph. Unlike Node, Nona never searches the installed packages at
-run time. An unresolved `import()` returns a promise that rejects with
-`ERR_MODULE_NOT_FOUND`. Error messages and stack traces can differ from Node.
+run time. A missing target rejects `import()` with `ERR_MODULE_NOT_FOUND`.
+Literal `import()`, `require()` and `require.resolve()` preserve the resolver's
+specific codes for blocked exports (`ERR_PACKAGE_PATH_NOT_EXPORTED`),
+undefined package imports (`ERR_PACKAGE_IMPORT_NOT_DEFINED`) and invalid
+configuration (`ERR_INVALID_PACKAGE_CONFIG`). Error messages and stack
+traces can differ from Node.
 
 ## Embedded resources
 
@@ -291,13 +300,18 @@ The `npm compatibility` jobs of [check.yml](../.github/workflows/check.yml)
 run the [locked fixture](../tests/fixtures/npm-compat/package-lock.json) on
 GitHub-hosted Linux x64 and Windows x64, with Node.js **26.9.0**. The same
 jobs run for admitted pull requests and pushes to `main`. The
-[runner](../scripts/npm-compat.mjs) copies the fixture to a fresh directory,
+[runner](../scripts/npm-compat.mjs) copies the fixture into a fresh directory
+under the runner's temporary directory outside the compiler checkout,
 installs it using `npm ci --ignore-scripts --no-bin-links --install-links`,
 verifies every installed version by path, and compares each probe with the
 separate Node oracle. It builds using the normal `nona build` CLI, without
 a bundler. Before running the native images it checks ELF64 or PE32+ x86-64
 headers, deletes the project including `node_modules`, and restricts each
-executable's `PATH` to its own directory. These probes declare no runtime data.
+executable's `PATH` to its own directory. It rejects ancestor `node_modules`
+directories before compilation and native execution. The conditions probe
+also fails if either loader can resolve TypeScript, an optional Vue peer
+present in the compiler checkout and absent from the lockfile. These probes
+declare no runtime data.
 
 The required expectations are fixed for both targets:
 
