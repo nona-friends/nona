@@ -587,6 +587,7 @@ test("isolated compiler rejects a changed input manifest before compiling", () =
             "test262-audit-compile.mjs",
             "test262-audit-helpers.mjs",
             "test262-audit-reports.mjs",
+            "test262-audit-plan.mjs",
             "test262-audit-config.mjs",
             "test262-host.mjs",
         ])

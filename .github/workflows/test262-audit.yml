@@ -1,0 +1,547 @@
+name: Test262 audit handoff
+on:
+    pull_request:
+        paths:
+            - ".github/workflows/test262-audit.yml"
+            - "scripts/test262-*"
+            - "tests/test262-*.test.*"
+            - "docs/test262.md"
+            - "docs/evidence/test262/739/**"
+            - "site/src/**/test262.md"
+            - "package*.json"
+    workflow_dispatch:
+        inputs:
+            mode:
+                description: Validation is bounded; freeze never executes Test262; execute requires a reviewed frozen checksum
+                type: choice
+                options: [validate, freeze-selection, execute-candidate]
+                default: validate
+            compiler_sha:
+                description: Exact approved v0.46.0 candidate compiler commit (40 lowercase hex)
+                type: string
+            test262_sha:
+                description: Pinned Test262 commit (must match the tooling contract)
+                type: string
+                default: 7ab7fafa0003f73fc85c1b95d88094d33f7eb8bd
+            selection_sha256:
+                description: Reviewed selection.sha256 from freeze-selection at this exact tooling commit
+                type: string
+permissions:
+    contents: read
+    actions: read
+# A newer commit must never destroy measurement evidence.
+concurrency:
+    group: test262-audit-${{ github.run_id }}-${{ github.run_attempt }}
+    cancel-in-progress: false
+env:
+    NODE_VERSION: "26.9.0"
+defaults:
+    run:
+        shell: pwsh
+jobs:
+    validate-linux:
+        if: github.event_name == 'pull_request' || inputs.mode == 'validate'
+        runs-on: ubuntu-24.04
+        timeout-minutes: 30
+        steps:
+            - name: Initialize partial evidence and verify hosted x64
+              env:
+                  NONA_RUNNER_ENVIRONMENT: ${{ runner.environment }}
+              run: |
+                  New-Item -ItemType Directory evidence -Force | Out-Null
+                  if ($env:NONA_RUNNER_ENVIRONMENT -ne 'github-hosted' -or $env:RUNNER_ARCH -ne 'X64') { throw 'GitHub-hosted x64 required' }
+                  'NONA_RUNNER_ENVIRONMENT=github-hosted' | Add-Content $env:GITHUB_ENV
+                  @{'run'=$env:GITHUB_RUN_ID; 'attempt'=$env:GITHUB_RUN_ATTEMPT; 'tooling'=$env:GITHUB_SHA; 'environment'=$env:NONA_RUNNER_ENVIRONMENT; 'image'=$env:ImageOS; 'imageVersion'=$env:ImageVersion} | ConvertTo-Json | Set-Content evidence/host.json
+            - uses: actions/checkout@v4
+              with:
+                  ref: ${{ github.event.pull_request.head.sha || github.sha }}
+                  path: tools
+                  persist-credentials: false
+            - uses: actions/setup-node@v4
+              with:
+                  node-version: ${{ env.NODE_VERSION }}
+            - name: Install tooling
+              run: |
+                  npm --prefix tools ci *> evidence/tooling-install.log
+                  exit $LASTEXITCODE
+            - name: Build tooling compiler for bounded fixtures
+              working-directory: tools
+              run: |
+                  npm run build *> ../evidence/build.log
+                  exit $LASTEXITCODE
+            - name: Test admission, cancellation, missing artifacts and incompatible inputs
+              working-directory: tools
+              run: |
+                  node --test --test-concurrency=1 tests/test262-hosted.test.mjs tests/test262-audit.test.ts tests/test262-reports.test.ts *> ../evidence/focused-tests.log
+                  exit $LASTEXITCODE
+            - name: Bounded Node/native witness appendix (outside Test262 totals)
+              working-directory: tools
+              run: |
+                  node scripts/test262-audit-hosted.mjs witnesses ../evidence/appendix . *> ../evidence/witnesses.log
+                  exit $LASTEXITCODE
+            - name: Build documentation site on hosted Linux
+              working-directory: tools
+              run: |
+                  npm --prefix site ci *> ../evidence/site-install.log
+                  if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+                  npm --prefix site run build *> ../evidence/site-build.log
+                  exit $LASTEXITCODE
+            - name: Checksum retained evidence
+              if: always()
+              run: node tools/scripts/test262-audit-hosted.mjs seal evidence
+            - uses: actions/upload-artifact@v4
+              if: always()
+              with:
+                  name: test262-validation-linux-${{ github.run_id }}-${{ github.run_attempt }}
+                  path: evidence
+                  include-hidden-files: true
+                  if-no-files-found: error
+                  retention-days: 90
+    validate-windows:
+        if: github.event_name == 'pull_request' || inputs.mode == 'validate'
+        runs-on: windows-2025
+        timeout-minutes: 30
+        steps:
+            - name: Initialize partial evidence and verify hosted x64
+              env:
+                  NONA_RUNNER_ENVIRONMENT: ${{ runner.environment }}
+              run: |
+                  New-Item -ItemType Directory evidence -Force | Out-Null
+                  if ($env:NONA_RUNNER_ENVIRONMENT -ne 'github-hosted' -or $env:RUNNER_ARCH -ne 'X64') { throw 'GitHub-hosted x64 required' }
+                  'NONA_RUNNER_ENVIRONMENT=github-hosted' | Add-Content $env:GITHUB_ENV
+                  @{'run'=$env:GITHUB_RUN_ID; 'attempt'=$env:GITHUB_RUN_ATTEMPT; 'tooling'=$env:GITHUB_SHA; 'environment'=$env:NONA_RUNNER_ENVIRONMENT; 'image'=$env:ImageOS; 'imageVersion'=$env:ImageVersion} | ConvertTo-Json | Set-Content evidence/host.json
+            - uses: actions/checkout@v4
+              with:
+                  ref: ${{ github.event.pull_request.head.sha || github.sha }}
+                  path: tools
+                  persist-credentials: false
+            - uses: actions/setup-node@v4
+              with:
+                  node-version: ${{ env.NODE_VERSION }}
+            - name: Install tooling
+              run: |
+                  npm --prefix tools ci *> evidence/tooling-install.log
+                  exit $LASTEXITCODE
+            - name: Build tooling compiler for bounded fixtures
+              working-directory: tools
+              run: |
+                  npm run build *> ../evidence/build.log
+                  exit $LASTEXITCODE
+            - name: Test admission, cancellation, missing artifacts and incompatible inputs
+              working-directory: tools
+              run: |
+                  node --test --test-concurrency=1 tests/test262-hosted.test.mjs tests/test262-audit.test.ts tests/test262-reports.test.ts *> ../evidence/focused-tests.log
+                  exit $LASTEXITCODE
+            - name: Bounded Node/native witness appendix (outside Test262 totals)
+              working-directory: tools
+              run: |
+                  node scripts/test262-audit-hosted.mjs witnesses ../evidence/appendix . *> ../evidence/witnesses.log
+                  exit $LASTEXITCODE
+            - name: Checksum retained evidence
+              if: always()
+              run: node tools/scripts/test262-audit-hosted.mjs seal evidence
+            - uses: actions/upload-artifact@v4
+              if: always()
+              with:
+                  name: test262-validation-windows-${{ github.run_id }}-${{ github.run_attempt }}
+                  path: evidence
+                  include-hidden-files: true
+                  if-no-files-found: error
+                  retention-days: 90
+    freeze:
+        if: >-
+            github.event_name == 'workflow_dispatch' && inputs.mode != 'validate' &&
+            github.repository == 'nona-friends/nona' && github.actor == '40oleg'
+        runs-on: ubuntu-24.04
+        timeout-minutes: 30
+        steps:
+            - name: Initialize partial evidence and verify hosted x64
+              env:
+                  NONA_RUNNER_ENVIRONMENT: ${{ runner.environment }}
+              run: |
+                  New-Item -ItemType Directory evidence -Force | Out-Null
+                  if ($env:NONA_RUNNER_ENVIRONMENT -ne 'github-hosted' -or $env:RUNNER_ARCH -ne 'X64') { throw 'GitHub-hosted x64 required' }
+                  'NONA_RUNNER_ENVIRONMENT=github-hosted' | Add-Content $env:GITHUB_ENV
+                  @{'run'=$env:GITHUB_RUN_ID; 'attempt'=$env:GITHUB_RUN_ATTEMPT; 'tooling'=$env:GITHUB_SHA; 'environment'=$env:NONA_RUNNER_ENVIRONMENT; 'image'=$env:ImageOS; 'imageVersion'=$env:ImageVersion} | ConvertTo-Json | Set-Content evidence/host.json
+            - uses: actions/checkout@v4
+              with:
+                  ref: ${{ github.event.pull_request.head.sha || github.sha }}
+                  path: tools
+                  persist-credentials: false
+            - uses: actions/setup-node@v4
+              with:
+                  node-version: ${{ env.NODE_VERSION }}
+            - name: Require exact immutable input pins before checkout/install
+              env:
+                  COMPILER: ${{ inputs.compiler_sha }}
+                  TEST262: ${{ inputs.test262_sha }}
+                  MODE: ${{ inputs.mode }}
+                  SELECTION: ${{ inputs.selection_sha256 }}
+              run: |
+                  if ($env:COMPILER -cnotmatch '^[a-f0-9]{40}$' -or $env:TEST262 -cnotmatch '^[a-f0-9]{40}$') { throw 'Exact compiler and Test262 SHAs required' }
+                  if ($env:MODE -eq 'execute-candidate' -and $env:SELECTION -cnotmatch '^[a-f0-9]{64}$') { throw 'Reviewed frozen selection checksum required' }
+            - uses: actions/checkout@v4
+              with:
+                  ref: ${{ inputs.compiler_sha }}
+                  path: compiler
+                  persist-credentials: false
+            - uses: actions/checkout@v4
+              with:
+                  repository: tc39/test262
+                  ref: ${{ inputs.test262_sha }}
+                  path: test262
+                  persist-credentials: false
+            - name: Install tooling
+              run: |
+                  npm --prefix tools ci *> evidence/tooling-install.log
+                  exit $LASTEXITCODE
+            - name: Freeze complete selection without executing any Test262 cases
+              working-directory: tools
+              env:
+                  AUDIT_COMPILER_SHA: ${{ inputs.compiler_sha }}
+                  AUDIT_TEST262_SHA: ${{ inputs.test262_sha }}
+                  AUDIT_EXECUTE: ${{ inputs.mode == 'execute-candidate' }}
+                  AUDIT_SELECTION_SHA256: ${{ inputs.selection_sha256 }}
+              run: |
+                  node scripts/test262-audit-hosted.mjs freeze ../evidence ../compiler ../test262 *> ../evidence/freeze.log
+                  exit $LASTEXITCODE
+            - uses: actions/upload-artifact@v4
+              with:
+                  name: test262-selection-${{ github.run_id }}-${{ github.run_attempt }}
+                  path: |
+                      evidence/selection.json
+                      evidence/selection.sha256
+                  if-no-files-found: error
+                  retention-days: 90
+            - name: Checksum retained evidence
+              if: always()
+              run: node tools/scripts/test262-audit-hosted.mjs seal evidence
+            - uses: actions/upload-artifact@v4
+              if: always()
+              with:
+                  name: test262-freeze-${{ github.run_id }}-${{ github.run_attempt }}
+                  path: evidence
+                  include-hidden-files: true
+                  if-no-files-found: error
+                  retention-days: 90
+
+    execute-linux:
+        needs: freeze
+        if: github.event_name == 'workflow_dispatch' && inputs.mode == 'execute-candidate'
+        runs-on: ubuntu-24.04
+        timeout-minutes: 330
+        strategy:
+            fail-fast: false
+            max-parallel: 1
+            matrix:
+                shard:
+                    [
+                        0,
+                        1,
+                        2,
+                        3,
+                        4,
+                        5,
+                        6,
+                        7,
+                        8,
+                        9,
+                        10,
+                        11,
+                        12,
+                        13,
+                        14,
+                        15,
+                        16,
+                        17,
+                        18,
+                        19,
+                        20,
+                        21,
+                        22,
+                        23,
+                        24,
+                        25,
+                        26,
+                        27,
+                        28,
+                        29,
+                        30,
+                        31,
+                    ]
+        steps:
+            - name: Initialize partial evidence and verify hosted x64
+              env:
+                  NONA_RUNNER_ENVIRONMENT: ${{ runner.environment }}
+              run: |
+                  New-Item -ItemType Directory evidence -Force | Out-Null
+                  if ($env:NONA_RUNNER_ENVIRONMENT -ne 'github-hosted' -or $env:RUNNER_ARCH -ne 'X64') { throw 'GitHub-hosted x64 required' }
+                  'NONA_RUNNER_ENVIRONMENT=github-hosted' | Add-Content $env:GITHUB_ENV
+                  @{'run'=$env:GITHUB_RUN_ID; 'attempt'=$env:GITHUB_RUN_ATTEMPT; 'tooling'=$env:GITHUB_SHA; 'environment'=$env:NONA_RUNNER_ENVIRONMENT; 'image'=$env:ImageOS; 'imageVersion'=$env:ImageVersion} | ConvertTo-Json | Set-Content evidence/host.json
+            - uses: actions/checkout@v4
+              with:
+                  ref: ${{ github.event.pull_request.head.sha || github.sha }}
+                  path: tools
+                  persist-credentials: false
+            - uses: actions/setup-node@v4
+              with:
+                  node-version: ${{ env.NODE_VERSION }}
+            - uses: actions/checkout@v4
+              with:
+                  ref: ${{ inputs.compiler_sha }}
+                  path: compiler
+                  persist-credentials: false
+            - uses: actions/checkout@v4
+              with:
+                  repository: tc39/test262
+                  ref: ${{ inputs.test262_sha }}
+                  path: test262
+                  persist-credentials: false
+            - uses: actions/download-artifact@v4
+              with:
+                  name: test262-selection-${{ github.run_id }}-${{ github.run_attempt }}
+                  path: selection
+            - name: Install tooling
+              run: |
+                  npm --prefix tools ci *> evidence/tooling-install.log
+                  exit $LASTEXITCODE
+            - name: Build only the identified compiler revision
+              working-directory: compiler
+              run: |
+                  npm ci *> ../evidence/compiler-install.log
+                  if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+                  npm run build *> ../evidence/compiler-build.log
+                  exit $LASTEXITCODE
+            - name: Execute one serial bounded shard
+              working-directory: tools
+              env:
+                  AUDIT_SELECTION_SHA256: ${{ inputs.selection_sha256 }}
+                  AUDIT_SHARD: ${{ matrix.shard }}
+              run: |
+                  node scripts/test262-audit-hosted.mjs shard ../evidence ../selection/selection.json ../compiler ../test262 "$env:AUDIT_SHARD" *> ../evidence/shard.log
+                  exit $LASTEXITCODE
+            - name: Candidate witness appendix outside Test262 totals
+              if: ${{ !cancelled() && matrix.shard == 0 }}
+              working-directory: tools
+              run: |
+                  node scripts/test262-audit-hosted.mjs witnesses ../evidence/appendix ../compiler *> ../evidence/witnesses.log
+                  exit $LASTEXITCODE
+            - name: Checksum retained evidence
+              if: always()
+              run: node tools/scripts/test262-audit-hosted.mjs seal evidence
+            - uses: actions/upload-artifact@v4
+              if: always()
+              with:
+                  name: test262-coverage-linux-${{ matrix.shard }}-${{ github.run_id }}-${{ github.run_attempt }}
+                  path: |
+                      evidence/t262-*.json
+                      evidence/t262-*.json.progress
+                      evidence/t262-*.json.inputs/manifest.json
+                      evidence/SHA256SUMS
+                  if-no-files-found: error
+                  retention-days: 90
+            - uses: actions/upload-artifact@v4
+              if: always()
+              with:
+                  name: test262-shard-linux-${{ matrix.shard }}-${{ github.run_id }}-${{ github.run_attempt }}
+                  path: evidence
+                  include-hidden-files: true
+                  if-no-files-found: error
+                  retention-days: 90
+
+    execute-win32:
+        needs: freeze
+        if: github.event_name == 'workflow_dispatch' && inputs.mode == 'execute-candidate'
+        runs-on: windows-2025
+        timeout-minutes: 330
+        strategy:
+            fail-fast: false
+            max-parallel: 1
+            matrix:
+                shard:
+                    [
+                        0,
+                        1,
+                        2,
+                        3,
+                        4,
+                        5,
+                        6,
+                        7,
+                        8,
+                        9,
+                        10,
+                        11,
+                        12,
+                        13,
+                        14,
+                        15,
+                        16,
+                        17,
+                        18,
+                        19,
+                        20,
+                        21,
+                        22,
+                        23,
+                        24,
+                        25,
+                        26,
+                        27,
+                        28,
+                        29,
+                        30,
+                        31,
+                    ]
+        steps:
+            - name: Initialize partial evidence and verify hosted x64
+              env:
+                  NONA_RUNNER_ENVIRONMENT: ${{ runner.environment }}
+              run: |
+                  New-Item -ItemType Directory evidence -Force | Out-Null
+                  if ($env:NONA_RUNNER_ENVIRONMENT -ne 'github-hosted' -or $env:RUNNER_ARCH -ne 'X64') { throw 'GitHub-hosted x64 required' }
+                  'NONA_RUNNER_ENVIRONMENT=github-hosted' | Add-Content $env:GITHUB_ENV
+                  @{'run'=$env:GITHUB_RUN_ID; 'attempt'=$env:GITHUB_RUN_ATTEMPT; 'tooling'=$env:GITHUB_SHA; 'environment'=$env:NONA_RUNNER_ENVIRONMENT; 'image'=$env:ImageOS; 'imageVersion'=$env:ImageVersion} | ConvertTo-Json | Set-Content evidence/host.json
+            - uses: actions/checkout@v4
+              with:
+                  ref: ${{ github.event.pull_request.head.sha || github.sha }}
+                  path: tools
+                  persist-credentials: false
+            - uses: actions/setup-node@v4
+              with:
+                  node-version: ${{ env.NODE_VERSION }}
+            - uses: actions/checkout@v4
+              with:
+                  ref: ${{ inputs.compiler_sha }}
+                  path: compiler
+                  persist-credentials: false
+            - uses: actions/checkout@v4
+              with:
+                  repository: tc39/test262
+                  ref: ${{ inputs.test262_sha }}
+                  path: test262
+                  persist-credentials: false
+            - uses: actions/download-artifact@v4
+              with:
+                  name: test262-selection-${{ github.run_id }}-${{ github.run_attempt }}
+                  path: selection
+            - name: Install tooling
+              run: |
+                  npm --prefix tools ci *> evidence/tooling-install.log
+                  exit $LASTEXITCODE
+            - name: Build only the identified compiler revision
+              working-directory: compiler
+              run: |
+                  npm ci *> ../evidence/compiler-install.log
+                  if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+                  npm run build *> ../evidence/compiler-build.log
+                  exit $LASTEXITCODE
+            - name: Execute one serial bounded shard
+              working-directory: tools
+              env:
+                  AUDIT_SELECTION_SHA256: ${{ inputs.selection_sha256 }}
+                  AUDIT_SHARD: ${{ matrix.shard }}
+              run: |
+                  node scripts/test262-audit-hosted.mjs shard ../evidence ../selection/selection.json ../compiler ../test262 "$env:AUDIT_SHARD" *> ../evidence/shard.log
+                  exit $LASTEXITCODE
+            - name: Candidate witness appendix outside Test262 totals
+              if: ${{ !cancelled() && matrix.shard == 0 }}
+              working-directory: tools
+              run: |
+                  node scripts/test262-audit-hosted.mjs witnesses ../evidence/appendix ../compiler *> ../evidence/witnesses.log
+                  exit $LASTEXITCODE
+            - name: Checksum retained evidence
+              if: always()
+              run: node tools/scripts/test262-audit-hosted.mjs seal evidence
+            - uses: actions/upload-artifact@v4
+              if: always()
+              with:
+                  name: test262-coverage-win32-${{ matrix.shard }}-${{ github.run_id }}-${{ github.run_attempt }}
+                  path: |
+                      evidence/t262-*.json
+                      evidence/t262-*.json.progress
+                      evidence/t262-*.json.inputs/manifest.json
+                      evidence/SHA256SUMS
+                  if-no-files-found: error
+                  retention-days: 90
+            - uses: actions/upload-artifact@v4
+              if: always()
+              with:
+                  name: test262-shard-win32-${{ matrix.shard }}-${{ github.run_id }}-${{ github.run_attempt }}
+                  path: evidence
+                  include-hidden-files: true
+                  if-no-files-found: error
+                  retention-days: 90
+
+    reconcile:
+        needs: [freeze, execute-linux, execute-win32]
+        if: ${{ always() && github.event_name == 'workflow_dispatch' && inputs.mode == 'execute-candidate' }}
+        runs-on: ubuntu-24.04
+        timeout-minutes: 60
+        steps:
+            - name: Initialize partial evidence and verify hosted x64
+              env:
+                  NONA_RUNNER_ENVIRONMENT: ${{ runner.environment }}
+              run: |
+                  New-Item -ItemType Directory evidence -Force | Out-Null
+                  if ($env:NONA_RUNNER_ENVIRONMENT -ne 'github-hosted' -or $env:RUNNER_ARCH -ne 'X64') { throw 'GitHub-hosted x64 required' }
+                  'NONA_RUNNER_ENVIRONMENT=github-hosted' | Add-Content $env:GITHUB_ENV
+                  @{'run'=$env:GITHUB_RUN_ID; 'attempt'=$env:GITHUB_RUN_ATTEMPT; 'tooling'=$env:GITHUB_SHA; 'environment'=$env:NONA_RUNNER_ENVIRONMENT; 'image'=$env:ImageOS; 'imageVersion'=$env:ImageVersion} | ConvertTo-Json | Set-Content evidence/host.json
+            - uses: actions/checkout@v4
+              with:
+                  ref: ${{ github.event.pull_request.head.sha || github.sha }}
+                  path: tools
+                  persist-credentials: false
+            - uses: actions/setup-node@v4
+              with:
+                  node-version: ${{ env.NODE_VERSION }}
+            - name: Install tooling
+              run: |
+                  npm --prefix tools ci *> evidence/tooling-install.log
+                  exit $LASTEXITCODE
+            - uses: actions/download-artifact@v4
+              continue-on-error: true
+              with:
+                  pattern: test262-coverage-*
+                  path: downloads
+            - uses: actions/download-artifact@v4
+              continue-on-error: true
+              with:
+                  name: test262-selection-${{ github.run_id }}-${{ github.run_attempt }}
+                  path: selection
+            - name: Retain artifact inventory including raw upload digests
+              if: always()
+              env:
+                  GH_TOKEN: ${{ github.token }}
+              run: |
+                  gh api --paginate --slurp "repos/$env:GITHUB_REPOSITORY/actions/runs/$env:GITHUB_RUN_ID/artifacts?per_page=100" > evidence/artifact-inventory.json
+                  exit $LASTEXITCODE
+            - name: Reconcile every expected shard, even after cancellation or failed downloads
+              if: always()
+              working-directory: tools
+              env:
+                  AUDIT_SELECTION_SHA256: ${{ inputs.selection_sha256 }}
+              run: |
+                  foreach ($platform in @('linux', 'win32')) {
+                      foreach ($shard in 0..31) {
+                          $source = "../downloads/test262-coverage-$platform-$shard-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
+                          $destination = "../evidence/$platform/shard-$shard"
+                          if (Test-Path $source) {
+                              New-Item -ItemType Directory (Split-Path $destination) -Force | Out-Null
+                              Copy-Item -LiteralPath $source -Destination $destination -Recurse
+                          }
+                      }
+                  }
+                  node scripts/test262-audit-hosted.mjs reconcile ../evidence ../selection/selection.json ../evidence/artifact-inventory.json *> ../evidence/reconcile.log
+                  exit $LASTEXITCODE
+            - name: Checksum retained evidence
+              if: always()
+              run: node tools/scripts/test262-audit-hosted.mjs seal evidence
+            - uses: actions/upload-artifact@v4
+              if: always()
+              with:
+                  name: test262-reconciled-${{ github.run_id }}-${{ github.run_attempt }}
+                  path: evidence
+                  include-hidden-files: true
+                  if-no-files-found: error
+                  retention-days: 90

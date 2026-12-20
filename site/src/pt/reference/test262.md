@@ -8,4 +8,6 @@ Em 2026-12-20, a auditoria #739 está incompleta: não há commit candidato fixa
 
 As evidências, exclusões, limitações do executor, classificações e comandos de reprodução estão na fonte inglesa. A versão atual está incluída abaixo.
 
+O fluxo hospedado separa a validação limitada, a seleção congelada e a execução explícita do candidato. A auditoria completa continua adiada; os exemplos Node/native ficam fora dos totais Test262.
+
 <!--@include: ../../../generated/test262.md-->

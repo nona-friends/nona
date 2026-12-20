@@ -13,6 +13,7 @@ import {
 import { resolve, join, dirname } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { supportedContract } from "./test262-audit-config.mjs";
+import { partitionCases } from "./test262-audit-plan.mjs";
 import {
     readJournal,
     validateRetainedReport,
@@ -533,6 +534,7 @@ export function prepareEvidence(
     base,
     filters,
     report,
+    hosted,
 ) {
     const manifestPath = join(directory, "manifest.json");
     const snapshot = join(directory, "sources");
@@ -592,12 +594,13 @@ export function prepareEvidence(
             ),
         )
         .map((path) => path.slice(5));
-    const cases = selectCases(
+    let cases = selectCases(
         paths,
         (path) => readFileSync(join(snapshot, "test", path)),
         filters,
         base.config,
     );
+    if (hosted) cases = partitionCases(cases, hosted.plan, hosted.index);
     const provenance = {
         ...base,
         test262: { ...base.test262, files },

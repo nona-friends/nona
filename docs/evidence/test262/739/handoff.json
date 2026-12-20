@@ -1,0 +1,43 @@
+{
+    "schema": 1,
+    "issue": 739,
+    "issueReference": "Part of #739",
+    "keepIssueOpen": true,
+    "plannedCandidate": "v0.46.0",
+    "historicalInspection": "status.json",
+    "infrastructure": {
+        "selectionAndExecutionCommit": "998762cf",
+        "accountableReportsCommit": "89cc6b70",
+        "hostedWorkflow": ".github/workflows/test262-audit.yml",
+        "implemented": true,
+        "hostedValidation": "pending harness push and applicable PR CI",
+        "defaultMode": "validate",
+        "runners": ["ubuntu-24.04", "windows-2025"],
+        "shardsPerPlatform": 32,
+        "caseConcurrency": 1,
+        "witnessPairsOutsideTest262Totals": 17
+    },
+    "execution": {
+        "status": "deferred-until-actual-candidate-and-explicit-dispatch",
+        "compilerSHA": null,
+        "toolingSHA": null,
+        "test262SHA": "7ab7fafa0003f73fc85c1b95d88094d33f7eb8bd",
+        "frozenSelectionSHA256": null,
+        "fullExecutionDispatched": false,
+        "linuxX64Counts": null,
+        "windowsX64Counts": null,
+        "intlCounts": null,
+        "completeHistoricalBaselineRecovered": false,
+        "equivalentRegressionsInvestigated": false,
+        "measuredResultsPublished": false
+    },
+    "remaining": [
+        "Obtain bounded hosted validation, site build and applicable PR CI at the harness-pushed head.",
+        "Identify the actual v0.46.0 candidate after preceding changes land; freeze and review the exact selection.",
+        "Explicitly authorize and finish both complete hosted audits, preserving missing/cancelled attempts as incomplete coverage.",
+        "Recover or compatibly rerun the complete v0.8.0 baseline without rewriting historical raw bytes.",
+        "Investigate every equivalent regression; distinguish Intl data gaps from algorithm defects.",
+        "Create deduplicated confirmed-defect issues and verify their labels and milestones.",
+        "Verify durable archive retrieval and publish reconciled measured results, classifications and comparison limits."
+    ]
+}

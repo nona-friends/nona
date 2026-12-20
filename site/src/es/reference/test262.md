@@ -8,4 +8,6 @@ A fecha de 2026-12-20, la auditoría #739 está incompleta: no hay un commit can
 
 Las pruebas, exclusiones, limitaciones del arnés, clasificaciones y comandos reproducibles están en la fuente inglesa. Su versión actual se incluye a continuación.
 
+El flujo alojado separa la validación acotada, la selección congelada y la ejecución explícita del candidato. La auditoría completa sigue pendiente; los testigos Node/native quedan fuera de los totales Test262.
+
 <!--@include: ../../../generated/test262.md-->

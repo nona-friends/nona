@@ -10,6 +10,8 @@ import {
 import { join, resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { supportedContract } from "./test262-audit-config.mjs";
+import { validatePlan, digest } from "./test262-audit-plan.mjs";
+import { spawnSync } from "node:child_process";
 import {
     attemptStart,
     attemptFinish,
@@ -122,10 +124,12 @@ export function runAudit() {
         deleteBinaries: true,
     };
     requireCleanAuditSource(project);
+    const compilerRoot = resolve(process.env.TEST262_COMPILER_ROOT || project);
+    requireCleanAuditSource(compilerRoot);
     const build = verifyBuild(
-        project,
+        compilerRoot,
         JSON.parse(
-            readFileSync(join(project, "dist/test262-build.json"), "utf8"),
+            readFileSync(join(compilerRoot, "dist/test262-build.json"), "utf8"),
         ),
     );
     const source = gitSources(
@@ -148,17 +152,54 @@ export function runAudit() {
             "test262-audit-runner.mjs",
             "test262-audit-compile.mjs",
             "test262-audit-reports.mjs",
+            "test262-audit-plan.mjs",
         ].map((name) => [
             name,
             sha256(readFileSync(join(project, "scripts", name))),
         ]),
     );
     tools.yaml = treeHashes(project, "node_modules/yaml");
+    const toolingRun = spawnSync("git", ["-C", project, "rev-parse", "HEAD"], {
+        encoding: "utf8",
+        windowsHide: true,
+    });
+    if (toolingRun.status !== 0)
+        throw Error("Cannot identify audit tooling revision");
+    const toolingRevision = toolingRun.stdout.trim();
+    let hosted;
+    if (process.env.TEST262_SELECTION) {
+        const bytes = readFileSync(resolve(process.env.TEST262_SELECTION));
+        const plan = validatePlan(JSON.parse(bytes));
+        if (
+            plan.compiler !== build.revision ||
+            plan.tooling !== toolingRevision ||
+            digest(bytes) !== process.env.TEST262_SELECTION_SHA256
+        )
+            throw Error("Frozen selection compiler/tooling/checksum mismatch");
+        if (
+            plan.execution.node !== process.version ||
+            Object.entries(plan.execution).some(
+                ([key, value]) => key !== "node" && settings[key] !== value,
+            )
+        )
+            throw Error("Frozen selection execution settings mismatch");
+        hosted = { plan, index: Number(process.env.TEST262_SHARD) };
+    } else if (process.env.TEST262_SHARD)
+        throw Error("Shard requires frozen selection");
     const base = {
         config: supportedContract,
         compiler: build,
         test262: { revision: source.revision, blobs: source.blobs },
         tools,
+        toolingRevision,
+        ...(hosted
+            ? {
+                  selection: {
+                      hash: process.env.TEST262_SELECTION_SHA256,
+                      shards: hosted.plan.shards,
+                  },
+              }
+            : {}),
         node: {
             version: process.version,
             versions: process.versions,
@@ -179,7 +220,15 @@ export function runAudit() {
         provenance,
         events,
         attempts,
-    } = prepareEvidence(evidence, progress, source, base, filters, report);
+    } = prepareEvidence(
+        evidence,
+        progress,
+        source,
+        base,
+        filters,
+        report,
+        hosted,
+    );
     const toolchain = join(evidence, "toolchain");
     const nodeName = process.platform === "win32" ? "node.exe" : "node";
     const toolHashes = {
@@ -195,6 +244,13 @@ export function runAudit() {
     };
     freezeToolchain(project, toolchain, toolHashes, {
         [nodeName]: process.execPath,
+        ...Object.fromEntries(
+            Object.keys(build.outputs).map((path) => [
+                path,
+                join(compilerRoot, path),
+            ]),
+        ),
+        "package.json": join(compilerRoot, "package.json"),
     });
     const filesHash = sha256(readFileSync(filesPath));
     const env = {

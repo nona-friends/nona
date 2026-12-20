@@ -1,0 +1,70 @@
+// Platform-independent frozen inventory. Sharding never changes dispositions.
+import { createHash } from "node:crypto";
+import { isDeepStrictEqual as equal } from "node:util";
+import { supportedContract } from "./test262-audit-config.mjs";
+
+export const digest = (value) =>
+    createHash("sha256").update(value).digest("hex");
+export const emptyFilters = {
+    group: "",
+    pathFilter: "",
+    excludePathFilters: [],
+    excludeFeatures: [],
+    directOnly: false,
+    fileList: null,
+};
+export const shardCount = 32;
+export const executionSettings = {
+    node: "v26.9.0",
+    compileTimeout: 60000,
+    runtimeTimeout: 30000,
+    gcStress: false,
+    fullRuntime: false,
+};
+export function exactSHA(value) {
+    if (!/^[a-f0-9]{40}$/.test(value ?? ""))
+        throw Error("Full lowercase commit SHA required");
+    return value;
+}
+export function validatePlan(plan) {
+    exactSHA(plan.compiler);
+    exactSHA(plan.tooling);
+    if (
+        plan.schema !== 1 ||
+        plan.test262 !== supportedContract.revision ||
+        !equal(plan.config, supportedContract) ||
+        !equal(plan.filters, emptyFilters) ||
+        !equal(plan.execution, executionSettings) ||
+        plan.shards !== shardCount ||
+        !Array.isArray(plan.cases) ||
+        !plan.cases.length ||
+        new Set(plan.cases.map((row) => row.id)).size !== plan.cases.length
+    )
+        throw Error("Incompatible frozen audit selection");
+    return plan;
+}
+export function partitionCases(cases, plan, index) {
+    validatePlan(plan);
+    if (!equal(cases, plan.cases))
+        throw Error("Frozen selection differs from pinned source inventory");
+    if (!Number.isInteger(index) || index < 0 || index >= plan.shards)
+        throw Error("Invalid audit shard index");
+    return cases.filter((_, position) => position % plan.shards === index);
+}
+export function verifyHosted(
+    env = process.env,
+    platform = process.platform,
+    arch = process.arch,
+    node = process.version,
+) {
+    if (
+        env.NONA_RUNNER_ENVIRONMENT !== "github-hosted" ||
+        arch !== "x64" ||
+        !["linux", "win32"].includes(platform) ||
+        env.RUNNER_ARCH !== "X64" ||
+        node !== executionSettings.node
+    )
+        throw Error(
+            "GitHub-hosted Linux/Windows x64 required; no local fallback",
+        );
+}

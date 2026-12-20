@@ -8,4 +8,6 @@ Au 2026-12-20, l’audit #739 reste inachevé : aucun commit candidat n’est fi
 
 Les preuves, exclusions, limites du harnais, classifications et commandes de reproduction figurent dans la source anglaise. Sa version actuelle est incluse ci-dessous.
 
+Le workflow hébergé sépare la validation bornée, le gel de la sélection et l’exécution explicite du candidat. L’audit complet du candidat reste différé ; les témoins Node/native sont exclus des totaux Test262.
+
 <!--@include: ../../../generated/test262.md-->

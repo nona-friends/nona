@@ -7,7 +7,7 @@ Issue #739 step 1 adds an explicit `TEST262_MODE=supported-contract` mode to
 The shell and PowerShell audit wrappers select the supported-contract mode and
 use one sequential immutable inventory, including Intl and root-level tests.
 This adapter has focused execution tests, not current conformance measurements.
-The full candidate audit and hosted handoff remain separate work.
+The gated hosted handoff below is implemented; candidate execution remains deferred.
 
 The configuration in `scripts/test262-audit-config.mjs` starts with the
 [ES2020 contract](es2020-contract.md), adds the implemented features documented
@@ -92,8 +92,9 @@ Conformance failures, timeouts and crashes also make execution exit unsuccessful
 A torn JSONL tail is rejected; retain the original and explicitly repair a copy
 before resuming. No repair or truncated-record removal is automatic.
 
-`audit-set.json` is the explicit shard and case inventory. The wrappers currently
-produce one shard. The summary requires every registered shard and exact union
+`audit-set.json` is the explicit shard and case inventory. The local wrappers
+produce one shard; the hosted workflow partitions a frozen inventory into 32.
+The summary requires every registered shard and exact union
 of case IDs, rejecting duplicates, extra reports, missing shards, inconsistent
 counts and incompatible compiler/source/harness/host/selection metadata.
 It needs no live Test262 checkout. `summary.json` includes disjoint outcome totals,
@@ -162,19 +163,168 @@ Runtime-source eval remains the documented contract exception and must not be
 inferred solely from serialized error text. Reporting/classification work must
 keep these limitations distinct from unsupported features and compiler defects.
 
+## Hosted workflow and gated handoff
+
+[test262-audit.yml](../.github/workflows/test262-audit.yml) uses literal
+`ubuntu-24.04` and `windows-2025` GitHub-hosted x64 runners, verifies
+`runner.environment` and architecture before installing dependencies, and pins
+Node to 26.9.0. There is no self-hosted or local full-suite fallback.
+It has three deliberately distinct modes:
+
+| Mode                                | Work performed                                                                                                                                           | Meaning of success                                                                                   |
+| ----------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
+| PR or dispatch `validate` (default) | Focused fixtures, cancellation/missing/incompatible-evidence controls and 17 bounded Node/native witnesses on both platforms; hosted site build on Linux | Infrastructure validation only; no Test262 audit totals                                              |
+| Dispatch `freeze-selection`         | Enumerate original pinned Test262 Git blobs without compiling or executing cases                                                                         | Reviewable complete selection and SHA-256; no conformance result                                     |
+| Dispatch `execute-candidate`        | Verify the reviewed selection checksum, build the exact compiler separately from tooling, run both platform inventories, reconcile coverage              | Complete accounting only when every variant has a final outcome; defects still require investigation |
+
+The last two modes admit dispatches only from the owner in `nona-friends/nona`.
+They require an exact 40-character compiler SHA and the configured Test262 SHA,
+not a branch, package version or revision marker. Select a tooling ref that
+resolves to the same exact tooling commit in both dispatches. `selection.json`
+contains that tooling SHA, the distinct compiler SHA, Test262 SHA, full effective
+configuration/exclusions, empty optional path filters and every source/mode
+variant including excluded variants. `selection.sha256` hashes its exact UTF-8
+bytes. Execution regenerates the selection and rejects checksum drift. A tooling,
+contract or candidate change requires another freeze/review, not an override.
+
+The driver passes the candidate build through `TEST262_COMPILER_ROOT`; it does
+not copy newer compiler sources over an older compiler. The existing build stamp
+must verify against that candidate's inputs and outputs. Incompatible older
+compiler APIs/stamps fail visibly; they require a reviewed compatibility adapter
+before a historical rerun can count as equivalent evidence.
+
+Both platforms use the same plan. Shard `i` gets sorted inventory positions
+`position % 32 == i`; selection exclusions stay unchanged. Each shard runs one
+case at a time, with one active shard per platform, independent 60-second compile
+and 30-second runtime deadlines, and a 330-minute job deadline. A deadline is an
+incomplete audit, not permission to reduce the selection. Shard failures do not
+cancel other shards. Conformance failures can make execution jobs red even when
+all cases were attempted; reconciliation independently checks coverage.
+
+The always-run reconciliation job requires all 32 shards on **each** platform,
+the exact case union, original manifests/journals and compatible provenance.
+It publishes `coverage.json`, per-platform `summary.json`, `core.json` excluding
+Intl, and separate `intl402.json`. Reconciliation processes one shard at a time;
+the hosted summary references each original manifest instead of duplicating its
+large pinned-source maps. It also verifies each coverage file's checksum and
+requires the API inventory to contain every nonempty raw artifact and its digest.
+Supported later-feature counts are a
+non-additive view. Missing artifacts, unknown/duplicate cases, incompatible inputs
+or the latest attempt remaining unfinished all prevent a complete result. A
+green infrastructure job or an earlier pass never substitutes for missing work.
+
+### Raw artifacts, cancellation and durable retrieval
+
+Every job initializes partial evidence before setup and attempts checksum and
+artifact upload with `always()`. Raw shard artifacts retain original sources,
+frozen compiler/Node/adapter files, manifests, append-only attempts, active-case
+markers and untruncated stdout/stderr; build/install/driver logs are retained too.
+Hidden source files are explicitly included. Names contain platform, shard, run
+ID and run attempt; retries cannot silently overwrite an earlier attempt.
+Separate smaller coverage artifacts let reconciliation avoid downloading every
+compiler/source snapshot. Raw artifacts remain authoritative.
+
+Artifacts request 90-day retention; it is **not durable storage**. An abruptly
+terminated or never-started job may upload nothing despite `always()`. Reconciliation
+must remain incomplete in that case. Preserve failed/cancelled evidence and
+GitHub job logs. A compatible rerun must keep compiler, tooling, Node, selection,
+timeouts and host settings fixed; retain both run attempts. The workflow does not
+automatically splice rerun artifacts together. Reconcile explicit recovered
+shards only after checking their identities; changed inputs require a new audit.
+See [artifact retention and hidden-file inputs](https://github.com/actions/upload-artifact#inputs).
+
+Before expiration, recover original ZIP bytes and their API metadata, rather
+than relying on a later `gh run download` extraction:
+
+```powershell
+# Authenticated gh; a fresh directory inside this checkout. No audit is dispatched.
+node scripts/test262-audit-retrieve.mjs RUN_ID RUN_ATTEMPT work/audit-recovery-RUN_ID-ATTEMPT
+```
+
+The retrieval tool paginates the run's artifacts, separates attempts by name,
+verifies each nonempty archive against its GitHub SHA-256 digest, saves original
+metadata, downloads the exact attempt's job-log ZIP, and writes `retrieval.json`
+and `SHA256SUMS`. It preserves partial recoveries and fails for missing, expired,
+duplicate or corrupt artifacts. Retain failed verification bytes for investigation.
+Unzip into a **separate** tree, verify the inner checksums, restore executable
+permissions only on a working copy, then reconcile manifests/journals; downloading
+does not establish coverage. Transfer the complete original bundle to owner-managed
+durable evidence storage before expiry. Commit a retrieval index with durable
+locations, archive IDs/digests, run/attempt URLs and compiler/tooling/selection
+identities under `docs/evidence/test262/739/`; verify a fresh download from that
+storage before publishing totals. This step is part of the future execution
+handoff and has not been performed for a current candidate.
+
+### Witness appendix outside Test262 totals
+
+[`test262-witness-cases.mjs`](../scripts/test262-witness-cases.mjs) defines 17
+bounded controls: script/module strictness, async arrow/call syntax, escaped
+identifiers/keywords, arrow line breaks, ambiguous cover parentheses, runtime
+throws, inherited getter/default versus alternate receiver, sparse/dense
+`findLast`, and named/numbered RegExp index identity with/without `d`.
+The latter checks `===`, mutations in **both** directions and fresh arrays on
+another `exec` ([#742](https://github.com/nona-friends/nona/issues/742)).
+Each pair retains source bytes/hashes, source mode, parse/compile/runtime phase,
+completion kind/type, ordered effects and in-process identity assertions before
+serialization. Node parsing is checked separately from execution; native
+ambiguous compiler errors retain phase `compile` and no inferred completion.
+Timeouts/missing observations never count as equivalent. `appendix.json` stores
+both processes and a comparison, outside all Test262 inventories and totals.
+Differences are evidence for review, not infrastructure test failures or
+automatically confirmed new defects. The full candidate workflow repeats the
+appendix on shard 0 of each platform. Current candidate observations remain
+unmeasured; bounded PR observations identify their own compiler revision.
+
+### Deferred execution checklist
+
+1. After preceding changes land, obtain the owner's actual **v0.46.0 candidate**
+   SHA; do not substitute this advance implementation branch or a package number.
+   Keep current-release validation first. This implementation authorizes neither
+   dependent issue work, merging later work into main nor release publication.
+2. Have the harness publish this partial branch using **Part of #739**, preserving
+   its `enhancement`, `complex` and v0.46.0 milestone. Before the CI-triggering push,
+   verify applicable labels (`full-ci`/`gc-stress` if runtime/codegen scope expands).
+   This infrastructure-only step changes no collector or native runtime. Obtain
+   bounded audit validation, hosted site build and all applicable PR checks at
+   that exact head; no current hosted success is asserted by local checks.
+3. Dispatch `freeze-selection` on the reviewed tooling ref with `compiler_sha`
+   and `test262_sha`. Recover/review its plan, every exclusion and checksum.
+   Only after explicit candidate execution authorization, dispatch
+   `execute-candidate` on that same tooling commit with those pins and
+   `selection_sha256`. No full execution is dispatched by this implementation.
+4. Finish **both complete hosted audits**, retaining failed/cancelled attempts,
+   raw evidence and separate Intl reports. Repair infrastructure gaps with
+   compatible reruns; reconcile all expected variants before interpreting totals.
+5. Recover the original complete v0.8.0 baseline or perform a compatible hosted
+   rerun at its exact tag commit. Preserve the existing `raw/` bytes. Reconstruct
+   equivalent source/mode/phase identities and state all non-comparable selections,
+   tooling and host differences; the nine recovered filtered reports are insufficient.
+6. Investigate **every** equivalent newly failing case using the retained phase,
+   completion, ordered effects and identity evidence. Separate missing Intl locale
+   data from algorithm defects. Search existing issues (including #742) first;
+   create only deduplicated confirmed unresolved defects, with exactly one type
+   label, the planned milestone, `complex` where applicable and `nona-agent` only
+   for authorized ready tasks. Read back labels/milestone after creation.
+7. Archive and verify durable retrieval, publish reconciled measured results,
+   reviewed dispositions and comparison limits in this reference, evidence index,
+   both READMEs and site/translations. Leave #739 open until its execution,
+   regression investigation and publication criteria are actually met. Never
+   describe the supported-contract selection as full ECMAScript conformance.
+
 ## Current audit status — unfinished
 
 This branch is **partial work** for the audit:
 
 Part of #739
 
-Its scope is historical evidence preservation and documentation of the unfinished
-status, comparison limits and future procedure. It does not complete the issue.
+Its scope includes reproducible execution, accountable reports, the hosted
+workflow and bounded witness infrastructure, alongside historical evidence
+preservation. It does not complete the issue.
 The pull request must retain this non-closing reference and leave #739 open.
-Coverage/accounting infrastructure, the hosted workflow, candidate pinning, both
-full platform audits, regression comparison and investigations, confirmed-defect
-follow-ups, the separate witness appendix and final measured publication remain
-outstanding. See the [integration scope](evidence/test262/739/README.md#partial-delivery-and-pull-request-scope)
+Candidate pinning, both full platform audits, regression comparison and
+investigations, confirmed-defect follow-ups, the candidate witness appendix and
+final measured publication remain outstanding. See the
+[integration scope](evidence/test262/739/README.md#partial-delivery-and-pull-request-scope)
 and the machine-readable `deliveryScope` and `remaining` fields in the status.
 
 As of 2026-12-20, [#739](https://github.com/nona-friends/nona/issues/739)
@@ -188,9 +338,10 @@ Neither is an audited candidate. The retained Test262 pin is
 
 The [machine-readable status](evidence/test262/739/status.json) and
 [execution index](evidence/test262/739/README.md) record the blockers:
-the required preceding infrastructure is absent from the inspected checkout,
-the actual v0.46.0 candidate has not been identified, and no hosted audit was
-dispatched. The [owner's candidate instruction](https://github.com/nona-friends/nona/issues/739#issuecomment-7888242065)
+the required preceding infrastructure was absent from that historical checkout.
+Steps 1–3 now provide the infrastructure; its focused checks do not measure
+conformance. The actual v0.46.0 candidate has not been identified, and no hosted
+audit was dispatched. The [owner's candidate instruction](https://github.com/nona-friends/nona/issues/739#issuecomment-7888242065)
 requires preceding changes to land and forbids competing with v0.39.0 validation
 by running the full audit now. Advance documentation work does not supply these
 missing measurements.
@@ -290,9 +441,9 @@ exclusions and every path/file/shard filter in an immutable run manifest. Both
 platforms must use the same compiler and selection. Freeze test sources and
 harness bytes too; any adaptation gets its own hash and explanation.
 
-**The commands below use the accountable adapter; they are not a hosted workflow
-or candidate approval.** Freezing the candidate and the later hosted handoff
-remain prerequisites. Full/long execution belongs on
+**The commands below explain the underlying accountable adapter; prefer the
+gated workflow above for candidate execution.** They are not candidate approval.
+Freezing the candidate and hosted validation remain prerequisites. Full/long execution belongs on
 hosted runners; do not run it on the owner's shared PC. These examples use one
 worker and no unit-suite option. Use a fresh hosted checkout for the candidate;
 do not switch a harness worker's branch. Replace `APPROVED_COMPILER_SHA` with the
@@ -552,6 +703,7 @@ steps to manifests, separate Intl results, comparisons and witness files.
 The durable evidence currently available is under
 [`docs/evidence/test262/739/`](evidence/test262/739/README.md):
 [status.json](evidence/test262/739/status.json),
+[handoff.json](evidence/test262/739/handoff.json),
 [retrieval.json](evidence/test262/739/retrieval.json),
 [local-provenance.json](evidence/test262/739/local-provenance.json),
 [SHA256SUMS](evidence/test262/739/SHA256SUMS), and the indexed `raw/` archives,
@@ -574,7 +726,8 @@ publishing a release.
 
 ### Separate Node-witness appendix
 
-The appendix is **pending**, outside Test262 totals, and must identify its Node
+The candidate appendix is **pending**; its bounded infrastructure is implemented
+in the hosted workflow above. It stays outside Test262 totals and must identify its Node
 version, Nona SHA, Test262 revision where applicable, source bytes/hash and mode.
 Retain script versus module pairs, async arrow versus call syntax, escaped
 identifiers, line breaks and ambiguous parentheses, inherited getters with
@@ -583,7 +736,7 @@ identity ([#742](https://github.com/nona-friends/nona/issues/742)). For each pai
 record parse versus execution phase, normal/throw/async completion, ordered
 effects and explicit object-identity assertions, not only serialized output.
 Keep original Test262 cases unchanged and adaptations separate. No appendix
-execution or oracle agreement has been established by this evidence set.
+candidate execution or oracle agreement has been established by this evidence set.
 
 ## Historical focused measurements
 

@@ -1,25 +1,31 @@
 # Issue #739 execution evidence
 
-**Step 2 is incomplete: blocked before dispatch.** This index records prerequisite
-checks and historical evidence recovery on 2026-12-20. It contains no current
-release-candidate conformance measurement and establishes no regression claims.
+**Candidate execution is deferred; infrastructure steps 1–3 are implemented.**
+The original [status.json](status.json), retrieval metadata and raw bytes record
+the earlier blocked-before-dispatch inspection on 2026-12-20. They are historical
+evidence, not a statement that the infrastructure is still absent. The current
+[handoff.json](handoff.json) separates implementation readiness from pending hosted
+validation and candidate execution. There is no current release-candidate
+conformance measurement or new regression claim.
 
 ## Partial delivery and pull request scope
 
 Part of #739
 
-This branch delivers historical evidence preservation and documentation of the
-unfinished audit status, comparison limits and future procedure. It does not
+This branch delivers reproducible selection/execution, accountable reports,
+gated hosted workflow and bounded witness infrastructure, plus historical
+evidence preservation and the deferred execution procedure. It does not
 complete #739. The harness-generated pull request must use the standalone issue
 reference above and leave #739 open when merged; it must not use a closing keyword.
 There is no existing pull request for this branch as of this review correction.
 The issue remains open with its existing harness claim and v0.46.0 milestone.
 
-The remaining work is the coverage/accounting infrastructure and hosted workflow,
-approved candidate pinning, complete Linux/Windows audits with separate Intl
+The remaining work is hosted validation after the harness push, approved
+candidate pinning, complete Linux/Windows audits with separate Intl
 results, equivalent historical comparison, regression investigations, confirmed
-defect follow-ups, the separate Node/native witness appendix and final measured
-publication. The complete checklist remains in [status.json](status.json).
+defect follow-ups, the candidate Node/native witness appendix and final measured
+publication. The current checklist is in [the gated handoff](../../../test262.md#deferred-execution-checklist);
+`status.json` preserves the earlier inspection's checklist.
 Candidate execution must follow the owner's instruction below. This partial
 delivery does not authorize dependent issue work or release publication.
 
@@ -30,7 +36,7 @@ The inspected checkout is `efde1bc0bc163b0a9415a40b385638f5e59c4cc4`
 `7ab7fafa0003f73fc85c1b95d88094d33f7eb8bd`. No release-candidate compiler SHA
 has been frozen.
 
-Execution cannot proceed from this checkout:
+At that historical inspection, execution could not proceed:
 
 - The preceding #739 infrastructure implementation is absent. The legacy audit
   wrappers omit `intl402`; the runner still excludes documented supported features,
@@ -106,7 +112,7 @@ Evidence files:
 - `raw/`: original API response bytes, downloaded archives, extracted reports and
   historical source blobs. These are retained evidence, not executable tooling.
 
-The outstanding work in `status.json` includes both full hosted platform runs,
+The outstanding historical work in `status.json` includes both full hosted platform runs,
 historical comparison, regression investigation and the separate bounded
 Node/native witness appendix. That appendix must retain phase/completion,
 ordered effects and identity assertions for the script/module, async-arrow/call,
@@ -116,3 +122,26 @@ without implementing it or making it an audit prerequisite. Keep missing Intl
 locale/time-zone/calendar data separate from algorithm failures. Only confirmed
 unresolved defects warrant deduplicated follow-up issues. Publication of measured
 results remains pending; this partial branch publishes prerequisite status only.
+
+## Current infrastructure handoff
+
+The [workflow](../../../../.github/workflows/test262-audit.yml) defaults to bounded
+validation. `freeze-selection` inventories the pinned sources without running
+cases; only `execute-candidate` runs the full audit after checking the reviewed
+selection checksum and exact compiler/tooling identities. No full run was
+dispatched here. Literal hosted runners, 32 serial shards per platform, final
+coverage reconciliation, separate Intl reports and always-attempted raw uploads
+are described in [the procedure](../../../test262.md#hosted-workflow-and-gated-handoff).
+An interrupted/missing artifact remains an incomplete audit.
+
+The 17 Node/native witness pairs live outside Test262 totals and retain source
+modes, phases, completion kinds, ordered effects and identity assertions. Bounded
+PR validation will measure its own compiler; the actual v0.46.0 candidate appendix
+remains pending. Known #742 is linked for investigation without implementing it.
+
+Preserve the original `raw/` bytes and `status.json`. Future measured evidence
+must add its run/attempt identities, original archive metadata/checksums and
+verified durable storage locations using the
+[retrieval procedure](../../../test262.md#raw-artifacts-cancellation-and-durable-retrieval).
+The existing archives are filtered v0.8.0 evidence; they are never promoted to
+a complete historical baseline by this workflow.

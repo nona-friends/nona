@@ -1,0 +1,400 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import {
+    mkdtempSync,
+    mkdirSync,
+    readFileSync,
+    writeFileSync,
+    rmSync,
+} from "node:fs";
+import { resolve, join } from "node:path";
+import { spawnSync } from "node:child_process";
+import { parse } from "yaml";
+import { supportedContract } from "../scripts/test262-audit-config.mjs";
+import {
+    exactSHA,
+    emptyFilters,
+    executionSettings,
+    shardCount,
+    digest,
+    partitionCases,
+    verifyHosted,
+} from "../scripts/test262-audit-plan.mjs";
+import {
+    checkedPlan,
+    reconcileHosted,
+    seal,
+    verifyShardArtifacts,
+} from "../scripts/test262-audit-hosted.mjs";
+import { identity } from "../scripts/test262-audit-helpers.mjs";
+import {
+    atomicJSON,
+    attemptStart,
+    attemptFinish,
+    makeReport,
+} from "../scripts/test262-audit-reports.mjs";
+import {
+    witnessCases,
+    witnessSource,
+} from "../scripts/test262-witness-cases.mjs";
+import { observation } from "../scripts/test262-audit-witnesses.mjs";
+import { artifactInventory } from "../scripts/test262-audit-retrieve.mjs";
+
+const compiler = "a".repeat(40),
+    tooling = "b".repeat(40);
+function fixture() {
+    const cases = Array.from({ length: 64 }, (_, i) => ({
+        id: `${i < 32 ? "language" : "intl402"}/case-${i}.js#sloppy`,
+        path: `${i < 32 ? "language" : "intl402"}/case-${i}.js`,
+        variant: "sloppy",
+        sourceMode: "script",
+        sourceHash: digest(String(i)),
+        category: i < 32 ? "language" : "intl402",
+        reasons: [],
+        metadata: { features: [], flags: [], includes: [] },
+    }));
+    return {
+        schema: 1,
+        compiler,
+        tooling,
+        test262: supportedContract.revision,
+        config: supportedContract,
+        filters: emptyFilters,
+        execution: executionSettings,
+        shards: shardCount,
+        cases,
+    };
+}
+function temporary(t) {
+    const root = mkdtempSync(resolve("work-test262-hosted-"));
+    t.after(() => rmSync(root, { recursive: true, force: true }));
+    return root;
+}
+function store(
+    root,
+    plan,
+    { cancelled = false, incompatible = false, missing = false } = {},
+) {
+    const files = Object.fromEntries(
+        plan.cases.map((row) => ["test/" + row.path, row.sourceHash]),
+    );
+    for (const platform of ["linux", "win32"])
+        for (let index = 0; index < plan.shards; index++) {
+            if (missing && platform === "win32" && index === 31) continue;
+            const cases = partitionCases(plan.cases, plan, index);
+            const provenance = {
+                compiler: {
+                    revision: compiler,
+                    inputs: { x: "x" },
+                    outputs: { y: "y" },
+                },
+                toolingRevision: tooling,
+                test262: { revision: plan.test262, files, blobs: {} },
+                tools: { runner: "same" },
+                config: plan.config,
+                filters: plan.filters,
+                settings: { target: platform, ...executionSettings },
+                platform,
+                arch: "x64",
+                node: { version: executionSettings.node },
+                selection: {
+                    hash: digest(JSON.stringify(plan, null, 2) + "\n"),
+                    shards: plan.shards,
+                },
+                selectionHash: identity(cases),
+            };
+            if (incompatible && index === 2)
+                provenance.compiler.revision = "c".repeat(40);
+            const header = {
+                schema: 2,
+                mode: "supported-contract",
+                identity: identity(provenance),
+                cases: cases.length,
+            };
+            const manifest = { header, provenance, cases },
+                events = [];
+            for (const row of cases) {
+                const start = attemptStart(header, row.id, 1);
+                events.push(
+                    start,
+                    attemptFinish(start, {
+                        ...row,
+                        outcome: "pass",
+                        phase: "runtime",
+                        completion: { kind: "normal" },
+                    }),
+                );
+            }
+            if (cancelled && index === 0)
+                events.push(attemptStart(header, cases[0].id, 2));
+            const path = join(
+                root,
+                platform,
+                `shard-${index}`,
+                `t262-${index}.json`,
+            );
+            mkdirSync(path + ".inputs", { recursive: true });
+            atomicJSON(path + ".inputs/manifest.json", manifest);
+            atomicJSON(path, makeReport(manifest, events));
+            writeFileSync(
+                path + ".progress",
+                [
+                    JSON.stringify(header),
+                    ...events.map((e) => JSON.stringify(e)),
+                    "",
+                ].join("\n"),
+            );
+            writeFileSync(
+                join(root, platform, `shard-${index}`, "SHA256SUMS"),
+                ["", ".progress", ".inputs/manifest.json"]
+                    .map(
+                        (suffix) =>
+                            digest(readFileSync(path + suffix)) +
+                            "  " +
+                            `t262-${index}.json` +
+                            suffix,
+                    )
+                    .join("\n") + "\n",
+            );
+        }
+}
+test("hosted gates require full pins, frozen checksum and identical partitions", () => {
+    for (const value of ["main", "v0.46.0", "abc", compiler.toUpperCase()])
+        assert.throws(() => exactSHA(value));
+    assert.equal(exactSHA(compiler), compiler);
+    const plan = fixture(),
+        bytes = Buffer.from(JSON.stringify(plan));
+    assert.deepEqual(checkedPlan(bytes, digest(bytes)), plan);
+    for (const change of [
+        { test262: "main" },
+        { filters: { ...emptyFilters, group: "language" } },
+        { shards: 1000 },
+        { config: {} },
+        { execution: { ...executionSettings, runtimeTimeout: 1 } },
+    ]) {
+        const bad = Buffer.from(JSON.stringify({ ...plan, ...change }));
+        assert.throws(() => checkedPlan(bad, digest(bad)));
+    }
+    assert.throws(() => checkedPlan(bytes, "0".repeat(64)));
+    const parts = Array.from({ length: plan.shards }, (_, i) =>
+        partitionCases(plan.cases, plan, i),
+    );
+    assert.deepEqual(
+        parts
+            .flat()
+            .map((row) => row.id)
+            .sort(),
+        plan.cases.map((row) => row.id).sort(),
+    );
+    assert.throws(() => partitionCases(plan.cases.slice(1), plan, 0));
+    assert.throws(() => partitionCases(plan.cases, plan, 32));
+    const env = {
+        NONA_RUNNER_ENVIRONMENT: "github-hosted",
+        RUNNER_ARCH: "X64",
+    };
+    verifyHosted(env, "linux", "x64");
+    verifyHosted(env, "win32", "x64");
+    assert.throws(() => verifyHosted(env, "linux", "x64", "v27.0.0"));
+    for (const [e, p, a] of [
+        [{}, "linux", "x64"],
+        [{ ...env, NONA_RUNNER_ENVIRONMENT: "self-hosted" }, "linux", "x64"],
+        [env, "darwin", "x64"],
+        [env, "linux", "arm64"],
+    ])
+        assert.throws(() => verifyHosted(e, p, a));
+});
+test("both complete platform inventories reconcile, with Intl outside core counts", (t) => {
+    const root = temporary(t),
+        plan = fixture();
+    store(root, plan);
+    const report = reconcileHosted(root, plan);
+    assert.equal(report.complete, true);
+    assert.equal(report.casesPerPlatform, 64);
+    const intl = JSON.parse(readFileSync(join(root, "linux/intl402.json")));
+    assert.equal(intl.counts.pass, 32);
+});
+for (const condition of ["cancelled", "missing", "incompatible"])
+    test(`${condition} shard evidence never produces a complete audit`, (t) => {
+        const root = temporary(t),
+            plan = fixture();
+        store(root, plan, { [condition]: true });
+        assert.throws(() => reconcileHosted(root, plan));
+    });
+
+test("terminating a bounded child leaves its started attempt incomplete instead of restoring an older pass", (t) => {
+    const root = temporary(t),
+        plan = fixture();
+    store(root, plan);
+    const path = join(root, "linux/shard-0/t262-0.json");
+    const manifest = JSON.parse(readFileSync(path + ".inputs/manifest.json"));
+    const start = attemptStart(manifest.header, manifest.cases[0].id, 2);
+    const child = spawnSync(
+        process.execPath,
+        [
+            "-e",
+            `require('node:fs').appendFileSync(process.argv[1], process.argv[2] + '\\n'); setInterval(function(){}, 1000);`,
+            path + ".progress",
+            JSON.stringify(start),
+        ],
+        { timeout: 500, windowsHide: true },
+    );
+    assert.equal(child.error?.code, "ETIMEDOUT");
+    assert.ok(readFileSync(path + ".progress", "utf8").includes(start.attempt));
+    // Update only the derivative checksum; retain the complete old report.
+    writeFileSync(
+        join(root, "linux/shard-0/SHA256SUMS"),
+        ["", ".progress", ".inputs/manifest.json"]
+            .map(
+                (suffix) =>
+                    digest(readFileSync(path + suffix)) +
+                    "  t262-0.json" +
+                    suffix,
+            )
+            .join("\n") + "\n",
+    );
+    assert.throws(
+        () => reconcileHosted(root, plan),
+        /Incomplete linux coverage/,
+    );
+});
+test("checksums include hidden files and retain raw bytes without rewriting", async (t) => {
+    const root = temporary(t),
+        bytes = Buffer.from([0, 255, 13, 10]);
+    writeFileSync(join(root, ".raw"), bytes);
+    await seal(root);
+    assert.equal(
+        readFileSync(join(root, "SHA256SUMS"), "utf8"),
+        digest(bytes) + "  .raw\n",
+    );
+    assert.deepEqual(readFileSync(join(root, ".raw")), bytes);
+});
+test("artifact recovery rejects expired/missing artifacts and never mixes run attempts", () => {
+    const row = {
+        name: "test262-freeze-123-2",
+        expired: false,
+        size_in_bytes: 1,
+        digest: "sha256:" + "0".repeat(64),
+    };
+    const result = artifactInventory(
+        [row, { ...row, name: "test262-freeze-123-1" }],
+        "123",
+        "2",
+    );
+    assert.equal(result.selected.length, 1);
+    assert.equal(result.missing.length, 130);
+    assert.equal(result.invalid.length, 0);
+    assert.equal(
+        artifactInventory([{ ...row, expired: true }], "123", "2").invalid
+            .length,
+        1,
+    );
+    assert.throws(
+        () => verifyShardArtifacts([row], "123", "2"),
+        /Missing\/invalid raw or coverage artifact/,
+    );
+    const all = artifactInventory([], "123", "2").missing.map((name) => ({
+        ...row,
+        name,
+    }));
+    verifyShardArtifacts(all, "123", "2");
+    assert.throws(
+        () =>
+            verifyShardArtifacts(
+                all.filter(
+                    (item) => item.name !== "test262-shard-win32-0-123-2",
+                ),
+                "123",
+                "2",
+            ),
+        /Missing\/invalid raw/,
+    );
+});
+test("workflow keeps PR validation bounded and execution explicit on literal hosted runners", () => {
+    const workflow = parse(
+        readFileSync(".github/workflows/test262-audit.yml", "utf8"),
+    );
+    assert.equal(workflow.on.workflow_dispatch.inputs.mode.default, "validate");
+    assert.equal(workflow.concurrency["cancel-in-progress"], false);
+    for (const [id, job] of Object.entries(workflow.jobs)) {
+        assert.ok(["ubuntu-24.04", "windows-2025"].includes(job["runs-on"]));
+        const uploads = job.steps.filter(
+            (step) => step.uses === "actions/upload-artifact@v4",
+        );
+        assert.ok(
+            uploads.some(
+                (step) =>
+                    step.if === "always()" &&
+                    step.with["include-hidden-files"] &&
+                    step.with["retention-days"] === 90,
+            ),
+        );
+        assert.ok(
+            job.steps.some(
+                (step) =>
+                    step.env?.NONA_RUNNER_ENVIRONMENT ===
+                    "${{ runner.environment }}",
+            ),
+        );
+        if (id.startsWith("execute-")) {
+            assert.match(job.if, /workflow_dispatch.*execute-candidate/);
+            assert.equal(job.strategy["fail-fast"], false);
+            assert.equal(job.strategy["max-parallel"], 1);
+            assert.equal(job.strategy.matrix.shard.length, 32);
+            assert.equal(job.needs, "freeze");
+        }
+    }
+    assert.match(
+        workflow.jobs["validate-linux"].steps
+            .map((step) => step.run)
+            .join("\n"),
+        /npm --prefix site run build/,
+    );
+    assert.match(workflow.jobs.reconcile.if, /always\(\)/);
+});
+test("bounded Node controls retain script/module phase and ordered identity observations", (t) => {
+    const root = temporary(t),
+        results = {};
+    for (const row of witnessCases) {
+        const { prelude, source } = witnessSource(row);
+        const file = join(
+            root,
+            row.id + (row.mode === "module" ? ".mjs" : ".js"),
+        );
+        writeFileSync(file, prelude + source);
+        const result = spawnSync(
+            process.execPath,
+            row.mode === "module"
+                ? [file]
+                : [
+                      "-e",
+                      "require('node:vm').runInThisContext(require('node:fs').readFileSync(process.argv[1],'utf8'));",
+                      file,
+                  ],
+            { encoding: "utf8", timeout: 5000, windowsHide: true },
+        );
+        if (row.expectedPhase === "parse") {
+            assert.match(result.stderr, /SyntaxError/);
+            assert.notEqual(result.status, 0);
+            continue;
+        }
+        const actual = observation(result);
+        assert.deepEqual(actual.completion, row.expectedCompletion, row.id);
+        assert.ok(actual.identity.every(Boolean), row.id);
+        results[row.id] = actual;
+    }
+    assert.deepEqual(results["getter-other-receiver"].effects, ["get:other"]);
+    assert.deepEqual(results["findLast-sparse"].effects, [
+        "1:undefined:false",
+        "0:1:true",
+    ]);
+    assert.deepEqual(results["findLast-dense"].effects, [
+        "1:undefined:true",
+        "0:1:true",
+    ]);
+    assert.deepEqual(results["regexp-indices"].effects, [
+        "named=7",
+        "numbered=8",
+        "next=1",
+    ]);
+    assert.deepEqual(results["runtime-throw"].effects, ["before"]);
+});

@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Add a gated hosted Test262 audit workflow with frozen candidate selections,
+  bounded validation and sharding, cross-platform coverage reconciliation,
+  separate Intl reports, original-artifact recovery and a bounded Node/native
+  witness appendix outside Test262 totals. Full v0.46.0 candidate execution and
+  measured publication remain deferred; this is partial work
+  ([#739](https://github.com/nona-friends/nona/issues/739)).
+
 - Make Test262 audit reports coverage-accountable with immutable inventories,
   explicit retained attempts, atomic snapshots, separate infrastructure failures,
   evidence-backed classifications and equivalent-identity comparisons. Preserve
