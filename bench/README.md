@@ -36,7 +36,7 @@ The larger size is not yet calibrated against VI Toolkit's unavailable graph.
 
 ## Public class field definition baseline (#746)
 
-[`class-fields.mjs`](class-fields.mjs) measures the existing field definition
+[`class-fields.mjs`](class-fields.mjs) measures public field definition
 path on Windows and Linux x64. Each case has its own executable and construction
 site. The driver runs all builds and executions serially, with a 60-second
 timeout per execution. Build the checkout with Node 26 before measuring:
@@ -47,9 +47,9 @@ npm run build
 # Short smoke, suitable for the owner's PC:
 node bench/class-fields.mjs --smoke --out=bench/results/fields-smoke
 node bench/class-fields.mjs --smoke --diagnostics --out=bench/results/fields-smoke-counted
-# Full baseline on a hosted runner:
-node bench/class-fields.mjs --out=bench/results/fields-baseline
-node bench/class-fields.mjs --diagnostics --out=bench/results/fields-baseline-counted
+# Full candidate on a hosted runner:
+node bench/class-fields.mjs --out=bench/results/fields-candidate
+node bench/class-fields.mjs --diagnostics --out=bench/results/fields-candidate-counted
 ```
 
 Use a new output directory for every invocation. Select a subset with
@@ -95,18 +95,30 @@ medians, executable bytes and hashes, source commit and compiler/driver hashes,
 platform, CPU, Node version and hosted run ID when available. All sample
 checksums and exit statuses must pass and `complete` must be true for the
 selected case list. Keep timing and diagnostic receipts
-together when comparing the eventual candidate to this baseline, and run
+together when comparing a candidate to this baseline, and run
 both revisions on the same hosted OS/runner configuration.
 
-At this baseline every public field goes through the existing
-`Object.defineProperty` path. There is no field-transition hit counter yet.
-Computed/symbol keys, private names and proxies exercise ineligible paths for
-the proposed optimization. The candidate must measure hits and actual fallback
-reasons separately from timing, including the overhead of these cases.
+At the baseline every public instance field went through `rt.defineField`
+and the generic own-property descriptor path. The candidate uses
+[guarded transitions](../docs/object-model.md#public-instance-field-definitions)
+for eligible sites. Diagnostic builds collect per-site field counters through
+`propertyCache.diagnostics` and retain stderr. Transition totals include both
+the warm-up and counted batch. The driver checks the precise number of cold
+misses, hits and proxy bypasses. Computed and private fields have no sites.
+Code size uses PE `.text` virtual bytes or ELF executable segment file bytes.
+Cache bytes sum only field records, including counter words in diagnostic builds.
+
+The [class field workflow](../.github/workflows/class-fields.yml) runs the
+class and shape tests on hosted Ubuntu and Windows with normal execution
+and GC stress. It builds the baseline compiler pinned below, copies the
+candidate driver into that checkout and passes `--baseline` for its two runs.
+It retains both compilers' timing and diagnostic directories as artifacts.
+Compare the same host's complete reports with matching generated input hashes.
+
 The semantic fixtures in `tests/class-fields.test.ts` and `tests/shapes.test.ts`
 check warmed sites against Node with and without GC stress. In particular, an
 initializer can change the receiver, define its current or a later property,
-prevent extensions, throw or reenter construction. Any future transition guard
+prevent extensions, throw or reenter construction. Each transition guard
 must validate the actual post-initializer receiver/shape, extensibility and
 the own-property attributes before defining a field, and fall back with the
 already evaluated value. Inherited setters must be bypassed. Dictionary
@@ -142,6 +154,49 @@ separate counted batch.
 | fresh        |         693.8, 556.2 |              625.0 |                    5 |                1543680 |            832 |
 | fresh-empty  |          81.2, 118.8 |              100.0 |                    1 |                1542144 |              0 |
 | allocation   |           62.5, 59.4 |               60.9 |                    1 |                1540096 |              0 |
+
+### Guarded field transitions, local smoke (2026-12-20 UTC)
+
+The Windows host, Node version and batch sizes match the baseline above.
+The candidate was measured over `9642d846` with the implementation in the
+working tree. Compiler source SHA-256
+`de8cfb102555cb7e080704f8aad836abcd8631c6e6b4b3354586e294dccbe7f9`,
+driver SHA-256
+`a749ba660bfb99023ba932c9712cb97404b9027826ccabc250ebf162df13f9dc`.
+All four reports completed with matching generated input hashes and passing
+checksums. Times are median ns/instance, allocations are per instance and
+sizes are uninstrumented candidate bytes. Text deltas use the original
+baseline executables. The two short timing samples per case on a shared
+machine cannot establish a reliable speedup or regression.
+
+| Case         | Baseline ns | Candidate ns |   Δ ns | Allocations |  PE .text (Δ) | PE file | Field caches |
+| ------------ | ----------: | -----------: | -----: | ----------: | ------------: | ------: | -----------: |
+| stable       |       981.2 |        285.9 | -695.3 |       8 → 3 | 917749 (+640) | 1553408 |          128 |
+| stable-empty |       204.7 |        217.2 |   12.5 |       2 → 2 | 916933 (+624) | 1551360 |            0 |
+| mixed        |       865.6 |        290.6 | -575.0 |       8 → 3 | 919253 (+640) | 1555456 |          128 |
+| mixed-empty  |       203.1 |        156.2 |  -46.9 |       2 → 2 | 918437 (+624) | 1553408 |            0 |
+| computed     |       762.5 |        781.3 |   18.8 |       8 → 8 | 919173 (+624) | 1554432 |            0 |
+| private      |      1442.2 |       1007.8 | -434.4 |       6 → 6 | 938533 (+624) | 1588736 |            0 |
+| proxy        |     12260.9 |      12632.8 |  371.9 |     52 → 52 | 923605 (+640) | 1564672 |          128 |
+| proxy-empty  |       132.8 |        165.6 |   32.8 |       2 → 2 | 922789 (+624) | 1563136 |            0 |
+| fresh        |       625.0 |        160.9 | -464.1 |       5 → 1 | 912533 (+640) | 1544192 |          128 |
+| fresh-empty  |       100.0 |         79.7 |  -20.3 |       1 → 1 | 911621 (+624) | 1542656 |            0 |
+| allocation   |        60.9 |         62.5 |    1.6 |       1 → 1 | 910773 (+624) | 1540608 |            0 |
+
+Subtracting matched empty constructors estimates four-field initialization
+at 776.6 → 68.7 ns for stable order, 662.5 → 134.4 ns for mixed order and
+525.0 → 81.3 ns for fresh instances. Empty constructor cost above literal
+allocation was 39.1 → 17.2 ns. Replacement receivers need one extra
+allocation for out-of-line slots. Fresh instances fit all four fields inline.
+
+Across 64 constructions per diagnostic case, stable and fresh each recorded
+252 hits and four misses. Mixed recorded 248 hits and eight misses. Each
+site learned both incoming shapes. There were no other misses or fallbacks
+except 256 exotic receiver bypasses for proxies. Those sites still pay the
+guard and four 32-byte records. Computed and private cases paid only the
+shared 624-byte text increase, with no field records or probes. All three
+ineligible cases kept their allocation counts. Diagnostic builds enlarged
+the four records from 128 to 384 bytes in total.
 
 ## Focused call-cost matrix (#716)
 

@@ -1,4 +1,4 @@
-// Bounded serial field-definition baseline (#746). Build first.
+// Bounded serial field-definition comparison (#746). Build first.
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -12,6 +12,8 @@ import { linkPe } from "../dist/src/backend/pe/writer.js";
 import { linkLinux } from "../dist/src/backend/linux/index.js";
 import { requireHostTarget } from "../dist/src/target.js";
 import { RuntimeBuilder } from "../dist/src/runtime/abi.js";
+import * as propertyCache from "../dist/src/runtime/property-cache.js";
+import { textSize } from "./calls/image-size.mjs";
 import { prependFunctionBuiltin } from "../dist/src/runtime/function-builtin.js";
 import {
     countGuiAllocations,
@@ -23,6 +25,12 @@ const option = (name) =>
     args.find((a) => a.startsWith(name + "="))?.slice(name.length + 1);
 const smoke = args.includes("--smoke");
 const diagnostics = args.includes("--diagnostics");
+// The hosted comparison copies this driver to the pre-transition compiler.
+const baseline = args.includes("--baseline");
+if (baseline !== (propertyCache.fieldCacheEvents === undefined))
+    throw new Error(
+        "--baseline requires the pre-transition compiler and vice versa",
+    );
 const instances = smoke ? 32 : 10000;
 const trials = smoke ? 2 : 7;
 const target = requireHostTarget();
@@ -135,6 +143,7 @@ function build(source, fileName) {
     const program = generate(ir, {
         link: requestLink(usage, []),
         gcStress: false,
+        propertyCache: { diagnostics },
     });
     if (diagnostics) {
         // Reuse the test-only completed-allocation wrappers. The native
@@ -158,7 +167,38 @@ function build(source, fileName) {
             a.storesd({ base: "rcx", disp: 8 }, "xmm0");
         });
     }
-    return target === "win32-x64" ? linkPe(program) : linkLinux(program, "x64");
+    const fieldCacheBytes = program.fragments
+        .filter((f) => /^fc\.\d+$/.test(f.name))
+        .reduce((sum, f) => sum + f.bytes.length, 0);
+    const image =
+        target === "win32-x64" ? linkPe(program) : linkLinux(program, "x64");
+    return { image, fieldCacheBytes };
+}
+
+// Exit counters include the warm-up and one counted batch. The field sites
+// in these fixtures execute exactly once per public field per construction.
+function transitionCounts(fixture, stderr) {
+    const counts = Object.fromEntries(
+        propertyCache.fieldCacheEvents.map((e) => [e, 0]),
+    );
+    for (const line of stderr.split(/\r?\n/)) {
+        const match = /^\s*(\d+)\s+ic fc\.\d+ .* (\w+)$/.exec(line);
+        if (match) counts[match[2]] += Number(match[1]);
+    }
+    const total = fixture.fields === "public" ? 2 * instances * 4 : 0;
+    const expectedMisses = fixture.incoming === "mixed" ? 8 : 4;
+    const exotic = fixture.incoming === "proxy" ? total : 0;
+    const misses = total && !exotic ? expectedMisses : 0;
+    if (
+        counts.hit !== total - exotic - misses ||
+        counts.miss !== misses ||
+        counts.exotic !== exotic ||
+        Object.values(counts).reduce((a, b) => a + b, 0) !== total
+    )
+        throw new Error(
+            fixture.name + ": unexpected transitions " + JSON.stringify(counts),
+        );
+    return counts;
 }
 
 function git(...args) {
@@ -191,6 +231,7 @@ const report = {
     node: process.version,
     workflowRun: process.env.GITHUB_RUN_ID ?? null,
     smoke,
+    baseline,
     diagnostics,
     instances,
     trials: diagnostics ? 1 : trials,
@@ -213,7 +254,7 @@ for (const fixture of cases.filter((c) => selected.includes(c.name))) {
         fixture.name + (target === "win32-x64" ? ".exe" : ""),
     );
     writeFileSync(input, source);
-    const image = build(source, input);
+    const { image, fieldCacheBytes } = build(source, input);
     writeFileSync(executable, image);
     if (target !== "win32-x64") chmodSync(executable, 0o755);
     const run = spawnSync(executable, [], {
@@ -279,6 +320,12 @@ for (const fixture of cases.filter((c) => selected.includes(c.name))) {
         ...fixture,
         sourceSha256: sha256(source),
         executableBytes: image.length,
+        text: textSize(Buffer.from(image)),
+        fieldCacheBytes,
+        transitionsIncludingWarmup:
+            diagnostics && !baseline
+                ? transitionCounts(fixture, run.stderr)
+                : null,
         executableSha256: sha256(image),
         samples,
         medianNsPerInstance: diagnostics ? null : median,
@@ -290,6 +337,9 @@ for (const fixture of cases.filter((c) => selected.includes(c.name))) {
         JSON.stringify({
             name: fixture.name,
             bytes: row.executableBytes,
+            textBytes: row.text.bytes,
+            fieldCacheBytes,
+            transitions: row.transitionsIncludingWarmup,
             nsPerInstance: row.medianNsPerInstance,
             allocationsPerInstance: row.medianAllocationsPerInstance,
         }),

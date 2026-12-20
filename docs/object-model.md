@@ -129,6 +129,42 @@ only marks their keys.
   miss.
 - A shape has at most 128 properties; a program has at most 2^20 shapes.
 
+## Public instance field definitions
+
+For a noncomputed public instance field with a literal string accepted by
+[`cacheableName`](../src/shape-limits.ts), lowering marks the `defineField`
+operation with the name. Empty names, names starting with a digit, `length`,
+`__proto__`, computed keys (even constant expressions), private elements and
+static elements keep their existing paths. The initializer runs once, with
+the same inferred name as before. A throw prevents the definition.
+
+After evaluation, `rt.defineFieldCached` checks the actual receiver, including
+any replacement returned by `super()`. It requires an extensible kind-zero
+object with a nonzero shape. Each site holds two pairs of source and child
+shapes (32 bytes total). On a miss, `rt.shapeLookup` must find the key absent
+before `rt.shapeTransition` can supply a child. A successful fill displaces
+the oldest pair. The site's fixed name and ordinary writable, enumerable,
+configurable attributes make the exact source shape sufficient for a hit.
+Existing own properties, failed transitions and failed guards go through
+`rt.defineField` with the computed value, preserving descriptor checks,
+proxy traps and exceptions. Neither path invokes an inherited setter.
+
+The pairs refer only to permanent shapes. A changed shape must match another
+pair or be checked again. Materialization prevents hits, and extensibility
+is checked even on a match. Prototype changes and collection cannot change
+own-key absence on a shape. Adding a field still calls `bumpEpochIfPrototype`
+to invalidate reads through this object. The helper roots its inputs while
+`rt.shapeInstall` stores the value before publishing the child. This is the
+same slot growth and constructor root policy used by `rt.shapeAddProperty`.
+
+With `propertyCache.diagnostics`, field sites report `ic fc.*` counters at
+exit. A miss counts a shaped probe that found neither pair. The `own` and
+`transitionLimit` fallbacks also count as misses. Other fallback reasons
+precede the probe. Production records omit counters and site descriptions.
+See the [class field tests](../tests/class-fields.test.ts),
+[shape regressions](../tests/shapes.test.ts) and
+[benchmark](../bench/README.md#public-class-field-definition-baseline-746).
+
 ## Leaving shaped mode
 
 `rt.shapeMaterialize` turns a shaped object into a dictionary object with the

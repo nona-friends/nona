@@ -1,4 +1,4 @@
-import { appendReadCache } from "./read-cache-report.js";
+import { appendPropertyCache } from "./read-cache-report.js";
 import type { ReadCacheOptions } from "../../runtime/read-cache-layout.js";
 import { createAssembler } from "../machine/context.js";
 import {
@@ -1927,7 +1927,7 @@ export function emitFunction(context: EmitContext, fn: FunctionIR): void {
                 case "superGet":
                     // `super.name` with a literal name: a per-site inline cache like `object.name`.
                     if (op.keyName !== undefined && cacheableName(op.keyName)) {
-                        const cache = appendReadCache(
+                        const cache = appendPropertyCache(
                             context,
                             fn,
                             block.id,
@@ -2424,7 +2424,7 @@ export function emitFunction(context: EmitContext, fn: FunctionIR): void {
                         cacheableName(op.keyName)
                     ) {
                         // The callee of a method call gets a record with method entries.
-                        const cache = appendReadCache(
+                        const cache = appendPropertyCache(
                             context,
                             fn,
                             block.id,
@@ -2458,7 +2458,7 @@ export function emitFunction(context: EmitContext, fn: FunctionIR): void {
                         break;
                     }
                     if (op.operation === "get" && op.keyName === "length") {
-                        const cache = appendReadCache(
+                        const cache = appendPropertyCache(
                             context,
                             fn,
                             block.id,
@@ -2546,7 +2546,17 @@ export function emitFunction(context: EmitContext, fn: FunctionIR): void {
                     pointer("rcx", op.object);
                     pointer("rdx", op.key);
                     pointer("r8", op.source);
-                    a.call("rt.defineField");
+                    if (op.keyName !== undefined) {
+                        const cache = appendPropertyCache(
+                            context,
+                            fn,
+                            block.id,
+                            index,
+                            op,
+                        );
+                        a.lea("r9", { rip: cache });
+                        a.call("rt.defineFieldCached");
+                    } else a.call("rt.defineField");
                     break;
                 case "defineDataProperty":
                     pointer("rcx", op.object);

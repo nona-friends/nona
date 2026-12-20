@@ -1,14 +1,18 @@
 import type { NamedFragment, NativeProgram } from "../machine/model.js";
 import type { FunctionIR } from "../../ir/model.js";
 import {
+    FieldCacheLayout,
+    fieldCacheEvents,
+} from "../../runtime/property-cache.js";
+import {
     readCacheEvents,
     readCacheLayout,
     methodCacheLayout,
     type ReadCacheOptions,
 } from "../../runtime/read-cache-layout.js";
 
-/** All read kinds share the same layout, including length and super sites. */
-export function appendReadCache(
+/** Per-site records and optional attribution for reads and field definitions. */
+export function appendPropertyCache(
     context: {
         fragments: NamedFragment[];
         options: { propertyCache?: ReadCacheOptions };
@@ -19,6 +23,7 @@ export function appendReadCache(
     block: number,
     index: number,
     op: {
+        kind: string;
         keyName?: string;
         sourceOffset?: number;
         sourceScript?: number;
@@ -26,15 +31,19 @@ export function appendReadCache(
     },
 ): string {
     const options = context.options.propertyCache;
-    const cache = "ic." + context.fragments.length;
+    const field = op.kind === "defineField";
+    const cache = (field ? "fc." : "ic.") + context.fragments.length;
     context.fragments.push({
         name: cache,
         section: ".data",
         alignment: 8,
         bytes: new Uint8Array(
-            op.method
-                ? methodCacheLayout(options).size
-                : readCacheLayout(options).size,
+            field
+                ? FieldCacheLayout.size +
+                      (options?.diagnostics ? fieldCacheEvents.length * 8 : 0)
+                : op.method
+                  ? methodCacheLayout(options).size
+                  : readCacheLayout(options).size,
         ),
         fixups: [],
         symbols: {},
@@ -47,15 +56,19 @@ export function appendReadCache(
               "<script>";
         const location = `${source}:${op.sourceOffset ?? fn.origin?.start ?? 0}`;
         const site = `${location} fn=${fn.id} b=${block} op=${index} key=${op.keyName}`;
-        context.fragments.push(readCacheMetadata(cache, site));
+        context.fragments.push(cacheMetadata(cache, site, field));
     }
     return cache;
 }
 
 /** Metadata is kept out of production images; it names the actual emitted site. */
-export function readCacheMetadata(cache: string, site: string): NamedFragment {
+function cacheMetadata(
+    cache: string,
+    site: string,
+    field: boolean,
+): NamedFragment {
     return {
-        name: cache + ".read-site",
+        name: cache + (field ? ".field-site" : ".read-site"),
         // Realm cloning follows .data records; this diagnostic-only descriptor
         // must be cloned with the cache it describes, even without fixups.
         section: ".data",
@@ -75,8 +88,16 @@ export function addReadCacheReport(
     const table = program.fragments.find(
         (f) => f.name === "rt.callStatsTable",
     )!;
-    const sites = program.fragments.filter((f) =>
-        f.name.endsWith(".read-site"),
+    const sites = program.fragments.filter(
+        (f) => f.name.endsWith(".read-site") || f.name.endsWith(".field-site"),
+    );
+    const count = sites.reduce(
+        (n, site) =>
+            n +
+            (site.name.endsWith(".field-site")
+                ? fieldCacheEvents.length
+                : readCacheEvents.length),
+        0,
     );
     const oldCount = Number(
         new DataView(table.bytes.buffer, table.bytes.byteOffset).getBigUint64(
@@ -84,25 +105,24 @@ export function addReadCacheReport(
             true,
         ),
     );
-    const bytes = new Uint8Array(
-        table.bytes.length + sites.length * readCacheEvents.length * 16,
-    );
+    const bytes = new Uint8Array(table.bytes.length + count * 16);
     bytes.set(table.bytes);
-    new DataView(bytes.buffer).setBigUint64(
-        0,
-        BigInt(oldCount + sites.length * readCacheEvents.length),
-        true,
-    );
+    new DataView(bytes.buffer).setBigUint64(0, BigInt(oldCount + count), true);
     let index = oldCount;
     for (const meta of sites) {
-        const cache = meta.name.slice(0, -".read-site".length);
+        const field = meta.name.endsWith(".field-site");
+        const cache = meta.name.slice(0, meta.name.lastIndexOf("."));
+        const events = field ? fieldCacheEvents : readCacheEvents;
+        const diagnostic = field
+            ? FieldCacheLayout.size
+            : readCacheLayout(options).diagnostic;
         // Keep the full source in metadata, but leave room for the event suffix
         // in the exit printer's 256-byte name limit, even on long Windows paths.
         const site =
             meta.bytes.length > 190
                 ? "..." + new TextDecoder().decode(meta.bytes.slice(-190))
                 : new TextDecoder().decode(meta.bytes);
-        for (const [eventIndex, event] of readCacheEvents.entries()) {
+        for (const [eventIndex, event] of events.entries()) {
             const name = `ic.report.${index}`;
             const text = new TextEncoder().encode(
                 `ic ${cache} ${site} ${event}`,
@@ -133,8 +153,7 @@ export function addReadCacheReport(
                     offset: 16 + index * 16,
                     kind: "va64",
                     target: cache,
-                    addend:
-                        readCacheLayout(options).diagnostic + eventIndex * 8,
+                    addend: diagnostic + eventIndex * 8,
                 },
             );
             index++;

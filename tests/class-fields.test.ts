@@ -1,6 +1,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { compile } from "../src/compiler.js";
+import { compile, compileToIR } from "../src/compiler.js";
+import { generate } from "../src/backend/x64/codegen.js";
+import { hostTarget } from "./helpers/program.js";
+import { runNative } from "./helpers/native.js";
 import { runOnHost } from "./helpers/host.js";
 import { runOracle } from "./helpers/oracle.js";
 
@@ -127,6 +130,97 @@ try { class Bad { static [(() => 'prototype')()] = 1; } } catch (e) { console.lo
 const fromExpression = class { static self = this; };
 console.log(fromExpression.self === fromExpression);
 `));
+
+test("only supported literal instance names get production field caches", () => {
+    const ir = compileToIR(`
+        class Example {
+            plain; "quoted-name"; ["computed"]; 7; ""; "1start"; length;
+            __proto__; #secret; static other; static { this.extra = 1; }
+        }
+        new Example();
+    `);
+    const names = ir.functions.flatMap((fn) =>
+        fn.blocks.flatMap((block) =>
+            block.operations.flatMap((op) =>
+                op.kind === "defineField" && op.keyName !== undefined
+                    ? [op.keyName]
+                    : [],
+            ),
+        ),
+    );
+    assert.deepEqual(names, ["plain", "quoted-name"]);
+    const program = generate(ir);
+    const records = program.fragments.filter((f) => f.name.startsWith("fc."));
+    assert.deepEqual(
+        records.map((f) => f.bytes.length),
+        [32, 32],
+    );
+    assert.ok(records.every((f) => !f.fixups.length && !f.bytes.some(Boolean)));
+});
+
+for (const gcStress of [false, true])
+    test(`field transitions check the post-initializer shape (gcStress=${gcStress})`, () => {
+        const source = `
+let calls = 0, mode = 0;
+class Base { constructor(o) { return o; } }
+class Subject extends Base {
+    probe = initialize(this);
+}
+function initialize(o) {
+    calls++;
+    if (mode === 1) o.probe = 0;
+    if (mode === 2) Object.preventExtensions(o);
+    if (mode === 3) Object.defineProperty(o, 'probe', {value: 1});
+    return {calls};
+}
+function run(o, next) {
+    mode = next;
+    try { console.log(new Subject(o) === o, o.probe.calls); }
+    catch (e) { console.log(e.constructor.name, calls); }
+}
+// Force growth on both hits and misses with a newly allocated field value.
+function receiver(x) {
+    return x ? {a: 0, b: 0, c: 0, x: 1} : {a: 0, b: 0, c: 0, y: 2};
+}
+for (let i = 0; i < 6; i++) run(receiver(i % 2), 0);
+for (let i = 1; i <= 3; i++) run(receiver(true), i);
+run(new Proxy({}, {}), 0);
+const full = {};
+for (let i = 0; i < 128; i++) full['p' + i] = i;
+run(full, 0);
+run(receiver(false), 0);
+`;
+        const result = compile(source, {
+            fileName: "field-transitions.js",
+            target: hostTarget,
+            gcStress,
+            propertyCache: { diagnostics: true },
+        });
+        assert.ok(
+            result.ok,
+            result.ok ? "" : JSON.stringify(result.diagnostics),
+        );
+        const run = runNative(result.image, 180000);
+        assert.equal(run.error, undefined);
+        assert.equal(run.status, 0, run.stderr.toString());
+        assert.equal(run.stdout.toString(), runOracle(source).stdout);
+        const events: Record<string, number> = {};
+        for (const line of run.stderr.toString().split(/\r?\n/)) {
+            const match = /^\s*(\d+)\s+ic fc\.\d+ .* key=probe (\w+)$/.exec(
+                line,
+            );
+            if (match) events[match[2]!] = Number(match[1]);
+        }
+        assert.deepEqual(events, {
+            hit: 5,
+            miss: 4,
+            own: 1,
+            nonExtensible: 1,
+            dictionary: 1,
+            exotic: 1,
+            transitionLimit: 1,
+        });
+    });
 
 const warmFieldCases = [
     [

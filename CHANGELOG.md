@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Cache shape transitions for eligible public instance fields while preserving
+  own-property definition semantics and initializer order
+  ([#746](https://github.com/nona-friends/nona/issues/746)).
+
 - Stabilize the fetch memory CI witness across allocator startup growth without
   changing its growth limit or retain-all control. Synchronize GTK file-filter
   navigation with popup visibility and verify the selected label. Allow bounded
