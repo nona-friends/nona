@@ -7,7 +7,10 @@
   separate startup/runtime/RSS/compiler observations and versioned raw receipts.
   Extend it with equivalent dynamic/precomputed HTTP controls, isolated allocation
   diagnostics, excluded warm-ups and hosted native probe validation; keep short
-  HTTP p99 observational and unsupported GC pause telemetry explicitly unavailable
+  HTTP p99 observational and unsupported GC pause telemetry explicitly unavailable.
+  Add conservative process-pair confidence intervals, explicit per-metric
+  regression/improvement/inconclusive/unavailable reporting and an isolated
+  synthetic slowdown fixture; preserve non-gating performance findings
   ([#741](https://github.com/nona-friends/nona/issues/741)).
 
 - Fuse eligible dense Number `map` → `filter` → `reduce` pipelines after a

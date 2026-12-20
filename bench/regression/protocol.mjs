@@ -1,4 +1,6 @@
 import { summarize } from "../lib/stats.mjs";
+import { compareSamples } from "./comparison.mjs";
+export { compareSamples } from "./comparison.mjs";
 
 export const schemaVersion = 1;
 export const profiles = Object.freeze({
@@ -201,8 +203,8 @@ export function unavailable(result) {
     );
 }
 
-// Step 1 describes paired observations only. Statistical decisions belong to
-// the later confidence/calibration step; missing or failed pairs stay visible.
+// Keep the original descriptive groups for raw-contract consumers. Independent
+// process-level statistical decisions live in the separate comparisons block.
 export function summarizeSamples(samples) {
     const groups = new Map();
     const pairs = new Map();
@@ -296,5 +298,6 @@ export function summarizeSamples(samples) {
             [...pairs.values()].every((pair) => pair.records.length === 2) &&
             samples.every((s) => s.ok || unavailable(s)),
         groups: [...groups.values()],
+        comparisons: compareSamples(samples),
     };
 }

@@ -411,6 +411,7 @@ function driverProvenance() {
     const files = [
         "bench/regression/run.mjs",
         "bench/regression/protocol.mjs",
+        "bench/regression/comparison.mjs",
         "bench/regression/workloads.mjs",
         "bench/regression/http.mjs",
         "bench/regression/diagnostic.mjs",

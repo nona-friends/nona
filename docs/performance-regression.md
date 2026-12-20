@@ -2,10 +2,10 @@
 
 The reporting driver for [#741](https://github.com/nona-friends/nona/issues/741)
 is `bench/regression/run.mjs`. It establishes the process/compiler measurement
-contract, including paired HTTP workloads and isolated allocation diagnostics,
-for later confidence and hosted reporting work. It
-does not declare an improvement or a regression. Every group currently reports
-`confidence: "not-assessed"` and `verdict: "inconclusive"`.
+contract, including paired HTTP workloads and isolated allocation diagnostics.
+`bench/regression/comparison.mjs` consumes that raw contract and adds independent
+process-pair confidence decisions. Hosted workflow integration and calibration
+remain separate work. Performance findings are reporting-only.
 
 ## Inputs and execution
 
@@ -176,8 +176,9 @@ The orchestrator supplies these artifacts to future comparisons/reporting:
   records are nested and retain their excluded warm-ups.
 - `summary.json`: expected/recorded plan counts, completeness, failures and
   paired medians/min/max/quartiles. A pair contributes only when both revisions
-  succeeded. Missing telemetry remains null. Statistical confidence and
-  regression decisions are intentionally deferred.
+  succeeded. Missing telemetry remains null. The legacy descriptive `groups`
+  retain their unassessed confidence/verdict fields for compatibility; the new
+  `comparisons.metrics` block supplies the per-metric decisions described below.
 - Per-attempt directories: `started.json`, `result.json`, complete `stdout.txt`
   and `stderr.txt`; RSS attempts retain the existing supervisor's configuration,
   status/signal, interrupted/error/timeout fields and descendant cleanup receipts.
@@ -197,7 +198,7 @@ failures cannot turn into an improvement by disappearing from a ratio.
 Local verification stays small and serial, with no native bootstrap:
 
 ```sh
-node --test --test-concurrency=1 tests/performance-regression-runner.test.ts tests/performance-regression-http.test.ts
+node --test --test-concurrency=1 tests/performance-regression-comparison.test.ts tests/performance-regression-runner.test.ts tests/performance-regression-http.test.ts
 ```
 
 These tests exercise small Node subprocesses and deterministic adapters for
@@ -212,4 +213,90 @@ pass. These tests require Linux x64, `GITHUB_ACTIONS=true` and
 `RUNNER_ENVIRONMENT=github-hosted`; local runs skip them. Native images and raw
 receipts remain under `work/regression-native-*` and are uploaded as
 `regression-native-validation-<commit>`. This validates the adapter, without
-introducing confidence decisions, scheduled comparisons or calibrated gates.
+introducing scheduled comparisons or calibrated gates.
+
+## Confidence-aware reporting contract
+
+`compareSamples(samples)` (also exported by `protocol.mjs`) returns reporting
+configuration, `metrics`, `controls`, separate raw `diagnostics` and separate
+`firstInvocations`. `summarizeSamples` adds it as `comparisons` in `summary.json`.
+Each metric records paired base/candidate medians, quartiles, min/max, independent
+sample counts, per-pair percentage changes, excluded pairs with original receipts,
+order-stratified changes, confidence interval, reasons and one of `regression`,
+`improvement`, `inconclusive` or `unavailable`. An unavailable outcome means no
+usable paired metric; `failed` and excluded receipts distinguish execution
+failure from unsupported telemetry. Neither is an improvement.
+
+Grouping preserves workload, measurement kind and cache condition. Changes are
+`100 * (candidate / base - 1)`, so positive changes indicate slower runtime,
+larger images or higher RSS; negative throughput changes indicate regressions.
+Provisional thresholds are runtime/startup 10%, compiler 15%, RSS 10%, size 5%,
+throughput 10% and HTTP p99 15%. Improvements require the same magnitude in the
+opposite direction. HTTP p50/p95 have no configured threshold; they and short
+HTTP p99 always remain observational and cannot confirm performance findings.
+
+The comparator uses a deterministic, distribution-free binomial order-statistic
+interval for the median paired percentage change with at least 95% coverage.
+Its independence assumption concerns process pairs, not requests, phase timers
+or inner iterations. Repeated inner iterations are reduced to one median per
+process before pairing; their counts are disclosed separately. Warm-ups and
+instrumented diagnostics never contribute. At least six independent pairs are
+needed for a finite interval, with at least three pairs in each revision order.
+The existing PR profile has only three runtime/HTTP pairs, and even the full
+profile has only three build pairs and one RSS/repeated-process pair: those
+measurements remain descriptive/inconclusive. This step does not increase runs.
+
+The entire confidence interval must exceed the provisional threshold to confirm
+a change. Timing endpoints are widened by `resolutionMs` on each receipt, with
+a conservative 1 ms default for outer and phase timers. Zero baselines and
+intervals below timer resolution cannot establish a relative change. Unknown or
+inconsistent pair/order metadata, missing/duplicate/failed metric pairs, fewer
+than three pairs per order, or order-stratum median changes differing by more
+than the threshold force an inconclusive outcome even if other pairs look good.
+An absent metric is unavailable; it is never substituted with zero. These guards
+do not establish shared-runner stability. Intervals are per metric, unadjusted
+for multiple comparisons, and do not establish experiment-wide confidence or
+causality. Reporting thresholds and the order-effect guard need hosted calibration.
+
+Controls expose absolute log-scan capture/replaceAll changes, Acorn/monomorphic
+changes, HTTP JSON/precomputed-byte changes, startup and executable size. Missing
+control coverage stays visible. No normalized score can conceal a slowdown
+shared by sensitive and control workloads. First launches remain separate raw
+observations identified by their parent build; they are never pooled with
+fresh-process or repeated-process inference. Instrumented allocations and
+unavailable GC pauses stay in the separate diagnostic receipts.
+
+`renderComparisonMarkdown(report)` accepts a complete `summary.json` or the
+comparison block. It renders medians/IQR, counts, paired changes, intervals,
+thresholds, explicit outcomes/reasons and controls. A full report includes links
+to the exact revision SHAs. It does not write to GitHub or change exit status;
+the runner's existing correctness, health, coverage and cleanup checks still own
+nonzero exits. Workflow summary publication and artifact upload are later work.
+
+## Isolated synthetic validation
+
+The deterministic receipt fixture exercises comparison, report rendering, raw
+evidence and non-gating exits locally without running native workloads:
+
+```sh
+node bench/regression/synthetic.mjs --mode slowdown --out work/synthetic-slowdown
+node bench/regression/synthetic.mjs --mode unchanged --out work/synthetic-unchanged
+node bench/regression/synthetic.mjs --mode failure --out work/synthetic-failure
+```
+
+Every command requires a new directory and preserves `samples.jsonl`,
+`summary.json` and `summary.md`. The first two exit zero, including a detected
+regression. `failure` retains a synthetic correctness error and exits nonzero.
+Deterministic fixture receipts are labelled `source: deterministic-receipts`;
+they are detector tests, not measured performance evidence.
+
+On a GitHub-hosted runner only, append `--hosted` to exercise actual supervised
+child processes. The isolated `fixtures/synthetic-workload.mjs` waits 250 ms
+normally and 750 ms for candidate slowdown, preserving the same checksum. Nine
+independent pairs reverse revision order. No ordinary benchmark, compiler flag
+or production input is modified, and no CPU-intensive spin is used. Actual
+process receipts/stdout/stderr/cleanup evidence are retained and labelled
+`source: measured-child-processes`. The fixture checks its expected detection
+outcome (`validationPassed`); a failed detector self-test or correctness/cleanup
+failure exits nonzero. This fixture assertion is not a production performance
+gate. Hosted invocation and evidence upload are reserved for the next step.
