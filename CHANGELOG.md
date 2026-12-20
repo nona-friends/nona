@@ -4,7 +4,10 @@
 
 - Add the paired process/compiler measurement foundation for automated performance
   regression reporting: isolated revision caches, pinned workload controls,
-  separate startup/runtime/RSS/compiler observations and versioned raw receipts
+  separate startup/runtime/RSS/compiler observations and versioned raw receipts.
+  Extend it with equivalent dynamic/precomputed HTTP controls, isolated allocation
+  diagnostics, excluded warm-ups and hosted native probe validation; keep short
+  HTTP p99 observational and unsupported GC pause telemetry explicitly unavailable
   ([#741](https://github.com/nona-friends/nona/issues/741)).
 
 - Fuse eligible dense Number `map` → `filter` → `reduce` pipelines after a

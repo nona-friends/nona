@@ -1,8 +1,9 @@
-# Paired process and compiler measurements
+# Paired performance measurements
 
 The reporting driver for [#741](https://github.com/nona-friends/nona/issues/741)
 is `bench/regression/run.mjs`. It establishes the process/compiler measurement
-contract for later HTTP, diagnostics, confidence and hosted reporting work. It
+contract, including paired HTTP workloads and isolated allocation diagnostics,
+for later confidence and hosted reporting work. It
 does not declare an improvement or a regression. Every group currently reports
 `confidence: "not-assessed"` and `verdict: "inconclusive"`.
 
@@ -103,14 +104,62 @@ using the bounded Linux process-group/subreaper supervisor from
 `bench/compiler/measure.py`. Its polling/cleanup elapsed time never enters
 ordinary timing summaries. RSS is the maximum individual process high-water
 mark in bytes, **not** simultaneous or summed process-tree RSS. Unsupported RSS
-is explicitly unavailable (`null`), never zero. Allocation counts, GC pauses and
-HTTP metrics are not collected by this step.
+is explicitly unavailable (`null`), never zero.
 
 For ordinary Linux timings, that same supervisor encloses a small Node timing
 child. The child measures only the real command's spawn-to-exit interval; the
 outer supervisor verifies and reaps descendants, including processes that leave
 the original process group. The wrapper's elapsed time and RSS are retained as
 supervision evidence and excluded from ordinary metrics. Its cleanup must succeed.
+
+## HTTP and diagnostic boundaries
+
+The driver also compiles two materializations of the same HTTP fixture for each
+revision with `--target linux-x64 --module` and disabled caches. `http-json`
+serializes a document and creates its response Buffer per request; `http-bytes`
+sends precomputed equivalent bytes. Every response must match the existing soak
+JSON oracle, exact body bytes, status and Content-Type, Content-Length,
+Connection and fixed Date headers. Both revisions use the same input paths,
+compiler flags and connection counts. Builds are excluded preparation, with
+image size and hash retained in raw records.
+
+HTTP pairs continue the process plan's alternating revision order. A dedicated
+first-invocation block sends one validated request without load. Every subsequent
+block also retains its first request separately, then runs an excluded warm-up
+before measuring repeated requests. `pr` uses three measured blocks per revision
+and workload, four connections, a 1-second warm-up and 4-second measurement;
+`full` uses nine blocks, sixteen connections, a 3-second warm-up and 12-second
+measurement. Neither first requests nor warm-ups enter the measured histogram or
+throughput. In `samples.jsonl`, the plan's `warmup` remains a boolean and the HTTP
+phase receipt is preserved as `httpWarmup`.
+
+The timed HTTP blocks perform no health polling. A separate excluded diagnostic
+pass samples RSS/resources and checks coverage, post-warm-up memory growth,
+resource return and server errors. Crashes, request/body errors, timeouts,
+interruptions and incomplete cleanup are failures in either pass. Linux's
+subreaper validates complete process-tree cleanup. Short-block p99 is an
+observation, marked `gating: false` in raw data and listed in the summary's
+`observationalMetrics`; it cannot supply a confirmed regression verdict.
+
+Allocation diagnostics build separate instrumented images under each attempt,
+using the compared revision's compiler/runtime modules. Ordinary timing images
+are untouched. The completed-call counter covers successful `rt.alloc` and
+`rt.allocRaw` calls from startup through the exit report, counting the raw slow
+fallback once. It does not count bytes, live blocks, failed calls or OS
+allocations. It adds call/load/increment/store overhead that has not been
+quantified; **all diagnostic timings and images are excluded from comparisons**.
+Each image has a separate path, hash, input hash and instrumentation description.
+
+Before collecting a workload's process-total allocation count, the adapter builds
+and executes its exact four-call allocator probe both ordinarily and with GC
+stress. Both must report delta four and a valid cumulative count. Missing
+historical modules/exports or an incompatible runtime layout are explicitly
+`unavailable`, with null counts and a reason. Import, supported compiler/build,
+probe, count-parse and runtime failures remain `failed`, with original
+stdout/stderr and process receipts retained. These failures cannot be downgraded
+to missing capabilities. GC pause telemetry remains `unavailable` until a
+compatible adapter is validated; RSS or heap/block counts do not substitute for
+pause measurements.
 
 ## Artifact contract (schema version 1)
 
@@ -133,6 +182,11 @@ The orchestrator supplies these artifacts to future comparisons/reporting:
   and `stderr.txt`; RSS attempts retain the existing supervisor's configuration,
   status/signal, interrupted/error/timeout fields and descendant cleanup receipts.
   Revision diffs, common materialized inputs and generated images are retained.
+- HTTP attempts also retain server stdout/stderr, raw request/response errors,
+  configuration, first response bytes/hash/headers, separate warm-up/measured
+  histograms and the supervisor receipt. Allocation attempts retain each probe
+  and workload's build configuration, capability receipt, instrumented image,
+  complete subprocess receipts and validation modes.
 
 Timeouts, crashes, invalid checksums, spawn errors and missing images mark the
 run incomplete and produce a nonzero CLI exit. Other independent ordinary
@@ -143,9 +197,19 @@ failures cannot turn into an improvement by disappearing from a ratio.
 Local verification stays small and serial, with no native bootstrap:
 
 ```sh
-node --test --test-concurrency=1 tests/performance-regression-runner.test.ts
+node --test --test-concurrency=1 tests/performance-regression-runner.test.ts tests/performance-regression-http.test.ts
 ```
 
-These tests exercise real small subprocesses plus deterministic fake compilers
-for full orchestration, failures and native-bootstrap command construction.
-They do not establish native workload performance or hosted measurement stability.
+These tests exercise small Node subprocesses and deterministic adapters for
+complete orchestration, alternating extensions, equivalent HTTP bytes/headers,
+excluded phases, historical capabilities and fatal failures. They do not
+establish native workload performance or hosted measurement stability.
+
+The existing Linux `check` job runs the same focused files serially after building
+the compiler. Hosted-only tests execute the native allocation probe in both GC
+modes and compile/run both native HTTP controls, including a separate health
+pass. These tests require Linux x64, `GITHUB_ACTIONS=true` and
+`RUNNER_ENVIRONMENT=github-hosted`; local runs skip them. Native images and raw
+receipts remain under `work/regression-native-*` and are uploaded as
+`regression-native-validation-<commit>`. This validates the adapter, without
+introducing confidence decisions, scheduled comparisons or calibrated gates.

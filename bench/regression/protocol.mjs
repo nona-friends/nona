@@ -136,25 +136,57 @@ export function successful(result) {
 
 // Continue the global pair numbering so preparation, HTTP load and diagnostic
 // blocks alternate revisions too. Diagnostic data is never a timing input.
-export function* extensionPlan(httpWorkloads, allocationWorkloads, profile, startPair = 0) {
+export function* extensionPlan(
+    httpWorkloads,
+    allocationWorkloads,
+    profile,
+    startPair = 0,
+) {
     validateProfile(profile);
     let pair = startPair;
     function* emit(event) {
         const order = pair % 2 ? ["candidate", "base"] : ["base", "candidate"];
         for (const [position, revision] of order.entries())
-            yield { cache: "disabled", ...event, pair, position, order, revision };
+            yield {
+                cache: "disabled",
+                ...event,
+                pair,
+                position,
+                order,
+                revision,
+            };
         pair++;
     }
     for (const workload of httpWorkloads) {
-        yield* emit({ workload, kind: "http-build", included: true });
+        yield* emit({ workload, kind: "http-build", included: false });
         yield* emit({ workload, kind: "http-first", included: false });
         for (let sample = 0; sample < profile.runs; sample++)
-            yield* emit({ workload, kind: "http-timing", sample, included: true });
-        yield* emit({ workload, kind: "http-health", included: false, diagnostic: true });
+            yield* emit({
+                workload,
+                kind: "http-timing",
+                sample,
+                included: true,
+            });
+        yield* emit({
+            workload,
+            kind: "http-health",
+            included: false,
+            diagnostic: true,
+        });
     }
     for (const workload of allocationWorkloads)
-        yield* emit({ workload, kind: "allocations", included: false, diagnostic: true });
-    yield* emit({ workload: "runtime", kind: "gc-pauses", included: false, diagnostic: true });
+        yield* emit({
+            workload,
+            kind: "allocations",
+            included: false,
+            diagnostic: true,
+        });
+    yield* emit({
+        workload: "runtime",
+        kind: "gc-pauses",
+        included: false,
+        diagnostic: true,
+    });
 }
 
 export function unavailable(result) {
@@ -191,6 +223,8 @@ export function summarizeSamples(samples) {
                 candidate: {},
                 confidence: "not-assessed",
                 verdict: "inconclusive",
+                observationalMetrics:
+                    sample.kind === "http-timing" ? ["p99Ms"] : [],
             });
         const pairKey = `${key}/${sample.pair}`;
         const pair = pairs.get(pairKey) ?? { key, records: [] };
@@ -211,7 +245,15 @@ export function summarizeSamples(samples) {
                 .filter((p) => p.key === key && p.valid)
                 .flatMap((p) => p.records)
                 .filter((s) => s.revision === revision);
-            for (const metric of ["wallMs", "peakRssBytes", "executableBytes", "throughput", "p50Ms", "p95Ms", "p99Ms"])
+            for (const metric of [
+                "wallMs",
+                "peakRssBytes",
+                "executableBytes",
+                "throughput",
+                "p50Ms",
+                "p95Ms",
+                "p99Ms",
+            ])
                 group[revision][metric] =
                     records.some((s) => Number.isFinite(s[metric])) &&
                     !(group.kind === "in-process" && metric === "wallMs")

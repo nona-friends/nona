@@ -19,6 +19,42 @@ function scratch(t: any) {
     return dir;
 }
 
+function extensionAdapters(calls: any[]) {
+    return {
+        measureHttp: async (c: any) => {
+            calls.push(c);
+            return {
+                ok: true,
+                cleanupComplete: true,
+                firstInvocation: { wallMs: 9000, included: false },
+                warmup: c.firstOnly
+                    ? null
+                    : { throughput: 9000, included: false },
+                measured: c.firstOnly
+                    ? null
+                    : {
+                          throughput: 100,
+                          p50Ms: 1,
+                          p95Ms: 2,
+                          p99: { ms: 3, gating: false },
+                      },
+            };
+        },
+        runAllocationDiagnostic: async (c: any) => {
+            calls.push(c);
+            return {
+                availability: "unavailable",
+                reason: "Historical fixture has no diagnostic adapter",
+                allocations: null,
+                error: null,
+                included: false,
+                diagnostic: true,
+                cleanupComplete: true,
+            };
+        },
+    };
+}
+
 test("paired plans alternate globally, retain warmups, and separate compilation, RSS and first invocation", async () => {
     const { measurementPlan, profiles } = await load("protocol.mjs");
     const plan = [...measurementPlan(["hello", "log-scan"], profiles.pr)];
@@ -207,6 +243,7 @@ test("paired runner isolates caches, checks inputs and records failures without 
     const dir = scratch(t);
     const invocations: any[] = [];
     const dependencies = {
+        ...extensionAdapters(invocations),
         provenance: (root: string) => ({
             root,
             sha: root.endsWith("base") ? "a".repeat(40) : "b".repeat(40),
@@ -273,7 +310,7 @@ test("paired runner isolates caches, checks inputs and records failures without 
         ),
     );
     assert.ok(samples.some((s: any) => s.revision === "candidate" && !s.ok));
-    const builds = invocations.filter((x) => x.command.includes("build"));
+    const builds = invocations.filter((x) => x.command?.includes("build"));
     assert.ok(builds.some((x) => x.env.NONA_CACHE === "0"));
     assert.ok(builds.some((x) => x.env.NONA_CACHE === "1"));
     assert.ok(builds.every((x) => x.env.NONA_CACHE_DIR.includes(x.revision)));
@@ -387,6 +424,7 @@ function fakeSuite(t: any) {
         profile: "pr",
     };
     const dependencies: any = {
+        ...extensionAdapters(calls),
         provenance: (root: string) => ({
             root,
             sha: root.endsWith("base") ? "a".repeat(40) : "b".repeat(40),
@@ -503,6 +541,152 @@ test("complete reporting retains unavailable telemetry and excludes internal war
     const rss = result.groups.find((g: any) => g.kind === "rss");
     assert.equal(rss.base.peakRssBytes, null);
     assert.equal(rss.verdict, "inconclusive");
+    const planned = samples.filter((s: any) => Number.isInteger(s.pair));
+    for (let i = 0; i < planned.length; i += 2) {
+        assert.equal(planned[i].pair, i / 2);
+        assert.deepEqual(
+            planned.slice(i, i + 2).map((s: any) => s.revision),
+            (i / 2) % 2 ? ["candidate", "base"] : ["base", "candidate"],
+        );
+    }
+    const http = result.groups.filter((g: any) => g.kind === "http-timing");
+    assert.equal(http.length, 2);
+    for (const group of http) {
+        assert.equal(group.base.throughput.n, 3);
+        assert.equal(group.base.throughput.median, 100);
+        assert.equal(group.candidate.p99Ms.median, 3);
+        assert.deepEqual(group.observationalMetrics, ["p99Ms"]);
+        assert.equal(group.verdict, "inconclusive");
+    }
+    assert.equal(
+        result.groups.some((g: any) =>
+            ["http-first", "http-health", "allocations", "gc-pauses"].includes(
+                g.kind,
+            ),
+        ),
+        false,
+    );
+    const first = calls.filter((c) => c.kind === "http-first");
+    assert.equal(first.length, 4);
+    assert.ok(first.every((c) => c.firstOnly && !c.included));
+    assert.ok(
+        calls
+            .filter((c) => c.kind === "http-health")
+            .every((c) => c.health && c.diagnostic && !c.included),
+    );
+    assert.equal(
+        samples.filter(
+            (s: any) =>
+                s.kind === "allocations" &&
+                s.availability === "unavailable" &&
+                s.allocations === null,
+        ).length,
+        2,
+    );
+    assert.equal(
+        samples.filter(
+            (s: any) =>
+                s.kind === "gc-pauses" && s.availability === "unavailable",
+        ).length,
+        2,
+    );
+});
+
+test("extension failures retain raw evidence and cleanup stops subsequent work", async (t) => {
+    const { runSuite } = await load("run.mjs");
+    for (const failure of [
+        "http-build",
+        "http-request",
+        "http-cleanup",
+        "allocation-build",
+        "allocation-cleanup",
+        "unavailable-with-error",
+    ]) {
+        const { config, dependencies, calls } = fakeSuite(t);
+        if (failure === "http-build") {
+            const original = dependencies.measure;
+            dependencies.measure = async (c: any) => {
+                const r = await original(c);
+                return c.kind === "http-build"
+                    ? { ...r, status: 7, stderr: "raw HTTP compiler error" }
+                    : r;
+            };
+        } else if (failure.startsWith("http-")) {
+            const original = dependencies.measureHttp;
+            dependencies.measureHttp = async (c: any) => ({
+                ...(await original(c)),
+                ok: false,
+                error: { code: "ECONNRESET", message: "raw request error" },
+                cleanupComplete: failure !== "http-cleanup",
+            });
+        } else
+            dependencies.runAllocationDiagnostic = async (c: any) => {
+                calls.push(c);
+                return {
+                    availability:
+                        failure === "unavailable-with-error"
+                            ? "unavailable"
+                            : "failed",
+                    error: "raw diagnostic error",
+                    allocations: null,
+                    diagnostic: true,
+                    included: false,
+                    cleanupComplete: failure !== "allocation-cleanup",
+                };
+            };
+        const result = await runSuite(config, dependencies);
+        assert.equal(result.complete, false, failure);
+        assert.ok(result.failures.length > 0, failure);
+        const raw = readFileSync(join(config.out, "samples.jsonl"), "utf8");
+        assert.match(
+            raw,
+            failure === "http-build"
+                ? /raw HTTP compiler error/
+                : failure.startsWith("http-")
+                  ? /raw request error/
+                  : /raw diagnostic error/,
+        );
+        if (failure.endsWith("cleanup"))
+            assert.equal(
+                calls.at(-1).kind,
+                failure === "http-cleanup" ? "http-first" : "allocations",
+            );
+    }
+});
+
+test("available allocation diagnostics complete without entering timing groups", async (t) => {
+    const { runSuite } = await load("run.mjs");
+    const { config, dependencies, calls } = fakeSuite(t);
+    dependencies.runAllocationDiagnostic = async (c: any) => {
+        calls.push(c);
+        return {
+            availability: "available",
+            allocations: 42,
+            wallMs: 99999,
+            stdout: JSON.stringify({ check: 7, execute: 2 }),
+            cleanupComplete: true,
+            included: false,
+            diagnostic: true,
+        };
+    };
+    const result = await runSuite(config, dependencies);
+    assert.equal(result.complete, true);
+    assert.equal(
+        result.groups.some((g: any) => g.kind === "allocations"),
+        false,
+    );
+    const samples = readFileSync(join(config.out, "samples.jsonl"), "utf8")
+        .trim()
+        .split("\n")
+        .map((s) => JSON.parse(s));
+    const diagnostics = samples.filter((s: any) => s.kind === "allocations");
+    assert.equal(diagnostics.length, 2);
+    assert.ok(
+        diagnostics.every(
+            (s: any) =>
+                s.ok && s.allocations === 42 && s.diagnostic && !s.included,
+        ),
+    );
 });
 
 test("full profile bootstraps both exact native CLIs and measures native compilation independently", async (t) => {
@@ -529,7 +713,7 @@ test("full profile bootstraps both exact native CLIs and measures native compila
     );
     assert.ok(result.groups.some((g: any) => g.kind === "compile-native"));
     assert.equal(
-        calls.some((c) => c.command[0] === "npm"),
+        calls.some((c) => c.command?.[0] === "npm"),
         false,
     );
 });

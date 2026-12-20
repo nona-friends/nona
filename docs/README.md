@@ -1,7 +1,8 @@
 # Nona documentation
 
 The [paired performance measurement contract](performance-regression.md) describes
-the #741 process/compiler driver, input provenance, metric boundaries and receipts.
+the #741 process/compiler/HTTP driver, isolated allocation diagnostics, input
+provenance, metric boundaries and receipts.
 
 The [virtual GUI reference](gui-virtual.md) documents bounded lists, log batches,
 SQL cells, stable row identity, navigation and validation (#699).
