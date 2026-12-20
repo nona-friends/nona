@@ -121,14 +121,31 @@ console.log(bytes.length,bytes.equals(Buffer.from(JSON.stringify(big,null,1))));
 let sum=0;for(const b of bytes)sum=(sum*31+b)%1000003;console.log(sum);
 let deep=[];for(let i=0;i<1000;i++)deep=[deep,{k:i}];
 console.log(toBytes(deep).equals(Buffer.from(JSON.stringify(deep))));
-let deeper=[];for(let i=0;i<1000000;i++)deeper=[deeper];
-const outcome=(f)=>{try{f();return 'ok'}catch(e){return e.name}};
-// Node.js serializes this; Nona throws a RangeError for both. Either way the two agree.
-console.log(outcome(()=>JSON.stringify(deeper))===outcome(()=>toBytes(deeper)));
 run({ok:1});
 `,
         false,
     ));
+
+test("stringifyToBuffer iterates deeply nested UTF-8 data", () => {
+    const { native, oracle: expected } = runModulesOnHost(
+        {
+            "main.mjs":
+                nona +
+                `
+let value='é😀';
+for(let i=0;i<10000;i++)value=[value];
+console.log(toBytes(value).toString());
+`,
+        },
+        "main.mjs",
+        {
+            gcStress: false,
+            oracleSource: `console.log('['.repeat(10000)+'"é😀"'+']'.repeat(10000));`,
+        },
+    );
+    assert.equal(native.status, 0, native.stderr);
+    assert.equal(native.stdout, expected);
+});
 
 test("JSON.stringify and stringifyToBuffer give distinct cycle and BigInt messages (#508)", () => {
     const { native, oracle: expected } = runModulesOnHost(

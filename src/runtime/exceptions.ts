@@ -5,6 +5,7 @@ import {
     preservedXmm,
 } from "./exception-layout.js";
 import { ObjectLayout as O, ObjectFlags } from "./object-layout.js";
+import { jsonStackOffset } from "./json-stack.js";
 
 export function emitExceptions(b: RuntimeBuilder): void {
     b.data("rt.exceptionHandler", new Uint8Array(8), ".data");
@@ -33,6 +34,9 @@ export function emitExceptions(b: RuntimeBuilder): void {
             a.load("rax", { base: "rcx", disp: n });
             a.store({ base: "r8", disp: n }, "rax");
         }
+        // Detach abandoned ranges before disposing blocks containing them.
+        a.load("rax", { base: "r11", disp: H.roots });
+        a.store({ rip: "rt.gcRoots" }, "rax");
         a.load("r10", { rip: "rt.cleanupHead" });
         a.load("r9", { base: "r11", disp: H.cleanup });
         const cleanup = a.unique("cleanup"),
@@ -45,11 +49,14 @@ export function emitExceptions(b: RuntimeBuilder): void {
             next = a.unique("next");
         a.test("r8", "r8");
         a.jcc("ne", object);
-        // JSON owner records are [next, null, builder]. Freeing native scratch
+        // JSON owner records are [next, null, builder, stack...]. Freeing native scratch
         // cannot call JS or collect; preserve the selected handler and boundary.
         a.store(slot(40), "r11");
         a.store(slot(48), "r9");
         a.store(slot(56), "r10");
+        a.lea("rcx", { base: "r10", disp: jsonStackOffset });
+        a.call("rt.jsonStackDispose");
+        a.load("r10", slot(56));
         a.load("rcx", { base: "r10", disp: 16 });
         a.call("rt.jsonBuilderDispose");
         a.load("r11", slot(40));
@@ -67,8 +74,6 @@ export function emitExceptions(b: RuntimeBuilder): void {
         a.store({ rip: "rt.cleanupHead" }, "r9");
         a.load("rax", { base: "r11", disp: H.next });
         a.store({ rip: "rt.exceptionHandler" }, "rax");
-        a.load("rax", { base: "r11", disp: H.roots });
-        a.store({ rip: "rt.gcRoots" }, "rax");
         preservedGp.forEach((reg, i) =>
             a.load(reg, { base: "r11", disp: H.gp + 8 * i }),
         );

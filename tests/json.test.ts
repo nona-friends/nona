@@ -288,28 +288,38 @@ log(JSON.stringify(new Proxy([1,2],{})),JSON.stringify(new Proxy({a:1,b:2},{get(
 // Cycles are TypeErrors whatever the path, and the object is usable afterwards.
 const cyc={a:{b:{}}};cyc.a.b.c=cyc;try{JSON.stringify(cyc)}catch(e){log(e.name)}cyc.a.b.c=1;log(JSON.stringify(cyc));
 const cya=[[[]]];cya[0][0].push(cya);try{JSON.stringify([cya])}catch(e){log(e.name)}
+// A shared descendant is complete before the next branch visits it.
+const shared={z:1,a:[null,Infinity,-0]},pair={left:shared,right:shared};
+log(JSON.stringify(pair));shared.a.push(pair);
+try{JSON.stringify(pair)}catch(e){log(e.name)}
+shared.a.pop();log(JSON.stringify(pair));
 `;
 test("JSON.stringify plain-data path agrees with Node.js under GC stress", () => {
     const run = runOnHost(plainDataSource);
     assert.equal(run.status, 0, run.stderr);
     assert.equal(run.stdout, runOracle(plainDataSource).stdout);
 });
-// Nesting past the stack budget is a RangeError, not a crash, and the
-// serializer is usable afterwards (the cycle marks are cleaned up).
+// Build expected text independently of the host engine's nesting limit.
 const deepSource = String.raw`
-let deep=1;for(let i=0;i<100000;i++)deep=i%2?[deep]:{d:deep};
-for(let k=0;k<2;k++){try{JSON.stringify(deep)}catch(e){console.log(e.name)}}
-let shallow=1;for(let i=0;i<500;i++)shallow=i%2?[shallow]:{d:shallow};console.log(JSON.stringify(shallow).length,JSON.stringify({still:'works'}));
+let deep=1;
+for(let depth=2;depth<=100000;depth+=2){
+    deep=[{d:deep}];
+    if(depth===10||depth===100||depth===1000||depth===10000){
+        const expected='[{"d":'.repeat(depth/2)+'1'+'}]'.repeat(depth/2);
+        console.log(JSON.stringify(deep)===expected);
+    }
+}
+// Replacer lists still use the stack-limited generic serializer.
+for(let k=0;k<2;k++){try{JSON.stringify(deep,['d'])}catch(e){console.log(e.name)}}
+console.log(JSON.stringify(deep).length);
 `;
-// The depth limit is implementation-defined (Node.js 26 on Windows serializes
-// this structure, Node.js 22 throws), so only the line after it is compared.
-test("JSON.stringify deep nesting is a RangeError", () => {
+test("JSON.stringify iterates deep plain data and retains generic stack limits", () => {
     const run = runOnHost(deepSource, { gcStress: false });
     assert.equal(run.status, 0, run.stderr);
-    const lines = run.stdout.trimEnd().split("\n"),
-        expected = runOracle(deepSource).stdout.trimEnd().split("\n");
-    assert.deepEqual(lines.slice(0, -1), ["RangeError", "RangeError"]);
-    assert.equal(lines.at(-1), expected.at(-1));
+    assert.equal(
+        run.stdout,
+        "true\ntrue\ntrue\ntrue\nRangeError\nRangeError\n400001\n",
+    );
 });
 
 // Issue #465: the SyntaxError names the unexpected code unit and its position,
