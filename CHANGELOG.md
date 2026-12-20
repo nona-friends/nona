@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Stabilize the fetch memory CI witness across allocator startup growth without
+  changing its growth limit or retain-all control. Synchronize GTK file-filter
+  navigation with popup visibility and verify the selected label
+  ([#714](https://github.com/nona-friends/nona/issues/714)).
+
 - Fuse eligible dense Number `map` → `filter` → `reduce` pipelines after a
   bounded callback-effect proof and inert intrinsic/storage guards. Keep the
   original stages for observable callbacks, intermediate identity and exotic
