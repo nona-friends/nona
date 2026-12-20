@@ -90,11 +90,12 @@ coordinator should expect no automatic validation when every changed path ends
 in `.md`, subject to GitHub's path-filter limits below. A non-Markdown change
 keeps the following selection:
 
-| Workflows                                                                                                                                                                 | PR path selection                                                                                                                |
-| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
-| `check`, `program-corpus`, `formal-verification`, `native-platforms`, `semantic-replay`, `http-keepalive`, `release-benchmark`, `issue646-profile`, `issue646-gc-witness` | `paths-ignore: ["**/*.md"]`; any non-Markdown change passes this filter.                                                         |
-| `pages`, `gui-bridge`, `gui-desktop`, `self-hosting`, `abort-timeout-investigation`, `http-agent-retained-control`                                                        | Existing domain paths followed by `!**/*.md`; a non-Markdown file must match a positive domain pattern. Keep the exclusion last. |
-| `http-soak-control`, `process-environment-startup`, `native-gc-diagnosis`                                                                                                 | Only non-Markdown domain paths are included.                                                                                     |
+| Workflows                                                                                                                                                                 | PR path selection                                                                                                                                                                                |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `check`, `program-corpus`, `formal-verification`, `native-platforms`, `semantic-replay`, `http-keepalive`, `release-benchmark`, `issue646-profile`, `issue646-gc-witness` | `paths-ignore: ["**/*.md"]`; any non-Markdown change passes this filter.                                                                                                                         |
+| `pages`, `gui-bridge`, `gui-desktop`, `self-hosting`, `abort-timeout-investigation`, `http-agent-retained-control`                                                        | Existing domain paths followed by `!**/*.md`; a non-Markdown file must match a positive domain pattern. Keep the exclusion last.                                                                 |
+| `http-soak-control`, `process-environment-startup`, `native-gc-diagnosis`                                                                                                 | Only non-Markdown domain paths are included.                                                                                                                                                     |
+| `performance-regression`                                                                                                                                                  | Compiler/runtime sources, regression/compiler/common benchmark code and inputs, build/bootstrap/HTTP scripts, focused tests, package/lock/TypeScript settings and its workflow; `!**/*.md` last. |
 
 For example, `README.md` plus `docs/network.md` starts no validation workflow.
 Adding `src/runtime/gc.ts` passes broad PR filters and the existing `src/**`
@@ -116,6 +117,28 @@ not a guarantee for oversized diffs. A filtered required check can remain pendin
 the coordinator must inspect the repository's current check requirements before
 treating absent runs as expected. These YAML filters do not change protection
 settings or the existing fail-open Test262 selector.
+
+## Performance regression reporting
+
+The [dedicated workflow](../.github/workflows/performance-regression.yml) runs a
+bounded path-filtered non-draft PR profile and full weekly/manual comparisons
+sequentially on one hosted Linux x64 runner with read-only contents permissions,
+no persisted checkout credentials, privileged event, sudo or secrets. It builds
+both immutable revisions from their own lockfiles, records the driver separately
+and prepares the same pinned inputs before measurement. A global concurrency
+group keeps one active run and at most one pending run; active measurements
+are preserved. PR jobs are capped at 55 minutes with a 15-minute measurement
+budget. Full jobs are capped at 240 minutes with separate 90-minute comparison
+and identical-revision calibration budgets. Long validation never runs locally.
+
+Always-run publication/upload steps retain complete or partial evidence and
+readable summaries for 90 days, including source links, confidence, controls,
+unavailable telemetry, improvements and original failures. Hosted unchanged and
+intentionally slowed child-process fixtures validate the detector separately.
+Performance findings remain reporting-only; correctness, health, coverage and
+cleanup failures still fail. Do not require this workflow for merging during
+calibration, or interpret a filtered/pending/missing run as acceptance. See the
+[protocol, evidence status and reproduction commands](performance-regression.md).
 
 ## Pages external-link recovery
 

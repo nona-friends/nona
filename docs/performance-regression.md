@@ -4,8 +4,166 @@ The reporting driver for [#741](https://github.com/nona-friends/nona/issues/741)
 is `bench/regression/run.mjs`. It establishes the process/compiler measurement
 contract, including paired HTTP workloads and isolated allocation diagnostics.
 `bench/regression/comparison.mjs` consumes that raw contract and adds independent
-process-pair confidence decisions. Hosted workflow integration and calibration
-remain separate work. Performance findings are reporting-only.
+process-pair confidence decisions. The dedicated
+[performance-regression workflow](../.github/workflows/performance-regression.yml)
+publishes same-runner comparisons and identical-revision calibration evidence.
+Performance findings are reporting-only; thresholds remain provisional.
+
+## Hosted workflow and revision identity
+
+The workflow uses one GitHub-hosted Ubuntu 24.04 Linux x64 runner, Node.js
+26.9.0 and sequential process trees. No matrix, self-hosted fallback, privileged
+`pull_request_target` event, sudo, secrets or persisted checkout credentials are
+used. Permissions are `contents: read`; reports use Actions summaries and
+artifacts without posting PR comments. Dependency caches are neither restored
+nor shared between checkouts.
+
+| Event                                                              | Compared revisions                                                              | Profile and limit                                                                                |
+| ------------------------------------------------------------------ | ------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
+| Ready, non-draft PR opened, synchronized, reopened or marked ready | Event's exact base SHA and head SHA, without measuring the synthetic merge      | `pr`: 15-minute measurement budget, 17-minute step, 55-minute job                                |
+| Weekly Monday 04:23 UTC schedule                                   | Scheduled default-branch commit's first parent versus that commit               | `full`: 90-minute comparison plus 90-minute calibration budgets, 92-minute steps, 240-minute job |
+| Manual dispatch                                                    | Required `base_sha` and `candidate_sha`, each a full lowercase 40-character SHA | Same comprehensive `full` profile and limits as schedule                                         |
+
+The PR path filter includes compiler/runtime sources, regression/compiler
+drivers and common libraries, the original log-scan input, build/bootstrap/HTTP
+support scripts, focused tests, package/lock/TypeScript settings and this workflow.
+Markdown-only edits do not start it. GitHub path-filter limits still apply; this
+report must not be a required merge check during calibration. There is one global
+concurrency group: at most one active run and one pending run. Active runs are
+not superseded; a newer pending run can replace an older pending run. This bounds
+queue use across PRs and scheduled/manual runs. It does not reserve a runner or
+bound GitHub's wait for one.
+
+`bench/regression/hosted.mjs plan` writes immutable base, candidate, driver and
+workflow-source SHAs before installing or measuring. PRs use the head's driver;
+manual/scheduled runs use the selected workflow commit's driver, which can differ
+from both measured revisions. Manual refs such as `main`, tags, abbreviations and
+shell expressions are rejected. The scheduled first-parent baseline is explicit,
+not a rolling release or previous-week baseline; use manual dispatch for another
+comparison. All reports link the full compared SHAs and the driver separately.
+
+Each revision is checked out into its own directory, verified against the planned
+SHA, installed with its **own** lockfile using `npm ci --ignore-scripts`, and built
+using its own `npm run build`. Lock hashes, dependency graphs, build/install logs
+and source diffs survive failures. These TypeScript builds are preparation;
+the Node-hosted/native compiler throughput measurements below remain separate.
+An independently installed/built third checkout at the candidate SHA supplies
+the calibration counterpart. Package installation and input downloads finish
+before any measured block. The single shared Acorn input is fetched as
+`acorn@8.18.0`, extracted at one common path and checked against the module hash
+below; the archive and fetch receipt are retained. Neither revision's dependency
+graph supplies the benchmark input.
+
+Comparison, calibration and synthetic validation run in separate steps.
+Calibration/synthetic steps can still run after an earlier failed comparison
+when their preparation succeeded and the job was not cancelled. Correctness,
+request/body, memory/resource, coverage, timeout and cleanup errors keep the job
+failed. A performance regression or improvement alone does not change exit status.
+Publication and artifact upload use `always()` and separate 2/10-minute limits;
+measurement step limits leave room within the job deadline for partial evidence.
+Forced runner termination or cancellation can still prevent publication; missing
+artifacts never mean success. See
+[GitHub's workflow permissions, concurrency and timeout rules](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax).
+
+## Summaries, calibration and evidence status
+
+The `performance-regression-<run-id>-<attempt>` artifact retains the aggregate
+`summary.md`, `publication.json`, `steps.json`, `plan.json`, all preparation logs,
+the pinned input and each measurement directory described below for 90 days.
+The Actions summary includes medians/IQR, paired sample counts and changes,
+confidence intervals and reasons, controls, improvements/regressions,
+diagnostic availability and original failure descriptions. Raw receipts retain
+full output and errors. First invocations and instrumented diagnostics remain
+separate from final timing inference. An incomplete summary is explicitly
+incomplete, even when its successful subset contains an improvement.
+
+Every full run also compares the candidate against its independently built
+identical revision on this same runner, using the full profile and alternating
+order. `calibration.json` records per-metric base/candidate distributions
+(median, quartiles, min/max), paired percentage-change distributions, order
+strata, sample counts, confidence and outcomes. Its `observed` flag requires
+complete data, the identical planned candidate SHAs and the recorded driver;
+synthetic receipts cannot establish observed native variance.
+
+Observed evidence at integration time (2026-12-20):
+
+| Evidence                                                       | Observation                                                                              | Interpretation                                                         |
+| -------------------------------------------------------------- | ---------------------------------------------------------------------------------------- | ---------------------------------------------------------------------- |
+| Deterministic unchanged receipt self-test                      | Paired changes are exactly 0%; independent-pair interval includes 0                      | Tests detector/report wiring; no measured variance                     |
+| Deterministic slowdown receipt self-test                       | Candidate 150 ms versus base 100 ms, paired change +50%; regression reported with exit 0 | Synthetic detector validation; no native performance claim             |
+| Hosted identical-revision native calibration for this workflow | Unavailable before the harness pushes and runs this workflow                             | Native variance, false-positive rate and stability are not established |
+
+The existing [call-cost investigation](../bench/README.md#focused-call-cost-matrix-716)
+observed unchanged Node controls crossing thresholds with about 18 minutes between
+revision starts in [run 50374658261](https://github.com/nona-friends/nona/actions/runs/50374658261).
+That motivates alternating order; it is not calibration of this workflow.
+
+Keep runtime/startup 10%, compiler 15%, RSS 10%, size 5%, throughput 10% and p99
+15% **provisional**. Before proposing mandatory performance checks, retain several
+complete identical-revision runs across dates and runner instances, record exact
+run/artifact/driver/source identities here, inspect ranges/IQR and order drift,
+and count spurious regressions and improvements. Do not select only successful
+or low-noise metrics/runs. One calibration cannot establish a false-positive rate;
+the small PR sample counts cannot confirm a change, build/RSS counts in `full`
+remain insufficient, and HTTP smoke p99 remains observational. No automatic
+threshold promotion or variance-based retry is implemented.
+
+After the harness publishes this branch, validate a PR run and manually dispatch
+a full run at explicit SHAs. Confirm actual sequential attempts, alternating
+orders, complete checksums/health/cleanup, excluded warm-ups, correct driver/source
+links, identical calibration identities and hosted unchanged/slowdown self-tests.
+Download and inspect the artifact rather than treating workflow startup as a
+successful end-to-end measurement. This local implementation commit has not run
+on GitHub; do not substitute an older workflow run as its validation evidence.
+
+## Bounded local checks and offline reproduction
+
+On a shared development machine, keep verification small and serial:
+
+```sh
+node --test --test-concurrency=1 tests/performance-regression-hosted.test.ts tests/performance-regression-comparison.test.ts tests/performance-regression-runner.test.ts tests/performance-regression-http.test.ts
+node bench/regression/synthetic.mjs --mode unchanged --out work/local-synthetic-unchanged
+node bench/regression/synthetic.mjs --mode slowdown --out work/local-synthetic-slowdown
+```
+
+Each synthetic output directory must be new. These use deterministic receipts,
+not native benchmarks. Do not set hosted environment variables locally, bootstrap
+the native compiler or run the full profile on the owner's PC.
+
+To reproduce report generation offline, download an artifact into a new directory
+(replace `RUN_ID` and the artifact name with the actual recorded values):
+
+```sh
+gh run download RUN_ID --repo nona-friends/nona --name performance-regression-RUN_ID-1 --dir work/downloaded-performance
+node bench/regression/hosted.mjs publish work/downloaded-performance
+```
+
+This performs no installation, build, fetch or benchmark. It re-renders the
+comparison/calibration/synthetic reports with the current helper; use the
+artifact's recorded **driver SHA** checkout for exact rendering reproduction.
+It writes only aggregate publication files; raw evidence is never rewritten.
+Omit `GITHUB_STEP_SUMMARY` outside Actions. Without `STEP_OUTCOMES` the original
+`steps.json` is reused. Missing or malformed reports, unavailable planned
+calibration, failed detector validation, identity mismatches or execution
+failures produce a nonzero publication exit. Complete performance findings stay
+non-gating. If interrupted before `summary.json` or after an incomplete checkpoint,
+complete JSONL records are recovered for descriptive reporting while retaining
+the checkpoint's failures and identities. Invalid record shapes and
+malformed/truncated records are disclosed without preventing publication of the
+remaining reports; completeness is never inferred from a partial file.
+
+For new full measurements, dispatch the hosted workflow from a revision that
+contains it (the workflow must first be available on the default branch):
+
+```sh
+gh workflow run performance-regression.yml --repo nona-friends/nona --ref DRIVER_REF -f base_sha=BASE_40_CHARACTER_SHA -f candidate_sha=CANDIDATE_40_CHARACTER_SHA
+```
+
+`DRIVER_REF` selects workflow/driver source; the two required inputs select
+immutable measured sources. Add and read back required PR `full-ci`/`gc-stress`
+labels before a CI-triggering push when the PR's changes meet the repository's
+label rules. This reporting workflow does not alter those labels, replace full
+functional validation or authorize merging later milestones.
 
 ## Inputs and execution
 
@@ -163,7 +321,7 @@ pause measurements.
 
 ## Artifact contract (schema version 1)
 
-The orchestrator supplies these artifacts to future comparisons/reporting:
+The orchestrator supplies these artifacts to hosted and offline reporting:
 
 - `environment.json`: schema/profile/budget, full base/candidate/driver commit
   SHAs and links, source/tool/Node binary hashes, dirty status, machine and hosted
@@ -198,7 +356,7 @@ failures cannot turn into an improvement by disappearing from a ratio.
 Local verification stays small and serial, with no native bootstrap:
 
 ```sh
-node --test --test-concurrency=1 tests/performance-regression-comparison.test.ts tests/performance-regression-runner.test.ts tests/performance-regression-http.test.ts
+node --test --test-concurrency=1 tests/performance-regression-hosted.test.ts tests/performance-regression-comparison.test.ts tests/performance-regression-runner.test.ts tests/performance-regression-http.test.ts
 ```
 
 These tests exercise small Node subprocesses and deterministic adapters for
@@ -213,7 +371,8 @@ pass. These tests require Linux x64, `GITHUB_ACTIONS=true` and
 `RUNNER_ENVIRONMENT=github-hosted`; local runs skip them. Native images and raw
 receipts remain under `work/regression-native-*` and are uploaded as
 `regression-native-validation-<commit>`. This validates the adapter, without
-introducing scheduled comparisons or calibrated gates.
+establishing measurement stability or calibrated gates. The dedicated reporting
+workflow above supplies scheduled comparisons separately.
 
 ## Confidence-aware reporting contract
 
@@ -244,7 +403,7 @@ instrumented diagnostics never contribute. At least six independent pairs are
 needed for a finite interval, with at least three pairs in each revision order.
 The existing PR profile has only three runtime/HTTP pairs, and even the full
 profile has only three build pairs and one RSS/repeated-process pair: those
-measurements remain descriptive/inconclusive. This step does not increase runs.
+measurements remain descriptive/inconclusive. Hosted integration preserves these counts.
 
 The entire confidence interval must exceed the provisional threshold to confirm
 a change. Timing endpoints are widened by `resolutionMs` on each receipt, with
@@ -271,7 +430,8 @@ comparison block. It renders medians/IQR, counts, paired changes, intervals,
 thresholds, explicit outcomes/reasons and controls. A full report includes links
 to the exact revision SHAs. It does not write to GitHub or change exit status;
 the runner's existing correctness, health, coverage and cleanup checks still own
-nonzero exits. Workflow summary publication and artifact upload are later work.
+nonzero exits. The hosted publisher adds complete/incomplete status, step outcomes,
+driver identity, failures and calibration, then publishes through always-run steps.
 
 ## Isolated synthetic validation
 
@@ -299,4 +459,5 @@ process receipts/stdout/stderr/cleanup evidence are retained and labelled
 `source: measured-child-processes`. The fixture checks its expected detection
 outcome (`validationPassed`); a failed detector self-test or correctness/cleanup
 failure exits nonzero. This fixture assertion is not a production performance
-gate. Hosted invocation and evidence upload are reserved for the next step.
+gate. The dedicated workflow runs hosted unchanged and slowdown fixtures and
+retains their evidence alongside ordinary measurements without pooling them.

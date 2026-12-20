@@ -10,7 +10,11 @@
   HTTP p99 observational and unsupported GC pause telemetry explicitly unavailable.
   Add conservative process-pair confidence intervals, explicit per-metric
   regression/improvement/inconclusive/unavailable reporting and an isolated
-  synthetic slowdown fixture; preserve non-gating performance findings
+  synthetic slowdown fixture. Integrate a bounded, path-filtered hosted PR report
+  and comprehensive weekly/manual comparisons with immutable source/driver
+  identities, identical-revision calibration, hosted synthetic validation and
+  always-run raw/partial artifact publication. Document serial local checks and
+  offline report reproduction; leave thresholds provisional and findings non-gating
   ([#741](https://github.com/nona-friends/nona/issues/741)).
 
 - Fuse eligible dense Number `map` → `filter` → `reduce` pipelines after a

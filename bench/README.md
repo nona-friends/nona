@@ -1,10 +1,18 @@
 # Benchmarks
 
 [`regression/`](regression/) provides the paired process/compiler measurement
-foundation for #741. See the [protocol and artifact contract](../docs/performance-regression.md)
+driver for #741. The [performance-regression workflow](../.github/workflows/performance-regression.yml)
+runs a path-filtered, bounded PR profile and comprehensive weekly/manual hosted
+Linux x64 comparisons, identical-revision calibration and synthetic validation.
+See the [protocol and artifact contract](../docs/performance-regression.md)
 for PR/full profiles, workload controls, warm-ups, cache isolation and hosted-only
 measurement limits, confidence-aware comparisons and isolated synthetic validation.
-Hosted reporting and threshold calibration remain later steps.
+Thresholds are provisional and findings reporting-only. Native observed variance
+is unavailable until complete hosted calibration artifacts are reviewed.
+Use the [serial local smoke and offline artifact reproduction](../docs/performance-regression.md#bounded-local-checks-and-offline-reproduction)
+on shared machines; full/native measurements stay hosted. Downloaded bundles can
+be re-rendered with `node bench/regression/hosted.mjs publish ARTIFACT_DIRECTORY`
+without rerunning benchmarks. Always retain the exact driver SHA and raw errors.
 
 [`regexp-capture/`](regexp-capture/README.md) provides the opt-in hosted Linux x64
 capture-cost profile for #713: pinned baseline/candidate/Node comparisons, the
