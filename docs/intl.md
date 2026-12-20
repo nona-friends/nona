@@ -49,6 +49,113 @@ Not implemented: `Intl.RelativeTimeFormat`, `ListFormat`, `DisplayNames`,
 `formatRange`; non-Latin numbering systems; non-Gregorian calendars; named time
 zones; data for any locale other than `en`.
 
+## Locale data for DisplayNames and Locale
+
+[#748](https://github.com/nona-friends/nona/issues/748) targets
+[ECMA-402, 13th edition (June 2026)](https://402.ecma-international.org/13.0/)
+with [Unicode CLDR 48.2](https://cldr.unicode.org/downloads/cldr-48)
+([CLDR JSON 48.2.0](https://github.com/unicode-org/cldr-json/tree/48.2.0/cldr-json)).
+This section defines the subset for the new tables. **Only the data is
+present.** The constructors and build selection are pending. The support
+matrix above describes the current runtime.
+
+### Display names
+
+The planned `Intl.DisplayNames` service uses the selected English (`en`) and
+Russian (`ru`) name tables. Both locale matchers use prefix lookup, so
+`ru-RU` can match `ru` when selected. `supportedLocalesOf` keeps canonical
+requests that match without falling back to the default. `resolvedOptions`
+reports the selected locale, type, style and fallback, plus `languageDisplay`
+only for languages. Other formatters keep their existing locale sets.
+
+| Required `type` | Input to `of` and data used                                                                                                                   |
+| --------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| `language`      | Unicode language ID without extensions or private use. Use the canonical language, optional script and region. Variant names are unavailable. |
+| `region`        | Two ASCII letters (uppercased) or three digits, including macroregions such as `419`.                                                         |
+| `script`        | Four ASCII letters in title case after normalization. Prefer `standaloneScript` for a script on its own, e.g. “Simplified Han”.               |
+| `currency`      | Three ASCII letters, uppercased. Use CLDR `displayName`, independent of NumberFormat symbols and plural forms.                                |
+
+- `style` defaults to `long`. `short` overlays the sparse CLDR short forms
+  on the main names. `narrow` uses the same lookup as `short`. Currency
+  names use one width. Menu, variant and other alternate names are excluded.
+- For languages, `languageDisplay: "dialect"` (default) first tries the full
+  tag, then language with script, language with region and finally language
+  alone. Compose any remaining script and region, in that order, with the
+  table's `localeSeparator` and `localePattern`. `"standard"` always starts
+  with the base language. Thus English `en-GB` yields “British English” or
+  “English (United Kingdom)”. Composition uses the contextual script name.
+- An ill-formed code throws `RangeError`. For a well-formed missing name
+  (including an unavailable component), `fallback: "code"` (default) returns
+  the canonical code and `"none"` returns `undefined`. Coverage varies by
+  language. A missing Russian name does not select an English translation.
+  The `calendar` and `dateTimeField` categories are outside this subset.
+- The 59 currency identifiers in each table come from `currencyRows` in
+  `src/lib/runtime/intl.js`, the source of `Intl.supportedValuesOf("currency")`.
+  Generation requires a name for each in both languages. Other CLDR currencies
+  follow the missing-name rule. This leaves NumberFormat unchanged.
+
+### Locale identifiers and metadata
+
+The shared data targets `Intl.Locale` and canonicalization of Unicode locale
+IDs. The subset covers `toString()`, `baseName`, `language`, `script`, `region`,
+`variants` and the Unicode keyword properties `calendar` (`ca`), `collation`
+(`co`), `firstDayOfWeek` (`fw`), `hourCycle` (`hc`), `caseFirst` (`kf`),
+`numeric` (`kn`) and `numberingSystem` (`nu`). Keywords describe requests.
+They do not add formatter capabilities.
+
+- Apply structural validation, canonical case, variant and extension
+  ordering and Unicode keyword normalization. The alias maps cover single
+  language, script, region and variant subtags. Preserve explicit script
+  and region when filling in a language replacement such as `sh` → `sr-Latn`.
+  Region replacements are space-separated in CLDR preference order. Prefer
+  the language's likely region if listed, otherwise the first entry.
+  Compound alias keys, grandfathered tags, subdivision aliases, transformed
+  extension aliases and full Unicode keyword value aliasing are excluded.
+- `maximize()` and `minimize()` use `likelySubtags` with hyphenated keys and
+  language-script-region values. Keep the language of each display name
+  and alias target, `und`, and all CLDR script/region exceptions with their
+  source and target languages. For example, `ru` maximizes to `ru-Cyrl-RU`.
+  Preserve variants and extensions. Leave a language unchanged when no
+  mapping applies. The tables omit most unnamed three-letter languages.
+- `getTextInfo()` uses the explicit or likely script and `rtlScripts`,
+  defaulting to `ltr`. `getWeekInfo()` uses the explicit or likely region
+  and `week` entries of the form `[firstDay, weekendStart, weekendEnd]`
+  (Monday = 1, Sunday = 7, inclusive endpoints). Missing regions inherit
+  `001`. A valid `fw` overrides the first day. Edition 13 reports
+  `firstDay` and `weekend` only.
+- `getHourCycles()` uses the requested `hc` or the preferred `hourCycle`
+  entry for language-region, region, then `001`. `getCalendars()` and
+  `getNumberingSystems()` use the requested keyword or Nona's existing
+  singleton defaults (`gregory`, `latn`). The tables provide no alternative
+  preference lists, `getCollations()`, `getTimeZones()` or legacy locale
+  information getters.
+
+### Reproducing the data
+
+From the repository root with Node.js 26, run the following commands.
+
+```sh
+node scripts/generate-intl.mjs
+npm run build
+node --test --test-concurrency=1 dist/tests/intl-data.test.js
+git diff --exit-code -- src/runtime/data/intl-*-data.ts
+```
+
+The generator checks every input against `scripts/cldr/sha256.json` before
+parsing. Paths under `scripts/cldr/48.2.0/` mirror the upstream tag's
+`cldr-json/` directory byte for byte. To refresh, copy the listed files
+from the reviewed release, check its license in `THIRD_PARTY_NOTICES.md`,
+update the version and SHA-256 pins and review the regenerated tables and
+reference tests together. Treat name changes between releases separately
+from option handling or canonicalization failures.
+
+The generator writes independent `intl-en-data.ts`, `intl-ru-data.ts` and
+`intl-shared-data.ts` modules under `src/runtime/data/`. The shared module
+contains no translated names. Regeneration runs offline and uses no host
+`Intl` data. Ordinary builds consume committed sources and never fetch CLDR
+or run this generator. Generated programs need no installed ICU, network
+access or additional shared library for these tables.
+
 ## Test262 `intl402`
 
 The runner (`scripts/test262-smoke.mjs`) needs no changes: it already supplies

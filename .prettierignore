@@ -38,3 +38,5 @@ src/lib/runtime/regexp-vm.js
 src/lib/runtime/stream.js
 # Generated Unicode tables (see src/runtime/data/README.md)
 src/runtime/data/*-data.ts
+# Unmodified upstream inputs pinned by scripts/cldr/sha256.json
+scripts/cldr/*/**/*.json

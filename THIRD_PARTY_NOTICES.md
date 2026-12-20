@@ -74,6 +74,21 @@ The generated tables in `src/runtime/data/regexp-unicode-data.ts` and
 `src/runtime/intl-source.ts` imports the UCD table; generated programs using
 this support include Unicode-derived data.
 
+The unmodified JSON files in `scripts/cldr/48.2.0/` come from
+[Unicode CLDR JSON 48.2.0](https://github.com/unicode-org/cldr-json/tree/48.2.0/cldr-json)
+(`cldr-core`, `cldr-localenames-full` and `cldr-numbers-full`).
+`scripts/generate-intl.mjs` extracts and compacts them into
+`src/runtime/data/intl-en-data.ts`, `intl-ru-data.ts` and `intl-shared-data.ts`.
+The [CLDR JSON license](https://github.com/unicode-org/cldr-json/blob/48.2.0/LICENSE)
+is Unicode-3.0 with the following copyright line in place of the one in
+the otherwise identical Unicode License V3 below.
+
+Copyright © 2015-2024 Unicode, Inc.
+
+Retain this copyright and the full permission notice below with copies of
+the CLDR files, derived tables and executables containing them, or in their
+associated documentation.
+
 The source-specific [UCD README](https://www.unicode.org/Public/17.0.0/ucd/ReadMe.txt)
 and [Emoji README](https://www.unicode.org/Public/17.0.0/emoji/ReadMe.txt) retain
 the attribution: © 2025 Unicode®, Inc. They link to the

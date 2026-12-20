@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Add reproducible English, Russian and shared CLDR tables for the planned
+  `Intl.DisplayNames` and `Intl.Locale` subset. The compiler does not yet
+  link these tables ([#748](https://github.com/nona-friends/nona/issues/748)).
+
 - Stabilize the fetch memory CI witness across allocator startup growth without
   changing its growth limit or retain-all control. Synchronize GTK file-filter
   navigation with popup visibility and verify the selected label. Allow bounded
