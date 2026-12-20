@@ -2,8 +2,9 @@
 
 ## Unreleased
 
-- Scan eight UTF-16 units at a time with SSE2 or NEON when quoting long JSON
-  strings and narrow safe ASCII blocks for direct UTF-8 output
+- Scan eight UTF-16 units at a time with SSE2 or NEON when quoting JSON
+  strings and narrow safe ASCII blocks for direct UTF-8 output. On x64,
+  finish exceptional blocks without repeatedly scanning the same characters
   ([#734](https://github.com/nona-friends/nona/issues/734)).
 
 - Stabilize the fetch memory CI witness across allocator startup growth without

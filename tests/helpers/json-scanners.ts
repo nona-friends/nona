@@ -1,11 +1,12 @@
-export const jsonScannerVariants = ["scalar", "swar", "simd"] as const;
+export const jsonScannerVariants = ["scalar", "swar", "simd", "auto"] as const;
 
 export function withJsonScanner<T>(
     scanner: (typeof jsonScannerVariants)[number],
     body: () => T,
 ): T {
     const previous = process.env.NONA_JSON_SCANNER;
-    process.env.NONA_JSON_SCANNER = scanner;
+    if (scanner === "auto") delete process.env.NONA_JSON_SCANNER;
+    else process.env.NONA_JSON_SCANNER = scanner;
     try {
         return body();
     } finally {
@@ -61,6 +62,15 @@ const cases = ${caseLiteral};
 for (let lane = 0; lane < 8; lane++) {
     for (const special of ['"', '\\\\', '\\x1f', '\\udfff', '😀', 'é', '龍']) {
         cases.push('a'.repeat(lane) + special + '01234567');
+    }
+}
+// Cross each automatic cutoff with a pair straddling a rejected block.
+// Follow it with enough safe text to restart the vector loop.
+for (const cutoff of [8,16]) {
+    for (const delta of [-1,0,1]) {
+        const n = cutoff + delta;
+        cases.push('"'.repeat(n), '龍'.repeat(n), 'a'.repeat(n - 1) + '\\ud800');
+        cases.push('x"' + 'a'.repeat(5) + '😀' + 'b'.repeat(n));
     }
 }
 // The same text occurs as a key and a value, alongside a root string.

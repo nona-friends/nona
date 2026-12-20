@@ -685,37 +685,57 @@ node bench/json-scanners.mjs --out=work/json-scanners
 node bench/json-scanners.mjs --scanners=scalar --out=work/json-scalar
 ```
 
-The private compiler variable `NONA_JSON_SCANNER` accepts `scalar`, `swar`
-and `simd`. The driver compares all three by default. Forced SIMD starts
-at eight UTF-16 units. Leaving the variable unset in ordinary builds uses
-the [target-specific cutoffs](../docs/simd.md#json-string-quoting).
-Both UTF-16 and byte quote writers use the selection, with separate runtime
-cache entries. The experiment holds the
-contiguous/adaptive buffer strategy fixed. The Latin-1 promotion check and
-quoted-size reservation pass retain their existing implementations.
+The [native workflow](../.github/workflows/json-scanners.yml) checks out
+the exact issue PR head on Linux x64 and ARM64. It runs focused tests with
+GC stress and measures separately without stress. Each architecture retains
+the report, driver, binaries, source diff, host description and logs for 90
+days. Match the checkout SHA and architecture to the PR head before using a
+result. The standard `full-ci` and `gc-stress` PR checks are also required.
 
-The full matrix uses deterministic inputs from 8 to 1,048,576 UTF-16 content
-bytes, with requested escape densities of 0%, 0.1%, 1%, 10% and 50% of code
-units. The generator rounds the number of escapes to whole units and spreads
-them evenly. It covers ASCII, Latin-1, Cyrillic, CJK below and above 0x8000,
-and mixed Unicode with surrogate pairs. The escape sequence includes quotes,
-backslashes, controls and lone surrogates.
+The driver compares `scalar`, `swar`, `simd` and `auto`. The first three
+set the private compiler variable `NONA_JSON_SCANNER`. Forced SIMD starts at
+eight units and immediately retries after each scalar exception. Automatic
+dispatch unsets the variable and uses the [target policy and measured sizes](../docs/simd.md#json-string-quoting).
+The executable deltas compare the same contiguous/adaptive driver against
+SWAR, including file alignment. `auto-current` provides a separate control
+with the six-per-unit reservation. Its difference from `auto` includes the
+cost of both the exact length pass and changed buffer allocation.
 
-Each native process parses the workload before timing, warms up each serializer
-once, then records five samples of repeated full serialization. The runner
-compares both final outputs byte-for-byte with Node's JSON text encoded as
-UTF-8 after timing. The smoke matrix uses two sizes, two escape densities and
-two alphabets with two iterations in one sample.
+The full serializer matrix spans 8 to 1,048,576 UTF-16 content bytes and
+requested escape densities of 0%, 0.1%, 1%, 10% and 50%. The generator rounds
+to whole units and spreads escapes evenly. It covers ASCII, Latin-1, Cyrillic,
+CJK below and above 0x8000, and mixed Unicode with pairs. Escapes cycle through
+quotes, backslashes, controls and lone surrogates.
 
-`report.json` records the source revision, host, executable sizes and hashes,
-actual input units and UTF-8/UTF-16 byte counts, actual escape density, surrogate
-and high-unit counts, raw sample durations and iteration counts. Divide
-`inputUtf16Bytes * iterations` by a sample duration to compare input throughput.
-`swarUnits` and `swarBytes` model copied blocks, rejected block attempts and
-scalar tail units for the existing four-unit loops, including retries after
-individual units or pairs. These are workload-derived counts. Native setup and
-dispatch costs are included in the complete serializer timings. The driver
-and source diff are retained with the report.
+- `report.json` records source and binary identities, environment, actual
+  densities and input hashes. Each `rows` entry includes the first call in
+  milliseconds after parsing, followed by five timed batches per form and
+  min/median/max ns per call. Input throughput in MiB/s is
+  `inputUtf16Bytes * iterations * 1000 / (batchMs * 1048576)`.
+  Both final outputs must match Node's UTF-8 JSON bytes. Smoke uses two
+  sizes, densities and alphabets and three batches of 16 calls.
+- `writers` isolates the native writers on unaligned records up to 512 units
+  with nine warmed batches (five in smoke). `setup` compares just the three
+  broadcasts with an empty call for each form. Each writer checks its end
+  pointer. The driver verifies raw UTF-16LE or UTF-8 output and the canary.
+  On x64 a separate probe checks CPUID AVX, OSXSAVE, XCR0 XMM/YMM state and
+  AVX2 before building the 16-unit candidate. It uses a lane permutation
+  after packing and clears the upper registers before return.
+- Separate diagnostic images count setup, attempted and exceptional vectors,
+  SWAR attempts, copies and hits, scalar calls and scalar calls starting with
+  fewer than four units left (`tailCalls`). A pair takes one scalar call.
+  `conservative` counts UTF-16 SWAR rejections containing a high bit without
+  a control, quote, backslash or surrogate anywhere in the word.
+- `summary.md` compares medians and flags the first of 8, 16 or 32 units at
+  which forced SIMD beats SWAR for safe ASCII in both forms at that length
+  and the next. Review the dense and Unicode controls before changing a cutoff.
+  The [Windows x64 smoke data](json-scanners-win32-x64.jsonl) retain the run
+  metadata, each workload followed by its writer samples and counts, then the
+  serializer samples. The measured crossover was eight units. The 512-unit
+  ASCII serializer took
+  1,400 / 2,488 ns (UTF-16 / UTF-8) with adaptive reservation and 1,025 /
+  1,963 ns with the upper bound. Use the hosted matrix to assess sustained
+  throughput and the cost of reservation on longer inputs.
 
 ## Numeric array pipelines
 

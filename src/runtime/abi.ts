@@ -63,9 +63,12 @@ export function jsonScannerOptions() {
         case "simd":
             return { swar: true, simdMinUnits: 8 };
         case undefined: {
-            // Provisional until native measurements. NEON broadcasts in one instruction.
             const arch = getTarget(currentNativeTarget() ?? "")?.arch;
-            return { swar: true, simdMinUnits: arch === "arm64" ? 16 : 32 };
+            // Windows x64 writer measurements in docs/simd.md. Keep the
+            // provisional NEON cutoff until native ARM64 evidence is available.
+            return arch === "arm64"
+                ? { swar: true, simdMinUnits: 16 }
+                : { swar: true, simdMinUnits: 8, finishBlock: true };
         }
         default:
             throw new Error("Invalid JSON scanner experiment option");

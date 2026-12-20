@@ -49,7 +49,11 @@ export const jsonPropertyRoots = [
 
 // RAX is the current index and R10 is the input length. A rejected block
 // falls through with RAX unchanged; a copied block advances slot(104).
-function emitQuoteUnitsSwar(a: Assembler, loop: string): void {
+function emitQuoteUnitsSwar(
+    a: Assembler,
+    loop: string,
+    observe: QuoteScanner["observe"],
+): void {
     // Four units at a time while none of them needs an escape: no unit below
     // 0x20, no quote or backslash, none at 0x8000 or above (surrogates are
     // among them; such text takes the unit loop).
@@ -71,6 +75,7 @@ function emitQuoteUnitsSwar(a: Assembler, loop: string): void {
     a.load("r10", slot(72));
     a.add("r8", "r10");
     a.load("r11", { base: "r8", disp: 8 });
+    observe?.(a, "swarBlocks");
     a.mov("rcx", "r11");
     a.mov("rdx", lanes(0x20n));
     a.sub("rcx", "rdx");
@@ -86,6 +91,7 @@ function emitQuoteUnitsSwar(a: Assembler, loop: string): void {
     a.mov("rdx", lanes(0x8000n));
     a.and("rcx", "rdx");
     a.jcc("ne", single);
+    observe?.(a, "swarCopies");
     a.store({ base: "r9" }, "r11");
     a.add("r9", 8);
     a.add("rax", 4);
@@ -94,54 +100,35 @@ function emitQuoteUnitsSwar(a: Assembler, loop: string): void {
     a.label(single);
 }
 
-type QuoteScanner = ReturnType<typeof jsonScannerOptions>;
+// The isolated benchmark supplies a wider candidate or diagnostic probes.
+// Neither is selected by the compiler. Probes may clobber RCX and flags.
+type QuoteScanner = ReturnType<typeof jsonScannerOptions> & {
+    vector?: typeof quoteVector;
+    observe?: (
+        a: Assembler,
+        event:
+            | "setups"
+            | "vectorBlocks"
+            | "vectorHits"
+            | "swarBlocks"
+            | "swarCopies"
+            | "scalar",
+    ) => void;
+};
 
-// Both writers start at index zero. Only volatile registers are used, and
-// neither scalar writer calls out or touches the broadcast constants XMM3-5.
-// Fall through at the first exceptional unit with RAX and slot(104) in sync.
-function emitQuoteScan(
-    a: Assembler,
-    { swar, simdMinUnits }: QuoteScanner,
-    bytes: boolean,
-    loop: string,
-    end: string,
-): void {
-    const single = a.unique("quoteSingle"),
-        tail = a.unique("quoteTail");
-    a.mov("rax", 0);
-    a.store(slot(104), "rax");
-    if (simdMinUnits) {
-        a.load("r10", slot(96));
-        a.cmp("r10", simdMinUnits);
-        a.jcc("b", tail);
+export const quoteVector = {
+    units: 8,
+    setup(a: Assembler, bytes: boolean) {
         a.mov("r8", 34);
         a.vectorBroadcast16("xmm3", "r8");
         a.mov("r8", 92);
         a.vectorBroadcast16("xmm4", "r8");
         a.mov("r8", bytes ? 3 : 0xd800 >>> 11);
         a.vectorBroadcast16("xmm5", "r8");
-    }
-    a.label(loop);
-    a.load("rax", slot(104));
-    a.load("r10", slot(96));
-    if (simdMinUnits) {
-        const scan = a.unique("quoteVector"),
-            hit = a.unique("quoteHit"),
-            prefix = a.unique("quotePrefix"),
-            ready = a.unique("quoteReady");
-        // On re-entry from scalar or SWAR the index only increases, so short
-        // strings that bypassed setup can never enter the vector loop.
-        a.lea("r8", { base: "rax", disp: simdMinUnits });
-        a.cmp("r8", "r10");
-        a.jcc("a", tail);
-        a.sub("r10", "rax");
-        a.load("r8", slot(72));
-        a.add("r8", 8);
-        a.add("r8", "rax");
-        a.add("r8", "rax");
-        a.label(scan);
-        // R10 >= 8. Even an exact reservation leaves at least one output
-        // unit (or byte) per remaining input unit, plus the closing quote.
+    },
+    // R8 points to a full input block. Jump with the byte mask in RDX
+    // on a hit, otherwise store one full block at R9.
+    copy(a: Assembler, bytes: boolean, hit: string) {
         a.loadXmm128("xmm0", { base: "r8" });
         a.vectorMove("xmm2", "xmm0");
         a.vectorShiftRight16("xmm2", 5);
@@ -168,11 +155,76 @@ function emitQuoteScan(
             a.vectorNarrowAscii("xmm0");
             a.storesd({ base: "r9" }, "xmm0");
         } else a.storeXmm128({ base: "r9" }, "xmm0");
-        a.add("r9", bytes ? 8 : 16);
-        a.add("rax", 8);
-        a.add("r8", 16);
-        a.sub("r10", 8);
-        a.cmp("r10", 8);
+    },
+};
+
+// Both writers start at index zero. Only volatile registers are used, and
+// neither scalar writer calls out or touches the broadcast constants XMM3-5.
+// Fall through at the first exceptional unit with RAX and slot(104) in sync.
+function emitQuoteScan(
+    a: Assembler,
+    {
+        swar,
+        simdMinUnits,
+        finishBlock,
+        vector = quoteVector,
+        observe,
+    }: QuoteScanner,
+    bytes: boolean,
+    loop: string,
+    end: string,
+): void {
+    const width = vector.units;
+    if (simdMinUnits && simdMinUnits < width)
+        throw new Error("Incomplete JSON vector");
+    const single = a.unique("quoteSingle"),
+        tail = a.unique("quoteTail");
+    a.mov("rax", 0);
+    a.store(slot(104), "rax");
+    if (finishBlock) a.store(slot(112), "rax");
+    if (simdMinUnits) {
+        a.load("r10", slot(96));
+        a.cmp("r10", simdMinUnits);
+        a.jcc("b", tail);
+        observe?.(a, "setups");
+        vector.setup(a, bytes);
+    }
+    a.label(loop);
+    a.load("rax", slot(104));
+    if (finishBlock) {
+        // Avoid retrying overlapping vectors on dense escapes or UTF-8.
+        // Only complete blocks set this exclusive end. A pair may consume
+        // the first unit beyond it, so resume scanning on >=, not just ==.
+        a.load("r10", slot(112));
+        a.cmp("rax", "r10");
+        a.jcc("b", single);
+    }
+    a.load("r10", slot(96));
+    if (simdMinUnits) {
+        const scan = a.unique("quoteVector"),
+            hit = a.unique("quoteHit"),
+            prefix = a.unique("quotePrefix"),
+            ready = a.unique("quoteReady");
+        // On re-entry from scalar or SWAR the index only increases, so short
+        // strings that bypassed setup can never enter the vector loop.
+        a.lea("r8", { base: "rax", disp: simdMinUnits });
+        a.cmp("r8", "r10");
+        a.jcc("a", tail);
+        a.sub("r10", "rax");
+        a.load("r8", slot(72));
+        a.add("r8", 8);
+        a.add("r8", "rax");
+        a.add("r8", "rax");
+        a.label(scan);
+        // R10 >= width. Even an exact reservation leaves at least one output
+        // unit (or byte) per remaining input unit, plus the closing quote.
+        observe?.(a, "vectorBlocks");
+        vector.copy(a, bytes, hit);
+        a.add("r9", bytes ? width : width * 2);
+        a.add("rax", width);
+        a.add("r8", width * 2);
+        a.sub("r10", width);
+        a.cmp("r10", width);
         a.jcc("ae", scan);
         a.store(slot(104), "rax");
         a.jmp(loop);
@@ -180,6 +232,11 @@ function emitQuoteScan(
         // Copy only the safe prefix. Leave even a high surrogate in the
         // last lane for the scalar writer's bounded lookahead.
         a.label(hit);
+        observe?.(a, "vectorHits");
+        if (finishBlock) {
+            a.lea("r10", { base: "rax", disp: width });
+            a.store(slot(112), "r10");
+        }
         a.bitScanForward("rdx", "rdx");
         a.shr("rdx", Math.log2(a.vectorMaskBitsPerByte) + 1);
         a.add("rax", "rdx");
@@ -200,10 +257,11 @@ function emitQuoteScan(
     a.cmp("rax", "r10");
     a.jcc("ae", end);
     if (swar) {
-        if (bytes) emitQuoteBytesSwar(a, loop);
-        else emitQuoteUnitsSwar(a, loop);
+        if (bytes) emitQuoteBytesSwar(a, loop, observe);
+        else emitQuoteUnitsSwar(a, loop, observe);
     }
     a.label(single);
+    observe?.(a, "scalar");
     a.shl("rax", 1);
     a.load("r8", slot(72));
     a.add("r8", "rax");
@@ -212,10 +270,11 @@ function emitQuoteScan(
 
 /**
  * Writes JSON Quote of the string record at slot(72) (length at slot(96)) to
- * R9, which advances past the closing quote. Uses slot(104) as the index and
- * volatile registers. Calls nothing, so it runs between safepoints.
+ * R9, which advances past the closing quote. Uses slot(104) as the index,
+ * slot(112) as the optional scalar block end and volatile registers.
+ * Calls nothing, so it runs between safepoints.
  */
-function emitQuoteUnits(a: Assembler, scanner: QuoteScanner): void {
+export function emitQuoteUnits(a: Assembler, scanner: QuoteScanner): void {
     a.mov("r10", 34);
     a.store({ base: "r9" }, "r10", 16);
     a.add("r9", 2);
@@ -332,7 +391,11 @@ function emitQuoteUnits(a: Assembler, scanner: QuoteScanner): void {
 
 // RAX is the current index and R10 is the input length. A rejected block
 // falls through with RAX unchanged; a copied block advances slot(104).
-function emitQuoteBytesSwar(a: Assembler, loop: string): void {
+function emitQuoteBytesSwar(
+    a: Assembler,
+    loop: string,
+    observe: QuoteScanner["observe"],
+): void {
     // Four units at a time while all are ASCII and none needs an escape; their
     // low bytes are packed into four output bytes.
     const single = a.unique("single"),
@@ -345,6 +408,7 @@ function emitQuoteBytesSwar(a: Assembler, loop: string): void {
     a.load("r10", slot(72));
     a.add("r8", "r10");
     a.load("r11", { base: "r8", disp: 8 });
+    observe?.(a, "swarBlocks");
     a.mov("rcx", "r11");
     a.mov("rdx", lanes(0x20n));
     a.sub("rcx", "rdx");
@@ -367,6 +431,7 @@ function emitQuoteBytesSwar(a: Assembler, loop: string): void {
     a.and("rdx", "r11");
     a.or("rcx", "rdx");
     a.jcc("ne", single);
+    observe?.(a, "swarCopies");
     a.mov("rcx", "r11");
     a.shr("rcx", 8);
     a.or("rcx", "r11");
@@ -390,7 +455,7 @@ function emitQuoteBytesSwar(a: Assembler, loop: string): void {
  * \uXXXX escape. At most six bytes per unit. Uses the same slots and
  * registers.
  */
-function emitQuoteBytes(
+export function emitQuoteBytes(
     a: Assembler,
     allowLatin1: boolean,
     scanner: QuoteScanner,

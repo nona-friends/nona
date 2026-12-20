@@ -1,4 +1,7 @@
 // Opt-in JSON quote scanner comparison (#734). Build first.
+import { scannerSummary } from "./json-scanner-report.mjs";
+import { createProbe } from "./json-quote-probe.mjs";
+import { baseImages } from "../dist/src/backend/x64/base-image.js";
 import { compile } from "../dist/src/compiler.js";
 import { requireHostTarget } from "../dist/src/target.js";
 import { execFileSync, spawnSync } from "node:child_process";
@@ -21,11 +24,13 @@ const smoke = args.includes("--smoke");
 const outArg = args.find((arg) => arg.startsWith("--out="))?.slice(6);
 const scanners = (
     args.find((arg) => arg.startsWith("--scanners="))?.slice(11) ??
-    "scalar,swar,simd"
+    "scalar,swar,simd,auto"
 ).split(",");
 if (
     !outArg ||
-    scanners.some((scanner) => !["scalar", "swar", "simd"].includes(scanner)) ||
+    scanners.some(
+        (scanner) => !["scalar", "swar", "simd", "auto"].includes(scanner),
+    ) ||
     new Set(scanners).size !== scanners.length ||
     args.some(
         (arg) =>
@@ -35,7 +40,7 @@ if (
     )
 )
     throw new Error(
-        "Usage: node bench/json-scanners.mjs [--smoke] [--scanners=scalar,swar,simd] --out=work/UNIQUE",
+        "Usage: node bench/json-scanners.mjs [--smoke] [--scanners=scalar,swar,simd,auto] --out=work/UNIQUE",
     );
 if (
     !smoke &&
@@ -60,7 +65,9 @@ const input=JSON.parse(readFileSync('input.json','utf8'));
 const iterations=Number(process.env.QUOTE_ITERATIONS);
 const trials=Number(process.env.QUOTE_TRIALS);
 function measure(fn,file){
+    const first=performance.now();
     let result=fn(input);
+    const firstMs=performance.now()-first;
     const times=[];
     for(let trial=0;trial<trials;trial++){
         const start=performance.now();
@@ -68,7 +75,7 @@ function measure(fn,file){
         times.push(performance.now()-start);
     }
     writeFileSync(file,result);
-    return times;
+    return {firstMs,times};
 }
 const units=measure(JSON.stringify,'units.json');
 const bytes=measure(stringifyToBuffer,'bytes.json');
@@ -146,32 +153,18 @@ function describe(input) {
         highUnits,
     };
 }
-// Model the old four-unit loops, including the one-unit retry after rejecting
-// a block. These counts describe the workload, not native instrumentation.
-function swarCounts(input, limit) {
-    const counts = { copiedBlocks: 0, rejectedBlocks: 0, scalarTailUnits: 0 };
-    for (let i = 0; i < input.length;) {
-        if (input.length - i >= 4) {
-            let safe = true;
-            for (let lane = 0; lane < 4; lane++) {
-                const code = input.charCodeAt(i + lane);
-                if (code >= limit || isEscape(code)) safe = false;
-            }
-            if (safe) {
-                counts.copiedBlocks++;
-                i += 4;
-                continue;
-            }
-            counts.rejectedBlocks++;
-        } else {
-            counts.scalarTailUnits = input.length - i;
-            break;
-        }
-        i += isPair(input, i) ? 2 : 1;
-    }
-    return counts;
+function stats(samples) {
+    const sorted = [...samples].sort((a, b) => a - b);
+    return {
+        min: sorted[0],
+        median: sorted[sorted.length >> 1],
+        max: sorted.at(-1),
+    };
 }
-
+const probe = createProbe(out, scanners);
+const trials = smoke ? 5 : 9;
+const setup = probe.run("", smoke ? 20000 : 200000, trials, false, true);
+for (const row of setup) row.statsNs = stats(row.nsPerCall);
 const report = {
     commit: git("rev-parse", "HEAD"),
     status: git("status", "--porcelain"),
@@ -185,7 +178,21 @@ const report = {
     sizes,
     frequencies,
     buffer: "contiguous",
-    reservation: "adaptive",
+    simdMinUnits: probe.threshold,
+    avx2Supported: probe.avx2,
+    setup,
+    writers: [],
+    runtimeSha256: sha256(
+        readFileSync(new URL("../dist/src/runtime/json.js", import.meta.url)),
+    ),
+    configSha256: sha256(
+        readFileSync(new URL("../dist/src/runtime/abi.js", import.meta.url)),
+    ),
+    probeSha256: sha256(
+        readFileSync(new URL("./json-quote-probe.mjs", import.meta.url)),
+    ),
+    runId: process.env.GITHUB_RUN_ID,
+    attempt: process.env.GITHUB_RUN_ATTEMPT,
     segmentBytes: 16384,
     driverSha256: sha256(source),
     benchmarkSha256: sha256(readFileSync(fileURLToPath(import.meta.url))),
@@ -199,32 +206,84 @@ const save = () =>
     );
 writeFileSync(join(out, "driver.mjs"), source);
 writeFileSync(join(out, "source.patch"), git("diff", "HEAD"));
-// Hold all other compiler experiments constant and compile in the same process
-// so the two variants also exercise the runtime base image cache.
+// Keep the full prelude for only one compiler variant in memory at a time.
 Object.assign(process.env, {
     NONA_JSON_BUFFER: report.buffer,
-    NONA_JSON_RESERVATION: report.reservation,
+    NONA_JSON_RESERVATION: "adaptive",
     NONA_JSON_SEGMENT_BYTES: String(report.segmentBytes),
     NONA_MEMORY_DIAGNOSTICS: "0",
 });
-for (const scanner of scanners) {
-    process.env.NONA_JSON_SCANNER = scanner;
+const variants = scanners.includes("auto")
+    ? [...scanners, "auto-current"]
+    : scanners;
+for (const scanner of variants) {
+    const reservation = scanner === "auto-current" ? "current" : "adaptive";
+    process.env.NONA_JSON_RESERVATION = reservation;
+    if (scanner.startsWith("auto")) delete process.env.NONA_JSON_SCANNER;
+    else process.env.NONA_JSON_SCANNER = scanner;
     const compiled = compile(source, {
         fileName: join(out, "driver.mjs"),
         module: true,
         target,
     });
+    baseImages.clear();
     if (!compiled.ok) throw new Error(JSON.stringify(compiled));
     const binary = scanner + (process.platform === "win32" ? ".exe" : ".bin");
     writeFileSync(join(out, binary), compiled.image);
     if (process.platform !== "win32") chmodSync(join(out, binary), 0o755);
     report.binaries[scanner] = {
         binary,
+        reservation,
         bytes: compiled.image.length,
         sha256: sha256(compiled.image),
     };
 }
+if (report.binaries.swar) {
+    for (const binary of Object.values(report.binaries))
+        if (binary.reservation === "adaptive")
+            binary.deltaFromSwar = binary.bytes - report.binaries.swar.bytes;
+}
 save();
+// Concentrate native writer samples around both dispatch thresholds. Keep
+// the allocation-heavy end-to-end matrix separate from these short probes.
+const writerSizes = smoke
+    ? [14, 16, 18, 30, 32, 34, 128]
+    : [8, 14, 16, 18, 24, 30, 32, 34, 48, 62, 64, 66, 128, 256, 1024];
+for (const size of writerSizes) {
+    for (const alphabet of smoke
+        ? ["ascii", "cjk-low", "cjk-high", "mixed"]
+        : Object.keys(alphabets)) {
+        for (const frequency of smoke ? [0, 0.5] : frequencies) {
+            if (
+                smoke &&
+                size !== 128 &&
+                (alphabet !== "ascii" || frequency !== 0)
+            )
+                continue;
+            const input = workload(size, frequency, alphabet);
+            const iterations = Math.min(
+                smoke ? 20000 : 100000,
+                Math.ceil((smoke ? 800000 : 4000000) / size),
+            );
+            const timed = probe.run(input, iterations, trials, false);
+            const diagnostics = probe.run(input, 1, 1, true);
+            const rows = timed.map((row, i) => {
+                const { scanner, form, counts } = diagnostics[i];
+                assert.equal(scanner, row.scanner);
+                assert.equal(form, row.form);
+                return { ...row, statsNs: stats(row.nsPerCall), counts };
+            });
+            report.writers.push({
+                alphabet,
+                requestedEscapeDensity: frequency,
+                ...describe(input),
+                inputJsonSha256: sha256(JSON.stringify(input)),
+                rows,
+            });
+        }
+    }
+    save();
+}
 for (const size of sizes)
     for (const frequency of frequencies)
         for (const alphabet of smoke
@@ -240,21 +299,19 @@ for (const size of sizes)
                 Math.round(metadata.inputUnits * frequency),
             );
             const inputJsonSha256 = sha256(expected);
-            const swarUnits = swarCounts(input, 0x8000);
-            const swarBytes = swarCounts(input, 0x80);
             const iterations = smoke
-                ? 2
+                ? 16
                 : Math.max(
                       2,
                       Math.min(10000, Math.ceil((4 * 1024 * 1024) / size)),
                   );
-            const trials = smoke ? 1 : 5;
+            const trials = smoke ? 3 : 5;
             writeFileSync(join(out, "input.json"), expected);
             // Alternate order across cases when both variants run together.
             const order =
-                (report.rows.length / scanners.length) % 2 === 0
-                    ? scanners
-                    : [...scanners].reverse();
+                (report.rows.length / variants.length) % 2 === 0
+                    ? variants
+                    : [...variants].reverse();
             for (const scanner of order) {
                 // A successful run must write both files for this variant.
                 for (const file of ["units.json", "bytes.json"])
@@ -283,13 +340,19 @@ for (const size of sizes)
                         `Output mismatch: ${scanner}/${alphabet}/${size}/${frequency}/${file}`,
                     );
                 const times = JSON.parse(run.stdout);
-                for (const samples of [times.units, times.bytes])
+                for (const { times: samples, firstMs } of [
+                    times.units,
+                    times.bytes,
+                ]) {
                     assert.ok(
-                        samples.length === trials &&
+                        Number.isFinite(firstMs) &&
+                            firstMs >= 0 &&
+                            samples.length === trials &&
                             samples.every(
                                 (ms) => Number.isFinite(ms) && ms >= 0,
                             ),
                     );
+                }
                 report.rows.push({
                     scanner,
                     alphabet,
@@ -298,14 +361,20 @@ for (const size of sizes)
                     inputJsonSha256,
                     outputUnits: text.length,
                     outputUtf8Bytes: expected.length,
-                    swarUnits,
-                    swarBytes,
+                    reservation: report.binaries[scanner].reservation,
+                    statsNs: Object.fromEntries(
+                        Object.entries(times).map(([form, t]) => [
+                            form,
+                            stats(t.times.map((ms) => (1e6 * ms) / iterations)),
+                        ]),
+                    ),
                     iterations,
                     timesMs: times,
                 });
-                save();
             }
+            save();
         }
 console.log(
     `Validated ${report.rows.length} scanner/workload combinations: ${join(out, "report.json")}`,
 );
+writeFileSync(join(out, "summary.md"), scannerSummary(report));
