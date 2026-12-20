@@ -53,6 +53,27 @@ test("782: word loads, exact products and low-word stores stay in GPRs", () => {
     }
 });
 
+test("782: a narrowed index also supplies the typed store value", () => {
+    const source = `
+function scatter(a) {
+    for (let i = 0; i < 4; i++) {
+        const k = i * 2;
+        a[k] = k;
+    }
+}
+for (const a of [new Int32Array(8), new Float64Array(8)]) {
+    a.fill(-1);
+    scatter(a);
+    console.log(a.join());
+}`;
+    const expected = runOracle(source).stdout;
+    for (const gcStress of [false, true]) {
+        const run = runOnHost(source, { gcStress });
+        assert.equal(run.status, 0, run.stderr);
+        assert.equal(run.stdout, expected, `gcStress=${gcStress}`);
+    }
+});
+
 test("782: nested typed arithmetic and ordered selections stay in the register copy", () => {
     const loop = registerCopy(
         "function project(data){for(let row=0;row<2;row++)for(let col=0;col<3;col++){let p=row*3+col;let y=data[p];if(y<=0)data[p]=y;else data[p]=y*0.5}}",

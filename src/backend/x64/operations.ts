@@ -1655,8 +1655,13 @@ export function emitFunction(context: EmitContext, fn: FunctionIR): void {
                     }
                     continue;
                 }
+                // operationUses deduplicates slots. Only omit an index
+                // whose value the frame path needs in no other role.
                 const key =
-                    typedElementSite(fn.id, op) && region.integers.has(op.key)
+                    typedElementSite(fn.id, op) &&
+                    region.integers.has(op.key) &&
+                    op.object !== op.key &&
+                    (op.kind !== "setProperty" || op.source !== op.key)
                         ? op.key
                         : -1;
                 writeBack(operationUses(op).filter((n) => n !== key));

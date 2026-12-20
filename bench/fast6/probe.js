@@ -13,7 +13,7 @@ function clip(input, output) {
 
 const words = new Uint32Array(17);
 words.fill(0xffffffff);
-for (const n of [0, 8, 17, 17.5, 20]) {
+for (const n of [0, 7, 8, 17, 16.5, 20]) {
     remap(words, n);
     console.log(n, words.join());
 }
@@ -26,6 +26,10 @@ const input = new Int32Array([-3, 4, -1, 0, 8, -6, 7, 9, -2, 3, 5, 33]);
 const output = new Int32Array(11);
 clip(input, output);
 console.log(output.join());
+// Mixed layouts pass the range check but cannot use either packed variant.
+const mixed = new Float64Array(11);
+clip(input, mixed);
+console.log(mixed.join());
 // A descending copy must observe the just-written higher element.
 clip(input.subarray(1), input);
 console.log(input.join());

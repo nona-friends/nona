@@ -439,6 +439,10 @@ decisions separately from Node differential execution under GC stress.
 The consumers in `element-sites.ts`, `register-loops.ts` and `operations.ts`
 receive `unchecked` with its access descriptor and final representation facts.
 Their write-back, GC stack-map, exception and suspension contracts are unchanged.
+When an inline element access takes its index from a register, the emitter
+can skip writing that slot back only if no other operand needs the frame
+value. In particular, [a store such as `a[k] = k`](../tests/register-loops.test.ts)
+must materialize the Number when its source is read from the frame.
 BigInt views take the original loop, including mixed Number/BigInt exceptions.
 Versioning skips functions over 4,000 blocks and regions over 64 blocks or 600
 operations, and stops adding guards when eight are present, counting existing guards.
@@ -553,7 +557,10 @@ scalar integer multiplication and packed code. This evidence depends on
 deterministic Linux x64 image generation with identical filenames and
 compiler defaults. Static sites count emitted paths, including alternatives
 for different element kinds. They give no execution frequency or speed
-guarantee. See the [measurement protocol](../bench/fast6/README.md#protocol).
+guarantee. On hosted AVX2 Linux the [gate](../bench/fast6/compare.py) also
+uses the ELF symbol map and listing offsets to trace the untimed probe.
+It checks the ordered packed stores and scalar iterations for each call.
+The [timed suites](../bench/fast6/README.md#protocol) run without a debugger.
 
 ### Inlining budgets and measured effect
 

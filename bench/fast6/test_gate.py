@@ -12,12 +12,27 @@ from unittest.mock import patch
 import compare
 
 
+POINTS = {"100": "remap", "200": "clip", "300": "word",
+          "400": "double", "500": "scalar", "600": "fallback", "700": "boxed"}
+
+
+def trace_output():
+    addresses = {event: pc for pc, event in POINTS.items()}
+    return "".join(f"NONA_PC={addresses[event]}\n"
+                   for _, events in compare.PROBE_CALLS for event in events)
+
+
 def compile_stub(cmd, **kwargs):
+    if cmd[0] == "gdb":
+        return subprocess.CompletedProcess(cmd, 0, trace_output().encode(), b"")
     if cmd[0] == "node" and cmd[1] == str(compare.EVIDENCE):
         target = Path(cmd[3])
         target.with_suffix(".asm").write_bytes(b"listing")
         target.with_suffix(".ir.json").write_bytes(b"[]")
         evidence = dict(sha256=compare.sha256(target), sites=[dict(guards=1, packed=1)])
+        if "--probe" in cmd:
+            evidence["breakpoints"] = POINTS
+            target.with_suffix(".map.json").write_bytes(b"{}")
         return subprocess.CompletedProcess(cmd, 0, json.dumps(evidence).encode())
     if "-o" in cmd:
         Path(cmd[cmd.index("-o")+1]).write_bytes(b"binary")
@@ -210,6 +225,30 @@ class Gate(unittest.TestCase):
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn(reason, result.stderr)
 
+    def test_probe_requires_execution_even_with_matching_output_and_emission(self):
+        with tempfile.TemporaryDirectory(dir=compare.ROOT) as folder, \
+                patch("compare.verify_native"), patch("compare.subprocess.run", side_effect=compile_stub):
+            out = Path(folder)
+            log = {}
+            compare.run_probe(out, log)
+            raw = trace_output()
+            for bad in (
+                "",
+                raw.replace("NONA_PC=300\n", "NONA_PC=500\n" * 8)
+                   .replace("NONA_PC=400\n", "NONA_PC=500\n" * 4),
+                raw.replace("NONA_PC=300\n", "NONA_PC=500\n" * 8, 1),
+                raw.replace("NONA_PC=400\n", "NONA_PC=500\n" * 4),
+                raw.replace("NONA_PC=600\n", "NONA_PC=300\n", 1),
+                raw.replace("NONA_PC=500\n", "", 1),
+                raw + "NONA_PC=999\n",
+            ):
+                log["trace"]["stdout"] = bad
+                with self.assertRaises(ValueError):
+                    compare.check_probe(out, log)
+            log["trace"].update(stdout=raw, returncode=1)
+            with self.assertRaises(ValueError):
+                compare.check_probe(out, log)
+
     def test_saved_report_rejects_substitutions(self):
         with tempfile.TemporaryDirectory(dir=compare.ROOT) as folder, \
                 patch("compare.verify_native"), patch("compare.platform.platform", return_value="host"), \
@@ -243,6 +282,9 @@ class Gate(unittest.TestCase):
                     (report["builds"]["first"]["Nona"]["emission"], "sites", []),
                     (report["builds"]["second"]["Nona"]["emission"]["sites"][0], "packed", 0),
                     (report["probe"], "native", "different answer"),
+                    (report["probe"], "trace", None),
+                    (report["probe"]["trace"], "stdout", trace_output().replace("NONA_PC=300", "NONA_PC=500")),
+                    (report["probe"]["emission"], "breakpoints", {}),
                     (report["probe"], "passed", False),
                     (report["rows"][0], "status", "skipped"),
                 ):
@@ -253,7 +295,8 @@ class Gate(unittest.TestCase):
                         compare.verify_report(out, "revision")
                     target[key] = previous
                 compare.checkpoint(report, out)
-                for file in ("first-js.asm", "second-js.ir.json", "probe.asm", "dist/src/compiler.js"):
+                for file in ("first-js.asm", "second-js.ir.json", "probe.asm", "probe.map.json",
+                             "probe.gdb.txt", "dist/src/compiler.js"):
                     original = (out / file).read_bytes()
                     (out / file).write_bytes(b"substituted")
                     with self.assertRaises(ValueError):

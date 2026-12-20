@@ -43,6 +43,23 @@ TOOLS = ("node", "rustc", "gcc-13", "g++-13")
 TIMEOUT = 30
 SCHEDULE = [ENGINES, *ORDERS]
 
+# One event per function entry, completed packed store or scalar load block.
+# Keep calls separate: packed execution elsewhere cannot satisfy a scalar miss.
+PROBE_CALLS = [
+    ("empty", ["remap"]),
+    ("short", ["remap"] + ["scalar"] * 7),
+    ("whole", ["remap", "word"]),
+    ("partial", ["remap", "word", "word", "scalar"]),
+    ("fractional bound", ["remap"] + ["boxed"] * 17),
+    ("out of bounds", ["remap"] + ["fallback"] * 20),
+    ("non-integer view", ["remap"] + ["boxed"] * 17),
+    ("signed selection", ["clip", "word"] + ["scalar"] * 3),
+    ("mixed views", ["clip"] + ["scalar"] * 11),
+    ("shifted overlap", ["clip"] + ["fallback"] * 11),
+    ("short input", ["clip"] + ["fallback"] * 11),
+    ("double selection", ["clip", "double", "double"] + ["scalar"] * 3),
+]
+
 
 def answer(name, output):
     count = {"quick": 3, "radix": 3, "merge": 3, "search": 3, "fft": 18}.get(name, 2)
@@ -163,13 +180,17 @@ def evidence_command(source, target):
     return cmd + (["--probe"] if source == PROBE else [])
 
 
+def evidence_files(source):
+    return (".asm", ".ir.json", ".map.json") if source == PROBE else (".asm", ".ir.json")
+
+
 def check_emission(source, target, log):
     evidence = log["emission"]
     if (log["diagnostic_command"] != evidence_command(source, target)
             or evidence["sha256"] != sha256(target)
             or not any(site["guards"] > 0 and site["packed"] > 0 for site in evidence["sites"])):
         raise ValueError("missing optimized native emission or different CLI image")
-    for suffix in (".asm", ".ir.json"):
+    for suffix in evidence_files(source):
         path = target.with_suffix(suffix)
         if not path.stat().st_size or evidence[suffix] != sha256(path):
             raise ValueError(f"missing or changed {path.name}")
@@ -183,20 +204,56 @@ def build_native(source, target, log):
     env["NONA_CACHE"] = "0"
     cmd = native_command(source, target)
     log["command"] = cmd
-    for suffix in (".asm", ".ir.json"):
+    for suffix in evidence_files(source):
         target.with_suffix(suffix).unlink(missing_ok=True)
     subprocess.run(cmd, env=env, check=True, capture_output=True, timeout=180)
     verify_native(target)
     cmd = log["diagnostic_command"] = evidence_command(source, target)
     result = subprocess.run(cmd, env=env, check=True, capture_output=True, timeout=180)
     evidence = log["emission"] = json.loads(result.stdout)
-    for suffix in (".asm", ".ir.json"):
+    for suffix in evidence_files(source):
         evidence[suffix] = sha256(target.with_suffix(suffix))
     check_emission(source, target, log)
 
 
 def native_command(source, target):
     return ["node", str(CLI), "build", str(source), "--target", "linux-x64", "-o", str(target)]
+
+
+def trace_script(points):
+    if not isinstance(points, dict) or not points:
+        raise ValueError("missing probe breakpoints")
+    lines = ["set startup-with-shell off", "set disable-randomization off"]
+    for pc, event in points.items():
+        if not re.fullmatch(r"[1-9][0-9]*", pc) or not re.fullmatch(r"[a-z]+", event):
+            raise ValueError("invalid probe breakpoint")
+        lines.extend([f"# {event}", f"break *{hex(int(pc))}", "commands", "silent",
+                      r'printf "NONA_PC=%ld\n", (long)$pc', "continue", "end"])
+    return "\n".join([*lines, "run", ""])
+
+
+def trace_command(out):
+    return ["gdb", "--nx", "--batch", "--return-child-result", "-iex", "set auto-load off",
+            "-x", str(out / "probe.gdb.txt"), "--args", str(out / "probe"), str(PROBE)]
+
+
+def check_trace(out, log):
+    points = log["emission"].get("breakpoints")
+    trace = log.get("trace")
+    if (not trace or trace.get("command") != trace_command(out)
+            or type(trace.get("returncode")) is not int or trace["returncode"] != 0
+            or (out / "probe.gdb.txt").read_text() != trace_script(points)):
+        raise ValueError("missing or invalid native execution trace")
+    events = [points.get(line.removeprefix("NONA_PC="))
+              for line in trace.get("stdout", "").splitlines() if line.startswith("NONA_PC=")]
+    start = 0
+    for case, expected in PROBE_CALLS:
+        seen = events[start:start + len(expected)]
+        if seen != expected:
+            raise ValueError(f"unexpected native dispatch for {case}: {seen}, expected {expected}")
+        start += len(expected)
+    if start != len(events):
+        raise ValueError("unexpected extra probe events")
 
 
 def run_probe(out, log):
@@ -207,6 +264,13 @@ def run_probe(out, log):
         proc = subprocess.run([executable, str(PROBE)], check=True,
                               capture_output=True, timeout=TIMEOUT)
         log[name] = proc.stdout.decode()
+    # Debug only the untimed probe. No compiler switches, counters or
+    # breakpoints are added to the measured suite executables.
+    (out / "probe.gdb.txt").write_text(trace_script(log["emission"].get("breakpoints")))
+    trace = log["trace"] = {"command": trace_command(out)}
+    proc = subprocess.run(trace["command"], capture_output=True, timeout=TIMEOUT)
+    trace.update(returncode=proc.returncode, stdout=proc.stdout.decode(errors="replace"),
+                 stderr=proc.stderr.decode(errors="replace"))
     check_probe(out, log)
 
 
@@ -217,6 +281,7 @@ def check_probe(out, log):
     if (log["command"] != native_command(PROBE, target) or not log["oracle"].strip()
             or log["native"] != log["oracle"]):
         raise ValueError("native guard probe differs from Node or uses an unexpected build")
+    check_trace(out, log)
 
 
 def compile_group(group, out, builds, builder=build_native):
@@ -301,7 +366,8 @@ def checkpoint(report, out):
                 summary.append(f"- {group} — {sum(s['guards'] for s in sites)} loop guards, "
                                f"{sum(s['packed'] for s in sites)} packed paths")
         if report.get("probe", {}).get("passed") is True:
-            summary.append("Guard and fallback probe matched Node.")
+            summary.append("Untimed probe matched Node. Verified packed word and double stores, "
+                           "scalar tails, mixed views and guard failures in the execution trace.")
     if not report["finished"]:
         summary.append("**Incomplete run. No passing verdict.**")
     errors = report["errors"] + [f"{r['name']}: {r['error']}" for r in report["rows"] if "error" in r]
@@ -325,7 +391,8 @@ def initialize(out, backend=NATIVE):
             ["git", "rev-parse", "HEAD"], cwd=REPO, text=True, timeout=10).strip()
         for p in sorted(ROOT.glob("*/suite.*")):
             report["sources"][str(p.relative_to(ROOT))] = sha256(p)
-        for exe in TOOLS:
+        tools = (*TOOLS, "gdb") if backend == NATIVE else TOOLS
+        for exe in tools:
             try:
                 report["versions"][exe] = subprocess.check_output(
                     [exe, "--version"], text=True, timeout=15).splitlines()[0]
@@ -342,7 +409,7 @@ def verify_report(out, commit):
     if (report["backend"] != NATIVE or report["commit"] != commit
             or report["finished"] is not True or report["passed"] is not True
             or report["errors"] != [] or report["cpp"] != CPP or report["rust"] != RUST
-            or not all(report["versions"][tool] for tool in (*TOOLS, "python"))
+            or not all(report["versions"][tool] for tool in (*TOOLS, "python", "gdb"))
             or any(row["passed"] is not True or row["twice_median_ns"] != assess(row)[0]
                    for row in report["rows"])
             or not evaluate(report["rows"])[0]):

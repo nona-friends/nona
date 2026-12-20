@@ -8,8 +8,9 @@ links C kernels. Its results cannot satisfy the native gate.
 ## Reproduce
 
 The Fast 6 comparison workflow uses a GitHub-hosted Ubuntu 24.04 x64 runner
-with AVX2, Node.js 26.9.0, Rust 1.85.1, GCC/G++ 13, Python 3.12, Git and
-binutils. From a clean checkout with those tools installed, run
+with AVX2, Node.js 26.9.0, Rust 1.85.1, GCC/G++ 13, Python 3.12, Git,
+binutils and GDB with permission to trace its own child. From a clean
+checkout with those tools installed, run
 
 ```sh
 npm ci
@@ -21,8 +22,8 @@ python3 bench/fast6/compare.py
 (cd bench/fast6 && python3 -c 'import compare, sys; compare.verify_report(compare.OUT, sys.argv[1])' "$(git rev-parse HEAD)")
 ```
 
-The last command runs the complete native comparison. There is no subset
-or backend selection. For each suite it removes any old output, disables
+The last command verifies the saved comparison. The native gate has no
+subset or backend selection. For each suite it removes old output, disables
 the on-disk runtime cache and invokes
 `node dist/cli.js build <suite.js> --target linux-x64 -o <binary>`.
 It checks for an executable x86-64 ELF with an entry in an executable
@@ -73,14 +74,30 @@ zero. The focused tests also exercise the runtime guard directly and
 run with GC stress and AVX2 disabled. See the [loop contracts](../../docs/architecture.md#affine-typed-array-loops-782)
 and [supported lanes and scalar fallbacks](../../docs/simd.md#automatic-vectorization-of-typed-loops).
 
-To reproduce just the emission check from the repository root after building,
-run the following in Bash with default compiler settings.
+The gate also runs that same probe ELF under GDB. The diagnostic build
+exports `probe.map.json` via `NONA_ELF_MAP`. The verifier uses linked
+function addresses and listing offsets to break immediately after each
+packed store. It also watches function entry and the scalar load blocks
+in both loop versions. The exact event sequence per call in
+[`PROBE_CALLS`](compare.py) distinguishes eight-word and four-double chunks,
+register tails, boxed execution after failed register checks and the
+original loop after range or alias rejection. For example, the 17-word
+call must execute two packed stores and one scalar iteration. Clipping
+from Int32Array into Float64Array must execute all 11 iterations as scalars.
+Missing, extra or reordered events fail the gate even if stdout matches.
+
+CI retains `probe.gdb.txt` and the raw GDB command, output and exit status
+under `probe.trace` in `report.json`. Map the recorded `NONA_PC` addresses
+through `probe.emission.breakpoints`. This evidence covers the probe calls
+only. The timed CLI binaries run without instrumentation. In particular,
+the second suite's `real` uses mixed views and cannot take a homogeneous
+packed path.
+
+To reproduce the untimed checks alone after building, run
 
 ```sh
-mkdir -p work/fast6
-export NONA_CACHE=0
-node dist/cli.js build bench/fast6/probe.js --target linux-x64 -o work/fast6/probe
-node bench/fast6/evidence.mjs bench/fast6/probe.js work/fast6/probe --probe
+mkdir -p work/fast6-probe
+(cd bench/fast6 && python3 -c 'import compare, json; log = {}; compare.run_probe(compare.OUT.with_name("fast6-probe"), log); print(json.dumps(log, indent=2))')
 ```
 
 ## Observations

@@ -7,6 +7,8 @@ import { compile, compileToIR } from "../../dist/src/compiler.js";
 const [fileName, binary, mode] = process.argv.slice(2);
 const target = "linux-x64";
 const source = readFileSync(fileName, "utf8");
+const mapFile = binary + ".map.json";
+if (mode === "--probe") process.env.NONA_ELF_MAP = mapFile;
 const result = compile(source, { fileName, target, printAsm: true });
 if (!result.ok) throw new Error(JSON.stringify(result.diagnostics));
 const { assembly, image } = result;
@@ -60,34 +62,71 @@ assert.ok(
     "missing guarded AVX2 emission",
 );
 
-function checkVersions(name) {
+// Use the linked addresses of this exact image. Observe scalar iterations
+// at the load block of each version, and packed chunks immediately after
+// their store, before either the backedge or the tail can run.
+const breakpoints = {};
+function watch(address, event) {
+    assert.ok(Number.isSafeInteger(address) && address > 0, event);
+    assert.ok(!(address in breakpoints), event);
+    breakpoints[address] = event;
+}
+
+function checkVersions(name, symbols) {
     const f = functions.find((f) => f.name === name);
+    watch(symbols[f.id], name);
+    const code = listing.get(f.id);
+    const stores = [
+        ...code.matchAll(/vmovdqu \[r\d+\], ymm0\n +([0-9a-f]+) /g),
+    ];
+    assert.equal(stores.length, name === "clip" ? 2 : 1);
+    let start = 0;
+    for (const match of stores) {
+        const body = code.slice(start, match.index);
+        const double = body.includes("vcmppd ");
+        assert.notEqual(double, /\b(vpmulld|vpcmpgtd) /.test(body));
+        watch(
+            symbols[f.id] + parseInt(match[1], 16),
+            double ? "double" : "word",
+        );
+        start = match.index;
+    }
     const [guard] = guards(f);
     const edge = guard.terminator;
     assert.equal(edge.kind, "branch");
-    const version = (header) => {
+    const version = (header, event) => {
         const loop = f.representations.find((l) => l.header === header);
-        const ops = f.blocks
-            .filter((b) => loop.blocks.includes(b.id))
-            .flatMap((b) => b.operations);
+        const blocks = f.blocks.filter((b) => loop.blocks.includes(b.id));
+        const body = blocks.find((b) =>
+            b.operations.some((op) => op.kind === "property"),
+        );
+        const label = f.id + ".block." + body.id;
+        watch(symbols[label + ".r"], event);
+        if (label + ".generic" in symbols)
+            watch(
+                symbols[label + ".generic"],
+                event === "scalar" ? "boxed" : event,
+            );
+        const ops = blocks.flatMap((b) => b.operations);
         const accesses = ops.filter((op) =>
             ["property", "setProperty"].includes(op.kind),
         );
         assert.equal(accesses.length, 2);
         return { loop, ops, accesses };
     };
-    const fast = version(edge.yes);
-    const fallback = version(edge.no);
+    const fast = version(edge.yes, "scalar");
+    const fallback = version(edge.no, "fallback");
     assert.ok(fast.accesses.every((op) => op.unchecked && op.typedAccess));
     assert.ok(
         fallback.accesses.every((op) => !op.unchecked && !op.typedAccess),
     );
     assert.equal(fast.loop.induction[0].step, 1);
-    return { ...fast, code: listing.get(f.id) };
+    return { ...fast, code };
 }
 
 if (mode === "--probe") {
-    const words = checkVersions("remap");
+    const symbols = JSON.parse(readFileSync(mapFile, "utf8"));
+    const words = checkVersions("remap", symbols);
     assert.deepEqual(words.loop.integerViews, [0]);
     const product = words.ops.find(
         (op) => op.kind === "binary" && op.operator === "*",
@@ -100,7 +139,7 @@ if (mode === "--probe") {
         words.code,
         /vpmulld [\s\S]*vpaddd [\s\S]*vzeroupper[\s\S]*imul r\d+, r\d+/,
     );
-    const clip = checkVersions("clip");
+    const clip = checkVersions("clip", symbols);
     assert.equal(clip.loop.induction[0].operator, ">=");
     assert.equal(
         new Set(clip.accesses.map((op) => op.typedAccess.descriptor)).size,
@@ -114,4 +153,4 @@ if (mode === "--probe") {
     assert.match(clip.code, /vpcmpgtd [\s\S]*vpblendvb/);
     assert.match(clip.code, /vcmppd [\s\S]*vpblendvb/);
 }
-console.log(JSON.stringify({ sha256: digest, sites }));
+console.log(JSON.stringify({ sha256: digest, sites, breakpoints }));
