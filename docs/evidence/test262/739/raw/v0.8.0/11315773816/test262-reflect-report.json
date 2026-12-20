@@ -1,0 +1,1086 @@
+{
+  "date": "2026-10-04T22:01:14.925Z",
+  "revision": "7ab7fafa0003f73fc85c1b95d88094d33f7eb8bd",
+  "target": "win32-x64",
+  "group": "built-ins/Reflect",
+  "pathFilter": "",
+  "excludePathFilters": [
+    "arguments-list-is-not-array-like-but-still-valid.js"
+  ],
+  "excludeFeatures": [],
+  "directOnly": false,
+  "runAsync": false,
+  "runtimeTimeout": 120000,
+  "jobs": 4,
+  "counts": {
+    "pass": 152,
+    "fail": 0,
+    "skip": 0
+  },
+  "results": [
+    {
+      "path": "built-ins/Reflect/Symbol.toStringTag.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Reflect/apply/apply.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Reflect/apply/arguments-list-is-not-array-like.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Reflect/apply/call-target.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Reflect/apply/length.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Reflect/apply/name.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Reflect/apply/not-a-constructor.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Reflect/apply/return-target-call-result.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Reflect/apply/target-is-not-callable-throws.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Reflect/construct/arguments-list-is-not-array-like.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Reflect/construct/construct.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Reflect/construct/length.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Reflect/construct/name.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Reflect/construct/newtarget-is-not-constructor-throws.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Reflect/construct/not-a-constructor.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Reflect/construct/return-with-newtarget-argument.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Reflect/construct/return-without-newtarget-argument.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Reflect/construct/target-is-not-constructor-throws.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Reflect/construct/use-arguments-list.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Reflect/defineProperty/define-properties.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Reflect/defineProperty/define-symbol-properties.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Reflect/defineProperty/defineProperty.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Reflect/defineProperty/length.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Reflect/defineProperty/name.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Reflect/defineProperty/not-a-constructor.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Reflect/defineProperty/return-abrupt-from-attributes.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Reflect/defineProperty/return-abrupt-from-property-key.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Reflect/defineProperty/return-abrupt-from-result.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Reflect/defineProperty/return-boolean.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Reflect/defineProperty/target-is-not-object-throws.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Reflect/defineProperty/target-is-symbol-throws.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Reflect/deleteProperty/delete-properties.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Reflect/deleteProperty/delete-symbol-properties.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Reflect/deleteProperty/deleteProperty.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Reflect/deleteProperty/length.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Reflect/deleteProperty/name.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Reflect/deleteProperty/not-a-constructor.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Reflect/deleteProperty/return-abrupt-from-property-key.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Reflect/deleteProperty/return-abrupt-from-result.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Reflect/deleteProperty/return-boolean.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Reflect/deleteProperty/target-is-not-object-throws.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Reflect/deleteProperty/target-is-symbol-throws.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Reflect/enumerate/undefined.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Reflect/get/get.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Reflect/get/length.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Reflect/get/name.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Reflect/get/not-a-constructor.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Reflect/get/return-abrupt-from-property-key.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Reflect/get/return-abrupt-from-result.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Reflect/get/return-value-from-receiver.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Reflect/get/return-value-from-symbol-key.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Reflect/get/return-value.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Reflect/get/target-is-not-object-throws.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Reflect/get/target-is-symbol-throws.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Reflect/getOwnPropertyDescriptor/getOwnPropertyDescriptor.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Reflect/getOwnPropertyDescriptor/length.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Reflect/getOwnPropertyDescriptor/name.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Reflect/getOwnPropertyDescriptor/not-a-constructor.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Reflect/getOwnPropertyDescriptor/return-abrupt-from-property-key.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Reflect/getOwnPropertyDescriptor/return-abrupt-from-result.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Reflect/getOwnPropertyDescriptor/return-from-accessor-descriptor.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Reflect/getOwnPropertyDescriptor/return-from-data-descriptor.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Reflect/getOwnPropertyDescriptor/symbol-property.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Reflect/getOwnPropertyDescriptor/target-is-not-object-throws.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Reflect/getOwnPropertyDescriptor/target-is-symbol-throws.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Reflect/getOwnPropertyDescriptor/undefined-own-property.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Reflect/getOwnPropertyDescriptor/undefined-property.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Reflect/getPrototypeOf/getPrototypeOf.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Reflect/getPrototypeOf/length.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Reflect/getPrototypeOf/name.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Reflect/getPrototypeOf/not-a-constructor.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Reflect/getPrototypeOf/null-prototype.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Reflect/getPrototypeOf/return-abrupt-from-result.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Reflect/getPrototypeOf/return-prototype.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Reflect/getPrototypeOf/skip-own-properties.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Reflect/getPrototypeOf/target-is-not-object-throws.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Reflect/getPrototypeOf/target-is-symbol-throws.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Reflect/has/has.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Reflect/has/length.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Reflect/has/name.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Reflect/has/not-a-constructor.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Reflect/has/return-abrupt-from-property-key.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Reflect/has/return-abrupt-from-result.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Reflect/has/return-boolean.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Reflect/has/symbol-property.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Reflect/has/target-is-not-object-throws.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Reflect/has/target-is-symbol-throws.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Reflect/isExtensible/isExtensible.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Reflect/isExtensible/length.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Reflect/isExtensible/name.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Reflect/isExtensible/not-a-constructor.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Reflect/isExtensible/return-abrupt-from-result.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Reflect/isExtensible/return-boolean.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Reflect/isExtensible/target-is-not-object-throws.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Reflect/isExtensible/target-is-symbol-throws.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Reflect/object-prototype.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Reflect/ownKeys/length.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Reflect/ownKeys/name.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Reflect/ownKeys/not-a-constructor.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Reflect/ownKeys/order-after-define-property.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Reflect/ownKeys/ownKeys.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Reflect/ownKeys/return-abrupt-from-result.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Reflect/ownKeys/return-array-with-own-keys-only.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Reflect/ownKeys/return-empty-array.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Reflect/ownKeys/return-non-enumerable-keys.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Reflect/ownKeys/return-on-corresponding-order-large-index.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Reflect/ownKeys/return-on-corresponding-order.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Reflect/ownKeys/target-is-not-object-throws.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Reflect/ownKeys/target-is-symbol-throws.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Reflect/preventExtensions/always-return-true-from-ordinary-object.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Reflect/preventExtensions/length.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Reflect/preventExtensions/name.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Reflect/preventExtensions/not-a-constructor.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Reflect/preventExtensions/prevent-extensions.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Reflect/preventExtensions/preventExtensions.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Reflect/preventExtensions/return-abrupt-from-result.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Reflect/preventExtensions/return-boolean-from-proxy-object.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Reflect/preventExtensions/target-is-not-object-throws.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Reflect/preventExtensions/target-is-symbol-throws.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Reflect/prop-desc.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Reflect/set/call-prototype-property-set.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Reflect/set/creates-a-data-descriptor.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Reflect/set/different-property-descriptors.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Reflect/set/length.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Reflect/set/name.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Reflect/set/not-a-constructor.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Reflect/set/receiver-is-not-object.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Reflect/set/return-abrupt-from-property-key.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Reflect/set/return-abrupt-from-result.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Reflect/set/return-false-if-receiver-is-not-writable.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Reflect/set/return-false-if-target-is-not-writable.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Reflect/set/set-value-on-accessor-descriptor-with-receiver.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Reflect/set/set-value-on-accessor-descriptor.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Reflect/set/set-value-on-data-descriptor.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Reflect/set/set.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Reflect/set/symbol-property.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Reflect/set/target-is-not-object-throws.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Reflect/set/target-is-symbol-throws.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Reflect/setPrototypeOf/length.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Reflect/setPrototypeOf/name.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Reflect/setPrototypeOf/not-a-constructor.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Reflect/setPrototypeOf/proto-is-not-object-and-not-null-throws.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Reflect/setPrototypeOf/proto-is-symbol-throws.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Reflect/setPrototypeOf/return-abrupt-from-result.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Reflect/setPrototypeOf/return-false-if-target-and-proto-are-the-same.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Reflect/setPrototypeOf/return-false-if-target-is-not-extensible.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Reflect/setPrototypeOf/return-false-if-target-is-prototype-of-proto.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Reflect/setPrototypeOf/return-true-if-new-prototype-is-set.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Reflect/setPrototypeOf/return-true-if-proto-is-current.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Reflect/setPrototypeOf/setPrototypeOf.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Reflect/setPrototypeOf/target-is-not-object-throws.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Reflect/setPrototypeOf/target-is-symbol-throws.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    }
+  ]
+}

@@ -1,0 +1,435 @@
+{
+    "schemaVersion": 1,
+    "issue": "https://github.com/nona-friends/nona/issues/739",
+    "recordedAt": "2026-12-20T14:40:36.614Z",
+    "status": "blocked-before-dispatch",
+    "step2Complete": false,
+    "test262Revision": "7ab7fafa0003f73fc85c1b95d88094d33f7eb8bd",
+    "releaseCandidateCommit": null,
+    "observedCheckout": {
+        "commit": "efde1bc0bc163b0a9415a40b385638f5e59c4cc4",
+        "branch": "nona/issue-739",
+        "packageVersion": "0.38.0",
+        "approvedReleaseCandidate": false
+    },
+    "issueMetadata": {
+        "labels": [
+            "enhancement",
+            "blocked",
+            "complex",
+            "nona-agent",
+            "nona-agent:wip"
+        ],
+        "milestone": "v0.46.0",
+        "milestoneNumber": 41,
+        "claim": "Existing harness blocked and nona-agent:wip labels preserved; no state labels modified."
+    },
+    "blockers": [
+        {
+            "id": "preceding-infrastructure-absent",
+            "evidence": "HEAD has the legacy wrappers/runner/summary; no issue-739 implementation commit is reachable and no dedicated Test262 audit workflow is present in this checkout or the registered workflow list."
+        },
+        {
+            "id": "candidate-not-identified",
+            "evidence": "Owner comment 7888242065 requires the actual v0.46.0 candidate after preceding changes land. This checkout is package 0.38.0, and no approved candidate SHA was supplied."
+        },
+        {
+            "id": "no-push-authorized",
+            "evidence": "This task prohibits pushing; publishing a new audit workflow or the missing step-1 code is outside this session."
+        }
+    ],
+    "hostedAttempts": [],
+    "currentAudit": {
+        "coverageVerified": false,
+        "rawReports": [],
+        "counts": {
+            "pass": null,
+            "fail": null,
+            "skip": null,
+            "timeout": null,
+            "crash": null
+        },
+        "infrastructureFailures": ["preflight prerequisites unavailable"],
+        "regressionComparison": null
+    },
+    "historicalRecovery": {
+        "compilerCommit": "156192eb98a4c80851cdb89633f900c53b77c641",
+        "tag": "v0.8.0",
+        "test262Revision": "7ab7fafa0003f73fc85c1b95d88094d33f7eb8bd",
+        "runId": 37238334238,
+        "runUrl": "https://github.com/nona-friends/nona/actions/runs/37238334238",
+        "evidenceKind": "filtered-check-workflow-artifacts-only",
+        "completeAuditRecovered": false,
+        "completeAuditRerun": false,
+        "reports": [
+            {
+                "artifactId": 11316795050,
+                "artifactName": "test262-date-report",
+                "archivePath": "raw/v0.8.0/11316795050.zip",
+                "reportPath": "raw/v0.8.0/11316795050/test262-date-report.json",
+                "target": "win32-x64",
+                "test262Revision": "7ab7fafa0003f73fc85c1b95d88094d33f7eb8bd",
+                "reportedAt": "2026-10-04T22:01:40.685Z",
+                "selection": {
+                    "group": "built-ins/Date",
+                    "pathFilter": "",
+                    "excludePathFilters": [
+                        "/prototype/toTemporalInstant/",
+                        "proto-from-ctor-realm"
+                    ],
+                    "excludeFeatures": [],
+                    "directOnly": false,
+                    "runAsync": false,
+                    "runtimeTimeout": 120000,
+                    "jobs": 4
+                },
+                "legacyCounts": {
+                    "pass": 583,
+                    "fail": 0,
+                    "skip": 0
+                },
+                "uniquePaths": 583,
+                "countsReconciled": true,
+                "normalizedFiveWayCounts": null
+            },
+            {
+                "artifactId": 11316511731,
+                "artifactName": "test262-typedarray-report",
+                "archivePath": "raw/v0.8.0/11316511731.zip",
+                "reportPath": "raw/v0.8.0/11316511731/test262-typedarray-report.json",
+                "target": "win32-x64",
+                "test262Revision": "7ab7fafa0003f73fc85c1b95d88094d33f7eb8bd",
+                "reportedAt": "2026-10-04T22:02:53.483Z",
+                "selection": {
+                    "group": "built-ins/TypedArray",
+                    "pathFilter": "",
+                    "excludePathFilters": [
+                        "/prototype/at/",
+                        "/prototype/findLast/",
+                        "/prototype/findLastIndex/",
+                        "/prototype/toReversed/",
+                        "/prototype/toSorted/",
+                        "/prototype/with/"
+                    ],
+                    "excludeFeatures": [
+                        "resizable-arraybuffer",
+                        "immutable-arraybuffer"
+                    ],
+                    "directOnly": false,
+                    "runAsync": false,
+                    "runtimeTimeout": 600000,
+                    "jobs": 4
+                },
+                "legacyCounts": {
+                    "pass": 1117,
+                    "fail": 0,
+                    "skip": 0
+                },
+                "uniquePaths": 1117,
+                "countsReconciled": true,
+                "normalizedFiveWayCounts": null
+            },
+            {
+                "artifactId": 11316368123,
+                "artifactName": "test262-dataview-report",
+                "archivePath": "raw/v0.8.0/11316368123.zip",
+                "reportPath": "raw/v0.8.0/11316368123/test262-dataview-report.json",
+                "target": "win32-x64",
+                "test262Revision": "7ab7fafa0003f73fc85c1b95d88094d33f7eb8bd",
+                "reportedAt": "2026-10-04T22:01:22.761Z",
+                "selection": {
+                    "group": "built-ins/DataView",
+                    "pathFilter": "",
+                    "excludePathFilters": [
+                        "/prototype/getFloat16/",
+                        "/prototype/setFloat16/",
+                        "proto-from-ctor-realm"
+                    ],
+                    "excludeFeatures": [
+                        "resizable-arraybuffer",
+                        "immutable-arraybuffer"
+                    ],
+                    "directOnly": false,
+                    "runAsync": false,
+                    "runtimeTimeout": 120000,
+                    "jobs": 4
+                },
+                "legacyCounts": {
+                    "pass": 476,
+                    "fail": 0,
+                    "skip": 0
+                },
+                "uniquePaths": 476,
+                "countsReconciled": true,
+                "normalizedFiveWayCounts": null
+            },
+            {
+                "artifactId": 11316158650,
+                "artifactName": "test262-json-report",
+                "archivePath": "raw/v0.8.0/11316158650.zip",
+                "reportPath": "raw/v0.8.0/11316158650/test262-json-report.json",
+                "target": "win32-x64",
+                "test262Revision": "7ab7fafa0003f73fc85c1b95d88094d33f7eb8bd",
+                "reportedAt": "2026-10-04T22:01:14.400Z",
+                "selection": {
+                    "group": "built-ins/JSON",
+                    "pathFilter": "",
+                    "excludePathFilters": [
+                        "/isRawJSON/",
+                        "/rawJSON/",
+                        "replacer-array-proxy-revoked-realm.js",
+                        "value-bigint-cross-realm.js"
+                    ],
+                    "excludeFeatures": ["json-parse-with-source"],
+                    "directOnly": false,
+                    "runAsync": false,
+                    "runtimeTimeout": 120000,
+                    "jobs": 4
+                },
+                "legacyCounts": {
+                    "pass": 142,
+                    "fail": 0,
+                    "skip": 0
+                },
+                "uniquePaths": 142,
+                "countsReconciled": true,
+                "normalizedFiveWayCounts": null
+            },
+            {
+                "artifactId": 11316128809,
+                "artifactName": "test262-object-annexb-linux-report",
+                "archivePath": "raw/v0.8.0/11316128809.zip",
+                "reportPath": "raw/v0.8.0/11316128809/test262-object-annexb-linux-report.json",
+                "target": "linux-x64",
+                "test262Revision": "7ab7fafa0003f73fc85c1b95d88094d33f7eb8bd",
+                "reportedAt": "2026-10-04T22:02:51.087Z",
+                "selection": {
+                    "group": "built-ins/Object/prototype",
+                    "pathFilter": "/__",
+                    "excludePathFilters": ["/__proto__/"],
+                    "excludeFeatures": [],
+                    "directOnly": false,
+                    "runAsync": false,
+                    "runtimeTimeout": 120000,
+                    "jobs": 4
+                },
+                "legacyCounts": {
+                    "pass": 54,
+                    "fail": 0,
+                    "skip": 0
+                },
+                "uniquePaths": 54,
+                "countsReconciled": true,
+                "normalizedFiveWayCounts": null
+            },
+            {
+                "artifactId": 11316024363,
+                "artifactName": "test262-promise-report",
+                "archivePath": "raw/v0.8.0/11316024363.zip",
+                "reportPath": "raw/v0.8.0/11316024363/test262-promise-report.json",
+                "target": "win32-x64",
+                "test262Revision": "7ab7fafa0003f73fc85c1b95d88094d33f7eb8bd",
+                "reportedAt": "2026-10-04T22:01:12.966Z",
+                "selection": {
+                    "group": "built-ins/Promise",
+                    "pathFilter": "",
+                    "excludePathFilters": [
+                        "built-ins/Promise/any/",
+                        "built-ins/Promise/allKeyed/",
+                        "built-ins/Promise/allSettledKeyed/",
+                        "built-ins/Promise/try/",
+                        "built-ins/Promise/withResolvers/",
+                        "ctx-non-ctor.js",
+                        "proto-from-ctor-realm.js"
+                    ],
+                    "excludeFeatures": [],
+                    "directOnly": false,
+                    "runAsync": true,
+                    "runtimeTimeout": 120000,
+                    "jobs": 4
+                },
+                "legacyCounts": {
+                    "pass": 522,
+                    "fail": 0,
+                    "skip": 0
+                },
+                "uniquePaths": 522,
+                "countsReconciled": true,
+                "normalizedFiveWayCounts": null
+            },
+            {
+                "artifactId": 11315778877,
+                "artifactName": "test262-sharedarraybuffer-report",
+                "archivePath": "raw/v0.8.0/11315778877.zip",
+                "reportPath": "raw/v0.8.0/11315778877/test262-sharedarraybuffer-report.json",
+                "target": "win32-x64",
+                "test262Revision": "7ab7fafa0003f73fc85c1b95d88094d33f7eb8bd",
+                "reportedAt": "2026-10-04T22:01:08.201Z",
+                "selection": {
+                    "group": "built-ins/SharedArrayBuffer",
+                    "pathFilter": "",
+                    "excludePathFilters": [
+                        "/prototype/grow/",
+                        "/prototype/growable/",
+                        "/prototype/maxByteLength/",
+                        "options-maxbytelength-",
+                        "options-non-object.js",
+                        "proto-from-ctor-realm.js"
+                    ],
+                    "excludeFeatures": [
+                        "growable-sharedarraybuffer",
+                        "resizable-arraybuffer",
+                        "immutable-arraybuffer"
+                    ],
+                    "directOnly": false,
+                    "runAsync": false,
+                    "runtimeTimeout": 120000,
+                    "jobs": 4
+                },
+                "legacyCounts": {
+                    "pass": 59,
+                    "fail": 0,
+                    "skip": 0
+                },
+                "uniquePaths": 59,
+                "countsReconciled": true,
+                "normalizedFiveWayCounts": null
+            },
+            {
+                "artifactId": 11315773816,
+                "artifactName": "test262-reflect-report",
+                "archivePath": "raw/v0.8.0/11315773816.zip",
+                "reportPath": "raw/v0.8.0/11315773816/test262-reflect-report.json",
+                "target": "win32-x64",
+                "test262Revision": "7ab7fafa0003f73fc85c1b95d88094d33f7eb8bd",
+                "reportedAt": "2026-10-04T22:01:14.925Z",
+                "selection": {
+                    "group": "built-ins/Reflect",
+                    "pathFilter": "",
+                    "excludePathFilters": [
+                        "arguments-list-is-not-array-like-but-still-valid.js"
+                    ],
+                    "excludeFeatures": [],
+                    "directOnly": false,
+                    "runAsync": false,
+                    "runtimeTimeout": 120000,
+                    "jobs": 4
+                },
+                "legacyCounts": {
+                    "pass": 152,
+                    "fail": 0,
+                    "skip": 0
+                },
+                "uniquePaths": 152,
+                "countsReconciled": true,
+                "normalizedFiveWayCounts": null
+            },
+            {
+                "artifactId": 11315624249,
+                "artifactName": "test262-arraybuffer-report",
+                "archivePath": "raw/v0.8.0/11315624249.zip",
+                "reportPath": "raw/v0.8.0/11315624249/test262-arraybuffer-report.json",
+                "target": "win32-x64",
+                "test262Revision": "7ab7fafa0003f73fc85c1b95d88094d33f7eb8bd",
+                "reportedAt": "2026-10-04T22:01:47.657Z",
+                "selection": {
+                    "group": "built-ins/ArrayBuffer",
+                    "pathFilter": "",
+                    "excludePathFilters": [
+                        "/prototype/detached/",
+                        "/prototype/immutable/",
+                        "/prototype/maxByteLength/",
+                        "/prototype/resizable/",
+                        "/prototype/resize/",
+                        "/prototype/sliceToImmutable/",
+                        "/prototype/transfer/",
+                        "/prototype/transferToFixedLength/",
+                        "/prototype/transferToImmutable/",
+                        "proto-from-ctor-realm.js"
+                    ],
+                    "excludeFeatures": [
+                        "resizable-arraybuffer",
+                        "immutable-arraybuffer"
+                    ],
+                    "directOnly": false,
+                    "runAsync": false,
+                    "runtimeTimeout": 120000,
+                    "jobs": 4
+                },
+                "legacyCounts": {
+                    "pass": 82,
+                    "fail": 0,
+                    "skip": 0
+                },
+                "uniquePaths": 82,
+                "countsReconciled": true,
+                "normalizedFiveWayCounts": null
+            }
+        ],
+        "sourceBlobs": [
+            {
+                "sourcePath": ".github/workflows/check.yml",
+                "blob": "2dd6615651f30a010b3f0ef1917e16581d559cea",
+                "path": "raw/historical-source/.github_workflows_check.yml.txt"
+            },
+            {
+                "sourcePath": "scripts/test262-smoke.mjs",
+                "blob": "279dd76ec4be991f91b986aad7d295f49d61fff9",
+                "path": "raw/historical-source/scripts_test262-smoke.mjs.txt"
+            },
+            {
+                "sourcePath": "scripts/test262-audit.sh",
+                "blob": "9f37dff4192b7ac05cea0837c1074be2e45bd677",
+                "path": "raw/historical-source/scripts_test262-audit.sh.txt"
+            },
+            {
+                "sourcePath": "scripts/test262-audit.ps1",
+                "blob": "575141f3039ef5254835dc1d7db4fdd496d17b68",
+                "path": "raw/historical-source/scripts_test262-audit.ps1.txt"
+            },
+            {
+                "sourcePath": "scripts/test262-summary.mjs",
+                "blob": "f3bc026b7e1ddcbeeb610ce1765e64889e0ff189",
+                "path": "raw/historical-source/scripts_test262-summary.mjs.txt"
+            },
+            {
+                "sourcePath": "tests/test262-smoke.json",
+                "blob": "c334838f43cb09483756d18340d1b3c14f3ce893",
+                "path": "raw/historical-source/tests_test262-smoke.json.txt"
+            },
+            {
+                "sourcePath": "docs/test262.md",
+                "blob": "665ca6821d189320da5960cfefb14dc537cafe78",
+                "path": "raw/historical-source/docs_test262.md.txt"
+            },
+            {
+                "sourcePath": "README.md",
+                "blob": "2902accd805fb1b488e3882219302717a9f3cc17",
+                "path": "raw/historical-source/README.md.txt"
+            }
+        ],
+        "limitations": [
+            "The recovered reports are filtered check.yml selections, not the full audit behind the README aggregates.",
+            "Legacy reports record one result per path, not a complete path/source-mode/source-hash identity.",
+            "Legacy fail outcomes conflate runtime timeout, compiler crash and assertion/compile failures; no five-way totals are asserted.",
+            "No current-candidate reports exist in this evidence set; no newly failing equivalent cases or regression claims can be established.",
+            "No claim that all historical audit evidence is unavailable: recovery here is bounded to the exact-tag run, release assets and tracked source."
+        ]
+    },
+    "remaining": [
+        "Make the completed step-1 commit and dispatchable hosted workflow available without substituting filtered check.yml results.",
+        "Identify and freeze the actual approved release-candidate SHA and reviewed supported-contract selection.",
+        "Run complete supported selections on hosted Linux x64 and Windows x64, including separately reported Intl; preserve attempts, reruns, coverage inventories and checksums.",
+        "Recover the original complete historical audit or rerun the exact v0.8.0 compiler/selection with compatible tooling on hosted runners.",
+        "Compare equivalent path/mode/source identities and report harness/selection differences separately.",
+        "Investigate every equivalent regression with phase, completion, ordered effects and identity evidence; classify Intl data gaps separately.",
+        "Run the bounded Node/native witness appendix outside Test262 totals, including script/module, async-arrow/call, escaped identifiers, newline/parenthesis, receiver, sparse findLast and named RegExp indices (#742).",
+        "Create or link deduplicated confirmed-defect issues with verified labels/milestones, without implementing dependent issues.",
+        "Reconcile raw evidence and summaries and document every regression disposition before step 3 publishes measured status."
+    ],
+    "commitStatus": {
+        "committed": false,
+        "reason": "git add failed: Permission denied creating clone/.git/worktrees/issue-739/index.lock outside the writable checkout.",
+        "bypassAttempted": false
+    }
+}
