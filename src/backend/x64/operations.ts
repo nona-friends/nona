@@ -1,3 +1,4 @@
+import {emitRecordPush,emitProjection,type recordSites} from "./record-sites.js";
 import { appendReadCache } from "./read-cache-report.js";
 import type { ReadCacheOptions } from "../../runtime/read-cache-layout.js";
 import { createAssembler } from "../machine/context.js";
@@ -163,6 +164,7 @@ const deadMoves = new Set<string>([
 
 /** What a function's code needs from the image being generated (generateImage in codegen.ts). */
 export interface EmitContext {
+    records?:ReturnType<typeof recordSites>;
     fragments: NamedFragment[];
     /** The .rdata string record of a literal. */
     literal: (value: string) => string;
@@ -217,7 +219,7 @@ export function emitFunction(context: EmitContext, fn: FunctionIR): void {
     for (const block of fn.blocks)
         for (const op of block.operations)
             if (op.kind === "newObject" && op.keys && !op.array) {
-                const site = "ls." + fragments.length,
+                const record=context.records?.producers.get(op), site = record?.site ?? "ls." + fragments.length,
                     L = LiteralSiteLayout,
                     bytes = new Uint8Array(L.keys + 8 * op.keys.length),
                     view = new DataView(bytes.buffer);
@@ -226,7 +228,7 @@ export function emitFunction(context: EmitContext, fn: FunctionIR): void {
                     L.capacity,
                     BigInt(
                         Math.min(
-                            Math.max(op.slots ?? 0, emptyLiteralCapacity),
+                            record?.keys.length ?? Math.max(op.slots ?? 0, emptyLiteralCapacity),
                             maxInlineCapacity,
                         ),
                     ),
@@ -1228,7 +1230,7 @@ export function emitFunction(context: EmitContext, fn: FunctionIR): void {
             }
         }
         if (loop.packed)
-            emitPackedPrefix(a, fragments, loop, loop.packed, payload);
+            emitPackedPrefix(a, fragments, loop, loop.packed, payload,(offset)=>stack(argsBase+offset));
         saveRegisters(loop);
         for (const [n, reg] of loop.bounds) {
             a.movsd("xmm0", payload(n));
@@ -2341,7 +2343,9 @@ export function emitFunction(context: EmitContext, fn: FunctionIR): void {
                         argsBase,
                         callSite,
                         fragments,
-                    };
+                    };                    const record=context.records?.producers.get(op);
+                    if(record){emitRecordPush(frame,op,record);break;}
+
                     if (emitStringIndexSite(frame, op)) break;
                     if (emitFastSite(frame, op)) break;
                     if (!op.direct) {
@@ -2480,7 +2484,7 @@ export function emitFunction(context: EmitContext, fn: FunctionIR): void {
                     failIf(a, "ne", "rt.throwTypeError");
                     break;
                 case "newObject":
-                    emitNewObject(frame, op, literalSites.get(op.dest));
+                    emitNewObject(frame, op, literalSites.get(op.dest),context.records?.producers.get(op)?.keys.length);
                     break;
                 case "forInKeys":
                     pointer("rcx", op.dest);
@@ -2544,11 +2548,16 @@ export function emitFunction(context: EmitContext, fn: FunctionIR): void {
                             index,
                             op,
                         );
+                        const fallback=()=>{
                         a.lea("r9", { rip: cache });
                         // Source-site identity in the optional ELF symbol map;
                         // a label emits no bytes and needs no runtime counter.
                         a.label(a.unique("callbench.lookup." + op.keyName));
                         a.call(op.method ? "rt.icMethod" : "rt.icGet");
+                        };
+                        const field=!op.method && !options.propertyCache?.diagnostics && context.records?.fields.get(op.keyName);
+                        if(field) emitProjection(frame,op.object,op.dest,field,fallback);
+                        else fallback();
                         break;
                     }
                     // `'name' in object`: a per-site cache for shaped receivers (has-cache.ts).

@@ -34,6 +34,7 @@ export function vex256(
     ];
 }
 export const packedOpcodes = {
+    vpsravd:[2,0x46],
     vpaddd: [1, 0xfe],
     vpsubd: [1, 0xfa],
     vpmulld: [2, 0x40],

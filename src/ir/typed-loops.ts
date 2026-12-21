@@ -212,6 +212,8 @@ interface Access extends AffineIndex {
     write: boolean;
 }
 interface Plan {
+    original:Set<number>;
+    compound?:BlockIR;
     heapPath: boolean;
     delta: number;
     inclusive: boolean;
@@ -230,6 +232,64 @@ interface Plan {
     primitives: Source[];
     unchecked: Set<Operation>;
     renamed: number[];
+}
+
+/** Collapse the nullish diamonds emitted by settledReference for a
+ * straight-line loop of compound element updates. Only the guarded copy
+ * uses this body. Each skipped throw is for an invariant receiver that
+ * must pass the fixed-view test. Its converted key must itself reach a
+ * checked element access, proving the conversion an identity. */
+function compoundBody(byId:ReadonlyMap<number,BlockIR>,blocks:Set<number>,header:number){
+    const t=byId.get(header)!.terminator;
+    if(t.kind!=="branch" || !blocks.has(t.yes) || blocks.has(t.no))return;
+    const seen=new Set([header]);
+    const ops:Operation[]=[];
+    const changed=new Set<number>();
+    for(const id of blocks)for(const op of byId.get(id)!.operations)
+        for(const d of definitions(op)) changed.add(d);
+    let id=t.yes;
+    while(id!==header){
+        if(!blocks.has(id)||seen.has(id))return;
+        seen.add(id);
+        const block=byId.get(id)!;
+        if(block.exceptionTarget!==undefined)return;
+        const edge=block.terminator;
+        if(edge.kind==="jump"){
+            ops.push(...block.operations);
+            id=edge.target;
+            continue;
+        }
+        if(edge.kind!=="branch" || !blocks.has(edge.yes) || seen.has(edge.yes))return;
+        const check=block.operations.at(-1);
+        const fail=byId.get(edge.yes)!,ok=byId.get(edge.no);
+        const key=ok?.operations[0], read=ok?.operations[1];
+        if(check?.kind!=="unary" || check.operator!=="isNullish" ||
+            check.dest!==edge.condition || changed.has(check.argument) ||
+            fail.exceptionTarget!==undefined || fail.terminator.kind!=="jump" || fail.terminator.target!==edge.no ||
+            fail.operations[1]?.kind!=="immutableWrite" ||
+            key?.kind!=="unary" || key.operator!=="propertyKeyIndex" ||
+            read?.kind!=="property" || read.key!==key.dest || !elementGet(read)) return;
+        const alias=[...block.operations].reverse().find(op=>"dest" in op && op.dest===read.object);
+        if(read.object!==check.argument && (alias?.kind!=="copy" || alias.source!==check.argument))return;
+        seen.add(edge.yes);
+        ops.push(...block.operations);
+        id=edge.no;
+    }
+    if(seen.size!==blocks.size || !ops.some(op=>op.kind==="unary" && op.operator==="propertyKeyIndex"))return;
+    const aliases=new Map<number,number>();
+    const normalized:Operation[]=[];
+    for(const [i,op] of ops.entries()){
+        for(const d of definitions(op))aliases.delete(d);
+        if(op.kind==="copy" && !changed.has(op.source))aliases.set(op.dest,op.source);
+        if(op.kind==="unary" && op.operator==="propertyKeyIndex"){
+            const read=ops[i+1];
+            if(read?.kind!=="property" || !elementGet(read) || read.key!==op.dest)return;
+            normalized.push({kind:"copy",dest:op.dest,source:op.argument});
+        }else if(op.kind==="property" || op.kind==="setProperty")
+            normalized.push({...op,object:aliases.get(op.object)??op.object});
+        else normalized.push(op);
+    }
+    return {id:t.yes,operations:normalized,terminator:{kind:"jump" as const,target:header}};
 }
 
 function analyzeLoop(
@@ -252,6 +312,13 @@ function analyzeLoop(
             blocks.has(block.exceptionTarget)
         )
             return undefined;
+    const original=blocks;
+    const compound=loop.some(b=>b.operations.some(op=>op.kind==="immutableWrite"))?compoundBody(byId,blocks,header):undefined;
+    if(compound){
+        blocks=new Set([header,compound.id]);
+        byId=new Map(byId).set(compound.id,compound);
+        loop.splice(0,loop.length,byId.get(header)!,compound);
+    }
     // Every operation of the loop is one of the whitelisted kinds.
     const defs = new Map<number, Operation[]>(),
         stored = new Map<number, number[]>();
@@ -400,6 +467,7 @@ function analyzeLoop(
         bound.constant === 0 &&
         boundOffset === 0 &&
         defs.get(induction)!.every((op) => op.kind === "copy");
+    if(compound && heapPath)return;
     const accesses: Access[] = [],
         sites = new Map<Operation, number>();
     let delta: number | undefined;
@@ -465,11 +533,12 @@ function analyzeLoop(
                         x.slope === index.slope &&
                         x.offset === index.offset &&
                         x.factor === index.factor &&
-                        x.invariant === index.invariant,
+                        x.invariant === index.invariant && x.second===index.second &&
+                        x.sign===index.sign && x.strideSlot===index.strideSlot,
                 );
                 if (descriptor < 0) {
                     descriptor = accesses.length;
-                    if (descriptor >= 6) return;
+                    if (descriptor >= 12) return;
                     accesses.push({ ...index, receiver: key, write: false });
                 }
                 if (op.kind === "setProperty")
@@ -559,7 +628,7 @@ function analyzeLoop(
     const inside = new Set<number>(),
         outside = new Set<number>();
     for (const block of fn.blocks) {
-        const into = blocks.has(block.id) ? inside : outside;
+        const into = original.has(block.id) ? inside : outside;
         for (const op of block.operations)
             for (const n of [...definitions(op), ...operationUses(op)])
                 into.add(n);
@@ -571,6 +640,7 @@ function analyzeLoop(
     );
     return {
         heapPath,
+        original,compound,
         header,
         blocks,
         induction,
@@ -658,7 +728,8 @@ function version(fn: FunctionIR, plan: Plan): FunctionIR {
     const renameSlot = (n: number) => slotMap.get(n) ?? n;
     const cloneTarget = (id: number) => blockMap.get(id) ?? id;
     const clones: BlockIR[] = [];
-    for (const block of fn.blocks) {
+    for (const source of fn.blocks) {
+        const block=plan.compound?.id===source.id?plan.compound:source;
         if (!plan.blocks.has(block.id)) continue;
         const t = block.terminator;
         clones.push({
@@ -708,12 +779,13 @@ function version(fn: FunctionIR, plan: Plan): FunctionIR {
             );
             return dest;
         };
+    const wide=plan.accesses.some(x=>x.second!==undefined || x.strideSlot!==undefined);
     const header = slotCount++;
     operations.push({
         kind: "constant",
         dest: header,
         value:
-            16 * plan.receivers.length +
+            (plan.accesses.filter(x=>x.write).length>1?131072:0)+(wide?65536:0)+16 * plan.receivers.length +
             (plan.lengthBound ? 1 : 0) +
             (plan.delta < 0 ? 2 : 0) +
             (plan.inclusive ? 4 : 0) +
@@ -736,12 +808,13 @@ function version(fn: FunctionIR, plan: Plan): FunctionIR {
             );
             args.push(
                 receivers[receiver]!,
-                constant(x.slope),
+                constant(x.strideSlot!==undefined?0x7fffffff:x.slope),
                 constant(x.offset),
                 x.invariant ?? constant(0),
                 constant(x.factor),
                 constant(Number(x.write)),
             );
+            if(wide) args.push(x.second??constant(0),constant(x.sign??0), x.strideSlot??constant(0));
         }
     }
     args.push(...plan.primitives.map(materialize));
@@ -767,7 +840,7 @@ function version(fn: FunctionIR, plan: Plan): FunctionIR {
     for (const block of fn.blocks) {
         if (block.id === plan.header) blocks.push(guardBlock, ...clones);
         blocks.push(
-            plan.blocks.has(block.id)
+            plan.original.has(block.id)
                 ? block
                 : { ...block, terminator: retarget(block.terminator, entry) },
         );

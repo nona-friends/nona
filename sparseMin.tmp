@@ -1,0 +1,2872 @@
+  000000  4c 8d 15 00 00 00 00           lea r10, [rip+js.fn.29.frame]
+  000007  e8 00 00 00 00                 call rt.enterFrameLean2
+js.fn.29.entered:
+js.fn.29.block.0:
+  00000c  80 3d 00 00 00 00 00           cmp byte [rip+rt.gcNeeded], 0
+  000013  74 05 e8 00 00 00 00           je $+7 ; call rt.collect
+  00001a  c6 45 a0 00                    mov byte [rbp-0x60], 0
+  00001e  48 8d 4d a0                    lea rcx, [rbp-0x60]
+  000022  48 8d 15 00 00 00 00           lea rdx, [rip+rt.Int32Array.text]
+  000029  41 b8 02 00 00 00              mov r8d, 2
+  00002f  4c 8d 0d 00 00 00 00           lea r9, [rip+gc.21433]
+  000036  e8 00 00 00 00                 call rt.readGlobalCached
+  00003b  c6 45 c0 00                    mov byte [rbp-0x40], 0
+  00003f  48 8b 45 90                    mov rax, [rbp-0x70]
+  000043  48 83 f8 03                    cmp rax, 3
+  000047  0f 85 00 00 00 00              jne js.fn.29$164369$generic$164370
+  00004d  48 8b 05 00 00 00 00           mov rax, [rip+constant.1600]
+  000054  48 83 f8 03                    cmp rax, 3
+  000058  0f 85 00 00 00 00              jne js.fn.29$164369$generic$164370
+  00005e  f2 0f 10 45 98                 movsd xmm0, [rbp-0x68]
+  000063  f2 0f 59 05 00 00 00 00        mulsd xmm0, [rip+constant.1600+8]
+  00006b  f2 0f 11 45 c8                 movsd qword [rbp-0x38], xmm0
+  000070  b8 03 00 00 00                 mov eax, 3
+  000075  48 89 45 c0                    mov [rbp-0x40], rax
+  000079  e9 00 00 00 00                 jmp js.fn.29$164369$fastDone$164371
+js.fn.29$164369$fastDone$164371:
+  00007e  c6 45 b0 00                    mov byte [rbp-0x50], 0
+  000082  48 8d 4d b0                    lea rcx, [rbp-0x50]
+  000086  48 8d 55 a0                    lea rdx, [rbp-0x60]
+  00008a  4c 8d 05 00 00 00 00           lea r8, [rip+nc.21434]
+  000091  4c 8d 4d c0                    lea r9, [rbp-0x40]
+  000095  e8 00 00 00 00                 call rt.newInstanceCached
+  00009a  c6 45 d0 00                    mov byte [rbp-0x30], 0
+  00009e  48 8d 4d d0                    lea rcx, [rbp-0x30]
+  0000a2  48 8d 15 00 00 00 00           lea rdx, [rip+site.21435]
+  0000a9  e8 00 00 00 00                 call rt.constructSite1
+  0000ae  48 8b 45 d0                    mov rax, [rbp-0x30]
+  0000b2  48 83 f8 05                    cmp rax, 5
+  0000b6  0f 85 00 00 00 00              jne js.fn.29$164369$instanceResult$164372
+  0000bc  48 8b 45 d0                    mov rax, [rbp-0x30]
+  0000c0  48 89 45 a0                    mov [rbp-0x60], rax
+  0000c4  48 8b 45 d8                    mov rax, [rbp-0x28]
+  0000c8  48 89 45 a8                    mov [rbp-0x58], rax
+  0000cc  e9 00 00 00 00                 jmp js.fn.29$164369$constructorResultDone$164373
+js.fn.29$164369$instanceResult$164372:
+  0000d1  48 8b 45 b0                    mov rax, [rbp-0x50]
+  0000d5  48 89 45 a0                    mov [rbp-0x60], rax
+  0000d9  48 8b 45 b8                    mov rax, [rbp-0x48]
+  0000dd  48 89 45 a8                    mov [rbp-0x58], rax
+js.fn.29$164369$constructorResultDone$164373:
+  0000e1  48 8b 45 a0                    mov rax, [rbp-0x60]
+  0000e5  48 89 45 b0                    mov [rbp-0x50], rax
+  0000e9  48 8b 45 a8                    mov rax, [rbp-0x58]
+  0000ed  48 89 45 b8                    mov [rbp-0x48], rax
+  0000f1  b8 03 00 00 00                 mov eax, 3
+  0000f6  48 89 45 a0                    mov [rbp-0x60], rax
+  0000fa  b8 00 00 00 00                 mov eax, 0
+  0000ff  48 89 45 a8                    mov [rbp-0x58], rax
+js.fn.29.block.25:
+  000103  80 3d 00 00 00 00 00           cmp byte [rip+rt.gcNeeded], 0
+  00010a  74 05 e8 00 00 00 00           je $+7 ; call rt.collect
+  000111  c6 85 90 00 00 00 00           mov byte [rbp+0x90], 0
+  000118  48 8b 05 00 00 00 00           mov rax, [rip+constant.2068]
+  00011f  48 89 85 d0 00 00 00           mov [rbp+0xd0], rax
+  000126  48 8b 05 00 00 00 00           mov rax, [rip+constant.2068+8]
+  00012d  48 89 85 d8 00 00 00           mov [rbp+0xd8], rax
+  000134  48 8b 45 a0                    mov rax, [rbp-0x60]
+  000138  48 89 85 e0 00 00 00           mov [rbp+0xe0], rax
+  00013f  48 8b 45 a8                    mov rax, [rbp-0x58]
+  000143  48 89 85 e8 00 00 00           mov [rbp+0xe8], rax
+  00014a  48 8b 45 90                    mov rax, [rbp-0x70]
+  00014e  48 89 85 f0 00 00 00           mov [rbp+0xf0], rax
+  000155  48 8b 45 98                    mov rax, [rbp-0x68]
+  000159  48 89 85 f8 00 00 00           mov [rbp+0xf8], rax
+  000160  48 8b 45 80                    mov rax, [rbp-0x80]
+  000164  48 89 85 00 01 00 00           mov [rbp+0x100], rax
+  00016b  48 8b 45 88                    mov rax, [rbp-0x78]
+  00016f  48 89 85 08 01 00 00           mov [rbp+0x108], rax
+  000176  48 8b 45 b0                    mov rax, [rbp-0x50]
+  00017a  48 89 85 10 01 00 00           mov [rbp+0x110], rax
+  000181  48 8b 45 b8                    mov rax, [rbp-0x48]
+  000185  48 89 85 18 01 00 00           mov [rbp+0x118], rax
+  00018c  48 8b 05 00 00 00 00           mov rax, [rip+constant.1101]
+  000193  48 89 85 20 01 00 00           mov [rbp+0x120], rax
+  00019a  48 8b 05 00 00 00 00           mov rax, [rip+constant.1101+8]
+  0001a1  48 89 85 28 01 00 00           mov [rbp+0x128], rax
+  0001a8  48 8b 05 00 00 00 00           mov rax, [rip+constant.877]
+  0001af  48 89 85 30 01 00 00           mov [rbp+0x130], rax
+  0001b6  48 8b 05 00 00 00 00           mov rax, [rip+constant.877+8]
+  0001bd  48 89 85 38 01 00 00           mov [rbp+0x138], rax
+  0001c4  48 8b 45 80                    mov rax, [rbp-0x80]
+  0001c8  48 89 85 40 01 00 00           mov [rbp+0x140], rax
+  0001cf  48 8b 45 88                    mov rax, [rbp-0x78]
+  0001d3  48 89 85 48 01 00 00           mov [rbp+0x148], rax
+  0001da  48 8b 05 00 00 00 00           mov rax, [rip+constant.1101]
+  0001e1  48 89 85 50 01 00 00           mov [rbp+0x150], rax
+  0001e8  48 8b 05 00 00 00 00           mov rax, [rip+constant.1101+8]
+  0001ef  48 89 85 58 01 00 00           mov [rbp+0x158], rax
+  0001f6  48 8b 05 00 00 00 00           mov rax, [rip+constant.877]
+  0001fd  48 89 85 60 01 00 00           mov [rbp+0x160], rax
+  000204  48 8b 05 00 00 00 00           mov rax, [rip+constant.877+8]
+  00020b  48 89 85 68 01 00 00           mov [rbp+0x168], rax
+  000212  48 8b 05 00 00 00 00           mov rax, [rip+constant.877]
+  000219  48 89 85 70 01 00 00           mov [rbp+0x170], rax
+  000220  48 8b 05 00 00 00 00           mov rax, [rip+constant.877+8]
+  000227  48 89 85 78 01 00 00           mov [rbp+0x178], rax
+  00022e  48 8b 05 00 00 00 00           mov rax, [rip+constant.877]
+  000235  48 89 85 80 01 00 00           mov [rbp+0x180], rax
+  00023c  48 8b 05 00 00 00 00           mov rax, [rip+constant.877+8]
+  000243  48 89 85 88 01 00 00           mov [rbp+0x188], rax
+  00024a  48 8b 05 00 00 00 00           mov rax, [rip+constant.877]
+  000251  48 89 85 90 01 00 00           mov [rbp+0x190], rax
+  000258  48 8b 05 00 00 00 00           mov rax, [rip+constant.877+8]
+  00025f  48 89 85 98 01 00 00           mov [rbp+0x198], rax
+  000266  48 8b 45 b0                    mov rax, [rbp-0x50]
+  00026a  48 89 85 a0 01 00 00           mov [rbp+0x1a0], rax
+  000271  48 8b 45 b8                    mov rax, [rbp-0x48]
+  000275  48 89 85 a8 01 00 00           mov [rbp+0x1a8], rax
+  00027c  48 8b 05 00 00 00 00           mov rax, [rip+constant.1101]
+  000283  48 89 85 b0 01 00 00           mov [rbp+0x1b0], rax
+  00028a  48 8b 05 00 00 00 00           mov rax, [rip+constant.1101+8]
+  000291  48 89 85 b8 01 00 00           mov [rbp+0x1b8], rax
+  000298  48 8b 05 00 00 00 00           mov rax, [rip+constant.877]
+  00029f  48 89 85 c0 01 00 00           mov [rbp+0x1c0], rax
+  0002a6  48 8b 05 00 00 00 00           mov rax, [rip+constant.877+8]
+  0002ad  48 89 85 c8 01 00 00           mov [rbp+0x1c8], rax
+  0002b4  48 8b 05 00 00 00 00           mov rax, [rip+constant.877]
+  0002bb  48 89 85 d0 01 00 00           mov [rbp+0x1d0], rax
+  0002c2  48 8b 05 00 00 00 00           mov rax, [rip+constant.877+8]
+  0002c9  48 89 85 d8 01 00 00           mov [rbp+0x1d8], rax
+  0002d0  48 8b 05 00 00 00 00           mov rax, [rip+constant.877]
+  0002d7  48 89 85 e0 01 00 00           mov [rbp+0x1e0], rax
+  0002de  48 8b 05 00 00 00 00           mov rax, [rip+constant.877+8]
+  0002e5  48 89 85 e8 01 00 00           mov [rbp+0x1e8], rax
+  0002ec  48 8b 05 00 00 00 00           mov rax, [rip+constant.1101]
+  0002f3  48 89 85 f0 01 00 00           mov [rbp+0x1f0], rax
+  0002fa  48 8b 05 00 00 00 00           mov rax, [rip+constant.1101+8]
+  000301  48 89 85 f8 01 00 00           mov [rbp+0x1f8], rax
+  000308  48 8b 45 90                    mov rax, [rbp-0x70]
+  00030c  48 89 85 00 02 00 00           mov [rbp+0x200], rax
+  000313  48 8b 45 98                    mov rax, [rbp-0x68]
+  000317  48 89 85 08 02 00 00           mov [rbp+0x208], rax
+  00031e  48 8d 8d 90 00 00 00           lea rcx, [rbp+0x90]
+  000325  ba 14 00 00 00                 mov edx, 0x14
+  00032a  4c 8d 85 d0 00 00 00           lea r8, [rbp+0xd0]
+  000331  e8 00 00 00 00                 call rt.typedLoopGuard
+  000336  48 8b 85 90 00 00 00           mov rax, [rbp+0x90]
+  00033d  4c 8b 95 98 00 00 00           mov r10, [rbp+0x98]
+  000344  48 83 f8 02                    cmp rax, 2
+  000348  0f 84 00 00 00 00              je js.fn.29$164369$branchTest$164375
+  00034e  48 83 f8 03                    cmp rax, 3
+  000352  0f 85 00 00 00 00              jne js.fn.29$164369$branchSlow$164374
+  000358  66 49 0f 6e c2                 movq xmm0, r10
+  00035d  48 31 c0                       xor rax, rax
+  000360  66 48 0f 6e c8                 movq xmm1, rax
+  000365  66 0f 2e c1                    ucomisd xmm0, xmm1
+  000369  0f 8a 00 00 00 00              jp js.fn.29.block.1
+  00036f  0f 84 00 00 00 00              je js.fn.29.block.1
+  000375  e9 00 00 00 00                 jmp js.fn.29.block.23
+js.fn.29$164369$branchTest$164375:
+  00037a  4d 85 d2                       test r10, r10
+  00037d  0f 84 00 00 00 00              je js.fn.29.block.1
+js.fn.29.block.23:
+  000383  48 8b 45 90                    mov rax, [rbp-0x70]
+  000387  48 83 f8 03                    cmp rax, 3
+  00038b  0f 85 00 00 00 00              jne js.fn.29.block.23.generic
+  000391  f2 0f 10 45 98                 movsd xmm0, [rbp-0x68]
+  000396  f2 48 0f 2c c0                 cvttsd2si rax, xmm0
+  00039b  f2 48 0f 2a c8                 cvtsi2sd xmm1, rax
+  0003a0  66 0f 2e c1                    ucomisd xmm0, xmm1
+  0003a4  0f 8a 00 00 00 00              jp js.fn.29.block.23.generic
+  0003aa  0f 85 00 00 00 00              jne js.fn.29.block.23.generic
+  0003b0  48 81 f8 ff ff ff 7f           cmp rax, 0x7fffffff
+  0003b7  0f 8f 00 00 00 00              jg js.fn.29.block.23.generic
+  0003bd  f2 0f 10 45 a8                 movsd xmm0, [rbp-0x58]
+  0003c2  f2 4c 0f 2c c0                 cvttsd2si r8, xmm0
+  0003c7  f2 0f 10 45 98                 movsd xmm0, [rbp-0x68]
+  0003cc  f2 4c 0f 2c c8                 cvttsd2si r9, xmm0
+  0003d1  f2 49 0f 2a c9                 cvtsi2sd xmm1, r9
+  0003d6  66 0f 2e c1                    ucomisd xmm0, xmm1
+  0003da  0f 8a 00 00 00 00              jp js.fn.29$164369$scalarTail$164376
+  0003e0  0f 85 00 00 00 00              jne js.fn.29$164369$scalarTail$164376
+  0003e6  49 63 c0                       movsxd rax, r8d
+  0003e9  4c 39 c0                       cmp rax, r8
+  0003ec  0f 85 00 00 00 00              jne js.fn.29$164369$scalarTail$164376
+  0003f2  49 63 c1                       movsxd rax, r9d
+  0003f5  4c 39 c8                       cmp rax, r9
+  0003f8  0f 85 00 00 00 00              jne js.fn.29$164369$scalarTail$164376
+  0003fe  80 3d 00 00 00 00 01           cmp byte [rip+js.fn.29$164369$avx2State$164377], 1
+  000405  0f 84 00 00 00 00              je js.fn.29$164369$avx2Ready$164378
+  00040b  0f 87 00 00 00 00              ja js.fn.29$164369$scalarTail$164376
+  000411  49 89 db                       mov r11, rbx
+  000414  b8 00 00 00 00                 mov eax, 0
+  000419  0f a2                          cpuid
+  00041b  48 83 f8 07                    cmp rax, 7
+  00041f  0f 82 00 00 00 00              jb js.fn.29$164369$avx2Missing$164379
+  000425  b8 01 00 00 00                 mov eax, 1
+  00042a  0f a2                          cpuid
+  00042c  48 81 e1 00 00 00 1c           and rcx, 0x1c000000
+  000433  48 81 f9 00 00 00 1c           cmp rcx, 0x1c000000
+  00043a  0f 85 00 00 00 00              jne js.fn.29$164369$avx2Missing$164379
+  000440  b9 00 00 00 00                 mov ecx, 0
+  000445  0f 01 d0                       xgetbv
+  000448  48 83 e0 06                    and rax, 6
+  00044c  48 83 f8 06                    cmp rax, 6
+  000450  0f 85 00 00 00 00              jne js.fn.29$164369$avx2Missing$164379
+  000456  b8 07 00 00 00                 mov eax, 7
+  00045b  b9 00 00 00 00                 mov ecx, 0
+  000460  0f a2                          cpuid
+  000462  48 83 e3 20                    and rbx, 0x20
+  000466  0f 84 00 00 00 00              je js.fn.29$164369$avx2Missing$164379
+  00046c  4c 89 db                       mov rbx, r11
+  00046f  c6 05 00 00 00 00 01           mov byte [rip+js.fn.29$164369$avx2State$164377], 1
+  000476  e9 00 00 00 00                 jmp js.fn.29$164369$avx2Ready$164378
+js.fn.29$164369$avx2Missing$164379:
+  00047b  4c 89 db                       mov rbx, r11
+  00047e  c6 05 00 00 00 00 02           mov byte [rip+js.fn.29$164369$avx2State$164377], 2
+  000485  e9 00 00 00 00                 jmp js.fn.29$164369$scalarTail$164376
+js.fn.29$164369$avx2Ready$164378:
+  00048a  48 8b 45 88                    mov rax, [rbp-0x78]
+  00048e  48 8b 40 68                    mov rax, [rax+0x68]
+  000492  48 83 e8 06                    sub rax, 6
+  000496  48 83 f8 01                    cmp rax, 1
+  00049a  0f 87 00 00 00 00              ja js.fn.29$164369$nextVariant$164380
+  0004a0  48 8b 45 b8                    mov rax, [rbp-0x48]
+  0004a4  48 8b 40 68                    mov rax, [rax+0x68]
+  0004a8  48 83 e8 06                    sub rax, 6
+  0004ac  48 83 f8 01                    cmp rax, 1
+  0004b0  0f 87 00 00 00 00              ja js.fn.29$164369$nextVariant$164380
+  0004b6  49 83 e9 08                    sub r9, 8
+  0004ba  4d 39 c8                       cmp r8, r9
+  0004bd  0f 8f 00 00 00 00              jg js.fn.29$164369$scalarTail$164376
+  0004c3  48 8b 45 b8                    mov rax, [rbp-0x48]
+  0004c7  4c 8b 58 48                    mov r11, [rax+0x48]
+  0004cb  4d 8b 5b 48                    mov r11, [r11+0x48]
+  0004cf  4c 03 58 50                    add r11, [rax+0x50]
+  0004d3  4c 89 c0                       mov rax, r8
+  0004d6  48 c1 e0 02                    shl rax, 2
+  0004da  49 01 c3                       add r11, rax
+  0004dd  48 8b 45 88                    mov rax, [rbp-0x78]
+  0004e1  4c 8b 50 48                    mov r10, [rax+0x48]
+  0004e5  4d 8b 52 48                    mov r10, [r10+0x48]
+  0004e9  4c 03 50 50                    add r10, [rax+0x50]
+  0004ed  4c 89 c0                       mov rax, r8
+  0004f0  48 c1 e0 02                    shl rax, 2
+  0004f4  49 01 c2                       add r10, rax
+js.fn.29$164369$packed$164381:
+  0004f7  c4 c1 7e 6f 02                 vmovdqu ymm0, [r10]
+  0004fc  c4 c1 7e 7f 03                 vmovdqu [r11], ymm0
+  000501  49 83 c2 20                    add r10, 0x20
+  000505  49 83 c3 20                    add r11, 0x20
+  000509  49 83 c0 08                    add r8, 8
+  00050d  4d 39 c8                       cmp r8, r9
+  000510  0f 8e 00 00 00 00              jle js.fn.29$164369$packed$164381
+  000516  c5 f8 77                       vzeroupper
+  000519  f2 49 0f 2a c0                 cvtsi2sd xmm0, r8
+  00051e  f2 0f 11 45 a8                 movsd qword [rbp-0x58], xmm0
+  000523  e9 00 00 00 00                 jmp js.fn.29$164369$scalarTail$164376
+js.fn.29$164369$nextVariant$164380:
+  000528  48 8b 45 88                    mov rax, [rbp-0x78]
+  00052c  48 8b 40 68                    mov rax, [rax+0x68]
+  000530  48 83 f8 09                    cmp rax, 9
+  000534  0f 85 00 00 00 00              jne js.fn.29$164369$nextVariant$164382
+  00053a  48 8b 45 b8                    mov rax, [rbp-0x48]
+  00053e  48 8b 40 68                    mov rax, [rax+0x68]
+  000542  48 83 f8 09                    cmp rax, 9
+  000546  0f 85 00 00 00 00              jne js.fn.29$164369$nextVariant$164382
+  00054c  49 83 e9 04                    sub r9, 4
+  000550  4d 39 c8                       cmp r8, r9
+  000553  0f 8f 00 00 00 00              jg js.fn.29$164369$scalarTail$164376
+  000559  48 8b 45 b8                    mov rax, [rbp-0x48]
+  00055d  4c 8b 58 48                    mov r11, [rax+0x48]
+  000561  4d 8b 5b 48                    mov r11, [r11+0x48]
+  000565  4c 03 58 50                    add r11, [rax+0x50]
+  000569  4c 89 c0                       mov rax, r8
+  00056c  48 c1 e0 03                    shl rax, 3
+  000570  49 01 c3                       add r11, rax
+  000573  48 8b 45 88                    mov rax, [rbp-0x78]
+  000577  4c 8b 50 48                    mov r10, [rax+0x48]
+  00057b  4d 8b 52 48                    mov r10, [r10+0x48]
+  00057f  4c 03 50 50                    add r10, [rax+0x50]
+  000583  4c 89 c0                       mov rax, r8
+  000586  48 c1 e0 03                    shl rax, 3
+  00058a  49 01 c2                       add r10, rax
+js.fn.29$164369$packed$164383:
+  00058d  c4 c1 7e 6f 02                 vmovdqu ymm0, [r10]
+  000592  c4 c1 7e 7f 03                 vmovdqu [r11], ymm0
+  000597  49 83 c2 20                    add r10, 0x20
+  00059b  49 83 c3 20                    add r11, 0x20
+  00059f  49 83 c0 04                    add r8, 4
+  0005a3  4d 39 c8                       cmp r8, r9
+  0005a6  0f 8e 00 00 00 00              jle js.fn.29$164369$packed$164383
+  0005ac  c5 f8 77                       vzeroupper
+  0005af  f2 49 0f 2a c0                 cvtsi2sd xmm0, r8
+  0005b4  f2 0f 11 45 a8                 movsd qword [rbp-0x58], xmm0
+  0005b9  e9 00 00 00 00                 jmp js.fn.29$164369$scalarTail$164376
+js.fn.29$164369$nextVariant$164382:
+  0005be  48 8b 45 88                    mov rax, [rbp-0x78]
+  0005c2  48 8b 40 68                    mov rax, [rax+0x68]
+  0005c6  48 83 f8 07                    cmp rax, 7
+  0005ca  0f 85 00 00 00 00              jne js.fn.29$164369$scalarTail$164376
+  0005d0  48 8b 45 b8                    mov rax, [rbp-0x48]
+  0005d4  48 8b 40 68                    mov rax, [rax+0x68]
+  0005d8  48 83 f8 09                    cmp rax, 9
+  0005dc  0f 85 00 00 00 00              jne js.fn.29$164369$scalarTail$164376
+  0005e2  49 83 e9 04                    sub r9, 4
+  0005e6  4d 39 c8                       cmp r8, r9
+  0005e9  0f 8f 00 00 00 00              jg js.fn.29$164369$scalarTail$164376
+  0005ef  48 8b 45 b8                    mov rax, [rbp-0x48]
+  0005f3  4c 8b 58 48                    mov r11, [rax+0x48]
+  0005f7  4d 8b 5b 48                    mov r11, [r11+0x48]
+  0005fb  4c 03 58 50                    add r11, [rax+0x50]
+  0005ff  4c 89 c0                       mov rax, r8
+  000602  48 c1 e0 03                    shl rax, 3
+  000606  49 01 c3                       add r11, rax
+  000609  48 8b 45 88                    mov rax, [rbp-0x78]
+  00060d  4c 8b 50 48                    mov r10, [rax+0x48]
+  000611  4d 8b 52 48                    mov r10, [r10+0x48]
+  000615  4c 03 50 50                    add r10, [rax+0x50]
+  000619  4c 89 c0                       mov rax, r8
+  00061c  48 c1 e0 02                    shl rax, 2
+  000620  49 01 c2                       add r10, rax
+js.fn.29$164369$packed$164384:
+  000623  c4 c1 7e e6 02                 vcvtdq2pd ymm0, [r10]
+  000628  c4 c1 7e 7f 03                 vmovdqu [r11], ymm0
+  00062d  49 83 c2 10                    add r10, 0x10
+  000631  49 83 c3 20                    add r11, 0x20
+  000635  49 83 c0 04                    add r8, 4
+  000639  4d 39 c8                       cmp r8, r9
+  00063c  0f 8e 00 00 00 00              jle js.fn.29$164369$packed$164384
+  000642  c5 f8 77                       vzeroupper
+  000645  f2 49 0f 2a c0                 cvtsi2sd xmm0, r8
+  00064a  f2 0f 11 45 a8                 movsd qword [rbp-0x58], xmm0
+js.fn.29$164369$scalarTail$164376:
+  00064f  4c 89 a5 10 02 00 00           mov [rbp+0x210], r12
+  000656  4c 89 ad 18 02 00 00           mov [rbp+0x218], r13
+  00065d  f2 0f 10 45 98                 movsd xmm0, [rbp-0x68]
+  000662  f2 4c 0f 2c e8                 cvttsd2si r13, xmm0
+  000667  f2 0f 10 45 a8                 movsd xmm0, [rbp-0x58]
+  00066c  f2 4c 0f 2c e0                 cvttsd2si r12, xmm0
+js.fn.29.block.23.r:
+  000671  4d 39 ec                       cmp r12, r13
+  000674  0f 8d 00 00 00 00              jge js.fn.29$164369$loopExit$164385
+js.fn.29.block.24.r:
+  00067a  80 3d 00 00 00 00 00           cmp byte [rip+rt.gcNeeded], 0
+  000681  0f 84 00 00 00 00              je js.fn.29$164369$noCall$164386
+  000687  f2 0f 10 2d 00 00 00 00        movsd xmm5, [rip+constant.877]
+  00068f  f2 0f 11 6d a0                 movsd qword [rbp-0x60], xmm5
+  000694  f2 49 0f 2a ec                 cvtsi2sd xmm5, r12
+  000699  f2 0f 11 6d a8                 movsd qword [rbp-0x58], xmm5
+  00069e  e8 00 00 00 00                 call rt.collect
+js.fn.29$164369$noCall$164386:
+  0006a3  c6 45 c0 00                    mov byte [rbp-0x40], 0
+  0006a7  4c 8b 55 88                    mov r10, [rbp-0x78]
+  0006ab  4d 8b 5a 48                    mov r11, [r10+0x48]
+  0006af  4c 89 e0                       mov rax, r12
+  0006b2  4d 8b 4a 68                    mov r9, [r10+0x68]
+  0006b6  4d 8b 5b 48                    mov r11, [r11+0x48]
+  0006ba  49 8b 4a 50                    mov rcx, [r10+0x50]
+  0006be  49 01 cb                       add r11, rcx
+  0006c1  49 83 f9 09                    cmp r9, 9
+  0006c5  0f 85 00 00 00 00              jne js.fn.29$164369$elementOther$164388
+  0006cb  48 c1 e0 03                    shl rax, 3
+  0006cf  49 01 c3                       add r11, rax
+  0006d2  f2 41 0f 10 03                 movsd xmm0, [r11]
+js.fn.29$164369$elementNumber$164389:
+  0006d7  f2 0f 10 d0                    movsd xmm2, xmm0
+js.fn.29$164369$elementDone$164390:
+  0006db  4c 8b 55 b8                    mov r10, [rbp-0x48]
+  0006df  4d 8b 5a 48                    mov r11, [r10+0x48]
+  0006e3  4c 89 e0                       mov rax, r12
+  0006e6  4d 8b 4a 68                    mov r9, [r10+0x68]
+  0006ea  4d 8b 5b 48                    mov r11, [r11+0x48]
+  0006ee  49 8b 4a 50                    mov rcx, [r10+0x50]
+  0006f2  49 01 cb                       add r11, rcx
+  0006f5  f2 0f 10 c2                    movsd xmm0, xmm2
+  0006f9  49 83 f9 09                    cmp r9, 9
+  0006fd  0f 85 00 00 00 00              jne js.fn.29$164369$elementOther$164392
+  000703  48 c1 e0 03                    shl rax, 3
+  000707  49 01 c3                       add r11, rax
+  00070a  f2 41 0f 11 03                 movsd qword [r11], xmm0
+js.fn.29$164369$elementDone$164393:
+  00070f  49 83 c4 01                    add r12, 1
+  000713  e9 00 00 00 00                 jmp js.fn.29.block.23.r
+js.fn.29.block.23.generic:
+  000718  80 3d 00 00 00 00 00           cmp byte [rip+rt.gcNeeded], 0
+  00071f  74 05 e8 00 00 00 00           je $+7 ; call rt.collect
+  000726  c6 45 c0 00                    mov byte [rbp-0x40], 0
+  00072a  48 8b 45 a0                    mov rax, [rbp-0x60]
+  00072e  48 83 f8 03                    cmp rax, 3
+  000732  0f 85 00 00 00 00              jne js.fn.29$164369$generic$164394
+  000738  48 8b 45 90                    mov rax, [rbp-0x70]
+  00073c  48 83 f8 03                    cmp rax, 3
+  000740  0f 85 00 00 00 00              jne js.fn.29$164369$generic$164394
+  000746  f2 0f 10 45 a8                 movsd xmm0, [rbp-0x58]
+  00074b  66 0f 2e 45 98                 ucomisd xmm0, [rbp-0x68]
+  000750  b8 00 00 00 00                 mov eax, 0
+  000755  0f 8a 00 00 00 00              jp js.fn.29$164369$store$164397
+  00075b  0f 82 00 00 00 00              jb js.fn.29$164369$holds$164396
+  000761  e9 00 00 00 00                 jmp js.fn.29$164369$store$164397
+js.fn.29$164369$holds$164396:
+  000766  b8 01 00 00 00                 mov eax, 1
+js.fn.29$164369$store$164397:
+  00076b  48 89 45 c8                    mov [rbp-0x38], rax
+  00076f  b8 02 00 00 00                 mov eax, 2
+  000774  48 89 45 c0                    mov [rbp-0x40], rax
+  000778  e9 00 00 00 00                 jmp js.fn.29$164369$fastDone$164395
+js.fn.29$164369$fastDone$164395:
+  00077d  48 8b 45 c0                    mov rax, [rbp-0x40]
+  000781  4c 8b 55 c8                    mov r10, [rbp-0x38]
+  000785  48 83 f8 02                    cmp rax, 2
+  000789  0f 84 00 00 00 00              je js.fn.29$164369$branchTest$164399
+  00078f  48 83 f8 03                    cmp rax, 3
+  000793  0f 85 00 00 00 00              jne js.fn.29$164369$branchSlow$164398
+  000799  66 49 0f 6e c2                 movq xmm0, r10
+  00079e  48 31 c0                       xor rax, rax
+  0007a1  66 48 0f 6e c8                 movq xmm1, rax
+  0007a6  66 0f 2e c1                    ucomisd xmm0, xmm1
+  0007aa  0f 8a 00 00 00 00              jp js.fn.29.block.4
+  0007b0  0f 84 00 00 00 00              je js.fn.29.block.4
+  0007b6  e9 00 00 00 00                 jmp js.fn.29.block.24.generic
+js.fn.29$164369$branchTest$164399:
+  0007bb  4d 85 d2                       test r10, r10
+  0007be  0f 84 00 00 00 00              je js.fn.29.block.4
+js.fn.29.block.24.generic:
+  0007c4  80 3d 00 00 00 00 00           cmp byte [rip+rt.gcNeeded], 0
+  0007cb  74 05 e8 00 00 00 00           je $+7 ; call rt.collect
+  0007d2  c6 45 c0 00                    mov byte [rbp-0x40], 0
+  0007d6  4c 8b 55 88                    mov r10, [rbp-0x78]
+  0007da  4d 8b 5a 48                    mov r11, [r10+0x48]
+  0007de  f2 0f 10 45 a8                 movsd xmm0, [rbp-0x58]
+  0007e3  f2 48 0f 2c c0                 cvttsd2si rax, xmm0
+  0007e8  4d 8b 4a 68                    mov r9, [r10+0x68]
+  0007ec  4d 8b 5b 48                    mov r11, [r11+0x48]
+  0007f0  49 8b 4a 50                    mov rcx, [r10+0x50]
+  0007f4  49 01 cb                       add r11, rcx
+  0007f7  49 83 f9 09                    cmp r9, 9
+  0007fb  0f 85 00 00 00 00              jne js.fn.29$164369$elementOther$164401
+  000801  48 c1 e0 03                    shl rax, 3
+  000805  49 01 c3                       add r11, rax
+  000808  f2 41 0f 10 03                 movsd xmm0, [r11]
+js.fn.29$164369$elementNumber$164402:
+  00080d  b8 03 00 00 00                 mov eax, 3
+  000812  48 89 45 c0                    mov [rbp-0x40], rax
+  000816  f2 0f 11 45 c8                 movsd qword [rbp-0x38], xmm0
+js.fn.29$164369$elementDone$164403:
+  00081b  48 8b 45 c0                    mov rax, [rbp-0x40]
+  00081f  48 83 f8 03                    cmp rax, 3
+  000823  0f 85 00 00 00 00              jne js.fn.29$164369$elementSlow$164404
+  000829  4c 8b 55 b8                    mov r10, [rbp-0x48]
+  00082d  4d 8b 5a 48                    mov r11, [r10+0x48]
+  000831  f2 0f 10 45 a8                 movsd xmm0, [rbp-0x58]
+  000836  f2 48 0f 2c c0                 cvttsd2si rax, xmm0
+  00083b  4d 8b 4a 68                    mov r9, [r10+0x68]
+  00083f  4d 8b 5b 48                    mov r11, [r11+0x48]
+  000843  49 8b 4a 50                    mov rcx, [r10+0x50]
+  000847  49 01 cb                       add r11, rcx
+  00084a  f2 0f 10 45 c8                 movsd xmm0, [rbp-0x38]
+  00084f  49 83 f9 09                    cmp r9, 9
+  000853  0f 85 00 00 00 00              jne js.fn.29$164369$elementOther$164405
+  000859  48 c1 e0 03                    shl rax, 3
+  00085d  49 01 c3                       add r11, rax
+  000860  f2 41 0f 11 03                 movsd qword [r11], xmm0
+js.fn.29$164369$elementDone$164406:
+  000865  f2 0f 10 45 a8                 movsd xmm0, [rbp-0x58]
+  00086a  b8 01 00 00 00                 mov eax, 1
+  00086f  f2 48 0f 2a c8                 cvtsi2sd xmm1, rax
+  000874  f2 0f 58 c1                    addsd xmm0, xmm1
+  000878  f2 0f 11 45 a8                 movsd qword [rbp-0x58], xmm0
+  00087d  b8 03 00 00 00                 mov eax, 3
+  000882  48 89 45 a0                    mov [rbp-0x60], rax
+  000886  e9 00 00 00 00                 jmp js.fn.29.block.23.generic
+js.fn.29.block.1:
+  00088b  48 8b 45 90                    mov rax, [rbp-0x70]
+  00088f  48 83 f8 03                    cmp rax, 3
+  000893  0f 85 00 00 00 00              jne js.fn.29.block.1.generic
+  000899  f2 0f 10 45 98                 movsd xmm0, [rbp-0x68]
+  00089e  f2 48 0f 2c c0                 cvttsd2si rax, xmm0
+  0008a3  f2 48 0f 2a c8                 cvtsi2sd xmm1, rax
+  0008a8  66 0f 2e c1                    ucomisd xmm0, xmm1
+  0008ac  0f 8a 00 00 00 00              jp js.fn.29.block.1.generic
+  0008b2  0f 85 00 00 00 00              jne js.fn.29.block.1.generic
+  0008b8  48 81 f8 ff ff ff 7f           cmp rax, 0x7fffffff
+  0008bf  0f 8f 00 00 00 00              jg js.fn.29.block.1.generic
+  0008c5  4c 89 a5 10 02 00 00           mov [rbp+0x210], r12
+  0008cc  4c 89 ad 18 02 00 00           mov [rbp+0x218], r13
+  0008d3  f2 0f 10 45 98                 movsd xmm0, [rbp-0x68]
+  0008d8  f2 4c 0f 2c e8                 cvttsd2si r13, xmm0
+  0008dd  f2 0f 10 45 a8                 movsd xmm0, [rbp-0x58]
+  0008e2  f2 4c 0f 2c e0                 cvttsd2si r12, xmm0
+js.fn.29.block.1.r:
+  0008e7  4d 39 ec                       cmp r12, r13
+  0008ea  0f 8d 00 00 00 00              jge js.fn.29$164369$loopExit$164407
+js.fn.29.block.2.r:
+  0008f0  80 3d 00 00 00 00 00           cmp byte [rip+rt.gcNeeded], 0
+  0008f7  0f 84 00 00 00 00              je js.fn.29$164369$noCall$164408
+  0008fd  f2 0f 10 2d 00 00 00 00        movsd xmm5, [rip+constant.877]
+  000905  f2 0f 11 6d a0                 movsd qword [rbp-0x60], xmm5
+  00090a  f2 49 0f 2a ec                 cvtsi2sd xmm5, r12
+  00090f  f2 0f 11 6d a8                 movsd qword [rbp-0x58], xmm5
+  000914  e8 00 00 00 00                 call rt.collect
+js.fn.29$164369$noCall$164408:
+  000919  c6 45 c0 00                    mov byte [rbp-0x40], 0
+  00091d  48 8b 45 80                    mov rax, [rbp-0x80]
+  000921  48 83 f8 05                    cmp rax, 5
+  000925  0f 85 00 00 00 00              jne js.fn.29$164369$elementSlow$164409
+  00092b  4c 8b 55 88                    mov r10, [rbp-0x78]
+  00092f  49 8b 02                       mov rax, [r10]
+  000932  48 83 f8 0d                    cmp rax, 0xd
+  000936  0f 85 00 00 00 00              jne js.fn.29$164369$elementSlow$164409
+  00093c  4d 8b 5a 48                    mov r11, [r10+0x48]
+  000940  49 8b 43 60                    mov rax, [r11+0x60]
+  000944  48 85 c0                       test rax, rax
+  000947  0f 89 00 00 00 00              jns js.fn.29$164369$elementSlow$164409
+  00094d  49 8b 43 58                    mov rax, [r11+0x58]
+  000951  48 85 c0                       test rax, rax
+  000954  0f 85 00 00 00 00              jne js.fn.29$164369$elementSlow$164409
+  00095a  4c 89 e0                       mov rax, r12
+  00095d  4d 8b 4a 60                    mov r9, [r10+0x60]
+  000961  4c 39 c8                       cmp rax, r9
+  000964  0f 83 00 00 00 00              jae js.fn.29$164369$elementSlow$164409
+  00096a  4d 8b 4a 68                    mov r9, [r10+0x68]
+  00096e  4d 8b 5b 48                    mov r11, [r11+0x48]
+  000972  49 8b 4a 50                    mov rcx, [r10+0x50]
+  000976  49 01 cb                       add r11, rcx
+  000979  49 83 f9 09                    cmp r9, 9
+  00097d  0f 85 00 00 00 00              jne js.fn.29$164369$elementOther$164410
+  000983  48 c1 e0 03                    shl rax, 3
+  000987  49 01 c3                       add r11, rax
+  00098a  f2 41 0f 10 03                 movsd xmm0, [r11]
+js.fn.29$164369$elementNumber$164411:
+  00098f  b8 03 00 00 00                 mov eax, 3
+  000994  48 89 45 c0                    mov [rbp-0x40], rax
+  000998  f2 0f 11 45 c8                 movsd qword [rbp-0x38], xmm0
+js.fn.29$164369$elementDone$164412:
+  00099d  48 8b 45 c0                    mov rax, [rbp-0x40]
+  0009a1  48 83 f8 03                    cmp rax, 3
+  0009a5  0f 85 00 00 00 00              jne js.fn.29$164369$elementSlow$164413
+  0009ab  48 8b 45 b0                    mov rax, [rbp-0x50]
+  0009af  48 83 f8 05                    cmp rax, 5
+  0009b3  0f 85 00 00 00 00              jne js.fn.29$164369$elementSlow$164413
+  0009b9  4c 8b 55 b8                    mov r10, [rbp-0x48]
+  0009bd  49 8b 02                       mov rax, [r10]
+  0009c0  48 83 f8 0d                    cmp rax, 0xd
+  0009c4  0f 85 00 00 00 00              jne js.fn.29$164369$elementSlow$164413
+  0009ca  4d 8b 5a 48                    mov r11, [r10+0x48]
+  0009ce  49 8b 43 60                    mov rax, [r11+0x60]
+  0009d2  48 85 c0                       test rax, rax
+  0009d5  0f 89 00 00 00 00              jns js.fn.29$164369$elementSlow$164413
+  0009db  49 8b 43 58                    mov rax, [r11+0x58]
+  0009df  48 85 c0                       test rax, rax
+  0009e2  0f 85 00 00 00 00              jne js.fn.29$164369$elementSlow$164413
+  0009e8  4c 89 e0                       mov rax, r12
+  0009eb  4d 8b 4a 60                    mov r9, [r10+0x60]
+  0009ef  4c 39 c8                       cmp rax, r9
+  0009f2  0f 83 00 00 00 00              jae js.fn.29$164369$elementSlow$164413
+  0009f8  4d 8b 4a 68                    mov r9, [r10+0x68]
+  0009fc  4d 8b 5b 48                    mov r11, [r11+0x48]
+  000a00  49 8b 4a 50                    mov rcx, [r10+0x50]
+  000a04  49 01 cb                       add r11, rcx
+  000a07  f2 0f 10 45 c8                 movsd xmm0, [rbp-0x38]
+  000a0c  49 83 f9 09                    cmp r9, 9
+  000a10  0f 85 00 00 00 00              jne js.fn.29$164369$elementOther$164414
+  000a16  48 c1 e0 03                    shl rax, 3
+  000a1a  49 01 c3                       add r11, rax
+  000a1d  f2 41 0f 11 03                 movsd qword [r11], xmm0
+js.fn.29$164369$elementDone$164415:
+  000a22  49 83 c4 01                    add r12, 1
+  000a26  e9 00 00 00 00                 jmp js.fn.29.block.1.r
+js.fn.29.block.1.generic:
+  000a2b  80 3d 00 00 00 00 00           cmp byte [rip+rt.gcNeeded], 0
+  000a32  74 05 e8 00 00 00 00           je $+7 ; call rt.collect
+  000a39  c6 45 c0 00                    mov byte [rbp-0x40], 0
+  000a3d  48 8b 45 a0                    mov rax, [rbp-0x60]
+  000a41  48 83 f8 03                    cmp rax, 3
+  000a45  0f 85 00 00 00 00              jne js.fn.29$164369$generic$164416
+  000a4b  48 8b 45 90                    mov rax, [rbp-0x70]
+  000a4f  48 83 f8 03                    cmp rax, 3
+  000a53  0f 85 00 00 00 00              jne js.fn.29$164369$generic$164416
+  000a59  f2 0f 10 45 a8                 movsd xmm0, [rbp-0x58]
+  000a5e  66 0f 2e 45 98                 ucomisd xmm0, [rbp-0x68]
+  000a63  b8 00 00 00 00                 mov eax, 0
+  000a68  0f 8a 00 00 00 00              jp js.fn.29$164369$store$164419
+  000a6e  0f 82 00 00 00 00              jb js.fn.29$164369$holds$164418
+  000a74  e9 00 00 00 00                 jmp js.fn.29$164369$store$164419
+js.fn.29$164369$holds$164418:
+  000a79  b8 01 00 00 00                 mov eax, 1
+js.fn.29$164369$store$164419:
+  000a7e  48 89 45 c8                    mov [rbp-0x38], rax
+  000a82  b8 02 00 00 00                 mov eax, 2
+  000a87  48 89 45 c0                    mov [rbp-0x40], rax
+  000a8b  e9 00 00 00 00                 jmp js.fn.29$164369$fastDone$164417
+js.fn.29$164369$fastDone$164417:
+  000a90  48 8b 45 c0                    mov rax, [rbp-0x40]
+  000a94  4c 8b 55 c8                    mov r10, [rbp-0x38]
+  000a98  48 83 f8 02                    cmp rax, 2
+  000a9c  0f 84 00 00 00 00              je js.fn.29$164369$branchTest$164421
+  000aa2  48 83 f8 03                    cmp rax, 3
+  000aa6  0f 85 00 00 00 00              jne js.fn.29$164369$branchSlow$164420
+  000aac  66 49 0f 6e c2                 movq xmm0, r10
+  000ab1  48 31 c0                       xor rax, rax
+  000ab4  66 48 0f 6e c8                 movq xmm1, rax
+  000ab9  66 0f 2e c1                    ucomisd xmm0, xmm1
+  000abd  0f 8a 00 00 00 00              jp js.fn.29.block.4
+  000ac3  0f 84 00 00 00 00              je js.fn.29.block.4
+  000ac9  e9 00 00 00 00                 jmp js.fn.29.block.2.generic
+js.fn.29$164369$branchTest$164421:
+  000ace  4d 85 d2                       test r10, r10
+  000ad1  0f 84 00 00 00 00              je js.fn.29.block.4
+js.fn.29.block.2.generic:
+  000ad7  80 3d 00 00 00 00 00           cmp byte [rip+rt.gcNeeded], 0
+  000ade  74 05 e8 00 00 00 00           je $+7 ; call rt.collect
+  000ae5  c6 45 c0 00                    mov byte [rbp-0x40], 0
+  000ae9  48 8b 45 80                    mov rax, [rbp-0x80]
+  000aed  48 83 f8 05                    cmp rax, 5
+  000af1  0f 85 00 00 00 00              jne js.fn.29$164369$elementSlow$164422
+  000af7  4c 8b 55 88                    mov r10, [rbp-0x78]
+  000afb  49 8b 02                       mov rax, [r10]
+  000afe  48 83 f8 0d                    cmp rax, 0xd
+  000b02  0f 85 00 00 00 00              jne js.fn.29$164369$elementSlow$164422
+  000b08  4d 8b 5a 48                    mov r11, [r10+0x48]
+  000b0c  49 8b 43 60                    mov rax, [r11+0x60]
+  000b10  48 85 c0                       test rax, rax
+  000b13  0f 89 00 00 00 00              jns js.fn.29$164369$elementSlow$164422
+  000b19  49 8b 43 58                    mov rax, [r11+0x58]
+  000b1d  48 85 c0                       test rax, rax
+  000b20  0f 85 00 00 00 00              jne js.fn.29$164369$elementSlow$164422
+  000b26  f2 0f 10 45 a8                 movsd xmm0, [rbp-0x58]
+  000b2b  f2 48 0f 2c c0                 cvttsd2si rax, xmm0
+  000b30  f2 48 0f 2a c8                 cvtsi2sd xmm1, rax
+  000b35  66 0f 2e c1                    ucomisd xmm0, xmm1
+  000b39  0f 85 00 00 00 00              jne js.fn.29$164369$elementSlow$164422
+  000b3f  0f 8a 00 00 00 00              jp js.fn.29$164369$elementSlow$164422
+  000b45  4d 8b 4a 60                    mov r9, [r10+0x60]
+  000b49  4c 39 c8                       cmp rax, r9
+  000b4c  0f 83 00 00 00 00              jae js.fn.29$164369$elementSlow$164422
+  000b52  4d 8b 4a 68                    mov r9, [r10+0x68]
+  000b56  4d 8b 5b 48                    mov r11, [r11+0x48]
+  000b5a  49 8b 4a 50                    mov rcx, [r10+0x50]
+  000b5e  49 01 cb                       add r11, rcx
+  000b61  49 83 f9 09                    cmp r9, 9
+  000b65  0f 85 00 00 00 00              jne js.fn.29$164369$elementOther$164423
+  000b6b  48 c1 e0 03                    shl rax, 3
+  000b6f  49 01 c3                       add r11, rax
+  000b72  f2 41 0f 10 03                 movsd xmm0, [r11]
+js.fn.29$164369$elementNumber$164424:
+  000b77  b8 03 00 00 00                 mov eax, 3
+  000b7c  48 89 45 c0                    mov [rbp-0x40], rax
+  000b80  f2 0f 11 45 c8                 movsd qword [rbp-0x38], xmm0
+js.fn.29$164369$elementDone$164425:
+  000b85  48 8b 45 c0                    mov rax, [rbp-0x40]
+  000b89  48 83 f8 03                    cmp rax, 3
+  000b8d  0f 85 00 00 00 00              jne js.fn.29$164369$elementSlow$164426
+  000b93  48 8b 45 b0                    mov rax, [rbp-0x50]
+  000b97  48 83 f8 05                    cmp rax, 5
+  000b9b  0f 85 00 00 00 00              jne js.fn.29$164369$elementSlow$164426
+  000ba1  4c 8b 55 b8                    mov r10, [rbp-0x48]
+  000ba5  49 8b 02                       mov rax, [r10]
+  000ba8  48 83 f8 0d                    cmp rax, 0xd
+  000bac  0f 85 00 00 00 00              jne js.fn.29$164369$elementSlow$164426
+  000bb2  4d 8b 5a 48                    mov r11, [r10+0x48]
+  000bb6  49 8b 43 60                    mov rax, [r11+0x60]
+  000bba  48 85 c0                       test rax, rax
+  000bbd  0f 89 00 00 00 00              jns js.fn.29$164369$elementSlow$164426
+  000bc3  49 8b 43 58                    mov rax, [r11+0x58]
+  000bc7  48 85 c0                       test rax, rax
+  000bca  0f 85 00 00 00 00              jne js.fn.29$164369$elementSlow$164426
+  000bd0  f2 0f 10 45 a8                 movsd xmm0, [rbp-0x58]
+  000bd5  f2 48 0f 2c c0                 cvttsd2si rax, xmm0
+  000bda  f2 48 0f 2a c8                 cvtsi2sd xmm1, rax
+  000bdf  66 0f 2e c1                    ucomisd xmm0, xmm1
+  000be3  0f 85 00 00 00 00              jne js.fn.29$164369$elementSlow$164426
+  000be9  0f 8a 00 00 00 00              jp js.fn.29$164369$elementSlow$164426
+  000bef  4d 8b 4a 60                    mov r9, [r10+0x60]
+  000bf3  4c 39 c8                       cmp rax, r9
+  000bf6  0f 83 00 00 00 00              jae js.fn.29$164369$elementSlow$164426
+  000bfc  4d 8b 4a 68                    mov r9, [r10+0x68]
+  000c00  4d 8b 5b 48                    mov r11, [r11+0x48]
+  000c04  49 8b 4a 50                    mov rcx, [r10+0x50]
+  000c08  49 01 cb                       add r11, rcx
+  000c0b  f2 0f 10 45 c8                 movsd xmm0, [rbp-0x38]
+  000c10  49 83 f9 09                    cmp r9, 9
+  000c14  0f 85 00 00 00 00              jne js.fn.29$164369$elementOther$164427
+  000c1a  48 c1 e0 03                    shl rax, 3
+  000c1e  49 01 c3                       add r11, rax
+  000c21  f2 41 0f 11 03                 movsd qword [r11], xmm0
+js.fn.29$164369$elementDone$164428:
+  000c26  f2 0f 10 45 a8                 movsd xmm0, [rbp-0x58]
+  000c2b  b8 01 00 00 00                 mov eax, 1
+  000c30  f2 48 0f 2a c8                 cvtsi2sd xmm1, rax
+  000c35  f2 0f 58 c1                    addsd xmm0, xmm1
+  000c39  f2 0f 11 45 a8                 movsd qword [rbp-0x58], xmm0
+  000c3e  b8 03 00 00 00                 mov eax, 3
+  000c43  48 89 45 a0                    mov [rbp-0x60], rax
+  000c47  e9 00 00 00 00                 jmp js.fn.29.block.1.generic
+js.fn.29.block.4:
+  000c4c  b8 03 00 00 00                 mov eax, 3
+  000c51  48 89 45 a0                    mov [rbp-0x60], rax
+  000c55  48 b8 00 00 00 00 00 00 f0 3f  mov rax, 0x3ff0000000000000
+  000c5f  48 89 45 a8                    mov [rbp-0x58], rax
+js.fn.29.block.5:
+  000c63  f2 0f 10 45 a8                 movsd xmm0, [rbp-0x58]
+  000c68  66 0f 2e 05 00 00 00 00        ucomisd xmm0, [rip+constant.1598+8]
+  000c70  0f 8a 00 00 00 00              jp js.fn.29.block.8
+  000c76  0f 87 00 00 00 00              ja js.fn.29.block.8
+js.fn.29.block.6:
+  000c7c  80 3d 00 00 00 00 00           cmp byte [rip+rt.gcNeeded], 0
+  000c83  74 05 e8 00 00 00 00           je $+7 ; call rt.collect
+  000c8a  f2 0f 10 45 a8                 movsd xmm0, [rbp-0x58]
+  000c8f  f2 0f 5c 05 00 00 00 00        subsd xmm0, [rip+constant.1101+8]
+  000c97  f2 0f 11 45 e8                 movsd qword [rbp-0x18], xmm0
+  000c9c  b8 03 00 00 00                 mov eax, 3
+  000ca1  48 89 45 e0                    mov [rbp-0x20], rax
+  000ca5  c6 45 d0 00                    mov byte [rbp-0x30], 0
+  000ca9  48 8b 05 00 00 00 00           mov rax, [rip+constant.1101]
+  000cb0  48 83 f8 03                    cmp rax, 3
+  000cb4  0f 85 00 00 00 00              jne js.fn.29$164369$generic$164429
+  000cba  48 8b 45 e0                    mov rax, [rbp-0x20]
+  000cbe  48 83 f8 03                    cmp rax, 3
+  000cc2  0f 85 00 00 00 00              jne js.fn.29$164369$generic$164429
+  000cc8  f2 0f 10 05 00 00 00 00        movsd xmm0, [rip+constant.1101+8]
+  000cd0  f2 4c 0f 2c d0                 cvttsd2si r10, xmm0
+  000cd5  f2 49 0f 2a ca                 cvtsi2sd xmm1, r10
+  000cda  66 0f 2e c8                    ucomisd xmm1, xmm0
+  000cde  0f 8a 00 00 00 00              jp js.fn.29$164369$generic$164429
+  000ce4  0f 85 00 00 00 00              jne js.fn.29$164369$generic$164429
+  000cea  f2 0f 10 45 e8                 movsd xmm0, [rbp-0x18]
+  000cef  f2 48 0f 2c c8                 cvttsd2si rcx, xmm0
+  000cf4  f2 48 0f 2a c9                 cvtsi2sd xmm1, rcx
+  000cf9  66 0f 2e c8                    ucomisd xmm1, xmm0
+  000cfd  0f 8a 00 00 00 00              jp js.fn.29$164369$generic$164429
+  000d03  0f 85 00 00 00 00              jne js.fn.29$164369$generic$164429
+  000d09  48 83 e1 1f                    and rcx, 0x1f
+  000d0d  49 d3 e2                       shl r10, cl
+  000d10  f2 41 0f 2a c2                 cvtsi2sd xmm0, r10d
+  000d15  f2 0f 11 45 d8                 movsd qword [rbp-0x28], xmm0
+  000d1a  b8 03 00 00 00                 mov eax, 3
+  000d1f  48 89 45 d0                    mov [rbp-0x30], rax
+  000d23  e9 00 00 00 00                 jmp js.fn.29$164369$fastDone$164430
+js.fn.29$164369$fastDone$164430:
+  000d28  48 8b 45 d0                    mov rax, [rbp-0x30]
+  000d2c  48 89 45 c0                    mov [rbp-0x40], rax
+  000d30  48 8b 45 d8                    mov rax, [rbp-0x28]
+  000d34  48 89 45 c8                    mov [rbp-0x38], rax
+  000d38  b8 03 00 00 00                 mov eax, 3
+  000d3d  48 89 45 d0                    mov [rbp-0x30], rax
+  000d41  b8 00 00 00 00                 mov eax, 0
+  000d46  48 89 45 d8                    mov [rbp-0x28], rax
+  000d4a  e9 00 00 00 00                 jmp js.fn.29.block.9
+js.fn.29.block.7:
+  000d4f  f2 0f 10 45 a8                 movsd xmm0, [rbp-0x58]
+  000d54  b8 01 00 00 00                 mov eax, 1
+  000d59  f2 48 0f 2a c8                 cvtsi2sd xmm1, rax
+  000d5e  f2 0f 58 c1                    addsd xmm0, xmm1
+  000d62  f2 0f 11 45 a8                 movsd qword [rbp-0x58], xmm0
+  000d67  b8 03 00 00 00                 mov eax, 3
+  000d6c  48 89 45 a0                    mov [rbp-0x60], rax
+  000d70  e9 00 00 00 00                 jmp js.fn.29.block.5
+js.fn.29.block.8:
+  000d75  b8 03 00 00 00                 mov eax, 3
+  000d7a  48 89 45 a0                    mov [rbp-0x60], rax
+  000d7e  b8 00 00 00 00                 mov eax, 0
+  000d83  48 89 45 a8                    mov [rbp-0x58], rax
+  000d87  b8 03 00 00 00                 mov eax, 3
+  000d8c  48 89 45 c0                    mov [rbp-0x40], rax
+  000d90  b8 00 00 00 00                 mov eax, 0
+  000d95  48 89 45 c8                    mov [rbp-0x38], rax
+  000d99  e9 00 00 00 00                 jmp js.fn.29.block.16
+js.fn.29.block.9:
+  000d9e  f2 0f 10 55 d8                 movsd xmm2, [rbp-0x28]
+js.fn.29.block.9.r:
+  000da3  80 3d 00 00 00 00 00           cmp byte [rip+rt.gcNeeded], 0
+  000daa  0f 84 00 00 00 00              je js.fn.29$164369$noCall$164431
+  000db0  f2 0f 10 2d 00 00 00 00        movsd xmm5, [rip+constant.877]
+  000db8  f2 0f 11 6d d0                 movsd qword [rbp-0x30], xmm5
+  000dbd  f2 0f 11 55 d8                 movsd qword [rbp-0x28], xmm2
+  000dc2  e8 00 00 00 00                 call rt.collect
+  000dc7  f2 0f 10 55 d8                 movsd xmm2, [rbp-0x28]
+js.fn.29$164369$noCall$164431:
+  000dcc  f2 0f 10 05 00 00 00 00        movsd xmm0, [rip+constant.1102+8]
+  000dd4  f2 0f 59 45 c8                 mulsd xmm0, [rbp-0x38]
+  000dd9  f2 0f 11 45 f8                 movsd qword [rbp-8], xmm0
+  000dde  b8 03 00 00 00                 mov eax, 3
+  000de3  48 89 45 f0                    mov [rbp-0x10], rax
+  000de7  c6 45 e0 00                    mov byte [rbp-0x20], 0
+  000deb  48 8b 45 90                    mov rax, [rbp-0x70]
+  000def  48 83 f8 03                    cmp rax, 3
+  000df3  0f 85 00 00 00 00              jne js.fn.29$164369$generic$164432
+  000df9  48 8b 45 f0                    mov rax, [rbp-0x10]
+  000dfd  48 83 f8 03                    cmp rax, 3
+  000e01  0f 85 00 00 00 00              jne js.fn.29$164369$generic$164432
+  000e07  f2 0f 10 45 98                 movsd xmm0, [rbp-0x68]
+  000e0c  f2 0f 5c 45 f8                 subsd xmm0, [rbp-8]
+  000e11  f2 0f 11 45 e8                 movsd qword [rbp-0x18], xmm0
+  000e16  b8 03 00 00 00                 mov eax, 3
+  000e1b  48 89 45 e0                    mov [rbp-0x20], rax
+  000e1f  e9 00 00 00 00                 jmp js.fn.29$164369$fastDone$164433
+js.fn.29$164369$fastDone$164433:
+  000e24  f2 0f 10 5d e8                 movsd xmm3, [rbp-0x18]
+  000e29  f2 0f 10 c2                    movsd xmm0, xmm2
+  000e2d  66 0f 2e c3                    ucomisd xmm0, xmm3
+  000e31  0f 8a 00 00 00 00              jp js.fn.29$164369$loopExit$164434
+  000e37  0f 87 00 00 00 00              ja js.fn.29$164369$loopExit$164434
+js.fn.29.block.10.r:
+  000e3d  80 3d 00 00 00 00 00           cmp byte [rip+rt.gcNeeded], 0
+  000e44  0f 84 00 00 00 00              je js.fn.29$164369$noCall$164435
+  000e4a  f2 0f 10 2d 00 00 00 00        movsd xmm5, [rip+constant.877]
+  000e52  f2 0f 11 6d d0                 movsd qword [rbp-0x30], xmm5
+  000e57  f2 0f 11 55 d8                 movsd qword [rbp-0x28], xmm2
+  000e5c  e8 00 00 00 00                 call rt.collect
+  000e61  f2 0f 10 55 d8                 movsd xmm2, [rbp-0x28]
+js.fn.29$164369$noCall$164435:
+  000e66  f2 0f 10 45 a8                 movsd xmm0, [rbp-0x58]
+  000e6b  f2 0f 5c 05 00 00 00 00        subsd xmm0, [rip+constant.1101+8]
+  000e73  f2 0f 11 45 f8                 movsd qword [rbp-8], xmm0
+  000e78  b8 03 00 00 00                 mov eax, 3
+  000e7d  48 89 45 f0                    mov [rbp-0x10], rax
+  000e81  c6 45 e0 00                    mov byte [rbp-0x20], 0
+  000e85  48 8b 45 f0                    mov rax, [rbp-0x10]
+  000e89  48 83 f8 03                    cmp rax, 3
+  000e8d  0f 85 00 00 00 00              jne js.fn.29$164369$generic$164436
+  000e93  48 8b 45 90                    mov rax, [rbp-0x70]
+  000e97  48 83 f8 03                    cmp rax, 3
+  000e9b  0f 85 00 00 00 00              jne js.fn.29$164369$generic$164436
+  000ea1  f2 0f 10 45 f8                 movsd xmm0, [rbp-8]
+  000ea6  f2 0f 59 45 98                 mulsd xmm0, [rbp-0x68]
+  000eab  f2 0f 11 45 e8                 movsd qword [rbp-0x18], xmm0
+  000eb0  b8 03 00 00 00                 mov eax, 3
+  000eb5  48 89 45 e0                    mov [rbp-0x20], rax
+  000eb9  e9 00 00 00 00                 jmp js.fn.29$164369$fastDone$164437
+js.fn.29$164369$fastDone$164437:
+  000ebe  f2 0f 10 5d e8                 movsd xmm3, [rbp-0x18]
+  000ec3  f2 0f 10 c3                    movsd xmm0, xmm3
+  000ec7  f2 0f 58 c2                    addsd xmm0, xmm2
+  000ecb  f2 0f 11 45 f8                 movsd qword [rbp-8], xmm0
+  000ed0  b8 03 00 00 00                 mov eax, 3
+  000ed5  48 89 45 f0                    mov [rbp-0x10], rax
+  000ed9  c6 45 e0 00                    mov byte [rbp-0x20], 0
+  000edd  48 8b 45 b0                    mov rax, [rbp-0x50]
+  000ee1  48 83 f8 05                    cmp rax, 5
+  000ee5  0f 85 00 00 00 00              jne js.fn.29$164369$elementSlow$164438
+  000eeb  4c 8b 55 b8                    mov r10, [rbp-0x48]
+  000eef  49 8b 02                       mov rax, [r10]
+  000ef2  48 83 f8 0d                    cmp rax, 0xd
+  000ef6  0f 85 00 00 00 00              jne js.fn.29$164369$elementSlow$164438
+  000efc  4d 8b 5a 48                    mov r11, [r10+0x48]
+  000f00  49 8b 43 60                    mov rax, [r11+0x60]
+  000f04  48 85 c0                       test rax, rax
+  000f07  0f 89 00 00 00 00              jns js.fn.29$164369$elementSlow$164438
+  000f0d  49 8b 43 58                    mov rax, [r11+0x58]
+  000f11  48 85 c0                       test rax, rax
+  000f14  0f 85 00 00 00 00              jne js.fn.29$164369$elementSlow$164438
+  000f1a  f2 0f 10 45 f8                 movsd xmm0, [rbp-8]
+  000f1f  f2 48 0f 2c c0                 cvttsd2si rax, xmm0
+  000f24  f2 48 0f 2a c8                 cvtsi2sd xmm1, rax
+  000f29  66 0f 2e c1                    ucomisd xmm0, xmm1
+  000f2d  0f 85 00 00 00 00              jne js.fn.29$164369$elementSlow$164438
+  000f33  0f 8a 00 00 00 00              jp js.fn.29$164369$elementSlow$164438
+  000f39  4d 8b 4a 60                    mov r9, [r10+0x60]
+  000f3d  4c 39 c8                       cmp rax, r9
+  000f40  0f 83 00 00 00 00              jae js.fn.29$164369$elementSlow$164438
+  000f46  4d 8b 4a 68                    mov r9, [r10+0x68]
+  000f4a  4d 8b 5b 48                    mov r11, [r11+0x48]
+  000f4e  49 8b 4a 50                    mov rcx, [r10+0x50]
+  000f52  49 01 cb                       add r11, rcx
+  000f55  49 83 f9 09                    cmp r9, 9
+  000f59  0f 85 00 00 00 00              jne js.fn.29$164369$elementOther$164439
+  000f5f  48 c1 e0 03                    shl rax, 3
+  000f63  49 01 c3                       add r11, rax
+  000f66  f2 41 0f 10 03                 movsd xmm0, [r11]
+js.fn.29$164369$elementNumber$164440:
+  000f6b  b8 03 00 00 00                 mov eax, 3
+  000f70  48 89 45 e0                    mov [rbp-0x20], rax
+  000f74  f2 0f 11 45 e8                 movsd qword [rbp-0x18], xmm0
+js.fn.29$164369$elementDone$164441:
+  000f79  48 8b 45 e0                    mov rax, [rbp-0x20]
+  000f7d  48 89 45 f0                    mov [rbp-0x10], rax
+  000f81  48 8b 45 e8                    mov rax, [rbp-0x18]
+  000f85  48 89 45 f8                    mov [rbp-8], rax
+  000f89  f2 0f 10 45 a8                 movsd xmm0, [rbp-0x58]
+  000f8e  f2 0f 5c 05 00 00 00 00        subsd xmm0, [rip+constant.1101+8]
+  000f96  f2 0f 11 45 18                 movsd qword [rbp+0x18], xmm0
+  000f9b  b8 03 00 00 00                 mov eax, 3
+  000fa0  48 89 45 10                    mov [rbp+0x10], rax
+  000fa4  c6 45 00 00                    mov byte [rbp], 0
+  000fa8  48 8b 45 10                    mov rax, [rbp+0x10]
+  000fac  48 83 f8 03                    cmp rax, 3
+  000fb0  0f 85 00 00 00 00              jne js.fn.29$164369$generic$164442
+  000fb6  48 8b 45 90                    mov rax, [rbp-0x70]
+  000fba  48 83 f8 03                    cmp rax, 3
+  000fbe  0f 85 00 00 00 00              jne js.fn.29$164369$generic$164442
+  000fc4  f2 0f 10 45 18                 movsd xmm0, [rbp+0x18]
+  000fc9  f2 0f 59 45 98                 mulsd xmm0, [rbp-0x68]
+  000fce  f2 0f 11 45 08                 movsd qword [rbp+8], xmm0
+  000fd3  b8 03 00 00 00                 mov eax, 3
+  000fd8  48 89 45 00                    mov [rbp], rax
+  000fdc  e9 00 00 00 00                 jmp js.fn.29$164369$fastDone$164443
+js.fn.29$164369$fastDone$164443:
+  000fe1  f2 0f 10 5d 08                 movsd xmm3, [rbp+8]
+  000fe6  f2 0f 10 e3                    movsd xmm4, xmm3
+  000fea  f2 0f 58 e2                    addsd xmm4, xmm2
+  000fee  f2 0f 10 c4                    movsd xmm0, xmm4
+  000ff2  f2 0f 58 45 c8                 addsd xmm0, [rbp-0x38]
+  000ff7  f2 0f 11 45 08                 movsd qword [rbp+8], xmm0
+  000ffc  b8 03 00 00 00                 mov eax, 3
+  001001  48 89 45 00                    mov [rbp], rax
+  001005  c6 45 10 00                    mov byte [rbp+0x10], 0
+  001009  48 8b 45 b0                    mov rax, [rbp-0x50]
+  00100d  48 83 f8 05                    cmp rax, 5
+  001011  0f 85 00 00 00 00              jne js.fn.29$164369$elementSlow$164444
+  001017  4c 8b 55 b8                    mov r10, [rbp-0x48]
+  00101b  49 8b 02                       mov rax, [r10]
+  00101e  48 83 f8 0d                    cmp rax, 0xd
+  001022  0f 85 00 00 00 00              jne js.fn.29$164369$elementSlow$164444
+  001028  4d 8b 5a 48                    mov r11, [r10+0x48]
+  00102c  49 8b 43 60                    mov rax, [r11+0x60]
+  001030  48 85 c0                       test rax, rax
+  001033  0f 89 00 00 00 00              jns js.fn.29$164369$elementSlow$164444
+  001039  49 8b 43 58                    mov rax, [r11+0x58]
+  00103d  48 85 c0                       test rax, rax
+  001040  0f 85 00 00 00 00              jne js.fn.29$164369$elementSlow$164444
+  001046  f2 0f 10 45 08                 movsd xmm0, [rbp+8]
+  00104b  f2 48 0f 2c c0                 cvttsd2si rax, xmm0
+  001050  f2 48 0f 2a c8                 cvtsi2sd xmm1, rax
+  001055  66 0f 2e c1                    ucomisd xmm0, xmm1
+  001059  0f 85 00 00 00 00              jne js.fn.29$164369$elementSlow$164444
+  00105f  0f 8a 00 00 00 00              jp js.fn.29$164369$elementSlow$164444
+  001065  4d 8b 4a 60                    mov r9, [r10+0x60]
+  001069  4c 39 c8                       cmp rax, r9
+  00106c  0f 83 00 00 00 00              jae js.fn.29$164369$elementSlow$164444
+  001072  4d 8b 4a 68                    mov r9, [r10+0x68]
+  001076  4d 8b 5b 48                    mov r11, [r11+0x48]
+  00107a  49 8b 4a 50                    mov rcx, [r10+0x50]
+  00107e  49 01 cb                       add r11, rcx
+  001081  49 83 f9 09                    cmp r9, 9
+  001085  0f 85 00 00 00 00              jne js.fn.29$164369$elementOther$164445
+  00108b  48 c1 e0 03                    shl rax, 3
+  00108f  49 01 c3                       add r11, rax
+  001092  f2 41 0f 10 03                 movsd xmm0, [r11]
+js.fn.29$164369$elementNumber$164446:
+  001097  b8 03 00 00 00                 mov eax, 3
+  00109c  48 89 45 10                    mov [rbp+0x10], rax
+  0010a0  f2 0f 11 45 18                 movsd qword [rbp+0x18], xmm0
+js.fn.29$164369$elementDone$164447:
+  0010a5  48 8b 45 10                    mov rax, [rbp+0x10]
+  0010a9  48 89 45 00                    mov [rbp], rax
+  0010ad  48 8b 45 18                    mov rax, [rbp+0x18]
+  0010b1  48 89 45 08                    mov [rbp+8], rax
+  0010b5  c6 45 20 00                    mov byte [rbp+0x20], 0
+  0010b9  48 8b 45 10                    mov rax, [rbp+0x10]
+  0010bd  48 83 f8 03                    cmp rax, 3
+  0010c1  0f 85 00 00 00 00              jne js.fn.29$164369$generic$164448
+  0010c7  48 8b 45 e0                    mov rax, [rbp-0x20]
+  0010cb  48 83 f8 03                    cmp rax, 3
+  0010cf  0f 85 00 00 00 00              jne js.fn.29$164369$generic$164448
+  0010d5  f2 0f 10 45 18                 movsd xmm0, [rbp+0x18]
+  0010da  66 0f 2e 45 e8                 ucomisd xmm0, [rbp-0x18]
+  0010df  b8 00 00 00 00                 mov eax, 0
+  0010e4  0f 8a 00 00 00 00              jp js.fn.29$164369$store$164451
+  0010ea  0f 82 00 00 00 00              jb js.fn.29$164369$holds$164450
+  0010f0  e9 00 00 00 00                 jmp js.fn.29$164369$store$164451
+js.fn.29$164369$holds$164450:
+  0010f5  b8 01 00 00 00                 mov eax, 1
+js.fn.29$164369$store$164451:
+  0010fa  48 89 45 28                    mov [rbp+0x28], rax
+  0010fe  b8 02 00 00 00                 mov eax, 2
+  001103  48 89 45 20                    mov [rbp+0x20], rax
+  001107  e9 00 00 00 00                 jmp js.fn.29$164369$fastDone$164449
+js.fn.29$164369$fastDone$164449:
+  00110c  48 8b 45 20                    mov rax, [rbp+0x20]
+  001110  4c 8b 55 28                    mov r10, [rbp+0x28]
+  001114  48 83 f8 02                    cmp rax, 2
+  001118  0f 84 00 00 00 00              je js.fn.29$164369$branchTest$164453
+  00111e  48 83 f8 03                    cmp rax, 3
+  001122  0f 85 00 00 00 00              jne js.fn.29$164369$branchSlow$164452
+  001128  66 49 0f 6e c2                 movq xmm0, r10
+  00112d  48 31 c0                       xor rax, rax
+  001130  66 48 0f 6e c8                 movq xmm1, rax
+  001135  66 0f 2e c1                    ucomisd xmm0, xmm1
+  001139  0f 8a 00 00 00 00              jp js.fn.29.block.15.r
+  00113f  0f 84 00 00 00 00              je js.fn.29.block.15.r
+  001145  e9 00 00 00 00                 jmp js.fn.29.block.13.r
+js.fn.29$164369$branchTest$164453:
+  00114a  4d 85 d2                       test r10, r10
+  00114d  0f 84 00 00 00 00              je js.fn.29.block.15.r
+js.fn.29.block.13.r:
+  001153  48 8b 45 00                    mov rax, [rbp]
+  001157  48 89 45 f0                    mov [rbp-0x10], rax
+  00115b  48 8b 45 08                    mov rax, [rbp+8]
+  00115f  48 89 45 f8                    mov [rbp-8], rax
+js.fn.29.block.15.r:
+  001163  80 3d 00 00 00 00 00           cmp byte [rip+rt.gcNeeded], 0
+  00116a  0f 84 00 00 00 00              je js.fn.29$164369$noCall$164454
+  001170  f2 0f 10 2d 00 00 00 00        movsd xmm5, [rip+constant.877]
+  001178  f2 0f 11 6d d0                 movsd qword [rbp-0x30], xmm5
+  00117d  f2 0f 11 55 d8                 movsd qword [rbp-0x28], xmm2
+  001182  e8 00 00 00 00                 call rt.collect
+  001187  f2 0f 10 55 d8                 movsd xmm2, [rbp-0x28]
+js.fn.29$164369$noCall$164454:
+  00118c  c6 45 e0 00                    mov byte [rbp-0x20], 0
+  001190  48 8b 45 a0                    mov rax, [rbp-0x60]
+  001194  48 83 f8 03                    cmp rax, 3
+  001198  0f 85 00 00 00 00              jne js.fn.29$164369$generic$164455
+  00119e  48 8b 45 90                    mov rax, [rbp-0x70]
+  0011a2  48 83 f8 03                    cmp rax, 3
+  0011a6  0f 85 00 00 00 00              jne js.fn.29$164369$generic$164455
+  0011ac  f2 0f 10 45 a8                 movsd xmm0, [rbp-0x58]
+  0011b1  f2 0f 59 45 98                 mulsd xmm0, [rbp-0x68]
+  0011b6  f2 0f 11 45 e8                 movsd qword [rbp-0x18], xmm0
+  0011bb  b8 03 00 00 00                 mov eax, 3
+  0011c0  48 89 45 e0                    mov [rbp-0x20], rax
+  0011c4  e9 00 00 00 00                 jmp js.fn.29$164369$fastDone$164456
+js.fn.29$164369$fastDone$164456:
+  0011c9  f2 0f 10 5d e8                 movsd xmm3, [rbp-0x18]
+  0011ce  f2 0f 10 c3                    movsd xmm0, xmm3
+  0011d2  f2 0f 58 c2                    addsd xmm0, xmm2
+  0011d6  f2 0f 11 45 08                 movsd qword [rbp+8], xmm0
+  0011db  b8 03 00 00 00                 mov eax, 3
+  0011e0  48 89 45 00                    mov [rbp], rax
+  0011e4  48 8b 45 f0                    mov rax, [rbp-0x10]
+  0011e8  48 83 f8 03                    cmp rax, 3
+  0011ec  0f 85 00 00 00 00              jne js.fn.29$164369$elementSlow$164457
+  0011f2  48 8b 45 b0                    mov rax, [rbp-0x50]
+  0011f6  48 83 f8 05                    cmp rax, 5
+  0011fa  0f 85 00 00 00 00              jne js.fn.29$164369$elementSlow$164457
+  001200  4c 8b 55 b8                    mov r10, [rbp-0x48]
+  001204  49 8b 02                       mov rax, [r10]
+  001207  48 83 f8 0d                    cmp rax, 0xd
+  00120b  0f 85 00 00 00 00              jne js.fn.29$164369$elementSlow$164457
+  001211  4d 8b 5a 48                    mov r11, [r10+0x48]
+  001215  49 8b 43 60                    mov rax, [r11+0x60]
+  001219  48 85 c0                       test rax, rax
+  00121c  0f 89 00 00 00 00              jns js.fn.29$164369$elementSlow$164457
+  001222  49 8b 43 58                    mov rax, [r11+0x58]
+  001226  48 85 c0                       test rax, rax
+  001229  0f 85 00 00 00 00              jne js.fn.29$164369$elementSlow$164457
+  00122f  f2 0f 10 45 08                 movsd xmm0, [rbp+8]
+  001234  f2 48 0f 2c c0                 cvttsd2si rax, xmm0
+  001239  f2 48 0f 2a c8                 cvtsi2sd xmm1, rax
+  00123e  66 0f 2e c1                    ucomisd xmm0, xmm1
+  001242  0f 85 00 00 00 00              jne js.fn.29$164369$elementSlow$164457
+  001248  0f 8a 00 00 00 00              jp js.fn.29$164369$elementSlow$164457
+  00124e  4d 8b 4a 60                    mov r9, [r10+0x60]
+  001252  4c 39 c8                       cmp rax, r9
+  001255  0f 83 00 00 00 00              jae js.fn.29$164369$elementSlow$164457
+  00125b  4d 8b 4a 68                    mov r9, [r10+0x68]
+  00125f  4d 8b 5b 48                    mov r11, [r11+0x48]
+  001263  49 8b 4a 50                    mov rcx, [r10+0x50]
+  001267  49 01 cb                       add r11, rcx
+  00126a  f2 0f 10 45 f8                 movsd xmm0, [rbp-8]
+  00126f  49 83 f9 09                    cmp r9, 9
+  001273  0f 85 00 00 00 00              jne js.fn.29$164369$elementOther$164458
+  001279  48 c1 e0 03                    shl rax, 3
+  00127d  49 01 c3                       add r11, rax
+  001280  f2 41 0f 11 03                 movsd qword [r11], xmm0
+js.fn.29$164369$elementDone$164459:
+  001285  f2 0f 10 c2                    movsd xmm0, xmm2
+  001289  b8 01 00 00 00                 mov eax, 1
+  00128e  f2 48 0f 2a c8                 cvtsi2sd xmm1, rax
+  001293  f2 0f 58 c1                    addsd xmm0, xmm1
+  001297  f2 0f 10 d0                    movsd xmm2, xmm0
+  00129b  e9 00 00 00 00                 jmp js.fn.29.block.9.r
+js.fn.29.block.16:
+  0012a0  48 8b 45 90                    mov rax, [rbp-0x70]
+  0012a4  48 83 f8 03                    cmp rax, 3
+  0012a8  0f 85 00 00 00 00              jne js.fn.29.block.16.generic
+  0012ae  f2 0f 10 45 98                 movsd xmm0, [rbp-0x68]
+  0012b3  f2 48 0f 2c c0                 cvttsd2si rax, xmm0
+  0012b8  f2 48 0f 2a c8                 cvtsi2sd xmm1, rax
+  0012bd  66 0f 2e c1                    ucomisd xmm0, xmm1
+  0012c1  0f 8a 00 00 00 00              jp js.fn.29.block.16.generic
+  0012c7  0f 85 00 00 00 00              jne js.fn.29.block.16.generic
+  0012cd  48 81 f8 ff ff ff 7f           cmp rax, 0x7fffffff
+  0012d4  0f 8f 00 00 00 00              jg js.fn.29.block.16.generic
+  0012da  4c 89 a5 10 02 00 00           mov [rbp+0x210], r12
+  0012e1  4c 89 ad 18 02 00 00           mov [rbp+0x218], r13
+  0012e8  4c 89 b5 20 02 00 00           mov [rbp+0x220], r14
+  0012ef  4c 89 bd 28 02 00 00           mov [rbp+0x228], r15
+  0012f6  f2 0f 10 45 98                 movsd xmm0, [rbp-0x68]
+  0012fb  f2 4c 0f 2c e8                 cvttsd2si r13, xmm0
+  001300  f2 0f 10 45 c8                 movsd xmm0, [rbp-0x38]
+  001305  f2 4c 0f 2c e0                 cvttsd2si r12, xmm0
+js.fn.29.block.16.r:
+  00130a  4d 39 ec                       cmp r12, r13
+  00130d  0f 8d 00 00 00 00              jge js.fn.29$164369$loopExit$164460
+js.fn.29.block.17.r:
+  001313  80 3d 00 00 00 00 00           cmp byte [rip+rt.gcNeeded], 0
+  00131a  0f 84 00 00 00 00              je js.fn.29$164369$noCall$164461
+  001320  f2 0f 10 2d 00 00 00 00        movsd xmm5, [rip+constant.877]
+  001328  f2 0f 11 6d c0                 movsd qword [rbp-0x40], xmm5
+  00132d  f2 49 0f 2a ec                 cvtsi2sd xmm5, r12
+  001332  f2 0f 11 6d c8                 movsd qword [rbp-0x38], xmm5
+  001337  e8 00 00 00 00                 call rt.collect
+js.fn.29$164369$noCall$164461:
+  00133c  c6 45 d0 00                    mov byte [rbp-0x30], 0
+  001340  48 8b 45 80                    mov rax, [rbp-0x80]
+  001344  48 83 f8 05                    cmp rax, 5
+  001348  0f 85 00 00 00 00              jne js.fn.29$164369$elementSlow$164462
+  00134e  4c 8b 55 88                    mov r10, [rbp-0x78]
+  001352  49 8b 02                       mov rax, [r10]
+  001355  48 83 f8 0d                    cmp rax, 0xd
+  001359  0f 85 00 00 00 00              jne js.fn.29$164369$elementSlow$164462
+  00135f  4d 8b 5a 48                    mov r11, [r10+0x48]
+  001363  49 8b 43 60                    mov rax, [r11+0x60]
+  001367  48 85 c0                       test rax, rax
+  00136a  0f 89 00 00 00 00              jns js.fn.29$164369$elementSlow$164462
+  001370  49 8b 43 58                    mov rax, [r11+0x58]
+  001374  48 85 c0                       test rax, rax
+  001377  0f 85 00 00 00 00              jne js.fn.29$164369$elementSlow$164462
+  00137d  4c 89 e0                       mov rax, r12
+  001380  4d 8b 4a 60                    mov r9, [r10+0x60]
+  001384  4c 39 c8                       cmp rax, r9
+  001387  0f 83 00 00 00 00              jae js.fn.29$164369$elementSlow$164462
+  00138d  4d 8b 4a 68                    mov r9, [r10+0x68]
+  001391  4d 8b 5b 48                    mov r11, [r11+0x48]
+  001395  49 8b 4a 50                    mov rcx, [r10+0x50]
+  001399  49 01 cb                       add r11, rcx
+  00139c  49 83 f9 09                    cmp r9, 9
+  0013a0  0f 85 00 00 00 00              jne js.fn.29$164369$elementOther$164463
+  0013a6  48 c1 e0 03                    shl rax, 3
+  0013aa  49 01 c3                       add r11, rax
+  0013ad  f2 41 0f 10 03                 movsd xmm0, [r11]
+js.fn.29$164369$elementNumber$164464:
+  0013b2  b8 03 00 00 00                 mov eax, 3
+  0013b7  48 89 45 d0                    mov [rbp-0x30], rax
+  0013bb  f2 0f 11 45 d8                 movsd qword [rbp-0x28], xmm0
+js.fn.29$164369$elementDone$164465:
+  0013c0  c6 45 f0 00                    mov byte [rbp-0x10], 0
+  0013c4  48 8b 45 d0                    mov rax, [rbp-0x30]
+  0013c8  48 83 f8 03                    cmp rax, 3
+  0013cc  0f 85 00 00 00 00              jne js.fn.29$164369$generic$164466
+  0013d2  48 8b 05 00 00 00 00           mov rax, [rip+constant.1268]
+  0013d9  48 83 f8 03                    cmp rax, 3
+  0013dd  0f 85 00 00 00 00              jne js.fn.29$164369$generic$164466
+  0013e3  48 8b 45 d8                    mov rax, [rbp-0x28]
+  0013e7  49 bb 00 00 00 00 00 00 00 80  movabs r11, -0x8000000000000000
+  0013f1  4c 39 d8                       cmp rax, r11
+  0013f4  0f 84 00 00 00 00              je js.fn.29$164369$generic$164466
+  0013fa  f2 0f 10 45 d8                 movsd xmm0, [rbp-0x28]
+  0013ff  f2 4c 0f 2c d0                 cvttsd2si r10, xmm0
+  001404  f2 49 0f 2a ca                 cvtsi2sd xmm1, r10
+  001409  66 0f 2e c8                    ucomisd xmm1, xmm0
+  00140d  0f 8a 00 00 00 00              jp js.fn.29$164369$generic$164466
+  001413  0f 85 00 00 00 00              jne js.fn.29$164369$generic$164466
+  001419  4d 89 d3                       mov r11, r10
+  00141c  49 c1 e3 20                    shl r11, 0x20
+  001420  49 c1 fb 20                    sar r11, 0x20
+  001424  4d 39 d3                       cmp r11, r10
+  001427  0f 85 00 00 00 00              jne js.fn.29$164369$generic$164466
+  00142d  4d 85 d2                       test r10, r10
+  001430  0f 8c 00 00 00 00              jl js.fn.29$164369$divide$164468
+  001436  49 83 e2 0f                    and r10, 0xf
+  00143a  e9 00 00 00 00                 jmp js.fn.29$164369$remainderReady$164470
+js.fn.29$164369$divide$164468:
+  00143f  b9 10 00 00 00                 mov ecx, 0x10
+  001444  4c 89 d0                       mov rax, r10
+  001447  48 99                          cqo
+  001449  48 f7 f9                       idiv rcx
+  00144c  49 89 d2                       mov r10, rdx
+  00144f  4d 85 d2                       test r10, r10
+  001452  0f 85 00 00 00 00              jne js.fn.29$164369$remainderReady$164470
+  001458  48 8b 45 d8                    mov rax, [rbp-0x28]
+  00145c  48 85 c0                       test rax, rax
+  00145f  0f 88 00 00 00 00              js js.fn.29$164369$negativeZero$164469
+js.fn.29$164369$remainderReady$164470:
+  001465  f2 49 0f 2a c2                 cvtsi2sd xmm0, r10
+  00146a  e9 00 00 00 00                 jmp js.fn.29$164369$remainder$164471
+js.fn.29$164369$negativeZero$164469:
+  00146f  48 b8 00 00 00 00 00 00 00 80  movabs rax, -0x8000000000000000
+  001479  66 48 0f 6e c0                 movq xmm0, rax
+js.fn.29$164369$remainder$164471:
+  00147e  f2 0f 11 45 f8                 movsd qword [rbp-8], xmm0
+  001483  b8 03 00 00 00                 mov eax, 3
+  001488  48 89 45 f0                    mov [rbp-0x10], rax
+  00148c  e9 00 00 00 00                 jmp js.fn.29$164369$fastDone$164467
+js.fn.29$164369$fastDone$164467:
+  001491  c6 45 e0 00                    mov byte [rbp-0x20], 0
+  001495  48 8b 45 f0                    mov rax, [rbp-0x10]
+  001499  48 83 f8 03                    cmp rax, 3
+  00149d  0f 85 00 00 00 00              jne js.fn.29$164369$generic$164472
+  0014a3  f2 0f 10 45 f8                 movsd xmm0, [rbp-8]
+  0014a8  f2 48 0f 2c c8                 cvttsd2si rcx, xmm0
+  0014ad  f2 48 0f 2a c9                 cvtsi2sd xmm1, rcx
+  0014b2  66 0f 2e c8                    ucomisd xmm1, xmm0
+  0014b6  0f 8a 00 00 00 00              jp js.fn.29$164369$generic$164472
+  0014bc  0f 85 00 00 00 00              jne js.fn.29$164369$generic$164472
+  0014c2  41 ba 01 00 00 00              mov r10d, 1
+  0014c8  48 83 e1 1f                    and rcx, 0x1f
+  0014cc  49 d3 e2                       shl r10, cl
+  0014cf  4d 63 d2                       movsxd r10, r10d
+  0014d2  4d 89 d6                       mov r14, r10
+  0014d5  e9 00 00 00 00                 jmp js.fn.29$164369$fastDone$164473
+js.fn.29$164369$fastDone$164473:
+  0014da  41 ba 02 00 00 00              mov r10d, 2
+  0014e0  4d 0f af d6                    imul r10, r14
+  0014e4  4d 89 d7                       mov r15, r10
+  0014e7  c6 45 d0 00                    mov byte [rbp-0x30], 0
+  0014eb  f2 0f 10 2d 00 00 00 00        movsd xmm5, [rip+constant.877]
+  0014f3  f2 0f 11 6d 00                 movsd qword [rbp], xmm5
+  0014f8  f2 49 0f 2a ef                 cvtsi2sd xmm5, r15
+  0014fd  f2 0f 11 6d 08                 movsd qword [rbp+8], xmm5
+  001502  48 8b 45 90                    mov rax, [rbp-0x70]
+  001506  48 83 f8 03                    cmp rax, 3
+  00150a  0f 85 00 00 00 00              jne js.fn.29$164369$generic$164474
+  001510  48 8b 45 00                    mov rax, [rbp]
+  001514  48 83 f8 03                    cmp rax, 3
+  001518  0f 85 00 00 00 00              jne js.fn.29$164369$generic$164474
+  00151e  f2 0f 10 45 98                 movsd xmm0, [rbp-0x68]
+  001523  f2 0f 5c 45 08                 subsd xmm0, [rbp+8]
+  001528  f2 0f 11 45 d8                 movsd qword [rbp-0x28], xmm0
+  00152d  b8 03 00 00 00                 mov eax, 3
+  001532  48 89 45 d0                    mov [rbp-0x30], rax
+  001536  e9 00 00 00 00                 jmp js.fn.29$164369$fastDone$164475
+js.fn.29$164369$fastDone$164475:
+  00153b  c6 45 00 00                    mov byte [rbp], 0
+  00153f  f2 0f 10 2d 00 00 00 00        movsd xmm5, [rip+constant.877]
+  001547  f2 0f 11 6d c0                 movsd qword [rbp-0x40], xmm5
+  00154c  f2 49 0f 2a ec                 cvtsi2sd xmm5, r12
+  001551  f2 0f 11 6d c8                 movsd qword [rbp-0x38], xmm5
+  001556  48 8b 45 c0                    mov rax, [rbp-0x40]
+  00155a  48 83 f8 03                    cmp rax, 3
+  00155e  0f 85 00 00 00 00              jne js.fn.29$164369$generic$164476
+  001564  48 8b 45 d0                    mov rax, [rbp-0x30]
+  001568  48 83 f8 03                    cmp rax, 3
+  00156c  0f 85 00 00 00 00              jne js.fn.29$164369$generic$164476
+  001572  48 8b 45 c8                    mov rax, [rbp-0x38]
+  001576  49 bb 00 00 00 00 00 00 00 80  movabs r11, -0x8000000000000000
+  001580  4c 39 d8                       cmp rax, r11
+  001583  0f 84 00 00 00 00              je js.fn.29$164369$generic$164476
+  001589  f2 0f 10 45 c8                 movsd xmm0, [rbp-0x38]
+  00158e  f2 4c 0f 2c d0                 cvttsd2si r10, xmm0
+  001593  f2 49 0f 2a ca                 cvtsi2sd xmm1, r10
+  001598  66 0f 2e c8                    ucomisd xmm1, xmm0
+  00159c  0f 8a 00 00 00 00              jp js.fn.29$164369$generic$164476
+  0015a2  0f 85 00 00 00 00              jne js.fn.29$164369$generic$164476
+  0015a8  4d 89 d3                       mov r11, r10
+  0015ab  49 c1 e3 20                    shl r11, 0x20
+  0015af  49 c1 fb 20                    sar r11, 0x20
+  0015b3  4d 39 d3                       cmp r11, r10
+  0015b6  0f 85 00 00 00 00              jne js.fn.29$164369$generic$164476
+  0015bc  f2 0f 10 45 d8                 movsd xmm0, [rbp-0x28]
+  0015c1  f2 48 0f 2c c8                 cvttsd2si rcx, xmm0
+  0015c6  f2 48 0f 2a c9                 cvtsi2sd xmm1, rcx
+  0015cb  66 0f 2e c8                    ucomisd xmm1, xmm0
+  0015cf  0f 8a 00 00 00 00              jp js.fn.29$164369$generic$164476
+  0015d5  0f 85 00 00 00 00              jne js.fn.29$164369$generic$164476
+  0015db  49 89 cb                       mov r11, rcx
+  0015de  49 c1 e3 20                    shl r11, 0x20
+  0015e2  49 c1 fb 20                    sar r11, 0x20
+  0015e6  49 39 cb                       cmp r11, rcx
+  0015e9  0f 85 00 00 00 00              jne js.fn.29$164369$generic$164476
+  0015ef  48 85 c9                       test rcx, rcx
+  0015f2  0f 84 00 00 00 00              je js.fn.29$164369$generic$164476
+  0015f8  4c 89 d0                       mov rax, r10
+  0015fb  48 99                          cqo
+  0015fd  48 f7 f9                       idiv rcx
+  001600  49 89 d2                       mov r10, rdx
+  001603  4d 85 d2                       test r10, r10
+  001606  0f 85 00 00 00 00              jne js.fn.29$164369$remainderReady$164480
+  00160c  48 8b 45 c8                    mov rax, [rbp-0x38]
+  001610  48 85 c0                       test rax, rax
+  001613  0f 88 00 00 00 00              js js.fn.29$164369$negativeZero$164479
+js.fn.29$164369$remainderReady$164480:
+  001619  f2 49 0f 2a c2                 cvtsi2sd xmm0, r10
+  00161e  e9 00 00 00 00                 jmp js.fn.29$164369$remainder$164481
+js.fn.29$164369$negativeZero$164479:
+  001623  48 b8 00 00 00 00 00 00 00 80  movabs rax, -0x8000000000000000
+  00162d  66 48 0f 6e c0                 movq xmm0, rax
+js.fn.29$164369$remainder$164481:
+  001632  f2 0f 11 45 08                 movsd qword [rbp+8], xmm0
+  001637  b8 03 00 00 00                 mov eax, 3
+  00163c  48 89 45 00                    mov [rbp], rax
+  001640  e9 00 00 00 00                 jmp js.fn.29$164369$fastDone$164477
+js.fn.29$164369$fastDone$164477:
+  001645  f2 0f 10 55 08                 movsd xmm2, [rbp+8]
+  00164a  c6 45 d0 00                    mov byte [rbp-0x30], 0
+  00164e  48 8b 45 f0                    mov rax, [rbp-0x10]
+  001652  48 83 f8 03                    cmp rax, 3
+  001656  0f 85 00 00 00 00              jne js.fn.29$164369$generic$164482
+  00165c  48 8b 45 90                    mov rax, [rbp-0x70]
+  001660  48 83 f8 03                    cmp rax, 3
+  001664  0f 85 00 00 00 00              jne js.fn.29$164369$generic$164482
+  00166a  f2 0f 10 45 f8                 movsd xmm0, [rbp-8]
+  00166f  f2 0f 59 45 98                 mulsd xmm0, [rbp-0x68]
+  001674  f2 0f 11 45 d8                 movsd qword [rbp-0x28], xmm0
+  001679  b8 03 00 00 00                 mov eax, 3
+  00167e  48 89 45 d0                    mov [rbp-0x30], rax
+  001682  e9 00 00 00 00                 jmp js.fn.29$164369$fastDone$164483
+js.fn.29$164369$fastDone$164483:
+  001687  f2 0f 10 5d d8                 movsd xmm3, [rbp-0x28]
+  00168c  f2 0f 10 c3                    movsd xmm0, xmm3
+  001690  f2 0f 58 c2                    addsd xmm0, xmm2
+  001694  f2 0f 11 45 18                 movsd qword [rbp+0x18], xmm0
+  001699  b8 03 00 00 00                 mov eax, 3
+  00169e  48 89 45 10                    mov [rbp+0x10], rax
+  0016a2  c6 45 d0 00                    mov byte [rbp-0x30], 0
+  0016a6  48 8b 45 b0                    mov rax, [rbp-0x50]
+  0016aa  48 83 f8 05                    cmp rax, 5
+  0016ae  0f 85 00 00 00 00              jne js.fn.29$164369$elementSlow$164484
+  0016b4  4c 8b 55 b8                    mov r10, [rbp-0x48]
+  0016b8  49 8b 02                       mov rax, [r10]
+  0016bb  48 83 f8 0d                    cmp rax, 0xd
+  0016bf  0f 85 00 00 00 00              jne js.fn.29$164369$elementSlow$164484
+  0016c5  4d 8b 5a 48                    mov r11, [r10+0x48]
+  0016c9  49 8b 43 60                    mov rax, [r11+0x60]
+  0016cd  48 85 c0                       test rax, rax
+  0016d0  0f 89 00 00 00 00              jns js.fn.29$164369$elementSlow$164484
+  0016d6  49 8b 43 58                    mov rax, [r11+0x58]
+  0016da  48 85 c0                       test rax, rax
+  0016dd  0f 85 00 00 00 00              jne js.fn.29$164369$elementSlow$164484
+  0016e3  f2 0f 10 45 18                 movsd xmm0, [rbp+0x18]
+  0016e8  f2 48 0f 2c c0                 cvttsd2si rax, xmm0
+  0016ed  f2 48 0f 2a c8                 cvtsi2sd xmm1, rax
+  0016f2  66 0f 2e c1                    ucomisd xmm0, xmm1
+  0016f6  0f 85 00 00 00 00              jne js.fn.29$164369$elementSlow$164484
+  0016fc  0f 8a 00 00 00 00              jp js.fn.29$164369$elementSlow$164484
+  001702  4d 8b 4a 60                    mov r9, [r10+0x60]
+  001706  4c 39 c8                       cmp rax, r9
+  001709  0f 83 00 00 00 00              jae js.fn.29$164369$elementSlow$164484
+  00170f  4d 8b 4a 68                    mov r9, [r10+0x68]
+  001713  4d 8b 5b 48                    mov r11, [r11+0x48]
+  001717  49 8b 4a 50                    mov rcx, [r10+0x50]
+  00171b  49 01 cb                       add r11, rcx
+  00171e  49 83 f9 09                    cmp r9, 9
+  001722  0f 85 00 00 00 00              jne js.fn.29$164369$elementOther$164485
+  001728  48 c1 e0 03                    shl rax, 3
+  00172c  49 01 c3                       add r11, rax
+  00172f  f2 41 0f 10 03                 movsd xmm0, [r11]
+js.fn.29$164369$elementNumber$164486:
+  001734  b8 03 00 00 00                 mov eax, 3
+  001739  48 89 45 d0                    mov [rbp-0x30], rax
+  00173d  f2 0f 11 45 d8                 movsd qword [rbp-0x28], xmm0
+js.fn.29$164369$elementDone$164487:
+  001742  48 8b 45 d0                    mov rax, [rbp-0x30]
+  001746  48 89 45 10                    mov [rbp+0x10], rax
+  00174a  48 8b 45 d8                    mov rax, [rbp-0x28]
+  00174e  48 89 45 18                    mov [rbp+0x18], rax
+  001752  c6 45 20 00                    mov byte [rbp+0x20], 0
+  001756  48 8b 45 f0                    mov rax, [rbp-0x10]
+  00175a  48 83 f8 03                    cmp rax, 3
+  00175e  0f 85 00 00 00 00              jne js.fn.29$164369$generic$164488
+  001764  48 8b 45 90                    mov rax, [rbp-0x70]
+  001768  48 83 f8 03                    cmp rax, 3
+  00176c  0f 85 00 00 00 00              jne js.fn.29$164369$generic$164488
+  001772  f2 0f 10 45 f8                 movsd xmm0, [rbp-8]
+  001777  f2 0f 59 45 98                 mulsd xmm0, [rbp-0x68]
+  00177c  f2 0f 11 45 28                 movsd qword [rbp+0x28], xmm0
+  001781  b8 03 00 00 00                 mov eax, 3
+  001786  48 89 45 20                    mov [rbp+0x20], rax
+  00178a  e9 00 00 00 00                 jmp js.fn.29$164369$fastDone$164489
+js.fn.29$164369$fastDone$164489:
+  00178f  f2 0f 10 5d 28                 movsd xmm3, [rbp+0x28]
+  001794  f2 0f 10 e3                    movsd xmm4, xmm3
+  001798  f2 0f 58 e2                    addsd xmm4, xmm2
+  00179c  c6 45 20 00                    mov byte [rbp+0x20], 0
+  0017a0  4d 89 f2                       mov r10, r14
+  0017a3  4d 63 d2                       movsxd r10, r10d
+  0017a6  49 c1 fa 01                    sar r10, 1
+  0017aa  4d 89 d7                       mov r15, r10
+  0017ad  f2 0f 10 c4                    movsd xmm0, xmm4
+  0017b1  f2 49 0f 2a cf                 cvtsi2sd xmm1, r15
+  0017b6  f2 0f 58 c1                    addsd xmm0, xmm1
+  0017ba  f2 0f 11 45 e8                 movsd qword [rbp-0x18], xmm0
+  0017bf  b8 03 00 00 00                 mov eax, 3
+  0017c4  48 89 45 e0                    mov [rbp-0x20], rax
+  0017c8  c6 45 f0 00                    mov byte [rbp-0x10], 0
+  0017cc  48 8b 45 b0                    mov rax, [rbp-0x50]
+  0017d0  48 83 f8 05                    cmp rax, 5
+  0017d4  0f 85 00 00 00 00              jne js.fn.29$164369$elementSlow$164492
+  0017da  4c 8b 55 b8                    mov r10, [rbp-0x48]
+  0017de  49 8b 02                       mov rax, [r10]
+  0017e1  48 83 f8 0d                    cmp rax, 0xd
+  0017e5  0f 85 00 00 00 00              jne js.fn.29$164369$elementSlow$164492
+  0017eb  4d 8b 5a 48                    mov r11, [r10+0x48]
+  0017ef  49 8b 43 60                    mov rax, [r11+0x60]
+  0017f3  48 85 c0                       test rax, rax
+  0017f6  0f 89 00 00 00 00              jns js.fn.29$164369$elementSlow$164492
+  0017fc  49 8b 43 58                    mov rax, [r11+0x58]
+  001800  48 85 c0                       test rax, rax
+  001803  0f 85 00 00 00 00              jne js.fn.29$164369$elementSlow$164492
+  001809  f2 0f 10 45 e8                 movsd xmm0, [rbp-0x18]
+  00180e  f2 48 0f 2c c0                 cvttsd2si rax, xmm0
+  001813  f2 48 0f 2a c8                 cvtsi2sd xmm1, rax
+  001818  66 0f 2e c1                    ucomisd xmm0, xmm1
+  00181c  0f 85 00 00 00 00              jne js.fn.29$164369$elementSlow$164492
+  001822  0f 8a 00 00 00 00              jp js.fn.29$164369$elementSlow$164492
+  001828  4d 8b 4a 60                    mov r9, [r10+0x60]
+  00182c  4c 39 c8                       cmp rax, r9
+  00182f  0f 83 00 00 00 00              jae js.fn.29$164369$elementSlow$164492
+  001835  4d 8b 4a 68                    mov r9, [r10+0x68]
+  001839  4d 8b 5b 48                    mov r11, [r11+0x48]
+  00183d  49 8b 4a 50                    mov rcx, [r10+0x50]
+  001841  49 01 cb                       add r11, rcx
+  001844  49 83 f9 09                    cmp r9, 9
+  001848  0f 85 00 00 00 00              jne js.fn.29$164369$elementOther$164493
+  00184e  48 c1 e0 03                    shl rax, 3
+  001852  49 01 c3                       add r11, rax
+  001855  f2 41 0f 10 03                 movsd xmm0, [r11]
+js.fn.29$164369$elementNumber$164494:
+  00185a  b8 03 00 00 00                 mov eax, 3
+  00185f  48 89 45 f0                    mov [rbp-0x10], rax
+  001863  f2 0f 11 45 f8                 movsd qword [rbp-8], xmm0
+js.fn.29$164369$elementDone$164495:
+  001868  48 8b 45 f0                    mov rax, [rbp-0x10]
+  00186c  48 89 45 e0                    mov [rbp-0x20], rax
+  001870  48 8b 45 f8                    mov rax, [rbp-8]
+  001874  48 89 45 e8                    mov [rbp-0x18], rax
+  001878  c6 45 00 00                    mov byte [rbp], 0
+  00187c  48 8b 45 f0                    mov rax, [rbp-0x10]
+  001880  48 83 f8 03                    cmp rax, 3
+  001884  0f 85 00 00 00 00              jne js.fn.29$164369$generic$164496
+  00188a  48 8b 45 d0                    mov rax, [rbp-0x30]
+  00188e  48 83 f8 03                    cmp rax, 3
+  001892  0f 85 00 00 00 00              jne js.fn.29$164369$generic$164496
+  001898  f2 0f 10 45 f8                 movsd xmm0, [rbp-8]
+  00189d  66 0f 2e 45 d8                 ucomisd xmm0, [rbp-0x28]
+  0018a2  b8 00 00 00 00                 mov eax, 0
+  0018a7  0f 8a 00 00 00 00              jp js.fn.29$164369$store$164499
+  0018ad  0f 82 00 00 00 00              jb js.fn.29$164369$holds$164498
+  0018b3  e9 00 00 00 00                 jmp js.fn.29$164369$store$164499
+js.fn.29$164369$holds$164498:
+  0018b8  b8 01 00 00 00                 mov eax, 1
+js.fn.29$164369$store$164499:
+  0018bd  48 89 45 08                    mov [rbp+8], rax
+  0018c1  b8 02 00 00 00                 mov eax, 2
+  0018c6  48 89 45 00                    mov [rbp], rax
+  0018ca  e9 00 00 00 00                 jmp js.fn.29$164369$fastDone$164497
+js.fn.29$164369$fastDone$164497:
+  0018cf  48 8b 45 00                    mov rax, [rbp]
+  0018d3  4c 8b 55 08                    mov r10, [rbp+8]
+  0018d7  48 83 f8 02                    cmp rax, 2
+  0018db  0f 84 00 00 00 00              je js.fn.29$164369$branchTest$164501
+  0018e1  48 83 f8 03                    cmp rax, 3
+  0018e5  0f 85 00 00 00 00              jne js.fn.29$164369$branchSlow$164500
+  0018eb  66 49 0f 6e c2                 movq xmm0, r10
+  0018f0  48 31 c0                       xor rax, rax
+  0018f3  66 48 0f 6e c8                 movq xmm1, rax
+  0018f8  66 0f 2e c1                    ucomisd xmm0, xmm1
+  0018fc  0f 8a 00 00 00 00              jp js.fn.29.block.22.r
+  001902  0f 84 00 00 00 00              je js.fn.29.block.22.r
+  001908  e9 00 00 00 00                 jmp js.fn.29.block.20.r
+js.fn.29$164369$branchTest$164501:
+  00190d  4d 85 d2                       test r10, r10
+  001910  0f 84 00 00 00 00              je js.fn.29.block.22.r
+js.fn.29.block.20.r:
+  001916  48 8b 45 e0                    mov rax, [rbp-0x20]
+  00191a  48 89 45 10                    mov [rbp+0x10], rax
+  00191e  48 8b 45 e8                    mov rax, [rbp-0x18]
+  001922  48 89 45 18                    mov [rbp+0x18], rax
+js.fn.29.block.22.r:
+  001926  80 3d 00 00 00 00 00           cmp byte [rip+rt.gcNeeded], 0
+  00192d  0f 84 00 00 00 00              je js.fn.29$164369$noCall$164502
+  001933  f2 0f 10 2d 00 00 00 00        movsd xmm5, [rip+constant.877]
+  00193b  f2 0f 11 6d c0                 movsd qword [rbp-0x40], xmm5
+  001940  f2 49 0f 2a ec                 cvtsi2sd xmm5, r12
+  001945  f2 0f 11 6d c8                 movsd qword [rbp-0x38], xmm5
+  00194a  e8 00 00 00 00                 call rt.collect
+js.fn.29$164369$noCall$164502:
+  00194f  c6 45 d0 00                    mov byte [rbp-0x30], 0
+  001953  48 8b 45 a0                    mov rax, [rbp-0x60]
+  001957  48 83 f8 03                    cmp rax, 3
+  00195b  0f 85 00 00 00 00              jne js.fn.29$164369$generic$164503
+  001961  48 8b 45 10                    mov rax, [rbp+0x10]
+  001965  48 83 f8 03                    cmp rax, 3
+  001969  0f 85 00 00 00 00              jne js.fn.29$164369$generic$164503
+  00196f  f2 0f 10 45 a8                 movsd xmm0, [rbp-0x58]
+  001974  f2 0f 58 45 18                 addsd xmm0, [rbp+0x18]
+  001979  f2 0f 11 45 d8                 movsd qword [rbp-0x28], xmm0
+  00197e  b8 03 00 00 00                 mov eax, 3
+  001983  48 89 45 d0                    mov [rbp-0x30], rax
+  001987  e9 00 00 00 00                 jmp js.fn.29$164369$fastDone$164504
+js.fn.29$164369$fastDone$164504:
+  00198c  48 8b 45 d0                    mov rax, [rbp-0x30]
+  001990  48 89 45 a0                    mov [rbp-0x60], rax
+  001994  48 8b 45 d8                    mov rax, [rbp-0x28]
+  001998  48 89 45 a8                    mov [rbp-0x58], rax
+  00199c  49 83 c4 01                    add r12, 1
+  0019a0  e9 00 00 00 00                 jmp js.fn.29.block.16.r
+js.fn.29.block.16.generic:
+  0019a5  80 3d 00 00 00 00 00           cmp byte [rip+rt.gcNeeded], 0
+  0019ac  74 05 e8 00 00 00 00           je $+7 ; call rt.collect
+  0019b3  c6 45 d0 00                    mov byte [rbp-0x30], 0
+  0019b7  48 8b 45 c0                    mov rax, [rbp-0x40]
+  0019bb  48 83 f8 03                    cmp rax, 3
+  0019bf  0f 85 00 00 00 00              jne js.fn.29$164369$generic$164505
+  0019c5  48 8b 45 90                    mov rax, [rbp-0x70]
+  0019c9  48 83 f8 03                    cmp rax, 3
+  0019cd  0f 85 00 00 00 00              jne js.fn.29$164369$generic$164505
+  0019d3  f2 0f 10 45 c8                 movsd xmm0, [rbp-0x38]
+  0019d8  66 0f 2e 45 98                 ucomisd xmm0, [rbp-0x68]
+  0019dd  b8 00 00 00 00                 mov eax, 0
+  0019e2  0f 8a 00 00 00 00              jp js.fn.29$164369$store$164508
+  0019e8  0f 82 00 00 00 00              jb js.fn.29$164369$holds$164507
+  0019ee  e9 00 00 00 00                 jmp js.fn.29$164369$store$164508
+js.fn.29$164369$holds$164507:
+  0019f3  b8 01 00 00 00                 mov eax, 1
+js.fn.29$164369$store$164508:
+  0019f8  48 89 45 d8                    mov [rbp-0x28], rax
+  0019fc  b8 02 00 00 00                 mov eax, 2
+  001a01  48 89 45 d0                    mov [rbp-0x30], rax
+  001a05  e9 00 00 00 00                 jmp js.fn.29$164369$fastDone$164506
+js.fn.29$164369$fastDone$164506:
+  001a0a  48 8b 45 d0                    mov rax, [rbp-0x30]
+  001a0e  4c 8b 55 d8                    mov r10, [rbp-0x28]
+  001a12  48 83 f8 02                    cmp rax, 2
+  001a16  0f 84 00 00 00 00              je js.fn.29$164369$branchTest$164510
+  001a1c  48 83 f8 03                    cmp rax, 3
+  001a20  0f 85 00 00 00 00              jne js.fn.29$164369$branchSlow$164509
+  001a26  66 49 0f 6e c2                 movq xmm0, r10
+  001a2b  48 31 c0                       xor rax, rax
+  001a2e  66 48 0f 6e c8                 movq xmm1, rax
+  001a33  66 0f 2e c1                    ucomisd xmm0, xmm1
+  001a37  0f 8a 00 00 00 00              jp js.fn.29.block.19
+  001a3d  0f 84 00 00 00 00              je js.fn.29.block.19
+  001a43  e9 00 00 00 00                 jmp js.fn.29.block.17.generic
+js.fn.29$164369$branchTest$164510:
+  001a48  4d 85 d2                       test r10, r10
+  001a4b  0f 84 00 00 00 00              je js.fn.29.block.19
+js.fn.29.block.17.generic:
+  001a51  80 3d 00 00 00 00 00           cmp byte [rip+rt.gcNeeded], 0
+  001a58  74 05 e8 00 00 00 00           je $+7 ; call rt.collect
+  001a5f  c6 45 d0 00                    mov byte [rbp-0x30], 0
+  001a63  48 8b 45 80                    mov rax, [rbp-0x80]
+  001a67  48 83 f8 05                    cmp rax, 5
+  001a6b  0f 85 00 00 00 00              jne js.fn.29$164369$elementSlow$164511
+  001a71  4c 8b 55 88                    mov r10, [rbp-0x78]
+  001a75  49 8b 02                       mov rax, [r10]
+  001a78  48 83 f8 0d                    cmp rax, 0xd
+  001a7c  0f 85 00 00 00 00              jne js.fn.29$164369$elementSlow$164511
+  001a82  4d 8b 5a 48                    mov r11, [r10+0x48]
+  001a86  49 8b 43 60                    mov rax, [r11+0x60]
+  001a8a  48 85 c0                       test rax, rax
+  001a8d  0f 89 00 00 00 00              jns js.fn.29$164369$elementSlow$164511
+  001a93  49 8b 43 58                    mov rax, [r11+0x58]
+  001a97  48 85 c0                       test rax, rax
+  001a9a  0f 85 00 00 00 00              jne js.fn.29$164369$elementSlow$164511
+  001aa0  f2 0f 10 45 c8                 movsd xmm0, [rbp-0x38]
+  001aa5  f2 48 0f 2c c0                 cvttsd2si rax, xmm0
+  001aaa  f2 48 0f 2a c8                 cvtsi2sd xmm1, rax
+  001aaf  66 0f 2e c1                    ucomisd xmm0, xmm1
+  001ab3  0f 85 00 00 00 00              jne js.fn.29$164369$elementSlow$164511
+  001ab9  0f 8a 00 00 00 00              jp js.fn.29$164369$elementSlow$164511
+  001abf  4d 8b 4a 60                    mov r9, [r10+0x60]
+  001ac3  4c 39 c8                       cmp rax, r9
+  001ac6  0f 83 00 00 00 00              jae js.fn.29$164369$elementSlow$164511
+  001acc  4d 8b 4a 68                    mov r9, [r10+0x68]
+  001ad0  4d 8b 5b 48                    mov r11, [r11+0x48]
+  001ad4  49 8b 4a 50                    mov rcx, [r10+0x50]
+  001ad8  49 01 cb                       add r11, rcx
+  001adb  49 83 f9 09                    cmp r9, 9
+  001adf  0f 85 00 00 00 00              jne js.fn.29$164369$elementOther$164512
+  001ae5  48 c1 e0 03                    shl rax, 3
+  001ae9  49 01 c3                       add r11, rax
+  001aec  f2 41 0f 10 03                 movsd xmm0, [r11]
+js.fn.29$164369$elementNumber$164513:
+  001af1  b8 03 00 00 00                 mov eax, 3
+  001af6  48 89 45 d0                    mov [rbp-0x30], rax
+  001afa  f2 0f 11 45 d8                 movsd qword [rbp-0x28], xmm0
+js.fn.29$164369$elementDone$164514:
+  001aff  c6 45 f0 00                    mov byte [rbp-0x10], 0
+  001b03  48 8b 45 d0                    mov rax, [rbp-0x30]
+  001b07  48 83 f8 03                    cmp rax, 3
+  001b0b  0f 85 00 00 00 00              jne js.fn.29$164369$generic$164515
+  001b11  48 8b 05 00 00 00 00           mov rax, [rip+constant.1268]
+  001b18  48 83 f8 03                    cmp rax, 3
+  001b1c  0f 85 00 00 00 00              jne js.fn.29$164369$generic$164515
+  001b22  48 8b 45 d8                    mov rax, [rbp-0x28]
+  001b26  49 bb 00 00 00 00 00 00 00 80  movabs r11, -0x8000000000000000
+  001b30  4c 39 d8                       cmp rax, r11
+  001b33  0f 84 00 00 00 00              je js.fn.29$164369$generic$164515
+  001b39  f2 0f 10 45 d8                 movsd xmm0, [rbp-0x28]
+  001b3e  f2 4c 0f 2c d0                 cvttsd2si r10, xmm0
+  001b43  f2 49 0f 2a ca                 cvtsi2sd xmm1, r10
+  001b48  66 0f 2e c8                    ucomisd xmm1, xmm0
+  001b4c  0f 8a 00 00 00 00              jp js.fn.29$164369$generic$164515
+  001b52  0f 85 00 00 00 00              jne js.fn.29$164369$generic$164515
+  001b58  4d 89 d3                       mov r11, r10
+  001b5b  49 c1 e3 20                    shl r11, 0x20
+  001b5f  49 c1 fb 20                    sar r11, 0x20
+  001b63  4d 39 d3                       cmp r11, r10
+  001b66  0f 85 00 00 00 00              jne js.fn.29$164369$generic$164515
+  001b6c  4d 85 d2                       test r10, r10
+  001b6f  0f 8c 00 00 00 00              jl js.fn.29$164369$divide$164517
+  001b75  49 83 e2 0f                    and r10, 0xf
+  001b79  e9 00 00 00 00                 jmp js.fn.29$164369$remainderReady$164519
+js.fn.29$164369$divide$164517:
+  001b7e  b9 10 00 00 00                 mov ecx, 0x10
+  001b83  4c 89 d0                       mov rax, r10
+  001b86  48 99                          cqo
+  001b88  48 f7 f9                       idiv rcx
+  001b8b  49 89 d2                       mov r10, rdx
+  001b8e  4d 85 d2                       test r10, r10
+  001b91  0f 85 00 00 00 00              jne js.fn.29$164369$remainderReady$164519
+  001b97  48 8b 45 d8                    mov rax, [rbp-0x28]
+  001b9b  48 85 c0                       test rax, rax
+  001b9e  0f 88 00 00 00 00              js js.fn.29$164369$negativeZero$164518
+js.fn.29$164369$remainderReady$164519:
+  001ba4  f2 49 0f 2a c2                 cvtsi2sd xmm0, r10
+  001ba9  e9 00 00 00 00                 jmp js.fn.29$164369$remainder$164520
+js.fn.29$164369$negativeZero$164518:
+  001bae  48 b8 00 00 00 00 00 00 00 80  movabs rax, -0x8000000000000000
+  001bb8  66 48 0f 6e c0                 movq xmm0, rax
+js.fn.29$164369$remainder$164520:
+  001bbd  f2 0f 11 45 f8                 movsd qword [rbp-8], xmm0
+  001bc2  b8 03 00 00 00                 mov eax, 3
+  001bc7  48 89 45 f0                    mov [rbp-0x10], rax
+  001bcb  e9 00 00 00 00                 jmp js.fn.29$164369$fastDone$164516
+js.fn.29$164369$fastDone$164516:
+  001bd0  c6 45 e0 00                    mov byte [rbp-0x20], 0
+  001bd4  48 8b 05 00 00 00 00           mov rax, [rip+constant.1101]
+  001bdb  48 83 f8 03                    cmp rax, 3
+  001bdf  0f 85 00 00 00 00              jne js.fn.29$164369$generic$164521
+  001be5  48 8b 45 f0                    mov rax, [rbp-0x10]
+  001be9  48 83 f8 03                    cmp rax, 3
+  001bed  0f 85 00 00 00 00              jne js.fn.29$164369$generic$164521
+  001bf3  f2 0f 10 05 00 00 00 00        movsd xmm0, [rip+constant.1101+8]
+  001bfb  f2 4c 0f 2c d0                 cvttsd2si r10, xmm0
+  001c00  f2 49 0f 2a ca                 cvtsi2sd xmm1, r10
+  001c05  66 0f 2e c8                    ucomisd xmm1, xmm0
+  001c09  0f 8a 00 00 00 00              jp js.fn.29$164369$generic$164521
+  001c0f  0f 85 00 00 00 00              jne js.fn.29$164369$generic$164521
+  001c15  f2 0f 10 45 f8                 movsd xmm0, [rbp-8]
+  001c1a  f2 48 0f 2c c8                 cvttsd2si rcx, xmm0
+  001c1f  f2 48 0f 2a c9                 cvtsi2sd xmm1, rcx
+  001c24  66 0f 2e c8                    ucomisd xmm1, xmm0
+  001c28  0f 8a 00 00 00 00              jp js.fn.29$164369$generic$164521
+  001c2e  0f 85 00 00 00 00              jne js.fn.29$164369$generic$164521
+  001c34  48 83 e1 1f                    and rcx, 0x1f
+  001c38  49 d3 e2                       shl r10, cl
+  001c3b  f2 41 0f 2a c2                 cvtsi2sd xmm0, r10d
+  001c40  f2 0f 11 45 e8                 movsd qword [rbp-0x18], xmm0
+  001c45  b8 03 00 00 00                 mov eax, 3
+  001c4a  48 89 45 e0                    mov [rbp-0x20], rax
+  001c4e  e9 00 00 00 00                 jmp js.fn.29$164369$fastDone$164522
+js.fn.29$164369$fastDone$164522:
+  001c53  f2 0f 10 05 00 00 00 00        movsd xmm0, [rip+constant.1102+8]
+  001c5b  f2 0f 59 45 e8                 mulsd xmm0, [rbp-0x18]
+  001c60  f2 0f 11 45 08                 movsd qword [rbp+8], xmm0
+  001c65  b8 03 00 00 00                 mov eax, 3
+  001c6a  48 89 45 00                    mov [rbp], rax
+  001c6e  c6 45 d0 00                    mov byte [rbp-0x30], 0
+  001c72  48 8b 45 90                    mov rax, [rbp-0x70]
+  001c76  48 83 f8 03                    cmp rax, 3
+  001c7a  0f 85 00 00 00 00              jne js.fn.29$164369$generic$164523
+  001c80  48 8b 45 00                    mov rax, [rbp]
+  001c84  48 83 f8 03                    cmp rax, 3
+  001c88  0f 85 00 00 00 00              jne js.fn.29$164369$generic$164523
+  001c8e  f2 0f 10 45 98                 movsd xmm0, [rbp-0x68]
+  001c93  f2 0f 5c 45 08                 subsd xmm0, [rbp+8]
+  001c98  f2 0f 11 45 d8                 movsd qword [rbp-0x28], xmm0
+  001c9d  b8 03 00 00 00                 mov eax, 3
+  001ca2  48 89 45 d0                    mov [rbp-0x30], rax
+  001ca6  e9 00 00 00 00                 jmp js.fn.29$164369$fastDone$164524
+js.fn.29$164369$fastDone$164524:
+  001cab  c6 45 00 00                    mov byte [rbp], 0
+  001caf  48 8b 45 c0                    mov rax, [rbp-0x40]
+  001cb3  48 83 f8 03                    cmp rax, 3
+  001cb7  0f 85 00 00 00 00              jne js.fn.29$164369$generic$164525
+  001cbd  48 8b 45 d0                    mov rax, [rbp-0x30]
+  001cc1  48 83 f8 03                    cmp rax, 3
+  001cc5  0f 85 00 00 00 00              jne js.fn.29$164369$generic$164525
+  001ccb  48 8b 45 c8                    mov rax, [rbp-0x38]
+  001ccf  49 bb 00 00 00 00 00 00 00 80  movabs r11, -0x8000000000000000
+  001cd9  4c 39 d8                       cmp rax, r11
+  001cdc  0f 84 00 00 00 00              je js.fn.29$164369$generic$164525
+  001ce2  f2 0f 10 45 c8                 movsd xmm0, [rbp-0x38]
+  001ce7  f2 4c 0f 2c d0                 cvttsd2si r10, xmm0
+  001cec  f2 49 0f 2a ca                 cvtsi2sd xmm1, r10
+  001cf1  66 0f 2e c8                    ucomisd xmm1, xmm0
+  001cf5  0f 8a 00 00 00 00              jp js.fn.29$164369$generic$164525
+  001cfb  0f 85 00 00 00 00              jne js.fn.29$164369$generic$164525
+  001d01  4d 89 d3                       mov r11, r10
+  001d04  49 c1 e3 20                    shl r11, 0x20
+  001d08  49 c1 fb 20                    sar r11, 0x20
+  001d0c  4d 39 d3                       cmp r11, r10
+  001d0f  0f 85 00 00 00 00              jne js.fn.29$164369$generic$164525
+  001d15  f2 0f 10 45 d8                 movsd xmm0, [rbp-0x28]
+  001d1a  f2 48 0f 2c c8                 cvttsd2si rcx, xmm0
+  001d1f  f2 48 0f 2a c9                 cvtsi2sd xmm1, rcx
+  001d24  66 0f 2e c8                    ucomisd xmm1, xmm0
+  001d28  0f 8a 00 00 00 00              jp js.fn.29$164369$generic$164525
+  001d2e  0f 85 00 00 00 00              jne js.fn.29$164369$generic$164525
+  001d34  49 89 cb                       mov r11, rcx
+  001d37  49 c1 e3 20                    shl r11, 0x20
+  001d3b  49 c1 fb 20                    sar r11, 0x20
+  001d3f  49 39 cb                       cmp r11, rcx
+  001d42  0f 85 00 00 00 00              jne js.fn.29$164369$generic$164525
+  001d48  48 85 c9                       test rcx, rcx
+  001d4b  0f 84 00 00 00 00              je js.fn.29$164369$generic$164525
+  001d51  4c 89 d0                       mov rax, r10
+  001d54  48 99                          cqo
+  001d56  48 f7 f9                       idiv rcx
+  001d59  49 89 d2                       mov r10, rdx
+  001d5c  4d 85 d2                       test r10, r10
+  001d5f  0f 85 00 00 00 00              jne js.fn.29$164369$remainderReady$164529
+  001d65  48 8b 45 c8                    mov rax, [rbp-0x38]
+  001d69  48 85 c0                       test rax, rax
+  001d6c  0f 88 00 00 00 00              js js.fn.29$164369$negativeZero$164528
+js.fn.29$164369$remainderReady$164529:
+  001d72  f2 49 0f 2a c2                 cvtsi2sd xmm0, r10
+  001d77  e9 00 00 00 00                 jmp js.fn.29$164369$remainder$164530
+js.fn.29$164369$negativeZero$164528:
+  001d7c  48 b8 00 00 00 00 00 00 00 80  movabs rax, -0x8000000000000000
+  001d86  66 48 0f 6e c0                 movq xmm0, rax
+js.fn.29$164369$remainder$164530:
+  001d8b  f2 0f 11 45 08                 movsd qword [rbp+8], xmm0
+  001d90  b8 03 00 00 00                 mov eax, 3
+  001d95  48 89 45 00                    mov [rbp], rax
+  001d99  e9 00 00 00 00                 jmp js.fn.29$164369$fastDone$164526
+js.fn.29$164369$fastDone$164526:
+  001d9e  c6 45 d0 00                    mov byte [rbp-0x30], 0
+  001da2  48 8b 45 f0                    mov rax, [rbp-0x10]
+  001da6  48 83 f8 03                    cmp rax, 3
+  001daa  0f 85 00 00 00 00              jne js.fn.29$164369$generic$164531
+  001db0  48 8b 45 90                    mov rax, [rbp-0x70]
+  001db4  48 83 f8 03                    cmp rax, 3
+  001db8  0f 85 00 00 00 00              jne js.fn.29$164369$generic$164531
+  001dbe  f2 0f 10 45 f8                 movsd xmm0, [rbp-8]
+  001dc3  f2 0f 59 45 98                 mulsd xmm0, [rbp-0x68]
+  001dc8  f2 0f 11 45 d8                 movsd qword [rbp-0x28], xmm0
+  001dcd  b8 03 00 00 00                 mov eax, 3
+  001dd2  48 89 45 d0                    mov [rbp-0x30], rax
+  001dd6  e9 00 00 00 00                 jmp js.fn.29$164369$fastDone$164532
+js.fn.29$164369$fastDone$164532:
+  001ddb  f2 0f 10 45 d8                 movsd xmm0, [rbp-0x28]
+  001de0  f2 0f 58 45 08                 addsd xmm0, [rbp+8]
+  001de5  f2 0f 11 45 18                 movsd qword [rbp+0x18], xmm0
+  001dea  b8 03 00 00 00                 mov eax, 3
+  001def  48 89 45 10                    mov [rbp+0x10], rax
+  001df3  c6 45 d0 00                    mov byte [rbp-0x30], 0
+  001df7  48 8b 45 b0                    mov rax, [rbp-0x50]
+  001dfb  48 83 f8 05                    cmp rax, 5
+  001dff  0f 85 00 00 00 00              jne js.fn.29$164369$elementSlow$164533
+  001e05  4c 8b 55 b8                    mov r10, [rbp-0x48]
+  001e09  49 8b 02                       mov rax, [r10]
+  001e0c  48 83 f8 0d                    cmp rax, 0xd
+  001e10  0f 85 00 00 00 00              jne js.fn.29$164369$elementSlow$164533
+  001e16  4d 8b 5a 48                    mov r11, [r10+0x48]
+  001e1a  49 8b 43 60                    mov rax, [r11+0x60]
+  001e1e  48 85 c0                       test rax, rax
+  001e21  0f 89 00 00 00 00              jns js.fn.29$164369$elementSlow$164533
+  001e27  49 8b 43 58                    mov rax, [r11+0x58]
+  001e2b  48 85 c0                       test rax, rax
+  001e2e  0f 85 00 00 00 00              jne js.fn.29$164369$elementSlow$164533
+  001e34  f2 0f 10 45 18                 movsd xmm0, [rbp+0x18]
+  001e39  f2 48 0f 2c c0                 cvttsd2si rax, xmm0
+  001e3e  f2 48 0f 2a c8                 cvtsi2sd xmm1, rax
+  001e43  66 0f 2e c1                    ucomisd xmm0, xmm1
+  001e47  0f 85 00 00 00 00              jne js.fn.29$164369$elementSlow$164533
+  001e4d  0f 8a 00 00 00 00              jp js.fn.29$164369$elementSlow$164533
+  001e53  4d 8b 4a 60                    mov r9, [r10+0x60]
+  001e57  4c 39 c8                       cmp rax, r9
+  001e5a  0f 83 00 00 00 00              jae js.fn.29$164369$elementSlow$164533
+  001e60  4d 8b 4a 68                    mov r9, [r10+0x68]
+  001e64  4d 8b 5b 48                    mov r11, [r11+0x48]
+  001e68  49 8b 4a 50                    mov rcx, [r10+0x50]
+  001e6c  49 01 cb                       add r11, rcx
+  001e6f  49 83 f9 09                    cmp r9, 9
+  001e73  0f 85 00 00 00 00              jne js.fn.29$164369$elementOther$164534
+  001e79  48 c1 e0 03                    shl rax, 3
+  001e7d  49 01 c3                       add r11, rax
+  001e80  f2 41 0f 10 03                 movsd xmm0, [r11]
+js.fn.29$164369$elementNumber$164535:
+  001e85  b8 03 00 00 00                 mov eax, 3
+  001e8a  48 89 45 d0                    mov [rbp-0x30], rax
+  001e8e  f2 0f 11 45 d8                 movsd qword [rbp-0x28], xmm0
+js.fn.29$164369$elementDone$164536:
+  001e93  48 8b 45 d0                    mov rax, [rbp-0x30]
+  001e97  48 89 45 10                    mov [rbp+0x10], rax
+  001e9b  48 8b 45 d8                    mov rax, [rbp-0x28]
+  001e9f  48 89 45 18                    mov [rbp+0x18], rax
+  001ea3  c6 45 20 00                    mov byte [rbp+0x20], 0
+  001ea7  48 8b 45 f0                    mov rax, [rbp-0x10]
+  001eab  48 83 f8 03                    cmp rax, 3
+  001eaf  0f 85 00 00 00 00              jne js.fn.29$164369$generic$164537
+  001eb5  48 8b 45 90                    mov rax, [rbp-0x70]
+  001eb9  48 83 f8 03                    cmp rax, 3
+  001ebd  0f 85 00 00 00 00              jne js.fn.29$164369$generic$164537
+  001ec3  f2 0f 10 45 f8                 movsd xmm0, [rbp-8]
+  001ec8  f2 0f 59 45 98                 mulsd xmm0, [rbp-0x68]
+  001ecd  f2 0f 11 45 28                 movsd qword [rbp+0x28], xmm0
+  001ed2  b8 03 00 00 00                 mov eax, 3
+  001ed7  48 89 45 20                    mov [rbp+0x20], rax
+  001edb  e9 00 00 00 00                 jmp js.fn.29$164369$fastDone$164538
+js.fn.29$164369$fastDone$164538:
+  001ee0  f2 0f 10 45 28                 movsd xmm0, [rbp+0x28]
+  001ee5  f2 0f 58 45 08                 addsd xmm0, [rbp+8]
+  001eea  f2 0f 11 45 f8                 movsd qword [rbp-8], xmm0
+  001eef  b8 03 00 00 00                 mov eax, 3
+  001ef4  48 89 45 f0                    mov [rbp-0x10], rax
+  001ef8  c6 45 20 00                    mov byte [rbp+0x20], 0
+  001efc  48 8b 45 e0                    mov rax, [rbp-0x20]
+  001f00  48 83 f8 03                    cmp rax, 3
+  001f04  0f 85 00 00 00 00              jne js.fn.29$164369$generic$164539
+  001f0a  48 8b 05 00 00 00 00           mov rax, [rip+constant.1101]
+  001f11  48 83 f8 03                    cmp rax, 3
+  001f15  0f 85 00 00 00 00              jne js.fn.29$164369$generic$164539
+  001f1b  f2 0f 10 45 e8                 movsd xmm0, [rbp-0x18]
+  001f20  f2 4c 0f 2c d0                 cvttsd2si r10, xmm0
+  001f25  f2 49 0f 2a ca                 cvtsi2sd xmm1, r10
+  001f2a  66 0f 2e c8                    ucomisd xmm1, xmm0
+  001f2e  0f 8a 00 00 00 00              jp js.fn.29$164369$generic$164539
+  001f34  0f 85 00 00 00 00              jne js.fn.29$164369$generic$164539
+  001f3a  f2 0f 10 05 00 00 00 00        movsd xmm0, [rip+constant.1101+8]
+  001f42  f2 48 0f 2c c8                 cvttsd2si rcx, xmm0
+  001f47  f2 48 0f 2a c9                 cvtsi2sd xmm1, rcx
+  001f4c  66 0f 2e c8                    ucomisd xmm1, xmm0
+  001f50  0f 8a 00 00 00 00              jp js.fn.29$164369$generic$164539
+  001f56  0f 85 00 00 00 00              jne js.fn.29$164369$generic$164539
+  001f5c  4d 63 d2                       movsxd r10, r10d
+  001f5f  48 83 e1 1f                    and rcx, 0x1f
+  001f63  49 d3 fa                       sar r10, cl
+  001f66  f2 41 0f 2a c2                 cvtsi2sd xmm0, r10d
+  001f6b  f2 0f 11 45 28                 movsd qword [rbp+0x28], xmm0
+  001f70  b8 03 00 00 00                 mov eax, 3
+  001f75  48 89 45 20                    mov [rbp+0x20], rax
+  001f79  e9 00 00 00 00                 jmp js.fn.29$164369$fastDone$164540
+js.fn.29$164369$fastDone$164540:
+  001f7e  f2 0f 10 45 f8                 movsd xmm0, [rbp-8]
+  001f83  f2 0f 58 45 28                 addsd xmm0, [rbp+0x28]
+  001f88  f2 0f 11 45 e8                 movsd qword [rbp-0x18], xmm0
+  001f8d  b8 03 00 00 00                 mov eax, 3
+  001f92  48 89 45 e0                    mov [rbp-0x20], rax
+  001f96  c6 45 f0 00                    mov byte [rbp-0x10], 0
+  001f9a  48 8b 45 b0                    mov rax, [rbp-0x50]
+  001f9e  48 83 f8 05                    cmp rax, 5
+  001fa2  0f 85 00 00 00 00              jne js.fn.29$164369$elementSlow$164541
+  001fa8  4c 8b 55 b8                    mov r10, [rbp-0x48]
+  001fac  49 8b 02                       mov rax, [r10]
+  001faf  48 83 f8 0d                    cmp rax, 0xd
+  001fb3  0f 85 00 00 00 00              jne js.fn.29$164369$elementSlow$164541
+  001fb9  4d 8b 5a 48                    mov r11, [r10+0x48]
+  001fbd  49 8b 43 60                    mov rax, [r11+0x60]
+  001fc1  48 85 c0                       test rax, rax
+  001fc4  0f 89 00 00 00 00              jns js.fn.29$164369$elementSlow$164541
+  001fca  49 8b 43 58                    mov rax, [r11+0x58]
+  001fce  48 85 c0                       test rax, rax
+  001fd1  0f 85 00 00 00 00              jne js.fn.29$164369$elementSlow$164541
+  001fd7  f2 0f 10 45 e8                 movsd xmm0, [rbp-0x18]
+  001fdc  f2 48 0f 2c c0                 cvttsd2si rax, xmm0
+  001fe1  f2 48 0f 2a c8                 cvtsi2sd xmm1, rax
+  001fe6  66 0f 2e c1                    ucomisd xmm0, xmm1
+  001fea  0f 85 00 00 00 00              jne js.fn.29$164369$elementSlow$164541
+  001ff0  0f 8a 00 00 00 00              jp js.fn.29$164369$elementSlow$164541
+  001ff6  4d 8b 4a 60                    mov r9, [r10+0x60]
+  001ffa  4c 39 c8                       cmp rax, r9
+  001ffd  0f 83 00 00 00 00              jae js.fn.29$164369$elementSlow$164541
+  002003  4d 8b 4a 68                    mov r9, [r10+0x68]
+  002007  4d 8b 5b 48                    mov r11, [r11+0x48]
+  00200b  49 8b 4a 50                    mov rcx, [r10+0x50]
+  00200f  49 01 cb                       add r11, rcx
+  002012  49 83 f9 09                    cmp r9, 9
+  002016  0f 85 00 00 00 00              jne js.fn.29$164369$elementOther$164542
+  00201c  48 c1 e0 03                    shl rax, 3
+  002020  49 01 c3                       add r11, rax
+  002023  f2 41 0f 10 03                 movsd xmm0, [r11]
+js.fn.29$164369$elementNumber$164543:
+  002028  b8 03 00 00 00                 mov eax, 3
+  00202d  48 89 45 f0                    mov [rbp-0x10], rax
+  002031  f2 0f 11 45 f8                 movsd qword [rbp-8], xmm0
+js.fn.29$164369$elementDone$164544:
+  002036  48 8b 45 f0                    mov rax, [rbp-0x10]
+  00203a  48 89 45 e0                    mov [rbp-0x20], rax
+  00203e  48 8b 45 f8                    mov rax, [rbp-8]
+  002042  48 89 45 e8                    mov [rbp-0x18], rax
+  002046  c6 45 00 00                    mov byte [rbp], 0
+  00204a  48 8b 45 f0                    mov rax, [rbp-0x10]
+  00204e  48 83 f8 03                    cmp rax, 3
+  002052  0f 85 00 00 00 00              jne js.fn.29$164369$generic$164545
+  002058  48 8b 45 d0                    mov rax, [rbp-0x30]
+  00205c  48 83 f8 03                    cmp rax, 3
+  002060  0f 85 00 00 00 00              jne js.fn.29$164369$generic$164545
+  002066  f2 0f 10 45 f8                 movsd xmm0, [rbp-8]
+  00206b  66 0f 2e 45 d8                 ucomisd xmm0, [rbp-0x28]
+  002070  b8 00 00 00 00                 mov eax, 0
+  002075  0f 8a 00 00 00 00              jp js.fn.29$164369$store$164548
+  00207b  0f 82 00 00 00 00              jb js.fn.29$164369$holds$164547
+  002081  e9 00 00 00 00                 jmp js.fn.29$164369$store$164548
+js.fn.29$164369$holds$164547:
+  002086  b8 01 00 00 00                 mov eax, 1
+js.fn.29$164369$store$164548:
+  00208b  48 89 45 08                    mov [rbp+8], rax
+  00208f  b8 02 00 00 00                 mov eax, 2
+  002094  48 89 45 00                    mov [rbp], rax
+  002098  e9 00 00 00 00                 jmp js.fn.29$164369$fastDone$164546
+js.fn.29$164369$fastDone$164546:
+  00209d  48 8b 45 00                    mov rax, [rbp]
+  0020a1  4c 8b 55 08                    mov r10, [rbp+8]
+  0020a5  48 83 f8 02                    cmp rax, 2
+  0020a9  0f 84 00 00 00 00              je js.fn.29$164369$branchTest$164550
+  0020af  48 83 f8 03                    cmp rax, 3
+  0020b3  0f 85 00 00 00 00              jne js.fn.29$164369$branchSlow$164549
+  0020b9  66 49 0f 6e c2                 movq xmm0, r10
+  0020be  48 31 c0                       xor rax, rax
+  0020c1  66 48 0f 6e c8                 movq xmm1, rax
+  0020c6  66 0f 2e c1                    ucomisd xmm0, xmm1
+  0020ca  0f 8a 00 00 00 00              jp js.fn.29.block.22.generic
+  0020d0  0f 84 00 00 00 00              je js.fn.29.block.22.generic
+  0020d6  e9 00 00 00 00                 jmp js.fn.29.block.20.generic
+js.fn.29$164369$branchTest$164550:
+  0020db  4d 85 d2                       test r10, r10
+  0020de  0f 84 00 00 00 00              je js.fn.29.block.22.generic
+js.fn.29.block.20.generic:
+  0020e4  48 8b 45 e0                    mov rax, [rbp-0x20]
+  0020e8  48 89 45 10                    mov [rbp+0x10], rax
+  0020ec  48 8b 45 e8                    mov rax, [rbp-0x18]
+  0020f0  48 89 45 18                    mov [rbp+0x18], rax
+js.fn.29.block.22.generic:
+  0020f4  80 3d 00 00 00 00 00           cmp byte [rip+rt.gcNeeded], 0
+  0020fb  74 05 e8 00 00 00 00           je $+7 ; call rt.collect
+  002102  c6 45 d0 00                    mov byte [rbp-0x30], 0
+  002106  48 8b 45 a0                    mov rax, [rbp-0x60]
+  00210a  48 83 f8 03                    cmp rax, 3
+  00210e  0f 85 00 00 00 00              jne js.fn.29$164369$generic$164551
+  002114  48 8b 45 10                    mov rax, [rbp+0x10]
+  002118  48 83 f8 03                    cmp rax, 3
+  00211c  0f 85 00 00 00 00              jne js.fn.29$164369$generic$164551
+  002122  f2 0f 10 45 a8                 movsd xmm0, [rbp-0x58]
+  002127  f2 0f 58 45 18                 addsd xmm0, [rbp+0x18]
+  00212c  f2 0f 11 45 d8                 movsd qword [rbp-0x28], xmm0
+  002131  b8 03 00 00 00                 mov eax, 3
+  002136  48 89 45 d0                    mov [rbp-0x30], rax
+  00213a  e9 00 00 00 00                 jmp js.fn.29$164369$fastDone$164552
+js.fn.29$164369$fastDone$164552:
+  00213f  48 8b 45 d0                    mov rax, [rbp-0x30]
+  002143  48 89 45 a0                    mov [rbp-0x60], rax
+  002147  48 8b 45 d8                    mov rax, [rbp-0x28]
+  00214b  48 89 45 a8                    mov [rbp-0x58], rax
+  00214f  f2 0f 10 45 c8                 movsd xmm0, [rbp-0x38]
+  002154  b8 01 00 00 00                 mov eax, 1
+  002159  f2 48 0f 2a c8                 cvtsi2sd xmm1, rax
+  00215e  f2 0f 58 c1                    addsd xmm0, xmm1
+  002162  f2 0f 11 45 c8                 movsd qword [rbp-0x38], xmm0
+  002167  b8 03 00 00 00                 mov eax, 3
+  00216c  48 89 45 c0                    mov [rbp-0x40], rax
+  002170  e9 00 00 00 00                 jmp js.fn.29.block.16.generic
+js.fn.29.block.19:
+  002175  48 8b 45 a0                    mov rax, [rbp-0x60]
+  002179  48 83 f8 04                    cmp rax, 4
+  00217d  0f 84 00 00 00 00              je js.fn.29$164369$ropeCheck$164554
+js.fn.29$164369$flat$164553:
+  002183  4c 8b 95 50 ff ff ff           mov r10, [rbp-0xb0]
+  00218a  48 8b 45 a0                    mov rax, [rbp-0x60]
+  00218e  49 89 02                       mov [r10], rax
+  002191  48 8b 45 a8                    mov rax, [rbp-0x58]
+  002195  49 89 42 08                    mov [r10+8], rax
+  002199  48 8b 85 60 ff ff ff           mov rax, [rbp-0xa0]
+  0021a0  48 89 05 00 00 00 00           mov [rip+rt.gcRoots], rax
+  0021a7  48 8b 6c 24 70                 mov rbp, [rsp+0x70]
+  0021ac  48 81 c4 28 03 00 00           add rsp, 0x328
+  0021b3  c3                             ret
+js.fn.29$164369$generic$164370:
+  0021b4  48 8d 4d c0                    lea rcx, [rbp-0x40]
+  0021b8  48 8d 55 90                    lea rdx, [rbp-0x70]
+  0021bc  4c 8d 05 00 00 00 00           lea r8, [rip+constant.1600]
+  0021c3  e8 00 00 00 00                 call rt.mul
+  0021c8  e9 00 00 00 00                 jmp js.fn.29$164369$fastDone$164371
+js.fn.29$164369$loopExit$164385:
+  0021cd  4c 8b a5 10 02 00 00           mov r12, [rbp+0x210]
+  0021d4  4c 8b ad 18 02 00 00           mov r13, [rbp+0x218]
+  0021db  e9 00 00 00 00                 jmp js.fn.29.block.4
+js.fn.29$164369$elementOther$164388:
+  0021e0  49 83 f9 08                    cmp r9, 8
+  0021e4  0f 85 00 00 00 00              jne js.fn.29$164369$elementWord$164557
+  0021ea  48 c1 e0 02                    shl rax, 2
+  0021ee  49 01 c3                       add r11, rax
+  0021f1  f3 41 0f 5a 03                 cvtss2sd xmm0, [r11]
+  0021f6  e9 00 00 00 00                 jmp js.fn.29$164369$elementNumber$164389
+js.fn.29$164369$elementWord$164557:
+  0021fb  49 83 f9 07                    cmp r9, 7
+  0021ff  0f 85 00 00 00 00              jne js.fn.29$164369$elementUint8$164555
+  002205  48 c1 e0 02                    shl rax, 2
+  002209  49 01 c3                       add r11, rax
+  00220c  49 63 03                       movsxd rax, dword [r11]
+  00220f  e9 00 00 00 00                 jmp js.fn.29$164369$elementInteger$164556
+js.fn.29$164369$elementUint8$164555:
+  002214  49 83 f9 01                    cmp r9, 1
+  002218  0f 85 00 00 00 00              jne js.fn.29$164369$elementSlow$164387
+  00221e  49 01 c3                       add r11, rax
+  002221  41 0f b6 03                    movzx eax, byte [r11]
+js.fn.29$164369$elementInteger$164556:
+  002225  f2 48 0f 2a c0                 cvtsi2sd xmm0, rax
+  00222a  e9 00 00 00 00                 jmp js.fn.29$164369$elementNumber$164389
+js.fn.29$164369$elementSlow$164387:
+  00222f  48 8d 4d c0                    lea rcx, [rbp-0x40]
+  002233  48 8d 55 80                    lea rdx, [rbp-0x80]
+  002237  4c 8d 45 a0                    lea r8, [rbp-0x60]
+  00223b  f2 0f 10 2d 00 00 00 00        movsd xmm5, [rip+constant.877]
+  002243  f2 0f 11 6d a0                 movsd qword [rbp-0x60], xmm5
+  002248  f2 49 0f 2a ec                 cvtsi2sd xmm5, r12
+  00224d  f2 0f 11 6d a8                 movsd qword [rbp-0x58], xmm5
+  002252  e8 00 00 00 00                 call rt.elementGet
+  002257  f2 0f 10 55 c8                 movsd xmm2, [rbp-0x38]
+  00225c  e9 00 00 00 00                 jmp js.fn.29$164369$elementDone$164390
+js.fn.29$164369$elementOther$164392:
+  002261  49 83 f9 08                    cmp r9, 8
+  002265  0f 85 00 00 00 00              jne js.fn.29$164369$elementWord$164559
+  00226b  48 c1 e0 02                    shl rax, 2
+  00226f  49 01 c3                       add r11, rax
+  002272  f2 0f 5a c0                    cvtsd2ss xmm0, xmm0
+  002276  66 49 0f 7e c2                 movq r10, xmm0
+  00227b  45 89 13                       mov [r11], r10d
+  00227e  e9 00 00 00 00                 jmp js.fn.29$164369$elementDone$164393
+js.fn.29$164369$elementWord$164559:
+  002283  49 83 f9 06                    cmp r9, 6
+  002287  0f 82 00 00 00 00              jb js.fn.29$164369$elementByte$164558
+  00228d  49 83 f9 07                    cmp r9, 7
+  002291  0f 87 00 00 00 00              ja js.fn.29$164369$elementSlow$164391
+  002297  48 c1 e0 02                    shl rax, 2
+  00229b  49 01 c3                       add r11, rax
+  00229e  f2 4c 0f 2c d0                 cvttsd2si r10, xmm0
+  0022a3  48 b8 00 00 00 00 00 00 00 80  movabs rax, -0x8000000000000000
+  0022ad  49 39 c2                       cmp r10, rax
+  0022b0  0f 84 00 00 00 00              je js.fn.29$164369$elementSlow$164391
+  0022b6  45 89 13                       mov [r11], r10d
+  0022b9  e9 00 00 00 00                 jmp js.fn.29$164369$elementDone$164393
+js.fn.29$164369$elementByte$164558:
+  0022be  49 83 f9 02                    cmp r9, 2
+  0022c2  0f 87 00 00 00 00              ja js.fn.29$164369$elementSlow$164391
+  0022c8  49 01 c3                       add r11, rax
+  0022cb  f2 4c 0f 2c d0                 cvttsd2si r10, xmm0
+  0022d0  48 b8 00 00 00 00 00 00 00 80  movabs rax, -0x8000000000000000
+  0022da  49 39 c2                       cmp r10, rax
+  0022dd  0f 84 00 00 00 00              je js.fn.29$164369$elementSlow$164391
+  0022e3  45 88 13                       mov [r11], r10b
+  0022e6  e9 00 00 00 00                 jmp js.fn.29$164369$elementDone$164393
+js.fn.29$164369$elementSlow$164391:
+  0022eb  48 8d 4d b0                    lea rcx, [rbp-0x50]
+  0022ef  48 8d 55 a0                    lea rdx, [rbp-0x60]
+  0022f3  4c 8d 45 c0                    lea r8, [rbp-0x40]
+  0022f7  41 b9 00 00 00 00              mov r9d, 0
+  0022fd  f2 0f 10 2d 00 00 00 00        movsd xmm5, [rip+constant.877]
+  002305  f2 0f 11 6d a0                 movsd qword [rbp-0x60], xmm5
+  00230a  f2 0f 11 6d c0                 movsd qword [rbp-0x40], xmm5
+  00230f  f2 49 0f 2a ec                 cvtsi2sd xmm5, r12
+  002314  f2 0f 11 6d a8                 movsd qword [rbp-0x58], xmm5
+  002319  f2 0f 11 55 c8                 movsd qword [rbp-0x38], xmm2
+  00231e  e8 00 00 00 00                 call rt.elementSet
+  002323  f2 0f 10 55 c8                 movsd xmm2, [rbp-0x38]
+  002328  e9 00 00 00 00                 jmp js.fn.29$164369$elementDone$164393
+js.fn.29$164369$generic$164394:
+  00232d  48 8d 4d c0                    lea rcx, [rbp-0x40]
+  002331  48 8d 55 a0                    lea rdx, [rbp-0x60]
+  002335  4c 8d 45 90                    lea r8, [rbp-0x70]
+  002339  e8 00 00 00 00                 call rt.lt
+  00233e  e9 00 00 00 00                 jmp js.fn.29$164369$fastDone$164395
+js.fn.29$164369$branchSlow$164398:
+  002343  48 8d 4d c0                    lea rcx, [rbp-0x40]
+  002347  e8 00 00 00 00                 call rt.toBoolean
+  00234c  49 89 c2                       mov r10, rax
+  00234f  e9 00 00 00 00                 jmp js.fn.29$164369$branchTest$164399
+js.fn.29$164369$elementOther$164401:
+  002354  49 83 f9 08                    cmp r9, 8
+  002358  0f 85 00 00 00 00              jne js.fn.29$164369$elementWord$164562
+  00235e  48 c1 e0 02                    shl rax, 2
+  002362  49 01 c3                       add r11, rax
+  002365  f3 41 0f 5a 03                 cvtss2sd xmm0, [r11]
+  00236a  e9 00 00 00 00                 jmp js.fn.29$164369$elementNumber$164402
+js.fn.29$164369$elementWord$164562:
+  00236f  49 83 f9 07                    cmp r9, 7
+  002373  0f 85 00 00 00 00              jne js.fn.29$164369$elementUint8$164560
+  002379  48 c1 e0 02                    shl rax, 2
+  00237d  49 01 c3                       add r11, rax
+  002380  49 63 03                       movsxd rax, dword [r11]
+  002383  e9 00 00 00 00                 jmp js.fn.29$164369$elementInteger$164561
+js.fn.29$164369$elementUint8$164560:
+  002388  49 83 f9 01                    cmp r9, 1
+  00238c  0f 85 00 00 00 00              jne js.fn.29$164369$elementSlow$164400
+  002392  49 01 c3                       add r11, rax
+  002395  41 0f b6 03                    movzx eax, byte [r11]
+js.fn.29$164369$elementInteger$164561:
+  002399  f2 48 0f 2a c0                 cvtsi2sd xmm0, rax
+  00239e  e9 00 00 00 00                 jmp js.fn.29$164369$elementNumber$164402
+js.fn.29$164369$elementSlow$164400:
+  0023a3  48 8d 4d c0                    lea rcx, [rbp-0x40]
+  0023a7  48 8d 55 80                    lea rdx, [rbp-0x80]
+  0023ab  4c 8d 45 a0                    lea r8, [rbp-0x60]
+  0023af  e8 00 00 00 00                 call rt.elementGet
+  0023b4  e9 00 00 00 00                 jmp js.fn.29$164369$elementDone$164403
+js.fn.29$164369$elementOther$164405:
+  0023b9  49 83 f9 08                    cmp r9, 8
+  0023bd  0f 85 00 00 00 00              jne js.fn.29$164369$elementWord$164564
+  0023c3  48 c1 e0 02                    shl rax, 2
+  0023c7  49 01 c3                       add r11, rax
+  0023ca  f2 0f 5a c0                    cvtsd2ss xmm0, xmm0
+  0023ce  66 49 0f 7e c2                 movq r10, xmm0
+  0023d3  45 89 13                       mov [r11], r10d
+  0023d6  e9 00 00 00 00                 jmp js.fn.29$164369$elementDone$164406
+js.fn.29$164369$elementWord$164564:
+  0023db  49 83 f9 06                    cmp r9, 6
+  0023df  0f 82 00 00 00 00              jb js.fn.29$164369$elementByte$164563
+  0023e5  49 83 f9 07                    cmp r9, 7
+  0023e9  0f 87 00 00 00 00              ja js.fn.29$164369$elementSlow$164404
+  0023ef  48 c1 e0 02                    shl rax, 2
+  0023f3  49 01 c3                       add r11, rax
+  0023f6  f2 4c 0f 2c d0                 cvttsd2si r10, xmm0
+  0023fb  48 b8 00 00 00 00 00 00 00 80  movabs rax, -0x8000000000000000
+  002405  49 39 c2                       cmp r10, rax
+  002408  0f 84 00 00 00 00              je js.fn.29$164369$elementSlow$164404
+  00240e  45 89 13                       mov [r11], r10d
+  002411  e9 00 00 00 00                 jmp js.fn.29$164369$elementDone$164406
+js.fn.29$164369$elementByte$164563:
+  002416  49 83 f9 02                    cmp r9, 2
+  00241a  0f 87 00 00 00 00              ja js.fn.29$164369$elementSlow$164404
+  002420  49 01 c3                       add r11, rax
+  002423  f2 4c 0f 2c d0                 cvttsd2si r10, xmm0
+  002428  48 b8 00 00 00 00 00 00 00 80  movabs rax, -0x8000000000000000
+  002432  49 39 c2                       cmp r10, rax
+  002435  0f 84 00 00 00 00              je js.fn.29$164369$elementSlow$164404
+  00243b  45 88 13                       mov [r11], r10b
+  00243e  e9 00 00 00 00                 jmp js.fn.29$164369$elementDone$164406
+js.fn.29$164369$elementSlow$164404:
+  002443  48 8d 4d b0                    lea rcx, [rbp-0x50]
+  002447  48 8d 55 a0                    lea rdx, [rbp-0x60]
+  00244b  4c 8d 45 c0                    lea r8, [rbp-0x40]
+  00244f  41 b9 00 00 00 00              mov r9d, 0
+  002455  e8 00 00 00 00                 call rt.elementSet
+  00245a  e9 00 00 00 00                 jmp js.fn.29$164369$elementDone$164406
+js.fn.29$164369$loopExit$164407:
+  00245f  4c 8b a5 10 02 00 00           mov r12, [rbp+0x210]
+  002466  4c 8b ad 18 02 00 00           mov r13, [rbp+0x218]
+  00246d  e9 00 00 00 00                 jmp js.fn.29.block.4
+js.fn.29$164369$elementOther$164410:
+  002472  49 83 f9 08                    cmp r9, 8
+  002476  0f 85 00 00 00 00              jne js.fn.29$164369$elementWord$164567
+  00247c  48 c1 e0 02                    shl rax, 2
+  002480  49 01 c3                       add r11, rax
+  002483  f3 41 0f 5a 03                 cvtss2sd xmm0, [r11]
+  002488  e9 00 00 00 00                 jmp js.fn.29$164369$elementNumber$164411
+js.fn.29$164369$elementWord$164567:
+  00248d  49 83 f9 07                    cmp r9, 7
+  002491  0f 85 00 00 00 00              jne js.fn.29$164369$elementUint8$164565
+  002497  48 c1 e0 02                    shl rax, 2
+  00249b  49 01 c3                       add r11, rax
+  00249e  49 63 03                       movsxd rax, dword [r11]
+  0024a1  e9 00 00 00 00                 jmp js.fn.29$164369$elementInteger$164566
+js.fn.29$164369$elementUint8$164565:
+  0024a6  49 83 f9 01                    cmp r9, 1
+  0024aa  0f 85 00 00 00 00              jne js.fn.29$164369$elementSlow$164409
+  0024b0  49 01 c3                       add r11, rax
+  0024b3  41 0f b6 03                    movzx eax, byte [r11]
+js.fn.29$164369$elementInteger$164566:
+  0024b7  f2 48 0f 2a c0                 cvtsi2sd xmm0, rax
+  0024bc  e9 00 00 00 00                 jmp js.fn.29$164369$elementNumber$164411
+js.fn.29$164369$elementSlow$164409:
+  0024c1  48 8d 4d c0                    lea rcx, [rbp-0x40]
+  0024c5  48 8d 55 80                    lea rdx, [rbp-0x80]
+  0024c9  4c 8d 45 a0                    lea r8, [rbp-0x60]
+  0024cd  f2 0f 10 2d 00 00 00 00        movsd xmm5, [rip+constant.877]
+  0024d5  f2 0f 11 6d a0                 movsd qword [rbp-0x60], xmm5
+  0024da  f2 49 0f 2a ec                 cvtsi2sd xmm5, r12
+  0024df  f2 0f 11 6d a8                 movsd qword [rbp-0x58], xmm5
+  0024e4  e8 00 00 00 00                 call rt.elementGet
+  0024e9  e9 00 00 00 00                 jmp js.fn.29$164369$elementDone$164412
+js.fn.29$164369$elementOther$164414:
+  0024ee  49 83 f9 08                    cmp r9, 8
+  0024f2  0f 85 00 00 00 00              jne js.fn.29$164369$elementWord$164569
+  0024f8  48 c1 e0 02                    shl rax, 2
+  0024fc  49 01 c3                       add r11, rax
+  0024ff  f2 0f 5a c0                    cvtsd2ss xmm0, xmm0
+  002503  66 49 0f 7e c2                 movq r10, xmm0
+  002508  45 89 13                       mov [r11], r10d
+  00250b  e9 00 00 00 00                 jmp js.fn.29$164369$elementDone$164415
+js.fn.29$164369$elementWord$164569:
+  002510  49 83 f9 06                    cmp r9, 6
+  002514  0f 82 00 00 00 00              jb js.fn.29$164369$elementByte$164568
+  00251a  49 83 f9 07                    cmp r9, 7
+  00251e  0f 87 00 00 00 00              ja js.fn.29$164369$elementSlow$164413
+  002524  48 c1 e0 02                    shl rax, 2
+  002528  49 01 c3                       add r11, rax
+  00252b  f2 4c 0f 2c d0                 cvttsd2si r10, xmm0
+  002530  48 b8 00 00 00 00 00 00 00 80  movabs rax, -0x8000000000000000
+  00253a  49 39 c2                       cmp r10, rax
+  00253d  0f 84 00 00 00 00              je js.fn.29$164369$elementSlow$164413
+  002543  45 89 13                       mov [r11], r10d
+  002546  e9 00 00 00 00                 jmp js.fn.29$164369$elementDone$164415
+js.fn.29$164369$elementByte$164568:
+  00254b  49 83 f9 02                    cmp r9, 2
+  00254f  0f 87 00 00 00 00              ja js.fn.29$164369$elementSlow$164413
+  002555  49 01 c3                       add r11, rax
+  002558  f2 4c 0f 2c d0                 cvttsd2si r10, xmm0
+  00255d  48 b8 00 00 00 00 00 00 00 80  movabs rax, -0x8000000000000000
+  002567  49 39 c2                       cmp r10, rax
+  00256a  0f 84 00 00 00 00              je js.fn.29$164369$elementSlow$164413
+  002570  45 88 13                       mov [r11], r10b
+  002573  e9 00 00 00 00                 jmp js.fn.29$164369$elementDone$164415
+js.fn.29$164369$elementSlow$164413:
+  002578  48 8d 4d b0                    lea rcx, [rbp-0x50]
+  00257c  48 8d 55 a0                    lea rdx, [rbp-0x60]
+  002580  4c 8d 45 c0                    lea r8, [rbp-0x40]
+  002584  41 b9 00 00 00 00              mov r9d, 0
+  00258a  f2 0f 10 2d 00 00 00 00        movsd xmm5, [rip+constant.877]
+  002592  f2 0f 11 6d a0                 movsd qword [rbp-0x60], xmm5
+  002597  f2 49 0f 2a ec                 cvtsi2sd xmm5, r12
+  00259c  f2 0f 11 6d a8                 movsd qword [rbp-0x58], xmm5
+  0025a1  e8 00 00 00 00                 call rt.elementSet
+  0025a6  e9 00 00 00 00                 jmp js.fn.29$164369$elementDone$164415
+js.fn.29$164369$generic$164416:
+  0025ab  48 8d 4d c0                    lea rcx, [rbp-0x40]
+  0025af  48 8d 55 a0                    lea rdx, [rbp-0x60]
+  0025b3  4c 8d 45 90                    lea r8, [rbp-0x70]
+  0025b7  e8 00 00 00 00                 call rt.lt
+  0025bc  e9 00 00 00 00                 jmp js.fn.29$164369$fastDone$164417
+js.fn.29$164369$branchSlow$164420:
+  0025c1  48 8d 4d c0                    lea rcx, [rbp-0x40]
+  0025c5  e8 00 00 00 00                 call rt.toBoolean
+  0025ca  49 89 c2                       mov r10, rax
+  0025cd  e9 00 00 00 00                 jmp js.fn.29$164369$branchTest$164421
+js.fn.29$164369$elementOther$164423:
+  0025d2  49 83 f9 08                    cmp r9, 8
+  0025d6  0f 85 00 00 00 00              jne js.fn.29$164369$elementWord$164572
+  0025dc  48 c1 e0 02                    shl rax, 2
+  0025e0  49 01 c3                       add r11, rax
+  0025e3  f3 41 0f 5a 03                 cvtss2sd xmm0, [r11]
+  0025e8  e9 00 00 00 00                 jmp js.fn.29$164369$elementNumber$164424
+js.fn.29$164369$elementWord$164572:
+  0025ed  49 83 f9 07                    cmp r9, 7
+  0025f1  0f 85 00 00 00 00              jne js.fn.29$164369$elementUint8$164570
+  0025f7  48 c1 e0 02                    shl rax, 2
+  0025fb  49 01 c3                       add r11, rax
+  0025fe  49 63 03                       movsxd rax, dword [r11]
+  002601  e9 00 00 00 00                 jmp js.fn.29$164369$elementInteger$164571
+js.fn.29$164369$elementUint8$164570:
+  002606  49 83 f9 01                    cmp r9, 1
+  00260a  0f 85 00 00 00 00              jne js.fn.29$164369$elementSlow$164422
+  002610  49 01 c3                       add r11, rax
+  002613  41 0f b6 03                    movzx eax, byte [r11]
+js.fn.29$164369$elementInteger$164571:
+  002617  f2 48 0f 2a c0                 cvtsi2sd xmm0, rax
+  00261c  e9 00 00 00 00                 jmp js.fn.29$164369$elementNumber$164424
+js.fn.29$164369$elementSlow$164422:
+  002621  48 8d 4d c0                    lea rcx, [rbp-0x40]
+  002625  48 8d 55 80                    lea rdx, [rbp-0x80]
+  002629  4c 8d 45 a0                    lea r8, [rbp-0x60]
+  00262d  e8 00 00 00 00                 call rt.elementGet
+  002632  e9 00 00 00 00                 jmp js.fn.29$164369$elementDone$164425
+js.fn.29$164369$elementOther$164427:
+  002637  49 83 f9 08                    cmp r9, 8
+  00263b  0f 85 00 00 00 00              jne js.fn.29$164369$elementWord$164574
+  002641  48 c1 e0 02                    shl rax, 2
+  002645  49 01 c3                       add r11, rax
+  002648  f2 0f 5a c0                    cvtsd2ss xmm0, xmm0
+  00264c  66 49 0f 7e c2                 movq r10, xmm0
+  002651  45 89 13                       mov [r11], r10d
+  002654  e9 00 00 00 00                 jmp js.fn.29$164369$elementDone$164428
+js.fn.29$164369$elementWord$164574:
+  002659  49 83 f9 06                    cmp r9, 6
+  00265d  0f 82 00 00 00 00              jb js.fn.29$164369$elementByte$164573
+  002663  49 83 f9 07                    cmp r9, 7
+  002667  0f 87 00 00 00 00              ja js.fn.29$164369$elementSlow$164426
+  00266d  48 c1 e0 02                    shl rax, 2
+  002671  49 01 c3                       add r11, rax
+  002674  f2 4c 0f 2c d0                 cvttsd2si r10, xmm0
+  002679  48 b8 00 00 00 00 00 00 00 80  movabs rax, -0x8000000000000000
+  002683  49 39 c2                       cmp r10, rax
+  002686  0f 84 00 00 00 00              je js.fn.29$164369$elementSlow$164426
+  00268c  45 89 13                       mov [r11], r10d
+  00268f  e9 00 00 00 00                 jmp js.fn.29$164369$elementDone$164428
+js.fn.29$164369$elementByte$164573:
+  002694  49 83 f9 02                    cmp r9, 2
+  002698  0f 87 00 00 00 00              ja js.fn.29$164369$elementSlow$164426
+  00269e  49 01 c3                       add r11, rax
+  0026a1  f2 4c 0f 2c d0                 cvttsd2si r10, xmm0
+  0026a6  48 b8 00 00 00 00 00 00 00 80  movabs rax, -0x8000000000000000
+  0026b0  49 39 c2                       cmp r10, rax
+  0026b3  0f 84 00 00 00 00              je js.fn.29$164369$elementSlow$164426
+  0026b9  45 88 13                       mov [r11], r10b
+  0026bc  e9 00 00 00 00                 jmp js.fn.29$164369$elementDone$164428
+js.fn.29$164369$elementSlow$164426:
+  0026c1  48 8d 4d b0                    lea rcx, [rbp-0x50]
+  0026c5  48 8d 55 a0                    lea rdx, [rbp-0x60]
+  0026c9  4c 8d 45 c0                    lea r8, [rbp-0x40]
+  0026cd  41 b9 00 00 00 00              mov r9d, 0
+  0026d3  e8 00 00 00 00                 call rt.elementSet
+  0026d8  e9 00 00 00 00                 jmp js.fn.29$164369$elementDone$164428
+js.fn.29$164369$loopExit$164460:
+  0026dd  4c 8b a5 10 02 00 00           mov r12, [rbp+0x210]
+  0026e4  4c 8b ad 18 02 00 00           mov r13, [rbp+0x218]
+  0026eb  4c 8b b5 20 02 00 00           mov r14, [rbp+0x220]
+  0026f2  4c 8b bd 28 02 00 00           mov r15, [rbp+0x228]
+  0026f9  e9 00 00 00 00                 jmp js.fn.29.block.19
+js.fn.29$164369$elementOther$164463:
+  0026fe  49 83 f9 08                    cmp r9, 8
+  002702  0f 85 00 00 00 00              jne js.fn.29$164369$elementWord$164577
+  002708  48 c1 e0 02                    shl rax, 2
+  00270c  49 01 c3                       add r11, rax
+  00270f  f3 41 0f 5a 03                 cvtss2sd xmm0, [r11]
+  002714  e9 00 00 00 00                 jmp js.fn.29$164369$elementNumber$164464
+js.fn.29$164369$elementWord$164577:
+  002719  49 83 f9 07                    cmp r9, 7
+  00271d  0f 85 00 00 00 00              jne js.fn.29$164369$elementUint8$164575
+  002723  48 c1 e0 02                    shl rax, 2
+  002727  49 01 c3                       add r11, rax
+  00272a  49 63 03                       movsxd rax, dword [r11]
+  00272d  e9 00 00 00 00                 jmp js.fn.29$164369$elementInteger$164576
+js.fn.29$164369$elementUint8$164575:
+  002732  49 83 f9 01                    cmp r9, 1
+  002736  0f 85 00 00 00 00              jne js.fn.29$164369$elementSlow$164462
+  00273c  49 01 c3                       add r11, rax
+  00273f  41 0f b6 03                    movzx eax, byte [r11]
+js.fn.29$164369$elementInteger$164576:
+  002743  f2 48 0f 2a c0                 cvtsi2sd xmm0, rax
+  002748  e9 00 00 00 00                 jmp js.fn.29$164369$elementNumber$164464
+js.fn.29$164369$elementSlow$164462:
+  00274d  48 8d 4d d0                    lea rcx, [rbp-0x30]
+  002751  48 8d 55 80                    lea rdx, [rbp-0x80]
+  002755  4c 8d 45 c0                    lea r8, [rbp-0x40]
+  002759  f2 0f 10 2d 00 00 00 00        movsd xmm5, [rip+constant.877]
+  002761  f2 0f 11 6d c0                 movsd qword [rbp-0x40], xmm5
+  002766  f2 49 0f 2a ec                 cvtsi2sd xmm5, r12
+  00276b  f2 0f 11 6d c8                 movsd qword [rbp-0x38], xmm5
+  002770  e8 00 00 00 00                 call rt.elementGet
+  002775  e9 00 00 00 00                 jmp js.fn.29$164369$elementDone$164465
+js.fn.29$164369$generic$164505:
+  00277a  48 8d 4d d0                    lea rcx, [rbp-0x30]
+  00277e  48 8d 55 c0                    lea rdx, [rbp-0x40]
+  002782  4c 8d 45 90                    lea r8, [rbp-0x70]
+  002786  e8 00 00 00 00                 call rt.lt
+  00278b  e9 00 00 00 00                 jmp js.fn.29$164369$fastDone$164506
+js.fn.29$164369$branchSlow$164509:
+  002790  48 8d 4d d0                    lea rcx, [rbp-0x30]
+  002794  e8 00 00 00 00                 call rt.toBoolean
+  002799  49 89 c2                       mov r10, rax
+  00279c  e9 00 00 00 00                 jmp js.fn.29$164369$branchTest$164510
+js.fn.29$164369$elementOther$164512:
+  0027a1  49 83 f9 08                    cmp r9, 8
+  0027a5  0f 85 00 00 00 00              jne js.fn.29$164369$elementWord$164580
+  0027ab  48 c1 e0 02                    shl rax, 2
+  0027af  49 01 c3                       add r11, rax
+  0027b2  f3 41 0f 5a 03                 cvtss2sd xmm0, [r11]
+  0027b7  e9 00 00 00 00                 jmp js.fn.29$164369$elementNumber$164513
+js.fn.29$164369$elementWord$164580:
+  0027bc  49 83 f9 07                    cmp r9, 7
+  0027c0  0f 85 00 00 00 00              jne js.fn.29$164369$elementUint8$164578
+  0027c6  48 c1 e0 02                    shl rax, 2
+  0027ca  49 01 c3                       add r11, rax
+  0027cd  49 63 03                       movsxd rax, dword [r11]
+  0027d0  e9 00 00 00 00                 jmp js.fn.29$164369$elementInteger$164579
+js.fn.29$164369$elementUint8$164578:
+  0027d5  49 83 f9 01                    cmp r9, 1
+  0027d9  0f 85 00 00 00 00              jne js.fn.29$164369$elementSlow$164511
+  0027df  49 01 c3                       add r11, rax
+  0027e2  41 0f b6 03                    movzx eax, byte [r11]
+js.fn.29$164369$elementInteger$164579:
+  0027e6  f2 48 0f 2a c0                 cvtsi2sd xmm0, rax
+  0027eb  e9 00 00 00 00                 jmp js.fn.29$164369$elementNumber$164513
+js.fn.29$164369$elementSlow$164511:
+  0027f0  48 8d 4d d0                    lea rcx, [rbp-0x30]
+  0027f4  48 8d 55 80                    lea rdx, [rbp-0x80]
+  0027f8  4c 8d 45 c0                    lea r8, [rbp-0x40]
+  0027fc  e8 00 00 00 00                 call rt.elementGet
+  002801  e9 00 00 00 00                 jmp js.fn.29$164369$elementDone$164514
+js.fn.29$164369$branchSlow$164374:
+  002806  48 8d 8d 90 00 00 00           lea rcx, [rbp+0x90]
+  00280d  e8 00 00 00 00                 call rt.toBoolean
+  002812  49 89 c2                       mov r10, rax
+  002815  e9 00 00 00 00                 jmp js.fn.29$164369$branchTest$164375
+js.fn.29$164369$generic$164429:
+  00281a  48 8d 4d d0                    lea rcx, [rbp-0x30]
+  00281e  48 8d 15 00 00 00 00           lea rdx, [rip+constant.1101]
+  002825  4c 8d 45 e0                    lea r8, [rbp-0x20]
+  002829  e8 00 00 00 00                 call rt.shiftLeft
+  00282e  e9 00 00 00 00                 jmp js.fn.29$164369$fastDone$164430
+js.fn.29$164369$loopExit$164434:
+  002833  e9 00 00 00 00                 jmp js.fn.29.block.7
+js.fn.29$164369$generic$164466:
+  002838  48 8d 4d f0                    lea rcx, [rbp-0x10]
+  00283c  48 8d 55 d0                    lea rdx, [rbp-0x30]
+  002840  4c 8d 05 00 00 00 00           lea r8, [rip+constant.1268]
+  002847  f2 0f 10 2d 00 00 00 00        movsd xmm5, [rip+constant.877]
+  00284f  f2 0f 11 6d c0                 movsd qword [rbp-0x40], xmm5
+  002854  f2 49 0f 2a ec                 cvtsi2sd xmm5, r12
+  002859  f2 0f 11 6d c8                 movsd qword [rbp-0x38], xmm5
+  00285e  e8 00 00 00 00                 call rt.rem
+  002863  e9 00 00 00 00                 jmp js.fn.29$164369$fastDone$164467
+js.fn.29$164369$generic$164515:
+  002868  48 8d 4d f0                    lea rcx, [rbp-0x10]
+  00286c  48 8d 55 d0                    lea rdx, [rbp-0x30]
+  002870  4c 8d 05 00 00 00 00           lea r8, [rip+constant.1268]
+  002877  e8 00 00 00 00                 call rt.rem
+  00287c  e9 00 00 00 00                 jmp js.fn.29$164369$fastDone$164516
+js.fn.29$164369$generic$164432:
+  002881  48 8d 4d e0                    lea rcx, [rbp-0x20]
+  002885  48 8d 55 90                    lea rdx, [rbp-0x70]
+  002889  4c 8d 45 f0                    lea r8, [rbp-0x10]
+  00288d  f2 0f 10 2d 00 00 00 00        movsd xmm5, [rip+constant.877]
+  002895  f2 0f 11 6d d0                 movsd qword [rbp-0x30], xmm5
+  00289a  f2 0f 11 55 d8                 movsd qword [rbp-0x28], xmm2
+  00289f  e8 00 00 00 00                 call rt.sub
+  0028a4  f2 0f 10 55 d8                 movsd xmm2, [rbp-0x28]
+  0028a9  e9 00 00 00 00                 jmp js.fn.29$164369$fastDone$164433
+js.fn.29$164369$generic$164436:
+  0028ae  48 8d 4d e0                    lea rcx, [rbp-0x20]
+  0028b2  48 8d 55 f0                    lea rdx, [rbp-0x10]
+  0028b6  4c 8d 45 90                    lea r8, [rbp-0x70]
+  0028ba  f2 0f 10 2d 00 00 00 00        movsd xmm5, [rip+constant.877]
+  0028c2  f2 0f 11 6d d0                 movsd qword [rbp-0x30], xmm5
+  0028c7  f2 0f 11 55 d8                 movsd qword [rbp-0x28], xmm2
+  0028cc  e8 00 00 00 00                 call rt.mul
+  0028d1  f2 0f 10 55 d8                 movsd xmm2, [rbp-0x28]
+  0028d6  e9 00 00 00 00                 jmp js.fn.29$164369$fastDone$164437
+js.fn.29$164369$elementOther$164439:
+  0028db  49 83 f9 08                    cmp r9, 8
+  0028df  0f 85 00 00 00 00              jne js.fn.29$164369$elementWord$164583
+  0028e5  48 c1 e0 02                    shl rax, 2
+  0028e9  49 01 c3                       add r11, rax
+  0028ec  f3 41 0f 5a 03                 cvtss2sd xmm0, [r11]
+  0028f1  e9 00 00 00 00                 jmp js.fn.29$164369$elementNumber$164440
+js.fn.29$164369$elementWord$164583:
+  0028f6  49 83 f9 07                    cmp r9, 7
+  0028fa  0f 85 00 00 00 00              jne js.fn.29$164369$elementUint8$164581
+  002900  48 c1 e0 02                    shl rax, 2
+  002904  49 01 c3                       add r11, rax
+  002907  49 63 03                       movsxd rax, dword [r11]
+  00290a  e9 00 00 00 00                 jmp js.fn.29$164369$elementInteger$164582
+js.fn.29$164369$elementUint8$164581:
+  00290f  49 83 f9 01                    cmp r9, 1
+  002913  0f 85 00 00 00 00              jne js.fn.29$164369$elementSlow$164438
+  002919  49 01 c3                       add r11, rax
+  00291c  41 0f b6 03                    movzx eax, byte [r11]
+js.fn.29$164369$elementInteger$164582:
+  002920  f2 48 0f 2a c0                 cvtsi2sd xmm0, rax
+  002925  e9 00 00 00 00                 jmp js.fn.29$164369$elementNumber$164440
+js.fn.29$164369$elementSlow$164438:
+  00292a  48 8d 4d e0                    lea rcx, [rbp-0x20]
+  00292e  48 8d 55 b0                    lea rdx, [rbp-0x50]
+  002932  4c 8d 45 f0                    lea r8, [rbp-0x10]
+  002936  f2 0f 10 2d 00 00 00 00        movsd xmm5, [rip+constant.877]
+  00293e  f2 0f 11 6d d0                 movsd qword [rbp-0x30], xmm5
+  002943  f2 0f 11 55 d8                 movsd qword [rbp-0x28], xmm2
+  002948  e8 00 00 00 00                 call rt.elementGet
+  00294d  f2 0f 10 55 d8                 movsd xmm2, [rbp-0x28]
+  002952  e9 00 00 00 00                 jmp js.fn.29$164369$elementDone$164441
+js.fn.29$164369$generic$164455:
+  002957  48 8d 4d e0                    lea rcx, [rbp-0x20]
+  00295b  48 8d 55 a0                    lea rdx, [rbp-0x60]
+  00295f  4c 8d 45 90                    lea r8, [rbp-0x70]
+  002963  f2 0f 10 2d 00 00 00 00        movsd xmm5, [rip+constant.877]
+  00296b  f2 0f 11 6d d0                 movsd qword [rbp-0x30], xmm5
+  002970  f2 0f 11 55 d8                 movsd qword [rbp-0x28], xmm2
+  002975  e8 00 00 00 00                 call rt.mul
+  00297a  f2 0f 10 55 d8                 movsd xmm2, [rbp-0x28]
+  00297f  e9 00 00 00 00                 jmp js.fn.29$164369$fastDone$164456
+js.fn.29$164369$elementOther$164493:
+  002984  49 83 f9 08                    cmp r9, 8
+  002988  0f 85 00 00 00 00              jne js.fn.29$164369$elementWord$164586
+  00298e  48 c1 e0 02                    shl rax, 2
+  002992  49 01 c3                       add r11, rax
+  002995  f3 41 0f 5a 03                 cvtss2sd xmm0, [r11]
+  00299a  e9 00 00 00 00                 jmp js.fn.29$164369$elementNumber$164494
+js.fn.29$164369$elementWord$164586:
+  00299f  49 83 f9 07                    cmp r9, 7
+  0029a3  0f 85 00 00 00 00              jne js.fn.29$164369$elementUint8$164584
+  0029a9  48 c1 e0 02                    shl rax, 2
+  0029ad  49 01 c3                       add r11, rax
+  0029b0  49 63 03                       movsxd rax, dword [r11]
+  0029b3  e9 00 00 00 00                 jmp js.fn.29$164369$elementInteger$164585
+js.fn.29$164369$elementUint8$164584:
+  0029b8  49 83 f9 01                    cmp r9, 1
+  0029bc  0f 85 00 00 00 00              jne js.fn.29$164369$elementSlow$164492
+  0029c2  49 01 c3                       add r11, rax
+  0029c5  41 0f b6 03                    movzx eax, byte [r11]
+js.fn.29$164369$elementInteger$164585:
+  0029c9  f2 48 0f 2a c0                 cvtsi2sd xmm0, rax
+  0029ce  e9 00 00 00 00                 jmp js.fn.29$164369$elementNumber$164494
+js.fn.29$164369$elementSlow$164492:
+  0029d3  48 8d 4d f0                    lea rcx, [rbp-0x10]
+  0029d7  48 8d 55 b0                    lea rdx, [rbp-0x50]
+  0029db  4c 8d 45 e0                    lea r8, [rbp-0x20]
+  0029df  f2 0f 10 2d 00 00 00 00        movsd xmm5, [rip+constant.877]
+  0029e7  f2 0f 11 6d c0                 movsd qword [rbp-0x40], xmm5
+  0029ec  f2 49 0f 2a ec                 cvtsi2sd xmm5, r12
+  0029f1  f2 0f 11 6d c8                 movsd qword [rbp-0x38], xmm5
+  0029f6  e8 00 00 00 00                 call rt.elementGet
+  0029fb  e9 00 00 00 00                 jmp js.fn.29$164369$elementDone$164495
+js.fn.29$164369$elementOther$164542:
+  002a00  49 83 f9 08                    cmp r9, 8
+  002a04  0f 85 00 00 00 00              jne js.fn.29$164369$elementWord$164589
+  002a0a  48 c1 e0 02                    shl rax, 2
+  002a0e  49 01 c3                       add r11, rax
+  002a11  f3 41 0f 5a 03                 cvtss2sd xmm0, [r11]
+  002a16  e9 00 00 00 00                 jmp js.fn.29$164369$elementNumber$164543
+js.fn.29$164369$elementWord$164589:
+  002a1b  49 83 f9 07                    cmp r9, 7
+  002a1f  0f 85 00 00 00 00              jne js.fn.29$164369$elementUint8$164587
+  002a25  48 c1 e0 02                    shl rax, 2
+  002a29  49 01 c3                       add r11, rax
+  002a2c  49 63 03                       movsxd rax, dword [r11]
+  002a2f  e9 00 00 00 00                 jmp js.fn.29$164369$elementInteger$164588
+js.fn.29$164369$elementUint8$164587:
+  002a34  49 83 f9 01                    cmp r9, 1
+  002a38  0f 85 00 00 00 00              jne js.fn.29$164369$elementSlow$164541
+  002a3e  49 01 c3                       add r11, rax
+  002a41  41 0f b6 03                    movzx eax, byte [r11]
+js.fn.29$164369$elementInteger$164588:
+  002a45  f2 48 0f 2a c0                 cvtsi2sd xmm0, rax
+  002a4a  e9 00 00 00 00                 jmp js.fn.29$164369$elementNumber$164543
+js.fn.29$164369$elementSlow$164541:
+  002a4f  48 8d 4d f0                    lea rcx, [rbp-0x10]
+  002a53  48 8d 55 b0                    lea rdx, [rbp-0x50]
+  002a57  4c 8d 45 e0                    lea r8, [rbp-0x20]
+  002a5b  e8 00 00 00 00                 call rt.elementGet
+  002a60  e9 00 00 00 00                 jmp js.fn.29$164369$elementDone$164544
+js.fn.29$164369$generic$164442:
+  002a65  48 8d 4d 00                    lea rcx, [rbp]
+  002a69  48 8d 55 10                    lea rdx, [rbp+0x10]
+  002a6d  4c 8d 45 90                    lea r8, [rbp-0x70]
+  002a71  f2 0f 10 2d 00 00 00 00        movsd xmm5, [rip+constant.877]
+  002a79  f2 0f 11 6d d0                 movsd qword [rbp-0x30], xmm5
+  002a7e  f2 0f 11 55 d8                 movsd qword [rbp-0x28], xmm2
+  002a83  e8 00 00 00 00                 call rt.mul
+  002a88  f2 0f 10 55 d8                 movsd xmm2, [rbp-0x28]
+  002a8d  e9 00 00 00 00                 jmp js.fn.29$164369$fastDone$164443
+js.fn.29$164369$elementOther$164445:
+  002a92  49 83 f9 08                    cmp r9, 8
+  002a96  0f 85 00 00 00 00              jne js.fn.29$164369$elementWord$164592
+  002a9c  48 c1 e0 02                    shl rax, 2
+  002aa0  49 01 c3                       add r11, rax
+  002aa3  f3 41 0f 5a 03                 cvtss2sd xmm0, [r11]
+  002aa8  e9 00 00 00 00                 jmp js.fn.29$164369$elementNumber$164446
+js.fn.29$164369$elementWord$164592:
+  002aad  49 83 f9 07                    cmp r9, 7
+  002ab1  0f 85 00 00 00 00              jne js.fn.29$164369$elementUint8$164590
+  002ab7  48 c1 e0 02                    shl rax, 2
+  002abb  49 01 c3                       add r11, rax
+  002abe  49 63 03                       movsxd rax, dword [r11]
+  002ac1  e9 00 00 00 00                 jmp js.fn.29$164369$elementInteger$164591
+js.fn.29$164369$elementUint8$164590:
+  002ac6  49 83 f9 01                    cmp r9, 1
+  002aca  0f 85 00 00 00 00              jne js.fn.29$164369$elementSlow$164444
+  002ad0  49 01 c3                       add r11, rax
+  002ad3  41 0f b6 03                    movzx eax, byte [r11]
+js.fn.29$164369$elementInteger$164591:
+  002ad7  f2 48 0f 2a c0                 cvtsi2sd xmm0, rax
+  002adc  e9 00 00 00 00                 jmp js.fn.29$164369$elementNumber$164446
+js.fn.29$164369$elementSlow$164444:
+  002ae1  48 8d 4d 10                    lea rcx, [rbp+0x10]
+  002ae5  48 8d 55 b0                    lea rdx, [rbp-0x50]
+  002ae9  4c 8d 45 00                    lea r8, [rbp]
+  002aed  f2 0f 10 2d 00 00 00 00        movsd xmm5, [rip+constant.877]
+  002af5  f2 0f 11 6d d0                 movsd qword [rbp-0x30], xmm5
+  002afa  f2 0f 11 55 d8                 movsd qword [rbp-0x28], xmm2
+  002aff  e8 00 00 00 00                 call rt.elementGet
+  002b04  f2 0f 10 55 d8                 movsd xmm2, [rbp-0x28]
+  002b09  e9 00 00 00 00                 jmp js.fn.29$164369$elementDone$164447
+js.fn.29$164369$elementOther$164485:
+  002b0e  49 83 f9 08                    cmp r9, 8
+  002b12  0f 85 00 00 00 00              jne js.fn.29$164369$elementWord$164595
+  002b18  48 c1 e0 02                    shl rax, 2
+  002b1c  49 01 c3                       add r11, rax
+  002b1f  f3 41 0f 5a 03                 cvtss2sd xmm0, [r11]
+  002b24  e9 00 00 00 00                 jmp js.fn.29$164369$elementNumber$164486
+js.fn.29$164369$elementWord$164595:
+  002b29  49 83 f9 07                    cmp r9, 7
+  002b2d  0f 85 00 00 00 00              jne js.fn.29$164369$elementUint8$164593
+  002b33  48 c1 e0 02                    shl rax, 2
+  002b37  49 01 c3                       add r11, rax
+  002b3a  49 63 03                       movsxd rax, dword [r11]
+  002b3d  e9 00 00 00 00                 jmp js.fn.29$164369$elementInteger$164594
+js.fn.29$164369$elementUint8$164593:
+  002b42  49 83 f9 01                    cmp r9, 1
+  002b46  0f 85 00 00 00 00              jne js.fn.29$164369$elementSlow$164484
+  002b4c  49 01 c3                       add r11, rax
+  002b4f  41 0f b6 03                    movzx eax, byte [r11]
+js.fn.29$164369$elementInteger$164594:
+  002b53  f2 48 0f 2a c0                 cvtsi2sd xmm0, rax
+  002b58  e9 00 00 00 00                 jmp js.fn.29$164369$elementNumber$164486
+js.fn.29$164369$elementSlow$164484:
+  002b5d  48 8d 4d d0                    lea rcx, [rbp-0x30]
+  002b61  48 8d 55 b0                    lea rdx, [rbp-0x50]
+  002b65  4c 8d 45 10                    lea r8, [rbp+0x10]
+  002b69  f2 0f 10 2d 00 00 00 00        movsd xmm5, [rip+constant.877]
+  002b71  f2 0f 11 6d c0                 movsd qword [rbp-0x40], xmm5
+  002b76  f2 0f 11 6d e0                 movsd qword [rbp-0x20], xmm5
+  002b7b  f2 0f 11 6d 00                 movsd qword [rbp], xmm5
+  002b80  f2 49 0f 2a ec                 cvtsi2sd xmm5, r12
+  002b85  f2 0f 11 6d c8                 movsd qword [rbp-0x38], xmm5
+  002b8a  f2 49 0f 2a ee                 cvtsi2sd xmm5, r14
+  002b8f  f2 0f 11 6d e8                 movsd qword [rbp-0x18], xmm5
+  002b94  f2 0f 11 55 08                 movsd qword [rbp+8], xmm2
+  002b99  e8 00 00 00 00                 call rt.elementGet
+  002b9e  f2 0f 10 55 08                 movsd xmm2, [rbp+8]
+  002ba3  e9 00 00 00 00                 jmp js.fn.29$164369$elementDone$164487
+js.fn.29$164369$generic$164496:
+  002ba8  48 8d 4d 00                    lea rcx, [rbp]
+  002bac  48 8d 55 f0                    lea rdx, [rbp-0x10]
+  002bb0  4c 8d 45 d0                    lea r8, [rbp-0x30]
+  002bb4  f2 0f 10 2d 00 00 00 00        movsd xmm5, [rip+constant.877]
+  002bbc  f2 0f 11 6d c0                 movsd qword [rbp-0x40], xmm5
+  002bc1  f2 49 0f 2a ec                 cvtsi2sd xmm5, r12
+  002bc6  f2 0f 11 6d c8                 movsd qword [rbp-0x38], xmm5
+  002bcb  e8 00 00 00 00                 call rt.lt
+  002bd0  e9 00 00 00 00                 jmp js.fn.29$164369$fastDone$164497
+js.fn.29$164369$elementOther$164534:
+  002bd5  49 83 f9 08                    cmp r9, 8
+  002bd9  0f 85 00 00 00 00              jne js.fn.29$164369$elementWord$164598
+  002bdf  48 c1 e0 02                    shl rax, 2
+  002be3  49 01 c3                       add r11, rax
+  002be6  f3 41 0f 5a 03                 cvtss2sd xmm0, [r11]
+  002beb  e9 00 00 00 00                 jmp js.fn.29$164369$elementNumber$164535
+js.fn.29$164369$elementWord$164598:
+  002bf0  49 83 f9 07                    cmp r9, 7
+  002bf4  0f 85 00 00 00 00              jne js.fn.29$164369$elementUint8$164596
+  002bfa  48 c1 e0 02                    shl rax, 2
+  002bfe  49 01 c3                       add r11, rax
+  002c01  49 63 03                       movsxd rax, dword [r11]
+  002c04  e9 00 00 00 00                 jmp js.fn.29$164369$elementInteger$164597
+js.fn.29$164369$elementUint8$164596:
+  002c09  49 83 f9 01                    cmp r9, 1
+  002c0d  0f 85 00 00 00 00              jne js.fn.29$164369$elementSlow$164533
+  002c13  49 01 c3                       add r11, rax
+  002c16  41 0f b6 03                    movzx eax, byte [r11]
+js.fn.29$164369$elementInteger$164597:
+  002c1a  f2 48 0f 2a c0                 cvtsi2sd xmm0, rax
+  002c1f  e9 00 00 00 00                 jmp js.fn.29$164369$elementNumber$164535
+js.fn.29$164369$elementSlow$164533:
+  002c24  48 8d 4d d0                    lea rcx, [rbp-0x30]
+  002c28  48 8d 55 b0                    lea rdx, [rbp-0x50]
+  002c2c  4c 8d 45 10                    lea r8, [rbp+0x10]
+  002c30  e8 00 00 00 00                 call rt.elementGet
+  002c35  e9 00 00 00 00                 jmp js.fn.29$164369$elementDone$164536
+js.fn.29$164369$generic$164545:
+  002c3a  48 8d 4d 00                    lea rcx, [rbp]
+  002c3e  48 8d 55 f0                    lea rdx, [rbp-0x10]
+  002c42  4c 8d 45 d0                    lea r8, [rbp-0x30]
+  002c46  e8 00 00 00 00                 call rt.lt
+  002c4b  e9 00 00 00 00                 jmp js.fn.29$164369$fastDone$164546
+js.fn.29$164369$generic$164474:
+  002c50  48 8d 4d d0                    lea rcx, [rbp-0x30]
+  002c54  48 8d 55 90                    lea rdx, [rbp-0x70]
+  002c58  4c 8d 45 00                    lea r8, [rbp]
+  002c5c  f2 0f 10 2d 00 00 00 00        movsd xmm5, [rip+constant.877]
+  002c64  f2 0f 11 6d c0                 movsd qword [rbp-0x40], xmm5
+  002c69  f2 0f 11 6d e0                 movsd qword [rbp-0x20], xmm5
+  002c6e  f2 0f 11 6d 00                 movsd qword [rbp], xmm5
+  002c73  f2 49 0f 2a ec                 cvtsi2sd xmm5, r12
+  002c78  f2 0f 11 6d c8                 movsd qword [rbp-0x38], xmm5
+  002c7d  f2 49 0f 2a ee                 cvtsi2sd xmm5, r14
+  002c82  f2 0f 11 6d e8                 movsd qword [rbp-0x18], xmm5
+  002c87  f2 49 0f 2a ef                 cvtsi2sd xmm5, r15
+  002c8c  f2 0f 11 6d 08                 movsd qword [rbp+8], xmm5
+  002c91  e8 00 00 00 00                 call rt.sub
+  002c96  e9 00 00 00 00                 jmp js.fn.29$164369$fastDone$164475
+js.fn.29$164369$generic$164476:
+  002c9b  48 8d 4d 00                    lea rcx, [rbp]
+  002c9f  48 8d 55 c0                    lea rdx, [rbp-0x40]
+  002ca3  4c 8d 45 d0                    lea r8, [rbp-0x30]
+  002ca7  f2 0f 10 2d 00 00 00 00        movsd xmm5, [rip+constant.877]
+  002caf  f2 0f 11 6d c0                 movsd qword [rbp-0x40], xmm5
+  002cb4  f2 0f 11 6d e0                 movsd qword [rbp-0x20], xmm5
+  002cb9  f2 49 0f 2a ec                 cvtsi2sd xmm5, r12
+  002cbe  f2 0f 11 6d c8                 movsd qword [rbp-0x38], xmm5
+  002cc3  f2 49 0f 2a ee                 cvtsi2sd xmm5, r14
+  002cc8  f2 0f 11 6d e8                 movsd qword [rbp-0x18], xmm5
+  002ccd  e8 00 00 00 00                 call rt.rem
+  002cd2  e9 00 00 00 00                 jmp js.fn.29$164369$fastDone$164477
+js.fn.29$164369$generic$164482:
+  002cd7  48 8d 4d d0                    lea rcx, [rbp-0x30]
+  002cdb  48 8d 55 f0                    lea rdx, [rbp-0x10]
+  002cdf  4c 8d 45 90                    lea r8, [rbp-0x70]
+  002ce3  f2 0f 10 2d 00 00 00 00        movsd xmm5, [rip+constant.877]
+  002ceb  f2 0f 11 6d c0                 movsd qword [rbp-0x40], xmm5
+  002cf0  f2 0f 11 6d e0                 movsd qword [rbp-0x20], xmm5
+  002cf5  f2 0f 11 6d 00                 movsd qword [rbp], xmm5
+  002cfa  f2 49 0f 2a ec                 cvtsi2sd xmm5, r12
+  002cff  f2 0f 11 6d c8                 movsd qword [rbp-0x38], xmm5
+  002d04  f2 49 0f 2a ee                 cvtsi2sd xmm5, r14
+  002d09  f2 0f 11 6d e8                 movsd qword [rbp-0x18], xmm5
+  002d0e  f2 0f 11 55 08                 movsd qword [rbp+8], xmm2
+  002d13  e8 00 00 00 00                 call rt.mul
+  002d18  f2 0f 10 55 08                 movsd xmm2, [rbp+8]
+  002d1d  e9 00 00 00 00                 jmp js.fn.29$164369$fastDone$164483
+js.fn.29$164369$generic$164523:
+  002d22  48 8d 4d d0                    lea rcx, [rbp-0x30]
+  002d26  48 8d 55 90                    lea rdx, [rbp-0x70]
+  002d2a  4c 8d 45 00                    lea r8, [rbp]
+  002d2e  e8 00 00 00 00                 call rt.sub
+  002d33  e9 00 00 00 00                 jmp js.fn.29$164369$fastDone$164524
+js.fn.29$164369$generic$164525:
+  002d38  48 8d 4d 00                    lea rcx, [rbp]
+  002d3c  48 8d 55 c0                    lea rdx, [rbp-0x40]
+  002d40  4c 8d 45 d0                    lea r8, [rbp-0x30]
+  002d44  e8 00 00 00 00                 call rt.rem
+  002d49  e9 00 00 00 00                 jmp js.fn.29$164369$fastDone$164526
+js.fn.29$164369$generic$164531:
+  002d4e  48 8d 4d d0                    lea rcx, [rbp-0x30]
+  002d52  48 8d 55 f0                    lea rdx, [rbp-0x10]
+  002d56  4c 8d 45 90                    lea r8, [rbp-0x70]
+  002d5a  e8 00 00 00 00                 call rt.mul
+  002d5f  e9 00 00 00 00                 jmp js.fn.29$164369$fastDone$164532
+js.fn.29$164369$generic$164448:
+  002d64  48 8d 4d 20                    lea rcx, [rbp+0x20]
+  002d68  48 8d 55 10                    lea rdx, [rbp+0x10]
+  002d6c  4c 8d 45 e0                    lea r8, [rbp-0x20]
+  002d70  f2 0f 10 2d 00 00 00 00        movsd xmm5, [rip+constant.877]
+  002d78  f2 0f 11 6d d0                 movsd qword [rbp-0x30], xmm5
+  002d7d  f2 0f 11 55 d8                 movsd qword [rbp-0x28], xmm2
+  002d82  e8 00 00 00 00                 call rt.lt
+  002d87  f2 0f 10 55 d8                 movsd xmm2, [rbp-0x28]
+  002d8c  e9 00 00 00 00                 jmp js.fn.29$164369$fastDone$164449
+js.fn.29$164369$generic$164488:
+  002d91  48 8d 4d 20                    lea rcx, [rbp+0x20]
+  002d95  48 8d 55 f0                    lea rdx, [rbp-0x10]
+  002d99  4c 8d 45 90                    lea r8, [rbp-0x70]
+  002d9d  f2 0f 10 2d 00 00 00 00        movsd xmm5, [rip+constant.877]
+  002da5  f2 0f 11 6d c0                 movsd qword [rbp-0x40], xmm5
+  002daa  f2 0f 11 6d e0                 movsd qword [rbp-0x20], xmm5
+  002daf  f2 0f 11 6d 00                 movsd qword [rbp], xmm5
+  002db4  f2 49 0f 2a ec                 cvtsi2sd xmm5, r12
+  002db9  f2 0f 11 6d c8                 movsd qword [rbp-0x38], xmm5
+  002dbe  f2 49 0f 2a ee                 cvtsi2sd xmm5, r14
+  002dc3  f2 0f 11 6d e8                 movsd qword [rbp-0x18], xmm5
+  002dc8  f2 0f 11 55 08                 movsd qword [rbp+8], xmm2
+  002dcd  e8 00 00 00 00                 call rt.mul
+  002dd2  f2 0f 10 55 08                 movsd xmm2, [rbp+8]
+  002dd7  e9 00 00 00 00                 jmp js.fn.29$164369$fastDone$164489
+js.fn.29$164369$generic$164537:
+  002ddc  48 8d 4d 20                    lea rcx, [rbp+0x20]
+  002de0  48 8d 55 f0                    lea rdx, [rbp-0x10]
+  002de4  4c 8d 45 90                    lea r8, [rbp-0x70]
+  002de8  e8 00 00 00 00                 call rt.mul
+  002ded  e9 00 00 00 00                 jmp js.fn.29$164369$fastDone$164538
+js.fn.29$164369$branchSlow$164452:
+  002df2  48 8d 4d 20                    lea rcx, [rbp+0x20]
+  002df6  f2 0f 10 2d 00 00 00 00        movsd xmm5, [rip+constant.877]
+  002dfe  f2 0f 11 6d d0                 movsd qword [rbp-0x30], xmm5
+  002e03  f2 0f 11 55 d8                 movsd qword [rbp-0x28], xmm2
+  002e08  e8 00 00 00 00                 call rt.toBoolean
+  002e0d  f2 0f 10 55 d8                 movsd xmm2, [rbp-0x28]
+  002e12  49 89 c2                       mov r10, rax
+  002e15  e9 00 00 00 00                 jmp js.fn.29$164369$branchTest$164453
+js.fn.29$164369$elementOther$164458:
+  002e1a  49 83 f9 08                    cmp r9, 8
+  002e1e  0f 85 00 00 00 00              jne js.fn.29$164369$elementWord$164600
+  002e24  48 c1 e0 02                    shl rax, 2
+  002e28  49 01 c3                       add r11, rax
+  002e2b  f2 0f 5a c0                    cvtsd2ss xmm0, xmm0
+  002e2f  66 49 0f 7e c2                 movq r10, xmm0
+  002e34  45 89 13                       mov [r11], r10d
+  002e37  e9 00 00 00 00                 jmp js.fn.29$164369$elementDone$164459
+js.fn.29$164369$elementWord$164600:
+  002e3c  49 83 f9 06                    cmp r9, 6
+  002e40  0f 82 00 00 00 00              jb js.fn.29$164369$elementByte$164599
+  002e46  49 83 f9 07                    cmp r9, 7
+  002e4a  0f 87 00 00 00 00              ja js.fn.29$164369$elementSlow$164457
+  002e50  48 c1 e0 02                    shl rax, 2
+  002e54  49 01 c3                       add r11, rax
+  002e57  f2 4c 0f 2c d0                 cvttsd2si r10, xmm0
+  002e5c  48 b8 00 00 00 00 00 00 00 80  movabs rax, -0x8000000000000000
+  002e66  49 39 c2                       cmp r10, rax
+  002e69  0f 84 00 00 00 00              je js.fn.29$164369$elementSlow$164457
+  002e6f  45 89 13                       mov [r11], r10d
+  002e72  e9 00 00 00 00                 jmp js.fn.29$164369$elementDone$164459
+js.fn.29$164369$elementByte$164599:
+  002e77  49 83 f9 02                    cmp r9, 2
+  002e7b  0f 87 00 00 00 00              ja js.fn.29$164369$elementSlow$164457
+  002e81  49 01 c3                       add r11, rax
+  002e84  f2 4c 0f 2c d0                 cvttsd2si r10, xmm0
+  002e89  48 b8 00 00 00 00 00 00 00 80  movabs rax, -0x8000000000000000
+  002e93  49 39 c2                       cmp r10, rax
+  002e96  0f 84 00 00 00 00              je js.fn.29$164369$elementSlow$164457
+  002e9c  45 88 13                       mov [r11], r10b
+  002e9f  e9 00 00 00 00                 jmp js.fn.29$164369$elementDone$164459
+js.fn.29$164369$elementSlow$164457:
+  002ea4  48 8d 4d b0                    lea rcx, [rbp-0x50]
+  002ea8  48 8d 55 00                    lea rdx, [rbp]
+  002eac  4c 8d 45 f0                    lea r8, [rbp-0x10]
+  002eb0  41 b9 00 00 00 00              mov r9d, 0
+  002eb6  f2 0f 10 2d 00 00 00 00        movsd xmm5, [rip+constant.877]
+  002ebe  f2 0f 11 6d d0                 movsd qword [rbp-0x30], xmm5
+  002ec3  f2 0f 11 55 d8                 movsd qword [rbp-0x28], xmm2
+  002ec8  e8 00 00 00 00                 call rt.elementSet
+  002ecd  f2 0f 10 55 d8                 movsd xmm2, [rbp-0x28]
+  002ed2  e9 00 00 00 00                 jmp js.fn.29$164369$elementDone$164459
+js.fn.29$164369$generic$164472:
+  002ed7  48 8d 4d e0                    lea rcx, [rbp-0x20]
+  002edb  48 8d 15 00 00 00 00           lea rdx, [rip+constant.1101]
+  002ee2  4c 8d 45 f0                    lea r8, [rbp-0x10]
+  002ee6  f2 0f 10 2d 00 00 00 00        movsd xmm5, [rip+constant.877]
+  002eee  f2 0f 11 6d c0                 movsd qword [rbp-0x40], xmm5
+  002ef3  f2 49 0f 2a ec                 cvtsi2sd xmm5, r12
+  002ef8  f2 0f 11 6d c8                 movsd qword [rbp-0x38], xmm5
+  002efd  e8 00 00 00 00                 call rt.shiftLeft
+  002f02  f2 0f 10 6d e8                 movsd xmm5, [rbp-0x18]
+  002f07  f2 4c 0f 2c f5                 cvttsd2si r14, xmm5
+  002f0c  e9 00 00 00 00                 jmp js.fn.29$164369$fastDone$164473
+js.fn.29$164369$generic$164521:
+  002f11  48 8d 4d e0                    lea rcx, [rbp-0x20]
+  002f15  48 8d 15 00 00 00 00           lea rdx, [rip+constant.1101]
+  002f1c  4c 8d 45 f0                    lea r8, [rbp-0x10]
+  002f20  e8 00 00 00 00                 call rt.shiftLeft
+  002f25  e9 00 00 00 00                 jmp js.fn.29$164369$fastDone$164522
+js.fn.29$164369$generic$164539:
+  002f2a  48 8d 4d 20                    lea rcx, [rbp+0x20]
+  002f2e  48 8d 55 e0                    lea rdx, [rbp-0x20]
+  002f32  4c 8d 05 00 00 00 00           lea r8, [rip+constant.1101]
+  002f39  e8 00 00 00 00                 call rt.shiftRight
+  002f3e  e9 00 00 00 00                 jmp js.fn.29$164369$fastDone$164540
+js.fn.29$164369$branchSlow$164500:
+  002f43  48 8d 4d 00                    lea rcx, [rbp]
+  002f47  f2 0f 10 2d 00 00 00 00        movsd xmm5, [rip+constant.877]
+  002f4f  f2 0f 11 6d c0                 movsd qword [rbp-0x40], xmm5
+  002f54  f2 49 0f 2a ec                 cvtsi2sd xmm5, r12
+  002f59  f2 0f 11 6d c8                 movsd qword [rbp-0x38], xmm5
+  002f5e  e8 00 00 00 00                 call rt.toBoolean
+  002f63  49 89 c2                       mov r10, rax
+  002f66  e9 00 00 00 00                 jmp js.fn.29$164369$branchTest$164501
+js.fn.29$164369$branchSlow$164549:
+  002f6b  48 8d 4d 00                    lea rcx, [rbp]
+  002f6f  e8 00 00 00 00                 call rt.toBoolean
+  002f74  49 89 c2                       mov r10, rax
+  002f77  e9 00 00 00 00                 jmp js.fn.29$164369$branchTest$164550
+js.fn.29$164369$generic$164503:
+  002f7c  48 8d 4d d0                    lea rcx, [rbp-0x30]
+  002f80  48 8d 55 a0                    lea rdx, [rbp-0x60]
+  002f84  4c 8d 45 10                    lea r8, [rbp+0x10]
+  002f88  f2 0f 10 2d 00 00 00 00        movsd xmm5, [rip+constant.877]
+  002f90  f2 0f 11 6d c0                 movsd qword [rbp-0x40], xmm5
+  002f95  f2 49 0f 2a ec                 cvtsi2sd xmm5, r12
+  002f9a  f2 0f 11 6d c8                 movsd qword [rbp-0x38], xmm5
+  002f9f  e8 00 00 00 00                 call rt.add
+  002fa4  e9 00 00 00 00                 jmp js.fn.29$164369$fastDone$164504
+js.fn.29$164369$generic$164551:
+  002fa9  48 8d 4d d0                    lea rcx, [rbp-0x30]
+  002fad  48 8d 55 a0                    lea rdx, [rbp-0x60]
+  002fb1  4c 8d 45 10                    lea r8, [rbp+0x10]
+  002fb5  e8 00 00 00 00                 call rt.add
+  002fba  e9 00 00 00 00                 jmp js.fn.29$164369$fastDone$164552
+js.fn.29$164369$ropeCheck$164554:
+  002fbf  4c 8b 55 a8                    mov r10, [rbp-0x58]
+  002fc3  49 8b 02                       mov rax, [r10]
+  002fc6  49 bb 00 00 00 00 00 00 00 40  mov r11, 0x4000000000000000
+  002fd0  4c 85 d8                       test rax, r11
+  002fd3  0f 84 00 00 00 00              je js.fn.29$164369$flat$164553
+  002fd9  48 8d 4d a0                    lea rcx, [rbp-0x60]
+  002fdd  e8 00 00 00 00                 call rt.flattenValue
+  002fe2  e9 00 00 00 00                 jmp js.fn.29$164369$flat$164553
+js.fn.29.direct:
+  002fe7  48 8d 84 24 d8 fc ff ff        lea rax, [rsp-0x328]
+  002fef  48 3b 05 00 00 00 00           cmp rax, [rip+rt.stackLimit]
+  002ff6  0f 82 00 00 00 00              jb js.fn.29
+  002ffc  48 89 c4                       mov rsp, rax
+  002fff  48 89 6c 24 70                 mov [rsp+0x70], rbp
+  003004  48 8d ac 24 f8 00 00 00        lea rbp, [rsp+0xf8]
+  00300c  48 89 8d 50 ff ff ff           mov [rbp-0xb0], rcx
+  003013  48 89 95 38 ff ff ff           mov [rbp-0xc8], rdx
+  00301a  4c 89 85 40 ff ff ff           mov [rbp-0xc0], r8
+  003021  4c 89 8d 48 ff ff ff           mov [rbp-0xb8], r9
+  003028  f2 41 0f 10 08                 movsd xmm1, [r8]
+  00302d  f2 0f 11 4d 80                 movsd qword [rbp-0x80], xmm1
+  003032  f2 41 0f 10 48 08              movsd xmm1, [r8+8]
+  003038  f2 0f 11 4d 88                 movsd qword [rbp-0x78], xmm1
+  00303d  f2 41 0f 10 48 10              movsd xmm1, [r8+0x10]
+  003043  f2 0f 11 4d 90                 movsd qword [rbp-0x70], xmm1
+  003048  f2 41 0f 10 48 18              movsd xmm1, [r8+0x18]
+  00304e  f2 0f 11 4d 98                 movsd qword [rbp-0x68], xmm1
+  003053  41 bb 00 00 00 00              mov r11d, 0
+  003059  66 49 0f 6e c3                 movq xmm0, r11
+  00305e  0f 11 85 a0 00 00 00           movups xmmword [rbp+0xa0], xmm0
+  003065  0f 11 85 b0 00 00 00           movups xmmword [rbp+0xb0], xmm0
+  00306c  0f 11 85 c0 00 00 00           movups xmmword [rbp+0xc0], xmm0
+  003073  4c 8b 1d 00 00 00 00           mov r11, [rip+rt.gcRoots]
+  00307a  4c 89 5c 24 58                 mov [rsp+0x58], r11
+  00307f  4c 8d 5d 80                    lea r11, [rbp-0x80]
+  003083  4c 89 5c 24 60                 mov [rsp+0x60], r11
+  003088  49 c7 c3 eb ff ff ff           mov r11, -0x15
+  00308f  4c 89 5c 24 68                 mov [rsp+0x68], r11
+  003094  4c 8d 1d 00 00 00 00           lea r11, [rip+js.fn.29.maps]
+  00309b  4c 89 5c 24 50                 mov [rsp+0x50], r11
+  0030a0  4c 8d 5c 24 58                 lea r11, [rsp+0x58]
+  0030a5  4c 89 1d 00 00 00 00           mov [rip+rt.gcRoots], r11
+  0030ac  e9 00 00 00 00                 jmp js.fn.29.entered

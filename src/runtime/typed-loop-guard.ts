@@ -23,7 +23,7 @@ import { typedArrayLengthGetter } from "./property-cache.js";
  *     header, start, bound, receivers..., [stride, adjustment, accesses...], primitives...
  *
  * Bits 0..2 select intrinsic length of receiver zero, descending, inclusive.
- * Bit 3 selects a heap path. Bits 4..7 count receivers. Bits 8+ count six-Value access records.
+ * Bit 3 selects a heap path. Bits 4..7 count receivers. Bits 8..15 count access records. Bit 16 extends each six-Value record with a second invariant, sign and optional dynamic stride.
  * Zero records keeps the direct ascending i < bound test (fractional
  * Number bounds allowed). Otherwise emitRanges checks each affine range
  * and rejects possible cross-iteration write dependencies.
@@ -34,7 +34,7 @@ import { typedArrayLengthGetter } from "./property-cache.js";
  * Nothing here calls user code or allocates on the collected heap.
  */
 export function emitTypedLoopGuard(b: RuntimeBuilder): void {
-    b.fn("rt.typedLoopGuard", 152 + 6 * 48, (a) => {
+    b.fn("rt.typedLoopGuard", 152 + 12 * 48, (a) => {
         const fail = a.unique("fail"),
             done = a.unique("done"),
             receivers = a.unique("receivers"),
@@ -235,7 +235,7 @@ function emitRanges(a: Assembler, fail: string, primitives: string) {
         a.movsd("xmm0", { base: "r8", disp: i * 16 + 8 });
         a.cvttsd2si(reg, "xmm0");
     };
-    a.cmp("rax", 6);
+    a.and("rax",255);a.cmp("rax", 12);
     a.jcc("a", fail);
     a.store(remaining, "rax");
     integral();
@@ -309,6 +309,26 @@ function emitRanges(a: Assembler, fail: string, primitives: string) {
     literal(2, "r11");
     a.add("rax", "r11");
     literal(1, "r11");
+    const simple=a.unique("simple"),fixed=a.unique("fixed");
+    a.load("rcx",slot(64));a.and("rcx",65536);a.jcc("e",simple);
+    a.mov("rdx","rax");
+    for(const index of [6,8]){
+        a.load("rax",{base:"r8",disp:index*16});a.cmp("rax",3);a.jcc("ne",fail);
+        a.movsd("xmm0",{base:"r8",disp:index*16+8});
+        integral();
+        if(index===6){
+            literal(7,"r11"); a.imul("rax","r11"); a.add("rdx","rax");
+        }
+    }
+    literal(1,"r11");
+    // Zero in the descriptor's constant slope is reserved for a
+    // broadcast. Use an explicit marker to distinguish a dynamic stride.
+    a.cmp("r11",0x7fffffff); a.jcc("ne",fixed);
+    a.cmp("rax",1);a.jcc("l",fail);a.cmp("rax",65535);a.jcc("g",fail);
+    a.mov("r11","rax");
+    a.label(fixed);
+    a.mov("rax","rdx");
+    a.label(simple);
     a.store({ base: "r9", disp: 24 }, "r11");
     a.load("rcx", first);
     a.load("rdx", last);
@@ -385,10 +405,11 @@ function emitRanges(a: Assembler, fail: string, primitives: string) {
     a.load("r10", { base: "r9" });
     a.test("rax", "rax");
     a.jcc("e", next);
+    // Bit 17 forbids even exact overlap across distinct descriptors for multi-output tiles.
     // Parent and child share an envelope, not necessarily an address.
     // Different receivers with an overlapping write must fall back.
     a.load("rax", slot(64));
-    a.and("rax", 8);
+    a.and("rax", 131072+8);
     a.test("rax", "rax");
     a.jcc("ne", fail);
     for (const disp of [8, 24, 32]) {
@@ -404,6 +425,10 @@ function emitRanges(a: Assembler, fail: string, primitives: string) {
     a.label(advance);
     a.add("r9", 48);
     a.add("r8", 96);
+    const narrow=a.unique("narrow");
+    a.load("rax",slot(64));a.and("rax",65536);a.jcc("e",narrow);
+    a.add("r8",48);
+    a.label(narrow);
     a.load("rax", remaining);
     a.sub("rax", 1);
     a.store(remaining, "rax");

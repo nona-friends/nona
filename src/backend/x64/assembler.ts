@@ -583,6 +583,9 @@ export class Assembler {
     vzeroupper(): void {
         this.emit([0xc5, 0xf8, 0x77]);
     }
+    vcvtdq2pd(dst:Ymm, src:Mem):void{
+        this.instruction([0xe6],regCode(dst),src,false,[],false,{map:1,prefix:2});
+    }
     vmovdqu(dst: Ymm | Mem, src: Ymm | Mem): void {
         if (typeof dst === "string" && typeof src !== "string")
             this.instruction([0x6f], regCode(dst), src, false, [], false, {

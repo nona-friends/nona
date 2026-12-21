@@ -1,0 +1,79 @@
+convolutionReal js.fn.22 8
+0 {"kind":"readGlobalProperty","dest":9,"name":"Float64Array","allowMissing":false} {"kind":"binary","dest":12,"operator":"*","left":1,"right":1} {"kind":"newInstance","dest":13,"callee":9,"firstArgument":12,"notConstructorMessage":"Float64Array is not a constructor"} {"kind":"invoke","dest":14,"callee":9,"arguments":[12],"receiver":13,"construct":true} {"kind":"constructorResult","dest":15,"result":14,"instance":13} {"kind":"copy","dest":2,"source":15} {"kind":"constant","dest":3,"value":1} {"kind":"jump","target":1}
+1 {"kind":"constant","dest":20,"value":1} {"kind":"binary","dest":21,"operator":"-","left":1,"right":20} {"kind":"binary","dest":22,"operator":"<","left":3,"right":21,"numeric":true} {"kind":"branch","condition":22,"yes":2,"no":4}
+2 {"kind":"binary","dest":26,"operator":"*","left":3,"right":1} {"kind":"copy","dest":4,"source":26} {"kind":"constant","dest":5,"value":1} {"kind":"jump","target":5}
+3 {"kind":"unary","dest":3,"operator":"increment","argument":3,"numeric":true} {"kind":"jump","target":1}
+4 {"kind":"return","value":2}
+5 {"kind":"constant","dest":31,"value":1} {"kind":"binary","dest":32,"operator":"-","left":1,"right":31} {"kind":"binary","dest":33,"operator":"<","left":5,"right":32,"numeric":true} {"kind":"branch","condition":33,"yes":6,"no":3}
+6 {"kind":"binary","dest":38,"operator":"+","left":4,"right":5,"numeric":true} {"kind":"binary","dest":42,"operator":"-","left":38,"right":1} {"kind":"constant","dest":43,"value":1} {"kind":"binary","dest":44,"operator":"-","left":42,"right":43,"numeric":true} {"kind":"property","operation":"get","dest":45,"object":0,"key":44,"sourceScript":0,"numericKey":true} {"kind":"constant","dest":46,"value":2} {"kind":"binary","dest":50,"operator":"-","left":38,"right":1} {"kind":"property","operation":"get","dest":51,"object":0,"key":50,"sourceScript":0,"numericKey":true} {"kind":"binary","dest":52,"operator":"*","left":46,"right":51} {"kind":"binary","dest":53,"operator":"+","left":45,"right":52} {"kind":"binary","dest":57,"operator":"-","left":38,"right":1} {"kind":"constant","dest":58,"value":1} {"kind":"binary","dest":59,"operator":"+","left":57,"right":58,"numeric":true} {"kind":"property","operation":"get","dest":60,"object":0,"key":59,"sourceScript":0,"numericKey":true} {"kind":"binary","dest":61,"operator":"+","left":53,"right":60} {"kind":"constant","dest":62,"value":2} {"kind":"constant","dest":65,"value":1} {"kind":"binary","dest":66,"operator":"-","left":38,"right":65,"numeric":true} {"kind":"property","operation":"get","dest":67,"object":0,"key":66,"sourceScript":0,"numericKey":true} {"kind":"binary","dest":68,"operator":"*","left":62,"right":67} {"kind":"binary","dest":69,"operator":"+","left":61,"right":68} {"kind":"constant","dest":70,"value":4} {"kind":"property","operation":"get","dest":73,"object":0,"key":38,"sourceScript":0,"numericKey":true} {"kind":"binary","dest":74,"operator":"*","left":70,"right":73} {"kind":"binary","dest":75,"operator":"+","left":69,"right":74} {"kind":"constant","dest":76,"value":2} {"kind":"constant","dest":79,"value":1} {"kind":"binary","dest":80,"operator":"+","left":38,"right":79,"numeric":true} {"kind":"property","operation":"get","dest":81,"object":0,"key":80,"sourceScript":0,"numericKey":true} {"kind":"binary","dest":82,"operator":"*","left":76,"right":81} {"kind":"binary","dest":83,"operator":"+","left":75,"right":82} {"kind":"binary","dest":87,"operator":"+","left":38,"right":1} {"kind":"constant","dest":88,"value":1} {"kind":"binary","dest":89,"operator":"-","left":87,"right":88} {"kind":"property","operation":"get","dest":90,"object":0,"key":89,"sourceScript":0,"numericKey":true} {"kind":"binary","dest":91,"operator":"+","left":83,"right":90} {"kind":"constant","dest":92,"value":2} {"kind":"binary","dest":96,"operator":"+","left":38,"right":1} {"kind":"property","operation":"get","dest":97,"object":0,"key":96,"sourceScript":0} {"kind":"binary","dest":98,"operator":"*","left":92,"right":97} {"kind":"binary","dest":99,"operator":"+","left":91,"right":98} {"kind":"binary","dest":103,"operator":"+","left":38,"right":1} {"kind":"constant","dest":104,"value":1} {"kind":"binary","dest":105,"operator":"+","left":103,"right":104} {"kind":"property","operation":"get","dest":106,"object":0,"key":105,"sourceScript":0} {"kind":"binary","dest":107,"operator":"+","left":99,"right":106} {"kind":"constant","dest":111,"value":16} {"kind":"binary","dest":112,"operator":"/","left":107,"right":111} {"kind":"setProperty","strict":false,"object":2,"key":38,"source":112,"define":false,"numericKey":true} {"kind":"unary","dest":5,"operator":"increment","argument":5,"numeric":true} {"kind":"jump","target":5}
+fft js.fn.26 20
+0 {"kind":"constant","dest":5,"value":0} {"kind":"constant","dest":6,"value":1} {"kind":"jump","target":1}
+1 {"kind":"binary","dest":26,"operator":"<","left":6,"right":4} {"kind":"branch","condition":26,"yes":2,"no":4}
+2 {"kind":"constant","dest":29,"value":1} {"kind":"binary","dest":30,"operator":">>>","left":4,"right":29,"uint32":true} {"kind":"copy","dest":7,"source":30} {"kind":"jump","target":5}
+3 {"kind":"unary","dest":6,"operator":"increment","argument":6,"numeric":true} {"kind":"jump","target":1}
+4 {"kind":"constant","dest":10,"value":2} {"kind":"jump","target":12}
+5 {"kind":"binary","dest":33,"operator":"&","left":5,"right":7,"int32":true} {"kind":"constant","dest":34,"value":0} {"kind":"binary","dest":35,"operator":"!==","left":33,"right":34,"numeric":true} {"kind":"branch","condition":35,"yes":6,"no":8}
+6 {"kind":"binary","dest":38,"operator":"^","left":5,"right":7,"int32":true} {"kind":"copy","dest":5,"source":38} {"kind":"constant","dest":41,"value":1} {"kind":"binary","dest":42,"operator":">>>","left":7,"right":41,"uint32":true} {"kind":"copy","dest":7,"source":42} {"kind":"jump","target":5}
+8 {"kind":"binary","dest":46,"operator":"^","left":5,"right":7,"int32":true} {"kind":"copy","dest":5,"source":46} {"kind":"binary","dest":50,"operator":"<","left":6,"right":46,"numeric":true} {"kind":"branch","condition":50,"yes":9,"no":3}
+9 {"kind":"property","operation":"get","dest":55,"object":0,"key":6,"sourceScript":0,"numericKey":true} {"kind":"property","operation":"get","dest":58,"object":1,"key":6,"sourceScript":0,"numericKey":true} {"kind":"property","operation":"get","dest":63,"object":0,"key":5,"sourceScript":0,"numericKey":true} {"kind":"setProperty","strict":false,"object":0,"key":6,"source":63,"define":false,"numericKey":true} {"kind":"property","operation":"get","dest":68,"object":1,"key":5,"sourceScript":0,"numericKey":true} {"kind":"setProperty","strict":false,"object":1,"key":6,"source":68,"define":false,"numericKey":true} {"kind":"setProperty","strict":false,"object":0,"key":5,"source":55,"define":false,"numericKey":true} {"kind":"setProperty","strict":false,"object":1,"key":5,"source":58,"define":false,"numericKey":true} {"kind":"jump","target":3}
+12 {"kind":"binary","dest":83,"operator":"<=","left":10,"right":4} {"kind":"branch","condition":83,"yes":13,"no":15}
+13 {"kind":"constant","dest":87,"value":1} {"kind":"binary","dest":88,"operator":">>>","left":10,"right":87,"uint32":true} {"kind":"copy","dest":11,"source":88} {"kind":"binary","dest":91,"operator":"/","left":4,"right":10} {"kind":"copy","dest":12,"source":91} {"kind":"constant","dest":13,"value":0} {"kind":"jump","target":16}
+14 {"kind":"constant","dest":185,"value":2} {"kind":"binary","dest":10,"operator":"*","left":10,"right":185,"numeric":true} {"kind":"jump","target":12}
+15 {"kind":"constant","dest":188} {"kind":"return","value":188}
+16 {"kind":"binary","dest":96,"operator":"<","left":13,"right":4} {"kind":"branch","condition":96,"yes":17,"no":14}
+17 {"kind":"constant","dest":14,"value":0} {"kind":"jump","target":20}
+18 {"kind":"binary","dest":13,"operator":"+","left":13,"right":10,"numeric":true} {"kind":"jump","target":16}
+20 {"kind":"binary","dest":101,"operator":"<","left":14,"right":11,"numeric":true} {"kind":"branch","condition":101,"yes":21,"no":18}
+21 {"kind":"binary","dest":109,"operator":"+","left":13,"right":14,"numeric":true} {"kind":"copy","dest":15,"source":109} {"kind":"binary","dest":112,"operator":"+","left":109,"right":11,"numeric":true} {"kind":"binary","dest":115,"operator":"*","left":14,"right":12,"numeric":true} {"kind":"property","operation":"get","dest":118,"object":0,"key":112,"sourceScript":0,"numericKey":true} {"kind":"property","operation":"get","dest":121,"object":2,"key":115,"sourceScript":0,"numericKey":true} {"kind":"binary","dest":122,"operator":"*","left":118,"right":121} {"kind":"property","operation":"get","dest":125,"object":1,"key":112,"sourceScript":0,"numericKey":true} {"kind":"property","operation":"get","dest":128,"object":3,"key":115,"sourceScript":0,"numericKey":true} {"kind":"binary","dest":129,"operator":"*","left":125,"right":128} {"kind":"binary","dest":130,"operator":"-","left":122,"right":129} {"kind":"copy","dest":18,"source":130} {"kind":"property","operation":"get","dest":133,"object":0,"key":112,"sourceScript":0,"numericKey":true} {"kind":"property","operation":"get","dest":136,"object":3,"key":115,"sourceScript":0,"numericKey":true} {"kind":"binary","dest":137,"operator":"*","left":133,"right":136} {"kind":"property","operation":"get","dest":140,"object":1,"key":112,"sourceScript":0,"numericKey":true} {"kind":"property","operation":"get","dest":143,"object":2,"key":115,"sourceScript":0,"numericKey":true} {"kind":"binary","dest":144,"operator":"*","left":140,"right":143} {"kind":"binary","dest":145,"operator":"+","left":137,"right":144} {"kind":"copy","dest":19,"source":145} {"kind":"property","operation":"get","dest":150,"object":0,"key":109,"sourceScript":0,"numericKey":true} {"kind":"binary","dest":152,"operator":"-","left":150,"right":130} {"kind":"setProperty","strict":false,"object":0,"key":112,"source":152,"define":false,"numericKey":true} {"kind":"property","operation":"get","dest":157,"object":1,"key":109,"sourceScript":0,"numericKey":true} {"kind":"binary","dest":159,"operator":"-","left":157,"right":145} {"kind":"setProperty","strict":false,"object":1,"key":112,"source":159,"define":false,"numericKey":true} {"kind":"copy","dest":160,"source":0} {"kind":"copy","dest":161,"source":109} {"kind":"unary","dest":162,"operator":"isNullish","argument":0} {"kind":"branch","condition":162,"yes":24,"no":25}
+24 {"kind":"property","operation":"get","dest":163,"object":160,"key":161,"sourceScript":0,"numericKey":true} {"kind":"immutableWrite"} {"kind":"jump","target":25}
+25 {"kind":"unary","dest":164,"operator":"propertyKeyIndex","argument":161} {"kind":"property","operation":"get","dest":165,"object":160,"key":164,"sourceScript":0} {"kind":"binary","dest":167,"operator":"+","left":165,"right":18} {"kind":"setProperty","strict":false,"object":160,"key":164,"source":167,"define":false} {"kind":"copy","dest":168,"source":1} {"kind":"copy","dest":169,"source":15} {"kind":"unary","dest":170,"operator":"isNullish","argument":1} {"kind":"branch","condition":170,"yes":26,"no":27}
+26 {"kind":"property","operation":"get","dest":171,"object":168,"key":169,"sourceScript":0,"numericKey":true} {"kind":"immutableWrite"} {"kind":"jump","target":27}
+27 {"kind":"unary","dest":172,"operator":"propertyKeyIndex","argument":169} {"kind":"property","operation":"get","dest":173,"object":168,"key":172,"sourceScript":0} {"kind":"binary","dest":175,"operator":"+","left":173,"right":19} {"kind":"setProperty","strict":false,"object":168,"key":172,"source":175,"define":false} {"kind":"unary","dest":14,"operator":"increment","argument":14,"numeric":true} {"kind":"jump","target":20}
+first countPrimes js.fn.0 1 0 0
+first sieveWide js.fn.1 1 0 0
+first dijkstra js.fn.6 2 2 0
+first djEdges js.fn.7 2 2 0
+first hash js.fn.10 1 0 0
+first radix js.fn.11 2 2 0
+first multiply js.fn.12 1 0 0
+first multiplyReal js.fn.13 1 0 0
+first bfs js.fn.15 1 2 0
+first bfsEdges js.fn.16 1 2 0
+first floyd js.fn.17 1 0 0
+first floydReal js.fn.18 1 0 0
+first levenshtein js.fn.19 2 0 0
+first levText js.fn.20 1 0 0
+first radixOther js.fn.31 2 2 0
+first sortSuite js.fn.32 1 0 0
+first searchSuite js.fn.33 1 0 0
+first realInput js.fn.35 1 1 0
+first digestReal js.fn.36 1 0 0
+first transform js.fn.38 1 0 0
+first mainMixed js.fn.39 2 0 0
+second data js.fn.0 1 0 0
+second real js.fn.2 1 1 0
+second digest js.fn.8 1 0 0
+second unionFind js.fn.15 1 2 0
+second kadane js.fn.18 1 0 0
+second prefix js.fn.20 1 0 0
+second rle js.fn.23 1 0 0
+third numbers js.fn.0 1 0 0
+third bytes js.fn.1 1 0 0
+third digest js.fn.2 1 0 0
+third insertion js.fn.3 2 0 0
+third heapSort js.fn.4 1 0 0
+third shellSort js.fn.5 1 0 0
+third countingSort js.fn.6 1 0 0
+third nextGreater js.fn.9 1 0 0
+third majority js.fn.12 2 0 0
+third zFunction js.fn.13 1 0 0
+third manacher js.fn.14 2 0 0
+third palSubsequence js.fn.15 1 0 0
+third commonSubstring js.fn.16 1 0 0
+third coinChange js.fn.17 1 0 0
+third rodCut js.fn.18 2 0 0
+third endGame js.fn.20 1 2 0
+third prim js.fn.25 3 2 0
+third bellmanFord js.fn.26 2 2 0
+third sparseMin js.fn.29 1 2 0
+third main js.fn.31 8 0 0

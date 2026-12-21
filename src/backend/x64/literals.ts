@@ -107,9 +107,10 @@ export function emitNewObject(
     frame: LiteralFrame,
     op: Extract<Operation, { kind: "newObject" }>,
     site: string | undefined,
+    recordCapacity?:number,
 ): void {
     const { a, pointer } = frame,
-        capacity = Math.min(
+        capacity = recordCapacity ?? Math.min(
             Math.max(op.slots ?? 0, emptyLiteralCapacity),
             maxInlineCapacity,
         );
