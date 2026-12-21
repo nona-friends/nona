@@ -447,7 +447,8 @@ the generator selects `rt.invokeSite0Bare` through `rt.invokeSite4Bare`
 (#716, #800). For these calls the generator stages arguments in the normal caller area
 before entry, using the known slot or constant addresses. The descriptor
 still records every argument. The stub must not copy them a second time.
-Calls above four arguments keep descriptor-based staging.
+Calls above four arguments and non-nullary calls in the runtime prelude
+keep descriptor-based staging to bound the size of the linked image.
 The stub reads the signed callee and
 argument-area displacements directly and passes the implicit undefined
 receiver. It forwards the original descriptor in R11 to `rt.invokeFromSite`,

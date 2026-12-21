@@ -2134,8 +2134,11 @@ export function emitFunction(context: EmitContext, fn: FunctionIR): void {
                                 : undefined;
                         const callee = value(op.callee);
                         const bareSlot =
-                            op.receiver === undefined && !("rip" in callee);
-                        // The bare stub consumes the already staged argument vector.
+                            op.receiver === undefined &&
+                            !("rip" in callee) &&
+                            (!op.arguments.length ||
+                                !fn.id.startsWith("js.regexpVm."));
+
                         if (
                             bareSlot &&
                             !op.tail &&
