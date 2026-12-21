@@ -28,23 +28,14 @@ import type { Assembler } from "../backend/machine/context.js";
 /**
  * Inline caches for `object.name` reads.
  *
- * Without hidden classes, a named read is a walk: the key is checked, then
- * every object on the prototype chain has its property list scanned until
- * the key is found. For a method on a base class that is three lists and
- * about 140 instructions. The code generator gives every `object.name` read
- * whose name can only be a named property (cacheableName) a 152-byte record
- * in the data section, and rt.getPropertyCached remembers there which
- * property node answered the last read for which receiver.
+ * For each cacheable named read, rt.getPropertyCached uses a per-site
+ * record to avoid repeated prototype walks. Two inline shape/slot entries
+ * cache own data properties. Repeated misses at populated sites allocate
+ * six more entries (read-cache.ts). Dictionary receivers scan own keys first.
  *
- * Two inline shape/slot entries cover own data properties; repeated misses
- * at a populated site allocate six bounded tail entries (read-cache.ts).
- * Dictionary receivers scan their own list first. The inherited cache keeps
- * the node that a read ended at, keyed by the receiver's prototype:
- * every instance of a class shares one, so a method call site stays hot
- * across instances, and four entries cover a site that sees a few classes. A
- * hit needs no own property for the key, the cached prototype and the
- * current shape epoch. The node's value and attributes are read at hit
- * time, so writes to the property need no invalidation.
+ * Four inherited entries share nodes across instances by prototype. Hits
+ * require no own key, a matching prototype and the current shape epoch.
+ * Reading live node values and attributes keeps value writes visible.
  *
  * The shape epoch (rt.shapeEpoch) protects the chain above the receiver.
  * Every object that a cache fill walks through on the way to the holder is
