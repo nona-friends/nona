@@ -53,10 +53,18 @@ before writing the canonical group report. A failing case stays a failure.
 Reflect, ArrayBuffer, SharedArrayBuffer and JSON share setup, run in separate
 processes even after an earlier failure, and retain individual reports.
 
-The macOS and Windows ARM64 loaders retain platform probes and the isolated
-Windows oracle. Each platform runs its portable builtins inventory in two
-independent jobs, weighted by the full-stress profile. Other targets keep
-their existing loader suites.
+The Linux, macOS and Windows ARM64 loaders retain platform probes and the
+isolated Windows oracle. Each platform runs its portable builtins inventory
+in two independent jobs, weighted by the full-stress profile. The x64 loaders
+run builtins inline. The Linux x64 HTTP Agent tests have a dedicated hosted
+job and still run serially within it.
+
+The Promise, call, array pipeline and own-read workflows can run their Linux
+and Windows rows concurrently. Each comparison still measures both versions
+on one machine in its original order. The Promise correctness workflow uses
+three Test262 workers per VM and keeps Promise.any separate. A new PR revision
+supersedes older runs of these workflows for the same PR. Manual measurements
+use separate concurrency groups.
 
 ## Pull request admission
 
