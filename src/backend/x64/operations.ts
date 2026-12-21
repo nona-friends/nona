@@ -93,6 +93,7 @@ import {
     ClosureFlags as CF,
     callSiteDescriptor,
     callSiteStub,
+    unrolledArguments,
     closureStub,
     writeSiteEntry,
 } from "../../runtime/call-sites.js";
@@ -2138,6 +2139,18 @@ export function emitFunction(context: EmitContext, fn: FunctionIR): void {
                                 ? op.notCallableMessage
                                 : undefined;
                         const callee = value(op.callee);
+                        const bareSlot =
+                            op.receiver === undefined && !("rip" in callee);
+                        // The bare stub consumes the already staged argument vector.
+                        if (
+                            bareSlot &&
+                            !op.tail &&
+                            !construct &&
+                            op.arguments.length <= unrolledArguments
+                        )
+                            op.arguments.forEach((n, i) =>
+                                copy(stack(argsBase + 16 * i), value(n)),
+                            );
                         const { bytes, fixups } = callSiteDescriptor(
                             argsBase - frameBias,
                             callee,
@@ -2173,7 +2186,7 @@ export function emitFunction(context: EmitContext, fn: FunctionIR): void {
                                       ? "construct"
                                       : "invoke",
                                 op.arguments.length,
-                                op.receiver === undefined && !("rip" in callee),
+                                bareSlot,
                             ),
                         );
                     };
