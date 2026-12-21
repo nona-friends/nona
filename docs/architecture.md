@@ -200,7 +200,18 @@ on the admitted edge. The reducer sees the compacted index after filtering
 and the original index otherwise. A missing key, dynamic read, alias
 of the record, mutation, identity test, use of the
 intermediate array or effectful callback retains ordinary evaluation.
-Explicit `push` loops and arrays of preexisting objects remain generic.
+
+For explicit `rows.push({ key, id })` loops, [record sites](../src/backend/x64/record-sites.ts)
+share one immutable layout descriptor per ordered key sequence, including
+inlined producers. The literal allocator reserves exactly the inline fields
+and keeps a normal GC-managed object for each row. After argument evaluation,
+the emitter checks the intrinsic push function, array kind and resolved
+shape, then asks `rt.arraySetFast` to append at the current length. A miss
+uses the original call. Sorting and escaping references retain identity.
+Named reads in other functions can project a whole tagged Value at a fixed
+offset after a shape check. A same-shape mutation is visible on the next
+load. Other shapes, accessors and deleted fields use the property cache.
+This path never assumes immutable field values or elides an escaping object.
 
 No callback/type facts cross block boundaries. A callback established on only
 one branch, an intervening unknown call, a prototype write, or a species lookup
@@ -393,7 +404,13 @@ For example, in `a[row * 4 + i]` the inner guard checks the current row
 on each entry. The proof expires when that invocation ends.
 
 Within a block, copies, addition, subtraction and multiplication by constants
-can establish `slope * i + factor * invariant + offset`. A zero slope is
+can establish `slope * i + factor * invariant + offset`. Up to twelve
+descriptors can also include a second invariant with sign ±1, as in
+`row + i - width`. A separate form checks `i * stride` for an integral
+invariant stride in 1 through 2^17, keeping the product within ±2^52.
+For compound element assignments the checked clone can bypass the
+nullish-receiver branch and key conversion only for a proven fixed view
+and an integral key covered by the same guard. A zero slope is
 allowed only for reads, for example `weights[base]` alongside `data[i]`
 in a tile. The guard checks the coefficient's single-element span against
 the same byte and alias bounds as the varying accesses. The inner counter
@@ -421,7 +438,8 @@ and adds the view byte offset in 64 bits. It checks the exclusive byte end
 against the backing size. On the same backing buffer, intersecting byte
 intervals involving a write require identical element type, slope and low
 byte. With common counter endpoints this means identical addresses for each
-iteration. Read-only overlaps are allowed. Interleaved but disjoint elements
+iteration. With multiple written descriptors even identical overlapping
+spans involving a write are rejected. Read-only overlaps are allowed. Interleaved but disjoint elements
 whose enclosing spans intersect can conservatively fall back. This test
 does not authorize reordering effects within an iteration.
 
@@ -524,9 +542,15 @@ On x64 the register planner passes the successful edge of
 `rt.typedLoopGuard` and its induction slot to
 [`packed-loops.ts`](../src/backend/x64/packed-loops.ts). The planner
 matches the header and a single unit update by binding, follows a straight
-chain of blocks back to that header, and rejects handlers and any other
-written slot live at the header. Only one store is allowed. Every view is
-invariant, with a checked unit-slope access and constant displacement.
+chain of blocks back to that header and rejects handlers. It strip-mines
+the innermost loop into full vector chunks and a scalar remainder. Adjacent
+stencil taps share row pointers. A dynamic coefficient stride must be one
+for packed execution. Larger checked strides use scalar loads.
+Up to four independent outputs are staged before writing any of them.
+Alternatively a single loop-carried Number sum can consume four packed
+contributions in original iteration order, including descending traversal.
+The planner rejects other carried values and reads after a write to the
+same descriptor.
 The [affine guard](#affine-typed-array-loops-782) establishes complete spans
 and independence before entry. Identical lane aliases are safe because
 every chunk reads all operands before its store.
@@ -535,15 +559,16 @@ The prefix checks integral int32 endpoints and element kinds. It uses the
 same exact interval operations as scalar narrowing, with signed zero
 discarded only where word semantics permit it. A bounded expression tree
 may contain `selectNumber`. A failed proof, excessive register demand or
-more than four views leaves the scalar implementation in place. The
+more than six independent address streams leaves the scalar implementation in place. The
 [SIMD reference](simd.md#automatic-vectorization-of-typed-loops) lists
 supported operations and CPU dispatch checks.
 
 The frame is current at dispatch. The probe saves RBX across CPUID and
 restores it on both outcomes. Raw pointers and volatile YMM0–YMM5 live
-only in a call-free, allocation-free region. After the last whole chunk,
-`vzeroupper` precedes scalar SSE instructions and the only frame update
-is the Number payload of the next counter. The normal register entry
+only in a call-free, allocation-free region. The outgoing guard argument
+area doubles as scratch for staged results and extra stream pointers.
+The prefix writes only the counter and optional sum back to live slots.
+After the final `vzeroupper` the normal register entry
 reloads it and handles the tail, exit, polls and GC stress. A failed
 feature or lane check reaches that entry without advancing the counter.
 The outer guard still selects the generic loop on unsupported data.
@@ -560,6 +585,8 @@ for different element kinds. They give no execution frequency or speed
 guarantee. On hosted AVX2 Linux the [gate](../bench/fast6/compare.py) also
 uses the ELF symbol map and listing offsets to trace the untimed probe.
 It checks the ordered packed stores and scalar iterations for each call.
+Each suite ELF also runs once per algorithm with one-shot breakpoints
+checking the [required execution paths](../bench/fast6/compare.py).
 The [timed suites](../bench/fast6/README.md#protocol) run without a debugger.
 
 ### Inlining budgets and measured effect

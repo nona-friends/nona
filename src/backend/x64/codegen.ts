@@ -1,4 +1,4 @@
-import {recordSites} from "./record-sites.js";
+import { recordSites } from "./record-sites.js";
 import { addReadCacheReport } from "./read-cache-report.js";
 import type { ReadCacheOptions } from "../../runtime/read-cache-layout.js";
 import { createAssembler, currentNativeTarget } from "../machine/context.js";

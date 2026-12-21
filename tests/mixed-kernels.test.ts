@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { compile, compileToIR } from "../src/compiler.js";
@@ -182,14 +182,21 @@ test("782: actual guard rejects overlapping heap writes and checks the fixed coe
     const result = runTypedBoundsFixture(`
 function heap(a,b,i){return probeRanges(558,i,0,a,b,1,0,a,1,0,0,0,1,b,1,0,0,0,1)}
 function tile(a,b,k){return probeRanges(544,0,4,a,b,1,0,a,1,0,0,0,1,b,0,0,k,1,0)}
+function scale(a,n,k){return probeRanges(65808,0,n,a,1,0,a,2147483647,0,0,0,0,0,0,k)}
+function taps(a,x,y){return probeRanges(65808,0,4,a,1,0,a,1,0,x,1,0,y,-1,0)}
+function outputs(a,b){return probeRanges(131616,0,4,a,b,1,0,a,1,0,0,0,1,b,1,0,0,0,1)}
 const all=new Uint8Array(8),a=all.subarray(0,4),b=all.subarray(4);
 console.log(heap(a,b,3),heap(a,b,4),heap(a,a,3),heap(a,all.subarray(1),3));
 console.log(tile(a,b,3),tile(a,b,4),tile(a,b,-1),tile(a,a,2),tile(a,all,4));
+console.log(scale(all,4,2),scale(all,4,3),scale(a,1,131072),scale(a,1,131073),scale(a,1,0.5));
+console.log(taps(all,6,2),taps(all,7,2),taps(all,0,1),taps(all,2,"2"));
+console.log(outputs(a,b),outputs(a,a),outputs(a,all.subarray(2)));
 `);
     assert.equal(result.status, 0, result.stderr.toString());
     assert.equal(
         result.stdout.toString(),
-        "true false false false\ntrue false false false true\n",
+        "true false false false\ntrue false false false true\n" +
+            "true false true false false\ntrue false false false\ntrue false false\n",
     );
 });
 
@@ -236,50 +243,91 @@ console.log(calls)
     assert.equal(native.stdout, runOracle(source).stdout);
 });
 
-function suiteFunctions(group:string, ...names:string[]){
-    const src=readFileSync("bench/fast6/"+group+"/suite.js","utf8");
-    return names.map(name=>{
-        const start=src.indexOf("function "+name+"(");
-        assert.ok(start>=0);
-        return src.slice(start,src.indexOf("\n}",start)+2);
-    }).join("\n");
+function suiteFunctions(group: string, ...names: string[]) {
+    const src = readFileSync("bench/fast6/" + group + "/suite.js", "utf8");
+    return names
+        .map((name) => {
+            const start = src.indexOf("function " + name + "(");
+            assert.ok(start >= 0);
+            return src.slice(start, src.indexOf("\n}", start) + 2);
+        })
+        .join("\n");
 }
 
-const producers=suiteFunctions("first","records","edges","searchItem","quickItem")+
-suiteFunctions("second","items","pairs","bag");
-const numerical=suiteFunctions("first","convolution","convolutionReal","multiply","multiplyReal","fft")+
-`function widen(a,b,n){for(let i=0;i<n;i++)b[i]=a[i]/4}
+const producers =
+    suiteFunctions("first", "records", "edges", "searchItem", "quickItem") +
+    suiteFunctions("second", "items", "pairs", "bag");
+const numerical =
+    suiteFunctions(
+        "first",
+        "convolution",
+        "convolutionReal",
+        "multiply",
+        "multiplyReal",
+        "fft",
+    ) +
+    `function widen(a,b,n){for(let i=0;i<n;i++)b[i]=a[i]/4}
 function total(a,b,n){let s=0; for(let j=0;j<n;j++)s+=a[j]*b[j];return s}
 function split(a,b,n){for(let i=0;i<n;i++){let x=a[i], y=b[i];a[i]=x+y;b[i]=x-y}}`;
 
-test("782: production push layouts, field reads and numerical tiles reach native code",()=>{
-    const source=producers+numerical;
-    const {functions}=compileToIR(source);
-    const result=compile(source,{fileName:"/kernel.js",target:"linux-x64",printAsm:true});
+test("782: production push layouts, field reads and numerical tiles reach native code", () => {
+    const source = producers + numerical;
+    const { functions } = compileToIR(source);
+    const result = compile(source, {
+        fileName: "/kernel.js",
+        target: "linux-x64",
+        printAsm: true,
+    });
     assert.ok(result.ok);
-    const code=(name:string)=>{
-        const f=functions.find(f=>f.name===name)!;
-        return result.assembly!.split(f.id+":\n")[1]!.split(f.id+".end:")[0]!;
+    const code = (name: string) => {
+        const f = functions.find((f) => f.name === name)!;
+        return result
+            .assembly!.split(f.id + ":\n")[1]!
+            .split(f.id + ".end:")[0]!;
     };
-    for(const name of ["records","edges","items","pairs"]){
-        assert.match(code(name),/rt\.arrayPush\.fn[\s\S]*call rt\.arraySetFast[\s\S]*recordAppend/);
+    for (const name of ["records", "edges", "items", "pairs"]) {
+        assert.match(
+            code(name),
+            /rt\.arrayPush\.fn[\s\S]*call rt\.arraySetFast[\s\S]*recordAppend/,
+        );
     }
-    for(const name of ["quickItem","searchItem","bag"])assert.match(code(name),/recordProject[\s\S]*rt\.icGet/);
-    for(const name of ["multiply","multiplyReal","total"]){
-        assert.match(code(name),/vcvtdq2pd [\s\S]*vmulpd [\s\S]*(?:addsd .*\n.*){4}/);
+    for (const name of ["quickItem", "searchItem", "bag"])
+        assert.match(code(name), /recordProject[\s\S]*rt\.icGet/);
+    // Both producers have the same ordered keys. A producer that runs
+    // only in an inlined copy must resolve the consumer's descriptor too.
+    const layout = (name: string) =>
+        code(name).match(/record\.layout\.\d+/)?.[0];
+    assert.ok(layout("records"));
+    assert.equal(layout("records"), layout("items"));
+    assert.equal(layout("items"), layout("searchItem"));
+    assert.notEqual(layout("edges"), layout("records"));
+    for (const name of ["multiply", "multiplyReal", "total"]) {
+        assert.match(
+            code(name),
+            /vcvtdq2pd [\s\S]*vmulpd [\s\S]*(?:addsd .*\n.*){4}/,
+        );
     }
-    assert.match(code("widen"),/vcvtdq2pd [\s\S]*vdivpd/);
-    assert.match(code("convolution"),/vpmulld [\s\S]*vpsravd/);
-    assert.match(code("convolutionReal"),/vmulpd [\s\S]*vaddpd [\s\S]*vdivpd/);
-    for(const name of ["fft","split"]){
-        const tile=code(name).split("vzeroupper")[0]!;
-        assert.match(tile,/call rt\.typedLoopGuard[\s\S]*vsubpd|call rt\.typedLoopGuard[\s\S]*vpsubd/);
-        assert.ok((tile.match(/vmovdqu \[r(?!bp)/g)??[]).length>=(name==="fft"?4:2));
+    assert.match(code("widen"), /vcvtdq2pd [\s\S]*vdivpd/);
+    assert.match(code("convolution"), /vpmulld [\s\S]*vpsravd/);
+    assert.match(code("convolutionReal"), /vmulpd [\s\S]*vaddpd [\s\S]*vdivpd/);
+    for (const name of ["fft", "split"]) {
+        const tile = code(name).split("vzeroupper")[0]!;
+        assert.match(
+            tile,
+            /call rt\.typedLoopGuard[\s\S]*vsubpd|call rt\.typedLoopGuard[\s\S]*vpsubd/,
+        );
+        assert.ok(
+            (tile.match(/vmovdqu \[r(?!bp)/g) ?? []).length >=
+                (name === "fft" ? 4 : 2),
+        );
     }
 });
 
-test("782: pushed records and tiled reductions preserve escapes, mutations and scalar misses",()=>{
-    const source=producers+numerical+`
+test("782: pushed records and tiled reductions preserve escapes, mutations and scalar misses", () => {
+    const source =
+        producers +
+        numerical +
+        `
 const a=records([4,1,3,2]), saved=a[0];
 quickItem(a,0,3);
 console.log(saved===a[3],a[0].key,a[3].id,searchItem(a,items([1,3,8])).join());
@@ -310,9 +358,8 @@ fft(r,v,w,z,16);console.log(r.join(),v.join());
 split(r,v,13);console.log(r.join(),v.join());
 console.log(total([2,3,4,5],[1,1,1,1],4));
 `;
-    const expected=runOracle(source).stdout;
-    const run=runOnHost(source,{gcStress:true});
-    assert.equal(run.status,0,run.stderr);
-    assert.equal(run.stdout,expected);
+    const expected = runOracle(source).stdout;
+    const run = runOnHost(source, { gcStress: true });
+    assert.equal(run.status, 0, run.stderr);
+    assert.equal(run.stdout, expected);
 });
-

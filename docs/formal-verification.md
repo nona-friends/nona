@@ -715,8 +715,9 @@ The [heap-path guard](architecture.md#heap-paths-and-fixed-width-string-keys-782
 uses the same `byte_span` premises for an inclusive envelope. The affine
 tile coefficient uses a singleton span. Neither the parent recurrence nor
 its shift bounds follow from `unit_step_int32`. No Lean statement changes.
-The callback projection, packed string comparison and these induction
-extensions rely on [production regressions](../tests/mixed-kernels.test.ts)
+Callback and pushed-record projection, packed string comparison, two-base
+indices, guarded dynamic strides, multi-output tiles and ordered vector
+reductions rely on [production regressions](../tests/mixed-kernels.test.ts)
 and are outside the checked model.
 
 The [scalar extension](architecture.md#guarded-scalar-arithmetic-and-selection-782)

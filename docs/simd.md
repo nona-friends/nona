@@ -39,12 +39,19 @@ consumers. Double operations retain the source expression tree without
 contraction or reassociation. An unordered comparison picks the false arm.
 Selections preserve the chosen bits, including signed zero.
 
+An additional widening path reads four signed Int32 values using
+`vcvtdq2pd` for double arithmetic, Float64 stores or ordered sums.
+Multi-output loops stage all results before storing. Reductions use
+scalar additions in source order after computing contributions in parallel.
+Word kernels also support arithmetic right shift by a constant.
+
 Only complete chunks run. A descending chunk begins in memory at the lowest
-index of that chunk and successive chunks move down by 32 bytes. Zero or
+index of that chunk. Each stream advances by 32 bytes per chunk
+(16 for widening loads) in traversal order. Zero or
 short trips and residual lanes use the original scalar test. The
 [planner and guard requirements](architecture.md#packed-loop-prefixes-782)
-exclude reductions, possible cross-iteration writes, unsupported strides,
-mixed layouts, shared or resizable storage and observable side effects.
+exclude dependent stores, other reductions, unsupported strides and mixed
+layouts, shared or resizable storage and observable side effects.
 See the [machine tests](../tests/simd.test.ts), [native and cross-target
 checks](../tests/register-loops.test.ts) and [hosted probes](../tests/probes/platform-probes.ts).
 

@@ -216,9 +216,9 @@ export function exactInterval(
 export interface AffineIndex extends IntegerInterval {
     slope: number;
     invariant?: number;
-    second?:number;
-    sign?:number;
-    strideSlot?:number;
+    second?: number;
+    sign?: number;
+    strideSlot?: number;
     factor: number;
     offset: number;
 }
@@ -263,18 +263,30 @@ export function transferIndex(
     if (op.kind !== "binary") return;
     let x = get(op.left),
         y = get(op.right);
-    if (!x || !y || x.strideSlot!==undefined || y.strideSlot!==undefined) return;
+    if (!x || !y || x.strideSlot !== undefined || y.strideSlot !== undefined)
+        return;
     // A pure counter times a dynamic coefficient. The range guard
-    // requires 1..65535, keeping the product below 2^51.
-    if(op.operator==="*" && (x===counterIndex || y===counterIndex)){
-        const scale=x===counterIndex?y:x;
-        if(scale.invariant!==undefined && scale.factor===1 && scale.second===undefined && !scale.slope && !scale.offset)
-            return {...counterIndex,strideSlot:scale.invariant,min:-(2**51),max:2**51};
+    // requires 1..2^17, keeping the product within ±2^52.
+    if (op.operator === "*" && (x === counterIndex || y === counterIndex)) {
+        const scale = x === counterIndex ? y : x;
+        if (
+            scale.invariant !== undefined &&
+            scale.factor === 1 &&
+            scale.second === undefined &&
+            !scale.slope &&
+            !scale.offset
+        )
+            return {
+                ...counterIndex,
+                strideSlot: scale.invariant,
+                min: -(2 ** 52),
+                max: 2 ** 52,
+            };
     }
     const bounds = exactInterval(op.operator, x, y);
     if (!bounds) return;
     if (op.operator === "*") {
-        if(x.second!==undefined || y.second!==undefined) return;
+        if (x.second !== undefined || y.second !== undefined) return;
         if (x.min === x.max && x.invariant === undefined) [x, y] = [y, x];
         if (y.min !== y.max || y.invariant !== undefined) return;
         const k = y.min;
@@ -287,17 +299,24 @@ export function transferIndex(
         };
     } else if (op.operator === "+" || op.operator === "-") {
         const k = op.operator === "+" ? 1 : -1;
-        const distinct=x.invariant!==undefined && y.invariant!==undefined && x.invariant!==y.invariant;
-        if(y.second!==undefined || (x.second!==undefined && y.invariant!==undefined)) return;
-        if(distinct && Math.abs(y.factor)!==1) return;
+        const distinct =
+            x.invariant !== undefined &&
+            y.invariant !== undefined &&
+            x.invariant !== y.invariant;
+        if (
+            y.second !== undefined ||
+            (x.second !== undefined && y.invariant !== undefined)
+        )
+            return;
+        if (distinct && Math.abs(y.factor) !== 1) return;
         // Do not cancel a binding out of the descriptor. It must
         // still be checked as a Number before removing its coercions.
         return {
-            second:distinct?y.invariant:x.second,
-            sign:distinct?k*y.factor:x.sign,
+            second: distinct ? y.invariant : x.second,
+            sign: distinct ? k * y.factor : x.sign,
             slope: x.slope + k * y.slope,
             invariant: x.invariant ?? y.invariant,
-            factor: distinct?x.factor:x.factor + k * y.factor,
+            factor: distinct ? x.factor : x.factor + k * y.factor,
             offset: x.offset + k * y.offset,
             ...bounds,
         };

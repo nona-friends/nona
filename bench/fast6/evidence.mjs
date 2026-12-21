@@ -8,7 +8,7 @@ const [fileName, binary, mode] = process.argv.slice(2);
 const target = "linux-x64";
 const source = readFileSync(fileName, "utf8");
 const mapFile = binary + ".map.json";
-if (mode === "--probe") process.env.NONA_ELF_MAP = mapFile;
+process.env.NONA_ELF_MAP = mapFile;
 const result = compile(source, { fileName, target, printAsm: true });
 if (!result.ok) throw new Error(JSON.stringify(result.diagnostics));
 const { assembly, image } = result;
@@ -52,7 +52,7 @@ const sites = functions.map((f) => {
     if (packed) {
         assert.match(
             code,
-            /call rt\.typedLoopGuard[\s\S]*cpuid[\s\S]*xgetbv[\s\S]*cpuid[\s\S]*vmovdqu \[r\d+\], ymm0[\s\S]*vzeroupper/,
+            /call rt\.typedLoopGuard[\s\S]*cpuid[\s\S]*xgetbv[\s\S]*cpuid[\s\S]*vmovdqu \[r(?:\d+|bp[^\]]*|[acd]x)\], ymm0[\s\S]*vzeroupper/,
         );
     }
     return { id: f.id, name: f.name, guards: calls, packed };
@@ -124,8 +124,8 @@ function checkVersions(name, symbols) {
     return { ...fast, code };
 }
 
+const symbols = JSON.parse(readFileSync(mapFile, "utf8"));
 if (mode === "--probe") {
-    const symbols = JSON.parse(readFileSync(mapFile, "utf8"));
     const words = checkVersions("remap", symbols);
     assert.deepEqual(words.loop.integerViews, [0]);
     const product = words.ops.find(
@@ -152,5 +152,42 @@ if (mode === "--probe") {
     );
     assert.match(clip.code, /vpcmpgtd [\s\S]*vpblendvb/);
     assert.match(clip.code, /vcmppd [\s\S]*vpblendvb/);
+} else {
+    // Observe completed prefixes, not entry stubs that may branch to a
+    // tail. Record sites are past the append/shape checks. The block after
+    // a successful header comparison proves a nonempty guarded scalar loop.
+    for (const f of functions) {
+        if (!f.name || f.id === "js.main") continue;
+        const code = listing.get(f.id);
+        const event = (label, kind) =>
+            watch(symbols[label], f.name + "." + kind);
+        event(f.id + ".block." + f.blocks[0].id, "entry");
+        let packed = 0;
+        for (const [, label, kind] of code.matchAll(
+            /^(\S+\$(packedWord|packedDouble|packedWiden|recordAppend|recordProject)\$\d+):$/gm,
+        )) {
+            if (kind.startsWith("packed")) packed++;
+            event(label, kind);
+        }
+        assert.equal(packed, sites.find((s) => s.id === f.id).packed);
+        for (const block of guards(f)) {
+            const edge = block.terminator;
+            assert.equal(edge.kind, "branch");
+            const header = f.blocks.find((b) => b.id === edge.yes);
+            assert.equal(header.terminator.kind, "branch");
+            const body = f.id + ".block." + header.terminator.yes;
+            for (const suffix of ["", ".r", ".generic"]) {
+                if (body + suffix in symbols) event(body + suffix, "guarded");
+            }
+            const entry = f.id + ".block." + edge.yes;
+            const prefix = code
+                .split(entry + ":\n")[1]
+                .split(entry + ".r:\n")[0];
+            event(
+                f.id + ".block." + edge.no,
+                prefix.includes("vzeroupper") ? "packedMiss" : "fallback",
+            );
+        }
+    }
 }
 console.log(JSON.stringify({ sha256: digest, sites, breakpoints }));

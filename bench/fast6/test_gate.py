@@ -22,17 +22,27 @@ def trace_output():
                    for _, events in compare.PROBE_CALLS for event in events)
 
 
+SUITE_POINTS = {str(i): event for i, event in enumerate(sorted({
+    event for name in compare.CASES for event in compare.required_events(name)
+}), 1000)}
+SUITE_POINTS["999"] = "multiply.packedMiss"
+
+
 def compile_stub(cmd, **kwargs):
     if cmd[0] == "gdb":
+        if cmd[-1] in compare.CASES:
+            events = compare.required_events(cmd[-1])
+            output = "".join(f"NONA_PC={pc}\n" for pc, event in SUITE_POINTS.items()
+                             if event in events)
+            return subprocess.CompletedProcess(cmd, 0, output.encode(), b"")
         return subprocess.CompletedProcess(cmd, 0, trace_output().encode(), b"")
     if cmd[0] == "node" and cmd[1] == str(compare.EVIDENCE):
         target = Path(cmd[3])
         target.with_suffix(".asm").write_bytes(b"listing")
         target.with_suffix(".ir.json").write_bytes(b"[]")
         evidence = dict(sha256=compare.sha256(target), sites=[dict(guards=1, packed=1)])
-        if "--probe" in cmd:
-            evidence["breakpoints"] = POINTS
-            target.with_suffix(".map.json").write_bytes(b"{}")
+        evidence["breakpoints"] = POINTS if "--probe" in cmd else SUITE_POINTS
+        target.with_suffix(".map.json").write_bytes(b"{}")
         return subprocess.CompletedProcess(cmd, 0, json.dumps(evidence).encode())
     if "-o" in cmd:
         Path(cmd[cmd.index("-o")+1]).write_bytes(b"binary")
@@ -249,6 +259,32 @@ class Gate(unittest.TestCase):
             with self.assertRaises(ValueError):
                 compare.check_probe(out, log)
 
+    def test_suite_fallback_fails_with_passing_probe_and_matching_samples(self):
+        self.assertEqual(compare.SCALAR_ONLY ^ set(compare.PACKED), set(compare.CASES))
+        with tempfile.TemporaryDirectory(dir=compare.ROOT) as folder, \
+                patch("compare.verify_native"), patch("compare.subprocess.run", side_effect=compile_stub):
+            out = Path(folder)
+            compare.run_probe(out, {})
+            build = {"emission": {"breakpoints": SUITE_POINTS}}
+            for name, missing in [("matrix", "multiply.packedWiden"), ("window", "real.packedWiden"),
+                                  ("quick", "quickItem.recordProject"), ("sieve", "sieveWide.guarded")]:
+                row = fixture(name)
+                self.assertTrue(compare.assess(row)[1])
+                compare.suite_trace(out, row, build)
+                trace = row["trace"]
+                self.assertEqual(trace["command"][-3:], [
+                    str(out / (row["group"] + "-js")), str(compare.ROOT / row["group"] / "suite.js"), name])
+                # A successful prefix on one invocation cannot hide guard
+                # rejection on the next, or packed code on a scalar-only row.
+                original = trace["stdout"]
+                trace["stdout"] += "NONA_PC=999\n"
+                with self.assertRaisesRegex(ValueError, "unexpected native dispatch"):
+                    compare.suite_trace(out, row, build, replay=True)
+                pc = next(pc for pc, event in SUITE_POINTS.items() if event == missing)
+                trace["stdout"] = original.replace(f"NONA_PC={pc}\n", "")
+                with self.assertRaisesRegex(ValueError, "unexpected native dispatch"):
+                    compare.suite_trace(out, row, build, replay=True)
+
     def test_saved_report_rejects_substitutions(self):
         with tempfile.TemporaryDirectory(dir=compare.ROOT) as folder, \
                 patch("compare.verify_native"), patch("compare.platform.platform", return_value="host"), \
@@ -264,6 +300,8 @@ class Gate(unittest.TestCase):
             for group in compare.GROUPS:
                 builds = report["builds"][group] = {}
                 report["commands"][group] = compare.compile_group(group, out, builds)
+            for row in report["rows"]:
+                compare.suite_trace(out, row, report["builds"][row["group"]]["Nona"])
             path = out / "report.json"
             with patch("compare.REPO", out):
                 for file in ("dist/cli.js", "dist/src/cli.js", "dist/src/compiler.js"):
@@ -286,6 +324,10 @@ class Gate(unittest.TestCase):
                     (report["probe"]["trace"], "stdout", trace_output().replace("NONA_PC=300", "NONA_PC=500")),
                     (report["probe"]["emission"], "breakpoints", {}),
                     (report["probe"], "passed", False),
+                    (report["rows"][0], "trace", None),
+                    (report["rows"][4]["trace"], "stdout", ""),
+                    (report["rows"][4]["trace"], "policy", "scalar-only"),
+                    (report["rows"][4]["trace"], "returncode", 1),
                     (report["rows"][0], "status", "skipped"),
                 ):
                     previous = target[key]
@@ -296,7 +338,7 @@ class Gate(unittest.TestCase):
                     target[key] = previous
                 compare.checkpoint(report, out)
                 for file in ("first-js.asm", "second-js.ir.json", "probe.asm", "probe.map.json",
-                             "probe.gdb.txt", "dist/src/compiler.js"):
+                             "first-js.map.json", "fft.gdb.txt", "probe.gdb.txt", "dist/src/compiler.js"):
                     original = (out / file).read_bytes()
                     (out / file).write_bytes(b"substituted")
                     with self.assertRaises(ValueError):

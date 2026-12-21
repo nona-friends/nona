@@ -88,10 +88,27 @@ Missing, extra or reordered events fail the gate even if stdout matches.
 
 CI retains `probe.gdb.txt` and the raw GDB command, output and exit status
 under `probe.trace` in `report.json`. Map the recorded `NONA_PC` addresses
-through `probe.emission.breakpoints`. This evidence covers the probe calls
-only. The timed CLI binaries run without instrumentation. In particular,
-the second suite's `real` uses mixed views and cannot take a homogeneous
-packed path.
+through `probe.emission.breakpoints`.
+
+Every algorithm also gets an untimed GDB run of the exact CLI executable
+with its measured arguments. One-shot breakpoints record completed packed
+prefixes, original loop entry on a rejected packed guard, and selected
+guarded scalar iterations, record appends and projections. The timing runs
+have no debugger or instrumentation. Each row retains the command, required
+events, output and exit code in `trace`. Replay checks those events against
+the suite map, `<algorithm>.gdb.txt` and the independent expectations in
+[`compare.py`](compare.py). Breakpoints establish path coverage, not counts
+or the fraction of time spent on a path.
+
+`PACKED` requires specific word, double or widening paths on 16 rows.
+For example, `matrix` must reach both dot products and the input conversion.
+The second suite's `real` must widen Int32 loads for Float64 output.
+`SCALAR_ONLY` explicitly lists the other 34 rows. These include record
+sorting and traversal, dependent updates and control-heavy loops. The
+guarded copy of `commonSubstring` must decline overlapping DP accesses.
+In rows without an eligible kernel, a function-body hit checks dispatch.
+Unexpected packed paths, missing required hits or a rejected packed guard
+fail the comparison even when the separate probe and all outputs pass.
 
 To reproduce the untimed checks alone after building, run
 
@@ -101,6 +118,11 @@ mkdir -p work/fast6-probe
 ```
 
 ## Observations
+
+After the pushed-record and numerical loop changes, the Windows x64
+cross-build check reproduced the Linux CLI images with 30, 8 and 34
+guards and 24, 4 and 10 packed paths respectively. These are static counts.
+They include alternative lane types at the same source loop.
 
 With compiler revision `0cb0dcdd6fe2193b04caff2494a9ab1f12184db0` on
 Windows x64 (Node 22.22.3), the Linux x64 cross-builds reproduced all

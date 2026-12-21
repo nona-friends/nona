@@ -2,8 +2,9 @@
 
 ## Unreleased
 
-- Vectorize independent typed array loops on AVX2-capable x64 systems
-  with checked scalar fallback and ordered floating-point operations
+- Vectorize independent typed array loops, stencil and butterfly tiles,
+  widening loads and ordered sums on AVX2-capable x64 systems
+  with checked scalar fallback. Share guarded layouts for pushed records
   ([#782](https://github.com/nona-friends/nona/issues/782)).
 
 - Stream eligible numeric and record-building array maps into reductions,
@@ -23,8 +24,8 @@
 - Compare [native Nona](bench/fast6/README.md) against Rust and C++ on 50
   mixed workloads in hosted CI. Each median must meet the 1.5× limit against
   both baselines. Retain the CLI executables, optimized IR and assembly,
-  require byte-identical diagnostic builds and trace packed stores and
-  scalar fallbacks in an untimed probe checked against Node. The experimental
+  require byte-identical diagnostic builds and trace each workload's
+  expected paths alongside an untimed probe checked against Node. The experimental
   Fast 6 comparison runs separately
   ([#782](https://github.com/nona-friends/nona/issues/782)).
 

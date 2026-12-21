@@ -1,5 +1,8 @@
 import {
-    counterIndex,invariantIndex,transferIndex,type AffineIndex,
+    counterIndex,
+    invariantIndex,
+    transferIndex,
+    type AffineIndex,
     exactInterval,
     isInt32,
     matchCounter,
@@ -37,20 +40,20 @@ interface Kernel {
     bound: Bound;
     descending: boolean;
     inclusive: boolean;
-    adjustment:number;
-    reduction?:{slot:number; result:Expression};
-    outputs:{store:Access;result:Expression}[];
-    streams:Stream[];
-    addresses:Map<Access,Stream>;
+    adjustment: number;
+    reduction?: { slot: number; result: Expression };
+    outputs: { store: Access; result: Expression }[];
+    streams: Stream[];
+    addresses: Map<Access, Stream>;
     selection: boolean;
 }
 interface Stream {
-    object:number;
-    index:AffineIndex;
-    base?:Reg;
-    spill:number;
-    read:boolean;
-    written:boolean;
+    object: number;
+    index: AffineIndex;
+    base?: Reg;
+    spill: number;
+    read: boolean;
+    written: boolean;
 }
 const bases: Reg[] = ["r10", "r11", "rcx", "rdx"];
 
@@ -81,11 +84,14 @@ export function planPackedLoop(
     const test = matchCounter(head, loop.members, defs);
     if (!test || test.slot !== guardedCounter) return;
     const { slot: counter, operator } = test;
-    const carried=[...defs.keys()].filter(slot=>slot!==counter && isLive(live,slot,floor));
-    if(carried.length>1)return;
+    const carried = [...defs.keys()].filter(
+        (slot) => slot !== counter && isLive(live, slot, floor),
+    );
+    if (carried.length > 1) return;
     const descending = operator === ">" || operator === ">=";
     const boundOp = defs.get(test.bound)?.[0];
-    let bound: Bound,adjustment=0;
+    let bound: Bound,
+        adjustment = 0;
     if (!boundOp) bound = { slot: test.bound };
     else if (boundOp.kind === "constant" && isInt32(boundOp.value))
         bound = { constant: boundOp.value };
@@ -95,11 +101,15 @@ export function planPackedLoop(
         !defs.has(boundOp.object)
     )
         bound = { lengthOf: boundOp.object };
-    else if(boundOp.kind==="binary" && !defs.has(boundOp.left) && ["+","-"].includes(boundOp.operator)){
-        const offset=defs.get(boundOp.right)?.[0];
-        if(offset?.kind!=="constant" || !isInt32(offset.value))return;
-        bound={slot:boundOp.left};
-        adjustment=boundOp.operator==="+"?offset.value:-offset.value;
+    else if (
+        boundOp.kind === "binary" &&
+        !defs.has(boundOp.left) &&
+        ["+", "-"].includes(boundOp.operator)
+    ) {
+        const offset = defs.get(boundOp.right)?.[0];
+        if (offset?.kind !== "constant" || !isInt32(offset.value)) return;
+        bound = { slot: boundOp.left };
+        adjustment = boundOp.operator === "+" ? offset.value : -offset.value;
     } else return;
     if (
         head.operations.some(
@@ -132,43 +142,79 @@ export function planPackedLoop(
     )
         return;
 
-    const streams:Stream[]=[],addresses=new Map<Access,Stream>();
+    const streams: Stream[] = [],
+        addresses = new Map<Access, Stream>();
     const values = new Map<number, Expression>();
-    const outputs:Kernel["outputs"]=[];
-    const written=new Set<number>();
-    let reduction:Kernel["reduction"],selection=false;
+    const outputs: Kernel["outputs"] = [];
+    const written = new Set<number>();
+    let reduction: Kernel["reduction"],
+        selection = false;
     // Reconstruct the checked indices after slot renaming and inlining.
     // Adjacent stencil taps share a moving base and differ by displacement.
-    const facts=new Map<number,AffineIndex>();
-    const get=(slot:number)=>slot===counter?counterIndex:!defs.has(slot)?invariantIndex(slot):facts.get(slot);
+    const facts = new Map<number, AffineIndex>();
+    const get = (slot: number) =>
+        slot === counter
+            ? counterIndex
+            : !defs.has(slot)
+              ? invariantIndex(slot)
+              : facts.get(slot);
     for (const op of body) {
-        const fact=transferIndex(op,get);
-        if(fact && "dest" in op)facts.set(op.dest,fact);
+        const fact = transferIndex(op, get);
+        if (fact && "dest" in op) facts.set(op.dest, fact);
         if (op.kind === "property" || op.kind === "setProperty") {
-            const x=op.typedAccess,index=get(op.key);
-            if(!op.unchecked || !x || x.heapPath || !index || index.slope!==1 ||
-                index.factor!==x.factor || index.offset!==x.offset || !isInt32(index.offset*8) ||
-                ![0,1].includes(index.factor) || defs.has(op.object) || written.has(x.descriptor))return;
-            let stream=streams.find(s=>s.object===op.object &&
-                s.index.invariant===index.invariant && s.index.factor===index.factor &&
-                s.index.second===index.second && s.index.sign===index.sign && s.index.strideSlot===index.strideSlot);
-            if(!stream){
-                if(streams.length>=6)return;
-                stream={object:op.object,index,base:bases[streams.length],spill:128+8*streams.length,read:false,written:false};
+            const x = op.typedAccess,
+                index = get(op.key);
+            if (
+                !op.unchecked ||
+                !x ||
+                x.heapPath ||
+                !index ||
+                index.slope !== 1 ||
+                index.factor !== x.factor ||
+                index.offset !== x.offset ||
+                !isInt32(index.offset * 8) ||
+                ![0, 1].includes(index.factor) ||
+                defs.has(op.object) ||
+                written.has(x.descriptor)
+            )
+                return;
+            let stream = streams.find(
+                (s) =>
+                    s.object === op.object &&
+                    s.index.invariant === index.invariant &&
+                    s.index.factor === index.factor &&
+                    s.index.second === index.second &&
+                    s.index.sign === index.sign &&
+                    s.index.strideSlot === index.strideSlot,
+            );
+            if (!stream) {
+                if (streams.length >= 6) return;
+                stream = {
+                    object: op.object,
+                    index,
+                    base: bases[streams.length],
+                    spill: 128 + 8 * streams.length,
+                    read: false,
+                    written: false,
+                };
                 streams.push(stream);
             }
-            addresses.set(op,stream);
-            if(op.kind==="property"){
-                stream.read=true;
-                values.set(op.dest,{kind:"load",access:op});
-            }else{
-                const result=values.get(op.source);
-                if(!result || outputs.length>=4)return;
-                stream.written=true;
+            addresses.set(op, stream);
+            if (op.kind === "property") {
+                stream.read = true;
+                values.set(op.dest, { kind: "load", access: op });
+            } else {
+                const result = values.get(op.source);
+                if (!result || outputs.length >= 4) return;
+                stream.written = true;
                 written.add(x.descriptor);
-                outputs.push({store:op,result});
+                outputs.push({ store: op, result });
             }
-        } else if(op.kind==="unary" && op.operator==="isNullish" && streams.some(s=>s.object===op.argument)){
+        } else if (
+            op.kind === "unary" &&
+            op.operator === "isNullish" &&
+            streams.some((s) => s.object === op.argument)
+        ) {
             continue;
         } else if (op.kind === "constant" && typeof op.value === "number") {
             values.set(op.dest, { kind: "constant", value: op.value });
@@ -178,15 +224,24 @@ export function planPackedLoop(
         } else if (op.kind === "binary") {
             const left = values.get(op.left),
                 right = values.get(op.right);
-            if(op.dest===carried[0]){
-                if(op.left!==op.dest || op.operator!=="+" || !op.numeric || !right)return;
-                reduction={slot:op.dest,result:right};
+            if (op.dest === carried[0]) {
+                if (
+                    op.left !== op.dest ||
+                    op.operator !== "+" ||
+                    !op.numeric ||
+                    !right
+                )
+                    return;
+                reduction = { slot: op.dest, result: right };
                 continue;
             }
             // Pure index arithmetic can be omitted. Its checked descriptor
             // gives the displacement, but the counter cannot feed lane data.
             if (!left || !right) {
-                if (!fact && (!op.numeric || !["+", "-", "*"].includes(op.operator)))
+                if (
+                    !fact &&
+                    (!op.numeric || !["+", "-", "*"].includes(op.operator))
+                )
                     return;
                 continue;
             }
@@ -228,8 +283,23 @@ export function planPackedLoop(
             });
         } else return;
     }
-    if(!streams.length || (carried.length ? !reduction || outputs.length : !outputs.length))return;
-    return {counter,bound,descending,inclusive:operator.endsWith("="),adjustment,outputs,reduction,streams,addresses,selection};
+    if (
+        !streams.length ||
+        (carried.length ? !reduction || outputs.length : !outputs.length)
+    )
+        return;
+    return {
+        counter,
+        bound,
+        descending,
+        inclusive: operator.endsWith("="),
+        adjustment,
+        outputs,
+        reduction,
+        streams,
+        addresses,
+        selection,
+    };
 }
 
 type Emit = (a: Assembler) => void;
@@ -259,15 +329,22 @@ const fitsSigned = (x: IntegerInterval) =>
 function schedule(
     k: Kernel,
     word: boolean,
-    convert:boolean, scratchAt:(offset:number)=>Mem, payload:(slot:number)=>Mem,
+    convert: boolean,
+    scratchAt: (offset: number) => Mem,
+    payload: (slot: number) => Mem,
     hoist = true,
 ): { ops: Emit[]; setup: Emit[] } | undefined {
     const ops: Emit[] = [];
     const setup: Emit[] = [];
-    const address = (a:Assembler,op:Access): Mem => {
-        const stream=k.addresses.get(op)!;
-        if(!stream.base)a.load("rax",scratchAt(stream.spill));
-        return {base:stream.base??"rax",disp:op.typedAccess!.offset*(word || (convert && stream.read)?4:8)};
+    const address = (a: Assembler, op: Access): Mem => {
+        const stream = k.addresses.get(op)!;
+        if (!stream.base) a.load("rax", scratchAt(stream.spill));
+        return {
+            base: stream.base ?? "rax",
+            disp:
+                op.typedAccess!.offset *
+                (word || (convert && stream.read) ? 4 : 8),
+        };
     };
     const registers: Ymm[] = ["ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5"];
     // Scratch grows from the bottom. A constant hoisted above the back
@@ -302,7 +379,11 @@ function schedule(
         if (!d || --budget < 0) return;
         scratch = Math.max(scratch, index + 1);
         if (e.kind === "load") {
-            ops.push((a) => convert?a.vcvtdq2pd(d,address(a,e.access)):a.vmovdqu(d, address(a,e.access)));
+            ops.push((a) =>
+                convert
+                    ? a.vcvtdq2pd(d, address(a, e.access))
+                    : a.vmovdqu(d, address(a, e.access)),
+            );
             return k.selection
                 ? signed
                 : { min: signed.min, max: unsigned.max };
@@ -317,13 +398,14 @@ function schedule(
         if (!left) return;
         const op = e.operator;
         if (e.kind === "binary" && word && [">>>", ">>", "<<"].includes(op)) {
-            if(e.right.kind!=="constant" || !Number.isInteger(e.right.value))return;
-            const amount=e.right.value & 31;
-            if(amount){
-                if(op!==">>")return;
-                scratch=Math.max(scratch,index+2);
-                splat(amount,r,false);
-                ops.push(a=>a.packed("vpsravd",d,d,r));
+            if (e.right.kind !== "constant" || !Number.isInteger(e.right.value))
+                return;
+            const amount = e.right.value & 31;
+            if (amount) {
+                if (op !== ">>") return;
+                scratch = Math.max(scratch, index + 2);
+                splat(amount, r, false);
+                ops.push((a) => a.packed("vpsravd", d, d, r));
             }
             return op === ">>>" ? unsigned : signed;
         }
@@ -377,30 +459,36 @@ function schedule(
             max: Math.max(yes.max, no.max),
         };
     }
-    const retry=()=>constants.size?schedule(k,word,convert,scratchAt,payload,false):undefined;
-    if(k.reduction){
-        const {slot,result}=k.reduction;
-        if(word)return;
-        if(!pack(result,0))return retry();
+    const retry = () =>
+        constants.size
+            ? schedule(k, word, convert, scratchAt, payload, false)
+            : undefined;
+    if (k.reduction) {
+        const { slot, result } = k.reduction;
+        if (word) return;
+        if (!pack(result, 0)) return retry();
         // Never reassociate a Number sum. Materialize the four contributions
         // in the outgoing argument area and add in JS iteration order.
-        ops.push(a=>{
-            a.vmovdqu(scratchAt(0),"ymm0");
-            a.movsd("xmm0",payload(slot));
-            for(let i=0;i<4;i++)a.addsd("xmm0",scratchAt(8*(k.descending?3-i:i)));
-            a.storesd(payload(slot),"xmm0");
+        ops.push((a) => {
+            a.vmovdqu(scratchAt(0), "ymm0");
+            a.movsd("xmm0", payload(slot));
+            for (let i = 0; i < 4; i++)
+                a.addsd("xmm0", scratchAt(8 * (k.descending ? 3 - i : i)));
+            a.storesd(payload(slot), "xmm0");
         });
-    }else{
+    } else {
         // Snapshot all lanes before the first write. Multi-output guards
         // require disjoint descriptors, and planning rejects read-after-write.
-        for(const [i,{result}] of k.outputs.entries()){
-            if(!pack(result,0))return retry();
-            if(k.outputs.length>1)ops.push(a=>a.vmovdqu(scratchAt(32*i),"ymm0"));
+        for (const [i, { result }] of k.outputs.entries()) {
+            if (!pack(result, 0)) return retry();
+            if (k.outputs.length > 1)
+                ops.push((a) => a.vmovdqu(scratchAt(32 * i), "ymm0"));
         }
-        for(const [i,{store}] of k.outputs.entries())ops.push(a=>{
-            if(k.outputs.length>1)a.vmovdqu("ymm0",scratchAt(32*i));
-            a.vmovdqu(address(a,store),"ymm0");
-        });
+        for (const [i, { store }] of k.outputs.entries())
+            ops.push((a) => {
+                if (k.outputs.length > 1) a.vmovdqu("ymm0", scratchAt(32 * i));
+                a.vmovdqu(address(a, store), "ymm0");
+            });
     }
     return { ops, setup };
 }
@@ -452,23 +540,30 @@ function dispatch(a: Assembler, fragments: NamedFragment[], scalar: string) {
     a.label(ready);
 }
 
-/** Enter before the scalar copy loads registers. The frame is current.
- * Rejoin it with only the counter changed, at the first unprocessed lane. */
+/** Rejoin the scalar copy at the first unprocessed lane. Only the counter
+ * and the optional ordered sum have changed in the frame. */
 export function emitPackedPrefix(
     a: Assembler,
     fragments: NamedFragment[],
     loop: RegisterLoop,
     k: Kernel,
     payload: (n: number) => Mem,
-    scratchAt:(offset:number)=>Mem,
+    scratchAt: (offset: number) => Mem,
 ) {
-    const variants=[];
-    for(const mode of ["word","double","convert"] as const){
-        const word=mode==="word",convert=mode==="convert";
-        if(!word && loop.integerViews.size)continue;
-        if(convert && (k.selection || !k.streams.some(s=>s.read) || k.streams.some(s=>s.read&&s.written)))continue;
-        const plan=schedule(k,word,convert,scratchAt,payload);
-        if(plan) variants.push({...plan,word,convert});
+    const variants = [];
+    for (const mode of ["word", "double", "convert"] as const) {
+        const word = mode === "word",
+            convert = mode === "convert";
+        if (!word && loop.integerViews.size) continue;
+        if (
+            convert &&
+            (k.selection ||
+                !k.streams.some((s) => s.read) ||
+                k.streams.some((s) => s.read && s.written))
+        )
+            continue;
+        const plan = schedule(k, word, convert, scratchAt, payload);
+        if (plan) variants.push({ ...plan, word, convert });
     }
     if (!variants.length) return;
     const scalar = a.unique("scalarTail");
@@ -494,19 +589,23 @@ export function emitPackedPrefix(
         a.cmp("rax", reg);
         a.jcc("ne", scalar);
     }
-    if(k.adjustment)a.add("r9",k.adjustment);
+    if (k.adjustment) a.add("r9", k.adjustment);
     const dir = descending ? -1 : 1;
     dispatch(a, fragments, scalar);
-    for(const [i,{ops,setup,word,convert}] of variants.entries()){
-        const miss=i===variants.length-1?scalar:a.unique("nextVariant");
-        const lanes=word?8:4;
-        for(const {object,index,read} of k.streams){
+    for (const [i, { ops, setup, word, convert }] of variants.entries()) {
+        const miss =
+            i === variants.length - 1 ? scalar : a.unique("nextVariant");
+        const lanes = word ? 8 : 4;
+        for (const { object, index, read } of k.streams) {
             // A strided coefficient becomes contiguous only at unit stride.
-            if(index.strideSlot!==undefined){
-                a.movsd("xmm0",payload(index.strideSlot));a.cvttsd2si("rax","xmm0");
-                a.cmp("rax",1);a.jcc("ne",scalar);
+            if (index.strideSlot !== undefined) {
+                a.movsd("xmm0", payload(index.strideSlot));
+                a.cvttsd2si("rax", "xmm0");
+                a.cmp("rax", 1);
+                a.jcc("ne", scalar);
             }
-            a.load("rax",payload(object));a.load("rax",{base:"rax",disp:T.elementType});
+            a.load("rax", payload(object));
+            a.load("rax", { base: "rax", disp: T.elementType });
             if (word && !k.selection) {
                 a.sub("rax", 6);
                 a.cmp("rax", 1);
@@ -522,39 +621,55 @@ export function emitPackedPrefix(
         a.jcc(descending ? "l" : "g", scalar);
         // Compute row bases once per strip. Spill extra pointers only
         // for large extended guards, which reserve ample argument space.
-        for(const stream of [...k.streams].reverse()){
-            const {object,index}=stream,base=stream.base??"r10";
-            a.load("rax",payload(object));
-            a.load(base,{base:"rax",disp:T.buffer});
-            a.load(base,{base,disp:B.bytes});
-            a.addMemory(base,{base:"rax",disp:T.byteOffset});
-            const scale=word || (convert && stream.read)?2:3;
-            const offset=(slot:number,sign:number)=>{
-                a.movsd("xmm0",payload(slot));a.cvttsd2si("rax","xmm0");a.shl("rax",scale);
-                if(sign===1)a.add(base,"rax");else a.sub(base,"rax");
+        for (const stream of [...k.streams].reverse()) {
+            const { object, index } = stream,
+                base = stream.base ?? "r10";
+            a.load("rax", payload(object));
+            a.load(base, { base: "rax", disp: T.buffer });
+            a.load(base, { base, disp: B.bytes });
+            a.addMemory(base, { base: "rax", disp: T.byteOffset });
+            const scale = word || (convert && stream.read) ? 2 : 3;
+            const offset = (slot: number, sign: number) => {
+                a.movsd("xmm0", payload(slot));
+                a.cvttsd2si("rax", "xmm0");
+                a.shl("rax", scale);
+                if (sign === 1) a.add(base, "rax");
+                else a.sub(base, "rax");
             };
-            if(index.invariant!==undefined && index.factor)offset(index.invariant,1);
-            if(index.second!==undefined)offset(index.second,index.sign!);
-            a.mov("rax","r8");if(descending)a.sub("rax",lanes-1);
-            a.shl("rax",scale);a.add(base,"rax");
-            if(!stream.base)a.store(scratchAt(stream.spill),base);
+            if (index.invariant !== undefined && index.factor)
+                offset(index.invariant, 1);
+            if (index.second !== undefined) offset(index.second, index.sign!);
+            a.mov("rax", "r8");
+            if (descending) a.sub("rax", lanes - 1);
+            a.shl("rax", scale);
+            a.add(base, "rax");
+            if (!stream.base) a.store(scratchAt(stream.spill), base);
         }
         const next = a.unique("packed");
         for (const emit of setup) emit(a);
         a.label(next);
         for (const emit of ops) emit(a);
-        for(const {base,read,spill} of k.streams){
-            if(!base)a.load("rax",scratchAt(spill));
-            a.add(base??"rax",dir*(convert&&read?16:32));
-            if(!base)a.store(scratchAt(spill),"rax");
+        for (const { base, read, spill } of k.streams) {
+            if (!base) a.load("rax", scratchAt(spill));
+            a.add(base ?? "rax", dir * (convert && read ? 16 : 32));
+            if (!base) a.store(scratchAt(spill), "rax");
         }
         a.add("r8", dir * lanes);
         a.cmp("r8", "r9");
         a.jcc(descending ? "ge" : "le", next);
+        // Zero-byte completion sites for the optional native symbol map.
+        a.label(
+            a.unique(
+                word ? "packedWord" : convert ? "packedWiden" : "packedDouble",
+            ),
+        );
         a.vzeroupper();
         a.cvtsi2sd("xmm0", "r8");
         a.storesd(payload(counter), "xmm0");
-        if(miss!==scalar){a.jmp(scalar);a.label(miss);}
+        if (miss !== scalar) {
+            a.jmp(scalar);
+            a.label(miss);
+        }
     }
     a.label(scalar);
 }

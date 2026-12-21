@@ -43,6 +43,80 @@ TOOLS = ("node", "rustc", "gcc-13", "g++-13")
 TIMEOUT = 30
 SCHEDULE = [ENGINES, *ORDERS]
 
+# Reviewed against the fixed inputs, independent of what a build emits.
+# Require every applicable variant even when another kernel in the same
+# invocation (e.g. input generation) also runs packed code.
+PACKED = {
+    "dijkstra": "dijkstra.packedWord djEdges.packedWord",
+    "radix": "radix.packedWord radixOther.packedWord",
+    "matrix": "realInput.packedWiden multiply.packedWiden multiplyReal.packedDouble",
+    "bfs": "bfs.packedWord bfsEdges.packedWord",
+    "floyd": "realInput.packedWiden",
+    "conv": "realInput.packedWiden convolution.packedWord convolutionReal.packedDouble",
+    "fft": "realInput.packedWiden fft.packedDouble transform.packedDouble",
+    "union": "unionFind.packedWord",
+    "kadane": "real.packedWiden",
+    "window": "real.packedWiden",
+    "prefix": "real.packedWiden",
+    "fenwick": "real.packedWiden",
+    "endGame": "endGame.packedWord",
+    "prim": "prim.packedWord",
+    "bellmanFord": "bellmanFord.packedWord",
+    "sparseMin": "sparseMin.packedWord",
+}
+SCALAR_ONLY = set("""
+    sieve quick lev search merge kmp lcs bag topo rle
+    insertion heapSort shellSort countingSort quickSelect lis nextGreater
+    rainWater pairCount majority zFunction manacher palSubsequence
+    commonSubstring coinChange rodCut matrixChain trianglePath gridCost
+    components depthFirst weightedSchedule histogram distinctWindow
+""".split())
+
+# The small record producers are inlined into the drivers. Watch successful
+# appends there and projection in the actual search/sort/traversal.
+RECORDS = {
+    "quick": ("sortSuite", "quickItem"), "radix": ("sortSuite", "radixOther"),
+    "search": ("searchSuite", "searchItem"), "dijkstra": ("graphs", "djEdges"),
+    "bfs": ("graphs", "bfsEdges"), "merge": ("sorting", "merge"),
+    "bag": ("main", "bag"), "union": ("main", "unionFind"), "topo": ("dag", "topo"),
+}
+GUARDED = {
+    "sieve": "countPrimes sieveWide", "lev": "levenshtein",
+    "floyd": "floyd floydReal", "search": "searchSuite", "quick": "hash",
+    "radix": "hash", "dijkstra": "hash", "bfs": "hash",
+    "matrix": "hash digestReal", "conv": "hash digestReal", "fft": "fft",
+    "kadane": "kadane signed", "prefix": "prefix signed", "window": "signed",
+    "fenwick": "signed", "rle": "rle",
+    "insertion": "insertion", "heapSort": "heapSort", "shellSort": "shellSort",
+    "countingSort": "countingSort", "nextGreater": "nextGreater",
+    "majority": "majority", "zFunction": "zFunction", "manacher": "manacher",
+    "palSubsequence": "palSubsequence",
+    "coinChange": "coinChange", "rodCut": "rodCut", "prim": "prim",
+    "bellmanFord": "bellmanFord", "endGame": "endGame", "sparseMin": "sparseMin",
+}
+
+
+def required_events(name):
+    if (name in SCALAR_ONLY) == (name in PACKED) or name not in CASES:
+        raise ValueError(f"missing or conflicting path expectation for {name}")
+    events = set(PACKED.get(name, "").split())
+    events.update(f"{fn}.guarded" for fn in GUARDED.get(name, "").split())
+    if name in RECORDS:
+        producer, consumer = RECORDS[name]
+        events.update([producer + ".recordAppend", consumer + ".recordProject"])
+    if name in GROUPS["second"]:
+        events.add("data.guarded")
+    if name in GROUPS["third"][:8]:
+        events.add("main.guarded")
+    # Both views update dp[j] from dp[j-1] over overlapping spans.
+    if name == "commonSubstring":
+        events.add("commonSubstring.fallback")
+    # Some control-heavy scalar kernels have no versionable loops. Check
+    # actual dispatch to their bodies without claiming a fast version.
+    if name in GROUPS["third"] or name in ("kmp", "lcs"):
+        events.add(name + ".entry")
+    return sorted(events)
+
 # One event per function entry, completed packed store or scalar load block.
 # Keep calls separate: packed execution elsewhere cannot satisfy a scalar miss.
 PROBE_CALLS = [
@@ -180,8 +254,7 @@ def evidence_command(source, target):
     return cmd + (["--probe"] if source == PROBE else [])
 
 
-def evidence_files(source):
-    return (".asm", ".ir.json", ".map.json") if source == PROBE else (".asm", ".ir.json")
+EVIDENCE_FILES = (".asm", ".ir.json", ".map.json")
 
 
 def check_emission(source, target, log):
@@ -190,7 +263,13 @@ def check_emission(source, target, log):
             or evidence["sha256"] != sha256(target)
             or not any(site["guards"] > 0 and site["packed"] > 0 for site in evidence["sites"])):
         raise ValueError("missing optimized native emission or different CLI image")
-    for suffix in evidence_files(source):
+    if source != PROBE:
+        available = set(evidence.get("breakpoints", {}).values())
+        for name in GROUPS[source.parent.name]:
+            missing = set(required_events(name)) - available
+            if missing:
+                raise ValueError(f"missing dispatch sites for {name}: {sorted(missing)}")
+    for suffix in EVIDENCE_FILES:
         path = target.with_suffix(suffix)
         if not path.stat().st_size or evidence[suffix] != sha256(path):
             raise ValueError(f"missing or changed {path.name}")
@@ -204,14 +283,14 @@ def build_native(source, target, log):
     env["NONA_CACHE"] = "0"
     cmd = native_command(source, target)
     log["command"] = cmd
-    for suffix in evidence_files(source):
+    for suffix in EVIDENCE_FILES:
         target.with_suffix(suffix).unlink(missing_ok=True)
     subprocess.run(cmd, env=env, check=True, capture_output=True, timeout=180)
     verify_native(target)
     cmd = log["diagnostic_command"] = evidence_command(source, target)
     result = subprocess.run(cmd, env=env, check=True, capture_output=True, timeout=180)
     evidence = log["emission"] = json.loads(result.stdout)
-    for suffix in evidence_files(source):
+    for suffix in EVIDENCE_FILES:
         evidence[suffix] = sha256(target.with_suffix(suffix))
     check_emission(source, target, log)
 
@@ -220,21 +299,56 @@ def native_command(source, target):
     return ["node", str(CLI), "build", str(source), "--target", "linux-x64", "-o", str(target)]
 
 
-def trace_script(points):
+def trace_script(points, once=False):
     if not isinstance(points, dict) or not points:
-        raise ValueError("missing probe breakpoints")
+        raise ValueError("missing native breakpoints")
     lines = ["set startup-with-shell off", "set disable-randomization off"]
     for pc, event in points.items():
-        if not re.fullmatch(r"[1-9][0-9]*", pc) or not re.fullmatch(r"[a-z]+", event):
-            raise ValueError("invalid probe breakpoint")
-        lines.extend([f"# {event}", f"break *{hex(int(pc))}", "commands", "silent",
+        if not re.fullmatch(r"[1-9][0-9]*", pc) or not re.fullmatch(r"[A-Za-z.]+", event):
+            raise ValueError("invalid native breakpoint")
+        stop = "tbreak" if once else "break"
+        lines.extend([f"# {event}", f"{stop} *{hex(int(pc))}", "commands", "silent",
                       r'printf "NONA_PC=%ld\n", (long)$pc', "continue", "end"])
     return "\n".join([*lines, "run", ""])
 
 
-def trace_command(out):
+def trace_command(out, name="probe", argv=None):
     return ["gdb", "--nx", "--batch", "--return-child-result", "-iex", "set auto-load off",
-            "-x", str(out / "probe.gdb.txt"), "--args", str(out / "probe"), str(PROBE)]
+            "-x", str(out / f"{name}.gdb.txt"), "--args",
+            *(argv or [str(out / "probe"), str(PROBE)])]
+
+
+def suite_trace(out, row, build, *, replay=False):
+    name, group = row["name"], row["group"]
+    required = required_events(name)
+    target = out / f"{group}-js"
+    cmd = trace_command(out, name, [str(target), str(ROOT / group / "suite.js"), name])
+    # One-shot breakpoints avoid trapping millions of times on large inputs.
+    # Also reject entry into the original version of a packed loop even
+    # when another invocation of that same loop completed a packed prefix.
+    points = {pc: event for pc, event in build["emission"]["breakpoints"].items()
+              if event in required or ".packed" in event}
+    script = out / f"{name}.gdb.txt"
+    policy = "scalar-only" if name in SCALAR_ONLY else "packed"
+    if not replay:
+        trace = row["trace"] = dict(command=cmd, policy=policy, required=required)
+        script.write_text(trace_script(points, once=True))
+        proc = subprocess.run(cmd, capture_output=True, timeout=TIMEOUT)
+        trace.update(returncode=proc.returncode, stdout=proc.stdout.decode(errors="replace"),
+                     stderr=proc.stderr.decode(errors="replace"))
+    trace = row.get("trace")
+    if (not trace or (replay and trace.get("verified") is not True)
+            or trace.get("command") != cmd or trace.get("policy") != policy
+            or trace.get("required") != required or not required
+            or type(trace.get("returncode")) is not int or trace["returncode"] != 0
+            or script.read_text() != trace_script(points, once=True)):
+        raise ValueError(f"invalid suite trace for {name}")
+    hits = [line.removeprefix("NONA_PC=") for line in trace["stdout"].splitlines()
+            if line.startswith("NONA_PC=")]
+    observed = {points.get(pc) for pc in hits}
+    if len(set(hits)) != len(hits) or observed != set(required):
+        raise ValueError(f"unexpected native dispatch for {name}: {observed}, expected {required}")
+    trace["verified"] = True
 
 
 def check_trace(out, log):
@@ -264,8 +378,7 @@ def run_probe(out, log):
         proc = subprocess.run([executable, str(PROBE)], check=True,
                               capture_output=True, timeout=TIMEOUT)
         log[name] = proc.stdout.decode()
-    # Debug only the untimed probe. No compiler switches, counters or
-    # breakpoints are added to the measured suite executables.
+    # Unlike the suite traces, count every iteration of this small probe.
     (out / "probe.gdb.txt").write_text(trace_script(log["emission"].get("breakpoints")))
     trace = log["trace"] = {"command": trace_command(out)}
     proc = subprocess.run(trace["command"], capture_output=True, timeout=TIMEOUT)
@@ -368,6 +481,10 @@ def checkpoint(report, out):
         if report.get("probe", {}).get("passed") is True:
             summary.append("Untimed probe matched Node. Verified packed word and double stores, "
                            "scalar tails, mixed views and guard failures in the execution trace.")
+        traced = [r["name"] for r in report["rows"] if r.get("trace", {}).get("verified") is True]
+        report["passed"] = report["passed"] and traced == CASES
+        summary.append(f"Verified untimed suite dispatch for {len(traced)}/50 rows. "
+                       "See each row's trace for the required paths and raw GDB output.")
     if not report["finished"]:
         summary.append("**Incomplete run. No passing verdict.**")
     errors = report["errors"] + [f"{r['name']}: {r['error']}" for r in report["rows"] if "error" in r]
@@ -432,6 +549,9 @@ def verify_report(out, commit):
             if flags is None:
                 verify_native(target)
                 check_emission(source, target, build)
+                for row in report["rows"]:
+                    if row["group"] == group:
+                        suite_trace(out, row, build, replay=True)
                 expected = native_command(source, target)
                 argv = [str(target), str(source)]
             else:
@@ -481,6 +601,12 @@ def run(out, backend, builder):
                 print(f"{i}/50 {row['name']}", flush=True)
                 try:
                     measure(row, commands)
+                    if backend == NATIVE:
+                        try:
+                            suite_trace(out, row, builds["Nona"])
+                        except (subprocess.SubprocessError, ValueError, OSError, KeyError) as exc:
+                            # Preserve the measurements and ratios even on a dispatch failure.
+                            report["errors"].append(f"{row['name']} trace: {diagnostic(exc)}")
                 except (subprocess.SubprocessError, ValueError, OSError, OverflowError) as exc:
                     row.update(status="failed", error=diagnostic(exc))
                     print(row["name"], row["error"], file=sys.stderr)
