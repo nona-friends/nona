@@ -524,6 +524,8 @@ export function hostFileSystem(
 
 export interface NodeHostOptions {
     onResolution?(event: ResolutionEvent): void;
+    /** Protect physical filenames returned by require.resolve without reading them. */
+    onResolvedFile?(path: string): void;
     /** Whether a specifier names a builtin module this target provides (`fs`, `node:path`, ...). */
     isBuiltin?(specifier: string): boolean;
     /** Text of files that need not exist on disk (the entry of a compile from source). */
@@ -590,6 +592,18 @@ export class NodeModuleHost implements ModuleHost {
         };
     }
 
+    formatResolutionError(diagnostic: Diagnostic): string {
+        const d = this.diagnostic(diagnostic);
+        let message = d.message + " imported from " + nativePath(d.file);
+        if (d.importerPackage)
+            message += "\n  Package: " + packageLabel(d.importerPackage);
+        if (d.importChain)
+            message +=
+                "\n  Import chain: " +
+                d.importChain.map(nativePath).join(" -> ");
+        return message;
+    }
+
     /** One ordinary ES module per resource type and real file. Keep the
      * payload in a string constant, even for large binary inputs. */
     private resource(
@@ -652,7 +666,6 @@ export class NodeModuleHost implements ModuleHost {
                 (kind === "import" && synthesized(referrer)))
         )
             return builtin ?? { path: this.resolve(specifier, referrer) };
-        const requireCall = kind === "require" || kind === "require.resolve";
         if (referrer.endsWith(factorySuffix))
             span = this.originalSpan(importer, span);
         let result: Resolution;
@@ -688,7 +701,7 @@ export class NodeModuleHost implements ModuleHost {
             result = this.resolver.resolveRequest(
                 specifier,
                 importer,
-                requireCall ? "require" : "import",
+                kind === "import()" ? "import" : kind,
             );
         if (
             !resourcePrefix &&
@@ -1038,7 +1051,8 @@ export class NodeModuleHost implements ModuleHost {
      * how the required file is reached: its own factory (0), as an ES module
      * namespace (1), as a builtin (2) or as an ES module graph with
      * top-level await (3), which require() rejects. A failed lookup (4)
-     * keeps its explanation and error code for require() and require.resolve().
+     * keeps its explanation and error code. An optional fifth field gives
+     * require.resolve() the filename of an unsupported addon.
      */
     private requireTable(
         path: string,
@@ -1079,20 +1093,28 @@ export class NodeModuleHost implements ModuleHost {
                     .filter(Boolean)
                     .join(": ");
                 const code = resolutionErrorCode(result.failure, "require");
+                // require and require.resolve share a table entry. A rejected
+                // addon load still has a valid filename for the latter.
+                const filename =
+                    result.addonPath && nativePath(result.addonPath);
+                if (filename) this.options.onResolvedFile?.(filename);
                 entries.push(
-                    `[${JSON.stringify(specifier)}, [${JSON.stringify(detail)}, undefined, 4, ${JSON.stringify(code)}]]`,
+                    `[${JSON.stringify(specifier)}, [${JSON.stringify(detail)}, undefined, 4, ${JSON.stringify(code)}, ${JSON.stringify(filename)}]]`,
                 );
                 return undefined;
             }
             if (this.options.isBuiltin?.(specifier))
                 return { path: specifier, kind: 2, native: specifier };
             // A resolution-only entry needs a filename and no getter.
-            if (kind === "require.resolve")
+            if (kind === "require.resolve") {
+                if (resolved.startsWith("/"))
+                    this.options.onResolvedFile?.(nativePath(resolved));
                 return {
                     path: resolved,
                     kind: 0,
                     native: nativePath(resolved),
                 };
+            }
             const format = this.probeFormat(resolved);
             if (format === "module" && this.rejectAsyncRequire(resolved))
                 return {

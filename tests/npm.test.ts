@@ -686,20 +686,87 @@ try { require("./data.mjs"); } catch (e) { console.log(e.name); }
     assert.equal(native, oracle);
 });
 
+test("lazy ES module binding errors throw or reject before evaluation", () => {
+    const { native, oracle } = runProject(
+        {
+            "app.cjs": `
+function unused() { require("./unused.mjs"); import("./unused-import.mjs"); }
+try { require("./duplicate.mjs"); } catch (e) { console.log("direct", e.name); }
+try { require("./plugin.mjs"); } catch (e) { console.log("nested", e.name); }
+import("./bad-export.mjs").catch(e => console.log("rejected", e.name));
+console.log("continued");
+`,
+            "unused.mjs": "export {unbound};",
+            "unused-import.mjs": "function f(){ let x; let x; }",
+            "duplicate.mjs": "function f(){ let x; let x; }",
+            "plugin.mjs":
+                "import './effect.mjs'; export * from './nested.mjs';",
+            "effect.mjs": "console.log('unexpected side effect');",
+            "nested.mjs": "export {unbound};",
+            "bad-export.mjs": "export {unbound};",
+        },
+        "app.cjs",
+    );
+    assert.equal(
+        oracle,
+        "direct SyntaxError\nnested SyntaxError\ncontinued\nrejected SyntaxError\n",
+    );
+    assert.equal(native, oracle);
+});
+
+test("deferred import errors identify the physical CommonJS package and chain", () => {
+    const { native } = runProject(
+        {
+            "app.cjs": "require('plugin');",
+            "node_modules/plugin/package.json":
+                '{"name":"plugin","version":"1.2.3","main":"index.cjs"}',
+            "node_modules/plugin/index.cjs":
+                "import('missing-peer-777').catch(e => console.log(e.message));",
+        },
+        "app.cjs",
+    );
+    assert.match(native, /missing-peer-777/);
+    assert.match(native, /plugin@1\.2\.3/);
+    assert.match(native, /Import chain: .*app\.cjs -> .*index\.cjs/);
+    assert.doesNotMatch(native, /\?commonjs/);
+});
+
+test("require.resolve returns addon paths even alongside unsupported loads", () => {
+    const { native, oracle } = runProject(
+        {
+            "app.cjs": `
+console.log(require.resolve("./only.node").endsWith("only.node"));
+try { require("./addon.node"); } catch { console.log("rejected"); }
+console.log(require.resolve("./addon.node").endsWith("addon.node"));
+`,
+            "only.node": "@",
+            "addon.node": "@",
+        },
+        "app.cjs",
+    );
+    assert.equal(oracle, "true\nrejected\ntrue\n");
+    assert.equal(native, oracle);
+});
+
 test("require.resolve alone never reads the plugin source", () => {
     const fs = virtualFs({
         "/app.cjs": "module.exports = require.resolve('plugin');",
         "/node_modules/plugin/package.json": '{"main":"index.mjs"}',
         "/node_modules/plugin/index.mjs": "import './nested/file.js';",
     });
-    const host = new NodeModuleHost({
-        ...fs,
-        read(path) {
-            assert.notEqual(path, "/node_modules/plugin/index.mjs");
-            return fs.read(path);
+    const resolved: string[] = [];
+    const host = new NodeModuleHost(
+        {
+            ...fs,
+            read(path) {
+                assert.notEqual(path, "/node_modules/plugin/index.mjs");
+                return fs.read(path);
+            },
         },
-    });
+        { onResolvedFile: (path) => resolved.push(path) },
+    );
     assert.ok(host.program("/app.cjs" + factorySuffix));
+    assert.deepEqual(resolved, ["/node_modules/plugin/index.mjs"]);
 });
 
 test("require.resolve skips plugin dependencies and require defers invalid package scopes", () => {
@@ -773,10 +840,12 @@ import("#missing").catch(e => console.log(e.code));
         "app.js",
     ));
 
-test("static imports still reject malformed CommonJS facades discovered lazily", () => {
+test("static imports still reject malformed modules discovered lazily", () => {
     for (const [file, source, code] of [
         ["bad.cjs", "const = ;", "E_SYNTAX"],
         ["bad.cjs", "let x; let x;", "E_BIND"],
+        ["bad.mjs", "function f(){ let x; let x; }", "E_BIND"],
+        ["bad.mjs", "export {unbound};", "E_BIND"],
         ["bad.json", "{", "E_MODULE"],
         ["nested/file.js", "export {};", "E_MODULE"],
     ] as const) {

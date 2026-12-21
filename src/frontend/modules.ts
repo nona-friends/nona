@@ -6,9 +6,9 @@ import type { Span } from "../source.js";
 import {
     CompileError,
     type Diagnostic,
-    resolutionErrorCode,
     resolutionMessage,
 } from "../diagnostics.js";
+import { deferModuleFailures } from "./module-failures.js";
 import type * as A from "./ast.js";
 import {
     collectSourceUsage,
@@ -24,7 +24,7 @@ export interface ModuleRecord {
     index: number;
     path: string;
     ast: A.Program;
-    /** Deferred parse or resolution error, reported before evaluation. */
+    /** Deferred parse, binding or resolution error, reported before evaluation. */
     loadError?: string;
     loadErrorCode?: string;
     /** Static imports and re-exports used by binding and pruning. */
@@ -44,6 +44,7 @@ export interface ModuleRecord {
 /** Host hooks. Paths are canonical, '/'-separated strings chosen by the host. */
 export interface ModuleHost {
     resolve(specifier: string, referrer: string): string | undefined;
+    formatResolutionError?(diagnostic: Diagnostic): string;
     /** Resolve an actual source request, separately from synthetic graph edges and builtin planning. */
     request?(
         specifier: string | null,
@@ -1112,30 +1113,7 @@ export function loadModuleGraph(
         const target = loadRequest(specifier, entryPath, span, true);
         if (target) options.scriptTargets?.set(specifier, target.path);
     }
-    if (failures.size) {
-        // A later static path can reach a record first discovered lazily.
-        // Propagate the original failure through static importers only, even
-        // across cycles, before binding can mask it with a missing export.
-        const parents: ModuleRecord[][] = records.map(() => []);
-        for (const record of records)
-            for (const child of record.staticRequests)
-                parents[child]!.push(record);
-        // Map iteration also visits each newly added parent once.
-        for (const [record, diagnostic] of failures) {
-            if (entrySource !== null && record.index === 0)
-                throw new CompileError([diagnostic]);
-            for (const parent of parents[record.index]!)
-                if (!failures.has(parent)) failures.set(parent, diagnostic);
-            record.ast = { ...record.ast, body: [] };
-            record.loadError = diagnostic.message;
-            if (diagnostic.resolution) {
-                record.loadError += " imported from " + diagnostic.file;
-                record.loadErrorCode = resolutionErrorCode(
-                    diagnostic.resolution.failure,
-                    "import",
-                );
-            }
-        }
-    }
+    if (failures.size)
+        deferModuleFailures(records, failures, entrySource !== null, host);
     return records;
 }

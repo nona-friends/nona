@@ -1,5 +1,5 @@
 import { strictReserved } from "./parser.js";
-import { CompileError } from "../diagnostics.js";
+import { CompileError, type Diagnostic } from "../diagnostics.js";
 import {
     immutableGlobalNames,
     runtimeGlobalNames,
@@ -13,6 +13,7 @@ import type {
     BoundModule,
 } from "./bound.js";
 import type { ModuleRecord } from "./modules.js";
+import { deferModuleFailures } from "./module-failures.js";
 import { knownFunctionTracker } from "./known-functions.js";
 import { boundNames, collectDeclarations } from "./declarations.js";
 
@@ -1505,8 +1506,35 @@ export function bind(
         getters: [],
     }));
     const mainLexicals: StorageBinding[] = [...scriptLexicals];
-    for (const record of moduleRecords) {
-        currentModule = record.index;
+    // Only the entry's static closure must bind and link at compile time.
+    const statics = new Set<number>();
+    const reach = (index: number): void => {
+        if (statics.has(index)) return;
+        statics.add(index);
+        for (const next of moduleRecords[index]!.staticRequests) reach(next);
+    };
+    if (ast.module && moduleRecords.length) reach(0);
+    const failures = new Map<ModuleRecord, Diagnostic>();
+    const eachModule = (visit: (record: ModuleRecord) => void) => {
+        for (const record of moduleRecords) {
+            if (failures.has(record)) continue;
+            currentModule = record.index;
+            try {
+                visit(record);
+            } catch (error) {
+                if (
+                    statics.has(record.index) ||
+                    !(error instanceof CompileError) ||
+                    error.diagnostics[0]?.code !== "E_BIND"
+                )
+                    throw error;
+                failures.set(record, error.diagnostics[0]);
+                // An early error can unwind a class heritage or key expression.
+                classCode = 0;
+            }
+        }
+    };
+    eachModule((record) => {
         const names = moduleNames[record.index]!;
         for (const statement of record.ast.body) {
             if (statement.kind === "Import")
@@ -1554,9 +1582,8 @@ export function bind(
                 bindings.set(statement.defaultId!, binding);
             }
         }
-    }
-    for (const record of moduleRecords) {
-        currentModule = record.index;
+    });
+    eachModule((record) => {
         analyze(
             record.ast.body,
             null,
@@ -1569,6 +1596,12 @@ export function bind(
         if (dflt) lexicals.push(dflt as StorageBinding);
         lexicalScopes.set(record.ast, lexicals);
         mainLexicals.push(...lexicals);
+    });
+    if (failures.size) {
+        deferModuleFailures(moduleRecords, failures, !!ast.module);
+        // Failed bodies and their static importers are now empty. Rebuild
+        // once so no partial declarations, functions or captures reach IR.
+        return bind(ast, moduleRecords);
     }
     currentModule = undefined;
     lexicalScopes.set(ast, mainLexicals);
@@ -1696,15 +1729,6 @@ export function bind(
                     names.push(name);
         return names;
     };
-    // Modules reached from the entry through static imports must link at compile
-    // time; a graph only reachable through import() reports its link error then.
-    const statics = new Set<number>();
-    const reach = (index: number): void => {
-        if (statics.has(index)) return;
-        statics.add(index);
-        for (const next of moduleRecords[index]!.staticRequests) reach(next);
-    };
-    if (ast.module && moduleRecords.length) reach(0);
     const linkFailure = (
         owner: number,
         node: A.Node,

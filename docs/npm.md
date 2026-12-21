@@ -84,19 +84,25 @@ If an ES module is reachable only through `require()` or `import()`, a missing
 static dependency in its graph throws from `require()` or rejects `import()`
 with `ERR_MODULE_NOT_FOUND` before evaluation. A guarded load can therefore
 handle an installed plugin with a missing peer. Parsing a CommonJS file to
-discover its named exports follows the same boundary. A syntax error rejects
-the dynamic import or throws from the guarded ES module load. An unused load
-has no effect.
+discover its named exports follows the same boundary. ES module binding
+errors, such as duplicate local declarations or exports of undeclared names,
+also throw a `SyntaxError` from `require()` or reject `import()` before the
+graph runs. An unused load has no effect. A static path from the entry to
+the same module still makes the build fail.
 
 A missing CommonJS dependency throws when its `require()` runs. Malformed
 JSON and syntax errors in CommonJS files, including duplicate lexical
 declarations, throw a catchable `SyntaxError` at that call. This applies to
 transitive loads too. A static import of the malformed file fails at build time.
-`require.resolve()` looks up the file name without inspecting the file's
-dependencies. For example, a malformed package scope in an ES module's
+A malformed package scope in an ES module's
 dependency throws `ERR_INVALID_PACKAGE_CONFIG` when `require()` loads the graph.
 This error takes precedence over `ERR_REQUIRE_ASYNC_MODULE` even if another
 dependency uses top-level `await`.
+
+`require.resolve()` looks up the file name without reading its contents or
+inspecting its dependencies. It can return the path of an existing `.node`
+file even though loading the addon is unsupported. The CLI protects resolved
+files from being overwritten by the executable.
 
 Computed requests can use targets already compiled into the program.
 For example, a literal `require("pkg")` in a file makes that name available
@@ -188,7 +194,10 @@ trace but cannot share stdout with `--print-asm` or `--print-link`.
   compilation starts.
 - `inputs` lists distinct native paths successfully read by the build,
   including package manifests, resolution-only reads and CLI resources.
-  Failed probes, builtins and generated records are excluded.
+  Failed probes, builtins and generated records are excluded. A file named
+  only by `require.resolve()` appears in `requests` and stays out of `inputs`
+  unless the compiler reads it. The default Node host reports these filenames
+  through `onResolvedFile` separately from `onReadFile`.
 - `requests` describes source lookups in graph discovery order. Each has
   an `importer`, `importChain`, `kind`, `specifier` and zero-based UTF-16
   `span`. Positions use one-based lines and columns. Graph paths use

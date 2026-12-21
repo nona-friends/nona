@@ -136,6 +136,8 @@ export type PackageIdentity = Pick<PackageJson, "path" | "name" | "version">;
 
 export interface Resolution {
     path?: string;
+    /** A successful filename lookup whose target cannot be loaded. */
+    addonPath?: string;
     package?: PackageIdentity;
     failure?:
         | "missing-package"
@@ -278,15 +280,21 @@ export class NodeResolver {
     resolveRequest(
         specifier: string,
         referrer: string,
-        kind: ResolutionKind | "resource",
+        kind: ResolutionKind | "resource" | "require.resolve",
     ): Resolution {
         const result: Resolution = {};
         try {
-            const found = this.lookup(specifier, referrer, kind, result);
+            const found = this.lookup(
+                specifier,
+                referrer,
+                kind === "require.resolve" ? "require" : kind,
+                result,
+            );
             if (found !== undefined) {
-                if (found.endsWith(".node"))
+                if (found.endsWith(".node") && kind !== "require.resolve")
                     return {
                         ...result,
+                        addonPath: found,
                         failure: "native-addon",
                         reason: `Native addon ${found} is unsupported. Use a JavaScript implementation`,
                     };

@@ -308,6 +308,9 @@ export function withBuiltinModules(
             ),
         );
     return {
+        formatResolutionError: host.formatResolutionError
+            ? (diagnostic) => host.formatResolutionError!(diagnostic)
+            : undefined,
         request: host.request
             ? (specifier, referrer, kind, span) => {
                   if (specifier === null)

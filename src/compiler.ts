@@ -92,6 +92,8 @@ export interface CompileOptions {
     moduleHost?: ModuleHost;
     /** Observe successful disk reads by the default Node host (native paths, excluding virtual modules and entry overrides). */
     onReadFile?: FileReadObserver;
+    /** Native filenames available to require.resolve without a source read. */
+    onResolvedFile?: (path: string) => void;
     /** Source-level decisions of the default Node host, including deferred failures. */
     onResolution?: (event: ResolutionEvent) => void;
     scriptPrelude?: string;
@@ -156,6 +158,7 @@ export function nodeModuleHost(
     conditions?: readonly string[],
     onReadFile?: FileReadObserver,
     onResolution?: CompileOptions["onResolution"],
+    onResolvedFile?: CompileOptions["onResolvedFile"],
 ): NodeModuleHost {
     const builtins = builtinSpecifiers(target);
     return new NodeModuleHost(
@@ -170,6 +173,7 @@ export function nodeModuleHost(
         ),
         {
             onResolution,
+            onResolvedFile,
             isBuiltin: (specifier) => builtins.has(specifier),
             ...(entry
                 ? {
@@ -510,6 +514,7 @@ function compileOnTarget(
             options.conditions,
             options.onReadFile,
             options.onResolution,
+            options.onResolvedFile,
         );
         // Coverage and call statistics count every call: no call is inlined.
         // NONA_NO_INLINE=1 disables the inliner (#235) to measure its effect.

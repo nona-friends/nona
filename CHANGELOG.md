@@ -18,8 +18,9 @@
 
 - Evaluate synchronous ES modules when `require()` runs, preserving side-effect
   order and shared instances. Guarded loads can handle missing plugin peers
-  and syntax errors in CommonJS and JSON files, including duplicate lexical
-  declarations. Resolve plugin filenames without loading their dependencies.
+  and syntax errors in ES modules, CommonJS and JSON files. Resolve plugin
+  filenames, including native addon paths, without loading their dependencies.
+  Protect resolved files from being overwritten by the build.
   Report Node's error codes for rejected builtin URLs, immediate mixed
   module cycles, missing dynamic imports, blocked exports,
   undefined package imports, invalid targets and invalid package configurations

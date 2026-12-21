@@ -940,8 +940,11 @@ import "dep";
 const load=createRequire(import.meta.url);
 load("dep");
 try { load.resolve("absent-777"); } catch {}
+load.resolve("./only.node");
 `,
         );
+        const addon = join(dir, "only.node");
+        writeFileSync(addon, "invalid addon");
         const manifest = join(pkg, "package.json"),
             esm = join(pkg, "custom.mjs"),
             cjs = join(pkg, "index.cjs");
@@ -982,6 +985,7 @@ try { require("#path"); } catch {}
         assert.ok(report.conditions.includes("custom"));
         for (const file of [input, manifest, esm, cjs])
             assert.ok(report.inputs.includes(file), file);
+        assert.ok(!report.inputs.includes(addon));
         assert.doesNotMatch(
             inspection.stdout + inspection.stderr,
             /\?(commonjs|main|require)|nona:internal|wrong\.mjs/,
@@ -1012,9 +1016,12 @@ try { require("#path"); } catch {}
             ["require", "import()"],
         );
         assert.equal(
-            requests.find((r) => r.kind === "require.resolve")?.failure,
+            requests.find((r) => r.specifier === "absent-777")?.failure,
             "missing-package",
         );
+        const lookup = requests.find((r) => r.specifier === "./only.node");
+        assert.equal(lookup?.kind, "require.resolve");
+        assert.ok(lookup.path?.endsWith("/only.node"));
         assert.equal(
             requests.find((r) => r.specifier === "unavailable-777")?.failure,
             "missing-package",

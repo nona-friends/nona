@@ -200,6 +200,7 @@ export function main(args: string[]): number {
         // One collection for physical reads by resolution, compilation and CLI resources.
         // Builtin and synthesized module IDs never pass through these read boundaries.
         const inputs = new Set<string>();
+        const resolvedFiles = new Set<string>();
         const onReadFile = (path: string) => {
             inputs.add(resolve(path));
         };
@@ -309,6 +310,7 @@ export function main(args: string[]): number {
             onResolution:
                 traceResolution || dependencyReport ? observe : undefined,
             onReadFile,
+            onResolvedFile: (path) => resolvedFiles.add(resolve(path)),
             ...(conditions.length ? { conditions } : {}),
             ...(fullRuntime ? { fullRuntime } : {}),
             ...(linkParts.length ? { link: linkParts } : {}),
@@ -408,7 +410,8 @@ export function main(args: string[]): number {
             );
         }
         if (output === undefined) return 0;
-        // Include every successful read before creating even a temporary output.
+        // Resolved filenames are protected too, but are not dependency-report reads.
+        for (const path of resolvedFiles) inputs.add(path);
         assertDifferent(inputs, output);
         mkdirSync(dirname(output), { recursive: true });
         temporary = join(dirname(output), ".nona-" + randomUUID() + ".tmp");

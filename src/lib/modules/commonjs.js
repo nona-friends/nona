@@ -129,7 +129,10 @@ function makeRequire(record, module) {
         if (typeof id !== "string") throw invalidArgument("request", id);
         const entry = record.table.get(id);
         if (entry === undefined) throw notFound(id, module);
-        if (entry[2] === 4) throw notFound(id, module, entry[0], entry[3]);
+        if (entry[2] === 4) {
+            if (entry[4] !== undefined) return entry[4];
+            throw notFound(id, module, entry[0], entry[3]);
+        }
         return entry[0];
     };
     require.resolve.paths = function paths(id) {
