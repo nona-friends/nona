@@ -170,3 +170,33 @@ console.log(s);
 `,
         false,
     ));
+
+test("bare indirect calls retain argument and receiver semantics (#800)", () => {
+    const source = `
+function bare(f,x) {
+    const a=f(x), b=f(x,2), c=f(x,2,x), d=f(x,2,x,4), e=f(x,2,x,4,5);
+    return [a,b,c,d,e];
+}
+function strict() { "use strict"; return [this===undefined,arguments.length,arguments[0].n,arguments[3]]; }
+function sloppy() { return this===globalThis; }
+const obj = {n:8};
+const proxy = new Proxy(strict,{apply(t,r,args){return [r===undefined,args.length,args[0].n];}});
+for(const f of [strict,sloppy,strict.bind(obj),proxy]) console.log(JSON.stringify(bare(f,obj)));
+try {bare(1,obj);} catch(e){console.log(e instanceof TypeError);}
+`;
+    const ir = compileToIR(source);
+    const fn = ir.functions.find((f) => f.name === "bare");
+    const fragment = generate(ir).fragments.find((f) => f.name === fn?.id);
+    for (const stub of [
+        "rt.invokeSite1Bare",
+        "rt.invokeSite2Bare",
+        "rt.invokeSite3Bare",
+        "rt.invokeSite4Bare",
+        "rt.invokeSite",
+    ])
+        assert.ok(
+            fragment?.fixups.some((f) => f.target === stub),
+            stub,
+        );
+    agree(source);
+});

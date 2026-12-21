@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Extend fixed frame entry to functions with five through eight parameters
+  and reduce compiler allocations while assigning stack slots and loading
+  cached runtime images. Reduce cache misses when inherited property reads
+  cycle through more prototypes than fit in the cache
+  ([#800](https://github.com/nona-friends/nona/issues/800)).
+
 - Stabilize the fetch memory CI witness across allocator startup growth without
   changing its growth limit or retain-all control. Synchronize GTK file-filter
   navigation with popup visibility and verify the selected label. Allow bounded
