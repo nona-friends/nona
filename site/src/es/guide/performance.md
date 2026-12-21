@@ -1,5 +1,9 @@
 # Rendimiento: Nona frente a Node.js, Deno y Bun
 
+::: info GC profiling (#722)
+The [hosted GC comparison protocol and dated evidence record](https://github.com/40oleg/nona/blob/main/docs/gc-profile-bench-2026-12-16.md) (English) describes paired diagnostics off/on overhead and a prechange disabled-size baseline. Hosted measurements and the collector-design conclusion are recorded.
+:::
+
 ::: info Traducción
 Esta página es una traducción de la página en inglés [Performance](/guide/performance), generada a partir de [`PERFORMANCE.md`](https://github.com/40oleg/nona/blob/main/PERFORMANCE.md). La versión en inglés es la de referencia y puede ser más reciente. `node bench/run.mjs` reproduce las mediciones.
 :::

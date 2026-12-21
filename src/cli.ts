@@ -31,7 +31,7 @@ const help =
     supportedNativeTargets.join("|") +
     "] [--module]\n" +
     "       [--conditions name]... [--full-runtime] [--link part,...] [--print-link]\n" +
-    "       [--call-stats] [--coverage dir] [--print-asm]\n" +
+    "       [--call-stats] [--coverage dir] [--gc-profile path] [--print-asm]\n" +
     "       [--subsystem console|windows] [--icon app.ico] [--manifest app.manifest]\n" +
     "       [--version-info version.json]\n       (.mjs inputs are compiled as modules)\n       nona --help | --version\n";
 function canonical(path: string): string {
@@ -84,6 +84,7 @@ export function main(args: string[]): number {
             throw new Error("An input JavaScript file is required");
         let outputArg: string | undefined,
             coverage: string | undefined,
+            gcProfile: string | undefined,
             icon: string | undefined,
             manifest: string | undefined,
             versionInfo: string | undefined,
@@ -153,6 +154,7 @@ export function main(args: string[]): number {
                     "--manifest",
                     "--version-info",
                     "--coverage",
+                    "--gc-profile",
                 ].includes(flag)
             )
                 throw new Error("Unknown option: " + flag);
@@ -162,6 +164,7 @@ export function main(args: string[]): number {
                 throw new Error("Missing value for " + flag);
             if (flag === "-o") outputArg = value;
             else if (flag === "--coverage") coverage = value;
+            else if (flag === "--gc-profile") gcProfile = value;
             else if (flag === "--icon") icon = value;
             else if (flag === "--manifest") manifest = value;
             else if (flag === "--version-info") versionInfo = value;
@@ -261,6 +264,9 @@ export function main(args: string[]): number {
             ...(linkParts.length ? { link: linkParts } : {}),
             ...(printLink ? { reportLink: true } : {}),
             ...(callStats ? { callStats } : {}),
+            ...(gcProfile !== undefined
+                ? { gcProfile: resolve(gcProfile) }
+                : {}),
             ...(printAsm ? { printAsm } : {}),
             ...(coverage !== undefined
                 ? {

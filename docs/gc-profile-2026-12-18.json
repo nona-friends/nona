@@ -1,0 +1,3012 @@
+{
+    "sourceCommit": "da2f4586212d2b4c8b0cd7dce807868a43483377",
+    "baselineCommit": "1723aaec6aeee6afc36de716789e64e094172291",
+    "run": "https://github.com/nona-friends/nona/actions/runs/50373807568",
+    "attempt": "1",
+    "artifactId": 17271560208,
+    "zipSha256": "89c15720b1e433f66c03942a92a30760353d8892168cdc1a374a1f5893c8f2c0",
+    "reportSha256": "5d4ccc91c7b8f5839f78db8692ce26ddcbd75b5e752d54eb408be8fc08d7ba32",
+    "date": "2026-12-18T19:41:01.467Z",
+    "cpu": "AMD EPYC 9V74 80-Core Processor",
+    "platform": "linux 7.0.0-1020-azure x64",
+    "node": "v26.9.0",
+    "comparisons": {
+        "gc": {
+            "paired": [
+                {
+                    "enabledElapsedPct": 64.3393924942324,
+                    "disabledElapsedPct": -1.606985011437445,
+                    "enabledRssPct": 8.422712933753939,
+                    "disabledRssPct": 0
+                },
+                {
+                    "enabledElapsedPct": 60.08391767356338,
+                    "disabledElapsedPct": -0.46370128628954177,
+                    "enabledRssPct": 7.413249211356465,
+                    "disabledRssPct": 0
+                },
+                {
+                    "enabledElapsedPct": 57.65864242357117,
+                    "disabledElapsedPct": -3.0012382018832273,
+                    "enabledRssPct": 8.422712933753939,
+                    "disabledRssPct": 0
+                }
+            ],
+            "pairedSummary": {
+                "enabledElapsedPct": {
+                    "n": 3,
+                    "median": 60.08391767356338,
+                    "min": 57.65864242357117,
+                    "max": 64.3393924942324,
+                    "q1": 58.87128004856727,
+                    "q3": 62.21165508389789
+                },
+                "disabledElapsedPct": {
+                    "n": 3,
+                    "median": -1.606985011437445,
+                    "min": -3.0012382018832273,
+                    "max": -0.46370128628954177,
+                    "q1": -2.304111606660336,
+                    "q3": -1.0353431488634934
+                },
+                "enabledRssPct": {
+                    "n": 3,
+                    "median": 8.422712933753939,
+                    "min": 7.413249211356465,
+                    "max": 8.422712933753939,
+                    "q1": 7.917981072555202,
+                    "q3": 8.422712933753939
+                },
+                "disabledRssPct": {
+                    "n": 3,
+                    "median": 0,
+                    "min": 0,
+                    "max": 0,
+                    "q1": 0,
+                    "q3": 0
+                }
+            },
+            "arms": {
+                "baseline": {
+                    "elapsedSeconds": {
+                        "n": 3,
+                        "median": 0.3828952070000014,
+                        "min": 0.37896184200000427,
+                        "max": 0.4014490750000041,
+                        "q1": 0.3809285245000028,
+                        "q3": 0.39217214100000275
+                    },
+                    "rssBytes": {
+                        "n": 3,
+                        "median": 12984320,
+                        "min": 12984320,
+                        "max": 12984320,
+                        "q1": 12984320,
+                        "q3": 12984320
+                    },
+                    "executableBytes": 4878336
+                },
+                "off": {
+                    "elapsedSeconds": {
+                        "n": 3,
+                        "median": 0.3811197170000014,
+                        "min": 0.37287198199999694,
+                        "max": 0.38940063199999714,
+                        "q1": 0.3769958494999992,
+                        "q3": 0.3852601744999993
+                    },
+                    "rssBytes": {
+                        "n": 3,
+                        "median": 12984320,
+                        "min": 12984320,
+                        "max": 12984320,
+                        "q1": 12984320,
+                        "q3": 12984320
+                    },
+                    "executableBytes": 4878336
+                },
+                "on": {
+                    "elapsedSeconds": {
+                        "n": 3,
+                        "median": 0.6127755499999985,
+                        "min": 0.610111374,
+                        "max": 0.6139237500000018,
+                        "q1": 0.6114434619999993,
+                        "q3": 0.6133496500000002
+                    },
+                    "rssBytes": {
+                        "n": 3,
+                        "median": 14077952,
+                        "min": 13946880,
+                        "max": 14077952,
+                        "q1": 14012416,
+                        "q3": 14077952
+                    },
+                    "executableBytes": 5660672
+                }
+            },
+            "disabledSizeBytes": 0,
+            "disabledSizePct": 0,
+            "enabledSizeBytes": 782336
+        },
+        "json-big": {
+            "paired": [
+                {
+                    "enabledElapsedPct": 11.845428302258743,
+                    "disabledElapsedPct": -0.004335048361603366,
+                    "enabledRssPct": 0.10359642084523113,
+                    "disabledRssPct": 0
+                },
+                {
+                    "enabledElapsedPct": 11.501084142146167,
+                    "disabledElapsedPct": -0.215921209097103,
+                    "enabledRssPct": 0.10664608227999306,
+                    "disabledRssPct": -0.0025391279618980356
+                },
+                {
+                    "enabledElapsedPct": 14.22685788480267,
+                    "disabledElapsedPct": 0.2661201452901274,
+                    "enabledRssPct": 0.09496290352886128,
+                    "disabledRssPct": 0.0010156563425178788
+                }
+            ],
+            "pairedSummary": {
+                "enabledElapsedPct": {
+                    "n": 3,
+                    "median": 11.845428302258743,
+                    "min": 11.501084142146167,
+                    "max": 14.22685788480267,
+                    "q1": 11.673256222202454,
+                    "q3": 13.036143093530706
+                },
+                "disabledElapsedPct": {
+                    "n": 3,
+                    "median": -0.004335048361603366,
+                    "min": -0.215921209097103,
+                    "max": 0.2661201452901274,
+                    "q1": -0.11012812872935318,
+                    "q3": 0.13089254846426202
+                },
+                "enabledRssPct": {
+                    "n": 3,
+                    "median": 0.10359642084523113,
+                    "min": 0.09496290352886128,
+                    "max": 0.10664608227999306,
+                    "q1": 0.0992796621870462,
+                    "q3": 0.1051212515626121
+                },
+                "disabledRssPct": {
+                    "n": 3,
+                    "median": 0,
+                    "min": -0.0025391279618980356,
+                    "max": 0.0010156563425178788,
+                    "q1": -0.0012695639809490178,
+                    "q3": 0.0005078281712589394
+                }
+            },
+            "arms": {
+                "baseline": {
+                    "elapsedSeconds": {
+                        "n": 3,
+                        "median": 2.331778751000005,
+                        "min": 2.321192541000004,
+                        "max": 2.333053556999999,
+                        "q1": 2.3264856460000045,
+                        "q3": 2.3324161540000024
+                    },
+                    "rssBytes": {
+                        "n": 3,
+                        "median": 806576128,
+                        "min": 806572032,
+                        "max": 806576128,
+                        "q1": 806574080,
+                        "q3": 806576128
+                    },
+                    "executableBytes": 5128192
+                },
+                "off": {
+                    "elapsedSeconds": {
+                        "n": 3,
+                        "median": 2.332952418000001,
+                        "min": 2.316180594000005,
+                        "max": 2.3379840840000106,
+                        "q1": 2.3245665060000027,
+                        "q3": 2.3354682510000058
+                    },
+                    "rssBytes": {
+                        "n": 3,
+                        "median": 806576128,
+                        "min": 806555648,
+                        "max": 806580224,
+                        "q1": 806565888,
+                        "q3": 806578176
+                    },
+                    "executableBytes": 5128192
+                },
+                "on": {
+                    "elapsedSeconds": {
+                        "n": 3,
+                        "median": 2.609300624000003,
+                        "min": 2.582566473000006,
+                        "max": 2.6706057569999975,
+                        "q1": 2.5959335485000046,
+                        "q3": 2.6399531905
+                    },
+                    "rssBytes": {
+                        "n": 3,
+                        "median": 807411712,
+                        "min": 807346176,
+                        "max": 807415808,
+                        "q1": 807378944,
+                        "q3": 807413760
+                    },
+                    "executableBytes": 5918720
+                }
+            },
+            "disabledSizeBytes": 0,
+            "disabledSizePct": 0,
+            "enabledSizeBytes": 790528
+        },
+        "http": {
+            "paired": [
+                {
+                    "enabledThroughputPct": 1.6921746033625062,
+                    "disabledThroughputPct": -0.2089934334511767,
+                    "enabledP99Pct": -15.562251266701466,
+                    "disabledP99Pct": 1.0000000000000675,
+                    "enabledRssPct": 5.4721030042918395,
+                    "disabledRssPct": 0.13814274750576505
+                },
+                {
+                    "enabledThroughputPct": 2.074959406950705,
+                    "disabledThroughputPct": -0.9368461569071784,
+                    "enabledP99Pct": -16.398268580892463,
+                    "disabledP99Pct": 8.285670562808022,
+                    "enabledRssPct": 6.509057414798902,
+                    "disabledRssPct": 0.6800618238021583
+                },
+                {
+                    "enabledThroughputPct": 1.4169894709472386,
+                    "disabledThroughputPct": 0.21334458047386207,
+                    "enabledP99Pct": -12.133740072757204,
+                    "disabledP99Pct": -1.9703950593078723,
+                    "enabledRssPct": 5.834359605911321,
+                    "disabledRssPct": 0.30883261272389717
+                }
+            ],
+            "pairedSummary": {
+                "enabledThroughputPct": {
+                    "n": 3,
+                    "median": 1.6921746033625062,
+                    "min": 1.4169894709472386,
+                    "max": 2.074959406950705,
+                    "q1": 1.5545820371548724,
+                    "q3": 1.8835670051566056
+                },
+                "disabledThroughputPct": {
+                    "n": 3,
+                    "median": -0.2089934334511767,
+                    "min": -0.9368461569071784,
+                    "max": 0.21334458047386207,
+                    "q1": -0.5729197951791776,
+                    "q3": 0.0021755735113426766
+                },
+                "enabledP99Pct": {
+                    "n": 3,
+                    "median": -15.562251266701466,
+                    "min": -16.398268580892463,
+                    "max": -12.133740072757204,
+                    "q1": -15.980259923796964,
+                    "q3": -13.847995669729336
+                },
+                "disabledP99Pct": {
+                    "n": 3,
+                    "median": 1.0000000000000675,
+                    "min": -1.9703950593078723,
+                    "max": 8.285670562808022,
+                    "q1": -0.4851975296539024,
+                    "q3": 4.642835281404045
+                },
+                "enabledRssPct": {
+                    "n": 3,
+                    "median": 5.834359605911321,
+                    "min": 5.4721030042918395,
+                    "max": 6.509057414798902,
+                    "q1": 5.65323130510158,
+                    "q3": 6.171708510355112
+                },
+                "disabledRssPct": {
+                    "n": 3,
+                    "median": 0.30883261272389717,
+                    "min": 0.13814274750576505,
+                    "max": 0.6800618238021583,
+                    "q1": 0.2234876801148311,
+                    "q3": 0.49444721826302773
+                }
+            },
+            "arms": {
+                "baseline": {
+                    "elapsedSeconds": {
+                        "n": 3,
+                        "median": 909.4385110570006,
+                        "min": 909.433077044,
+                        "max": 909.4654066909999,
+                        "q1": 909.4357940505004,
+                        "q3": 909.4519588740002
+                    },
+                    "rssBytes": {
+                        "n": 3,
+                        "median": 26525696,
+                        "min": 26501120,
+                        "max": 26685440,
+                        "q1": 26513408,
+                        "q3": 26605568
+                    },
+                    "executableBytes": 9224192
+                },
+                "off": {
+                    "elapsedSeconds": {
+                        "n": 3,
+                        "median": 909.4128803799999,
+                        "min": 909.4128392550001,
+                        "max": 909.44499388,
+                        "q1": 909.4128598175,
+                        "q3": 909.4289371299999
+                    },
+                    "rssBytes": {
+                        "n": 3,
+                        "median": 26681344,
+                        "min": 26607616,
+                        "max": 26722304,
+                        "q1": 26644480,
+                        "q3": 26701824
+                    },
+                    "executableBytes": 9224192
+                },
+                "on": {
+                    "elapsedSeconds": {
+                        "n": 3,
+                        "median": 909.4403238759995,
+                        "min": 909.4267884969997,
+                        "max": 909.4477534379996,
+                        "q1": 909.4335561864996,
+                        "q3": 909.4440386569995
+                    },
+                    "rssBytes": {
+                        "n": 3,
+                        "median": 28184576,
+                        "min": 28160000,
+                        "max": 28418048,
+                        "q1": 28172288,
+                        "q3": 28301312
+                    },
+                    "executableBytes": 10080256
+                }
+            },
+            "disabledSizeBytes": 0,
+            "disabledSizePct": 0,
+            "enabledSizeBytes": 856064
+        }
+    },
+    "rows": [
+        {
+            "workload": "gc",
+            "round": 0,
+            "arm": "baseline",
+            "wallSeconds": 0.37896184200000427,
+            "rssBytes": 12984320,
+            "throughput": {
+                "unit": "loop iterations/s",
+                "value": 13193940.512881357
+            },
+            "code": 0
+        },
+        {
+            "workload": "gc",
+            "round": 0,
+            "arm": "off",
+            "wallSeconds": 0.37287198199999694,
+            "rssBytes": 12984320,
+            "throughput": {
+                "unit": "loop iterations/s",
+                "value": 13409428.01113987
+            },
+            "code": 0
+        },
+        {
+            "workload": "gc",
+            "round": 0,
+            "arm": "on",
+            "wallSeconds": 0.6127755499999985,
+            "rssBytes": 14077952,
+            "throughput": {
+                "unit": "loop iterations/s",
+                "value": 8159594.4877370065
+            },
+            "code": 0,
+            "profile": {
+                "sha256": "9fc84d10544fc8a8347e6c0365560af779226af722565693d654a02010b52875",
+                "collectionCount": 359,
+                "delayedSweepCount": 43385,
+                "recordedEvents": 4096,
+                "droppedEvents": 39648,
+                "pauseStatisticsNs": {
+                    "p50": 84185,
+                    "p95": 106959,
+                    "p99": 160958,
+                    "max": 160958
+                },
+                "retainedTotals": {
+                    "pauseNs": 2982683,
+                    "delayedSweepNs": 5217370,
+                    "reclaimedBytes": 264541888,
+                    "phasesNs": {
+                        "rootMarkNs": 2863746,
+                        "weakProcessingNs": 25286,
+                        "largeBlockNs": 16716,
+                        "sweepPreparationNs": 50535,
+                        "finishNs": 26400
+                    }
+                },
+                "allocations": {
+                    "totalCount": 15007076,
+                    "unknownSiteCount": 570,
+                    "requestedBytes": 2160898207,
+                    "headerBytes": 600283040,
+                    "alignedBytes": 2801192832,
+                    "accountedBytes": 2801197360,
+                    "classSlackBytes": 4528,
+                    "byKind": {
+                        "raw": {
+                            "largeReservationCharges": 524288,
+                            "largeCount": 4,
+                            "largeHeaderBytes": 256,
+                            "count": 929,
+                            "requestedBytes": 356495,
+                            "headerBytes": 37160,
+                            "alignmentBytes": 7529,
+                            "alignedBytes": 401184,
+                            "accountedBytes": 404688,
+                            "classSlackBytes": 3504
+                        },
+                        "object": {
+                            "largeReservationCharges": 0,
+                            "largeCount": 0,
+                            "largeHeaderBytes": 0,
+                            "count": 15001920,
+                            "requestedBytes": 2160263552,
+                            "headerBytes": 600076800,
+                            "alignmentBytes": 40000288,
+                            "alignedBytes": 2800340640,
+                            "accountedBytes": 2800340640,
+                            "classSlackBytes": 0
+                        },
+                        "property": {
+                            "largeReservationCharges": 0,
+                            "largeCount": 0,
+                            "largeHeaderBytes": 0,
+                            "count": 3233,
+                            "requestedBytes": 232776,
+                            "headerBytes": 129320,
+                            "alignmentBytes": 0,
+                            "alignedBytes": 362096,
+                            "accountedBytes": 362096,
+                            "classSlackBytes": 0
+                        },
+                        "cell": {
+                            "largeReservationCharges": 0,
+                            "largeCount": 0,
+                            "largeHeaderBytes": 0,
+                            "count": 463,
+                            "requestedBytes": 7408,
+                            "headerBytes": 18520,
+                            "alignmentBytes": 3704,
+                            "alignedBytes": 29632,
+                            "accountedBytes": 29632,
+                            "classSlackBytes": 0
+                        },
+                        "environment": {
+                            "largeReservationCharges": 0,
+                            "largeCount": 0,
+                            "largeHeaderBytes": 0,
+                            "count": 473,
+                            "requestedBytes": 28056,
+                            "headerBytes": 18920,
+                            "alignmentBytes": 0,
+                            "alignedBytes": 46976,
+                            "accountedBytes": 46976,
+                            "classSlackBytes": 0
+                        },
+                        "boundData": {
+                            "largeReservationCharges": 0,
+                            "largeCount": 0,
+                            "largeHeaderBytes": 0,
+                            "count": 14,
+                            "requestedBytes": 560,
+                            "headerBytes": 560,
+                            "alignmentBytes": 0,
+                            "alignedBytes": 1120,
+                            "accountedBytes": 1120,
+                            "classSlackBytes": 0
+                        },
+                        "valueList": {
+                            "largeReservationCharges": 0,
+                            "largeCount": 0,
+                            "largeHeaderBytes": 0,
+                            "count": 20,
+                            "requestedBytes": 8752,
+                            "headerBytes": 800,
+                            "alignmentBytes": 0,
+                            "alignedBytes": 9552,
+                            "accountedBytes": 10576,
+                            "classSlackBytes": 1024
+                        },
+                        "symbol": {
+                            "largeReservationCharges": 0,
+                            "largeCount": 0,
+                            "largeHeaderBytes": 0,
+                            "count": 6,
+                            "requestedBytes": 96,
+                            "headerBytes": 240,
+                            "alignmentBytes": 48,
+                            "alignedBytes": 384,
+                            "accountedBytes": 384,
+                            "classSlackBytes": 0
+                        },
+                        "mapEntry": {
+                            "largeReservationCharges": 0,
+                            "largeCount": 0,
+                            "largeHeaderBytes": 0,
+                            "count": 0,
+                            "requestedBytes": 0,
+                            "headerBytes": 0,
+                            "alignmentBytes": 0,
+                            "alignedBytes": 0,
+                            "accountedBytes": 0,
+                            "classSlackBytes": 0
+                        },
+                        "weakEntry": {
+                            "largeReservationCharges": 0,
+                            "largeCount": 0,
+                            "largeHeaderBytes": 0,
+                            "count": 2,
+                            "requestedBytes": 128,
+                            "headerBytes": 80,
+                            "alignmentBytes": 16,
+                            "alignedBytes": 224,
+                            "accountedBytes": 224,
+                            "classSlackBytes": 0
+                        },
+                        "rope": {
+                            "largeReservationCharges": 0,
+                            "largeCount": 0,
+                            "largeHeaderBytes": 0,
+                            "count": 16,
+                            "requestedBytes": 384,
+                            "headerBytes": 640,
+                            "alignmentBytes": 0,
+                            "alignedBytes": 1024,
+                            "accountedBytes": 1024,
+                            "classSlackBytes": 0
+                        }
+                    }
+                },
+                "survival": {
+                    "sampleCount": 4096,
+                    "droppedSamples": 15002980,
+                    "accuracy": "retained-prefix-only",
+                    "observedDeaths": 997,
+                    "diedBeforeFirstMark": 997,
+                    "diedBeforeFirstMarkRequestedBytes": 98770,
+                    "diedAfterMark": 0,
+                    "censoredAtExit": 3099
+                },
+                "storage": {
+                    "sampleCount": 256,
+                    "droppedSamples": 103,
+                    "final": {
+                        "occupiedPayloadBytes": 6468475,
+                        "occupiedHeaderBytes": 1892800,
+                        "occupiedAlignedBytes": 8481008,
+                        "occupiedAccountedBytes": 8485536,
+                        "accountedPayloadBytes": 4096916,
+                        "accountedAlignedBytes": 5394944,
+                        "accountedCellBytes": 5395568,
+                        "pendingSweepAlignedBytes": 3086064,
+                        "chunkReservedBytes": 10485760,
+                        "activeLargeReservedBytes": 0,
+                        "cachedLargeReservedBytes": 524288,
+                        "generatorLiveBytes": 0,
+                        "generatorPooledBytes": 0,
+                        "propertyTableBytes": 166560,
+                        "elementTableBytes": 11560,
+                        "mapTableBytes": 0,
+                        "allocatorMetadataBytes": 27752,
+                        "collectorMetadataBytes": 128,
+                        "profilerMetadataBytes": 772391,
+                        "ordinaryBufferLogicalBytes": 0,
+                        "ordinaryBufferCapacityBytes": 0,
+                        "sharedCapacityBytes": 0,
+                        "sharedAllocationBytes": 0,
+                        "releasedMappingBytes": 0,
+                        "collectorMetadataPeakBytes": 1152,
+                        "ordinaryBufferDetachedCapacityBytes": 0
+                    }
+                },
+                "allocationLatency": {
+                    "sampleCount": 1024,
+                    "droppedSamples": 15006052,
+                    "percentileAccuracy": "retained-prefix-only",
+                    "statisticsNs": {
+                        "p50": 430,
+                        "p95": 481,
+                        "p99": 4787,
+                        "max": 41792
+                    },
+                    "sweepStatisticsNs": {
+                        "p50": 0,
+                        "p95": 0,
+                        "p99": 0,
+                        "max": 0
+                    }
+                }
+            },
+            "retainedCollections": 34,
+            "retainedBeforeBytes": 284960928.0,
+            "retainedAfterBytes": 20419040.0,
+            "retainedReclaimedBytes": 264541888.0
+        },
+        {
+            "workload": "gc",
+            "round": 1,
+            "arm": "off",
+            "wallSeconds": 0.3811197170000014,
+            "rssBytes": 12984320,
+            "throughput": {
+                "unit": "loop iterations/s",
+                "value": 13119237.281549465
+            },
+            "code": 0
+        },
+        {
+            "workload": "gc",
+            "round": 1,
+            "arm": "on",
+            "wallSeconds": 0.610111374,
+            "rssBytes": 13946880,
+            "throughput": {
+                "unit": "loop iterations/s",
+                "value": 8195225.024603458
+            },
+            "code": 0,
+            "profile": {
+                "sha256": "e5cd2b44af65abe6194a66909b68a49f2bc1c8379aa77b9ed614eaa6dfd08437",
+                "collectionCount": 359,
+                "delayedSweepCount": 43385,
+                "recordedEvents": 4096,
+                "droppedEvents": 39648,
+                "pauseStatisticsNs": {
+                    "p50": 85917,
+                    "p95": 140428,
+                    "p99": 147349,
+                    "max": 147349
+                },
+                "retainedTotals": {
+                    "pauseNs": 3075706,
+                    "delayedSweepNs": 5312602,
+                    "reclaimedBytes": 264541888,
+                    "phasesNs": {
+                        "rootMarkNs": 2956487,
+                        "weakProcessingNs": 26700,
+                        "largeBlockNs": 16686,
+                        "sweepPreparationNs": 50322,
+                        "finishNs": 25511
+                    }
+                },
+                "allocations": {
+                    "totalCount": 15007076,
+                    "unknownSiteCount": 570,
+                    "requestedBytes": 2160898207,
+                    "headerBytes": 600283040,
+                    "alignedBytes": 2801192832,
+                    "accountedBytes": 2801197360,
+                    "classSlackBytes": 4528,
+                    "byKind": {
+                        "raw": {
+                            "largeReservationCharges": 524288,
+                            "largeCount": 4,
+                            "largeHeaderBytes": 256,
+                            "count": 929,
+                            "requestedBytes": 356495,
+                            "headerBytes": 37160,
+                            "alignmentBytes": 7529,
+                            "alignedBytes": 401184,
+                            "accountedBytes": 404688,
+                            "classSlackBytes": 3504
+                        },
+                        "object": {
+                            "largeReservationCharges": 0,
+                            "largeCount": 0,
+                            "largeHeaderBytes": 0,
+                            "count": 15001920,
+                            "requestedBytes": 2160263552,
+                            "headerBytes": 600076800,
+                            "alignmentBytes": 40000288,
+                            "alignedBytes": 2800340640,
+                            "accountedBytes": 2800340640,
+                            "classSlackBytes": 0
+                        },
+                        "property": {
+                            "largeReservationCharges": 0,
+                            "largeCount": 0,
+                            "largeHeaderBytes": 0,
+                            "count": 3233,
+                            "requestedBytes": 232776,
+                            "headerBytes": 129320,
+                            "alignmentBytes": 0,
+                            "alignedBytes": 362096,
+                            "accountedBytes": 362096,
+                            "classSlackBytes": 0
+                        },
+                        "cell": {
+                            "largeReservationCharges": 0,
+                            "largeCount": 0,
+                            "largeHeaderBytes": 0,
+                            "count": 463,
+                            "requestedBytes": 7408,
+                            "headerBytes": 18520,
+                            "alignmentBytes": 3704,
+                            "alignedBytes": 29632,
+                            "accountedBytes": 29632,
+                            "classSlackBytes": 0
+                        },
+                        "environment": {
+                            "largeReservationCharges": 0,
+                            "largeCount": 0,
+                            "largeHeaderBytes": 0,
+                            "count": 473,
+                            "requestedBytes": 28056,
+                            "headerBytes": 18920,
+                            "alignmentBytes": 0,
+                            "alignedBytes": 46976,
+                            "accountedBytes": 46976,
+                            "classSlackBytes": 0
+                        },
+                        "boundData": {
+                            "largeReservationCharges": 0,
+                            "largeCount": 0,
+                            "largeHeaderBytes": 0,
+                            "count": 14,
+                            "requestedBytes": 560,
+                            "headerBytes": 560,
+                            "alignmentBytes": 0,
+                            "alignedBytes": 1120,
+                            "accountedBytes": 1120,
+                            "classSlackBytes": 0
+                        },
+                        "valueList": {
+                            "largeReservationCharges": 0,
+                            "largeCount": 0,
+                            "largeHeaderBytes": 0,
+                            "count": 20,
+                            "requestedBytes": 8752,
+                            "headerBytes": 800,
+                            "alignmentBytes": 0,
+                            "alignedBytes": 9552,
+                            "accountedBytes": 10576,
+                            "classSlackBytes": 1024
+                        },
+                        "symbol": {
+                            "largeReservationCharges": 0,
+                            "largeCount": 0,
+                            "largeHeaderBytes": 0,
+                            "count": 6,
+                            "requestedBytes": 96,
+                            "headerBytes": 240,
+                            "alignmentBytes": 48,
+                            "alignedBytes": 384,
+                            "accountedBytes": 384,
+                            "classSlackBytes": 0
+                        },
+                        "mapEntry": {
+                            "largeReservationCharges": 0,
+                            "largeCount": 0,
+                            "largeHeaderBytes": 0,
+                            "count": 0,
+                            "requestedBytes": 0,
+                            "headerBytes": 0,
+                            "alignmentBytes": 0,
+                            "alignedBytes": 0,
+                            "accountedBytes": 0,
+                            "classSlackBytes": 0
+                        },
+                        "weakEntry": {
+                            "largeReservationCharges": 0,
+                            "largeCount": 0,
+                            "largeHeaderBytes": 0,
+                            "count": 2,
+                            "requestedBytes": 128,
+                            "headerBytes": 80,
+                            "alignmentBytes": 16,
+                            "alignedBytes": 224,
+                            "accountedBytes": 224,
+                            "classSlackBytes": 0
+                        },
+                        "rope": {
+                            "largeReservationCharges": 0,
+                            "largeCount": 0,
+                            "largeHeaderBytes": 0,
+                            "count": 16,
+                            "requestedBytes": 384,
+                            "headerBytes": 640,
+                            "alignmentBytes": 0,
+                            "alignedBytes": 1024,
+                            "accountedBytes": 1024,
+                            "classSlackBytes": 0
+                        }
+                    }
+                },
+                "survival": {
+                    "sampleCount": 4096,
+                    "droppedSamples": 15002980,
+                    "accuracy": "retained-prefix-only",
+                    "observedDeaths": 997,
+                    "diedBeforeFirstMark": 997,
+                    "diedBeforeFirstMarkRequestedBytes": 98770,
+                    "diedAfterMark": 0,
+                    "censoredAtExit": 3099
+                },
+                "storage": {
+                    "sampleCount": 256,
+                    "droppedSamples": 103,
+                    "final": {
+                        "occupiedPayloadBytes": 6468475,
+                        "occupiedHeaderBytes": 1892800,
+                        "occupiedAlignedBytes": 8481008,
+                        "occupiedAccountedBytes": 8485536,
+                        "accountedPayloadBytes": 4096916,
+                        "accountedAlignedBytes": 5394944,
+                        "accountedCellBytes": 5395568,
+                        "pendingSweepAlignedBytes": 3086064,
+                        "chunkReservedBytes": 10485760,
+                        "activeLargeReservedBytes": 0,
+                        "cachedLargeReservedBytes": 524288,
+                        "generatorLiveBytes": 0,
+                        "generatorPooledBytes": 0,
+                        "propertyTableBytes": 166560,
+                        "elementTableBytes": 11560,
+                        "mapTableBytes": 0,
+                        "allocatorMetadataBytes": 27752,
+                        "collectorMetadataBytes": 128,
+                        "profilerMetadataBytes": 772391,
+                        "ordinaryBufferLogicalBytes": 0,
+                        "ordinaryBufferCapacityBytes": 0,
+                        "sharedCapacityBytes": 0,
+                        "sharedAllocationBytes": 0,
+                        "releasedMappingBytes": 0,
+                        "collectorMetadataPeakBytes": 1152,
+                        "ordinaryBufferDetachedCapacityBytes": 0
+                    }
+                },
+                "allocationLatency": {
+                    "sampleCount": 1024,
+                    "droppedSamples": 15006052,
+                    "percentileAccuracy": "retained-prefix-only",
+                    "statisticsNs": {
+                        "p50": 421,
+                        "p95": 481,
+                        "p99": 2294,
+                        "max": 14371
+                    },
+                    "sweepStatisticsNs": {
+                        "p50": 0,
+                        "p95": 0,
+                        "p99": 0,
+                        "max": 0
+                    }
+                }
+            },
+            "retainedCollections": 34,
+            "retainedBeforeBytes": 284960928.0,
+            "retainedAfterBytes": 20419040.0,
+            "retainedReclaimedBytes": 264541888.0
+        },
+        {
+            "workload": "gc",
+            "round": 1,
+            "arm": "baseline",
+            "wallSeconds": 0.3828952070000014,
+            "rssBytes": 12984320,
+            "throughput": {
+                "unit": "loop iterations/s",
+                "value": 13058403.209523544
+            },
+            "code": 0
+        },
+        {
+            "workload": "gc",
+            "round": 2,
+            "arm": "on",
+            "wallSeconds": 0.6139237500000018,
+            "rssBytes": 14077952,
+            "throughput": {
+                "unit": "loop iterations/s",
+                "value": 8144333.885111931
+            },
+            "code": 0,
+            "profile": {
+                "sha256": "533803db6ff6c34132d956f803f7a4f51caa81f72227452069950c4f64625147",
+                "collectionCount": 359,
+                "delayedSweepCount": 43385,
+                "recordedEvents": 4096,
+                "droppedEvents": 39648,
+                "pauseStatisticsNs": {
+                    "p50": 87499,
+                    "p95": 117204,
+                    "p99": 136362,
+                    "max": 136362
+                },
+                "retainedTotals": {
+                    "pauseNs": 3060190,
+                    "delayedSweepNs": 5191424,
+                    "reclaimedBytes": 264541888,
+                    "phasesNs": {
+                        "rootMarkNs": 2941853,
+                        "weakProcessingNs": 26269,
+                        "largeBlockNs": 16394,
+                        "sweepPreparationNs": 50045,
+                        "finishNs": 25629
+                    }
+                },
+                "allocations": {
+                    "totalCount": 15007076,
+                    "unknownSiteCount": 570,
+                    "requestedBytes": 2160898207,
+                    "headerBytes": 600283040,
+                    "alignedBytes": 2801192832,
+                    "accountedBytes": 2801197360,
+                    "classSlackBytes": 4528,
+                    "byKind": {
+                        "raw": {
+                            "largeReservationCharges": 524288,
+                            "largeCount": 4,
+                            "largeHeaderBytes": 256,
+                            "count": 929,
+                            "requestedBytes": 356495,
+                            "headerBytes": 37160,
+                            "alignmentBytes": 7529,
+                            "alignedBytes": 401184,
+                            "accountedBytes": 404688,
+                            "classSlackBytes": 3504
+                        },
+                        "object": {
+                            "largeReservationCharges": 0,
+                            "largeCount": 0,
+                            "largeHeaderBytes": 0,
+                            "count": 15001920,
+                            "requestedBytes": 2160263552,
+                            "headerBytes": 600076800,
+                            "alignmentBytes": 40000288,
+                            "alignedBytes": 2800340640,
+                            "accountedBytes": 2800340640,
+                            "classSlackBytes": 0
+                        },
+                        "property": {
+                            "largeReservationCharges": 0,
+                            "largeCount": 0,
+                            "largeHeaderBytes": 0,
+                            "count": 3233,
+                            "requestedBytes": 232776,
+                            "headerBytes": 129320,
+                            "alignmentBytes": 0,
+                            "alignedBytes": 362096,
+                            "accountedBytes": 362096,
+                            "classSlackBytes": 0
+                        },
+                        "cell": {
+                            "largeReservationCharges": 0,
+                            "largeCount": 0,
+                            "largeHeaderBytes": 0,
+                            "count": 463,
+                            "requestedBytes": 7408,
+                            "headerBytes": 18520,
+                            "alignmentBytes": 3704,
+                            "alignedBytes": 29632,
+                            "accountedBytes": 29632,
+                            "classSlackBytes": 0
+                        },
+                        "environment": {
+                            "largeReservationCharges": 0,
+                            "largeCount": 0,
+                            "largeHeaderBytes": 0,
+                            "count": 473,
+                            "requestedBytes": 28056,
+                            "headerBytes": 18920,
+                            "alignmentBytes": 0,
+                            "alignedBytes": 46976,
+                            "accountedBytes": 46976,
+                            "classSlackBytes": 0
+                        },
+                        "boundData": {
+                            "largeReservationCharges": 0,
+                            "largeCount": 0,
+                            "largeHeaderBytes": 0,
+                            "count": 14,
+                            "requestedBytes": 560,
+                            "headerBytes": 560,
+                            "alignmentBytes": 0,
+                            "alignedBytes": 1120,
+                            "accountedBytes": 1120,
+                            "classSlackBytes": 0
+                        },
+                        "valueList": {
+                            "largeReservationCharges": 0,
+                            "largeCount": 0,
+                            "largeHeaderBytes": 0,
+                            "count": 20,
+                            "requestedBytes": 8752,
+                            "headerBytes": 800,
+                            "alignmentBytes": 0,
+                            "alignedBytes": 9552,
+                            "accountedBytes": 10576,
+                            "classSlackBytes": 1024
+                        },
+                        "symbol": {
+                            "largeReservationCharges": 0,
+                            "largeCount": 0,
+                            "largeHeaderBytes": 0,
+                            "count": 6,
+                            "requestedBytes": 96,
+                            "headerBytes": 240,
+                            "alignmentBytes": 48,
+                            "alignedBytes": 384,
+                            "accountedBytes": 384,
+                            "classSlackBytes": 0
+                        },
+                        "mapEntry": {
+                            "largeReservationCharges": 0,
+                            "largeCount": 0,
+                            "largeHeaderBytes": 0,
+                            "count": 0,
+                            "requestedBytes": 0,
+                            "headerBytes": 0,
+                            "alignmentBytes": 0,
+                            "alignedBytes": 0,
+                            "accountedBytes": 0,
+                            "classSlackBytes": 0
+                        },
+                        "weakEntry": {
+                            "largeReservationCharges": 0,
+                            "largeCount": 0,
+                            "largeHeaderBytes": 0,
+                            "count": 2,
+                            "requestedBytes": 128,
+                            "headerBytes": 80,
+                            "alignmentBytes": 16,
+                            "alignedBytes": 224,
+                            "accountedBytes": 224,
+                            "classSlackBytes": 0
+                        },
+                        "rope": {
+                            "largeReservationCharges": 0,
+                            "largeCount": 0,
+                            "largeHeaderBytes": 0,
+                            "count": 16,
+                            "requestedBytes": 384,
+                            "headerBytes": 640,
+                            "alignmentBytes": 0,
+                            "alignedBytes": 1024,
+                            "accountedBytes": 1024,
+                            "classSlackBytes": 0
+                        }
+                    }
+                },
+                "survival": {
+                    "sampleCount": 4096,
+                    "droppedSamples": 15002980,
+                    "accuracy": "retained-prefix-only",
+                    "observedDeaths": 997,
+                    "diedBeforeFirstMark": 997,
+                    "diedBeforeFirstMarkRequestedBytes": 98770,
+                    "diedAfterMark": 0,
+                    "censoredAtExit": 3099
+                },
+                "storage": {
+                    "sampleCount": 256,
+                    "droppedSamples": 103,
+                    "final": {
+                        "occupiedPayloadBytes": 6468475,
+                        "occupiedHeaderBytes": 1892800,
+                        "occupiedAlignedBytes": 8481008,
+                        "occupiedAccountedBytes": 8485536,
+                        "accountedPayloadBytes": 4096916,
+                        "accountedAlignedBytes": 5394944,
+                        "accountedCellBytes": 5395568,
+                        "pendingSweepAlignedBytes": 3086064,
+                        "chunkReservedBytes": 10485760,
+                        "activeLargeReservedBytes": 0,
+                        "cachedLargeReservedBytes": 524288,
+                        "generatorLiveBytes": 0,
+                        "generatorPooledBytes": 0,
+                        "propertyTableBytes": 166560,
+                        "elementTableBytes": 11560,
+                        "mapTableBytes": 0,
+                        "allocatorMetadataBytes": 27752,
+                        "collectorMetadataBytes": 128,
+                        "profilerMetadataBytes": 772391,
+                        "ordinaryBufferLogicalBytes": 0,
+                        "ordinaryBufferCapacityBytes": 0,
+                        "sharedCapacityBytes": 0,
+                        "sharedAllocationBytes": 0,
+                        "releasedMappingBytes": 0,
+                        "collectorMetadataPeakBytes": 1152,
+                        "ordinaryBufferDetachedCapacityBytes": 0
+                    }
+                },
+                "allocationLatency": {
+                    "sampleCount": 1024,
+                    "droppedSamples": 15006052,
+                    "percentileAccuracy": "retained-prefix-only",
+                    "statisticsNs": {
+                        "p50": 430,
+                        "p95": 481,
+                        "p99": 3295,
+                        "max": 13891
+                    },
+                    "sweepStatisticsNs": {
+                        "p50": 0,
+                        "p95": 0,
+                        "p99": 0,
+                        "max": 0
+                    }
+                }
+            },
+            "retainedCollections": 34,
+            "retainedBeforeBytes": 284960928.0,
+            "retainedAfterBytes": 20419040.0,
+            "retainedReclaimedBytes": 264541888.0
+        },
+        {
+            "workload": "gc",
+            "round": 2,
+            "arm": "baseline",
+            "wallSeconds": 0.4014490750000041,
+            "rssBytes": 12984320,
+            "throughput": {
+                "unit": "loop iterations/s",
+                "value": 12454879.862408323
+            },
+            "code": 0
+        },
+        {
+            "workload": "gc",
+            "round": 2,
+            "arm": "off",
+            "wallSeconds": 0.38940063199999714,
+            "rssBytes": 12984320,
+            "throughput": {
+                "unit": "loop iterations/s",
+                "value": 12840246.23771036
+            },
+            "code": 0
+        },
+        {
+            "workload": "json-big",
+            "round": 0,
+            "arm": "baseline",
+            "wallSeconds": 2.333053556999999,
+            "rssBytes": 806576128,
+            "throughput": {
+                "unit": "records/s",
+                "value": 42862.28222235365
+            },
+            "code": 0
+        },
+        {
+            "workload": "json-big",
+            "round": 0,
+            "arm": "off",
+            "wallSeconds": 2.332952418000001,
+            "rssBytes": 806576128,
+            "throughput": {
+                "unit": "records/s",
+                "value": 42864.14040356993
+            },
+            "code": 0
+        },
+        {
+            "workload": "json-big",
+            "round": 0,
+            "arm": "on",
+            "wallSeconds": 2.609300624000003,
+            "rssBytes": 807411712,
+            "throughput": {
+                "unit": "records/s",
+                "value": 38324.44566954578
+            },
+            "code": 0,
+            "profile": {
+                "sha256": "bc322c73e03a5cc58a2b6e2e4c63d6b901c92e03806817eec90d9d05c3df58d0",
+                "collectionCount": 41,
+                "delayedSweepCount": 42129,
+                "recordedEvents": 4096,
+                "droppedEvents": 38074,
+                "pauseStatisticsNs": {
+                    "p50": 879172,
+                    "p95": 6363734,
+                    "p99": 6363734,
+                    "max": 6363734
+                },
+                "retainedTotals": {
+                    "pauseNs": 28011331,
+                    "delayedSweepNs": 3922690,
+                    "reclaimedBytes": 113186192,
+                    "phasesNs": {
+                        "rootMarkNs": 27891297,
+                        "weakProcessingNs": 21391,
+                        "largeBlockNs": 9805,
+                        "sweepPreparationNs": 68671,
+                        "finishNs": 20167
+                    }
+                },
+                "allocations": {
+                    "totalCount": 4356535,
+                    "unknownSiteCount": 599073,
+                    "requestedBytes": 1453821042,
+                    "headerBytes": 174261400,
+                    "alignedBytes": 1649024720,
+                    "accountedBytes": 1847429248,
+                    "classSlackBytes": 198404528,
+                    "byKind": {
+                        "raw": {
+                            "largeReservationCharges": 300482560,
+                            "largeCount": 10,
+                            "largeHeaderBytes": 640,
+                            "count": 2849481,
+                            "requestedBytes": 1263594738,
+                            "headerBytes": 113979240,
+                            "alignmentBytes": 19337782,
+                            "alignedBytes": 1396911760,
+                            "accountedBytes": 1595315264,
+                            "classSlackBytes": 198403504
+                        },
+                        "object": {
+                            "largeReservationCharges": 0,
+                            "largeCount": 0,
+                            "largeHeaderBytes": 0,
+                            "count": 1402291,
+                            "requestedBytes": 182713168,
+                            "headerBytes": 56091640,
+                            "alignmentBytes": 1600328,
+                            "alignedBytes": 240405136,
+                            "accountedBytes": 240405136,
+                            "classSlackBytes": 0
+                        },
+                        "property": {
+                            "largeReservationCharges": 0,
+                            "largeCount": 0,
+                            "largeHeaderBytes": 0,
+                            "count": 3667,
+                            "requestedBytes": 264024,
+                            "headerBytes": 146680,
+                            "alignmentBytes": 0,
+                            "alignedBytes": 410704,
+                            "accountedBytes": 410704,
+                            "classSlackBytes": 0
+                        },
+                        "cell": {
+                            "largeReservationCharges": 0,
+                            "largeCount": 0,
+                            "largeHeaderBytes": 0,
+                            "count": 511,
+                            "requestedBytes": 8176,
+                            "headerBytes": 20440,
+                            "alignmentBytes": 4088,
+                            "alignedBytes": 32704,
+                            "accountedBytes": 32704,
+                            "classSlackBytes": 0
+                        },
+                        "environment": {
+                            "largeReservationCharges": 0,
+                            "largeCount": 0,
+                            "largeHeaderBytes": 0,
+                            "count": 524,
+                            "requestedBytes": 30816,
+                            "headerBytes": 20960,
+                            "alignmentBytes": 0,
+                            "alignedBytes": 51776,
+                            "accountedBytes": 51776,
+                            "classSlackBytes": 0
+                        },
+                        "boundData": {
+                            "largeReservationCharges": 0,
+                            "largeCount": 0,
+                            "largeHeaderBytes": 0,
+                            "count": 14,
+                            "requestedBytes": 560,
+                            "headerBytes": 560,
+                            "alignmentBytes": 0,
+                            "alignedBytes": 1120,
+                            "accountedBytes": 1120,
+                            "classSlackBytes": 0
+                        },
+                        "valueList": {
+                            "largeReservationCharges": 0,
+                            "largeCount": 0,
+                            "largeHeaderBytes": 0,
+                            "count": 100021,
+                            "requestedBytes": 7208824,
+                            "headerBytes": 4000840,
+                            "alignmentBytes": 0,
+                            "alignedBytes": 11209664,
+                            "accountedBytes": 11210688,
+                            "classSlackBytes": 1024
+                        },
+                        "symbol": {
+                            "largeReservationCharges": 0,
+                            "largeCount": 0,
+                            "largeHeaderBytes": 0,
+                            "count": 6,
+                            "requestedBytes": 96,
+                            "headerBytes": 240,
+                            "alignmentBytes": 48,
+                            "alignedBytes": 384,
+                            "accountedBytes": 384,
+                            "classSlackBytes": 0
+                        },
+                        "mapEntry": {
+                            "largeReservationCharges": 0,
+                            "largeCount": 0,
+                            "largeHeaderBytes": 0,
+                            "count": 0,
+                            "requestedBytes": 0,
+                            "headerBytes": 0,
+                            "alignmentBytes": 0,
+                            "alignedBytes": 0,
+                            "accountedBytes": 0,
+                            "classSlackBytes": 0
+                        },
+                        "weakEntry": {
+                            "largeReservationCharges": 0,
+                            "largeCount": 0,
+                            "largeHeaderBytes": 0,
+                            "count": 4,
+                            "requestedBytes": 256,
+                            "headerBytes": 160,
+                            "alignmentBytes": 32,
+                            "alignedBytes": 448,
+                            "accountedBytes": 448,
+                            "classSlackBytes": 0
+                        },
+                        "rope": {
+                            "largeReservationCharges": 0,
+                            "largeCount": 0,
+                            "largeHeaderBytes": 0,
+                            "count": 16,
+                            "requestedBytes": 384,
+                            "headerBytes": 640,
+                            "alignmentBytes": 0,
+                            "alignedBytes": 1024,
+                            "accountedBytes": 1024,
+                            "classSlackBytes": 0
+                        }
+                    }
+                },
+                "survival": {
+                    "sampleCount": 4096,
+                    "droppedSamples": 4352439,
+                    "accuracy": "retained-prefix-only",
+                    "observedDeaths": 1025,
+                    "diedBeforeFirstMark": 1025,
+                    "diedBeforeFirstMarkRequestedBytes": 101698,
+                    "diedAfterMark": 0,
+                    "censoredAtExit": 3071
+                },
+                "storage": {
+                    "sampleCount": 41,
+                    "droppedSamples": 0,
+                    "final": {
+                        "occupiedPayloadBytes": 510963799,
+                        "occupiedHeaderBytes": 123202680,
+                        "occupiedAlignedBytes": 644597520,
+                        "occupiedAccountedBytes": 662872864,
+                        "accountedPayloadBytes": 428495677,
+                        "accountedAlignedBytes": 560918800,
+                        "accountedCellBytes": 560919424,
+                        "pendingSweepAlignedBytes": 83678720,
+                        "chunkReservedBytes": 453902336,
+                        "activeLargeReservedBytes": 211681280,
+                        "cachedLargeReservedBytes": 524288,
+                        "generatorLiveBytes": 0,
+                        "generatorPooledBytes": 0,
+                        "propertyTableBytes": 148056,
+                        "elementTableBytes": 30595744,
+                        "mapTableBytes": 0,
+                        "allocatorMetadataBytes": 789608,
+                        "collectorMetadataBytes": 128,
+                        "profilerMetadataBytes": 776946,
+                        "ordinaryBufferLogicalBytes": 144,
+                        "ordinaryBufferCapacityBytes": 144,
+                        "sharedCapacityBytes": 0,
+                        "sharedAllocationBytes": 0,
+                        "releasedMappingBytes": 88276992,
+                        "collectorMetadataPeakBytes": 1152,
+                        "ordinaryBufferDetachedCapacityBytes": 0
+                    }
+                },
+                "allocationLatency": {
+                    "sampleCount": 1024,
+                    "droppedSamples": 4355511,
+                    "percentileAccuracy": "retained-prefix-only",
+                    "statisticsNs": {
+                        "p50": 430,
+                        "p95": 471,
+                        "p99": 3014,
+                        "max": 14392
+                    },
+                    "sweepStatisticsNs": {
+                        "p50": 0,
+                        "p95": 0,
+                        "p99": 0,
+                        "max": 0
+                    }
+                }
+            },
+            "retainedCollections": 19,
+            "retainedBeforeBytes": 261167632.0,
+            "retainedAfterBytes": 147981440.0,
+            "retainedReclaimedBytes": 113186192.0
+        },
+        {
+            "workload": "json-big",
+            "round": 1,
+            "arm": "off",
+            "wallSeconds": 2.316180594000005,
+            "rssBytes": 806555648,
+            "throughput": {
+                "unit": "records/s",
+                "value": 43174.52631243304
+            },
+            "code": 0
+        },
+        {
+            "workload": "json-big",
+            "round": 1,
+            "arm": "on",
+            "wallSeconds": 2.582566473000006,
+            "rssBytes": 807415808,
+            "throughput": {
+                "unit": "records/s",
+                "value": 38721.171766717875
+            },
+            "code": 0,
+            "profile": {
+                "sha256": "cf61e6280dc0392aa25a20b426429ebc80a32c113e1a18e8d4486123b5cdd895",
+                "collectionCount": 41,
+                "delayedSweepCount": 42129,
+                "recordedEvents": 4096,
+                "droppedEvents": 38074,
+                "pauseStatisticsNs": {
+                    "p50": 978519,
+                    "p95": 3317643,
+                    "p99": 3317643,
+                    "max": 3317643
+                },
+                "retainedTotals": {
+                    "pauseNs": 24479413,
+                    "delayedSweepNs": 3750719,
+                    "reclaimedBytes": 113186192,
+                    "phasesNs": {
+                        "rootMarkNs": 24364335,
+                        "weakProcessingNs": 19838,
+                        "largeBlockNs": 9263,
+                        "sweepPreparationNs": 65499,
+                        "finishNs": 20478
+                    }
+                },
+                "allocations": {
+                    "totalCount": 4356535,
+                    "unknownSiteCount": 599073,
+                    "requestedBytes": 1453821052,
+                    "headerBytes": 174261400,
+                    "alignedBytes": 1649024736,
+                    "accountedBytes": 1847429264,
+                    "classSlackBytes": 198404528,
+                    "byKind": {
+                        "raw": {
+                            "largeReservationCharges": 300482560,
+                            "largeCount": 10,
+                            "largeHeaderBytes": 640,
+                            "count": 2849481,
+                            "requestedBytes": 1263594748,
+                            "headerBytes": 113979240,
+                            "alignmentBytes": 19337788,
+                            "alignedBytes": 1396911776,
+                            "accountedBytes": 1595315280,
+                            "classSlackBytes": 198403504
+                        },
+                        "object": {
+                            "largeReservationCharges": 0,
+                            "largeCount": 0,
+                            "largeHeaderBytes": 0,
+                            "count": 1402291,
+                            "requestedBytes": 182713168,
+                            "headerBytes": 56091640,
+                            "alignmentBytes": 1600328,
+                            "alignedBytes": 240405136,
+                            "accountedBytes": 240405136,
+                            "classSlackBytes": 0
+                        },
+                        "property": {
+                            "largeReservationCharges": 0,
+                            "largeCount": 0,
+                            "largeHeaderBytes": 0,
+                            "count": 3667,
+                            "requestedBytes": 264024,
+                            "headerBytes": 146680,
+                            "alignmentBytes": 0,
+                            "alignedBytes": 410704,
+                            "accountedBytes": 410704,
+                            "classSlackBytes": 0
+                        },
+                        "cell": {
+                            "largeReservationCharges": 0,
+                            "largeCount": 0,
+                            "largeHeaderBytes": 0,
+                            "count": 511,
+                            "requestedBytes": 8176,
+                            "headerBytes": 20440,
+                            "alignmentBytes": 4088,
+                            "alignedBytes": 32704,
+                            "accountedBytes": 32704,
+                            "classSlackBytes": 0
+                        },
+                        "environment": {
+                            "largeReservationCharges": 0,
+                            "largeCount": 0,
+                            "largeHeaderBytes": 0,
+                            "count": 524,
+                            "requestedBytes": 30816,
+                            "headerBytes": 20960,
+                            "alignmentBytes": 0,
+                            "alignedBytes": 51776,
+                            "accountedBytes": 51776,
+                            "classSlackBytes": 0
+                        },
+                        "boundData": {
+                            "largeReservationCharges": 0,
+                            "largeCount": 0,
+                            "largeHeaderBytes": 0,
+                            "count": 14,
+                            "requestedBytes": 560,
+                            "headerBytes": 560,
+                            "alignmentBytes": 0,
+                            "alignedBytes": 1120,
+                            "accountedBytes": 1120,
+                            "classSlackBytes": 0
+                        },
+                        "valueList": {
+                            "largeReservationCharges": 0,
+                            "largeCount": 0,
+                            "largeHeaderBytes": 0,
+                            "count": 100021,
+                            "requestedBytes": 7208824,
+                            "headerBytes": 4000840,
+                            "alignmentBytes": 0,
+                            "alignedBytes": 11209664,
+                            "accountedBytes": 11210688,
+                            "classSlackBytes": 1024
+                        },
+                        "symbol": {
+                            "largeReservationCharges": 0,
+                            "largeCount": 0,
+                            "largeHeaderBytes": 0,
+                            "count": 6,
+                            "requestedBytes": 96,
+                            "headerBytes": 240,
+                            "alignmentBytes": 48,
+                            "alignedBytes": 384,
+                            "accountedBytes": 384,
+                            "classSlackBytes": 0
+                        },
+                        "mapEntry": {
+                            "largeReservationCharges": 0,
+                            "largeCount": 0,
+                            "largeHeaderBytes": 0,
+                            "count": 0,
+                            "requestedBytes": 0,
+                            "headerBytes": 0,
+                            "alignmentBytes": 0,
+                            "alignedBytes": 0,
+                            "accountedBytes": 0,
+                            "classSlackBytes": 0
+                        },
+                        "weakEntry": {
+                            "largeReservationCharges": 0,
+                            "largeCount": 0,
+                            "largeHeaderBytes": 0,
+                            "count": 4,
+                            "requestedBytes": 256,
+                            "headerBytes": 160,
+                            "alignmentBytes": 32,
+                            "alignedBytes": 448,
+                            "accountedBytes": 448,
+                            "classSlackBytes": 0
+                        },
+                        "rope": {
+                            "largeReservationCharges": 0,
+                            "largeCount": 0,
+                            "largeHeaderBytes": 0,
+                            "count": 16,
+                            "requestedBytes": 384,
+                            "headerBytes": 640,
+                            "alignmentBytes": 0,
+                            "alignedBytes": 1024,
+                            "accountedBytes": 1024,
+                            "classSlackBytes": 0
+                        }
+                    }
+                },
+                "survival": {
+                    "sampleCount": 4096,
+                    "droppedSamples": 4352439,
+                    "accuracy": "retained-prefix-only",
+                    "observedDeaths": 1025,
+                    "diedBeforeFirstMark": 1025,
+                    "diedBeforeFirstMarkRequestedBytes": 101698,
+                    "diedAfterMark": 0,
+                    "censoredAtExit": 3071
+                },
+                "storage": {
+                    "sampleCount": 41,
+                    "droppedSamples": 0,
+                    "final": {
+                        "occupiedPayloadBytes": 510964085,
+                        "occupiedHeaderBytes": 123202720,
+                        "occupiedAlignedBytes": 644597856,
+                        "occupiedAccountedBytes": 662873200,
+                        "accountedPayloadBytes": 428495687,
+                        "accountedAlignedBytes": 560918816,
+                        "accountedCellBytes": 560919440,
+                        "pendingSweepAlignedBytes": 83679040,
+                        "chunkReservedBytes": 453902336,
+                        "activeLargeReservedBytes": 211681280,
+                        "cachedLargeReservedBytes": 524288,
+                        "generatorLiveBytes": 0,
+                        "generatorPooledBytes": 0,
+                        "propertyTableBytes": 148056,
+                        "elementTableBytes": 30595744,
+                        "mapTableBytes": 0,
+                        "allocatorMetadataBytes": 789608,
+                        "collectorMetadataBytes": 128,
+                        "profilerMetadataBytes": 776946,
+                        "ordinaryBufferLogicalBytes": 144,
+                        "ordinaryBufferCapacityBytes": 144,
+                        "sharedCapacityBytes": 0,
+                        "sharedAllocationBytes": 0,
+                        "releasedMappingBytes": 88276992,
+                        "collectorMetadataPeakBytes": 1152,
+                        "ordinaryBufferDetachedCapacityBytes": 0
+                    }
+                },
+                "allocationLatency": {
+                    "sampleCount": 1024,
+                    "droppedSamples": 4355511,
+                    "percentileAccuracy": "retained-prefix-only",
+                    "statisticsNs": {
+                        "p50": 430,
+                        "p95": 480,
+                        "p99": 4797,
+                        "max": 18748
+                    },
+                    "sweepStatisticsNs": {
+                        "p50": 0,
+                        "p95": 0,
+                        "p99": 0,
+                        "max": 0
+                    }
+                }
+            },
+            "retainedCollections": 19,
+            "retainedBeforeBytes": 261167632.0,
+            "retainedAfterBytes": 147981440.0,
+            "retainedReclaimedBytes": 113186192.0
+        },
+        {
+            "workload": "json-big",
+            "round": 1,
+            "arm": "baseline",
+            "wallSeconds": 2.321192541000004,
+            "rssBytes": 806576128,
+            "throughput": {
+                "unit": "records/s",
+                "value": 43081.30335319729
+            },
+            "code": 0
+        },
+        {
+            "workload": "json-big",
+            "round": 2,
+            "arm": "on",
+            "wallSeconds": 2.6706057569999975,
+            "rssBytes": 807346176,
+            "throughput": {
+                "unit": "records/s",
+                "value": 37444.6882464352
+            },
+            "code": 0,
+            "profile": {
+                "sha256": "56ff2ee1b5be034b207ee4ce0eed05dd93a92faeb2ae8b559b7abd840ec76cbb",
+                "collectionCount": 41,
+                "delayedSweepCount": 42129,
+                "recordedEvents": 4096,
+                "droppedEvents": 38074,
+                "pauseStatisticsNs": {
+                    "p50": 880854,
+                    "p95": 6001643,
+                    "p99": 6001643,
+                    "max": 6001643
+                },
+                "retainedTotals": {
+                    "pauseNs": 33408109,
+                    "delayedSweepNs": 4234911,
+                    "reclaimedBytes": 113186192,
+                    "phasesNs": {
+                        "rootMarkNs": 33274708,
+                        "weakProcessingNs": 21945,
+                        "largeBlockNs": 10053,
+                        "sweepPreparationNs": 78706,
+                        "finishNs": 22697
+                    }
+                },
+                "allocations": {
+                    "totalCount": 4356535,
+                    "unknownSiteCount": 599073,
+                    "requestedBytes": 1453821042,
+                    "headerBytes": 174261400,
+                    "alignedBytes": 1649024720,
+                    "accountedBytes": 1847429248,
+                    "classSlackBytes": 198404528,
+                    "byKind": {
+                        "raw": {
+                            "largeReservationCharges": 300482560,
+                            "largeCount": 10,
+                            "largeHeaderBytes": 640,
+                            "count": 2849481,
+                            "requestedBytes": 1263594738,
+                            "headerBytes": 113979240,
+                            "alignmentBytes": 19337782,
+                            "alignedBytes": 1396911760,
+                            "accountedBytes": 1595315264,
+                            "classSlackBytes": 198403504
+                        },
+                        "object": {
+                            "largeReservationCharges": 0,
+                            "largeCount": 0,
+                            "largeHeaderBytes": 0,
+                            "count": 1402291,
+                            "requestedBytes": 182713168,
+                            "headerBytes": 56091640,
+                            "alignmentBytes": 1600328,
+                            "alignedBytes": 240405136,
+                            "accountedBytes": 240405136,
+                            "classSlackBytes": 0
+                        },
+                        "property": {
+                            "largeReservationCharges": 0,
+                            "largeCount": 0,
+                            "largeHeaderBytes": 0,
+                            "count": 3667,
+                            "requestedBytes": 264024,
+                            "headerBytes": 146680,
+                            "alignmentBytes": 0,
+                            "alignedBytes": 410704,
+                            "accountedBytes": 410704,
+                            "classSlackBytes": 0
+                        },
+                        "cell": {
+                            "largeReservationCharges": 0,
+                            "largeCount": 0,
+                            "largeHeaderBytes": 0,
+                            "count": 511,
+                            "requestedBytes": 8176,
+                            "headerBytes": 20440,
+                            "alignmentBytes": 4088,
+                            "alignedBytes": 32704,
+                            "accountedBytes": 32704,
+                            "classSlackBytes": 0
+                        },
+                        "environment": {
+                            "largeReservationCharges": 0,
+                            "largeCount": 0,
+                            "largeHeaderBytes": 0,
+                            "count": 524,
+                            "requestedBytes": 30816,
+                            "headerBytes": 20960,
+                            "alignmentBytes": 0,
+                            "alignedBytes": 51776,
+                            "accountedBytes": 51776,
+                            "classSlackBytes": 0
+                        },
+                        "boundData": {
+                            "largeReservationCharges": 0,
+                            "largeCount": 0,
+                            "largeHeaderBytes": 0,
+                            "count": 14,
+                            "requestedBytes": 560,
+                            "headerBytes": 560,
+                            "alignmentBytes": 0,
+                            "alignedBytes": 1120,
+                            "accountedBytes": 1120,
+                            "classSlackBytes": 0
+                        },
+                        "valueList": {
+                            "largeReservationCharges": 0,
+                            "largeCount": 0,
+                            "largeHeaderBytes": 0,
+                            "count": 100021,
+                            "requestedBytes": 7208824,
+                            "headerBytes": 4000840,
+                            "alignmentBytes": 0,
+                            "alignedBytes": 11209664,
+                            "accountedBytes": 11210688,
+                            "classSlackBytes": 1024
+                        },
+                        "symbol": {
+                            "largeReservationCharges": 0,
+                            "largeCount": 0,
+                            "largeHeaderBytes": 0,
+                            "count": 6,
+                            "requestedBytes": 96,
+                            "headerBytes": 240,
+                            "alignmentBytes": 48,
+                            "alignedBytes": 384,
+                            "accountedBytes": 384,
+                            "classSlackBytes": 0
+                        },
+                        "mapEntry": {
+                            "largeReservationCharges": 0,
+                            "largeCount": 0,
+                            "largeHeaderBytes": 0,
+                            "count": 0,
+                            "requestedBytes": 0,
+                            "headerBytes": 0,
+                            "alignmentBytes": 0,
+                            "alignedBytes": 0,
+                            "accountedBytes": 0,
+                            "classSlackBytes": 0
+                        },
+                        "weakEntry": {
+                            "largeReservationCharges": 0,
+                            "largeCount": 0,
+                            "largeHeaderBytes": 0,
+                            "count": 4,
+                            "requestedBytes": 256,
+                            "headerBytes": 160,
+                            "alignmentBytes": 32,
+                            "alignedBytes": 448,
+                            "accountedBytes": 448,
+                            "classSlackBytes": 0
+                        },
+                        "rope": {
+                            "largeReservationCharges": 0,
+                            "largeCount": 0,
+                            "largeHeaderBytes": 0,
+                            "count": 16,
+                            "requestedBytes": 384,
+                            "headerBytes": 640,
+                            "alignmentBytes": 0,
+                            "alignedBytes": 1024,
+                            "accountedBytes": 1024,
+                            "classSlackBytes": 0
+                        }
+                    }
+                },
+                "survival": {
+                    "sampleCount": 4096,
+                    "droppedSamples": 4352439,
+                    "accuracy": "retained-prefix-only",
+                    "observedDeaths": 1025,
+                    "diedBeforeFirstMark": 1025,
+                    "diedBeforeFirstMarkRequestedBytes": 101698,
+                    "diedAfterMark": 0,
+                    "censoredAtExit": 3071
+                },
+                "storage": {
+                    "sampleCount": 41,
+                    "droppedSamples": 0,
+                    "final": {
+                        "occupiedPayloadBytes": 510963799,
+                        "occupiedHeaderBytes": 123202680,
+                        "occupiedAlignedBytes": 644597520,
+                        "occupiedAccountedBytes": 662872864,
+                        "accountedPayloadBytes": 428495677,
+                        "accountedAlignedBytes": 560918800,
+                        "accountedCellBytes": 560919424,
+                        "pendingSweepAlignedBytes": 83678720,
+                        "chunkReservedBytes": 453902336,
+                        "activeLargeReservedBytes": 211681280,
+                        "cachedLargeReservedBytes": 524288,
+                        "generatorLiveBytes": 0,
+                        "generatorPooledBytes": 0,
+                        "propertyTableBytes": 148056,
+                        "elementTableBytes": 30595744,
+                        "mapTableBytes": 0,
+                        "allocatorMetadataBytes": 789608,
+                        "collectorMetadataBytes": 128,
+                        "profilerMetadataBytes": 776946,
+                        "ordinaryBufferLogicalBytes": 144,
+                        "ordinaryBufferCapacityBytes": 144,
+                        "sharedCapacityBytes": 0,
+                        "sharedAllocationBytes": 0,
+                        "releasedMappingBytes": 88276992,
+                        "collectorMetadataPeakBytes": 1152,
+                        "ordinaryBufferDetachedCapacityBytes": 0
+                    }
+                },
+                "allocationLatency": {
+                    "sampleCount": 1024,
+                    "droppedSamples": 4355511,
+                    "percentileAccuracy": "retained-prefix-only",
+                    "statisticsNs": {
+                        "p50": 430,
+                        "p95": 480,
+                        "p99": 2353,
+                        "max": 14040
+                    },
+                    "sweepStatisticsNs": {
+                        "p50": 0,
+                        "p95": 0,
+                        "p99": 0,
+                        "max": 0
+                    }
+                }
+            },
+            "retainedCollections": 19,
+            "retainedBeforeBytes": 261167632.0,
+            "retainedAfterBytes": 147981440.0,
+            "retainedReclaimedBytes": 113186192.0
+        },
+        {
+            "workload": "json-big",
+            "round": 2,
+            "arm": "baseline",
+            "wallSeconds": 2.331778751000005,
+            "rssBytes": 806572032,
+            "throughput": {
+                "unit": "records/s",
+                "value": 42885.71544667952
+            },
+            "code": 0
+        },
+        {
+            "workload": "json-big",
+            "round": 2,
+            "arm": "off",
+            "wallSeconds": 2.3379840840000106,
+            "rssBytes": 806580224,
+            "throughput": {
+                "unit": "records/s",
+                "value": 42771.89082866295
+            },
+            "code": 0
+        },
+        {
+            "workload": "http",
+            "round": 0,
+            "arm": "baseline",
+            "wallSeconds": 909.433077044,
+            "rssBytes": 26685440,
+            "throughput": {
+                "unit": "successful requests/s",
+                "value": 3560.3245243935835
+            },
+            "code": 0,
+            "http": {
+                "seconds": 775.079906646999,
+                "requests": 2759536,
+                "failed": 0,
+                "successfulRequests": 2759536,
+                "histogramSamples": 2648751,
+                "successfulRps": 3560.3245243935835,
+                "latencyMs": {
+                    "p50": 0.3688892733478677,
+                    "p95": 3.1332236078733366,
+                    "p99": 5.309140280749208
+                }
+            },
+            "windows": {
+                "rssHead": 22192128,
+                "rssTail": 22351872,
+                "p99Head": 5.257,
+                "p99Tail": 5.47,
+                "rssGrowthPct": 0.7198228128460604,
+                "p99GrowthPct": 4.051740536427628,
+                "originalPass": true,
+                "failed": 0,
+                "requests": 3201912
+            }
+        },
+        {
+            "workload": "http",
+            "round": 0,
+            "arm": "off",
+            "wallSeconds": 909.4128392550001,
+            "rssBytes": 26722304,
+            "throughput": {
+                "unit": "successful requests/s",
+                "value": 3552.883679928049
+            },
+            "code": 0,
+            "http": {
+                "seconds": 775.0830728169992,
+                "requests": 2753780,
+                "failed": 0,
+                "successfulRequests": 2753780,
+                "histogramSamples": 2643260,
+                "successfulRps": 3552.883679928049,
+                "latencyMs": {
+                    "p50": 0.3838676570917772,
+                    "p95": 3.1962014023915954,
+                    "p99": 5.362231683556703
+                }
+            },
+            "windows": {
+                "rssHead": 22368256,
+                "rssTail": 22405120,
+                "p99Head": 5.362,
+                "p99Tail": 5.205,
+                "rssGrowthPct": 0.16480498077275918,
+                "p99GrowthPct": -2.928011935844832,
+                "originalPass": true,
+                "failed": 0,
+                "requests": 3192046
+            }
+        },
+        {
+            "workload": "http",
+            "round": 0,
+            "arm": "on",
+            "wallSeconds": 909.4267884969997,
+            "rssBytes": 28184576,
+            "throughput": {
+                "unit": "successful requests/s",
+                "value": 3613.0046752468024
+            },
+            "code": 0,
+            "http": {
+                "seconds": 775.0950390920002,
+                "requests": 2800422,
+                "failed": 0,
+                "successfulRequests": 2800422,
+                "histogramSamples": 2688017,
+                "successfulRps": 3613.0046752468024,
+                "latencyMs": {
+                    "p50": 0.3372901533568787,
+                    "p95": 2.7257885142531957,
+                    "p99": 4.527747715458933
+                }
+            },
+            "windows": {
+                "rssHead": 23433216,
+                "rssTail": 23556096,
+                "p99Head": 4.395,
+                "p99Tail": 4.619,
+                "rssGrowthPct": 0.524383848977461,
+                "p99GrowthPct": 5.09670079635951,
+                "originalPass": true,
+                "failed": 0,
+                "requests": 3248273
+            },
+            "profile": {
+                "sha256": "44f6cd9ee26546fcdf79a74a96ef18ca6b62fe32d2ce303c7e2e4724a8c99668",
+                "collectionCount": 11497,
+                "delayedSweepCount": 1599067,
+                "recordedEvents": 4096,
+                "droppedEvents": 1606468,
+                "pauseStatisticsNs": {
+                    "p50": 613649,
+                    "p95": 723091,
+                    "p99": 808407,
+                    "max": 808407
+                },
+                "retainedTotals": {
+                    "pauseNs": 18831666,
+                    "delayedSweepNs": 11095227,
+                    "reclaimedBytes": 166917968,
+                    "phasesNs": {
+                        "rootMarkNs": 18643545,
+                        "weakProcessingNs": 34582,
+                        "largeBlockNs": 17940,
+                        "sweepPreparationNs": 94138,
+                        "finishNs": 41461
+                    }
+                },
+                "allocations": {
+                    "totalCount": 208376826,
+                    "unknownSiteCount": 15975597,
+                    "requestedBytes": 55026594336,
+                    "headerBytes": 8335073040,
+                    "alignedBytes": 63983245280,
+                    "accountedBytes": 68677354304,
+                    "classSlackBytes": 4694109024,
+                    "byKind": {
+                        "raw": {
+                            "largeReservationCharges": 48758784,
+                            "largeCount": 371,
+                            "largeHeaderBytes": 23744,
+                            "count": 27490341,
+                            "requestedBytes": 35313022256,
+                            "headerBytes": 1099613640,
+                            "alignmentBytes": 210735848,
+                            "alignedBytes": 36623371744,
+                            "accountedBytes": 41317478464,
+                            "classSlackBytes": 4694106720
+                        },
+                        "object": {
+                            "largeReservationCharges": 0,
+                            "largeCount": 0,
+                            "largeHeaderBytes": 0,
+                            "count": 97364587,
+                            "requestedBytes": 15441494280,
+                            "headerBytes": 3894583480,
+                            "alignmentBytes": 219056128,
+                            "alignedBytes": 19555133888,
+                            "accountedBytes": 19555134352,
+                            "classSlackBytes": 464
+                        },
+                        "property": {
+                            "largeReservationCharges": 0,
+                            "largeCount": 0,
+                            "largeHeaderBytes": 0,
+                            "count": 49552665,
+                            "requestedBytes": 3567791880,
+                            "headerBytes": 1982106600,
+                            "alignmentBytes": 0,
+                            "alignedBytes": 5549898480,
+                            "accountedBytes": 5549898480,
+                            "classSlackBytes": 0
+                        },
+                        "cell": {
+                            "largeReservationCharges": 0,
+                            "largeCount": 0,
+                            "largeHeaderBytes": 0,
+                            "count": 23785744,
+                            "requestedBytes": 380571904,
+                            "headerBytes": 951429760,
+                            "alignmentBytes": 190285952,
+                            "alignedBytes": 1522287616,
+                            "accountedBytes": 1522287616,
+                            "classSlackBytes": 0
+                        },
+                        "environment": {
+                            "largeReservationCharges": 0,
+                            "largeCount": 0,
+                            "largeHeaderBytes": 0,
+                            "count": 2193737,
+                            "requestedBytes": 124314472,
+                            "headerBytes": 87749480,
+                            "alignmentBytes": 0,
+                            "alignedBytes": 212063952,
+                            "accountedBytes": 212063952,
+                            "classSlackBytes": 0
+                        },
+                        "boundData": {
+                            "largeReservationCharges": 0,
+                            "largeCount": 0,
+                            "largeHeaderBytes": 0,
+                            "count": 16,
+                            "requestedBytes": 640,
+                            "headerBytes": 640,
+                            "alignmentBytes": 0,
+                            "alignedBytes": 1280,
+                            "accountedBytes": 1280,
+                            "classSlackBytes": 0
+                        },
+                        "valueList": {
+                            "largeReservationCharges": 0,
+                            "largeCount": 0,
+                            "largeHeaderBytes": 0,
+                            "count": 1093,
+                            "requestedBytes": 172024,
+                            "headerBytes": 43720,
+                            "alignmentBytes": 0,
+                            "alignedBytes": 215744,
+                            "accountedBytes": 217584,
+                            "classSlackBytes": 1840
+                        },
+                        "symbol": {
+                            "largeReservationCharges": 0,
+                            "largeCount": 0,
+                            "largeHeaderBytes": 0,
+                            "count": 9,
+                            "requestedBytes": 144,
+                            "headerBytes": 360,
+                            "alignmentBytes": 72,
+                            "alignedBytes": 576,
+                            "accountedBytes": 576,
+                            "classSlackBytes": 0
+                        },
+                        "mapEntry": {
+                            "largeReservationCharges": 0,
+                            "largeCount": 0,
+                            "largeHeaderBytes": 0,
+                            "count": 187480,
+                            "requestedBytes": 11998720,
+                            "headerBytes": 7499200,
+                            "alignmentBytes": 1499840,
+                            "alignedBytes": 20997760,
+                            "accountedBytes": 20997760,
+                            "classSlackBytes": 0
+                        },
+                        "weakEntry": {
+                            "largeReservationCharges": 0,
+                            "largeCount": 0,
+                            "largeHeaderBytes": 0,
+                            "count": 8,
+                            "requestedBytes": 512,
+                            "headerBytes": 320,
+                            "alignmentBytes": 64,
+                            "alignedBytes": 896,
+                            "accountedBytes": 896,
+                            "classSlackBytes": 0
+                        },
+                        "rope": {
+                            "largeReservationCharges": 0,
+                            "largeCount": 0,
+                            "largeHeaderBytes": 0,
+                            "count": 7801146,
+                            "requestedBytes": 187227504,
+                            "headerBytes": 312045840,
+                            "alignmentBytes": 0,
+                            "alignedBytes": 499273344,
+                            "accountedBytes": 499273344,
+                            "classSlackBytes": 0
+                        }
+                    }
+                },
+                "survival": {
+                    "sampleCount": 4096,
+                    "droppedSamples": 208372730,
+                    "accuracy": "retained-prefix-only",
+                    "observedDeaths": 1309,
+                    "diedBeforeFirstMark": 1309,
+                    "diedBeforeFirstMarkRequestedBytes": 110514,
+                    "diedAfterMark": 0,
+                    "censoredAtExit": 2787
+                },
+                "storage": {
+                    "sampleCount": 256,
+                    "droppedSamples": 11241,
+                    "final": {
+                        "occupiedPayloadBytes": 8217422,
+                        "occupiedHeaderBytes": 1314720,
+                        "occupiedAlignedBytes": 9594640,
+                        "occupiedAccountedBytes": 10198880,
+                        "accountedPayloadBytes": 1689558,
+                        "accountedAlignedBytes": 2245632,
+                        "accountedCellBytes": 2287072,
+                        "pendingSweepAlignedBytes": 7349008,
+                        "chunkReservedBytes": 15138816,
+                        "activeLargeReservedBytes": 655360,
+                        "cachedLargeReservedBytes": 655360,
+                        "generatorLiveBytes": 0,
+                        "generatorPooledBytes": 0,
+                        "propertyTableBytes": 359384,
+                        "elementTableBytes": 294512,
+                        "mapTableBytes": 2120,
+                        "allocatorMetadataBytes": 27752,
+                        "collectorMetadataBytes": 128,
+                        "profilerMetadataBytes": 837648,
+                        "ordinaryBufferLogicalBytes": 342872,
+                        "ordinaryBufferCapacityBytes": 342872,
+                        "sharedCapacityBytes": 0,
+                        "sharedAllocationBytes": 0,
+                        "releasedMappingBytes": 0,
+                        "collectorMetadataPeakBytes": 1152,
+                        "ordinaryBufferDetachedCapacityBytes": 0
+                    }
+                },
+                "allocationLatency": {
+                    "sampleCount": 1024,
+                    "droppedSamples": 208375802,
+                    "percentileAccuracy": "retained-prefix-only",
+                    "statisticsNs": {
+                        "p50": 421,
+                        "p95": 481,
+                        "p99": 2964,
+                        "max": 31156
+                    },
+                    "sweepStatisticsNs": {
+                        "p50": 0,
+                        "p95": 0,
+                        "p99": 0,
+                        "max": 0
+                    }
+                }
+            },
+            "retainedCollections": 30,
+            "retainedBeforeBytes": 239091760.0,
+            "retainedAfterBytes": 72173792.0,
+            "retainedReclaimedBytes": 166917968.0
+        },
+        {
+            "workload": "http",
+            "round": 1,
+            "arm": "off",
+            "wallSeconds": 909.4128803799999,
+            "rssBytes": 26681344,
+            "throughput": {
+                "unit": "successful requests/s",
+                "value": 3537.0717612293324
+            },
+            "code": 0,
+            "http": {
+                "seconds": 775.0900137370005,
+                "requests": 2741549,
+                "failed": 0,
+                "successfulRequests": 2741549,
+                "histogramSamples": 2631511,
+                "successfulRps": 3537.0717612293324,
+                "latencyMs": {
+                    "p50": 0.40748325316691625,
+                    "p95": 3.2930495010854637,
+                    "p99": 5.524712665800157
+                }
+            },
+            "windows": {
+                "rssHead": 22282240,
+                "rssTail": 22523904,
+                "p99Head": 5.58,
+                "p99Tail": 5.362,
+                "rssGrowthPct": 1.0845588235294024,
+                "p99GrowthPct": -3.9068100358422897,
+                "originalPass": true,
+                "failed": 0,
+                "requests": 3177310
+            }
+        },
+        {
+            "workload": "http",
+            "round": 1,
+            "arm": "on",
+            "wallSeconds": 909.4403238759995,
+            "rssBytes": 28418048,
+            "throughput": {
+                "unit": "successful requests/s",
+                "value": 3610.4645644695574
+            },
+            "code": 0,
+            "http": {
+                "seconds": 775.0869590410006,
+                "requests": 2798424,
+                "failed": 0,
+                "successfulRequests": 2798424,
+                "histogramSamples": 2686102,
+                "successfulRps": 3610.4645644695574,
+                "latencyMs": {
+                    "p50": 0.3372901533568787,
+                    "p95": 2.7257885142531957,
+                    "p99": 4.618755444539664
+                }
+            },
+            "windows": {
+                "rssHead": 23191552,
+                "rssTail": 23351296,
+                "p99Head": 4.759,
+                "p99Tail": 4.573,
+                "rssGrowthPct": 0.6888025432709277,
+                "p99GrowthPct": -3.9083841143097264,
+                "originalPass": true,
+                "failed": 0,
+                "requests": 3244922
+            },
+            "profile": {
+                "sha256": "68196d5d2cfafa8456fe370eac12544a3de61200ee70edd4ab998ecd53cf5be9",
+                "collectionCount": 11485,
+                "delayedSweepCount": 1597018,
+                "recordedEvents": 4096,
+                "droppedEvents": 1604407,
+                "pauseStatisticsNs": {
+                    "p50": 931590,
+                    "p95": 1057236,
+                    "p99": 1356380,
+                    "max": 1356380
+                },
+                "retainedTotals": {
+                    "pauseNs": 27005716,
+                    "delayedSweepNs": 12849151,
+                    "reclaimedBytes": 166972496,
+                    "phasesNs": {
+                        "rootMarkNs": 26693783,
+                        "weakProcessingNs": 52559,
+                        "largeBlockNs": 21491,
+                        "sweepPreparationNs": 195282,
+                        "finishNs": 42601
+                    }
+                },
+                "allocations": {
+                    "totalCount": 208140741,
+                    "unknownSiteCount": 15956972,
+                    "requestedBytes": 54971819501,
+                    "headerBytes": 8325629640,
+                    "alignedBytes": 63918341872,
+                    "accountedBytes": 68608414752,
+                    "classSlackBytes": 4690072880,
+                    "byKind": {
+                        "raw": {
+                            "largeReservationCharges": 48758784,
+                            "largeCount": 371,
+                            "largeHeaderBytes": 23744,
+                            "count": 27460009,
+                            "requestedBytes": 35280517981,
+                            "headerBytes": 1098400360,
+                            "alignmentBytes": 210508091,
+                            "alignedBytes": 36589426432,
+                            "accountedBytes": 41279497008,
+                            "classSlackBytes": 4690070576
+                        },
+                        "object": {
+                            "largeReservationCharges": 0,
+                            "largeCount": 0,
+                            "largeHeaderBytes": 0,
+                            "count": 97257084,
+                            "requestedBytes": 15424382232,
+                            "headerBytes": 3890283360,
+                            "alignmentBytes": 218806936,
+                            "alignedBytes": 19533472528,
+                            "accountedBytes": 19533472992,
+                            "classSlackBytes": 464
+                        },
+                        "property": {
+                            "largeReservationCharges": 0,
+                            "largeCount": 0,
+                            "largeHeaderBytes": 0,
+                            "count": 49492499,
+                            "requestedBytes": 3563459928,
+                            "headerBytes": 1979699960,
+                            "alignmentBytes": 0,
+                            "alignedBytes": 5543159888,
+                            "accountedBytes": 5543159888,
+                            "classSlackBytes": 0
+                        },
+                        "cell": {
+                            "largeReservationCharges": 0,
+                            "largeCount": 0,
+                            "largeHeaderBytes": 0,
+                            "count": 23760014,
+                            "requestedBytes": 380160224,
+                            "headerBytes": 950400560,
+                            "alignmentBytes": 190080112,
+                            "alignedBytes": 1520640896,
+                            "accountedBytes": 1520640896,
+                            "classSlackBytes": 0
+                        },
+                        "environment": {
+                            "largeReservationCharges": 0,
+                            "largeCount": 0,
+                            "largeHeaderBytes": 0,
+                            "count": 2190952,
+                            "requestedBytes": 124141168,
+                            "headerBytes": 87638080,
+                            "alignmentBytes": 0,
+                            "alignedBytes": 211779248,
+                            "accountedBytes": 211779248,
+                            "classSlackBytes": 0
+                        },
+                        "boundData": {
+                            "largeReservationCharges": 0,
+                            "largeCount": 0,
+                            "largeHeaderBytes": 0,
+                            "count": 16,
+                            "requestedBytes": 640,
+                            "headerBytes": 640,
+                            "alignmentBytes": 0,
+                            "alignedBytes": 1280,
+                            "accountedBytes": 1280,
+                            "classSlackBytes": 0
+                        },
+                        "valueList": {
+                            "largeReservationCharges": 0,
+                            "largeCount": 0,
+                            "largeHeaderBytes": 0,
+                            "count": 1093,
+                            "requestedBytes": 172024,
+                            "headerBytes": 43720,
+                            "alignmentBytes": 0,
+                            "alignedBytes": 215744,
+                            "accountedBytes": 217584,
+                            "classSlackBytes": 1840
+                        },
+                        "symbol": {
+                            "largeReservationCharges": 0,
+                            "largeCount": 0,
+                            "largeHeaderBytes": 0,
+                            "count": 9,
+                            "requestedBytes": 144,
+                            "headerBytes": 360,
+                            "alignmentBytes": 72,
+                            "alignedBytes": 576,
+                            "accountedBytes": 576,
+                            "classSlackBytes": 0
+                        },
+                        "mapEntry": {
+                            "largeReservationCharges": 0,
+                            "largeCount": 0,
+                            "largeHeaderBytes": 0,
+                            "count": 187182,
+                            "requestedBytes": 11979648,
+                            "headerBytes": 7487280,
+                            "alignmentBytes": 1497456,
+                            "alignedBytes": 20964384,
+                            "accountedBytes": 20964384,
+                            "classSlackBytes": 0
+                        },
+                        "weakEntry": {
+                            "largeReservationCharges": 0,
+                            "largeCount": 0,
+                            "largeHeaderBytes": 0,
+                            "count": 8,
+                            "requestedBytes": 512,
+                            "headerBytes": 320,
+                            "alignmentBytes": 64,
+                            "alignedBytes": 896,
+                            "accountedBytes": 896,
+                            "classSlackBytes": 0
+                        },
+                        "rope": {
+                            "largeReservationCharges": 0,
+                            "largeCount": 0,
+                            "largeHeaderBytes": 0,
+                            "count": 7791875,
+                            "requestedBytes": 187005000,
+                            "headerBytes": 311675000,
+                            "alignmentBytes": 0,
+                            "alignedBytes": 498680000,
+                            "accountedBytes": 498680000,
+                            "classSlackBytes": 0
+                        }
+                    }
+                },
+                "survival": {
+                    "sampleCount": 4096,
+                    "droppedSamples": 208136645,
+                    "accuracy": "retained-prefix-only",
+                    "observedDeaths": 1309,
+                    "diedBeforeFirstMark": 1309,
+                    "diedBeforeFirstMarkRequestedBytes": 110514,
+                    "diedAfterMark": 0,
+                    "censoredAtExit": 2787
+                },
+                "storage": {
+                    "sampleCount": 256,
+                    "droppedSamples": 11229,
+                    "final": {
+                        "occupiedPayloadBytes": 8331885,
+                        "occupiedHeaderBytes": 1345920,
+                        "occupiedAlignedBytes": 9741344,
+                        "occupiedAccountedBytes": 10327104,
+                        "accountedPayloadBytes": 3687440,
+                        "accountedAlignedBytes": 4598944,
+                        "accountedCellBytes": 4799712,
+                        "pendingSweepAlignedBytes": 5142400,
+                        "chunkReservedBytes": 14942208,
+                        "activeLargeReservedBytes": 917504,
+                        "cachedLargeReservedBytes": 393216,
+                        "generatorLiveBytes": 0,
+                        "generatorPooledBytes": 0,
+                        "propertyTableBytes": 359384,
+                        "elementTableBytes": 302096,
+                        "mapTableBytes": 2656,
+                        "allocatorMetadataBytes": 27752,
+                        "collectorMetadataBytes": 128,
+                        "profilerMetadataBytes": 837648,
+                        "ordinaryBufferLogicalBytes": 755616,
+                        "ordinaryBufferCapacityBytes": 755616,
+                        "sharedCapacityBytes": 0,
+                        "sharedAllocationBytes": 0,
+                        "releasedMappingBytes": 0,
+                        "collectorMetadataPeakBytes": 1152,
+                        "ordinaryBufferDetachedCapacityBytes": 0
+                    }
+                },
+                "allocationLatency": {
+                    "sampleCount": 1024,
+                    "droppedSamples": 208139717,
+                    "percentileAccuracy": "retained-prefix-only",
+                    "statisticsNs": {
+                        "p50": 421,
+                        "p95": 481,
+                        "p99": 2814,
+                        "max": 14462
+                    },
+                    "sweepStatisticsNs": {
+                        "p50": 0,
+                        "p95": 0,
+                        "p99": 0,
+                        "max": 0
+                    }
+                }
+            },
+            "retainedCollections": 30,
+            "retainedBeforeBytes": 239042368.0,
+            "retainedAfterBytes": 72069872.0,
+            "retainedReclaimedBytes": 166972496.0
+        },
+        {
+            "workload": "http",
+            "round": 1,
+            "arm": "baseline",
+            "wallSeconds": 909.4654066909999,
+            "rssBytes": 26501120,
+            "throughput": {
+                "unit": "successful requests/s",
+                "value": 3570.522059929303
+            },
+            "code": 0,
+            "http": {
+                "seconds": 775.0790930709992,
+                "requests": 2767437,
+                "failed": 0,
+                "successfulRequests": 2767437,
+                "histogramSamples": 2656321,
+                "successfulRps": 3570.522059929303,
+                "latencyMs": {
+                    "p50": 0.3580402943876281,
+                    "p95": 3.0714867247067326,
+                    "p99": 5.101979455901974
+                }
+            },
+            "windows": {
+                "rssHead": 22204416,
+                "rssTail": 22503424,
+                "p99Head": 5.153,
+                "p99Tail": 5.205,
+                "rssGrowthPct": 1.346615015679764,
+                "p99GrowthPct": 1.0091209004463586,
+                "originalPass": true,
+                "failed": 0,
+                "requests": 3208224
+            }
+        },
+        {
+            "workload": "http",
+            "round": 2,
+            "arm": "on",
+            "wallSeconds": 909.4477534379996,
+            "rssBytes": 28160000,
+            "throughput": {
+                "unit": "successful requests/s",
+                "value": 3617.2742605759217
+            },
+            "code": 0,
+            "http": {
+                "seconds": 775.0833356920004,
+                "requests": 2803689,
+                "failed": 0,
+                "successfulRequests": 2803689,
+                "histogramSamples": 2691158,
+                "successfulRps": 3617.2742605759217,
+                "latencyMs": {
+                    "p50": 0.3306442048396025,
+                    "p95": 2.6988005091615785,
+                    "p99": 4.527747715458933
+                }
+            },
+            "windows": {
+                "rssHead": 23302144,
+                "rssTail": 23330816,
+                "p99Head": 4.439,
+                "p99Tail": 4.806,
+                "rssGrowthPct": 0.12304447178765887,
+                "p99GrowthPct": 8.267627844109038,
+                "originalPass": true,
+                "failed": 0,
+                "requests": 3250297
+            },
+            "profile": {
+                "sha256": "6d126bbe6f4a3dccf6cd907e9cd732eea712e340458b1942b6af09f2d76293fc",
+                "collectionCount": 11505,
+                "delayedSweepCount": 1600125,
+                "recordedEvents": 4096,
+                "droppedEvents": 1607534,
+                "pauseStatisticsNs": {
+                    "p50": 663503,
+                    "p95": 849067,
+                    "p99": 1042305,
+                    "max": 1042305
+                },
+                "retainedTotals": {
+                    "pauseNs": 20339499,
+                    "delayedSweepNs": 11557862,
+                    "reclaimedBytes": 166997376,
+                    "phasesNs": {
+                        "rootMarkNs": 20136352,
+                        "weakProcessingNs": 35999,
+                        "largeBlockNs": 18221,
+                        "sweepPreparationNs": 106676,
+                        "finishNs": 42251
+                    }
+                },
+                "allocations": {
+                    "totalCount": 208515208,
+                    "unknownSiteCount": 15984674,
+                    "requestedBytes": 55063598509,
+                    "headerBytes": 8340608320,
+                    "alignedBytes": 64026217104,
+                    "accountedBytes": 68723550432,
+                    "classSlackBytes": 4697333328,
+                    "byKind": {
+                        "raw": {
+                            "largeReservationCharges": 48758784,
+                            "largeCount": 371,
+                            "largeHeaderBytes": 23744,
+                            "count": 27516195,
+                            "requestedBytes": 35338353165,
+                            "headerBytes": 1100647800,
+                            "alignmentBytes": 210921771,
+                            "alignedBytes": 36649922736,
+                            "accountedBytes": 41347253760,
+                            "classSlackBytes": 4697331024
+                        },
+                        "object": {
+                            "largeReservationCharges": 0,
+                            "largeCount": 0,
+                            "largeHeaderBytes": 0,
+                            "count": 97421593,
+                            "requestedBytes": 15450572496,
+                            "headerBytes": 3896863720,
+                            "alignmentBytes": 219184840,
+                            "alignedBytes": 19566621056,
+                            "accountedBytes": 19566621520,
+                            "classSlackBytes": 464
+                        },
+                        "property": {
+                            "largeReservationCharges": 0,
+                            "largeCount": 0,
+                            "largeHeaderBytes": 0,
+                            "count": 49580719,
+                            "requestedBytes": 3569811768,
+                            "headerBytes": 1983228760,
+                            "alignmentBytes": 0,
+                            "alignedBytes": 5553040528,
+                            "accountedBytes": 5553040528,
+                            "classSlackBytes": 0
+                        },
+                        "cell": {
+                            "largeReservationCharges": 0,
+                            "largeCount": 0,
+                            "largeHeaderBytes": 0,
+                            "count": 23800498,
+                            "requestedBytes": 380807968,
+                            "headerBytes": 952019920,
+                            "alignmentBytes": 190403984,
+                            "alignedBytes": 1523231872,
+                            "accountedBytes": 1523231872,
+                            "classSlackBytes": 0
+                        },
+                        "environment": {
+                            "largeReservationCharges": 0,
+                            "largeCount": 0,
+                            "largeHeaderBytes": 0,
+                            "count": 2194947,
+                            "requestedBytes": 124377656,
+                            "headerBytes": 87797880,
+                            "alignmentBytes": 0,
+                            "alignedBytes": 212175536,
+                            "accountedBytes": 212175536,
+                            "classSlackBytes": 0
+                        },
+                        "boundData": {
+                            "largeReservationCharges": 0,
+                            "largeCount": 0,
+                            "largeHeaderBytes": 0,
+                            "count": 16,
+                            "requestedBytes": 640,
+                            "headerBytes": 640,
+                            "alignmentBytes": 0,
+                            "alignedBytes": 1280,
+                            "accountedBytes": 1280,
+                            "classSlackBytes": 0
+                        },
+                        "valueList": {
+                            "largeReservationCharges": 0,
+                            "largeCount": 0,
+                            "largeHeaderBytes": 0,
+                            "count": 1108,
+                            "requestedBytes": 173680,
+                            "headerBytes": 44320,
+                            "alignmentBytes": 0,
+                            "alignedBytes": 218000,
+                            "accountedBytes": 219840,
+                            "classSlackBytes": 1840
+                        },
+                        "symbol": {
+                            "largeReservationCharges": 0,
+                            "largeCount": 0,
+                            "largeHeaderBytes": 0,
+                            "count": 9,
+                            "requestedBytes": 144,
+                            "headerBytes": 360,
+                            "alignmentBytes": 72,
+                            "alignedBytes": 576,
+                            "accountedBytes": 576,
+                            "classSlackBytes": 0
+                        },
+                        "mapEntry": {
+                            "largeReservationCharges": 0,
+                            "largeCount": 0,
+                            "largeHeaderBytes": 0,
+                            "count": 187443,
+                            "requestedBytes": 11996352,
+                            "headerBytes": 7497720,
+                            "alignmentBytes": 1499544,
+                            "alignedBytes": 20993616,
+                            "accountedBytes": 20993616,
+                            "classSlackBytes": 0
+                        },
+                        "weakEntry": {
+                            "largeReservationCharges": 0,
+                            "largeCount": 0,
+                            "largeHeaderBytes": 0,
+                            "count": 8,
+                            "requestedBytes": 512,
+                            "headerBytes": 320,
+                            "alignmentBytes": 64,
+                            "alignedBytes": 896,
+                            "accountedBytes": 896,
+                            "classSlackBytes": 0
+                        },
+                        "rope": {
+                            "largeReservationCharges": 0,
+                            "largeCount": 0,
+                            "largeHeaderBytes": 0,
+                            "count": 7812672,
+                            "requestedBytes": 187504128,
+                            "headerBytes": 312506880,
+                            "alignmentBytes": 0,
+                            "alignedBytes": 500011008,
+                            "accountedBytes": 500011008,
+                            "classSlackBytes": 0
+                        }
+                    }
+                },
+                "survival": {
+                    "sampleCount": 4096,
+                    "droppedSamples": 208511112,
+                    "accuracy": "retained-prefix-only",
+                    "observedDeaths": 1309,
+                    "diedBeforeFirstMark": 1309,
+                    "diedBeforeFirstMarkRequestedBytes": 110514,
+                    "diedAfterMark": 0,
+                    "censoredAtExit": 2787
+                },
+                "storage": {
+                    "sampleCount": 256,
+                    "droppedSamples": 11249,
+                    "final": {
+                        "occupiedPayloadBytes": 8314442,
+                        "occupiedHeaderBytes": 1367600,
+                        "occupiedAlignedBytes": 9753120,
+                        "occupiedAccountedBytes": 10322048,
+                        "accountedPayloadBytes": 5664162,
+                        "accountedAlignedBytes": 6871936,
+                        "accountedCellBytes": 7254672,
+                        "pendingSweepAlignedBytes": 2881184,
+                        "chunkReservedBytes": 14942208,
+                        "activeLargeReservedBytes": 917504,
+                        "cachedLargeReservedBytes": 393216,
+                        "generatorLiveBytes": 0,
+                        "generatorPooledBytes": 0,
+                        "propertyTableBytes": 359384,
+                        "elementTableBytes": 298064,
+                        "mapTableBytes": 2120,
+                        "allocatorMetadataBytes": 27752,
+                        "collectorMetadataBytes": 128,
+                        "profilerMetadataBytes": 837648,
+                        "ordinaryBufferLogicalBytes": 1232728,
+                        "ordinaryBufferCapacityBytes": 1232728,
+                        "sharedCapacityBytes": 0,
+                        "sharedAllocationBytes": 0,
+                        "releasedMappingBytes": 0,
+                        "collectorMetadataPeakBytes": 1152,
+                        "ordinaryBufferDetachedCapacityBytes": 0
+                    }
+                },
+                "allocationLatency": {
+                    "sampleCount": 1024,
+                    "droppedSamples": 208514184,
+                    "percentileAccuracy": "retained-prefix-only",
+                    "statisticsNs": {
+                        "p50": 421,
+                        "p95": 480,
+                        "p99": 5809,
+                        "max": 30966
+                    },
+                    "sweepStatisticsNs": {
+                        "p50": 0,
+                        "p95": 0,
+                        "p99": 0,
+                        "max": 0
+                    }
+                }
+            },
+            "retainedCollections": 30,
+            "retainedBeforeBytes": 239121712.0,
+            "retainedAfterBytes": 72124336.0,
+            "retainedReclaimedBytes": 166997376.0
+        },
+        {
+            "workload": "http",
+            "round": 2,
+            "arm": "baseline",
+            "wallSeconds": 909.4385110570006,
+            "rssBytes": 26525696,
+            "throughput": {
+                "unit": "successful requests/s",
+                "value": 3559.1407811568747
+            },
+            "code": 0,
+            "http": {
+                "seconds": 775.0839794270023,
+                "requests": 2758633,
+                "failed": 0,
+                "successfulRequests": 2758633,
+                "histogramSamples": 2647903,
+                "successfulRps": 3559.1407811568747,
+                "latencyMs": {
+                    "p50": 0.3725781660813463,
+                    "p95": 3.164555843952072,
+                    "p99": 5.256574535395261
+                }
+            },
+            "windows": {
+                "rssHead": 22343680,
+                "rssTail": 22552576,
+                "p99Head": 5.205,
+                "p99Tail": 5.153,
+                "rssGrowthPct": 0.9349220898258404,
+                "p99GrowthPct": -0.999039385206546,
+                "originalPass": true,
+                "failed": 0,
+                "requests": 3196368
+            }
+        },
+        {
+            "workload": "http",
+            "round": 2,
+            "arm": "off",
+            "wallSeconds": 909.44499388,
+            "rssBytes": 26607616,
+            "throughput": {
+                "unit": "successful requests/s",
+                "value": 3566.7340151249077
+            },
+            "code": 0,
+            "http": {
+                "seconds": 775.0830278559996,
+                "requests": 2764515,
+                "failed": 0,
+                "successfulRequests": 2764515,
+                "histogramSamples": 2653528,
+                "successfulRps": 3566.7340151249077,
+                "latencyMs": {
+                    "p50": 0.3652369043048196,
+                    "p95": 3.0714867247067326,
+                    "p99": 5.152999250460997
+                }
+            },
+            "windows": {
+                "rssHead": 22257664,
+                "rssTail": 22441984,
+                "p99Head": 5.153,
+                "p99Tail": 5.205,
+                "rssGrowthPct": 0.828119249171877,
+                "p99GrowthPct": 1.0091209004463586,
+                "originalPass": true,
+                "failed": 0,
+                "requests": 3207515
+            }
+        }
+    ]
+}

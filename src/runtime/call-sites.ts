@@ -557,19 +557,20 @@ export function emitCallSites(b: RuntimeBuilder): void {
                         a.jcc("ne", loop);
                         a.label(copied);
                     } else {
-                        for (let i = 0; i < count; i++) {
-                            ops.resolve(
-                                CallSiteDescriptor.entries + 4 * i,
-                                "rdx",
-                            );
-                            for (const half of [0, 8]) {
-                                a.load("r8", { base: "rax", disp: half });
-                                a.store(
-                                    { base: "r9", disp: 16 * i + half },
-                                    "r8",
+                        if (!bare)
+                            for (let i = 0; i < count; i++) {
+                                ops.resolve(
+                                    CallSiteDescriptor.entries + 4 * i,
+                                    "rdx",
                                 );
+                                for (const half of [0, 8]) {
+                                    a.load("r8", { base: "rax", disp: half });
+                                    a.store(
+                                        { base: "r9", disp: 16 * i + half },
+                                        "r8",
+                                    );
+                                }
                             }
-                        }
                         if (kind === "construct")
                             a.lea("r10", {
                                 base: "rdx",

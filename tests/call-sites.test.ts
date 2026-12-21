@@ -200,3 +200,16 @@ try {bare(1,obj);} catch(e){console.log(e instanceof TypeError);}
         );
     agree(source);
 });
+
+test("bare calls stage live slots and constants before dispatch (#722)", () => {
+    agree(`
+function run(f,x,y) {
+    const a=f(y,x,y,x);
+    const b=f(x,2,3,4);
+    const c=f(1,2,3,4);
+    return [a,b,c];
+}
+function collect(a,b,c,d) { return [a,b,c,d,arguments.length]; }
+console.log(JSON.stringify(run(collect,{x:"x"},["y"])));
+`);
+});
