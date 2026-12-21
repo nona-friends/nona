@@ -1245,6 +1245,7 @@ export function emitFunction(context: EmitContext, fn: FunctionIR): void {
                 loop.packed,
                 payload,
                 (offset) => stack(argsBase + offset),
+                pushCold,
             );
         saveRegisters(loop);
         for (const [n, reg] of loop.bounds) {

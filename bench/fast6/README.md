@@ -77,8 +77,9 @@ and [supported lanes and scalar fallbacks](../../docs/simd.md#automatic-vectoriz
 The gate also runs that same probe ELF under GDB. The diagnostic build
 exports `probe.map.json` via `NONA_ELF_MAP`. The verifier uses linked
 function addresses and listing offsets to break immediately after each
-packed store. It also watches function entry and the scalar load blocks
-in both loop versions. The exact event sequence per call in
+packed store. It watches the shared `.entered` label reached by both
+ordinary and direct calls and the scalar load blocks in both loop versions.
+The exact event sequence per call in
 [`PROBE_CALLS`](compare.py) distinguishes eight-word and four-double chunks,
 register tails, boxed execution after failed register checks and the
 original loop after range or alias rejection. For example, the 17-word
@@ -91,17 +92,23 @@ under `probe.trace` in `report.json`. Map the recorded `NONA_PC` addresses
 through `probe.emission.breakpoints`.
 
 Every algorithm also gets an untimed GDB run of the exact CLI executable
-with its measured arguments. One-shot breakpoints record completed packed
-prefixes, original loop entry on a rejected packed guard, and selected
-guarded scalar iterations, record appends and projections. The timing runs
-have no debugger or instrumentation. Each row retains the command, required
-events, output and exit code in `trace`. Replay checks those events against
-the suite map, `<algorithm>.gdb.txt` and the independent expectations in
-[`compare.py`](compare.py). Breakpoints establish path coverage, not counts
-or the fraction of time spent on a path.
+with its measured arguments. Each packed site is keyed by function, checked
+IR loop header and outcome. Persistent breakpoints count completed prefixes
+and expected admission failures. Separate rejection addresses distinguish
+outer guard, register entry, endpoint or CPU, layout and stride failures
+from the scalar remainder after a successful prefix. A single hit suffices
+to reject a forbidden path or confirm selected scalar and record operations.
+The debugger has up to five minutes for the high stop counts in `matrix`
+and `fft`. Timed samples keep their original timeout and run without GDB.
+Each row retains the command, required events, expected counts, output and
+exit code in `trace`. Replay checks them against the suite map,
+`<algorithm>.gdb.txt` and [`compare.py`](compare.py).
 
 `PACKED` requires specific word, double or widening paths on 16 rows.
-For example, `matrix` must reach both dot products and the input conversion.
+For example, `matrix` must complete 384² widening and 128² double dot
+products plus two input conversions. Each FFT packs its final unit-stride
+strip and declines the preceding nonunit strides. The initial copies in
+`endGame` and `sparseMin` pack once and reject the byte layout once.
 The second suite's `real` must widen Int32 loads for Float64 output.
 `SCALAR_ONLY` explicitly lists the other 34 rows. These include record
 sorting and traversal, dependent updates and control-heavy loops. The

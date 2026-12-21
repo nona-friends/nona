@@ -151,6 +151,21 @@ export function planPackedLoop(
         selection = false;
     // Reconstruct the checked indices after slot renaming and inlining.
     // Adjacent stencil taps share a moving base and differ by displacement.
+    // A fact assumes numeric invariants. Only the guard for an actual
+    // access validates that assumption. Trace its key through the unique
+    // definitions, including copies and intermediate affine expressions.
+    const indices = new Set<number>();
+    for (let i = body.length - 1; i >= 0; i--) {
+        const op = body[i]!;
+        if (op.kind === "property" || op.kind === "setProperty")
+            indices.add(op.key);
+        else if (op.kind === "copy" && indices.has(op.dest))
+            indices.add(op.source);
+        else if (op.kind === "binary" && indices.has(op.dest)) {
+            indices.add(op.left);
+            indices.add(op.right);
+        }
+    }
     const facts = new Map<number, AffineIndex>();
     const get = (slot: number) =>
         slot === counter
@@ -239,7 +254,7 @@ export function planPackedLoop(
             // gives the displacement, but the counter cannot feed lane data.
             if (!left || !right) {
                 if (
-                    !fact &&
+                    !(fact && indices.has(op.dest)) &&
                     (!op.numeric || !["+", "-", "*"].includes(op.operator))
                 )
                     return;
@@ -549,6 +564,7 @@ export function emitPackedPrefix(
     k: Kernel,
     payload: (n: number) => Mem,
     scratchAt: (offset: number) => Mem,
+    pushCold: (emit: () => void) => void,
 ) {
     const variants = [];
     for (const mode of ["word", "double", "convert"] as const) {
@@ -567,6 +583,22 @@ export function emitPackedPrefix(
     }
     if (!variants.length) return;
     const scalar = a.unique("scalarTail");
+    const outcome = (kind: string) => a.unique(kind + "." + loop.header);
+    // Keep admission failures distinguishable from the normal scalar
+    // remainder in the linked image. Only rejected paths pay a jump.
+    const rejection = (reason: string) => {
+        const label = outcome(reason);
+        pushCold(() => {
+            a.label(label);
+            a.jmp(scalar);
+        });
+        return label;
+    };
+    const rejected = rejection("packedMiss");
+    const layout = rejection("packedLayout");
+    const stride = k.streams.some((s) => s.index.strideSlot !== undefined)
+        ? rejection("packedStride")
+        : undefined;
     const { counter, bound, descending } = k;
     a.movsd("xmm0", payload(counter));
     a.cvttsd2si("r8", "xmm0");
@@ -579,22 +611,22 @@ export function emitPackedPrefix(
         a.cvttsd2si("r9", "xmm0");
         a.cvtsi2sd("xmm1", "r9");
         a.ucomisd("xmm0", "xmm1");
-        a.jcc("p", scalar);
-        a.jcc("ne", scalar);
+        a.jcc("p", rejected);
+        a.jcc("ne", rejected);
     }
     // Keep endpoint adjustments and every update exact, even when an
     // inclusive bound puts the final counter one past the int32 domain.
     for (const reg of ["r8", "r9"] as const) {
         a.movsxd("rax", reg);
         a.cmp("rax", reg);
-        a.jcc("ne", scalar);
+        a.jcc("ne", rejected);
     }
     if (k.adjustment) a.add("r9", k.adjustment);
     const dir = descending ? -1 : 1;
-    dispatch(a, fragments, scalar);
+    dispatch(a, fragments, rejected);
     for (const [i, { ops, setup, word, convert }] of variants.entries()) {
         const miss =
-            i === variants.length - 1 ? scalar : a.unique("nextVariant");
+            i === variants.length - 1 ? layout : a.unique("nextVariant");
         const lanes = word ? 8 : 4;
         for (const { object, index, read } of k.streams) {
             // A strided coefficient becomes contiguous only at unit stride.
@@ -602,7 +634,7 @@ export function emitPackedPrefix(
                 a.movsd("xmm0", payload(index.strideSlot));
                 a.cvttsd2si("rax", "xmm0");
                 a.cmp("rax", 1);
-                a.jcc("ne", scalar);
+                a.jcc("ne", stride!);
             }
             a.load("rax", payload(object));
             a.load("rax", { base: "rax", disp: T.elementType });
@@ -618,7 +650,7 @@ export function emitPackedPrefix(
         // Compare the leading counter against the last legal full chunk.
         a.sub("r9", dir * (lanes - Number(k.inclusive)));
         a.cmp("r8", "r9");
-        a.jcc(descending ? "l" : "g", scalar);
+        a.jcc(descending ? "l" : "g", rejected);
         // Compute row bases once per strip. Spill extra pointers only
         // for large extended guards, which reserve ample argument space.
         for (const stream of [...k.streams].reverse()) {
@@ -659,14 +691,14 @@ export function emitPackedPrefix(
         a.jcc(descending ? "ge" : "le", next);
         // Zero-byte completion sites for the optional native symbol map.
         a.label(
-            a.unique(
+            outcome(
                 word ? "packedWord" : convert ? "packedWiden" : "packedDouble",
             ),
         );
         a.vzeroupper();
         a.cvtsi2sd("xmm0", "r8");
         a.storesd(payload(counter), "xmm0");
-        if (miss !== scalar) {
+        if (miss !== layout) {
             a.jmp(scalar);
             a.label(miss);
         }

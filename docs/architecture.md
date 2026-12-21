@@ -449,8 +449,10 @@ Primitive checks cover coercions, including stores. The clone carries
 `typedAccess` descriptors and `numericKey` on proven accesses. Only the clone
 can skip element checks. The bound and the key can still require their own
 arithmetic, and the proof does not imply int32 induction. Versioning permits
-up to six distinct descriptors in addition to the base budget of 16 guard
-arguments. The guard allocates no collected storage and invokes no JS.
+up to twelve distinct access descriptors in addition to the base budget of
+16 guard arguments. The packed planner separately limits a kernel to six
+independent address streams. Several displacements can share one stream.
+The guard allocates no collected storage and invokes no JS.
 [Native and IR regressions](../tests/typed-array-bce.test.ts) check guard
 decisions separately from Node differential execution under GC stress.
 
@@ -550,7 +552,9 @@ Up to four independent outputs are staged before writing any of them.
 Alternatively a single loop-carried Number sum can consume four packed
 contributions in original iteration order, including descending traversal.
 The planner rejects other carried values and reads after a write to the
-same descriptor.
+same descriptor. It can omit affine arithmetic only when independently
+safe or used to compute a validated access key. A primitive check alone
+allows BigInt and Symbol operands that can throw before the first store.
 The [affine guard](#affine-typed-array-loops-782) establishes complete spans
 and independence before entry. Identical lane aliases are safe because
 every chunk reads all operands before its store.
@@ -585,8 +589,11 @@ for different element kinds. They give no execution frequency or speed
 guarantee. On hosted AVX2 Linux the [gate](../bench/fast6/compare.py) also
 uses the ELF symbol map and listing offsets to trace the untimed probe.
 It checks the ordered packed stores and scalar iterations for each call.
-Each suite ELF also runs once per algorithm with one-shot breakpoints
-checking the [required execution paths](../bench/fast6/compare.py).
+Each suite ELF also runs once per algorithm. The [gate](../bench/fast6/compare.py)
+counts prefixes and permitted rejections by function, checked loop header
+and outcome. Cold rejection jumps keep failed packed admission distinct
+from the scalar remainder after a completed prefix. One-shot breakpoints
+detect forbidden edges and confirm selected scalar and record operations.
 The [timed suites](../bench/fast6/README.md#protocol) run without a debugger.
 
 ### Inlining budgets and measured effect

@@ -44,25 +44,30 @@ TIMEOUT = 30
 SCHEDULE = [ENGINES, *ORDERS]
 
 # Reviewed against the fixed inputs, independent of what a build emits.
-# Require every applicable variant even when another kernel in the same
-# invocation (e.g. input generation) also runs packed code.
+# Count completed prefixes by function, checked IR header and variant.
+# Every other packed outcome (including any admission miss) must be absent.
 PACKED = {
-    "dijkstra": "dijkstra.packedWord djEdges.packedWord",
-    "radix": "radix.packedWord radixOther.packedWord",
-    "matrix": "realInput.packedWiden multiply.packedWiden multiplyReal.packedDouble",
-    "bfs": "bfs.packedWord bfsEdges.packedWord",
-    "floyd": "realInput.packedWiden",
-    "conv": "realInput.packedWiden convolution.packedWord convolutionReal.packedDouble",
-    "fft": "realInput.packedWiden fft.packedDouble transform.packedDouble",
-    "union": "unionFind.packedWord",
-    "kadane": "real.packedWiden",
-    "window": "real.packedWiden",
-    "prefix": "real.packedWiden",
-    "fenwick": "real.packedWiden",
-    "endGame": "endGame.packedWord",
-    "prim": "prim.packedWord",
-    "bellmanFord": "bellmanFord.packedWord",
-    "sparseMin": "sparseMin.packedWord",
+    "dijkstra": {"dijkstra.41.packedWord": 1, "djEdges.41.packedWord": 1},
+    "radix": {"radix.28.packedWord": 4, "radixOther.40.packedWord": 8 + 4},
+    "matrix": {"realInput.5.packedWiden": 2, "multiply.13.packedWiden": 384**2,
+               "multiplyReal.13.packedDouble": 128**2},
+    "bfs": {"bfs.19.packedWord": 1, "bfsEdges.19.packedWord": 1},
+    "floyd": {"realInput.5.packedWiden": 1},
+    "conv": {"realInput.5.packedWiden": 1, "convolution.7.packedWord": 2048 - 2,
+             "convolutionReal.7.packedDouble": 512 - 2},
+    # Each transform runs n-1 strips. Only the final strip has unit stride.
+    "fft": {"realInput.5.packedWiden": 3, "fft.28.packedDouble": 2,
+            "fft.28.packedStride": (262144 - 2) + (131072 - 2), "transform.12.packedDouble": 2},
+    "union": {"unionFind.23.packedWord": 2},
+    "kadane": {"real.5.packedWiden": 1},
+    "window": {"real.5.packedWiden": 1},
+    "prefix": {"real.5.packedWiden": 1},
+    "fenwick": {"real.5.packedWiden": 1},
+    # The second copy reads Uint8Array. Constant fills still pack twice.
+    "endGame": {"endGame.15.packedWord": 1, "endGame.15.packedLayout": 1},
+    "prim": {"prim.23.packedWord": 2},
+    "bellmanFord": {"bellmanFord.17.packedWord": 2},
+    "sparseMin": {"sparseMin.23.packedWord": 1, "sparseMin.23.packedLayout": 1},
 }
 SCALAR_ONLY = set("""
     sieve quick lev search merge kmp lcs bag topo rle
@@ -99,7 +104,7 @@ GUARDED = {
 def required_events(name):
     if (name in SCALAR_ONLY) == (name in PACKED) or name not in CASES:
         raise ValueError(f"missing or conflicting path expectation for {name}")
-    events = set(PACKED.get(name, "").split())
+    events = set(PACKED.get(name, {}))
     events.update(f"{fn}.guarded" for fn in GUARDED.get(name, "").split())
     if name in RECORDS:
         producer, consumer = RECORDS[name]
@@ -299,17 +304,26 @@ def native_command(source, target):
     return ["node", str(CLI), "build", str(source), "--target", "linux-x64", "-o", str(target)]
 
 
-def trace_script(points, once=False):
+def trace_script(points, counts=None):
     if not isinstance(points, dict) or not points:
         raise ValueError("missing native breakpoints")
     lines = ["set startup-with-shell off", "set disable-randomization off"]
+    totals = []
     for pc, event in points.items():
-        if not re.fullmatch(r"[1-9][0-9]*", pc) or not re.fullmatch(r"[A-Za-z.]+", event):
+        if not re.fullmatch(r"[1-9][0-9]*", pc) or not re.fullmatch(r"[A-Za-z0-9.]+", event):
             raise ValueError("invalid native breakpoint")
-        stop = "tbreak" if once else "break"
+        if counts is not None and event in counts:
+            # Count every invocation without printing hundreds of thousands
+            # of lines or changing the timed image.
+            var = f"$hits{pc}"
+            lines.extend([f"# {event}", f"set {var} = 0", f"break *{hex(int(pc))}",
+                          "commands", "silent", f"set {var} = {var} + 1", "continue", "end"])
+            totals.append(f'printf "NONA_COUNT={pc}:%ld\\n", (long){var}')
+            continue
+        stop = "break" if counts is None else "tbreak"
         lines.extend([f"# {event}", f"{stop} *{hex(int(pc))}", "commands", "silent",
                       r'printf "NONA_PC=%ld\n", (long)$pc', "continue", "end"])
-    return "\n".join([*lines, "run", ""])
+    return "\n".join([*lines, "run", *totals, ""])
 
 
 def trace_command(out, name="probe", argv=None):
@@ -323,31 +337,38 @@ def suite_trace(out, row, build, *, replay=False):
     required = required_events(name)
     target = out / f"{group}-js"
     cmd = trace_command(out, name, [str(target), str(ROOT / group / "suite.js"), name])
-    # One-shot breakpoints avoid trapping millions of times on large inputs.
-    # Also reject entry into the original version of a packed loop even
-    # when another invocation of that same loop completed a packed prefix.
+    # A single hit suffices for scalar coverage or a forbidden path.
+    # Keep counting required packed outcomes through the last invocation.
+    counts = PACKED.get(name, {})
     points = {pc: event for pc, event in build["emission"]["breakpoints"].items()
               if event in required or ".packed" in event}
+    packed = [event for event in points.values() if ".packed" in event]
+    if len(packed) != len(set(packed)) or not counts.keys() <= set(packed):
+        raise ValueError(f"missing or ambiguous packed site for {name}")
     script = out / f"{name}.gdb.txt"
     policy = "scalar-only" if name in SCALAR_ONLY else "packed"
     if not replay:
-        trace = row["trace"] = dict(command=cmd, policy=policy, required=required)
-        script.write_text(trace_script(points, once=True))
-        proc = subprocess.run(cmd, capture_output=True, timeout=TIMEOUT)
+        trace = row["trace"] = dict(command=cmd, policy=policy, required=required, counts=counts)
+        script.write_text(trace_script(points, counts))
+        # Only the untimed debugger runs have this larger stop budget.
+        proc = subprocess.run(cmd, capture_output=True, timeout=300 if sum(counts.values()) > 10000 else TIMEOUT)
         trace.update(returncode=proc.returncode, stdout=proc.stdout.decode(errors="replace"),
                      stderr=proc.stderr.decode(errors="replace"))
     trace = row.get("trace")
     if (not trace or (replay and trace.get("verified") is not True)
             or trace.get("command") != cmd or trace.get("policy") != policy
-            or trace.get("required") != required or not required
+            or trace.get("required") != required or not required or trace.get("counts") != counts
             or type(trace.get("returncode")) is not int or trace["returncode"] != 0
-            or script.read_text() != trace_script(points, once=True)):
+            or script.read_text() != trace_script(points, counts)):
         raise ValueError(f"invalid suite trace for {name}")
     hits = [line.removeprefix("NONA_PC=") for line in trace["stdout"].splitlines()
             if line.startswith("NONA_PC=")]
     observed = {points.get(pc) for pc in hits}
-    if len(set(hits)) != len(hits) or observed != set(required):
-        raise ValueError(f"unexpected native dispatch for {name}: {observed}, expected {required}")
+    totals = [line for line in trace["stdout"].splitlines() if line.startswith("NONA_COUNT=")]
+    expected = [f"NONA_COUNT={pc}:{counts[event]}" for pc, event in points.items() if event in counts]
+    if len(set(hits)) != len(hits) or observed != set(required) - counts.keys() or totals != expected:
+        raise ValueError(f"unexpected native dispatch for {name}: {observed}, {totals}, "
+                         f"expected {required}, {expected}")
     trace["verified"] = True
 
 

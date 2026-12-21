@@ -257,6 +257,7 @@ test("782: reject carry dependencies, inexact products and multiple writes", () 
     function sum(a){let s=0;for(let i=0;i<32;i++){s+=a[i];a[i]=s}return s}
     function two(a,b){for(let i=0;i<32;i++){a[i]=a[i]+1;b[i]=a[i]+1}}
     function carried(a){let x;for(let i=0;i<32;i++){x=a[i];a[i]=x+1}return x}
+    function unused(a,x){for(let i=0;i<a.length;i++){x+1; a[i]=a[i]+1}}
     `,
         { fileName: "/app.js", target: "linux-x64", printAsm: true },
     );
@@ -274,6 +275,12 @@ function shift(a,b,n){for(let i=0;i<n;i++)b[i]=a[i]+1}
 function back(a,b){for(let i=15;i>=0;i--)b[i]=a[i]^17}
 function offset(a,b){for(let i=0;i<9;i++)b[i]=(a[i+1]*3-4)|0}
 function wide(a){for(let i=0;i<17;i++)a[i]=(a[i]*134217729)>>>0}
+function unused(a,x){for(let i=0;i<a.length;i++){x+1; a[i]=a[i]+1}}
+for (const x of [1n, Symbol("key"), 2]) {
+    const a = new Int32Array(8);
+    try { unused(a,x); } catch(e) { console.log(e.name); }
+    console.log(a.join());
+}
 // Five temporaries precede the constants. Hoisted broadcasts must not
 // overlap any temporary, even one already dead at the first constant.
 function deep(a){for(let i=0;i<17;i++)a[i]=(a[i]+(a[i]+(a[i]+(a[i]+a[i])))+1+2+3+4)|0}

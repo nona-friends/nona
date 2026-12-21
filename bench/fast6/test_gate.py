@@ -25,15 +25,20 @@ def trace_output():
 SUITE_POINTS = {str(i): event for i, event in enumerate(sorted({
     event for name in compare.CASES for event in compare.required_events(name)
 }), 1000)}
-SUITE_POINTS["999"] = "multiply.packedMiss"
+SUITE_POINTS.update({"999": "multiply.13.packedGuard", "998": "multiply.13.packedRegister",
+                     "997": "multiply.13.packedLayout", "996": "multiply.13.packedMiss",
+                     "995": "multiply.14.packedWiden"})
 
 
 def compile_stub(cmd, **kwargs):
     if cmd[0] == "gdb":
         if cmd[-1] in compare.CASES:
             events = compare.required_events(cmd[-1])
+            counts = compare.PACKED.get(cmd[-1], {})
             output = "".join(f"NONA_PC={pc}\n" for pc, event in SUITE_POINTS.items()
-                             if event in events)
+                             if event in events and event not in counts)
+            output += "".join(f"NONA_COUNT={pc}:{counts[event]}\n"
+                              for pc, event in SUITE_POINTS.items() if event in counts)
             return subprocess.CompletedProcess(cmd, 0, output.encode(), b"")
         return subprocess.CompletedProcess(cmd, 0, trace_output().encode(), b"")
     if cmd[0] == "node" and cmd[1] == str(compare.EVIDENCE):
@@ -235,6 +240,47 @@ class Gate(unittest.TestCase):
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn(reason, result.stderr)
 
+    def test_real_direct_entry_probe(self):
+        with tempfile.TemporaryDirectory(dir=compare.ROOT) as folder:
+            out = Path(folder)
+            log = {}
+            native = compare.sys.platform == "linux" and compare.platform.machine() == "x86_64"
+            if native:
+                compare.run_probe(out, log)
+            else:
+                compare.build_native(compare.PROBE, out / "probe", log)
+            symbols = json.loads((out / "probe.map.json").read_text())
+            asm = (out / "probe.asm").read_text()
+            points = log["emission"]["breakpoints"]
+            for name in ("remap", "clip"):
+                fn = next(s["id"] for s in log["emission"]["sites"] if s["name"] == name)
+                self.assertIn(f"call {fn}.direct", asm)
+                self.assertIn(f"jmp {fn}.entered", asm.split(f"{fn}.direct:\n")[1])
+                self.assertNotEqual(symbols[fn], symbols[fn + ".direct"])
+                self.assertEqual(points[str(symbols[fn + ".entered"])], name)
+
+            # Exercise the suite counters on the same real ELF. The partial
+            # word call completes one prefix, then a tail. Later calls fail
+            # register admission and clip's mixed views fail variant selection.
+            cmd = compare.evidence_command(compare.PROBE, out / "probe")[:-1]
+            result = subprocess.run(cmd, check=True, capture_output=True, timeout=180,
+                                    env=dict(os.environ, NONA_CACHE="0"))
+            sites = json.loads(result.stdout)["breakpoints"]
+            addresses = {event: pc for pc, event in sites.items()}
+            counts = {"remap.5.packedWord": 2, "clip.8.packedWord": 1,
+                      "clip.8.packedDouble": 1, "clip.8.packedLayout": 1}
+            register = addresses["remap.5.packedRegister"]
+            self.assertTrue(counts.keys() <= addresses.keys())
+            if native:
+                script = compare.trace_script(sites, counts)
+                (out / "probe.gdb.txt").write_text(script)
+                trace = subprocess.run(compare.trace_command(out), check=True,
+                                       capture_output=True, text=True, timeout=compare.TIMEOUT)
+                lines = trace.stdout.splitlines()
+                self.assertIn(f"NONA_PC={register}", lines)
+                for event, total in counts.items():
+                    self.assertIn(f"NONA_COUNT={addresses[event]}:{total}", lines)
+
     def test_probe_requires_execution_even_with_matching_output_and_emission(self):
         with tempfile.TemporaryDirectory(dir=compare.ROOT) as folder, \
                 patch("compare.verify_native"), patch("compare.subprocess.run", side_effect=compile_stub):
@@ -266,7 +312,7 @@ class Gate(unittest.TestCase):
             out = Path(folder)
             compare.run_probe(out, {})
             build = {"emission": {"breakpoints": SUITE_POINTS}}
-            for name, missing in [("matrix", "multiply.packedWiden"), ("window", "real.packedWiden"),
+            for name, missing in [("matrix", "multiply.13.packedWiden"), ("window", "real.5.packedWiden"),
                                   ("quick", "quickItem.recordProject"), ("sieve", "sieveWide.guarded")]:
                 row = fixture(name)
                 self.assertTrue(compare.assess(row)[1])
@@ -281,9 +327,39 @@ class Gate(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "unexpected native dispatch"):
                     compare.suite_trace(out, row, build, replay=True)
                 pc = next(pc for pc, event in SUITE_POINTS.items() if event == missing)
-                trace["stdout"] = original.replace(f"NONA_PC={pc}\n", "")
+                trace["stdout"] = re.sub(fr"NONA_(?:PC|COUNT)={pc}(:\d+)?\n", "", original)
                 with self.assertRaisesRegex(ValueError, "unexpected native dispatch"):
                     compare.suite_trace(out, row, build, replay=True)
+
+    def test_late_packed_miss_and_wrong_site(self):
+        with tempfile.TemporaryDirectory(dir=compare.ROOT) as folder, \
+                patch("compare.subprocess.run", side_effect=compile_stub):
+            out = Path(folder)
+            build = {"emission": {"breakpoints": SUITE_POINTS}}
+            addresses = {event: pc for pc, event in SUITE_POINTS.items()}
+            for name, event, expected in (("matrix", "multiply.13.packedWiden", 384**2),
+                                          ("endGame", "endGame.15.packedLayout", 1),
+                                          ("fft", "fft.28.packedStride", 393212)):
+                row = fixture(name)
+                compare.suite_trace(out, row, build)
+                raw = row["trace"]["stdout"]
+                pc = addresses[event]
+                self.assertIn(f"\nbreak *{hex(int(pc))}\n", (out / f"{name}.gdb.txt").read_text())
+                total = f"NONA_COUNT={pc}:{expected}\n"
+                self.assertIn(total, raw)
+                invalid = [raw.replace(total, f"NONA_COUNT={pc}:{n}\n")
+                           for n in (expected - 1, expected + 1)]
+                if name == "matrix":
+                    # Even with all other sites satisfied, a later rejection
+                    # or a second loop with the same variant must fail.
+                    partial = raw.replace(total, f"NONA_COUNT={pc}:1\n")
+                    invalid += [partial, raw + total]
+                    for other in range(995, 1000):
+                        invalid.extend(f"NONA_PC={other}\n" + output for output in (raw, partial))
+                for output in invalid:
+                    row["trace"]["stdout"] = output
+                    with self.assertRaisesRegex(ValueError, "unexpected native dispatch"):
+                        compare.suite_trace(out, row, build, replay=True)
 
     def test_saved_report_rejects_substitutions(self):
         with tempfile.TemporaryDirectory(dir=compare.ROOT) as folder, \

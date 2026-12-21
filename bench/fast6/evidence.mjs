@@ -74,7 +74,8 @@ function watch(address, event) {
 
 function checkVersions(name, symbols) {
     const f = functions.find((f) => f.name === name);
-    watch(symbols[f.id], name);
+    // The ordinary and direct prologues join here before the first block.
+    watch(symbols[f.id + ".entered"], name);
     const code = listing.get(f.id);
     const stores = [
         ...code.matchAll(/vmovdqu \[r\d+\], ymm0\n +([0-9a-f]+) /g),
@@ -157,19 +158,37 @@ if (mode === "--probe") {
     // tail. Record sites are past the append/shape checks. The block after
     // a successful header comparison proves a nonempty guarded scalar loop.
     for (const f of functions) {
-        if (!f.name || f.id === "js.main") continue;
+        const expected = sites.find((s) => s.id === f.id).packed;
+        if (!f.name || f.id === "js.main") {
+            assert.equal(expected, 0, "untracked packed loop in " + f.id);
+            continue;
+        }
         const code = listing.get(f.id);
         const event = (label, kind) =>
             watch(symbols[label], f.name + "." + kind);
         event(f.id + ".block." + f.blocks[0].id, "entry");
-        let packed = 0;
         for (const [, label, kind] of code.matchAll(
-            /^(\S+\$(packedWord|packedDouble|packedWiden|recordAppend|recordProject)\$\d+):$/gm,
+            /^(\S+\$(recordAppend|recordProject)\$\d+):$/gm,
         )) {
-            if (kind.startsWith("packed")) packed++;
             event(label, kind);
         }
-        assert.equal(packed, sites.find((s) => s.id === f.id).packed);
+        // Associate completions and cold rejection jumps with the same
+        // checked IR header, independent of assembler serial numbers.
+        const outcomes = new Map();
+        let packed = 0;
+        for (const [, label, kind, header] of code.matchAll(
+            /^(\S+\$(packedWord|packedDouble|packedWiden|packedMiss|packedLayout|packedStride)\.(\d+)\$\d+):$/gm,
+        )) {
+            const id = Number(header);
+            if (!outcomes.has(id)) outcomes.set(id, new Set());
+            const kinds = outcomes.get(id);
+            assert.ok(!kinds.has(kind));
+            kinds.add(kind);
+            event(label, header + "." + kind);
+            if (["packedWord", "packedDouble", "packedWiden"].includes(kind))
+                packed++;
+        }
+        assert.equal(packed, expected);
         for (const block of guards(f)) {
             const edge = block.terminator;
             assert.equal(edge.kind, "branch");
@@ -180,14 +199,20 @@ if (mode === "--probe") {
                 if (body + suffix in symbols) event(body + suffix, "guarded");
             }
             const entry = f.id + ".block." + edge.yes;
-            const prefix = code
-                .split(entry + ":\n")[1]
-                .split(entry + ".r:\n")[0];
-            event(
-                f.id + ".block." + edge.no,
-                prefix.includes("vzeroupper") ? "packedMiss" : "fallback",
-            );
+            const fallback = f.id + ".block." + edge.no;
+            const kinds = outcomes.get(edge.yes);
+            if (!kinds) {
+                event(fallback, "fallback");
+                continue;
+            }
+            assert.ok(kinds.has("packedMiss") && kinds.has("packedLayout"));
+            outcomes.delete(edge.yes);
+            // Neither rejection PC is on the normal scalar remainder.
+            event(fallback, edge.yes + ".packedGuard");
+            if (entry + ".generic" in symbols)
+                event(entry + ".generic", edge.yes + ".packedRegister");
         }
+        assert.equal(outcomes.size, 0, "missing packed guard in " + f.id);
     }
 }
 console.log(JSON.stringify({ sha256: digest, sites, breakpoints }));
