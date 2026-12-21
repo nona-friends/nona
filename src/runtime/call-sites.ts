@@ -120,7 +120,8 @@ export function callSiteStub(
     count: number,
     bareSlot = false,
 ): string {
-    if (kind === "invoke" && !count && bareSlot) return bareSlotStub;
+    if (kind === "invoke" && bareSlot && count <= unrolledArguments)
+        return count ? "rt.invokeSite" + count + "Bare" : bareSlotStub;
     const name = {
         invoke: "rt.invokeSite",
         construct: "rt.constructSite",
@@ -509,91 +510,114 @@ export function emitCallSites(b: RuntimeBuilder): void {
         ["tail", "rt.prepareTailCall"],
     ] as const) {
         for (let count = 0; count <= unrolledArguments + 1; count++)
-            b.raw(callSiteStub(kind, count), (a) => {
-                const ops = new Operands(a, "r11"),
-                    fifth = { base: "rsp", disp: 40 } as const,
-                    sixth = { base: "rsp", disp: 48 } as const;
-                const general = count > unrolledArguments,
-                    result = { base: "rsp", disp: 8 } as const,
-                    area = { base: "rsp", disp: 16 } as const;
-                a.mov("r11", 1);
-                a.loadSigned32("r9", {
-                    base: "rdx",
-                    disp: CallSiteDescriptor.area,
-                });
-                a.add("r9", "rbp");
-                // R10 ends at the entry after the arguments (a construct site's new.target).
-                if (general) {
-                    const loop = a.unique("loop"),
-                        copied = a.unique("copied");
-                    a.store(result, "rcx");
-                    a.store(area, "r9");
-                    a.load(
-                        "r8",
-                        { base: "rdx", disp: CallSiteDescriptor.argc },
-                        32,
-                    );
-                    a.lea("r10", {
+            for (const bare of kind === "invoke" &&
+            count > 0 &&
+            count <= unrolledArguments
+                ? [false, true]
+                : [false])
+                b.raw(callSiteStub(kind, count, bare), (a) => {
+                    const ops = new Operands(a, "r11"),
+                        fifth = { base: "rsp", disp: 40 } as const,
+                        sixth = { base: "rsp", disp: 48 } as const;
+                    const general = count > unrolledArguments,
+                        result = { base: "rsp", disp: 8 } as const,
+                        area = { base: "rsp", disp: 16 } as const;
+                    a.mov("r11", 1);
+                    a.loadSigned32("r9", {
                         base: "rdx",
-                        disp: CallSiteDescriptor.entries,
+                        disp: CallSiteDescriptor.area,
                     });
-                    a.test("r8", "r8");
-                    a.jcc("e", copied);
-                    a.label(loop);
-                    ops.resolve();
-                    a.load("rcx", { base: "rax" });
-                    a.store({ base: "r9" }, "rcx");
-                    a.load("rcx", { base: "rax", disp: 8 });
-                    a.store({ base: "r9", disp: 8 }, "rcx");
-                    a.add("r10", 4);
-                    a.add("r9", 16);
-                    a.sub("r8", 1);
-                    a.jcc("ne", loop);
-                    a.label(copied);
-                } else {
-                    for (let i = 0; i < count; i++) {
-                        ops.resolve(CallSiteDescriptor.entries + 4 * i, "rdx");
-                        for (const half of [0, 8]) {
-                            a.load("r8", { base: "rax", disp: half });
-                            a.store({ base: "r9", disp: 16 * i + half }, "r8");
-                        }
-                    }
-                    if (kind === "construct")
+                    a.add("r9", "rbp");
+                    // R10 ends at the entry after the arguments (a construct site's new.target).
+                    if (general) {
+                        const loop = a.unique("loop"),
+                            copied = a.unique("copied");
+                        a.store(result, "rcx");
+                        a.store(area, "r9");
+                        a.load(
+                            "r8",
+                            { base: "rdx", disp: CallSiteDescriptor.argc },
+                            32,
+                        );
                         a.lea("r10", {
                             base: "rdx",
-                            disp: CallSiteDescriptor.entries + 4 * count,
+                            disp: CallSiteDescriptor.entries,
                         });
-                }
-                if (kind === "construct") {
-                    // SiteNone passes 0: new.target is the callee.
-                    const none = a.unique("noNewTarget"),
-                        ready = a.unique("newTargetReady");
-                    a.loadSigned32("rax", { base: "r10" });
-                    a.cmp("rax", SiteNone);
-                    a.jcc("e", none);
-                    ops.resolve();
-                    a.jmp(ready);
-                    a.label(none);
-                    a.mov("rax", 0);
-                    a.label(ready);
-                    a.store(sixth, "rax");
-                }
-                ops.resolve(CallSiteDescriptor.receiver, "rdx");
-                a.store(fifth, "rax");
-                ops.resolve(CallSiteDescriptor.callee, "rdx");
-                if (general) {
-                    a.load(
-                        "r8",
-                        { base: "rdx", disp: CallSiteDescriptor.argc },
-                        32,
-                    );
-                    a.load("r9", area);
-                    a.load("rcx", result);
-                } else a.mov("r8", count);
-                if (kind === "invoke") a.mov("r11", "rdx");
-                a.mov("rdx", "rax");
-                a.tailJump(target);
-                ops.finish(false);
-            });
+                        a.test("r8", "r8");
+                        a.jcc("e", copied);
+                        a.label(loop);
+                        ops.resolve();
+                        a.load("rcx", { base: "rax" });
+                        a.store({ base: "r9" }, "rcx");
+                        a.load("rcx", { base: "rax", disp: 8 });
+                        a.store({ base: "r9", disp: 8 }, "rcx");
+                        a.add("r10", 4);
+                        a.add("r9", 16);
+                        a.sub("r8", 1);
+                        a.jcc("ne", loop);
+                        a.label(copied);
+                    } else {
+                        for (let i = 0; i < count; i++) {
+                            ops.resolve(
+                                CallSiteDescriptor.entries + 4 * i,
+                                "rdx",
+                            );
+                            for (const half of [0, 8]) {
+                                a.load("r8", { base: "rax", disp: half });
+                                a.store(
+                                    { base: "r9", disp: 16 * i + half },
+                                    "r8",
+                                );
+                            }
+                        }
+                        if (kind === "construct")
+                            a.lea("r10", {
+                                base: "rdx",
+                                disp: CallSiteDescriptor.entries + 4 * count,
+                            });
+                    }
+                    if (kind === "construct") {
+                        // SiteNone passes 0: new.target is the callee.
+                        const none = a.unique("noNewTarget"),
+                            ready = a.unique("newTargetReady");
+                        a.loadSigned32("rax", { base: "r10" });
+                        a.cmp("rax", SiteNone);
+                        a.jcc("e", none);
+                        ops.resolve();
+                        a.jmp(ready);
+                        a.label(none);
+                        a.mov("rax", 0);
+                        a.label(ready);
+                        a.store(sixth, "rax");
+                    }
+                    // Bare calls with a frame-local callee have known operand kinds.
+                    // Preserve the descriptor for diagnostics and normal dispatch.
+                    if (bare) {
+                        a.lea("rax", { rip: "rt.undefinedValue" });
+                        a.store(fifth, "rax");
+                        a.loadSigned32("rax", {
+                            base: "rdx",
+                            disp: CallSiteDescriptor.callee,
+                        });
+                        a.add("rax", "rbp");
+                    } else {
+                        ops.resolve(CallSiteDescriptor.receiver, "rdx");
+                        a.store(fifth, "rax");
+                        ops.resolve(CallSiteDescriptor.callee, "rdx");
+                    }
+                    if (general) {
+                        a.load(
+                            "r8",
+                            { base: "rdx", disp: CallSiteDescriptor.argc },
+                            32,
+                        );
+                        a.load("r9", area);
+                        a.load("rcx", result);
+                    } else a.mov("r8", count);
+                    if (kind === "invoke") a.mov("r11", "rdx");
+                    a.mov("rdx", "rax");
+                    a.tailJump(target);
+                    ops.finish(false);
+                });
     }
 }
