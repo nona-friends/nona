@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { builtinShards } from "../scripts/native-builtins.mjs";
+import { combine, partition } from "../scripts/ci-test262.mjs";
 import { loadSuites, suiteTests, testNames } from "../scripts/run-suite.mjs";
 
 function workflow(name) {
@@ -98,4 +99,47 @@ test("only superseded PR runs cancel, and distinct hosted OS rows run independen
         /TEST262_EXCLUDE_PATH_FILTERS: "built-ins\/Promise\/any\//,
     );
     assert.match(promises, /NONA_GC_STRESS_SCOPE: all/);
+});
+
+test("Promise Test262 lanes preserve all results and reject inconsistent reports", () => {
+    const yaml = workflow("promise-validation");
+    assert.ok(yaml.includes("part: [0, 1, 2, 3]"));
+    assert.ok(yaml.includes("TEST262_PROMISE_PART: ${{ matrix.part }}"));
+    assert.ok(yaml.includes("node scripts/ci-test262.mjs --promise"));
+    assert.ok(yaml.includes("needs: promises"));
+    const group = "built-ins/Promise";
+    const paths = Array.from(
+        { length: 13 },
+        (_, i) => group + "/test-" + i + ".js",
+    );
+    const parts = [1, 2, 3].map((n) => {
+        const p = partition(paths, n);
+        const outcome = ["pass", "skip", "fail"][n - 1];
+        return {
+            group,
+            gcStress: true,
+            shard: p.shard,
+            counts: { pass: 0, fail: 0, skip: 0, [outcome]: p.paths.length },
+            results: p.paths.map((path) => ({ path, outcome })),
+        };
+    });
+    const full = combine(parts.slice().reverse(), group);
+    assert.deepEqual(
+        full.results.map((r) => r.path),
+        paths,
+    );
+    assert.deepEqual(full.counts, { pass: 5, skip: 4, fail: 4 });
+    assert.throws(() => combine(parts));
+    assert.throws(() => combine(parts.slice(0, 2), group));
+    assert.throws(() => combine([parts[0], parts[0], parts[2]], group));
+    for (const edit of [
+        (p) => p.results.pop(),
+        (p) => (p.gcStress = false),
+        (p) => (p.results[0].path = paths[0]),
+        (p) => p.counts.skip++,
+    ]) {
+        const invalid = structuredClone(parts);
+        edit(invalid[1]);
+        assert.throws(() => combine(invalid, group));
+    }
 });

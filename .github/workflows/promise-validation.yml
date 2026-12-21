@@ -26,6 +26,7 @@ on:
             - "tests/call-stats.test.ts"
             - "tests/call-stats-conditional.test.ts"
             - "scripts/test262-smoke.mjs"
+            - "scripts/ci-test262.mjs"
             - "bench/promise.mjs"
             - "bench/promise-compare.mjs"
             - "tests/promise-compare.test.mjs"
@@ -43,6 +44,8 @@ jobs:
             fail-fast: false
             matrix:
                 os: [ubuntu-24.04, windows-latest]
+                # Part 0 covers focused cases, behavior and Promise.any.
+                part: [0, 1, 2, 3]
         runs-on: ${{ matrix.os }}
         timeout-minutes: 180
         env:
@@ -64,17 +67,20 @@ jobs:
             - run: npm ci
             - run: npm run build
             - name: Record source and platform
+              if: matrix.part == 0
               shell: bash
               run: |
                   mkdir -p work/promise-validation
                   git rev-parse HEAD > work/promise-validation/source.txt
                   node -p 'JSON.stringify({versions:process.versions,platform:process.platform,arch:process.arch})' > work/promise-validation/runtime.json
             - name: Focused Promise, async, context and finalization tests
+              if: matrix.part == 0
               shell: bash
               run: |
                   set -o pipefail
                   node --test --test-concurrency=1 --test-skip-pattern='200 000|100 000|long chains' dist/tests/promise.test.js dist/tests/promise-reactions.test.js dist/tests/async.test.js dist/tests/async-hooks-source.test.js dist/tests/process-portable.test.js dist/tests/timers.test.js dist/tests/finalization-registry.test.js dist/tests/call-stats.test.js dist/tests/call-stats-conditional.test.js tests/promise-compare.test.mjs 2>&1 | tee work/promise-validation/focused.txt
             - name: Hosted behavior comparison
+              if: matrix.part == 0
               shell: bash
               run: |
                   set -o pipefail
@@ -92,17 +98,50 @@ jobs:
                       harness
                       test/built-ins/Promise
             - name: Promise Test262 with existing check.yml exclusions
+              if: matrix.part != 0
               run: node scripts/test262-smoke.mjs built-ins/Promise
               env:
+                  TEST262_PROMISE_PART: ${{ matrix.part }}
                   # Preserve the normal gate's exclusions verbatim. any is tested below.
                   TEST262_EXCLUDE_PATH_FILTERS: "built-ins/Promise/any/,built-ins/Promise/allKeyed/,built-ins/Promise/allSettledKeyed/,built-ins/Promise/try/,built-ins/Promise/withResolvers/,ctx-non-ctor.js,proto-from-ctor-realm.js"
-                  TEST262_REPORT: work/promise-validation/test262-promise.json
+                  TEST262_REPORT: work/promise-validation/promise-${{ matrix.part }}.json
             - name: Promise.any Test262 separately under GC stress
-              if: ${{ !cancelled() }}
+              if: ${{ !cancelled() && matrix.part == 0 }}
               run: node scripts/test262-smoke.mjs built-ins/Promise/any
               env:
                   TEST262_EXCLUDE_PATH_FILTERS: "ctx-non-ctor.js,proto-from-ctor-realm.js"
                   TEST262_REPORT: work/promise-validation/test262-any.json
+            - uses: actions/upload-artifact@v4
+              if: always()
+              with:
+                  name: partial-promise-${{ matrix.os }}-${{ matrix.part }}
+                  path: work/promise-validation/
+                  if-no-files-found: error
+                  retention-days: 7
+    promise-report:
+        needs: promises
+        if: ${{ !cancelled() && needs.promises.result != 'skipped' }}
+        runs-on: ubuntu-24.04
+        strategy:
+            fail-fast: false
+            matrix:
+                os: [ubuntu-24.04, windows-latest]
+        steps:
+            - uses: actions/checkout@v4
+            - uses: actions/setup-node@v4
+              with:
+                  node-version: "26.9.0"
+            - uses: actions/download-artifact@v4
+              with:
+                  pattern: partial-promise-${{ matrix.os }}-*
+                  path: work/promise-validation
+                  merge-multiple: true
+            - name: Require the focused lane and reassemble the complete ordered Test262 inventory
+              run: |
+                  test -s work/promise-validation/test262-any.json
+                  test -s work/promise-validation/focused.txt
+                  test -s work/promise-validation/compare.txt
+                  node scripts/ci-test262.mjs --promise
             - uses: actions/upload-artifact@v4
               if: always()
               with:

@@ -2,8 +2,8 @@
 
 ## Unreleased
 
-- Run independent hosted OS checks concurrently, split Linux ARM64 builtins
-  and Linux HTTP Agent tests, and cancel superseded PR validation work
+- Run independent hosted OS checks concurrently, split Promise Test262, Linux
+  ARM64 builtins and Linux HTTP Agent tests, and cancel superseded PR validation work
   ([#807](https://github.com/nona-friends/nona/issues/807)).
 
 - Stabilize the fetch memory CI witness across allocator startup growth without

@@ -62,7 +62,10 @@ job and still run serially within it.
 The Promise, call, array pipeline and own-read workflows can run their Linux
 and Windows rows concurrently. Each comparison still measures both versions
 on one machine in its original order. The Promise correctness workflow uses
-three Test262 workers per VM and keeps Promise.any separate. A new PR revision
+three Test262 workers per VM. Each OS runs focused checks, comparison and
+Promise.any in one job and the other filtered Promise cases in three parallel
+jobs. A final job per OS checks the shard metadata, ordered path digest, counts
+and completeness before writing the combined Test262 report. A new PR revision
 supersedes older runs of these workflows for the same PR. Manual measurements
 use separate concurrency groups.
 
