@@ -2121,16 +2121,10 @@ export function emitFunction(context: EmitContext, fn: FunctionIR): void {
                     break;
                 }
                 case "invoke": {
-                    // A general call is one static descriptor (call-sites.ts) and a
-                    // stub that copies the arguments into this frame's argument area
-                    // and calls rt.invoke with the callee, receiver and new.target it
-                    // names.
                     const callSite = (
                         op: Extract<Operation, { kind: "invoke" }>,
                     ) => {
-                        // rt.invoke and rt.prepareTailCall take no new.target; a construct
-                        // site ends with its new.target entry (SiteNone: the callee).
-                        // Only an invoke site names the message of a callee that is not callable.
+                        // Only constructors carry new.target. Only invokes carry call errors.
                         const construct = !!op.construct && !op.tail;
                         const message =
                             op.notCallableMessage !== undefined &&
