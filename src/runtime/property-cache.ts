@@ -898,6 +898,8 @@ export function emitPropertyCache(b: RuntimeBuilder): void {
         b.data("rt.namedKinds", table, ".data");
     }
     b.data("rt.shapeEpoch", new Uint8Array([1, 0, 0, 0, 0, 0, 0, 0]), ".data");
+    // Shared admission clock. It contains no pointers and affects only eviction.
+    b.data("rt.prototypeAdmissions", new Uint8Array(8), ".data");
     // Last hit of rt.namedGetFast: the node and the object holding it (0 on a miss).
     for (const name of ["rt.namedGetNode", "rt.namedGetHolder"])
         b.data(name, new Uint8Array(8), ".data");
@@ -1328,7 +1330,7 @@ export function emitPropertyCache(b: RuntimeBuilder): void {
         a.store({ base: "rcx", disp: 8 }, "r11");
         a.jmp(done);
         // Miss: the named fast path answers and reports the node it found; the
-        // entries shift and the new one takes the first place.
+        // new entry takes the first place, optionally shifting older entries.
         // An accessor found by the fast path (answered 0, node reported) is
         // remembered like a data property and then read through its getter.
         a.label(fill);
@@ -1368,6 +1370,22 @@ export function emitPropertyCache(b: RuntimeBuilder): void {
             }
             a.jmp(shifted);
             a.label(sameEpoch);
+            // A cyclic scan one larger than the cache would evict the next
+            // receiver on every read. Use the front as a probationary slot
+            // when full, periodically admitting a new entry to the tail.
+            const shift = a.unique("shift");
+            a.load("rcx", {
+                base: "r9",
+                disp: L.prototype + L.entry * (L.entries - 1),
+            });
+            a.test("rcx", "rcx");
+            a.jcc("e", shift);
+            a.load("rcx", { rip: "rt.prototypeAdmissions" });
+            a.add("rcx", 1);
+            a.store({ rip: "rt.prototypeAdmissions" }, "rcx");
+            a.and("rcx", 3);
+            a.jcc("ne", shifted);
+            a.label(shift);
             for (let i = L.entries - 1; i > 0; i--) {
                 a.load("rcx", {
                     base: "r9",
