@@ -18,9 +18,10 @@
 
 - Evaluate synchronous ES modules when `require()` runs, preserving side-effect
   order and shared instances. Guarded loads can handle missing plugin peers
-  and syntax errors in required or dynamically imported CommonJS files.
-  Report Node's error codes
-  for immediate mixed module cycles, missing dynamic imports, blocked exports,
+  and syntax errors in CommonJS and JSON files, including duplicate lexical
+  declarations. Resolve plugin filenames without loading their dependencies.
+  Report Node's error codes for rejected builtin URLs, immediate mixed
+  module cycles, missing dynamic imports, blocked exports,
   undefined package imports, invalid targets and invalid package configurations
   ([#777](https://github.com/nona-friends/nona/issues/777)).
 

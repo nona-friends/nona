@@ -68,6 +68,8 @@ export function resolutionErrorCode(
             return "ERR_INVALID_PACKAGE_TARGET";
         case "invalid-specifier":
             return "ERR_INVALID_MODULE_SPECIFIER";
+        case "invalid-url-scheme":
+            return "ERR_INVALID_URL_SCHEME";
         case "blocked-exports":
             return "ERR_PACKAGE_PATH_NOT_EXPORTED";
         case "undefined-import":

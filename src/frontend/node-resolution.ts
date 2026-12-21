@@ -145,6 +145,7 @@ export interface Resolution {
         | "invalid-config"
         | "invalid-target"
         | "invalid-specifier"
+        | "invalid-url-scheme"
         | "unavailable-builtin"
         | "unsupported-builtin"
         | "invalid-resource"
@@ -656,8 +657,12 @@ export class NodeResolver {
         if (!name.startsWith("./")) {
             // Only imports can select another package. Node's ESM loader can
             // also load a bare builtin here, but require rejects its node: URL.
-            if (this.isBuiltin?.(name))
-                return kind === "import" ? "node:" + name : undefined;
+            if (this.isBuiltin?.(name)) {
+                if (kind === "import") return "node:" + name;
+                result.failure = "invalid-url-scheme";
+                result.reason = `require expects a file URL but the imports target resolved to 'node:${name}'`;
+                return undefined;
+            }
             return this.resolvePackage(
                 name,
                 result.package!.path,

@@ -18,6 +18,11 @@ function invalidArgument(name, value) {
 }
 
 function notFound(id, module, reason, code) {
+    if (code === "ERR_INVALID_URL_SCHEME") {
+        const error = new TypeError(reason);
+        error.code = code;
+        return error;
+    }
     const stack = [];
     for (let current = module; current; current = current.parent)
         stack.push(current.filename);

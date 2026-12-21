@@ -24,6 +24,7 @@ import {
 import {
     analyzeCommonJs,
     detectFormat,
+    factorySuffix,
     NodeModuleHost,
 } from "../src/frontend/commonjs.js";
 import { lex } from "../src/frontend/lexer.js";
@@ -659,6 +660,70 @@ console.log(require("./guarded.cjs"));
         "app.cjs",
     ));
 
+test("JSON and binding errors are catchable only when the require runs", () => {
+    const { native, oracle } = runProject(
+        {
+            "app.cjs": `
+function unused() { require("./unused.cjs"); require("./unused.json"); }
+console.log(require.resolve("./bad.json").endsWith("bad.json"));
+try { require("./bad.json"); } catch (e) { console.log(e.name); }
+try { require("./bad.cjs"); } catch (e) { console.log(e.name); }
+try { require("./plugin.cjs"); } catch (e) { console.log(e.name); }
+try { require("./plugin.mjs"); } catch (e) { console.log(e.name); }
+`,
+            "unused.cjs": "let x; let x;",
+            "unused.json": "{",
+            "bad.json": "[1,",
+            "bad.cjs": "const x = 1; const x = 2;",
+            "plugin.cjs": "module.exports = require('./bad.json');",
+            "plugin.mjs": "import './bad.cjs';",
+        },
+        "app.cjs",
+    );
+    assert.equal(oracle, "true\n" + "SyntaxError\n".repeat(4));
+    assert.equal(native, oracle);
+});
+
+test("require.resolve alone never reads the plugin source", () => {
+    const fs = virtualFs({
+        "/app.cjs": "module.exports = require.resolve('plugin');",
+        "/node_modules/plugin/package.json": '{"main":"index.mjs"}',
+        "/node_modules/plugin/index.mjs": "import './nested/file.js';",
+    });
+    const host = new NodeModuleHost({
+        ...fs,
+        read(path) {
+            assert.notEqual(path, "/node_modules/plugin/index.mjs");
+            return fs.read(path);
+        },
+    });
+    assert.ok(host.program("/app.cjs" + factorySuffix));
+});
+
+test("require.resolve skips plugin dependencies and require defers invalid package scopes", () => {
+    const { native, oracle } = runProject(
+        {
+            "app.cjs": `
+console.log(require.resolve("./resolve-only.mjs").endsWith("resolve-only.mjs"));
+console.log(require.resolve("./plugin.mjs").endsWith("plugin.mjs"));
+try { require("./plugin.mjs"); } catch (e) { console.log(e.code); }
+try { require("./nested/file.js"); } catch (e) { console.log(e.code); }
+`,
+            "resolve-only.mjs": "import './nested/file.js';",
+            "plugin.mjs": "import './effect.mjs'; import './nested/file.js';",
+            "effect.mjs": "console.log('unexpected side effect');",
+            "nested/file.js": "export const value = 1;",
+            "nested/package.json": "{",
+        },
+        "app.cjs",
+    );
+    assert.equal(
+        oracle,
+        "true\ntrue\n" + "ERR_INVALID_PACKAGE_CONFIG\n".repeat(2),
+    );
+    assert.equal(native, oracle);
+});
+
 test("a static facade can re-export a guarded CommonJS fallback", () =>
     agree(
         {
@@ -702,21 +767,29 @@ import("#missing").catch(e => console.log(e.code));
     ));
 
 test("static imports still reject malformed CommonJS facades discovered lazily", () => {
-    const result = compile("import './first.mjs'; import './bad.cjs';", {
-        fileName: resolve("app.mjs"),
-        module: true,
-        target: "linux-x64",
-        moduleHost: new NodeModuleHost(
-            virtualFs({
-                [modulePath("first.mjs")]:
-                    "function unused() { import('./bad.cjs'); }",
-                [modulePath("bad.cjs")]: "const = ;",
-            }),
-        ),
-    });
-    if (result.ok) assert.fail("static import should fail");
-    assert.equal(result.diagnostics[0]!.file, modulePath("bad.cjs"));
-    assert.equal(result.diagnostics[0]!.code, "E_SYNTAX");
+    for (const [file, source, code] of [
+        ["bad.cjs", "const = ;", "E_SYNTAX"],
+        ["bad.cjs", "let x; let x;", "E_BIND"],
+        ["bad.json", "{", "E_MODULE"],
+        ["nested/file.js", "export {};", "E_MODULE"],
+    ] as const) {
+        const result = compile(`import './first.mjs'; import './${file}';`, {
+            fileName: resolve("app.mjs"),
+            module: true,
+            target: "linux-x64",
+            moduleHost: new NodeModuleHost(
+                virtualFs({
+                    [modulePath("first.mjs")]:
+                        `function unused() { import('./${file}'); }`,
+                    [modulePath(file)]: source,
+                    [modulePath("nested/package.json")]: "{",
+                }),
+            ),
+        });
+        if (result.ok) assert.fail("static import should fail");
+        assert.equal(result.diagnostics[0]!.file, modulePath(file));
+        assert.equal(result.diagnostics[0]!.code, code);
+    }
 });
 
 test("guarded and unused ES module graphs defer missing peers until require or import", () => {
@@ -1314,6 +1387,21 @@ test("the resolver reserves bare builtins without a host inventory", () => {
     );
 });
 
+test("require reports the rejected builtin URL for a matched imports alias", () => {
+    const { native, oracle } = runProject(
+        {
+            "package.json": JSON.stringify({ imports: { "#path": "path" } }),
+            "app.cjs": `
+try { require("#path"); } catch (e) { console.log(e.name, e.code); }
+try { require.resolve("#path"); } catch (e) { console.log(e.name, e.code); }
+`,
+        },
+        "app.cjs",
+    );
+    assert.equal(oracle, "TypeError ERR_INVALID_URL_SCHEME\n".repeat(2));
+    assert.equal(native, oracle);
+});
+
 test("imports aliases cannot load packages shadowing supported or unsupported builtins", () => {
     const directory = mkdtempSync(join(tmpdir(), "nona-npm-alias-"));
     try {
@@ -1330,7 +1418,10 @@ test("imports aliases cannot load packages shadowing supported or unsupported bu
         const target = requireHostTarget();
         const resolver = nodeModuleHost(target).resolver;
         assert.equal(resolver.resolve("#path", entry, "import"), "node:path");
-        assert.equal(resolver.resolve("#path", entry, "require"), undefined);
+        const rejected = resolver.resolveRequest("#path", entry, "require");
+        assert.equal(rejected.path, undefined);
+        assert.equal(rejected.failure, "invalid-url-scheme");
+        assert.match(rejected.reason!, /node:path/);
         for (const kind of ["import", "require"] as const) {
             const result = resolver.resolveRequest("#diag", entry, kind);
             assert.equal(result.path, undefined);

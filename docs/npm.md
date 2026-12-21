@@ -57,7 +57,9 @@ Node.js 26.9.0 in CI. Nona resolves specifiers at build time.
 - **`"imports"`** (`#name` specifiers) of the nearest `package.json`, which may
   map to files of the package or to other packages. For builtins, prefer
   direct specifiers such as `node:path`. An alias mapped to bare `path`
-  works with ESM import but fails with `require()` on Node 26.9.0 and Nona.
+  works with ESM import. On Node 26.9.0 and Nona, `require()` and
+  `require.resolve()` reject the resulting `node:path` URL with
+  `ERR_INVALID_URL_SCHEME`.
   An installed package cannot shadow a builtin through an alias, even
   when Nona lacks an implementation of that builtin.
 - **Self-reference**: a package that has `"exports"` can import itself by name.
@@ -86,10 +88,14 @@ discover its named exports follows the same boundary. A syntax error rejects
 the dynamic import or throws from the guarded ES module load. An unused load
 has no effect.
 
-A missing CommonJS dependency throws when its `require()` runs. If a required
-CommonJS file fails to parse, the call throws a catchable `SyntaxError`.
-This applies to transitive loads too. `require.resolve()` can still return
-the file name. A static import of the malformed file fails at build time.
+A missing CommonJS dependency throws when its `require()` runs. Malformed
+JSON and syntax errors in CommonJS files, including duplicate lexical
+declarations, throw a catchable `SyntaxError` at that call. This applies to
+transitive loads too. A static import of the malformed file fails at build time.
+`require.resolve()` looks up the file name without inspecting the file's
+dependencies. For example, a malformed package scope in an ES module's
+dependency throws `ERR_INVALID_PACKAGE_CONFIG` when `require()` loads the graph.
+
 Computed requests can use targets already compiled into the program.
 For example, a literal `require("pkg")` in a file makes that name available
 to `require(name)` in the same file even if the literal call never runs.

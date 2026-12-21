@@ -198,14 +198,9 @@ test("re-exports retain original CommonJS package locations for source and bindi
             ["E_LEX", "exports.x = 1;\n  @", "@"],
             ["E_BIND", "'use strict';\nwith ({}) {}", "with"],
         ] as const) {
-            // Lexical errors on a require edge are deferred until the call.
-            // Use a static re-export to test the compile-time diagnostic.
-            writeFileSync(
-                index,
-                code === "E_LEX"
-                    ? "export * from './leaf.cjs';"
-                    : "module.exports = require('./leaf.cjs');",
-            );
+            // Both lexical and binding errors on a require edge are deferred
+            // until the call. A static re-export must still fail at build time.
+            writeFileSync(index, "export * from './leaf.cjs';");
             writeFileSync(leaf, source);
             const result = compile("import 'broken';", {
                 fileName: entry,

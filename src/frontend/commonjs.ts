@@ -1,4 +1,5 @@
 import type * as A from "./ast.js";
+import { bind } from "./binder.js";
 import { lex } from "./lexer.js";
 import { parse } from "./parser.js";
 import { lowerDynamicFunctions } from "./dynamic-functions.js";
@@ -454,12 +455,20 @@ const nativeDirname = (path: string): string => {
     );
 };
 
-function fail(
-    message: string,
-    path: string,
-    span: { start: number; end: number } = { start: 0, end: 0 },
-): never {
-    throw new CompileError([{ code: "E_MODULE", message, file: path, span }]);
+/** Only errors from validating the file contents become SyntaxError on require.
+ * Keep the original diagnostic code for entry points and static imports. */
+class WrapperSyntaxError extends CompileError {}
+
+function fail(message: string, path: string, resolution?: Resolution): never {
+    throw new CompileError([
+        {
+            code: "E_MODULE",
+            message,
+            file: path,
+            span: { start: 0, end: 0 },
+            resolution,
+        },
+    ]);
 }
 
 /** The real file system in canonical paths. */
@@ -529,7 +538,7 @@ export interface NodeHostOptions {
  */
 export class NodeModuleHost implements ModuleHost {
     readonly resolver: NodeResolver;
-    private formats = new Map<string, ModuleFormat>();
+    private formats = new Map<string, ModuleFormat | PackageConfigError>();
     private analyses = new Map<string, CommonJsAnalysis>();
     private resources = new Map<string, string>();
     constructor(
@@ -744,7 +753,9 @@ export class NodeModuleHost implements ModuleHost {
         return text;
     }
 
-    format(path: string): ModuleFormat {
+    // Speculative re-export and await scans must leave configuration
+    // failures to the graph loader, which knows whether the edge is lazy.
+    private probeFormat(path: string): ModuleFormat | PackageConfigError {
         let format = this.formats.get(path);
         if (format === undefined) {
             const text = this.text(path);
@@ -755,10 +766,20 @@ export class NodeModuleHost implements ModuleHost {
                         : moduleFormat(path, text, this.resolver);
             } catch (error) {
                 if (!(error instanceof PackageConfigError)) throw error;
-                fail(error.message, path);
+                format = error;
             }
             this.formats.set(path, format);
         }
+        return format;
+    }
+
+    format(path: string): ModuleFormat {
+        const format = this.probeFormat(path);
+        if (format instanceof PackageConfigError)
+            fail(format.message, path, {
+                failure: "invalid-config",
+                reason: format.message,
+            });
         return format;
     }
 
@@ -860,14 +881,20 @@ export class NodeModuleHost implements ModuleHost {
         const text = this.text(path);
         if (text === undefined) fail(`Cannot read module ${path}`, path);
         let body = text!;
-        if (this.format(path) === "json") {
+        const json = this.format(path) === "json";
+        if (json) {
             try {
                 JSON.parse(body);
             } catch (error) {
-                fail(
-                    `Invalid JSON in ${path}: ${(error as Error).message}`,
-                    path,
-                );
+                if (!(error instanceof SyntaxError)) throw error;
+                throw new WrapperSyntaxError([
+                    {
+                        code: "E_MODULE",
+                        message: `Invalid JSON in ${path}: ${error.message}`,
+                        file: path,
+                        span: { start: 0, end: 0 },
+                    },
+                ]);
             }
             body = `module.exports = JSON.parse(${JSON.stringify(body)});`;
         }
@@ -878,9 +905,12 @@ export class NodeModuleHost implements ModuleHost {
         let program: A.Program;
         try {
             program = parse(lex(source));
+            // Catch early errors such as duplicate lexical declarations
+            // before an eager factory import commits the whole graph to them.
+            if (!json) bind(program);
         } catch (error) {
             if (!(error instanceof CompileError)) throw error;
-            throw new CompileError(
+            throw new WrapperSyntaxError(
                 error.diagnostics.map((d) => ({
                     ...d,
                     file: path,
@@ -903,10 +933,8 @@ export class NodeModuleHost implements ModuleHost {
         try {
             this.wrapper(path);
         } catch (error) {
-            if (!(error instanceof CompileError)) throw error;
-            const d = error.diagnostics[0];
-            if (!d || (d.code !== "E_SYNTAX" && d.code !== "E_LEX"))
-                throw error;
+            if (!(error instanceof WrapperSyntaxError)) throw error;
+            const d = error.diagnostics[0]!;
             const where = position(this.text(path)!, d.span.start);
             return `${nativePath(path)}:${where.line}:${where.column}: ${d.message}`;
         }
@@ -929,7 +957,7 @@ export class NodeModuleHost implements ModuleHost {
                 target = resolution.path;
             if (target === undefined) continue;
             this.remember(path, target, resolution.package);
-            const format = this.format(target);
+            const format = this.probeFormat(target);
             // A re-export scan must not execute a guarded require's failure.
             if (format === "commonjs" && !this.requiredSyntaxError(target))
                 for (const name of this.exportNames(target, seen))
@@ -966,7 +994,7 @@ export class NodeModuleHost implements ModuleHost {
         if (found !== undefined) return found;
         const seen = new Set<string>();
         const visit = (module: string): boolean => {
-            if (seen.has(module) || this.format(module) !== "module")
+            if (seen.has(module) || this.probeFormat(module) !== "module")
                 return false;
             seen.add(module);
             const text = this.text(module);
@@ -1049,14 +1077,22 @@ export class NodeModuleHost implements ModuleHost {
             }
             if (this.options.isBuiltin?.(specifier))
                 return { path: specifier, kind: 2, native: specifier };
-            const format = this.format(resolved);
+            // A resolution-only entry needs a filename and no getter.
+            if (kind === "require.resolve")
+                return {
+                    path: resolved,
+                    kind: 0,
+                    native: nativePath(resolved),
+                };
+            const format = this.probeFormat(resolved);
             if (format === "module" && this.hasTopLevelAwait(resolved))
                 return {
                     path: resolved,
                     kind: 3,
                     native: nativePath(resolved),
                 };
-            return format === "module"
+            // Let the lazy graph report an invalid package scope on load.
+            return format === "module" || format instanceof PackageConfigError
                 ? { path: resolved, kind: 1, native: nativePath(resolved) }
                 : {
                       path: resolved + factorySuffix,
