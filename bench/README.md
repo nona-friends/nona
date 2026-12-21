@@ -156,8 +156,12 @@ separate columns. Site IDs are local to a build; numeric suffixes must not be us
 to join sites across compilers. Partial receipts fail instead of producing a report.
 
 The [`call-benchmark` workflow](../.github/workflows/call-benchmark.yml) runs the
-matrix on GitHub-hosted Ubuntu x64 and Windows x64, with `max-parallel: 1` and
-Node 26.9.0. Linux additionally collects traces using the current reader and trace
+matrix concurrently on separate GitHub-hosted Ubuntu x64 and Windows x64 runners with
+Node 26.9.0. Each host retains 30 fresh-process runs and 12 builds per cache
+condition for each revision and case. Both sample counts balance which revision
+runs first. Measurements on each host remain serial. All cases, including Node
+controls, use the same regression criteria as before.
+Linux additionally collects traces using the current reader and trace
 runner for both compilers, leaving baseline compiler sources unchanged. Timing
 comparison runs before tracing, and both diagnostic passes run independently even
 when the comparison or the other pass fails. It uploads raw evidence for
