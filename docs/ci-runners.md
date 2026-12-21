@@ -55,8 +55,9 @@ processes even after an earlier failure, and retain individual reports.
 
 The Linux, macOS and Windows ARM64 loaders retain platform probes and the
 isolated Windows oracle. Each platform runs its portable builtins inventory
-in two independent jobs, weighted by the full-stress profile. The x64 loaders
-run builtins inline. The Linux x64 HTTP Agent tests have a dedicated hosted
+in two independent jobs, weighted by the full-stress profile. Linux and macOS
+x64 each run builtins in a separate job on the same runner type as the loader.
+The Linux x64 HTTP Agent tests have a dedicated hosted
 job and still run serially within it.
 
 The Promise, call, array pipeline and own-read workflows can run their Linux

@@ -128,11 +128,6 @@ jobs:
               run: node scripts/run-suite.mjs core-runtime async
             - name: Buffer and Blob oracle suites
               run: node scripts/run-suite.mjs buffer
-            # These exercise byte memory/FP conversions and the large Unicode/RegExp
-            # preludes in addition to the CPU, math, GC and coroutine probes.
-            - name: Portable language and built-in oracle suites
-              if: endsWith(matrix.target, '-x64')
-              run: node scripts/run-suite.mjs builtins
             - name: Filesystem oracle suite
               run: node scripts/run-suite.mjs fs
             - name: Portable process oracle suite
@@ -147,6 +142,24 @@ jobs:
               with:
                   name: loader-${{ matrix.target }}
                   path: work/platform-probes
+    x64-builtins:
+        name: ${{ matrix.runner }} builtins
+        if: github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci')
+        strategy:
+            fail-fast: false
+            matrix:
+                runner: [ubuntu-24.04, macos-15-intel]
+        runs-on: ${{ matrix.runner }}
+        steps:
+            - uses: actions/checkout@v4
+            - uses: actions/setup-node@v4
+              with:
+                  node-version: ${{ env.NODE_VERSION }}
+                  cache: npm
+            - run: npm ci
+            - run: npm run build
+            - name: Portable language and built-in oracle suites
+              run: node scripts/run-suite.mjs builtins
     arm-builtins:
         name: ${{ matrix.runner }} builtins (${{ matrix.shard }}/2)
         if: github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci')

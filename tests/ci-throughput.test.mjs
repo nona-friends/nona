@@ -16,7 +16,10 @@ test("each native target gets one complete builtins inventory", () => {
     const yaml = workflow("native-platforms");
     const loaders = yaml
         .split("    loaders:\n")[1]
-        .split("    arm-builtins:\n")[0];
+        .split("    x64-builtins:\n")[0];
+    const x64 =
+        yaml.split("    x64-builtins:\n")[1]?.split("    arm-builtins:\n")[0] ??
+        "";
     const arm = yaml
         .split("    arm-builtins:\n")[1]
         .split("    linux-distributions:\n")[0];
@@ -30,10 +33,26 @@ test("each native target gets one complete builtins inventory", () => {
             .map(([, r]) => r)
             .sort(),
     );
-    assert.match(
-        loaders,
-        /if: endsWith\(matrix.target, '-x64'\)\n +run: node scripts\/run-suite.mjs builtins/,
+    assert.doesNotMatch(loaders, /run-suite.mjs builtins|native-builtins.mjs/);
+    assert.deepEqual(
+        x64
+            .match(/runner: \[([^\]]+)\]/)?.[1]
+            .split(", ")
+            .sort(),
+        rows
+            .filter(([, , t]) => t.endsWith("-x64"))
+            .map(([, r]) => r)
+            .sort(),
     );
+    assert.equal(yaml.split("node scripts/run-suite.mjs builtins").length, 2);
+    assert.ok(x64.includes("node scripts/run-suite.mjs builtins"));
+    for (const section of [x64, arm]) {
+        assert.match(section, /runs-on: \$\{\{ matrix.runner \}\}/);
+        assert.match(
+            section,
+            /github.event_name != 'pull_request' \|\| contains\(github.event.pull_request.labels.\*.name, 'full-ci'\)/,
+        );
+    }
     assert.match(arm, /shard: \[1, 2\]/);
     assert.match(
         arm,
