@@ -74,6 +74,23 @@ def fixture(name="sieve", rust=2000000, cpp=2000000, nona=3000000):
 
 
 class Gate(unittest.TestCase):
+    def test_research_kernels_survive_native_loop_versioning(self):
+        with tempfile.TemporaryDirectory(dir=compare.ROOT) as folder:
+            cpp = Path(folder) / "first.cpp"
+            subprocess.run(["node", str(compare.ROOT / "compiler.mjs"),
+                            str(compare.ROOT / "first/suite.js"), str(cpp)],
+                           check=True, timeout=compare.TIMEOUT)
+            trace = json.loads(cpp.with_suffix(".cpp.json").read_text())["trace"]
+            features = {spec["name"]: spec["features"] for spec in trace}
+            for fn, feature in (("multiply", "Nona IR rowProducts"),
+                                ("multiplyReal", "4-way ordered float reduction"),
+                                ("floyd", "Nona IR minPlus"),
+                                ("floydReal", "float min plus"),
+                                ("levenshtein", "Nona IR editRows"),
+                                ("fft", "Nona IR butterflies")):
+                with self.subTest(fn=fn):
+                    self.assertIn(feature, features[fn])
+
     def test_boundary_and_one_faster_reference(self):
         for kw, expected in [({}, True), (dict(nona=3000001), False),
                              (dict(rust=1999999), False), (dict(cpp=1999999), False)]:
@@ -285,6 +302,40 @@ class Gate(unittest.TestCase):
                 for event, total in counts.items():
                     self.assertIn(f"NONA_COUNT={addresses[event]}:{total}", lines)
 
+    def test_sieve_replay_rejects_boxed_bodies_after_successful_guards(self):
+        with tempfile.TemporaryDirectory(dir=compare.ROOT) as folder:
+            out = Path(folder)
+            build = {}
+            compare.build_native(compare.ROOT / "first/suite.js", out / "first-js", build)
+            points = build["emission"]["breakpoints"]
+            symbols = json.loads((out / "first-js.map.json").read_text())
+            functions = json.loads((out / "first-js.ir.json").read_text())
+            registers, boxed, decisions = "", "", ""
+            for fn in ("countPrimes", "sieveWide"):
+                f = next(f for f in functions if f["name"] == fn)
+                header = next(b for b in f["blocks"] if b["id"] == 17)
+                body = f'{f["id"]}.block.{header["terminator"]["yes"]}'
+                reg, box = (str(symbols[body + suffix]) for suffix in (".r", ".generic"))
+                self.assertEqual(points[reg], fn + ".17.register")
+                self.assertEqual(points[box], fn + ".17.boxed")
+                registers += f"NONA_PC={reg}\n"
+                boxed += f"NONA_PC={box}\n"
+            for pc, event in points.items():
+                if event in ("countPrimes.17.decision", "sieveWide.17.decision"):
+                    decisions += f"NONA_COUNT={pc}:1:0\n"
+            row = fixture("sieve")
+            result = subprocess.CompletedProcess("gdb", 0, (registers + decisions).encode(), b"")
+            with patch("compare.subprocess.run", return_value=result):
+                compare.suite_trace(out, row, build)
+            compare.suite_trace(out, row, build, replay=True)
+            script = (out / "sieve.gdb.txt").read_text()
+            for fn in ("countPrimes", "sieveWide"):
+                self.assertIn(f"# {fn}.17.boxed\ntbreak ", script)
+            for bodies in (boxed, registers + boxed):
+                row["trace"]["stdout"] = bodies + decisions
+                with self.assertRaisesRegex(ValueError, "unexpected native dispatch"):
+                    compare.suite_trace(out, row, build, replay=True)
+
     def test_real_scalar_decisions_by_header(self):
         with tempfile.TemporaryDirectory(dir=compare.ROOT) as folder:
             out = Path(folder)
@@ -292,7 +343,7 @@ class Gate(unittest.TestCase):
             compare.build_native(compare.ROOT / "third/suite.js", out / "third-js", build)
             sites = build["emission"]["breakpoints"]
             for site in ("insertion.10", "insertion.18", "palSubsequence.13"):
-                for kind in ("guarded", "fallback", "decision"):
+                for kind in ("register", "fallback", "decision"):
                     self.assertIn(f"{site}.{kind}", sites.values())
             if compare.sys.platform == "linux" and compare.platform.machine() == "x86_64":
                 for name in ("insertion", "palSubsequence"):
@@ -332,7 +383,7 @@ class Gate(unittest.TestCase):
             compare.run_probe(out, {})
             build = {"emission": {"breakpoints": SUITE_POINTS}}
             for name, missing in [("matrix", "multiply.13.packedWiden"), ("window", "real.5.packedWiden"),
-                                  ("quick", "quickItem.recordProject"), ("sieve", "sieveWide.17.guarded")]:
+                                  ("quick", "quickItem.recordProject"), ("sieve", "sieveWide.17.register")]:
                 row = fixture(name)
                 self.assertTrue(compare.assess(row)[1])
                 compare.suite_trace(out, row, build)
@@ -366,10 +417,12 @@ class Gate(unittest.TestCase):
                 self.assertIn(f"tbreak *{hex(int(fallback))}\n", script)
                 total = f"NONA_COUNT={addresses[site + '.decision']}:2:{rejected}\n"
                 self.assertIn(total, raw)
-                hit = f"NONA_PC={addresses[site + '.guarded']}\n"
+                hit = f"NONA_PC={addresses[site + '.register']}\n"
                 self.assertIn(hit, raw)
                 if name == "insertion":
-                    self.assertIn(f"NONA_PC={addresses['insertion.18.guarded']}\n", raw)
+                    for kind in ("register", "boxed"):
+                        pc = addresses["insertion.18." + kind]
+                        self.assertIn(f"NONA_PC={pc}\n", raw)
                 # Leave the other guard hits intact, including the inlined digest.
                 for bad in (raw.replace(hit, ""), raw + f"NONA_PC={fallback}\n",
                             raw.replace(total, total.replace(f":2:{rejected}", f":0:{rejected + 2}")).replace(hit, ""),

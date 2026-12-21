@@ -13,6 +13,8 @@ import {
 } from "./if-conversion.js";
 import { annotateRepresentations } from "./representations.js";
 
+export type OptimizationStage = "coalesced" | "native";
+
 /**
  * IR clean-up after lowering (roadmap item 15): drop dead-zone checks of
  * initialized bindings, fold constants and branches on them, simplify the
@@ -28,6 +30,7 @@ import { annotateRepresentations } from "./representations.js";
 export function optimizeFunction(
     fn: FunctionIR,
     captures: ReadonlyMap<string, ReadonlySet<number>> = new Map(),
+    stage: OptimizationStage = "native",
 ): FunctionIR {
     let folded = propagateCopies(
         simplifyControlFlow(
@@ -51,6 +54,7 @@ export function optimizeFunction(
     const numeric = coalesceMoves(
         propagateCopies(markNumericOperations(propagateCopies(folded))),
     );
+    if (stage === "coalesced") return numeric;
     // Structural matching consumes the coalesced bindings. Recompute range,
     // escape and induction facts only once the guard and both CFGs exist.
     const versioned = versionTypedLoops(forwardStoreSnapshots(numeric));

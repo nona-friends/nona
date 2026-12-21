@@ -25,8 +25,9 @@
   mixed workloads in hosted CI. Each median must meet the 1.5× limit against
   both baselines. Retain the CLI executables, optimized IR and assembly,
   require byte-identical diagnostic builds and trace each workload's
-  expected paths alongside an untimed probe checked against Node. The experimental
-  Fast 6 comparison runs separately
+  expected paths alongside an untimed probe checked against Node. Distinguish
+  register execution from boxed fallback. The separate experimental Fast 6
+  comparison matches numerical kernels before native loop versioning
   ([#782](https://github.com/nona-friends/nona/issues/782)).
 
 - Stabilize the fetch memory CI witness across allocator startup growth without

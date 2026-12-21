@@ -5,7 +5,7 @@ import type {
     Operation,
     Terminator,
 } from "./model.js";
-import { optimizeFunction } from "./optimize.js";
+import { optimizeFunction, type OptimizationStage } from "./optimize.js";
 
 /**
  * Guarded inlining of small known callees (#235, #146 items 4, 5 and 20).
@@ -63,6 +63,8 @@ export const inlineDepthLimit = 1;
 export const maxInlineMethodTargets = 4;
 
 export interface InlineOptions {
+    /** Re-optimize previews and callers to the same stage as their callees. */
+    stage?: OptimizationStage;
     /** Initialized captures by function (initialization.ts), for optimizeFunction. */
     captures?: ReadonlyMap<string, ReadonlySet<number>>;
 }
@@ -642,8 +644,9 @@ export function inlineDirectCalls(
         });
         if (
             preview &&
-            allocations(optimizeFunction(preview, options.captures)) <
-                allocations(preview)
+            allocations(
+                optimizeFunction(preview, options.captures, options.stage),
+            ) < allocations(preview)
         )
             consumers.push(fn.id);
     }
@@ -666,7 +669,7 @@ export function inlineDirectCalls(
         const inlined = inlineInto(fn, callees, methods, budget);
         if (!inlined) return fn;
         changed = true;
-        return optimizeFunction(inlined, options.captures);
+        return optimizeFunction(inlined, options.captures, options.stage);
     });
     return changed ? { ...module, functions } : module;
 }

@@ -118,9 +118,18 @@ sorting and traversal, dependent updates and control-heavy loops.
 guards across both sets of rows. The Linux x64 trace reads the Boolean
 result in `r10` at the branch matching both IR successors, once per
 decision. Counting header visits would also count loop backedges.
-Each `.decision` pair lists admissions first. Separate `.guarded` and
-`.fallback` hits identify the checked body and original loop by function
-and checked header. Any unexpected decision or fallback fails the row.
+Each `.decision` pair lists admissions first. After admission, the register
+stub can still reject a bound or view. The verifier watches the first body
+block of the register copy (`.register`) and the boxed copy (`.boxed`)
+separately. A `.fallback` hit identifies the original loop after an outer
+guard rejection. Any unexpected decision or boxed execution fails the row.
+
+By default each admitted site must execute in registers. Both sieve loops
+must do so, including the byte input. The word-only digest in `digestReal`
+receives Float64 and must use the boxed copy in `matrix`, `floyd` and
+`conv`. The digest in `prefix` receives Int32 and Float64. The inlined
+digests in `insertion`, `heapSort`, `shellSort` and `countingSort` receive
+Int32 and Uint8. Each of these five mixed sites must hit both copies.
 
 For example, the insertion loop at header 10 admits two single-element
 spans and rejects 10,396 overlapping spans. Its inlined digest at header
@@ -194,6 +203,10 @@ establishes a native speed ratio. Native hosted results are pending.
 
 The numerical recipes and C kernels come from the Fast 4 experiments.
 `frontend.mjs`, `matcher.mjs` and `rules.mjs` recognize IR and expression shapes.
+The matcher requests [coalesced IR](../../docs/architecture.md#affine-typed-array-loops-782)
+before native guards duplicate inner loops. The gate tests check the
+experimental compiler's emission trace for matrix products, min-plus
+updates, edit-distance rows and FFT butterflies in the first suite.
 The Fast 5 specializations cover fixed views, nested integer and floating-point
 loops, packed eight-byte ASCII, immutable records, projection, heaps, tiled
 kernels and streaming reductions. `optimize.mjs` carries the six Fast 6 passes

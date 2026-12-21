@@ -393,6 +393,13 @@ definitions. This permits, for example, the unchanged `i < 4096` loops in
 
 ### Affine typed array loops (#782)
 
+The [Fast 6 research matcher](../bench/fast6/frontend.mjs) requests
+`stage: "coalesced"` from `lower()` to inspect single loop nests after
+copy propagation and move coalescing. The inliner uses this same stage
+for previews and rewritten callers. This IR omits native loop versioning,
+if-conversion, representation analysis and array pipeline fusion.
+The native compiler uses the full pipeline by default.
+
 The native optimizer shares [counter matching](../src/ir/loop-analysis.ts)
 between versioning and representation analysis. It matches IR bindings and
 back edges, including swapped comparisons, and tracks where the true edge of

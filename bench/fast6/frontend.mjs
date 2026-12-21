@@ -10,7 +10,8 @@ export const tree = (src) => parse(lex(src));
 export function frontend(src) {
     const ast = tree(src),
         bound = bind(ast);
-    const ir = lower(bound, { inline: true });
+    // Recipes describe a single loop nest before native guards clone inner loops.
+    const ir = lower(bound, { inline: true, stage: "coalesced" });
     const plans = new Map();
     for (const fn of ir.functions) {
         const def = bound.functions.find((f) => fn.id === "js.fn." + f.index);

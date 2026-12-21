@@ -204,12 +204,14 @@ if (mode === "--probe") {
             const header = f.blocks.find((b) => b.id === edge.yes);
             assert.equal(header.terminator.kind, "branch");
             const body = f.id + ".block." + header.terminator.yes;
-            for (const suffix of ["", ".r", ".generic"]) {
-                if (body + suffix in symbols)
-                    event(body + suffix, edge.yes + ".guarded");
-            }
             const entry = f.id + ".block." + edge.yes;
             const fallback = f.id + ".block." + edge.no;
+            // The outer guard proves the span, not the register stub's
+            // separate integer-view and bound checks. Require a register
+            // copy and distinguish its first iteration from the boxed copy.
+            event(body + ".r", edge.yes + ".register");
+            if (entry + ".generic" in symbols)
+                event(body + ".generic", edge.yes + ".boxed");
             const kinds = outcomes.get(edge.yes);
             if (!kinds) {
                 const matches = decisions.filter(

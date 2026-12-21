@@ -139,6 +139,12 @@ SCALAR = {
     "bellmanFord": {"bellmanFord.24": [2, 0]},
 }
 
+# Admitted scalar loops must execute in registers except for these word
+# view checks. digestReal reads only Float64. The other digests see both
+# Int32 and Float64 (prefix) or Int32 and Uint8 (in-place sorts).
+BOXED_ONLY = {"digestReal.5"}
+MIXED_BODIES = {"prefix.16", "insertion.18", "heapSort.24", "shellSort.18", "countingSort.17"}
+
 # Required nonempty scalar bodies of packed loops (stride, layout or tail).
 REMAINDERS = {"fft": "fft.28", "endGame": "endGame.15", "prim": "prim.23",
               "sparseMin": "sparseMin.23"}
@@ -154,12 +160,14 @@ def required_events(name):
         raise ValueError(f"missing or conflicting path expectation for {name}")
     events = set(expected_counts(name))
     for site, (admitted, rejected) in SCALAR.get(name, {}).items():
-        if admitted:
-            events.add(site + ".guarded")
+        if admitted and site not in BOXED_ONLY:
+            events.add(site + ".register")
+        if admitted and site in BOXED_ONLY | MIXED_BODIES:
+            events.add(site + ".boxed")
         if rejected:
             events.add(site + ".fallback")
     if name in REMAINDERS:
-        events.add(REMAINDERS[name] + ".guarded")
+        events.add(REMAINDERS[name] + ".register")
     if name in RECORDS:
         producer, consumer = RECORDS[name]
         events.update([producer + ".recordAppend", consumer + ".recordProject"])
@@ -398,9 +406,11 @@ def suite_trace(out, row, build, *, replay=False):
     # coverage and forbidden paths can stop tracing after the first hit.
     counts = expected_counts(name)
     points = {pc: event for pc, event in build["emission"]["breakpoints"].items()
-              if event in required or ".packed" in event or event.endswith((".decision", ".fallback"))}
-    sites = [event for event in points.values() if ".packed" in event or event.endswith(".decision")]
-    if len(sites) != len(set(sites)) or not counts.keys() <= set(sites):
+              if event in required or ".packed" in event or event.endswith((".decision", ".fallback", ".boxed"))
+              or (event.endswith(".register") and event.removesuffix(".register") in BOXED_ONLY)}
+    sites = [event for event in points.values()
+             if ".packed" in event or event.endswith((".decision", ".register", ".boxed"))]
+    if len(sites) != len(set(sites)) or not set(required) <= set(points.values()):
         raise ValueError(f"missing or ambiguous dispatch site for {name}")
     script = out / f"{name}.gdb.txt"
     policy = "scalar-only" if name in SCALAR_ONLY else "packed"
