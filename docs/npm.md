@@ -95,6 +95,8 @@ transitive loads too. A static import of the malformed file fails at build time.
 `require.resolve()` looks up the file name without inspecting the file's
 dependencies. For example, a malformed package scope in an ES module's
 dependency throws `ERR_INVALID_PACKAGE_CONFIG` when `require()` loads the graph.
+This error takes precedence over `ERR_REQUIRE_ASYNC_MODULE` even if another
+dependency uses top-level `await`.
 
 Computed requests can use targets already compiled into the program.
 For example, a literal `require("pkg")` in a file makes that name available

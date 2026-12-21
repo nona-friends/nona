@@ -950,6 +950,7 @@ try { load.resolve("absent-777"); } catch {}
             JSON.stringify({
                 name: "dep",
                 version: "2.3.4",
+                imports: { "#path": "path" },
                 exports: {
                     import: { custom: "./custom.mjs", default: "./wrong.mjs" },
                     require: "./index.cjs",
@@ -965,6 +966,7 @@ require("node:path");
 try { require("./optional"); } catch {}
 import(name);
 import("unavailable-777").catch(()=>{});
+try { require("#path"); } catch {}
 `,
         );
         const args = ["build", input, "--target", "linux-x64", "-C", "custom"];
@@ -1017,6 +1019,9 @@ import("unavailable-777").catch(()=>{});
             requests.find((r) => r.specifier === "unavailable-777")?.failure,
             "missing-package",
         );
+        const alias = requests.find((r) => r.specifier === "#path");
+        assert.equal(alias?.failure, "invalid-url-scheme");
+        assert.match(alias.reason!, /node:path/);
         const quiet = cli([...args, "-o", output]);
         assert.equal(quiet.status, 0, quiet.stderr);
         assert.equal(quiet.stderr + quiet.stdout, "");

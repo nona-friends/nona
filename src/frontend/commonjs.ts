@@ -988,15 +988,20 @@ export class NodeModuleHost implements ModuleHost {
     }
 
     private asyncGraphs = new Map<string, boolean>();
-    /** Whether an ES module or a module it imports has top-level await (#306). */
-    private hasTopLevelAwait(path: string): boolean {
-        let found = this.asyncGraphs.get(path);
-        if (found !== undefined) return found;
+    /** Only reject an async graph after checking its static imports. A load
+     * error takes precedence over top-level await, even in a later sibling. */
+    private rejectAsyncRequire(path: string): boolean {
+        const cached = this.asyncGraphs.get(path);
+        if (cached !== undefined) return cached;
+        let hasAwait = false;
         const seen = new Set<string>();
         const visit = (module: string): boolean => {
-            if (seen.has(module) || this.probeFormat(module) !== "module")
-                return false;
+            if (seen.has(module) || this.options.isBuiltin?.(module))
+                return true;
             seen.add(module);
+            const format = this.probeFormat(module);
+            if (format instanceof PackageConfigError) return false;
+            if (format !== "module") return true;
             const text = this.text(module);
             if (text === undefined) return false;
             let program: A.Program;
@@ -1006,22 +1011,26 @@ export class NodeModuleHost implements ModuleHost {
                 // The error is reported when the module itself is compiled.
                 return false;
             }
-            if (program.topLevelAwait) return true;
+            if (program.topLevelAwait) hasAwait = true;
             for (const statement of program.body) {
                 const source =
                     statement.kind === "Import" || statement.kind === "Export"
                         ? statement.source
                         : undefined;
-                if (source === undefined || this.options.isBuiltin?.(source))
+                if (
+                    source === undefined ||
+                    this.options.isBuiltin?.(source) ||
+                    resourceKind(source)
+                )
                     continue;
                 const resolved = this.resolve(source, module);
-                if (resolved !== undefined && visit(resolved)) return true;
+                if (resolved === undefined || !visit(resolved)) return false;
             }
-            return false;
+            return true;
         };
-        found = visit(path);
-        this.asyncGraphs.set(path, found);
-        return found;
+        const reject = visit(path) && hasAwait;
+        this.asyncGraphs.set(path, reject);
+        return reject;
     }
 
     /**
@@ -1085,7 +1094,7 @@ export class NodeModuleHost implements ModuleHost {
                     native: nativePath(resolved),
                 };
             const format = this.probeFormat(resolved);
-            if (format === "module" && this.hasTopLevelAwait(resolved))
+            if (format === "module" && this.rejectAsyncRequire(resolved))
                 return {
                     path: resolved,
                     kind: 3,

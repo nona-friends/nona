@@ -670,6 +670,7 @@ try { require("./bad.json"); } catch (e) { console.log(e.name); }
 try { require("./bad.cjs"); } catch (e) { console.log(e.name); }
 try { require("./plugin.cjs"); } catch (e) { console.log(e.name); }
 try { require("./plugin.mjs"); } catch (e) { console.log(e.name); }
+try { require("./data.mjs"); } catch (e) { console.log(e.name); }
 `,
             "unused.cjs": "let x; let x;",
             "unused.json": "{",
@@ -677,10 +678,11 @@ try { require("./plugin.mjs"); } catch (e) { console.log(e.name); }
             "bad.cjs": "const x = 1; const x = 2;",
             "plugin.cjs": "module.exports = require('./bad.json');",
             "plugin.mjs": "import './bad.cjs';",
+            "data.mjs": "import data from './bad.json' with { type: 'json' };",
         },
         "app.cjs",
     );
-    assert.equal(oracle, "true\n" + "SyntaxError\n".repeat(4));
+    assert.equal(oracle, "true\n" + "SyntaxError\n".repeat(5));
     assert.equal(native, oracle);
 });
 
@@ -708,9 +710,14 @@ console.log(require.resolve("./resolve-only.mjs").endsWith("resolve-only.mjs"));
 console.log(require.resolve("./plugin.mjs").endsWith("plugin.mjs"));
 try { require("./plugin.mjs"); } catch (e) { console.log(e.code); }
 try { require("./nested/file.js"); } catch (e) { console.log(e.code); }
+try { require("./async.mjs"); } catch (e) { console.log(e.code); }
+try { require("./siblings.mjs"); } catch (e) { console.log(e.code); }
 `,
             "resolve-only.mjs": "import './nested/file.js';",
             "plugin.mjs": "import './effect.mjs'; import './nested/file.js';",
+            "async.mjs": "import './nested/file.js'; await 0;",
+            "siblings.mjs": "import './await.mjs'; import './nested/file.js';",
+            "await.mjs": "console.log('unexpected side effect'); await 0;",
             "effect.mjs": "console.log('unexpected side effect');",
             "nested/file.js": "export const value = 1;",
             "nested/package.json": "{",
@@ -719,7 +726,7 @@ try { require("./nested/file.js"); } catch (e) { console.log(e.code); }
     );
     assert.equal(
         oracle,
-        "true\ntrue\n" + "ERR_INVALID_PACKAGE_CONFIG\n".repeat(2),
+        "true\ntrue\n" + "ERR_INVALID_PACKAGE_CONFIG\n".repeat(4),
     );
     assert.equal(native, oracle);
 });
