@@ -161,6 +161,7 @@ if (mode === "--probe") {
         const expected = sites.find((s) => s.id === f.id).packed;
         if (!f.name || f.id === "js.main") {
             assert.equal(expected, 0, "untracked packed loop in " + f.id);
+            assert.equal(guards(f).length, 0, "untracked guard in " + f.id);
             continue;
         }
         const code = listing.get(f.id);
@@ -189,6 +190,14 @@ if (mode === "--probe") {
                 packed++;
         }
         assert.equal(packed, expected);
+        // The Boolean branch tests the guard result in r10 exactly once.
+        // Headers themselves may also receive backedges. Match both targets
+        // so that a changed lowering cannot silently count a different test.
+        const decisions = [
+            ...code.matchAll(
+                /^(\S+\$branchTest\$\d+):\n.* test r10, r10\n.* (je|jne) (\S+)\n(?:.* jmp (\S+)|(\S+):)$/gm,
+            ),
+        ];
         for (const block of guards(f)) {
             const edge = block.terminator;
             assert.equal(edge.kind, "branch");
@@ -196,13 +205,22 @@ if (mode === "--probe") {
             assert.equal(header.terminator.kind, "branch");
             const body = f.id + ".block." + header.terminator.yes;
             for (const suffix of ["", ".r", ".generic"]) {
-                if (body + suffix in symbols) event(body + suffix, "guarded");
+                if (body + suffix in symbols)
+                    event(body + suffix, edge.yes + ".guarded");
             }
             const entry = f.id + ".block." + edge.yes;
             const fallback = f.id + ".block." + edge.no;
             const kinds = outcomes.get(edge.yes);
             if (!kinds) {
-                event(fallback, "fallback");
+                const matches = decisions.filter(
+                    ([, , jump, target, next, fallthrough]) =>
+                        jump === "je"
+                            ? target === fallback && fallthrough === entry
+                            : target === entry && next === fallback,
+                );
+                assert.equal(matches.length, 1, entry);
+                event(matches[0][1], edge.yes + ".decision");
+                event(fallback, edge.yes + ".fallback");
                 continue;
             }
             assert.ok(kinds.has("packedMiss") && kinds.has("packedLayout"));

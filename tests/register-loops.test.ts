@@ -266,6 +266,27 @@ test("782: reject carry dependencies, inexact products and multiple writes", () 
     assert.doesNotMatch(result.assembly!, /ymm\d/);
 });
 
+test("782: packed shift scratch preserves constants across chunks", () => {
+    const source = `
+function shifted(a) {
+    for(let i=0;i<16;i++) a[i]=(a[i]+1+2+3+4+10)>>1;
+}
+const a=new Int32Array(16);
+shifted(a);
+console.log(a.join());
+`;
+    const result = compile(source, {
+        fileName: "/app.js",
+        target: "linux-x64",
+        printAsm: true,
+    });
+    assert.ok(result.ok);
+    assert.match(result.assembly!, /vpsravd/);
+    const run = runOnHost(source, { gcStress: true });
+    assert.equal(run.status, 0, run.stderr);
+    assert.equal(run.stdout, runOracle(source).stdout);
+});
+
 test("782: packed chunks and scalar tails agree with Node under GC stress, including AVX2 disabled", () => {
     assert.equal(runOracle(packedProbe).stdout, packedProbeOutput);
     const source =

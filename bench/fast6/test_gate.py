@@ -27,18 +27,22 @@ SUITE_POINTS = {str(i): event for i, event in enumerate(sorted({
 }), 1000)}
 SUITE_POINTS.update({"999": "multiply.13.packedGuard", "998": "multiply.13.packedRegister",
                      "997": "multiply.13.packedLayout", "996": "multiply.13.packedMiss",
-                     "995": "multiply.14.packedWiden"})
+                     "995": "multiply.14.packedWiden", "994": "insertion.18.fallback"})
 
 
 def compile_stub(cmd, **kwargs):
     if cmd[0] == "gdb":
         if cmd[-1] in compare.CASES:
             events = compare.required_events(cmd[-1])
-            counts = compare.PACKED.get(cmd[-1], {})
+            counts = compare.expected_counts(cmd[-1])
             output = "".join(f"NONA_PC={pc}\n" for pc, event in SUITE_POINTS.items()
                              if event in events and event not in counts)
-            output += "".join(f"NONA_COUNT={pc}:{counts[event]}\n"
-                              for pc, event in SUITE_POINTS.items() if event in counts)
+            for pc, event in SUITE_POINTS.items():
+                if event in counts:
+                    total = counts[event]
+                    if event.endswith(".decision"):
+                        total = f"{total[0]}:{total[1]}"
+                    output += f"NONA_COUNT={pc}:{total}\n"
             return subprocess.CompletedProcess(cmd, 0, output.encode(), b"")
         return subprocess.CompletedProcess(cmd, 0, trace_output().encode(), b"")
     if cmd[0] == "node" and cmd[1] == str(compare.EVIDENCE):
@@ -281,6 +285,21 @@ class Gate(unittest.TestCase):
                 for event, total in counts.items():
                     self.assertIn(f"NONA_COUNT={addresses[event]}:{total}", lines)
 
+    def test_real_scalar_decisions_by_header(self):
+        with tempfile.TemporaryDirectory(dir=compare.ROOT) as folder:
+            out = Path(folder)
+            build = {}
+            compare.build_native(compare.ROOT / "third/suite.js", out / "third-js", build)
+            sites = build["emission"]["breakpoints"]
+            for site in ("insertion.10", "insertion.18", "palSubsequence.13"):
+                for kind in ("guarded", "fallback", "decision"):
+                    self.assertIn(f"{site}.{kind}", sites.values())
+            if compare.sys.platform == "linux" and compare.platform.machine() == "x86_64":
+                for name in ("insertion", "palSubsequence"):
+                    row = fixture(name)
+                    compare.suite_trace(out, row, build)
+                    compare.suite_trace(out, row, build, replay=True)
+
     def test_probe_requires_execution_even_with_matching_output_and_emission(self):
         with tempfile.TemporaryDirectory(dir=compare.ROOT) as folder, \
                 patch("compare.verify_native"), patch("compare.subprocess.run", side_effect=compile_stub):
@@ -313,7 +332,7 @@ class Gate(unittest.TestCase):
             compare.run_probe(out, {})
             build = {"emission": {"breakpoints": SUITE_POINTS}}
             for name, missing in [("matrix", "multiply.13.packedWiden"), ("window", "real.5.packedWiden"),
-                                  ("quick", "quickItem.recordProject"), ("sieve", "sieveWide.guarded")]:
+                                  ("quick", "quickItem.recordProject"), ("sieve", "sieveWide.17.guarded")]:
                 row = fixture(name)
                 self.assertTrue(compare.assess(row)[1])
                 compare.suite_trace(out, row, build)
@@ -330,6 +349,35 @@ class Gate(unittest.TestCase):
                 trace["stdout"] = re.sub(fr"NONA_(?:PC|COUNT)={pc}(:\d+)?\n", "", original)
                 with self.assertRaisesRegex(ValueError, "unexpected native dispatch"):
                     compare.suite_trace(out, row, build, replay=True)
+
+    def test_scalar_digest_cannot_mask_kernel_fallback(self):
+        with tempfile.TemporaryDirectory(dir=compare.ROOT) as folder, \
+                patch("compare.subprocess.run", side_effect=compile_stub):
+            out = Path(folder)
+            build = {"emission": {"breakpoints": SUITE_POINTS}}
+            addresses = {event: pc for pc, event in SUITE_POINTS.items()}
+            for name, site, rejected in (("insertion", "insertion.10", 10396),
+                                         ("palSubsequence", "palSubsequence.13", 6398)):
+                row = fixture(name)
+                compare.suite_trace(out, row, build)
+                raw = row["trace"]["stdout"]
+                script = (out / f"{name}.gdb.txt").read_text()
+                fallback = addresses["insertion.18.fallback"]
+                self.assertIn(f"tbreak *{hex(int(fallback))}\n", script)
+                total = f"NONA_COUNT={addresses[site + '.decision']}:2:{rejected}\n"
+                self.assertIn(total, raw)
+                hit = f"NONA_PC={addresses[site + '.guarded']}\n"
+                self.assertIn(hit, raw)
+                if name == "insertion":
+                    self.assertIn(f"NONA_PC={addresses['insertion.18.guarded']}\n", raw)
+                # Leave the other guard hits intact, including the inlined digest.
+                for bad in (raw.replace(hit, ""), raw + f"NONA_PC={fallback}\n",
+                            raw.replace(total, total.replace(f":2:{rejected}", f":0:{rejected + 2}")).replace(hit, ""),
+                            raw.replace(total, total.replace(f":2:{rejected}", f":1:{rejected + 1}")),
+                            raw.replace(total, total.replace(f":{rejected}", ":0"))):
+                    row["trace"]["stdout"] = bad
+                    with self.assertRaisesRegex(ValueError, "unexpected native dispatch"):
+                        compare.suite_trace(out, row, build, replay=True)
 
     def test_late_packed_miss_and_wrong_site(self):
         with tempfile.TemporaryDirectory(dir=compare.ROOT) as folder, \

@@ -97,9 +97,10 @@ IR loop header and outcome. Persistent breakpoints count completed prefixes
 and expected admission failures. Separate rejection addresses distinguish
 outer guard, register entry, endpoint or CPU, layout and stride failures
 from the scalar remainder after a successful prefix. A single hit suffices
-to reject a forbidden path or confirm selected scalar and record operations.
-The debugger has up to five minutes for the high stop counts in `matrix`
-and `fft`. Timed samples keep their original timeout and run without GDB.
+to reject a forbidden path or confirm a nonempty body or record operation.
+The debugger gets five minutes above 10,000 expected stops and fifteen
+minutes above 500,000. Timed samples keep their original timeout and run
+without GDB.
 Each row retains the command, required events, expected counts, output and
 exit code in `trace`. Replay checks them against the suite map,
 `<algorithm>.gdb.txt` and [`compare.py`](compare.py).
@@ -111,8 +112,22 @@ strip and declines the preceding nonunit strides. The initial copies in
 `endGame` and `sparseMin` pack once and reject the byte layout once.
 The second suite's `real` must widen Int32 loads for Float64 output.
 `SCALAR_ONLY` explicitly lists the other 34 rows. These include record
-sorting and traversal, dependent updates and control-heavy loops. The
-guarded copy of `commonSubstring` must decline overlapping DP accesses.
+sorting and traversal, dependent updates and control-heavy loops.
+
+`SCALAR` specifies exact admission and rejection counts for non-packed
+guards across both sets of rows. The Linux x64 trace reads the Boolean
+result in `r10` at the branch matching both IR successors, once per
+decision. Counting header visits would also count loop backedges.
+Each `.decision` pair lists admissions first. Separate `.guarded` and
+`.fallback` hits identify the checked body and original loop by function
+and checked header. Any unexpected decision or fallback fails the row.
+
+For example, the insertion loop at header 10 admits two single-element
+spans and rejects 10,396 overlapping spans. Its inlined digest at header
+18 must admit both calls. In `palSubsequence` only one span per input
+is admitted. The 6,398 empty or overlapping spans must fall back.
+All 5,500 `commonSubstring` spans must decline overlapping DP accesses.
+These counts make the limited optimization coverage visible.
 In rows without an eligible kernel, a function-body hit checks dispatch.
 Unexpected packed paths, missing required hits or a rejected packed guard
 fail the comparison even when the separate probe and all outputs pass.

@@ -85,37 +85,84 @@ RECORDS = {
     "bfs": ("graphs", "bfsEdges"), "merge": ("sorting", "merge"),
     "bag": ("main", "bag"), "union": ("main", "unionFind"), "topo": ("dag", "topo"),
 }
-GUARDED = {
-    "sieve": "countPrimes sieveWide", "lev": "levenshtein",
-    "floyd": "floyd floydReal", "search": "searchSuite", "quick": "hash",
-    "radix": "hash", "dijkstra": "hash", "bfs": "hash",
-    "matrix": "hash digestReal", "conv": "hash digestReal", "fft": "fft",
-    "kadane": "kadane signed", "prefix": "prefix signed", "window": "signed",
-    "fenwick": "signed", "rle": "rle",
-    "insertion": "insertion", "heapSort": "heapSort", "shellSort": "shellSort",
-    "countingSort": "countingSort", "nextGreater": "nextGreater",
-    "majority": "majority", "zFunction": "zFunction", "manacher": "manacher",
-    "palSubsequence": "palSubsequence",
-    "coinChange": "coinChange", "rodCut": "rodCut", "prim": "prim",
-    "bellmanFord": "bellmanFord", "endGame": "endGame", "sparseMin": "sparseMin",
+# Non-packed guard decisions per checked IR header: [admitted, rejected].
+# Count the branch once per invocation, even for empty or early-exit loops.
+# The expected counts come from the fixed inputs, never the observed trace.
+SCALAR = {
+    "sieve": {"countPrimes.17": [1, 0], "sieveWide.17": [1, 0]},
+    "quick": {"sortSuite.29": [1, 0], "hash.5": [1, 0]},
+    # One heap rise per successful relaxation in the two seeded graphs.
+    "dijkstra": {"dijkstra.44": [119937, 0], "djEdges.44": [16004, 0], "hash.5": [2, 0]},
+    "radix": {"sortSuite.29": [1, 0], "radix.31": [4, 0], "radixOther.43": [12, 0],
+              "hash.5": [1, 0]},
+    "matrix": {"hash.5": [1, 0], "digestReal.5": [1, 0]},
+    "bfs": {"hash.5": [2, 0]},
+    "floyd": {"mainMixed.39": [1, 0], "mainMixed.42": [1, 0],
+              "floyd.14": [320**2, 0], "floydReal.14": [128**2, 0],
+              "hash.5": [1, 0], "digestReal.5": [1, 0]},
+    # The current row depends on curr[j-1]. The text bound is a string length.
+    "lev": {"levenshtein.22": [1, 0], "levenshtein.25": [0, 4096],
+            "levText.22": [0, 1], "hash.5": [2, 0]},
+    "conv": {"hash.5": [1, 0], "digestReal.5": [1, 0]},
+    "search": {"searchSuite.5": [1, 0], "hash.5": [3, 0]},
+    "merge": {"data.5": [2, 0], "digest.5": [1, 0]},
+    "kmp": {"data.5": [4, 0]},
+    "lcs": {"data.5": [4, 0], "digest.5": [2, 0]},
+    "bag": {"data.5": [4, 0], "digest.5": [2, 0]},
+    "union": {"data.5": [4, 0], "digest.5": [2, 0]},
+    "topo": {"data.5": [2, 0], "digest.5": [2, 0]},
+    "kadane": {"data.5": [2, 0], "signed.7": [2, 0], "kadane.9": [2, 0]},
+    "window": {"data.5": [2, 0], "signed.7": [2, 0]},
+    "prefix": {"data.5": [2, 0], "signed.7": [2, 0], "prefix.16": [2, 0]},
+    "fenwick": {"data.5": [4, 0], "signed.7": [2, 0]},
+    "rle": {"data.5": [2, 0], "rle.19": [2, 0]},
+    # Only i=1 has disjoint read/write spans. Header 18 is the inlined digest.
+    "insertion": {"main.197": [1, 0], "insertion.10": [2, 2 * (5200 - 2)],
+                  "insertion.18": [2, 0]},
+    "heapSort": {"main.200": [1, 0], "heapSort.24": [2, 0]},
+    "shellSort": {"main.203": [1, 0], "shellSort.18": [2, 0]},
+    "countingSort": {"main.206": [1, 0], "countingSort.17": [2, 0]},
+    "quickSelect": {"main.209": [1, 0]},
+    "lis": {"main.212": [1, 0]},
+    "nextGreater": {"main.215": [1, 0], "nextGreater.14": [2, 0]},
+    "rainWater": {"main.218": [1, 0]},
+    "majority": {"majority.26": [2, 0], "majority.21": [2, 0]},
+    "zFunction": {"zFunction.22": [2, 0]},
+    # The full symmetric span fits for centers 1 through n/2 - 1.
+    "manacher": {"manacher.24": [2, 0], "manacher.30": [2 * 324999, 2 * 325001]},
+    # Empty and overlapping spans reject. Only j=n-1 alone is admitted.
+    "palSubsequence": {"palSubsequence.13": [2, 2 * (3200 - 1)]},
+    "commonSubstring": {"commonSubstring.13": [0, 2 * 2750]},
+    "coinChange": {"coinChange.16": [2, 0]},
+    "rodCut": {"rodCut.10": [2 * 4000, 0], "rodCut.19": [2, 0]},
+    "prim": {"prim.31": [2 * 1024, 0], "prim.26": [2 * 1024, 0]},
+    "bellmanFord": {"bellmanFord.24": [2, 0]},
 }
+
+# Required nonempty scalar bodies of packed loops (stride, layout or tail).
+REMAINDERS = {"fft": "fft.28", "endGame": "endGame.15", "prim": "prim.23",
+              "sparseMin": "sparseMin.23"}
+
+
+def expected_counts(name):
+    return {**PACKED.get(name, {}),
+            **{site + ".decision": pair for site, pair in SCALAR.get(name, {}).items()}}
 
 
 def required_events(name):
     if (name in SCALAR_ONLY) == (name in PACKED) or name not in CASES:
         raise ValueError(f"missing or conflicting path expectation for {name}")
-    events = set(PACKED.get(name, {}))
-    events.update(f"{fn}.guarded" for fn in GUARDED.get(name, "").split())
+    events = set(expected_counts(name))
+    for site, (admitted, rejected) in SCALAR.get(name, {}).items():
+        if admitted:
+            events.add(site + ".guarded")
+        if rejected:
+            events.add(site + ".fallback")
+    if name in REMAINDERS:
+        events.add(REMAINDERS[name] + ".guarded")
     if name in RECORDS:
         producer, consumer = RECORDS[name]
         events.update([producer + ".recordAppend", consumer + ".recordProject"])
-    if name in GROUPS["second"]:
-        events.add("data.guarded")
-    if name in GROUPS["third"][:8]:
-        events.add("main.guarded")
-    # Both views update dp[j] from dp[j-1] over overlapping spans.
-    if name == "commonSubstring":
-        events.add("commonSubstring.fallback")
     # Some control-heavy scalar kernels have no versionable loops. Check
     # actual dispatch to their bodies without claiming a fast version.
     if name in GROUPS["third"] or name in ("kmp", "lcs"):
@@ -315,10 +362,20 @@ def trace_script(points, counts=None):
         if counts is not None and event in counts:
             # Count every invocation without printing hundreds of thousands
             # of lines or changing the timed image.
-            var = f"$hits{pc}"
-            lines.extend([f"# {event}", f"set {var} = 0", f"break *{hex(int(pc))}",
-                          "commands", "silent", f"set {var} = {var} + 1", "continue", "end"])
-            totals.append(f'printf "NONA_COUNT={pc}:%ld\\n", (long){var}')
+            var, miss = f"$hits{pc}", f"$miss{pc}"
+            lines.extend([f"# {event}", f"set {var} = 0"])
+            if event.endswith(".decision"):
+                lines.append(f"set {miss} = 0")
+            lines.extend([f"break *{hex(int(pc))}", "commands", "silent"])
+            if event.endswith(".decision"):
+                # evidence.mjs verifies the Boolean test and both targets.
+                lines.extend([f"set {var} = {var} + ($r10 != 0)",
+                              f"set {miss} = {miss} + ($r10 == 0)"])
+                totals.append(f'printf "NONA_COUNT={pc}:%ld:%ld\\n", (long){var}, (long){miss}')
+            else:
+                lines.append(f"set {var} = {var} + 1")
+                totals.append(f'printf "NONA_COUNT={pc}:%ld\\n", (long){var}')
+            lines.extend(["continue", "end"])
             continue
         stop = "break" if counts is None else "tbreak"
         lines.extend([f"# {event}", f"{stop} *{hex(int(pc))}", "commands", "silent",
@@ -337,21 +394,23 @@ def suite_trace(out, row, build, *, replay=False):
     required = required_events(name)
     target = out / f"{group}-js"
     cmd = trace_command(out, name, [str(target), str(ROOT / group / "suite.js"), name])
-    # A single hit suffices for scalar coverage or a forbidden path.
-    # Keep counting required packed outcomes through the last invocation.
-    counts = PACKED.get(name, {})
+    # Watch even unexpected guard decisions and fallback entries. Only body
+    # coverage and forbidden paths can stop tracing after the first hit.
+    counts = expected_counts(name)
     points = {pc: event for pc, event in build["emission"]["breakpoints"].items()
-              if event in required or ".packed" in event}
-    packed = [event for event in points.values() if ".packed" in event]
-    if len(packed) != len(set(packed)) or not counts.keys() <= set(packed):
-        raise ValueError(f"missing or ambiguous packed site for {name}")
+              if event in required or ".packed" in event or event.endswith((".decision", ".fallback"))}
+    sites = [event for event in points.values() if ".packed" in event or event.endswith(".decision")]
+    if len(sites) != len(set(sites)) or not counts.keys() <= set(sites):
+        raise ValueError(f"missing or ambiguous dispatch site for {name}")
     script = out / f"{name}.gdb.txt"
     policy = "scalar-only" if name in SCALAR_ONLY else "packed"
     if not replay:
         trace = row["trace"] = dict(command=cmd, policy=policy, required=required, counts=counts)
         script.write_text(trace_script(points, counts))
         # Only the untimed debugger runs have this larger stop budget.
-        proc = subprocess.run(cmd, capture_output=True, timeout=300 if sum(counts.values()) > 10000 else TIMEOUT)
+        stops = sum(PACKED.get(name, {}).values()) + sum(map(sum, SCALAR.get(name, {}).values()))
+        timeout = 900 if stops > 500000 else 300 if stops > 10000 else TIMEOUT
+        proc = subprocess.run(cmd, capture_output=True, timeout=timeout)
         trace.update(returncode=proc.returncode, stdout=proc.stdout.decode(errors="replace"),
                      stderr=proc.stderr.decode(errors="replace"))
     trace = row.get("trace")
@@ -365,7 +424,13 @@ def suite_trace(out, row, build, *, replay=False):
             if line.startswith("NONA_PC=")]
     observed = {points.get(pc) for pc in hits}
     totals = [line for line in trace["stdout"].splitlines() if line.startswith("NONA_COUNT=")]
-    expected = [f"NONA_COUNT={pc}:{counts[event]}" for pc, event in points.items() if event in counts]
+    expected = []
+    for pc, event in points.items():
+        if event in counts:
+            total = counts[event]
+            if event.endswith(".decision"):
+                total = f"{total[0]}:{total[1]}"
+            expected.append(f"NONA_COUNT={pc}:{total}")
     if len(set(hits)) != len(hits) or observed != set(required) - counts.keys() or totals != expected:
         raise ValueError(f"unexpected native dispatch for {name}: {observed}, {totals}, "
                          f"expected {required}, {expected}")

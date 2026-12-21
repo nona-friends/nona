@@ -389,8 +389,7 @@ function schedule(
         return d;
     };
     function pack(e: Expression, index: number): IntegerInterval | undefined {
-        const d = registers[index],
-            r = registers[index + 1];
+        const d = registers[index];
         if (!d || --budget < 0) return;
         scratch = Math.max(scratch, index + 1);
         if (e.kind === "load") {
@@ -408,9 +407,11 @@ function schedule(
             splat(e.value, d, false);
             return { min: e.value, max: e.value };
         }
-        if (!r) return;
         const left = pack(e.left, index);
-        if (!left) return;
+        // Packing the left subtree can reserve the next register for a
+        // hoisted broadcast. Retry without hoisting before using it as scratch.
+        const r = registers[index + 1];
+        if (!left || !r) return;
         const op = e.operator;
         if (e.kind === "binary" && word && [">>>", ">>", "<<"].includes(op)) {
             if (e.right.kind !== "constant" || !Number.isInteger(e.right.value))
