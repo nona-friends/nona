@@ -88,7 +88,11 @@ test(
                             NONA_SOAK_WARMUP_MINUTES: "0.02",
                             NONA_SOAK_SAMPLE_SECONDS:
                                 mode === "insufficient" ? "20" : "0.2",
-                            NONA_SOAK_CONNECTIONS: "2",
+                            // Seeded clients can both be on deliberately aborted slow
+                            // requests for an entire 200 ms interval. Keep independent
+                            // requests in flight so every window has latency samples.
+                            NONA_SOAK_CONNECTIONS:
+                                mode === "controlled" ? "8" : "2",
                             NONA_SOAK_PAUSE_MS: "2",
                             NONA_SOAK_MIX:
                                 mode === "corrupt-json"
