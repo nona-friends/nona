@@ -38,13 +38,22 @@ export function assignLocations(
     fn: FunctionIR,
     liveness: ReadonlyMap<number, BlockLiveness>,
 ): SlotLocations {
+    // A bounded bit matrix avoids two Set entries per interference edge.
+    // Keep sparse storage for large functions (at most 512 KiB per matrix).
     const n = fn.slotCount,
-        edges: Set<number>[] = Array.from(
-            { length: n },
-            () => new Set<number>(),
-        );
+        words = Math.ceil(n / 32);
+    const bits = n <= 2048 ? new Uint32Array(n * words) : undefined;
+    const edges = bits
+        ? []
+        : Array.from({ length: n }, () => new Set<number>());
     const link = (x: number, y: number) => {
-        if (x !== y) {
+        if (x === y) return;
+        if (bits) {
+            const a = x * words + (y >>> 5),
+                b = y * words + (x >>> 5);
+            bits[a] = bits[a]! | (1 << (y & 31));
+            bits[b] = bits[b]! | (1 << (x & 31));
+        } else {
             edges[x]!.add(y);
             edges[y]!.add(x);
         }
@@ -71,26 +80,33 @@ export function assignLocations(
     const location: number[] = new Array(n).fill(-1);
     let count = 0;
     // Pinned slots first, each at its own location that no other slot may take.
-    const reserved = new Set<number>();
-    for (const slot of pinned) {
-        location[slot] = count;
-        reserved.add(count);
-        count++;
-    }
-    const seen = new Set<number>();
-    const ordered = [
-        ...order.filter((slot) => !seen.has(slot) && (seen.add(slot), true)),
-        ...Array.from({ length: n }, (_, i) => i),
-    ];
-    // Reserved locations are 0..count-1: shared locations start after them.
-    const firstShared = count;
-    for (const slot of ordered) {
+    for (const slot of pinned) location[slot] = count++;
+    // Preserve first-write order and visit any remaining slots numerically.
+    // A slot's own index plus one stamps the locations used by its neighbors.
+    const firstShared = count,
+        taken = new Uint32Array(n);
+    for (let i = 0; i < order.length + n; i++) {
+        const slot = i < order.length ? order[i]! : i - order.length;
         if (location[slot]! >= 0) continue;
-        const taken = new Set<number>();
-        for (const other of edges[slot]!)
-            if (location[other]! >= 0) taken.add(location[other]!);
+        const stamp = slot + 1;
+        if (bits) {
+            for (let w = 0; w < words; w++) {
+                let mask = bits[slot * words + w]!;
+                while (mask) {
+                    const other = w * 32 + 31 - Math.clz32(mask & -mask);
+                    const assigned = location[other]!;
+                    if (assigned >= 0) taken[assigned] = stamp;
+                    mask &= mask - 1;
+                }
+            }
+        } else {
+            for (const other of edges[slot]!) {
+                const assigned = location[other]!;
+                if (assigned >= 0) taken[assigned] = stamp;
+            }
+        }
         let candidate = firstShared;
-        while (taken.has(candidate)) candidate++;
+        while (taken[candidate] === stamp) candidate++;
         location[slot] = candidate;
         if (candidate >= count) count = candidate + 1;
     }

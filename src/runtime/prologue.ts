@@ -154,7 +154,7 @@ export function emitDirectEntry(
 }
 
 /** Parameter counts with a prologue stub of their own (enterFrameStub). */
-export const fixedPrologueParameters = 4;
+export const fixedPrologueParameters = 8;
 /**
  * The prologue stub of a function: a function whose frame is smaller than a
  * page and whose only slots that start cleared are its parameters (at most
