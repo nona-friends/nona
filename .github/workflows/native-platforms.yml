@@ -131,7 +131,7 @@ jobs:
             # These exercise byte memory/FP conversions and the large Unicode/RegExp
             # preludes in addition to the CPU, math, GC and coroutine probes.
             - name: Portable language and built-in oracle suites
-              if: matrix.target != 'win32-arm64' && matrix.target != 'darwin-arm64'
+              if: endsWith(matrix.target, '-x64')
               run: node scripts/run-suite.mjs builtins
             - name: Filesystem oracle suite
               run: node scripts/run-suite.mjs fs
@@ -153,7 +153,7 @@ jobs:
         strategy:
             fail-fast: false
             matrix:
-                runner: [macos-15, windows-11-arm]
+                runner: [ubuntu-24.04-arm, macos-15, windows-11-arm]
                 shard: [1, 2]
         runs-on: ${{ matrix.runner }}
         env:

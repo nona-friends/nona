@@ -7,7 +7,7 @@ on:
                 type: boolean
                 default: false
     pull_request:
-        types: [opened, synchronize, reopened, ready_for_review]
+        types: [opened, synchronize, reopened]
         paths:
             - "src/runtime/promise*"
             - "src/runtime/async*"
@@ -35,13 +35,12 @@ permissions:
     contents: read
 concurrency:
     group: promise-validation-${{ github.event.pull_request.number || github.ref }}
-    cancel-in-progress: false
+    cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
     promises:
         if: ${{ github.event_name != 'workflow_dispatch' || !inputs.compare_candidate }}
         strategy:
             fail-fast: false
-            max-parallel: 1
             matrix:
                 os: [ubuntu-24.04, windows-latest]
         runs-on: ${{ matrix.os }}
@@ -50,7 +49,7 @@ jobs:
             # Explicitly defeat any inherited opt-out as well as shard policy.
             NONA_GC_STRESS: "on"
             TEST262_REF: 7ab7fafa0003f73fc85c1b95d88094d33f7eb8bd
-            TEST262_JOBS: "1"
+            TEST262_JOBS: "3"
             TEST262_RUN_ASYNC: "1"
             TEST262_GC_STRESS: "1"
             TEST262_DELETE_BINARIES: "1"
