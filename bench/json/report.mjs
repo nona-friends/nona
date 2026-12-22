@@ -23,6 +23,7 @@ import {
     validateReport,
 } from "./compare.mjs";
 import { render } from "./markdown.mjs";
+import { diagnosticPasses } from "./memory.mjs";
 
 // Count logical record rows, excluding scalar and array rows. Encoding and
 // I/O handle bytes, not objects. Generation does not produce a UTF-8 body.
@@ -106,7 +107,7 @@ function workload(spec, row, config) {
     if (config.diagnostics)
         assert.deepEqual(
             probes.map((p) => p.pass),
-            rt === "nona" ? ["rss", "events"] : ["rss"],
+            diagnosticPasses(rt),
         );
     for (const probe of probes) assert.deepEqual(probe.verification, check);
     const rss = probes.find((p) => p.pass === "rss");

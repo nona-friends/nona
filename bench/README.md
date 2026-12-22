@@ -473,16 +473,32 @@ response body is hashed.
 
 GNU time records the whole-process peak RSS of each fresh timing process on
 Linux, including startup, setup and all iterations. `--diagnostics` adds
-separate single-operation processes. Marker-delimited `/proc` RSS polling is
-a sampled lower bound on phase RSS and may miss short operations. A separate
-Nona instrumented build resets and snapshots allocation event counters for one
-operation. Growth bytes copied, final copies, simultaneous old/new capacity and
+separate single-operation processes. The parent polls `/proc` every 5 ms.
+Only reads that start and finish strictly between the child's millisecond
+markers contribute to the sampled lower bound on phase RSS. A boundary poll
+is ambiguous. A phase with no interior poll, including a zero-width window,
+has `sampleCount: 0` and `sampledPeakRssBytes: null`.
+
+Node.js runs another fresh process for allocation and GC diagnostics.
+`totalAllocatedBytes` is the change in `node:v8`'s cumulative
+`getHeapStatistics().total_allocated_bytes` across one synchronous operation.
+It covers the V8 isolate, including probe overhead and short-lived objects.
+It excludes external storage such as native Buffer backing memory and cannot
+identify retained or temporary allocations. A `node:perf_hooks` observer drains
+asynchronous `gc` notifications after the operation. Only entries wholly inside
+its `performance.now()` window contribute to `gcCount` and `gcPauseMs`. The
+latter sums reported event durations and may include incremental work. It
+does not measure application stall time. Verification and any setup required
+before the measured operation fall outside the window.
+
+A separate instrumented Nona build resets and snapshots allocation event
+counters for one operation. Growth bytes copied, final copies, old/new capacity and
 builder/final overlap are reported when available. Managed requested bytes and
 allocation counts describe allocator events, and may include objects that die
 during the operation. See [the storage counter details](#interpreting-the-storage-counters).
-Temporary allocations, cumulative total allocated bytes, GC count and pause time
-remain unavailable in this protocol. Node and Bun have sampled RSS but no matching
-event counters. Missing metrics are `null`; measured zeros are retained.
+Nona's managed requests and Node's V8 allocations have different scopes.
+Bun has sampled RSS only. Missing counters are `null`. A supported observer
+with no matching collections reports zero events and zero milliseconds.
 
 ### Retaining and comparing evidence
 
@@ -502,7 +518,20 @@ To compare subsequent hosted runs, keep all measured case and sampling options
 the same, along with the Node.js/Bun versions, machine and benchmark source
 hash. Use `--baseline bench/json/baselines/<report>.json` with the extended
 command above, then run the same candidate commit again in a new directory with
-`--confirm <first-candidate-directory>/json.json` as well. The comparison rejects
+`--confirm <first-candidate-directory>/json.json` as well.
+
+For manual workflow runs, download and verify the reports as above. Compare
+the unmodified summaries offline from the repository root with Node.js 26.
+Here `first` and `second` are independent runs of the same candidate commit.
+The second command includes the first candidate as confirmation evidence.
+
+```sh
+node bench/json/compare.mjs baseline/report/json.json first/report/json.json
+node bench/json/compare.mjs baseline/report/json.json second/report/json.json first/report/json.json
+```
+
+Both commands validate the report digests and write advisory JSON to stdout
+without launching benchmarks or modifying the reports. The comparison rejects
 incompatible configurations or repeated raw evidence. Missing or zero medians
 are unavailable. Fewer than five processes on either side are insufficient;
 an IQR greater than 10% of its median on either side is noisy. An increase must

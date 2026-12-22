@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { sha256 } from "../lib/json-memory.mjs";
 import { quantile, summarize } from "../lib/stats.mjs";
 
@@ -158,4 +159,15 @@ export function compareReports(baseline, current, repeat) {
         confirmation: repeat?.digest ?? null,
         changes,
     };
+}
+
+// Reuse the hosted comparison rules without running any benchmarks locally.
+if (import.meta.main) {
+    const files = process.argv.slice(2);
+    assert.ok(
+        files.length === 2 || files.length === 3,
+        "Usage: node bench/json/compare.mjs baseline.json current.json [first-candidate.json]",
+    );
+    const reports = files.map((file) => JSON.parse(readFileSync(file, "utf8")));
+    console.log(JSON.stringify(compareReports(...reports), null, 2));
 }

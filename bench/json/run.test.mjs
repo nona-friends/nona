@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { getHeapStatistics } from "node:v8";
 import {
     mkdirSync,
     mkdtempSync,
@@ -213,10 +214,23 @@ test("Node smoke retains separate verification, fresh samples, HTTP bodies and o
                 records.find((r) => r.sequence === child.sequence).peakRssBytes,
             );
         }
-        assert.equal(row.diagnostics.length, 1);
-        const [probe] = row.diagnostics;
+        assert.equal(row.diagnostics.length, 2);
+        const [probe, counters] = row.diagnostics;
         assert.equal(probe.pass, "rss");
         assert.equal(probe.events.managedAllocations, null);
+        assert.equal(probe.events.gcCount, null);
+        assert.equal(counters.pass, "events");
+        assert.notEqual(counters.sequence, probe.sequence);
+        assert.deepEqual(counters.verification, probe.verification);
+        if (getHeapStatistics().total_allocated_bytes === undefined)
+            assert.equal(counters.events.totalAllocatedBytes, null);
+        else
+            assert.ok(
+                Number.isSafeInteger(counters.events.totalAllocatedBytes),
+            );
+        assert.ok(Number.isSafeInteger(counters.events.gcCount));
+        assert.ok(Number.isFinite(counters.events.gcPauseMs));
+        assert.equal(counters.events.managedAllocations, null);
         assert.equal(probe.coldMs, undefined);
         assert.equal(
             probe.verification.valueChecksum,

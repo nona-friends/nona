@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
+import { getHeapStatistics } from "node:v8";
 import { sampleProcess } from "../lib/json-memory.mjs";
 import { peakRssBytesFromKiB, root } from "../lib/measure.mjs";
 import { decodeEvents, phaseMemory, processMemory } from "./memory.mjs";
@@ -113,13 +114,25 @@ test("process peaks are independent from the same-child sampled RSS window", () 
             "accountedPeak",
         ]);
     const result = summarize([begin, end]);
-    assert.equal(result.sampleCount, 3);
-    assert.equal(result.sampledPeakRssBytes, 4096);
+    assert.equal(result.sampleCount, 1);
+    assert.equal(result.sampledPeakRssBytes, 3072);
     assert.equal(result.events.accountedPeak, 99);
     const missed = summarize([begin, end], [samples[0], samples[4]]);
     assert.equal(missed.sampleCount, 0);
     assert.equal(missed.sampledPeakRssBytes, null);
     assert.equal(missed.events.accountedPeak, 99);
+    for (const at of [10, 11, 15]) {
+        const boundary = summarize(
+            [begin, { ...end, at }],
+            [
+                { at: begin.at, rss: 1024 },
+                { at, rss: 2048 },
+                { startedAt: 10, at: 11, rss: 4096 },
+            ],
+        );
+        assert.equal(boundary.sampleCount, 0);
+        assert.equal(boundary.sampledPeakRssBytes, null);
+    }
     for (const markers of [
         [],
         [begin],
@@ -130,6 +143,74 @@ test("process peaks are independent from the same-child sampled RSS window", () 
         [begin, { ...end, at: null }],
     ])
         assert.throws(() => summarize(markers), /markers/);
+});
+
+test("Node phase events separate unavailable counters from measured zeros", () => {
+    const measure = (before, after, gc) =>
+        phaseMemory(
+            "parse",
+            {
+                markers: [
+                    { event: "begin", phase: "parse", at: 10 },
+                    {
+                        event: "end",
+                        phase: "parse",
+                        at: 15,
+                        node: { before, after, start: 1, finish: 6, gc },
+                    },
+                ],
+                samples: [],
+            },
+            [],
+        ).events;
+    const missing = measure(null, null, null);
+    assert.equal(missing.totalAllocatedBytes, null);
+    assert.equal(missing.gcCount, null);
+    assert.equal(missing.gcPauseMs, null);
+    assert.equal(measure(200, 150, []).totalAllocatedBytes, null);
+    assert.equal(measure(null, null, []).gcCount, 0);
+    assert.equal(measure(10, 15, null).totalAllocatedBytes, 5);
+    const zero = measure(123, 123, []);
+    assert.equal(zero.totalAllocatedBytes, 0);
+    assert.equal(zero.gcCount, 0);
+    assert.equal(zero.gcPauseMs, 0);
+    const measured = measure(2 ** 34, 2 ** 34 + 512, [
+        { startTime: 0.5, duration: 1 },
+        { startTime: 2, duration: 0.25 },
+        { startTime: 3, duration: 1.5 },
+        { startTime: 5, duration: 2 },
+        { startTime: 7, duration: 1 },
+    ]);
+    assert.equal(measured.totalAllocatedBytes, 512);
+    assert.equal(measured.gcCount, 2);
+    assert.equal(measured.gcPauseMs, 1.75);
+    assert.equal(measured.managedAllocations, null);
+    assert.equal(measured.temporaryAllocations, null);
+});
+
+test("Node probe drains delayed GC events and excludes verification", async () => {
+    const probe = new URL("./node-probe.mjs", import.meta.url);
+    const script = `
+        const { begin, end } = await import("${probe.href}");
+        globalThis.gc();
+        begin();
+        globalThis.rows = Array.from({ length: 1000 }, (_, i) => ({ i }));
+        globalThis.gc();
+        end();
+        globalThis.gc();
+    `;
+    const raw = await sampleProcess(
+        process.execPath,
+        ["--expose-gc", "--input-type=module", "-e", script],
+        { env: { JSON_PHASE: "generate" } },
+    );
+    const { events } = phaseMemory("generate", raw, []);
+    assert.ok(events.gcCount >= 1);
+    assert.ok(events.gcCount < raw.markers[1].node.gc.length);
+    assert.ok(events.gcPauseMs > 0);
+    if (getHeapStatistics().total_allocated_bytes === undefined)
+        assert.equal(events.totalAllocatedBytes, null);
+    else assert.ok(events.totalAllocatedBytes > 0);
 });
 
 test("a truncated marker leaves raw phase evidence on disk", async (t) => {

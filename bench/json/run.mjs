@@ -26,7 +26,12 @@ import {
 } from "../lib/measure.mjs";
 import { sha256 } from "../lib/json-memory.mjs";
 import { selectCases } from "./matrix.mjs";
-import { diagnostics, processMemory, productionEnv } from "./memory.mjs";
+import {
+    diagnosticPasses,
+    diagnostics,
+    processMemory,
+    productionEnv,
+} from "./memory.mjs";
 import { oracle } from "./oracle.mjs";
 
 const bench = join(root, "bench");
@@ -224,8 +229,8 @@ export async function runSelected(values) {
         memory: {
             peakRssBytes: "Linux GNU time %M (KiB × 1024), whole fresh process",
             sampledPeakRssBytes:
-                "Linux /proc VmRSS within diagnostic markers, lower bound",
-            events: "Nona reset/snapshot, counts and bytes, one operation per process",
+                "Linux /proc VmRSS reads strictly inside phase markers, lower bound",
+            events: "Separate one-operation processes for Node V8 allocation and GC events and Nona allocator counters",
             unavailable: null,
         },
         builds: {},
@@ -401,9 +406,7 @@ export async function runSelected(values) {
                 row.memory = processMemory(row.processes);
                 if (!diagnose) continue;
                 row.diagnostics = [];
-                for (const pass of rt === "nona"
-                    ? ["rss", "events"]
-                    : ["rss"]) {
+                for (const pass of diagnosticPasses(rt)) {
                     rmSync(output, { force: true });
                     sequence++;
                     current = {

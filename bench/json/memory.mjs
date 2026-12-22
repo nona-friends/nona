@@ -22,10 +22,18 @@ export function processMemory(processes) {
     };
 }
 
-// Only fields populated by reset (1) and snapshot (0). The zeros in census
-// and collection slots have no meaning in this pass. All sizes are bytes.
+export function diagnosticPasses(rt) {
+    return rt === "node" || rt === "nona" ? ["rss", "events"] : ["rss"];
+}
+
+// For Nona use only fields populated by reset (1) and snapshot (0). The zeros
+// in census and collection slots have no meaning here. All sizes are bytes.
 // See bench/README.md, "Interpreting the storage counters".
 const eventFields = {
+    totalAllocatedBytes:
+        "Node V8 isolate cumulative allocated byte delta across the operation",
+    gcCount: "Node perf_hooks GC events wholly inside the operation",
+    gcPauseMs: "Sum of those Node GC event durations in milliseconds",
     managedAllocations: "Managed allocation count during the phase",
     managedRequestedTotal:
         "Cumulative managed payload bytes requested during the phase",
@@ -63,7 +71,7 @@ const eventFields = {
         "Unmarked chunk payload bytes awaiting lazy sweep at end",
 };
 
-export function decodeEvents(fields, words) {
+export function decodeEvents(fields, words, node) {
     const values = new Map();
     if (words != null) {
         if (
@@ -79,6 +87,41 @@ export function decodeEvents(fields, words) {
             values.set(field, value);
         }
     }
+    if (node) {
+        const { before, after, start, finish, gc } = node;
+        if (
+            Number.isSafeInteger(before) &&
+            Number.isSafeInteger(after) &&
+            before >= 0 &&
+            after >= before
+        )
+            values.set("totalAllocatedBytes", after - before);
+        if (gc !== null) {
+            if (
+                !Array.isArray(gc) ||
+                !Number.isFinite(start) ||
+                !Number.isFinite(finish) ||
+                finish < start
+            )
+                throw new Error("Invalid Node GC diagnostic window");
+            let count = 0;
+            let ms = 0;
+            for (const { startTime, duration } of gc) {
+                if (
+                    !Number.isFinite(startTime) ||
+                    !Number.isFinite(duration) ||
+                    duration < 0
+                )
+                    throw new Error("Invalid Node GC diagnostic entry");
+                if (startTime >= start && startTime + duration <= finish) {
+                    count++;
+                    ms += duration;
+                }
+            }
+            values.set("gcCount", count);
+            values.set("gcPauseMs", ms);
+        }
+    }
     return {
         ...Object.fromEntries(
             Object.keys(eventFields).map((k) => [k, values.get(k) ?? null]),
@@ -88,9 +131,6 @@ export function decodeEvents(fields, words) {
         // profiling protocol in this checkout.
         retainedBytes: null,
         temporaryAllocations: null,
-        totalAllocatedBytes: null,
-        gcCount: null,
-        gcPauseMs: null,
         allocationProfile: null,
     };
 }
@@ -108,13 +148,17 @@ export function phaseMemory(phase, { markers, samples, intervalMs }, fields) {
         begin.at > end.at
     )
         throw new Error("Invalid memory markers for " + phase);
-    // Same-process /proc samples only. A short phase can fall between polls.
+    // Require the whole read to fall strictly inside the phase. Millisecond
+    // timestamps cannot order a boundary poll relative to the operation.
     let sampledPeakRssBytes = null;
     let sampleCount = 0;
-    for (const { at, rss } of samples) {
+    for (const { at, startedAt = at, rss } of samples) {
         if (
-            at >= begin.at &&
-            at <= end.at &&
+            Number.isSafeInteger(startedAt) &&
+            Number.isSafeInteger(at) &&
+            begin.at < startedAt &&
+            startedAt <= at &&
+            at < end.at &&
             Number.isSafeInteger(rss) &&
             rss > 0
         ) {
@@ -126,7 +170,7 @@ export function phaseMemory(phase, { markers, samples, intervalMs }, fields) {
         intervalMs,
         sampleCount,
         sampledPeakRssBytes,
-        events: decodeEvents(fields, end.words),
+        events: decodeEvents(fields, end.words, end.node),
     };
 }
 
@@ -140,9 +184,10 @@ function instrument(source, anchor, replacement, count = 1) {
     return parts.join(replacement);
 }
 
-function prepare(dir) {
+function prepare(dir, probe) {
     mkdirSync(dir);
-    for (const file of ["fixtures", "probe", "worker", "native"])
+    copyFileSync(new URL(probe, import.meta.url), join(dir, "probe.mjs"));
+    for (const file of ["fixtures", "worker", "native"])
         copyFileSync(
             new URL(file + ".mjs", import.meta.url),
             join(dir, file + ".mjs"),
@@ -184,7 +229,10 @@ function prepare(dir) {
 
 export async function diagnostics(out, cwd, report) {
     const dir = join(out, "diagnostics");
-    prepare(dir);
+    prepare(dir, "probe.mjs");
+    const nodeDir = join(dir, "node-events");
+    if (report.config.runtimes.includes("node"))
+        prepare(nodeDir, "node-probe.mjs");
     const fields = report.config.runtimes.includes("nona")
         ? (await import("../../dist/src/runtime/memory-diagnostics.js"))
               .memoryDiagnosticFields
@@ -193,9 +241,10 @@ export async function diagnostics(out, cwd, report) {
     report.diagnostics = { fields, eventFields, builds };
     return async function sample({ rt, script, phase, pass, evidence }, env) {
         const file = script.slice("json/".length);
-        const source = join(dir, file);
         const key = pass + "-" + file;
         const events = pass === "events";
+        const nodeEvents = rt === "node" && events;
+        const source = join(nodeEvents ? nodeDir : dir, file);
         if (rt === "nona" && !builds[key]) {
             const build = buildNona(source, join(dir, key + ".bin" + exe), {
                 module: true,
@@ -214,6 +263,8 @@ export async function diagnostics(out, cwd, report) {
             env: { ...env, JSON_WORDS: String(fields.length * 2) },
             evidencePath: join(out, evidence),
         });
+        if (nodeEvents && !raw.markers[1]?.node)
+            throw new Error("Missing Node diagnostic evidence for " + phase);
         return {
             stdout: raw.stdout.trim(),
             ...phaseMemory(phase, raw, fields),

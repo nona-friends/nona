@@ -69,7 +69,7 @@ export function render(report) {
             }),
         ),
         "## Memory",
-        "Whole-process peak RSS uses fresh timing processes. Phase RSS is a sampled lower bound from a separate diagnostic process. Copy and capacity counters come from a separate Nona allocation probe. All sizes are bytes.",
+        "Whole-process peak RSS uses fresh timing processes. Phase RSS is a sampled lower bound from a separate diagnostic process. Separate event probes measure V8 isolate allocation deltas and GC event durations on Node, and managed allocation, copy and capacity counters on Nona. All sizes are bytes.",
         mdTable(
             [
                 "Case",
@@ -78,6 +78,9 @@ export function render(report) {
                 "Peak RSS (Q1–Q3)",
                 "RSS n",
                 "Phase RSS",
+                "V8 allocated",
+                "GC events",
+                "GC duration (ms)",
                 "Managed allocations",
                 "Managed requested",
                 "Growth copies",
@@ -96,6 +99,9 @@ export function render(report) {
                         fmtSpread(row.peakRssBytes),
                         row.peakRssBytes?.n ?? 0,
                         row.phaseMemory?.sampledPeakRssBytes,
+                        e?.totalAllocatedBytes,
+                        e?.gcCount,
+                        fmt(e?.gcPauseMs),
                         e?.managedAllocations,
                         e?.managedRequestedTotal,
                         e?.builderCopied,
@@ -120,6 +126,7 @@ export function render(report) {
         );
     lines.push(
         "## Advisory regression rules",
+        "Compare downloaded summaries offline with `node bench/json/compare.mjs baseline.json current.json [first-candidate.json]`.",
         `Compare matching timing and process RSS medians with at least ${rules.minProcesses} independent samples per side. Skip missing or zero medians and flag either IQR above ${100 * rules.maxRelativeIqr}% of its median as noisy. An increase must reach ${100 * rules.minIncrease}% and exceed ${rules.noiseMultiplier} times the larger IQR. Require the same finding in ${rules.confirmations} independent candidate runs at the same commit against the same baseline. Use \`--baseline previous/json.json\` and add \`--confirm first/json.json\` on the repeat. Findings do not affect validation or exit status.`,
     );
     if (comparison)

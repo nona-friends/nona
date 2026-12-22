@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import {
@@ -93,6 +93,18 @@ function evidence(time = 10) {
                     verification: expected,
                     events: decodeEvents(["builderCopied"], [0, 0]),
                 });
+            if (rt === "node")
+                row.diagnostics.push({
+                    pass: "events",
+                    verification: expected,
+                    events: decodeEvents([], null, {
+                        before: 100,
+                        after: 420,
+                        start: 1,
+                        finish: 2,
+                        gc: [],
+                    }),
+                });
         }
     }
     for (const { script, scale, keys } of controls(config.mode)) {
@@ -153,6 +165,12 @@ test("summarize per-process medians, retain separate cold, memory and equivalent
     assert.equal(result.phaseMemory.events.builderCopied, 0);
     assert.equal(result.phaseMemory.events.finalCopied, null);
     assert.equal(result.phaseMemory.events.gcCount, null);
+    const node = find(r, "stringify", "node").phaseMemory.events;
+    assert.equal(node.totalAllocatedBytes, 320);
+    assert.equal(node.gcCount, 0);
+    assert.equal(node.gcPauseMs, 0);
+    assert.equal(find(r, "stringify", "bun").phaseMemory.events, null);
+    assert.match(render(r), /\| 320 \| 0 \| 0 \|/);
     assert.match(render(r), /Growth copies/);
 });
 
@@ -176,6 +194,7 @@ test("missing, failed, duplicate and mismatched evidence cannot support comparis
         (d) => find(d, "write").processes.fill(find(d, "write").processes[0]),
         (d) => (find(d, "read").verification.outputSha256 = "wrong"),
         (d) => find(d, "direct").diagnostics.pop(),
+        (d) => find(d, "read", "node").diagnostics.pop(),
     ]) {
         const data = evidence();
         damage(data);
@@ -318,4 +337,31 @@ test("confirmation requires an independent matching candidate at the same commit
         status(base, second, report("fast", unchanged)),
         "needs-repeat",
     );
+});
+
+test("offline comparison accepts downloaded reports without raw directories", (t) => {
+    const dir = mkdtempSync(join(root, "bench", "json-compare-"));
+    t.after(() => rmSync(dir, { recursive: true, force: true }));
+    const reports = [
+        report("baseline"),
+        report("second", evidence(12)),
+        report("first", evidence(12)),
+    ];
+    const files = reports.map((r, i) => {
+        const file = join(dir, i + ".json");
+        writeFileSync(file, JSON.stringify(r));
+        return file;
+    });
+    for (const n of [2, 3]) {
+        const child = spawnSync(
+            process.execPath,
+            [join(root, "bench/json/compare.mjs"), ...files.slice(0, n)],
+            { cwd: dir, encoding: "utf8" },
+        );
+        assert.equal(child.status, 0, child.stderr);
+        assert.deepEqual(
+            JSON.parse(child.stdout),
+            compareReports(...reports.slice(0, n)),
+        );
+    }
 });
