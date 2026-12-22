@@ -1,0 +1,148 @@
+name: Issue 714 string profiles
+on:
+    # Profile the existing branch on publication without a duplicate PR trigger.
+    push:
+        branches: ["nona/issue-714"]
+        paths:
+            - "bench/diagnostics/**"
+            - "scripts/string-profile*.mjs"
+            - "scripts/profile-runtime.mjs"
+            - ".github/workflows/string-profile.yml"
+            - "src/**"
+    workflow_dispatch:
+permissions:
+    contents: read
+concurrency:
+    group: string-profile-${{ github.ref }}
+    cancel-in-progress: true
+jobs:
+    profile:
+        if: >-
+            github.repository == 'nona-friends/nona' && github.repository_id == '1386264067' &&
+            github.actor == '40oleg' && github.ref == 'refs/heads/nona/issue-714'
+        runs-on: ubuntu-24.04
+        timeout-minutes: 180
+        env:
+            UV_THREADPOOL_SIZE: "1"
+            OMP_NUM_THREADS: "1"
+        steps:
+            - uses: actions/checkout@v4
+              with:
+                  ref: ${{ github.sha }}
+                  path: candidate
+                  persist-credentials: false
+            - uses: actions/checkout@v4
+              with:
+                  ref: f7839e01ce0512689c2cb5dd7b576f01d5ac5e7c
+                  path: baseline
+                  persist-credentials: false
+            - uses: actions/setup-node@v4
+              with:
+                  node-version: "26.9.0"
+            - name: Install bounded profiling tools
+              run: sudo apt-get update && sudo apt-get install -y --no-install-recommends qemu-user binutils time
+            - name: Build baseline compiler
+              working-directory: baseline
+              run: |
+                  npm ci --no-audit --no-fund
+                  npm run build
+            - name: Build and check diagnostic harness
+              working-directory: candidate
+              run: |
+                  npm ci --no-audit --no-fund
+                  npm run build
+                  node --test --test-concurrency=1 dist/tests/string-profile.test.js dist/tests/suites.test.js
+                  node bench/real/fetch.mjs
+            - name: Measure baseline, candidate and Node on this runner
+              working-directory: candidate
+              run: node scripts/string-profile.mjs --baseline-root ../baseline --out work/string-profile --runs 10
+            - uses: actions/upload-artifact@v4
+              id: evidence
+              if: always()
+              with:
+                  name: string-profile-${{ github.run_id }}-${{ github.run_attempt }}
+                  path: candidate/work/string-profile/
+                  if-no-files-found: error
+                  retention-days: 30
+            - name: Link raw measurements
+              if: always()
+              env:
+                  ARTIFACT_URL: ${{ steps.evidence.outputs.artifact-url }}
+                  ARTIFACT_ID: ${{ steps.evidence.outputs.artifact-id }}
+                  ARTIFACT_DIGEST: ${{ steps.evidence.outputs.artifact-digest }}
+              run: |
+                  if test -f candidate/work/string-profile/report.md; then
+                    cat candidate/work/string-profile/report.md >> "$GITHUB_STEP_SUMMARY"
+                  fi
+                  if test -f candidate/work/string-profile/comparison.md; then
+                    cat candidate/work/string-profile/comparison.md >> "$GITHUB_STEP_SUMMARY"
+                  fi
+                  printf '\n[Raw string profile artifact](%s)\n' "$ARTIFACT_URL" >> "$GITHUB_STEP_SUMMARY"
+                  printf '\nArtifact ID: %s; SHA-256: %s\n' "$ARTIFACT_ID" "$ARTIFACT_DIGEST" >> "$GITHUB_STEP_SUMMARY"
+    regressions:
+        # Correctness uses its own checkout and does not consume timing artifacts.
+        if: >-
+            github.repository == 'nona-friends/nona' && github.repository_id == '1386264067' &&
+            github.actor == '40oleg' && github.ref == 'refs/heads/nona/issue-714'
+        runs-on: ${{ matrix.os }}
+        timeout-minutes: 120
+        strategy:
+            fail-fast: false
+            max-parallel: 1
+            matrix:
+                os: [ubuntu-24.04, windows-latest]
+        env:
+            UV_THREADPOOL_SIZE: "1"
+            OMP_NUM_THREADS: "1"
+            TEST262_JOBS: "1"
+            NONA_GC_STRESS: "on"
+        steps:
+            - uses: actions/checkout@v4
+              with:
+                  ref: ${{ github.sha }}
+                  persist-credentials: false
+            - uses: actions/setup-node@v4
+              with:
+                  node-version: "26.9.0"
+            - run: npm ci --no-audit --no-fund
+            - run: npm run build
+            - name: Check string semantics with serial GC-stress oracles
+              shell: bash
+              run: |
+                  mkdir -p work
+                  set -o pipefail
+                  node --test --test-concurrency=1 dist/tests/string-builtins.test.js dist/tests/string-replace.test.js dist/tests/regexp-replace.test.js dist/tests/string-replace-all.test.js dist/tests/string-profile.test.js dist/tests/suites.test.js 2>&1 | tee work/string-regressions.log
+            - name: Compare program behavior with Node
+              if: runner.os == 'Windows'
+              run: npm run compare
+            - name: Compare Linux program behavior with Node
+              if: runner.os == 'Linux'
+              run: npm run compare:linux
+            - uses: actions/checkout@v4
+              with:
+                  repository: tc39/test262
+                  ref: 7ab7fafa0003f73fc85c1b95d88094d33f7eb8bd
+                  path: work/test262
+                  sparse-checkout: |
+                      harness
+                      test/built-ins/String/prototype/toLowerCase
+                      test/built-ins/String/prototype/toUpperCase
+                      test/built-ins/String/prototype/replace
+                      test/built-ins/String/prototype/replaceAll
+                      test/built-ins/RegExp/prototype/Symbol.replace
+            - name: Check relevant Test262 directories serially
+              shell: bash
+              run: |
+                  for suite in built-ins/String/prototype/toLowerCase built-ins/String/prototype/toUpperCase built-ins/String/prototype/replace built-ins/String/prototype/replaceAll built-ins/RegExp/prototype/Symbol.replace; do
+                    TEST262_REPORT="work/test262-${suite//\//-}.json" node scripts/test262-smoke.mjs "$suite" || exit 1
+                  done
+            - uses: actions/upload-artifact@v4
+              if: always()
+              with:
+                  name: string-regressions-${{ matrix.os }}-${{ github.run_id }}-${{ github.run_attempt }}
+                  path: |
+                      work/string-regressions.log
+                      work/test262-*.json
+                      work/compat-report.json
+                      work/linux-compat-report.json
+                  if-no-files-found: error

@@ -98,6 +98,8 @@ export function generate(
         link?: RuntimeLink;
         baseCache?: BaseImageCache;
         callStats?: boolean;
+        gcProfile?: string;
+        gcProfileSource?: string;
         coverage?: CoverageOptions;
         listing?: boolean;
     } = {},
@@ -199,6 +201,8 @@ function generateImage(
         link?: RuntimeLink;
         baseCache?: BaseImageCache;
         callStats?: boolean;
+        gcProfile?: string;
+        gcProfileSource?: string;
         coverage?: CoverageOptions;
         listing?: boolean;
     } = {},
@@ -220,6 +224,7 @@ function generateImage(
         prelude: hasPrelude,
         rejectionPolicy,
         gcStress: !!options.gcStress,
+        gcProfile: options.gcProfile ?? null,
         realms,
         regexpLink,
         unicodeNormalization: link.unicodeNormalization,
@@ -301,6 +306,7 @@ function generateImage(
             realms,
             unicodeNormalization: link.unicodeNormalization,
             float16: link.float16,
+            gcProfile: options.gcProfile,
         });
         fragments = [...runtime.fragments];
         functions = [...runtime.functions];
@@ -514,7 +520,7 @@ function generateImage(
             savedRegisters,
         });
     }
-    function emitFunction(fn: FunctionIR): void {
+    function emitFunction(fn: FunctionIR, profileIndex = -1): void {
         recordName(fn);
         // Only the linker-owned builtin module body captures these primitives.
         // Load the original callable directly: no global property exists before
@@ -527,6 +533,12 @@ function generateImage(
                 literal,
                 constantValue,
                 sourceRange,
+                gcProfileSite:
+                    options.gcProfile !== undefined
+                        ? profileIndex >= 0 && profileIndex < 2048
+                            ? 2048 + profileIndex
+                            : 0
+                        : undefined,
                 finish,
                 options,
                 sourceName:
@@ -559,7 +571,7 @@ function generateImage(
     if (options.listing) {
         setAssemblyListing(true);
         try {
-            module.functions.forEach((fn) => emitFunction(fn));
+            module.functions.forEach((fn, index) => emitFunction(fn, index));
         } finally {
             setAssemblyListing(false);
         }
@@ -570,7 +582,7 @@ function generateImage(
                 return renderListing(fn.id, f.bytes, f.listing ?? []);
             })
             .join("\n");
-    } else module.functions.forEach((fn) => emitFunction(fn));
+    } else module.functions.forEach((fn, index) => emitFunction(fn, index));
     // Per-realm addresses of the code and intrinsics realmFunction uses.
     for (const symbol of realmCodeTables)
         fragments.push({
@@ -719,7 +731,20 @@ function generateImage(
     // memory/vector helpers bind directly to original code in the image.
     const hostFfi =
         hasPrelude && linked.includes("process")
-            ? processHostDeclarations(currentNativeTarget() ?? "win32-x64")
+            ? processHostDeclarations(currentNativeTarget() ?? "win32-x64").map(
+                  (host) =>
+                      options.gcProfile !== undefined &&
+                      ["ExitProcess", "sys_exit"].includes(host.name)
+                          ? {
+                                ...host,
+                                declaration: {
+                                    ...host.declaration,
+                                    dll: "nona.internal",
+                                    name: "gcProfileExit",
+                                },
+                            }
+                          : host,
+              )
             : [];
     if (module.ffi?.length || hostFfi.length) {
         const ffi = emitFfi(module.ffi ?? []).bundle;
@@ -732,9 +757,13 @@ function generateImage(
             hostFfi.map((h) => h.declaration),
             { prefix: "hostffi", support: false },
         ).bundle;
-        const internal = hostFfi.filter(
-            (h) => h.declaration.dll === "nona.internal",
-        );
+        const internal = [
+            ...new Map(
+                hostFfi
+                    .filter((h) => h.declaration.dll === "nona.internal")
+                    .map((h) => [ffiImportSymbol(h.declaration), h]),
+            ).values(),
+        ];
         const internalSymbols = new Set(
             internal.map(
                 (h) => "hostffi" + ffiImportSymbol(h.declaration).slice(3),
@@ -891,9 +920,7 @@ function generateImage(
     if (regexpEngine) {
         // First-unit scan of the RegExp engine (#258), captured and removed by the prelude.
         hostGlobal("__nonaRegexpScan", "rt.regexpScan.code", 3);
-        // Both functions are private to the engine. Attach the digit fast path
-        // to the existing static callable to avoid a second global property
-        // and a second captured property at program startup.
+        // Keep the engine helpers on one captured static callable.
         const helpers = new RuntimeBuilder();
         helpers.bundle.fragments = fragments;
         prependFunctionBuiltin(
@@ -901,6 +928,41 @@ function generateImage(
             "rt.regexpDigitExec",
             "digitExec",
             7,
+            "host.__nonaRegexpScan.fn",
+        );
+        prependFunctionBuiltin(
+            helpers,
+            "rt.regexpAscii",
+            "ascii",
+            1,
+            "host.__nonaRegexpScan.fn",
+        );
+        prependFunctionBuiltin(
+            helpers,
+            "rt.regexpCollectable",
+            "collectable",
+            2,
+            "host.__nonaRegexpScan.fn",
+        );
+        prependFunctionBuiltin(
+            helpers,
+            "rt.regexpReplaceMiss",
+            "replaceMiss",
+            2,
+            "host.__nonaRegexpScan.fn",
+        );
+        prependFunctionBuiltin(
+            helpers,
+            "rt.regexpChoice",
+            "choice",
+            2,
+            "host.__nonaRegexpScan.fn",
+        );
+        prependFunctionBuiltin(
+            helpers,
+            "rt.regexpMatchSlot",
+            "matchSlot",
+            3,
             "host.__nonaRegexpScan.fn",
         );
     }
@@ -1199,6 +1261,41 @@ function generateImage(
         entry.add("rsp", entryFrame);
         entry.ret();
         finish(entry, "entry", entryFrame, p);
+    }
+    if (options.gcProfile !== undefined) {
+        const sites = module.functions.slice(0, 2048).map((fn, index) => ({
+            id: 2048 + index,
+            function: fn.id,
+            source: fn.source
+                ? {
+                      ...fn.source,
+                      path:
+                          module.scripts?.[fn.source.script] ||
+                          (fn.source.script === 0
+                              ? options.gcProfileSource
+                              : null) ||
+                          null,
+                  }
+                : null,
+        }));
+        const json = new TextEncoder().encode(JSON.stringify(sites));
+        const record = new Uint8Array(8 + json.length);
+        new DataView(record.buffer).setBigUint64(0, BigInt(json.length), true);
+        record.set(json, 8);
+        const metadata = fragments.find(
+            (f) => f.name === "rt.gcProfileSources",
+        )!;
+        metadata.bytes = record;
+        const size = fragments
+            .filter(
+                (f) =>
+                    f.section !== ".text" && f.name.startsWith("rt.gcProfile"),
+            )
+            .reduce((n, f) => n + f.bytes.length, 0);
+        new DataView(
+            fragments.find((f) => f.name === "rt.gcProfileMetadataBytes")!.bytes
+                .buffer,
+        ).setBigUint64(0, BigInt(size), true);
     }
     return {
         fragments,

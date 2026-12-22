@@ -6,6 +6,28 @@ import { compileToIR } from "../src/compiler.js";
 import { generate } from "../src/backend/x64/codegen.js";
 import { FrameDescriptor } from "../src/runtime/frame-layout.js";
 
+import { enterFrameStub } from "../src/runtime/prologue.js";
+
+test("wide frame stubs keep page and clearing boundaries (#800)", () => {
+    for (const receiver of [false, true]) {
+        const base = receiver ? "rt.enterFrame" : "rt.enterFrameLean";
+        for (let n = 5; n <= 8; ++n) {
+            assert.equal(enterFrameStub(n, n, 4080, receiver), base + n);
+            assert.equal(enterFrameStub(n, n + 1, 4080, receiver), base);
+            assert.equal(enterFrameStub(n, n, 4096, receiver), base);
+        }
+        assert.equal(enterFrameStub(9, 9, 512, receiver), base);
+    }
+});
+
+test("wide calls preserve missing and extra arguments and this (#800)", () => {
+    agree(`
+function f(a,b,c,d,e,f,g) { return [a,b,c,d,e,f,g]; }
+const o = { x: 42, m(a,b,c,d,e,f,g,h) { return [this.x,a,b,c,d,e,f,g,h,arguments.length,arguments[8]]; } };
+console.log(JSON.stringify([f(1,2),f(1,2,3,4,5,6,7,8),o.m(1,2),o.m(1,2,3,4,5,6,7,8),o.m(1,2,3,4,5,6,7,8,9)]));
+`);
+});
+
 // Issue #167: every compiled function starts with `lea r10,[descriptor]; call
 // rt.enterFrame` instead of an inline prologue, and the safepoint at the start
 // of a block tests one flag (rt.gcNeeded) that the allocator raises.
@@ -14,6 +36,37 @@ const agree = (source: string, gcStress = true) => {
     assert.equal(run.status, 0, run.stderr);
     assert.equal(run.stdout, runOracle(source).stdout);
 };
+
+test("inlined method wrappers preserve 15/16/17 argument calls and tail fallbacks (#716)", () => {
+    const source = [15, 16, 17]
+        .map((arity) => {
+            const params = Array.from({ length: arity - 1 }, (_, i) => `p${i}`);
+            return `class A${arity} {
+            go(n,${params.join(",")}) { if(n===0)return this.v+${params.join("+")}; return this.go(n-1,${params.join(",")}); }
+            wrap(n,${params.join(",")}) { return this.go(n,${params.join(",")}); }
+        }
+        const a${arity}=new A${arity}();a${arity}.v=${arity};
+        console.log(a${arity}.wrap(80,${params.map((_, i) => i + 1).join(",")}));`;
+        })
+        .join("\n");
+    const ir = compileToIR(source);
+    const wrappers = ir.functions
+        .flatMap((f) => f.blocks.flatMap((b) => b.operations))
+        .filter((op) => op.kind === "newFunction" && op.methodKey === "wrap");
+    const targets = ir.functions
+        .find((f) => f.id === "js.main")!
+        .blocks.flatMap((b) => b.operations)
+        .filter((op) => op.kind === "isFunctionCode")
+        .map((op) => op.target);
+    assert.equal(wrappers.length, 3);
+    assert.ok(
+        wrappers.every(
+            (op) => op.kind === "newFunction" && targets.includes(op.target),
+        ),
+        "wrapper inline paths exist",
+    );
+    agree(source, false);
+});
 
 test("functions share one prologue stub and keep a short inline prologue", () => {
     const program = generate(
@@ -43,7 +96,7 @@ test("functions share one prologue stub and keep a short inline prologue", () =>
         // the lean variants for functions that read no this (#47).
         assert.ok(
             fragment.fixups.some((f) =>
-                /^rt\.enterFrame(Lean)?[0-4]?$/.test(f.target),
+                /^rt\.enterFrame(Lean)?[0-8]?$/.test(f.target),
             ),
             fragment.name + " calls the stub",
         );

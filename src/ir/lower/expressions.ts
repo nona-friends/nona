@@ -764,6 +764,11 @@ export abstract class ExpressionLowerer extends ControlLowerer {
                               this.bound.functionNodes.get(p.value)!,
                               functionName,
                               dest,
+                              !p.accessor &&
+                                  p.key.kind === "Literal" &&
+                                  typeof p.key.value === "string"
+                                  ? p.key.value
+                                  : undefined,
                           )
                         : this.expression(
                               p.value,

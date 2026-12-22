@@ -260,6 +260,14 @@ export function emitSharedArrayBuffer(b: RuntimeBuilder): void {
             a.callImport("HeapAlloc");
             a.test("rax", "rax");
             failIf(a, "e");
+            if (b.gcProfile) {
+                a.load("r10", slot(112));
+                a.atomicXadd({ rip: "rt.gcProfileSharedCapacity" }, "r10", 64);
+                a.load("r10", slot(112));
+                a.addMemory("r10", slot(120));
+                a.add("r10", 8);
+                a.atomicXadd({ rip: "rt.gcProfileSharedBytes" }, "r10", 64);
+            }
             a.load("r10", slot(120));
             a.add("rax", "r10");
             a.store(slot(64), "rax");

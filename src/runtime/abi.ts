@@ -17,6 +17,7 @@ export interface RuntimeRequest {
     realms?: number;
     /** Link the normalization tables (default true). */ unicodeNormalization?: boolean;
     /** Link the half-precision built-ins (default true). */ float16?: boolean;
+    /** Write bounded collection diagnostics at process exit. */ gcProfile?: string;
 }
 export interface RuntimeBundle {
     fragments: NamedFragment[];
@@ -68,10 +69,26 @@ export class RuntimeBuilder {
     /** The float16 part is linked: Float16Array (element type 12) exists. */
     float16 = true;
     propertyCache: ReadCacheOptions = {};
+    gcProfile = false;
+    readonly gcProfileSites = new Map<string, number>();
+    private profileAssembler(a: Assembler, name: string): void {
+        if (!this.gcProfile) return;
+        a.allocationProfileSite = () => {
+            const previous = this.gcProfileSites.get(name);
+            if (previous !== undefined) return previous;
+            const id =
+                this.gcProfileSites.size < 2047
+                    ? this.gcProfileSites.size + 1
+                    : 0;
+            this.gcProfileSites.set(name, id);
+            return id;
+        };
+    }
     /** Private benchmark build; absent from production machine code. */
     memoryDiagnostics = memoryDiagnosticsEnabled();
     private assembler(name: string): Assembler {
         const a = createAssembler(name);
+        this.profileAssembler(a, name);
         if (this.memoryDiagnostics && !name.startsWith("rt.memdiag")) {
             const callImport = a.callImport.bind(a);
             a.callImport = (symbol: string) => {
@@ -129,6 +146,24 @@ export class RuntimeBuilder {
     }
 }
 export const slot = (disp: number) => ({ base: "rsp" as const, disp });
+
+/** Compose native exit writers; neither writer may allocate or change exit status. */
+export function appendExitHook(bundle: RuntimeBundle, target: string): void {
+    const hook = bundle.fragments.find((f) => f.name === "rt.exitHook")!;
+    const previous = hook.fixups[0]?.target;
+    if (previous) {
+        const b = new RuntimeBuilder();
+        const chain = target + ".exitChain";
+        b.fn(chain, 40, (a) => {
+            a.call(previous);
+            a.call(target);
+        });
+        bundle.fragments.push(...b.bundle.fragments);
+        bundle.functions.push(...b.bundle.functions);
+        target = chain;
+    }
+    hook.fixups = [{ offset: 0, kind: "va64", target, addend: 0 }];
+}
 /** Conditional failure keeps the caller's aligned frame and unwind chain. */
 export function failIf(
     a: Assembler,
