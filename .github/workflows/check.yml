@@ -104,17 +104,15 @@ jobs:
               run: node --test --test-concurrency=1 dist/tests/dns.test.js dist/tests/net.test.js dist/tests/net-send-source.test.js
     npm-compatibility:
         # Clean pinned installs and standalone native images on the two x64 hosts.
-        name: npm compatibility (${{ matrix.target }})
+        name: npm compatibility (${{ matrix.os }})
         runs-on: ${{ matrix.os }}
         timeout-minutes: 85
+        env:
+            NONA_NPM_COMPAT_TARGET: ${{ matrix.os == 'ubuntu-latest' && 'linux-x64' || 'win32-x64' }}
         strategy:
             fail-fast: false
             matrix:
-                include:
-                    - os: ubuntu-latest
-                      target: linux-x64
-                    - os: windows-latest
-                      target: win32-x64
+                os: [ubuntu-latest, windows-latest]
         steps:
             - uses: actions/checkout@v4
             - name: Verify GitHub-hosted x64 runner
@@ -137,12 +135,11 @@ jobs:
               env:
                   RUNNER_ENVIRONMENT: ${{ runner.environment }}
                   NONA_NPM_COMPAT_SETUP: ${{ job.status }}
-                  NONA_NPM_COMPAT_TARGET: ${{ matrix.target }}
                   NONA_NPM_COMPAT_REPORT_DIR: work/npm-compatibility-evidence
             - uses: actions/upload-artifact@v4
               if: always()
               with:
-                  name: npm-compatibility-${{ matrix.target }}
+                  name: npm-compatibility-${{ env.NONA_NPM_COMPAT_TARGET }}
                   path: work/npm-compatibility-evidence/
                   if-no-files-found: error
     postgres:

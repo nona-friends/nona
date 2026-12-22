@@ -502,8 +502,22 @@ test("npm compatibility reports are required on both hosted x64 check routes", (
     assert.match(suites, /check:\s+uses: \.\/\.github\/workflows\/check\.yml/);
     assert.match(caller, /uses: \.\/\.github\/workflows\/pr-suites\.yml/);
     assert.doesNotMatch(job, /^        if:|continue-on-error|self-hosted/m);
-    assert.match(job, /os: ubuntu-latest\s+target: linux-x64/);
-    assert.match(job, /os: windows-latest\s+target: win32-x64/);
+    assert.match(job, /^        runs-on: \$\{\{ matrix\.os \}\}$/m);
+    assert.match(
+        job,
+        /^                os: \[ubuntu-latest, windows-latest\]$/m,
+    );
+    assert.doesNotMatch(job, /^\s+(?:include|exclude):|matrix\.target/m);
+    assert.ok(
+        job.includes(
+            "NONA_NPM_COMPAT_TARGET: ${{ matrix.os == 'ubuntu-latest' && 'linux-x64' || 'win32-x64' }}",
+        ),
+    );
+    assert.ok(
+        job.includes(
+            "name: npm-compatibility-${{ env.NONA_NPM_COMPAT_TARGET }}",
+        ),
+    );
     assert.match(job, /test '\$\{\{ runner.environment \}\}' = github-hosted/);
     assert.match(job, /node-version: \$\{\{ env.NODE_VERSION \}\}/);
     assert.match(job, /if: always\(\)\s+run: node scripts\/npm-compat\.mjs\s/);
