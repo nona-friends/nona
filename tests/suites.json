@@ -45,6 +45,7 @@
                 "scalar-replacement-diagnostics",
                 "object-allocation-counter",
                 "liveness",
+                "liveness-boundaries",
                 "object-annexb",
                 "with",
                 "modules",
