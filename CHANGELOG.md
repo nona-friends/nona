@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## v0.39.0 — 2026-12-22
+
 - Extend fixed frame entry to functions with five through eight parameters
   and reduce compiler allocations while assigning stack slots and loading
   cached runtime images. Reduce cache misses when inherited property reads
@@ -60,9 +62,9 @@
   add native rooting, evaluation-order and unwind regressions on both x64 hosts
   ([#716](https://github.com/nona-friends/nona/issues/716), step 2).
 
-- Add focused call-cost benchmarks, serial hosted measurement jobs and bounded
+- Add focused call-cost benchmarks, paired hosted measurement jobs and bounded
   source-site lookup/guard traces, preserving the existing acceptance workloads.
-  Record the published baseline and pending focused attribution evidence
+  Record the published baseline and paired Linux and Windows results
   ([#716](https://github.com/nona-friends/nona/issues/716), step 1).
 
 - Add a hosted three-arm GC profiling benchmark for GC churn, json-big and
