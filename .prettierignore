@@ -25,6 +25,8 @@ bench/awfy/vendor/
 bench/results/
 # Generated #721 measurement evidence: retain the driver's exact report bytes.
 bench/promise-evidence/*.json
+# Generated #731 baseline reports: retain the hosted report bytes.
+bench/json/baselines/*.json
 # Written by scripts/snapshot-program-corpus.mjs
 programs/manifest.json
 programs/*/cases.json

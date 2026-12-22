@@ -142,6 +142,18 @@ export function parseOptions(args, extra = []) {
 function settings(values, installed) {
     const mode = values.mode ?? "smoke";
     let cases = selectCases(mode);
+    if (
+        mode !== "smoke" &&
+        !(
+            process.env.GITHUB_ACTIONS === "true" &&
+            process.env.RUNNER_ENVIRONMENT === "github-hosted" &&
+            process.platform === "linux" &&
+            process.arch === "x64"
+        )
+    )
+        throw new Error(
+            "Full JSON benchmarks require GitHub-hosted Linux x64; use --mode smoke locally",
+        );
     if (values.only !== undefined) {
         const ids = new Set(values.only.split(","));
         cases = cases.filter((c) => ids.has(c.id));

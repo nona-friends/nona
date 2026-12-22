@@ -367,10 +367,150 @@ node bench/report.mjs [--suite startup,corpus,micro,real,awfy,game,profile] [--r
 - `game`: the nine programs of `game/` with their sizes in `report.mjs`, whole-process time and md5 of stdout compared between runtimes; `fasta` output (N = 250 000) is generated once into `build/`.
 - `profile`: instruction counts and routine profiles of selected cases, Nona under QEMU (`scripts/profile-runtime.mjs`) and Node.js under callgrind (Linux x64; needs `qemu-x86_64`, `objdump` and `valgrind`).
 - `compiler` (opt-in): `node bench/report.mjs --suite compiler --compiler-config work/compiler/config.json --out work/compiler/report`. Prepare matching compilers and inputs with [the dedicated hosted workflow](../.github/workflows/compiler-benchmark.yml); the runner rejects reused result directories. This suite reports every build attempt and execution check separately, contributes no runtime ratios, and is excluded from the seven default suites.
+- `json` (opt-in): isolated JSON operations, cross-runtime verification, process RSS and optional phase diagnostics. See [the JSON benchmark protocol](#json-performance-and-memory-suite-731-opt-in).
 
 Every program prints or produces something that is compared between runtimes (the `check` value of the scripts' JSON line, the verified result of the Are-We-Fast-Yet harness, the md5 of stdout for whole programs); a mismatch or a program Nona cannot build is listed under the table, never dropped.
 
 Third-party code is not kept in the repository: `real/fetch.mjs` unpacks pinned npm packages into `real/vendor/`, `awfy/fetch.mjs` makes a sparse, shallow clone of [smarr/are-we-fast-yet](https://github.com/smarr/are-we-fast-yet) at a pinned commit into `awfy/vendor/` together with its `LICENSE.md` (MIT for the SOM-derived benchmarks, Sun's terms for Richards and DeltaBlue, Apache 2.0 for Havlak). The `game/` programs were written for this repository after the problem descriptions of the [Computer Language Benchmarks Game](https://benchmarksgame-team.pages.debian.net/benchmarksgame/) and are MIT like the rest of Nona; their outputs match the game's expected outputs for the sizes it publishes (n-body 1000, fannkuch-redux 7, spectral-norm 100, binary-trees 10, k-nucleotide and regex-redux on fasta 1000). N and INPUT come from the environment because Nona's `process.argv` has no script path.
+
+## JSON performance and memory suite (#731, opt-in)
+
+Build Nona from the source to be measured. Install Node.js and Bun to compare
+all three runtimes; the integrated report rejects an unavailable requested
+runtime. Use fresh output directories within the checkout.
+
+```sh
+npm ci
+npm run build
+node --test --test-concurrency=1 bench/json/*.test.mjs
+node bench/report.mjs --suite json --mode smoke --runtimes node,bun,nona --out work/json-smoke
+# Node and Nona only, with two small fixtures and phase probes:
+node bench/report.mjs --suite json --mode smoke --runtimes node,nona --only stringify.homogeneous.events.1000,parse.parsing.escaped-keys.128 --diagnostics --out work/json-focused
+node bench/json/verify.mjs work/json-focused
+```
+
+The [json-benchmark workflow](../.github/workflows/json-benchmark.yml) checks out
+the exact PR head or dispatched commit on GitHub-hosted Ubuntu 24.04 x64,
+installs pinned Node.js and Bun, builds Nona, runs focused tests and executes the
+following protocol sequentially. The initial PR from `nona/issue-731` activates
+the job automatically. Subsequent comparisons can use manual dispatch when the
+workflow is available on the default branch. Ordinary PRs skip the benchmark
+job. Extended and stress modes require GitHub-hosted Linux x64, including when
+using the runner directly. Run only the smoke mode locally.
+
+```sh
+# Hosted Linux x64 only, with GNU time available:
+node bench/report.mjs --suite json --mode extended --runtimes node,bun,nona --runs 5 --warmups 2 --iterations 5 --diagnostics --out work/json-extended
+node bench/json/verify.mjs work/json-extended
+```
+
+The workflow also supports manual `stress` mode for the million-record and
+200 MB cases. It runs this separate selection in place of extended mode and
+may require substantial memory. Both modes run the existing controls. All
+cases, phases and runtimes execute sequentially on one runner. Infrastructure
+contention may still affect timings.
+
+### Case matrix and controls
+
+The [matrix](json/matrix.mjs) specifies the deterministic seed (731), exact
+logical row counts and fixture variants. `--only` accepts comma-separated case
+IDs in the selected mode. Smoke uses distinct small case IDs. Extended includes
+smoke and the full non-stress matrix.
+
+| Group          | Workloads                                                                                   |
+| -------------- | ------------------------------------------------------------------------------------------- |
+| Homogeneous    | 1k/10k/100k rows, 2/6/32 properties, including the six-field event fixture from #731        |
+| Polymorphic    | 2/4/16 alternating shapes, seeded property order, missing/extra keys, mostly unique shapes  |
+| Shape boundary | 63/64/65 properties, uniform, alternating, or one changed key at the midpoint               |
+| Paired         | One long string versus 64 short fields per record, identical serialized byte counts         |
+| Strings        | ASCII short/long, Cyrillic, CJK, emoji, mixed Unicode, escaping, controls, lone surrogates  |
+| Numbers        | Small/large integers, floats, scientific notation, mixed records, telemetry and coordinates |
+| Nested         | Wide, deep object/array, mixed and shared acyclic references                                |
+| Generic        | Replacer function/array, toJSON, getters, pretty printing, dictionary objects               |
+| Parsing        | Repeated keys/sequences, unique sequences, escaped keys, numbers, nesting, reviver          |
+| Applications   | REST, database, logs, telemetry, video events, bounding boxes, configuration, HTTP          |
+| Memory         | Approximately 1/10/20/100 decimal MB, separate stringify and parse fixtures                 |
+
+The unchanged `11_json.mjs` (scale 0.1) and `real/json-big.mjs` (scale 1)
+retain the published release workload shapes as controls. Smoke uses scale
+0.0001 for each. Their original phase timings share a process and are kept
+separate from results for the isolated cases. The control checks the original
+byte length and checksum across runtimes, plus the entire file SHA-256 for
+`real/json-big.mjs`.
+
+### Measurement and correctness
+
+For each isolated case and supported phase, Node stages the input and computes
+the expected UTF-8 length and SHA-256 or the deterministic parsed-value
+checksum. Each runtime runs a separate one-operation verification process. A
+parse process reads the staged text before timing and does no prior stringify
+or parse. Each timing process prepares the fixture or input before the first
+operation (except for the dedicated generation/read phases). Timed operations
+exclude verification, fixture setup and console output. Read and write use
+separate staged bytes with ordinary filesystem caching; they measure synchronous
+I/O, without forcing cold disk caches or durable writes.
+
+With the extended protocol each phase has five fresh timing processes. Each
+contributes its first timed operation as a cold sample, discards two warm-up
+iterations and contributes the median of its five warmed iterations. The report
+summarizes these independent observations with median, Q1–Q3, IQR and min/max.
+p95 is reported only with at least 20 independent processes (`--runs 20`). The
+default smoke mode uses two processes, one warm-up and two warmed iterations.
+The `01_hello.js` startup control measures whole-process wall time including
+launch and exit. Nona compilation is measured once per distinct program, with
+generated executable size. Throughput uses decimal UTF-8 MB/s and logical object
+rows/s where applicable.
+
+Stringify, precomputed string encoding (`Buffer.from`), combined stringify and
+encoding, and direct `nona:json` byte output have separate rows. Direct output
+is compared with the combined operation in Node.js and Bun; those runtimes have
+no `nona:json` equivalent. The HTTP application separates
+`res.end(JSON.stringify(value))` (which Nona can optimize intrinsically) from
+materializing a string then explicitly encoding it. It times the server-side
+call through return from `end()`. Network round trip and client verification
+are outside that timer. HTTP status and length are checked and the verification
+response body is hashed.
+
+GNU time records the whole-process peak RSS of each fresh timing process on
+Linux, including startup, setup and all iterations. `--diagnostics` adds
+separate single-operation processes. Marker-delimited `/proc` RSS polling is
+a sampled lower bound on phase RSS and may miss short operations. A separate
+Nona instrumented build resets and snapshots allocation event counters for one
+operation. Growth bytes copied, final copies, simultaneous old/new capacity and
+builder/final overlap are reported when available. Managed requested bytes and
+allocation counts describe allocator events, and may include objects that die
+during the operation. See [the storage counter details](#interpreting-the-storage-counters).
+Temporary allocations, cumulative total allocated bytes, GC count and pause time
+remain unavailable in this protocol. Node and Bun have sampled RSS but no matching
+event counters. Missing metrics are `null`; measured zeros are retained.
+
+### Retaining and comparing evidence
+
+The workflow uploads `json-benchmark-linux-<source-sha>-<attempt>` even on
+failure. It retains runner and runtime versions, workflow/run/source identity,
+source hashes, logs and tests, `report/json.json` (schema `nona-json/v1`),
+`report/json.md` and the `json-raw-*` subdirectory containing all timing samples,
+child logs, build receipts, diagnostic traces and any partial/failure records.
+The workflow checks the full requested matrix, all three runtimes, matching
+correctness evidence, required process RSS and reproducibility of the summary.
+Use `node bench/json/verify.mjs <downloaded-report-directory>` at the measured
+source revision (with the original source file bytes) to verify the raw SHA-256,
+recomputed summary digest and Markdown. A failed or partial run is evidence for
+diagnosis only. See [baseline retention](json/baselines/README.md).
+
+To compare subsequent hosted runs, keep all measured case and sampling options
+the same, along with the Node.js/Bun versions, machine and benchmark source
+hash. Use `--baseline bench/json/baselines/<report>.json` with the extended
+command above, then run the same candidate commit again in a new directory with
+`--confirm <first-candidate-directory>/json.json` as well. The comparison rejects
+incompatible configurations or repeated raw evidence. Missing or zero medians
+are unavailable. Fewer than five processes on either side are insufficient;
+an IQR greater than 10% of its median on either side is noisy. An increase must
+reach 10% and exceed twice the larger IQR before it needs repetition. Two
+independent candidate runs at the same commit must meet these conditions for
+a confirmed regression. These are advisory timing and process-RSS findings;
+correctness mismatches fail the runner. The suite contributes no ratios to the
+default release summary and does not replace the release performance tables.
 
 ## JSON memory attribution (#718, opt-in)
 

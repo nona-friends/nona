@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Add an opt-in deterministic JSON benchmark suite for Nona, Node.js and Bun,
+  with isolated cold and warmed operation timings, correctness receipts, process
+  RSS, separate phase diagnostics and noise-aware regression reports. Add the
+  hosted baseline workflow and document its measurement protocol
+  ([#731](https://github.com/nona-friends/nona/issues/731)).
+
 - Stabilize the fetch memory CI witness across allocator startup growth without
   changing its growth limit or retain-all control. Synchronize GTK file-filter
   navigation with popup visibility and verify the selected label. Allow bounded

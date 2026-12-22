@@ -77,6 +77,29 @@ test("unsupported direct bytes are never emulated or sent to Node and Bun", () =
     );
 });
 
+test("extended and stress measurements refuse non-hosted execution", (t) => {
+    const cwd = scratch(t);
+    for (const mode of ["extended", "stress"]) {
+        const result = measure(
+            process.execPath,
+            [
+                join(root, "bench/json/run.mjs"),
+                "--mode",
+                mode,
+                "--out",
+                join(cwd, mode),
+            ],
+            {
+                cwd,
+                env: { GITHUB_ACTIONS: "false", RUNNER_ENVIRONMENT: "" },
+                stderrLimit: 4096,
+            },
+        );
+        assert.notEqual(result.rc, 0);
+        assert.match(result.stderr, /require GitHub-hosted Linux x64/);
+    }
+});
+
 test("failed, interrupted and incomplete children cannot produce samples", () => {
     for (const failure of [
         { rc: 1 },

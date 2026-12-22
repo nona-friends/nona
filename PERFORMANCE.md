@@ -4,6 +4,16 @@ The [#718 JSON memory acceptance record](docs/issue-718-json-memory.md) tracks
 the paired hosted protocol and outstanding results. Its 400 MiB target remains
 unverified; local smoke results do not replace the released measurements below.
 
+## Focused JSON suite (#731)
+
+The [JSON benchmark protocol](bench/README.md#json-performance-and-memory-suite-731-opt-in)
+defines isolated operations, cross-runtime verification, fresh-process samples
+and allocation diagnostics. The initial extended Node.js, Bun and Nona baseline
+is awaiting a successful [hosted workflow](.github/workflows/json-benchmark.yml)
+run. The [baseline directory](bench/json/baselines/README.md) records the
+required evidence. Focused measurements will be recorded here alongside the
+release tables when that evidence is available.
+
 ## Current release (v0.38.0) against Node.js, Deno and Bun
 
 Measured on 2026-12-15 with 4 vCPUs on an Intel(R) Xeon(R) 6975P-C, 15.3 GiB of RAM and linux 7.0.0-1018-aws x64. Built from the feature-complete source before the release version bump. [Measured source 3e7e241](https://github.com/40oleg/nona/commit/3e7e241763ff2467c4f87fc3302d918ff642fc21) · [Hosted benchmark](https://github.com/40oleg/nona/actions/runs/49651390669)
