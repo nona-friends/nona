@@ -30,7 +30,24 @@ test("base images survive encoding with every field", () => {
                 name: "a",
                 section: ".text",
                 bytes: new Uint8Array([1, 2, 3]),
-                fixups: [{ offset: 1, target: "b", addend: 0, kind: "rel32" }],
+                fixups: [
+                    { offset: 1, target: "b", addend: 0, kind: "rel32" },
+                    { offset: 2, target: "b", addend: -8, kind: "va64" },
+                    { offset: 0, target: "a$1", addend: 12, kind: "rva32" },
+                    { offset: 0, target: "b", addend: 1, kind: "arm64-page21" },
+                    {
+                        offset: 1,
+                        target: "b",
+                        addend: 0,
+                        kind: "arm64-pageoff12",
+                    },
+                    {
+                        offset: 2,
+                        target: "a$1",
+                        addend: 0,
+                        kind: "arm64-branch26",
+                    },
+                ],
                 symbols: { a$1: 0 },
             },
             {
@@ -65,6 +82,23 @@ test("base images survive encoding with every field", () => {
     };
     assert.deepEqual(decodeBaseImage(encodeBaseImage(image)), image);
     assert.equal(decodeBaseImage(new Uint8Array([1, 2, 3])), undefined);
+    const old = Buffer.from(encodeBaseImage(image));
+    old.write("NONABAS1");
+    assert.equal(decodeBaseImage(old), undefined);
+    for (const invalid of [[0], [0, 99, 0, 0], [0, 0, 0, 99], [0, 0, 0.5, 1]]) {
+        const encoded = Buffer.from(encodeBaseImage(image));
+        const end = 12 + encoded.readUInt32LE(8);
+        const header = JSON.parse(encoded.toString("utf8", 12, end));
+        header.fragments[0].fixups = invalid;
+        const bytes = Buffer.from(JSON.stringify(header));
+        const damaged = Buffer.concat([
+            encoded.subarray(0, 12),
+            bytes,
+            encoded.subarray(end),
+        ]);
+        damaged.writeUInt32LE(bytes.length, 8);
+        assert.throws(() => decodeBaseImage(damaged), /fixup/);
+    }
     const truncated = encodeBaseImage(image).slice(0, -2);
     assert.throws(() => decodeBaseImage(truncated));
 });
