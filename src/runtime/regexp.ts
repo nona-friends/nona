@@ -1,3 +1,4 @@
+import { emitRegExpTest } from "./regexp-test.js";
 import { RuntimeBuilder, slot, failIf } from "./abi.js";
 import { selectNativeConstructPrototype } from "./constructor-prototype.js";
 import { rootedFn } from "./root-scope.js";
@@ -15,33 +16,13 @@ import {
     builtinPropertyRoots,
 } from "./function-builtin.js";
 
-export const RegExpKind = 10;
-export const RegExpLayout = {
-    pattern: O.size,
-    flags: O.size + 8,
-    size: O.size + 16,
-} as const;
-const flagGetters = [
-    ["hasIndices", "d"],
-    ["global", "g"],
-    ["ignoreCase", "i"],
-    ["multiline", "m"],
-    ["dotAll", "s"],
-    ["unicode", "u"],
-    ["unicodeSets", "v"],
-    ["sticky", "y"],
-] as const;
-// Flag bits of rt.validateRegExpFlags, in stored-flags order.
-const constructorFlagBits = [
-    ["d", 64],
-    ["g", 1],
-    ["i", 2],
-    ["m", 4],
-    ["s", 8],
-    ["u", 16],
-    ["v", 128],
-    ["y", 32],
-] as const;
+import {
+    RegExpKind,
+    RegExpLayout,
+    flagGetters,
+    constructorFlagBits,
+} from "./regexp-layout.js";
+export { RegExpKind, RegExpLayout };
 export const regexpRoots = [
     "rt.regexpCopyInternal",
     "rt.RegExp.species.fn",
@@ -118,7 +99,11 @@ export function emitRegExpPrototype(b: RuntimeBuilder): void {
         a.load("rax", { base: "r11", disp: O.kind });
         a.cmp("rax", RegExpKind);
         a.jcc("ne", done);
-        for (const field of [RegExpLayout.pattern, RegExpLayout.flags]) {
+        for (const field of [
+            RegExpLayout.pattern,
+            RegExpLayout.flags,
+            RegExpLayout.rejectUnits,
+        ]) {
             a.load("rax", { base: "r11", disp: field });
             a.store({ base: "r10", disp: field }, "rax");
         }
@@ -2106,20 +2091,30 @@ export function emitRegExp(b: RuntimeBuilder): void {
         a.mov("rdx", 0);
         a.label(done);
     });
+    // The public entry always requests an ordinary exec result, regardless
+    // of extra JS arguments. Only test sets the private R9 mode. Forward the
+    // receiver in the fifth argument slot before entering the rooted core.
+    b.fn("rt.regexpExec.fn.code", 40, (a) => {
+        a.load("rax", slot(80));
+        a.store(slot(32), "rax");
+        a.mov("r9", 0);
+        a.call("rt.regexpExecCore");
+    });
     rootedFn(
         b,
-        "rt.regexpExec.fn.code",
-        328,
+        "rt.regexpExecCore",
+        344,
         [
             { kind: "output", register: "rcx" },
             { kind: "range", register: "r8", count: "rdx" },
             { kind: "locals", offset: 64, count: 8 },
-            { kind: "locals", offset: 216, count: 6 },
+            { kind: "locals", offset: 216, count: 7 },
         ],
         (a, frame) => {
             a.store(slot(40), "rcx");
             a.store(slot(48), "rdx");
             a.store(slot(56), "r8");
+            a.store(slot(336), "r9");
             a.load("r10", slot(frame + 40));
             for (const offset of [0, 8]) {
                 a.load("rax", { base: "r10", disp: offset });
@@ -2193,7 +2188,7 @@ export function emitRegExp(b: RuntimeBuilder): void {
             a.sub("r9", 1);
             a.jmp(flagScan);
             a.label(flagsDone);
-            a.store(slot(312), "r11");
+            a.store(slot(328), "r11");
             a.and("r11", 3);
             a.store(slot(208), "r11");
             a.mov("rax", 0);
@@ -2244,7 +2239,7 @@ export function emitRegExp(b: RuntimeBuilder): void {
             const done = a.unique("done"),
                 nativeMatch = a.unique("nativeMatch"),
                 vmMatch = a.unique("vmMatch");
-            a.load("rax", slot(312));
+            a.load("rax", slot(328));
             a.and("rax", 28);
             a.test("rax", "rax");
             a.jcc("ne", vmMatch);
@@ -2366,7 +2361,13 @@ export function emitRegExp(b: RuntimeBuilder): void {
             a.load("rdx", { rip: "rt.regexpVmCell" });
             a.test("rdx", "rdx");
             failIf(a, "e", "rt.throwTypeError");
-            a.mov("r8", 6);
+            // Each call carries its own boolean across lastIndex coercion.
+            // A reentrant public exec therefore cannot inherit test mode.
+            a.mov("rax", 2);
+            a.store(slot(312), "rax");
+            a.load("rax", slot(336));
+            a.store(slot(320), "rax");
+            a.mov("r8", 7);
             a.lea("r9", slot(216));
             a.call("rt.invoke");
             a.jmp(done);
@@ -2421,6 +2422,18 @@ export function emitRegExp(b: RuntimeBuilder): void {
             a.jcc("e", skipAdvance);
             writeLastIndex(false);
             a.label(skipAdvance);
+            const buildResult = a.unique("buildResult");
+            a.load("rax", slot(336));
+            a.test("rax", "rax");
+            a.jcc("e", buildResult);
+            // A successful test needs only a private non-null object.
+            a.load("rcx", slot(40));
+            for (const offset of [0, 8]) {
+                a.load("rax", slot(64 + offset));
+                a.store({ base: "rcx", disp: offset }, "rax");
+            }
+            a.jmp(done);
+            a.label(buildResult);
             a.load("r10", slot(200));
             a.mov("rax", "r10");
             a.shl("rax", 1);
@@ -2488,76 +2501,7 @@ export function emitRegExp(b: RuntimeBuilder): void {
             a.label(done);
         },
     );
-    rootedFn(
-        b,
-        "rt.regexpTest.fn.code",
-        184,
-        [
-            { kind: "output", register: "rcx" },
-            { kind: "range", register: "r8", count: "rdx" },
-            { kind: "locals", offset: 64, count: 6 },
-        ],
-        (a, frame) => {
-            a.store(slot(40), "rcx");
-            a.store(slot(48), "rdx");
-            a.store(slot(56), "r8");
-            a.load("r10", slot(frame + 40));
-            for (const offset of [0, 8]) {
-                a.load("rax", { base: "r10", disp: offset });
-                a.store(slot(64 + offset), "rax");
-            }
-            a.load("rax", slot(64));
-            a.cmp("rax", 5);
-            failIf(a, "ne", "rt.throwTypeError");
-            a.mov("rax", 0);
-            a.store(slot(80), "rax");
-            a.store(slot(88), "rax");
-            const absent = a.unique("absent");
-            a.load("rax", slot(48));
-            a.test("rax", "rax");
-            a.jcc("e", absent);
-            a.load("r10", slot(56));
-            for (const offset of [0, 8]) {
-                a.load("rax", { base: "r10", disp: offset });
-                a.store(slot(80 + offset), "rax");
-            }
-            a.label(absent);
-            a.lea("rcx", slot(96));
-            a.lea("rdx", slot(80));
-            a.call("rt.toString");
-            a.mov("rax", 4);
-            a.store(slot(112), "rax");
-            a.lea("rax", { rip: "rt.regexpExec.fn.key" });
-            a.store(slot(120), "rax");
-            a.lea("rcx", slot(128));
-            a.lea("rdx", slot(64));
-            a.lea("r8", slot(112));
-            a.call("rt.getProperty");
-            a.lea("rax", slot(64));
-            a.store(slot(32), "rax");
-            a.lea("rcx", slot(144));
-            a.lea("rdx", slot(128));
-            a.mov("r8", 1);
-            a.lea("r9", slot(96));
-            a.call("rt.invoke");
-            a.load("rax", slot(144));
-            a.cmp("rax", 1);
-            const empty = a.unique("empty"),
-                done = a.unique("done");
-            a.jcc("e", empty);
-            a.cmp("rax", 5);
-            failIf(a, "ne", "rt.throwTypeError");
-            a.mov("rax", 1);
-            a.jmp(done);
-            a.label(empty);
-            a.mov("rax", 0);
-            a.label(done);
-            a.load("rcx", slot(40));
-            a.mov("r10", 2);
-            a.store({ base: "rcx" }, "r10");
-            a.store({ base: "rcx", disp: 8 }, "rax");
-        },
-    );
+    emitRegExpTest(b);
     b.fn("rt.validateRegExpFlags", 40, (a) => {
         a.load("rdx", { base: "rcx" });
         a.add("rcx", 8);
@@ -2871,6 +2815,14 @@ export function emitRegExp(b: RuntimeBuilder): void {
             a.store({ base: "rax", disp: RegExpLayout.pattern }, "r10");
             a.load("r10", slot(104));
             a.store({ base: "rax", disp: RegExpLayout.flags }, "r10");
+            a.mov("r10", 0);
+            a.load("r11", slot(160));
+            a.cmp("r11", 4);
+            const saveUnits = a.unique("saveUnits");
+            a.jcc("ne", saveUnits);
+            a.load("r10", slot(168));
+            a.label(saveUnits);
+            a.store({ base: "rax", disp: RegExpLayout.rejectUnits }, "r10");
             a.load("rcx", slot(40));
             a.mov("r10", 5);
             a.store({ base: "rcx" }, "r10");

@@ -17,6 +17,7 @@ import { skipToFirstUnit } from "./string-scan.js";
  */
 export function emitRegExpDigitExec(b: RuntimeBuilder): void {
     const output = 40,
+        testOnly = 48,
         subject = 64,
         prefix = 80,
         suffix = 96,
@@ -55,6 +56,18 @@ export function emitRegExpDigitExec(b: RuntimeBuilder): void {
                 rejectedRun = a.unique("rejectedRun"),
                 done = a.unique("done");
             a.store(slot(output), "rcx");
+            // Older callers supply seven arguments and need full results.
+            const modeReady = a.unique("modeReady");
+            a.mov("rax", 0);
+            a.store(slot(testOnly), "rax");
+            a.cmp("rdx", 8);
+            a.jcc("b", modeReady);
+            a.load("rax", { base: "r8", disp: 112 });
+            a.cmp("rax", 2);
+            a.jcc("ne", modeReady);
+            a.load("rax", { base: "r8", disp: 120 });
+            a.store(slot(testOnly), "rax");
+            a.label(modeReady);
             a.cmp("rdx", 7);
             a.jcc("b", invalid);
             for (const [arg, value, size] of [
@@ -247,6 +260,17 @@ export function emitRegExpDigitExec(b: RuntimeBuilder): void {
             // As in RegExpBuiltinExec, a read-only lastIndex throws before
             // the fresh match and its captures are created.
             writeLastIndex(true);
+            const materialize = a.unique("materialize");
+            a.load("rax", slot(testOnly));
+            a.test("rax", "rax");
+            a.jcc("e", materialize);
+            a.load("rcx", slot(output));
+            for (const offset of [0, 8]) {
+                a.load("rax", slot(receiver + offset));
+                a.store({ base: "rcx", disp: offset }, "rax");
+            }
+            a.jmp(done);
+            a.label(materialize);
             const copySubstring = (from: number, to: number, local: number) => {
                 a.load("rcx", slot(to));
                 a.subMemory("rcx", slot(from));

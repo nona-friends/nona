@@ -25,6 +25,10 @@ export function emitProcessMemory(b: RuntimeBuilder): void {
         // stores use reference-counted OS allocations without GC headers. Their
         // creator's counter counts each reservation once, regardless of aliases,
         // and the last owner decrements it (possibly in a different agent).
+        // This public snapshot reports owned backing capacity. Views never add a
+        // second backing count.
+        // gc-profile-storage.ts additionally separates logical length, detached
+        // capacity, mapping reservations and external ownership.
         const inspect = (prefix: string) => {
             const done = a.unique(prefix + "done"),
                 yes = a.unique(prefix + "buffer");

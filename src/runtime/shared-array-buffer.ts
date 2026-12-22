@@ -73,7 +73,31 @@ export function emitSharedArrayBufferPrototype(b: RuntimeBuilder): void {
 }
 
 export function emitSharedArrayBuffer(b: RuntimeBuilder): void {
-    b.data("rt.sharedArrayBufferBytes", new Uint8Array(8), ".data");
+    // The creator's accounting record also identifies its optional profiler
+    // counters. A last owner in an unprofiled agent can release a profiled store.
+    b.bundle.fragments.push({
+        name: "rt.sharedArrayBufferBytes",
+        section: ".data",
+        alignment: 8,
+        bytes: new Uint8Array(24),
+        symbols: {},
+        fixups: b.gcProfile
+            ? [
+                  {
+                      offset: 8,
+                      kind: "va64",
+                      target: "rt.gcProfileSharedCapacity",
+                      addend: 0,
+                  },
+                  {
+                      offset: 16,
+                      kind: "va64",
+                      target: "rt.gcProfileSharedBytes",
+                      addend: 0,
+                  },
+              ]
+            : [],
+    });
     // RCX is the shared data pointer. No allocation, callback or safepoint.
     b.fn("rt.sharedBackingRetain", 40, (a) => {
         a.mov("rax", 1);
@@ -92,6 +116,19 @@ export function emitSharedArrayBuffer(b: RuntimeBuilder): void {
         a.neg("r10");
         a.load("r11", { base: "rcx", disp: S.accounting });
         a.atomicXadd({ base: "r11" }, "r10", 64);
+        const free = a.unique("free");
+        a.load("rdx", { base: "r11", disp: 8 });
+        a.test("rdx", "rdx");
+        a.jcc("e", free);
+        a.load("r10", { base: "rcx", disp: S.capacity });
+        a.neg("r10");
+        a.atomicXadd({ base: "rdx" }, "r10", 64);
+        a.load("rdx", { base: "r11", disp: 16 });
+        a.load("r10", { base: "rcx", disp: S.capacity });
+        a.add("r10", S.size);
+        a.neg("r10");
+        a.atomicXadd({ base: "rdx" }, "r10", 64);
+        a.label(free);
         a.mov("r8", "rcx");
         a.load("rcx", { rip: "rt.heap" });
         a.mov("rdx", 0);
@@ -471,6 +508,13 @@ export function emitSharedArrayBuffer(b: RuntimeBuilder): void {
             a.lea("r10", { rip: "rt.sharedArrayBufferBytes" });
             a.store({ base: "rax", disp: S.accounting }, "r10");
             a.add("rax", S.size);
+            if (b.gcProfile) {
+                a.load("r10", slot(112));
+                a.atomicXadd({ rip: "rt.gcProfileSharedCapacity" }, "r10", 64);
+                a.load("r10", slot(112));
+                a.add("r10", S.size);
+                a.atomicXadd({ rip: "rt.gcProfileSharedBytes" }, "r10", 64);
+            }
             a.store(slot(64), "rax");
             a.load("r10", slot(72));
             a.store({ base: "rax", disp: -SharedLengthHeader }, "r10");

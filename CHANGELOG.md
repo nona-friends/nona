@@ -10,6 +10,40 @@
   is released; reject shared-storage aliases returned by slice species
   ([#729](https://github.com/nona-friends/nona/issues/729)).
 
+## v0.39.0 — 2026-12-22
+
+- Extend fixed frame entry to functions with five through eight parameters
+  and reduce compiler allocations while assigning stack slots and loading
+  cached runtime images. Reduce cache misses when inherited property reads
+  cycle through more prototypes than fit in the cache
+  ([#800](https://github.com/nona-friends/nona/issues/800)).
+
+- Read only complete newline-terminated JSON records from the GTK clipboard
+  test peer while it appends large UTF-8 payloads; verify split characters and
+  malformed complete records. Allow bounded observation time for forced-GC
+  resize receipts and asynchronous GTK file-filter list refreshes. Retry
+  transient Windows executable locks during Test262 image cleanup
+  ([#722](https://github.com/nona-friends/nona/issues/722)).
+
+- Allow 90 minutes for the hosted x64 self-hosting bootstrap, including full
+  native CLI verification and packaging, while keeping the verification steps
+  and their own limits ([#722](https://github.com/nona-friends/nona/issues/722)).
+
+- Run independent Linux and Windows Promise correctness jobs concurrently on
+  hosted runners and use four isolated workers for complete Test262 groups
+  while retaining serial focused tests and the existing GC-stress coverage.
+  Allow four hours for each hosted correctness job
+  ([#722](https://github.com/nona-friends/nona/issues/722)).
+
+- Stabilize the fetch memory CI witness across allocator startup growth without
+  changing its growth limit or retain-all control. Synchronize GTK file-filter
+  navigation with popup visibility and verify the selected label
+  ([#714](https://github.com/nona-friends/nona/issues/714)).
+
+- Retry a transient startup accessibility snapshot RPC timeout within the
+  existing observation budget, preserving incomplete receipts and requiring a
+  fresh complete tree ([#714](https://github.com/nona-friends/nona/issues/714)).
+
 - Fuse eligible dense Number `map` → `filter` → `reduce` pipelines after a
   bounded callback-effect proof and inert intrinsic/storage guards. Keep the
   original stages for observable callbacks, intermediate identity and exotic
@@ -25,6 +59,57 @@
   probes and an investigation of guarded inlined records, with unchanged-workload
   baseline evidence and a hosted measurement workflow
   ([#717](https://github.com/nona-friends/nona/issues/717)).
+
+- Restore inherited method cache hits by reading the signed slot sentinel
+  independently of its adjacent offset. Exclude empty prototype entries
+  ([#716](https://github.com/nona-friends/nona/issues/716)).
+
+- Inline small strict inherited and polymorphic methods behind bounded code
+  identity guards, retaining a general fallback with the original lookup result,
+  receiver and evaluated arguments. Keep the call ABI and frame-copy policy;
+  add native rooting, evaluation-order and unwind regressions on both x64 hosts
+  ([#716](https://github.com/nona-friends/nona/issues/716), step 2).
+
+- Add focused call-cost benchmarks, paired hosted measurement jobs and bounded
+  source-site lookup/guard traces, preserving the existing acceptance workloads.
+  Record the published baseline and paired Linux and Windows results
+  ([#716](https://github.com/nona-friends/nona/issues/716), step 1).
+
+- Add a hosted three-arm GC profiling benchmark for GC churn, json-big and
+  sustained HTTP, with controlled exit/drain, paired overhead/size reports,
+  retained raw evidence and focused evidence/cleanup tests. Document the
+  reproducible protocol, hosted comparisons and collector-design limits
+  ([#722](https://github.com/nona-friends/nona/issues/722), step 3).
+
+- Attribute GC profiles to final allocation kinds and bounded function/site IDs;
+  report survival by epoch, inclusive allocation latency and delayed sweep cost,
+  occupied/surviving bytes, mapping caches, side tables, generator stacks and
+  ordinary/shared backing ownership ([#722](https://github.com/nona-friends/nona/issues/722), step 2).
+
+- Add opt-in `--gc-profile <path>` collection diagnostics, bounded native event
+  capture, separate collector phases and delayed chunk sweeping, and an offline
+  JSON pause/byte reporter. Compose with coverage and preserve exit status on
+  output failures ([#722](https://github.com/nona-friends/nona/issues/722), step 1).
+
+- Map proven ASCII casing directly, reuse unchanged inputs and bulk-copy unchanged
+  prefixes while retaining the Unicode fallback. Correct replacement callback
+  Symbol coercion and observable result-getter order; add GC-stress Node oracles
+  and hosted baseline/candidate/Node comparison. Use ASCII membership masks for
+  simple RegExp classes. Scan short fixed-width class alternatives in priority
+  order. Avoid copying RegExp cache keys and escaping patterns during receiver
+  checks. Skip match lists and output pieces when the first replacement search
+  misses. Reject proven ASCII misses for non-ASCII classes before VM setup.
+  Avoid constructing public match arrays for builtin RegExp tests.
+  Skip alternatives that require absent literal pairs
+  on short subjects. Reuse global match offsets for equivalent ASCII inputs
+  while returning fresh results. The first hosted profile missed the Lodash
+  10× target
+  ([#714](https://github.com/nona-friends/nona/issues/714), step 2 candidate).
+
+- Add opt-in per-helper Lodash and Marked-stage profiling, complete-value Node
+  receipts, separate diagnostic compiler builds and a scoped pre-merge hosted
+  experiment with retained raw measurements
+  ([#714](https://github.com/nona-friends/nona/issues/714), step 1).
 
 - Keep private constants in their synchronous module evaluation frames when
   all uses are local to the frame. Use a compact buffer for pretty printing

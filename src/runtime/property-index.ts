@@ -317,7 +317,8 @@ export function emitPropertyIndex(b: RuntimeBuilder): void {
         a.add("r8", T.entries);
         a.load("rcx", { rip: "rt.heap" });
         a.mov("rdx", 8);
-        a.callImport("HeapAlloc");
+        if (b.gcProfile) a.call("rt.gcProfileTableAlloc.property");
+        else a.callImport("HeapAlloc");
         a.test("rax", "rax");
         const ok = a.unique("ok");
         a.jcc("ne", ok);
@@ -366,7 +367,8 @@ export function emitPropertyIndex(b: RuntimeBuilder): void {
         a.load("r8", slot(64));
         a.load("rcx", { rip: "rt.heap" });
         a.mov("rdx", 0);
-        a.callImport("HeapFree");
+        if (b.gcProfile) a.call("rt.gcProfileTableFree.property");
+        else a.callImport("HeapFree");
         a.label(noOld);
         a.load("rcx", slot(40));
         a.load("rax", slot(56));

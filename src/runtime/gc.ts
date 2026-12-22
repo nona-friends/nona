@@ -1,4 +1,5 @@
 import { emitGcMark } from "./gc-mark.js";
+import { gcProfileStamp } from "./gc-profile-clock.js";
 import { strictRoots, strictPropertyRoots } from "./strict.js";
 import { errorRoots, errorPropertyRoots } from "./errors.js";
 import { integrityRoots, integrityPropertyRoots } from "./object-integrity.js";
@@ -469,6 +470,9 @@ export function emitGc(
         a.load("rcx", slot(40));
         a.load("rcx", { base: "rcx", disp: RegExpLayout.flags });
         a.call("rt.gcMarkPointer");
+        a.load("rcx", slot(40));
+        a.load("rcx", { base: "rcx", disp: RegExpLayout.rejectUnits });
+        a.call("rt.gcMarkPointer");
         a.jmp(done);
         a.label(notRegExp);
         const notBuffer = a.unique("notBuffer"),
@@ -846,6 +850,18 @@ export function emitGc(
         a.test("rax", "rax");
         failIf(a, "e");
         a.store({ rip: "rt.gcPending" }, "rax");
+        if (b.gcProfile) {
+            // Peak includes the old table while a replacement is being built.
+            a.load("r10", slot(48));
+            a.addMemory("r10", { rip: "rt.gcPendingCapacity" });
+            a.shl("r10", 4);
+            a.load("r11", { rip: "rt.gcProfileCollectorPeak" });
+            const below = a.unique("belowPeak");
+            a.cmp("r10", "r11");
+            a.jcc("be", below);
+            a.store({ rip: "rt.gcProfileCollectorPeak" }, "r10");
+            a.label(below);
+        }
         a.mov("rax", 0);
         a.store({ rip: "rt.gcPendingUsed" }, "rax");
         a.store(slot(56), "rax");
@@ -1254,7 +1270,8 @@ export function emitGc(
         a.jcc("e", noIndex);
         a.load("rcx", { rip: "rt.heap" });
         a.mov("rdx", 0);
-        a.callImport("HeapFree");
+        if (b.gcProfile) a.call("rt.gcProfileTableFree.property");
+        else a.callImport("HeapFree");
         a.label(noIndex);
         a.load("rcx", slot(40));
         a.lea("rcx", { base: "rcx", disp: H.size });
@@ -1444,6 +1461,7 @@ export function emitGc(
             a.test("rax", "rax");
             a.jcc("ne", "rt.memdiag.beginMark");
         }
+        if (b.gcProfile) a.call("rt.gcProfileBegin");
         a.load("rax", { rip: "rt.gcCount" });
         a.add("rax", 1);
         a.store({ rip: "rt.gcCount" }, "rax");
@@ -1604,15 +1622,19 @@ export function emitGc(
             a.test("rax", "rax");
             a.jcc("ne", "rt.memdiag.markDone");
         }
+        if (b.gcProfile) gcProfileStamp(a, "rt.gcProfileCollection", 40);
         a.call("rt.gcPendingFree");
         a.call("rt.gcPruneWeakEntries");
+        if (b.gcProfile) gcProfileStamp(a, "rt.gcProfileCollection", 48);
         // Chunk cells are swept lazily (rt.sweepClass, when an allocation finds
         // its class's free list empty): the pause only marks.
         a.label(sweep);
         a.call("rt.gcSweepLarge");
+        if (b.gcProfile) gcProfileStamp(a, "rt.gcProfileCollection", 56);
         a.lea("rax", { rip: "rt.gcFreeBlock" });
         a.store({ rip: "rt.freeBlockHook" }, "rax");
         a.call("rt.gcPrepareSweep");
+        if (b.gcProfile) gcProfileStamp(a, "rt.gcProfileCollection", 64);
         a.load("rax", { rip: "rt.markedBytes" });
         a.store({ rip: "rt.liveBytes" }, "rax");
         a.load("rax", { rip: "rt.markedBlocks" });
@@ -1633,6 +1655,10 @@ export function emitGc(
         a.label(thresholdReady);
         a.store({ rip: "rt.gcThreshold" }, "rax");
         a.storeByte({ rip: "rt.gcNeeded" }, 0);
+        if (b.gcProfile) {
+            gcProfileStamp(a, "rt.gcProfileCollection", 72);
+            a.call("rt.gcProfileEnd");
+        }
         if (b.memoryDiagnostics) a.label("rt.memdiag.markDone");
     });
     b.fn("rt.safepoint", 40, (a) => {

@@ -195,6 +195,9 @@ exact reservation is checked for escape-heavy output as well as ASCII. In a
 diagnostic build the byte-output tests also require zero outstanding builder
 capacity after each repeated callback/cycle/BigInt failure and omitted root.
 
+The opt-in collection/allocation timing, survival and storage-ownership contract is documented in
+[GC profiling](gc-profiling.md) (English).
+
 ## Аллокации и обход графа
 
 Header перед payload: next, payload bytes, kind, marked, greyNext (40 байт).
@@ -370,8 +373,8 @@ slots, которые начинаются с undefined) проверяет ли
 root frame и возвращается в функцию. Undefined получают только параметры и
 locations, живые на входе в функцию (переменная, читаемая до присваивания);
 остальные записываются раньше, чем их перечислит stack map. Функция с кадром
-меньше страницы, у которой это только параметры (не больше четырёх),
-использует `rt.enterFrame0`…`rt.enterFrame4`: они копируют параметры без
+меньше страницы, у которой это только параметры (не больше восьми),
+использует `rt.enterFrame0`…`rt.enterFrame8`: они копируют параметры без
 цикла, если caller передал их все.
 Safepoint в начале блока — проверка одного байта `rt.gcNeeded`: аллокатор
 поднимает флаг, когда managed bytes (liveBytes + generator stacks) достигают
@@ -379,8 +382,25 @@ Safepoint в начале блока — проверка одного байт�
 в callee. Результат копируется в caller до снятия callee root frame.
 
 Receiver передаётся пятым аргументом Windows x64 ABI (caller stack+32).
+
 Каждый JS frame копирует его до первой safepoint в дополнительный tagged Value
 после обычных slots. Этот this root живёт до return и не очищается liveness.
+
+For guarded method inlining (#716), `src/ir/inline.ts` replaces `currentThis`
+with the evaluated receiver slot and gives each candidate fresh caller slots.
+There is no separate callee frame on a guard hit. `src/ir/liveness.ts` and
+`src/runtime/stack-maps.ts` establish the roots consumed by the collector:
+receiver, saved callee, arguments and intermediate/result Values stay live
+where either the inline body or original fallback needs them across a safepoint.
+The result is written into the original call destination before the join.
+These are ordinary precise caller roots, not an extra permanently live `this`
+root. Fallback calls keep the ordinary ABI and receiver root. Inlined throwing
+blocks inherit the call site's handler; no callee root record needs unwinding.
+The allocation and catch/finally cases in `tests/call-overhead.test.ts` exercise
+both paths with the hosted GC matrix. This does not cover captured state,
+`arguments`, rest/default parameter setup, `new.target`, `super` or coroutines;
+such method bodies retain their own frame.
+
 Script var/function properties глобального объекта ссылаются на те же global
 Values через static key/Value* table; lexical globals в неё не входят.
 Два статических property nodes Function.prototype (name/length) трассируются
@@ -719,6 +739,27 @@ identity descriptor. Управляемые дескрипторы имеют `H
 а source/iterator/next/result Values в вызовах пользовательских методов имеют
 точные временные корни. Lowering хранит iterator и next в отдельных IR slots;
 выход из тела цикла закрывает итератор, а исключение из next не закрывает его.
+
+## RegExp replacement miss checks
+
+For a pattern with only the global flag, the [RegExp compiler](../src/lib/runtime/regexp-vm-prelude.js)
+can return a string of possible first units. It returns an empty string for
+a single class that excludes ASCII and no string when no proof is available.
+The native constructor roots the result across allocation, stores the optional
+string pointer in the RegExp and marks it during collection. Recompilation
+copies the pointer together with the new pattern and flags, including a null
+pointer when the old proof no longer applies.
+
+After input and replacement coercion, the replacement protocol may return
+an unchanged ASCII string of at most 128 units when none of its units can
+start a match. The [native guard](../src/runtime/regexp-ascii.ts) requires
+an ordinary RegExp whose only own property is a writable, positive-zero
+`lastIndex`, the original prototype, all original flag getters and the original
+data property for `exec`. An unrecognized layout, possible match or other
+input uses the regular protocol. It reads global and Unicode mode from the
+observed flags string, avoiding a second observable read of `global`.
+The [replacement tests](../tests/regexp-replace.test.ts)
+cover reentrant coercion, recompilation, getters and frozen receivers under GC stress.
 
 ## RegExp capture result ownership
 

@@ -17,6 +17,68 @@ const agree = (source: string, gcStress = true) => {
     assert.equal(run.stdout, runOracle(source).stdout);
 };
 
+const rootedMethods = String.raw`
+class Base { make(a,b){return {receiver:this,a,b}} }
+class Child extends Base {}
+const out=[];
+function allocate(v){const tmp=[];for(let i=0;i<6;i++)tmp.push({v,i});return {v:tmp[5].v}}
+for(let i=0;i<8;i++) {
+  let receiver=new Child();receiver.v='r'+i;
+  const saved=Base.prototype.make;
+  Object.defineProperty(receiver,'make',{configurable:true,get(){allocate('lookup');return saved}});
+  const result=receiver.make(allocate('a'+i),allocate('b'+i));
+  receiver=null;allocate('after');
+  out.push(result.receiver.v,result.a.v,result.b.v);
+  const fallback={v:'fallback'+i,get make(){const cell=allocate('capture'+i);return function(a,b){return {receiver:this,a,b,cell}}}};
+  const miss=fallback.make(allocate('c'+i),allocate('d'+i));
+  allocate('after-miss');out.push(miss.receiver.v,miss.a.v,miss.b.v,miss.cell.v);
+}
+console.log(out.join('|'));
+`;
+test("guarded method receiver, callee, arguments and results remain rooted across allocations (#716)", () => {
+    const ir = compileToIR(rootedMethods);
+    const ops = ir.functions
+        .find((f) => f.id === "js.main")!
+        .blocks.flatMap((b) => b.operations);
+    const candidate = ops.find(
+        (op) => op.kind === "newFunction" && op.methodKey === "make",
+    );
+    assert.ok(candidate?.kind === "newFunction");
+    assert.ok(
+        ops.some(
+            (op) =>
+                op.kind === "isFunctionCode" && op.target === candidate.target,
+        ),
+        "allocation body has an inline path",
+    );
+    agree(rootedMethods);
+});
+test("guarded method rooting program also agrees without GC stress (#716)", () =>
+    agree(rootedMethods, false));
+
+test("method inline hits and misses unwind through catch/finally and recursive stack overflow (#716)", () =>
+    agree(
+        String.raw`
+const out=[];
+class Base {
+  m(x){if(x)throw x;return this.v}
+  deep(n){return n===0 ? this.v : 1+this.deep(n-1)}
+  step(n){return this.deep(n)+1}
+}
+const o=new Base();o.v=5;
+for(let i=0;i<3;i++) {
+  const error=i ? new Error('hit'+i) : null;
+  try { out.push(o.m(error)); } catch(e){out.push(e.message)} finally {out.push('finally'+i)}
+}
+o.m=function(x){throw new Error('miss'+this.v+x)};
+try { try {o.m(4)} finally {out.push('inner')} } catch(e){out.push(e.message)} finally {out.push('outer')}
+for(let i=0;i<2;i++){try{o.step(1e8)}catch(e){out.push(e instanceof RangeError)}finally{out.push('overflow-finally')}}
+out.push(o.step(20));
+console.log(out.join('|'));
+`,
+        false,
+    ));
+
 const calls = String.raw`
 'use strict';
 const out=[];

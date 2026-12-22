@@ -3,6 +3,7 @@ import type { RuntimeBuilder } from "./abi.js";
 import { ObjectLayout as O, PropertyLayout as P } from "./object-layout.js";
 import { errorConstructorNames } from "../global-builtins.js";
 import { consoleMethodNames } from "./console.js";
+import { regexpAccessors } from "./regexp-layout.js";
 
 // Static emission order is an implementation detail. Link the implemented own
 // properties newest-first so ownKeys observes the intrinsic creation order.
@@ -408,16 +409,7 @@ export function orderIntrinsicProperties(b: RuntimeBuilder): void {
         "rt.regexpPrototype": [
             "constructor",
             "exec",
-            "dotAll",
-            "flags",
-            "global",
-            "hasIndices",
-            "ignoreCase",
-            "multiline",
-            "source",
-            "sticky",
-            "unicode",
-            "unicodeSets",
+            ...regexpAccessors,
             "test",
             "toString",
             "@@match",

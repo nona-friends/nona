@@ -15,6 +15,7 @@ import { emitUtf8 } from "./utf8.js";
 import { emitHttpNative } from "./http-native.js";
 import { emitHttpHeadersNative } from "./http-headers-native.js";
 import { emitHttpFieldCache } from "./http-field-cache.js";
+import { emitRegExpAscii } from "./regexp-ascii.js";
 import { emitRegExpScan } from "./regexp-scan.js";
 import { emitRegExpDigitExec } from "./regexp-digit-exec.js";
 import { emitSuperProperties } from "./super-properties.js";
@@ -46,6 +47,7 @@ import { emitHasCaches } from "./has-cache.js";
 import { emitStringBuilder } from "./string-builder.js";
 import { emitObjectCoercion } from "./object-coercion.js";
 import { emitGc } from "./gc.js";
+import { emitGcProfile } from "./gc-profile.js";
 import { emitFunctions } from "./functions.js";
 import { emitCallSites } from "./call-sites.js";
 import { emitEnvironments } from "./environments.js";
@@ -176,6 +178,7 @@ export function emitRuntime(
     b.propertyCache = request.propertyCache ?? {};
     const float16 = request.float16 !== false;
     b.float16 = float16;
+    b.gcProfile = request.gcProfile !== undefined;
     emitMemory(b);
     emitDateClock(b);
     emitDateCalendar(b);
@@ -269,6 +272,7 @@ export function emitRuntime(
     emitHttpFieldCache(b);
     if (request.regexpEngine !== false) {
         emitRegExpScan(b);
+        emitRegExpAscii(b);
         emitRegExpDigitExec(b);
     }
     emitArrayBuiltins(b);
@@ -309,6 +313,7 @@ export function emitRuntime(
     emitGc(b, request.realms ?? 0, float16);
     emitIo(b);
     emitRealmTables(b, request.realms ?? 0);
+    if (request.gcProfile !== undefined) emitGcProfile(b, request.gcProfile);
     const n = emitNumericRuntime();
     b.bundle.fragments.push(...n.fragments);
     b.bundle.functions.push(...n.functions);
