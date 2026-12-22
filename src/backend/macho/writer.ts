@@ -1,3 +1,4 @@
+import { routeArm64Branches } from "../arm64/branches.js";
 import type { NativeProgram, NamedFragment } from "../machine/model.js";
 import { checkedRel32 } from "../x64/encoder.js";
 import { isArm64Relocation, relocateArm64 } from "../arm64/relocations.js";
@@ -37,6 +38,7 @@ export function linkMachO(
     const arch = options.arch ?? "x64";
     if (arch !== "x64" && arch !== "arm64")
         throw new Error("Unsupported Mach-O architecture");
+    if (arch === "arm64") program = routeArm64Branches(program);
     const dynamic = arch === "arm64" || program.imports.length > 0;
     if (
         program.imports.some(

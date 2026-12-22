@@ -1,3 +1,4 @@
+import { routeArm64Branches } from "../arm64/branches.js";
 import type { NativeProgram, NamedFragment } from "../machine/model.js";
 import { checkedRel32 } from "../x64/encoder.js";
 import { isArm64Relocation, relocateArm64 } from "../arm64/relocations.js";
@@ -173,6 +174,7 @@ export function linkElf(
         throw new Error("Unsupported ELF target");
     if (os !== "linux" && machine !== "x64")
         throw new Error("Unsupported ELF target architecture");
+    if (machine === "arm64") program = routeArm64Branches(program);
     const dynamic = program.imports.length > 0;
     if (dynamic && os !== "linux")
         throw new Error("Shared library imports require a Linux ELF target");

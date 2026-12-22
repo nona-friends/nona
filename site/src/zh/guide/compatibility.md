@@ -1,5 +1,7 @@
 # 兼容性与限制
 
+HTTP/1.1 servers enforce `headersTimeout` and `requestTimeout`, with independent zero disabling, keep-alive reception resets and `clientError` ownership. See [server receive deadlines](/reference/network#server-receive-deadlines).
+
 Windows x64 和 Linux x64 上的脚本、CommonJS 和 ES 模块无需导入网络模块即可使用全局 `fetch`。支持 JSON、二进制请求体、重定向、取消以及使用 16 KiB 字节队列的增量读取。每个响应体（包括 401）都必须读取或取消；重新认证由应用程序控制。参见 [Fetch 子集和响应所有权保证](/reference/network#global-fetch)（英文）。
 
 ## 范围
@@ -38,7 +40,7 @@ EvalError: Nona compiles ahead of time: eval and Function need source text known
 ## 性能
 
 - 数组、对象和 `Map`/`Set` 使用密集存储和哈希存储，并带有形状（shape）和内联缓存，但调用、闭包和内存分配仍比 V8 慢数倍；[性能](/zh/guide/performance)列出了慢的地方。
-- RegExp 引擎是用 JavaScript 编写的回溯虚拟机。不含反向引用和环视、回溯过多的模式（未使用 `u` 标志时）改由线性时间引擎完成匹配。
+- RegExp 引擎是用 JavaScript 编写的回溯虚拟机。不含反向引用和环视、回溯过多的模式（未使用 `u` 标志时）改由线性时间引擎完成匹配。 对于 `/took (\d+)ms/g` 等符合条件的模式，`exec` 使用专门的搜索路径，无需中间捕获边界数组（[适用条件和结果所有权](https://github.com/40oleg/nona/blob/main/docs/runtime-memory.md#regexp-capture-result-ownership)）。
 - 在 Windows 上，定时器按系统时钟节拍唤醒（通常为 15.6 ms）。
 - 没有 JIT：代码只在事先编译一次，没有基于性能剖析的优化。
 

@@ -1,4 +1,5 @@
 import { partition } from "./ci-test262.mjs";
+import { removeOwnedImage } from "./semantic-replay/cleanup.mjs";
 import { spawnSync } from "node:child_process";
 import {
     readFileSync,
@@ -140,6 +141,8 @@ const directOnly = process.env.TEST262_DIRECT_ONLY === "1";
 const runAsync = process.env.TEST262_RUN_ASYNC === "1";
 // TEST262_FULL_RUNTIME=1 links the whole runtime instead of the parts each test can reach.
 const fullRuntime = process.env.TEST262_FULL_RUNTIME === "1";
+// Opt in independently of the focused test runner's GC-stress scope.
+const gcStress = process.env.TEST262_GC_STRESS === "1";
 const deleteBinaries = process.env.TEST262_DELETE_BINARIES === "1";
 const runtimeTimeout = Number(process.env.TEST262_RUNTIME_TIMEOUT_MS || 30000);
 const jobs = Number(process.env.TEST262_JOBS || 1);
@@ -373,7 +376,7 @@ function hasExcludedFeature(path) {
             .map((value) => value.trim()) || [];
     return excludeFeatures.some((value) => features.includes(value));
 }
-function runCase(path) {
+async function runCase(path) {
     // Windows Git may rewrite checkout line endings. Tests of source text must
     // use the pinned blob so their intended CR, LF, and CRLF bytes survive.
     const blob = path.includes("line-terminator-normalisation-")
@@ -412,10 +415,11 @@ function runCase(path) {
                   target,
                   module: true,
                   scriptPrelude: harness,
+                  gcStress,
               })
             : compile(
                   `${flags.includes("onlyStrict") ? '"use strict";\n' : ""}${source}`,
-                  { fileName: path, target },
+                  { fileName: path, target, gcStress },
               );
         return {
             path,
@@ -477,6 +481,7 @@ function runCase(path) {
               fileName: join(root, "test", path),
               target,
               module: true,
+              gcStress,
               scriptPrelude: prelude,
               unhandledRejections: "ignore",
               realms,
@@ -485,6 +490,7 @@ function runCase(path) {
               fullRuntime,
           })
         : compile(program, {
+              gcStress,
               fileName: join(root, "test", path),
               target,
               unhandledRejections: "ignore",
@@ -521,7 +527,10 @@ function runCase(path) {
         if (run.error?.code !== "ETXTBSY") break;
         Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);
     }
-    if (deleteBinaries) rmSync(exe, { force: true });
+    if (deleteBinaries)
+        await removeOwnedImage(exe, {
+            unlink: (image) => rmSync(image, { force: true }),
+        });
     const completions = asyncCase
         ? (run.stdout?.match(/Test262:AsyncTestComplete/g)?.length ?? 0)
         : 0;
@@ -543,9 +552,9 @@ function runCase(path) {
     };
 }
 // A compiler crash is reported as that test's failure instead of aborting the run.
-function safeRunCase(path) {
+async function safeRunCase(path) {
     try {
-        return runCase(path);
+        return await runCase(path);
     } catch (error) {
         return {
             path,
@@ -557,7 +566,7 @@ function safeRunCase(path) {
 }
 if (!isMainThread) {
     for (const path of workerData.paths)
-        parentPort.postMessage(safeRunCase(path));
+        parentPort.postMessage(await safeRunCase(path));
 } else {
     const selected = (
         group
@@ -588,6 +597,7 @@ if (!isMainThread) {
                 excludeFeatures,
                 directOnly,
                 runAsync,
+                gcStress,
                 fullRuntime,
                 runtimeTimeout,
                 jobs,
@@ -600,13 +610,14 @@ if (!isMainThread) {
             appendFileSync(progressPath, JSON.stringify(result) + "\n");
     };
     let results;
-    if (jobs === 1 || paths.length < 2)
-        results = paths.map((path) => {
-            const result = safeRunCase(path);
+    if (jobs === 1 || paths.length < 2) {
+        results = [];
+        for (const path of paths) {
+            const result = await safeRunCase(path);
             record(result);
-            return result;
-        });
-    else {
+            results.push(result);
+        }
+    } else {
         const received = new Map();
         const activeJobs = Math.min(jobs, paths.length);
         const batches = Array.from({ length: activeJobs }, () => []);
@@ -657,6 +668,7 @@ if (!isMainThread) {
         excludeFeatures,
         directOnly,
         runAsync,
+        gcStress,
         runtimeTimeout,
         jobs,
         counts,

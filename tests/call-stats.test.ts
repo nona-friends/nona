@@ -46,6 +46,69 @@ function run(
 const lines = (text: string) => text.split(/\r?\n/).filter(Boolean);
 const entry = /^ *(\d+) {2}(\S+)$/;
 
+test("721: Promise diagnostics distinguish allocations, queues and handoffs", () => {
+    const counts = (source: string) => {
+        const plain = run(source),
+            diagnostic = run(source, { callStats: true });
+        assert.equal(plain.status, 0, plain.stderr);
+        assert.equal(plain.stderr, "");
+        assert.equal(diagnostic.status, 0, diagnostic.stderr);
+        assert.equal(diagnostic.stdout, plain.stdout);
+        const events = new Map(
+            lines(diagnostic.stderr).map((line) => {
+                const match = entry.exec(line);
+                assert.ok(match, line);
+                return [match[2]!, Number(match[1])] as const;
+            }),
+        );
+        return (key: string) => events.get("event.promise." + key) ?? 0;
+    };
+    const settled = counts(
+        "Promise.resolve(1).then(v=>v+1).then(v=>console.log(v));",
+    );
+    assert.equal(settled("allocation.standalone"), 1);
+    assert.equal(settled("allocation.reactionTotal"), 2);
+    assert.equal(settled("allocation.derivedReaction"), 2);
+    assert.equal(settled("delivery.native"), 2);
+    assert.equal(settled("queue.dequeue"), 2);
+    assert.equal(settled("handoff.prelude"), 0);
+    const pending = counts(
+        "var resolve,p=new Promise(r=>resolve=r);p.then(v=>console.log(v));resolve(7);",
+    );
+    assert.equal(pending("resolving.function"), 2);
+    assert.equal(pending("resolving.array"), 1);
+    assert.equal(pending("resolving.cell"), 1);
+    assert.equal(pending("queue.pendingAppend"), 1);
+    assert.equal(pending("queue.splice"), 1);
+    const foreign = counts(
+        "function F(e){e(v=>console.log(v),e=>console.log(e))}var p=Promise.resolve(1);p.constructor={[Symbol.species]:F};p.then(v=>v+1);",
+    );
+    assert.equal(foreign("capability.record"), 1);
+    assert.equal(foreign("allocation.derivedReaction"), 0);
+    assert.equal(foreign("allocation.reactionTotal"), 1);
+    assert.equal(foreign("handoff.prelude"), 1);
+    const adoption = counts(
+        "Promise.resolve(1).then(()=>({then:r=>r(2)})).then(v=>console.log(v));",
+    );
+    assert.equal(adoption("handoff.objectResult"), 1);
+    assert.equal(
+        adoption("queue.dequeue"),
+        adoption("delivery.native") +
+            adoption("handoff.prelude") -
+            adoption("handoff.objectResult"),
+    );
+    const async = counts(
+        "(async function(){await 1;await 2;console.log('done')})();",
+    );
+    assert.equal(async("awaitValue"), 2);
+    assert.equal(
+        async("allocation.reactionTotal") - async("allocation.derivedReaction"),
+        2,
+    );
+    assert.equal(async("continuation.function"), 3);
+    assert.equal(async("continuation.cell"), 4);
+});
+
 test("a call-statistics build prints every called target with its count, most frequent first", () => {
     const source =
         "function f(n){return n<2?n:f(n-1)+f(n-2)}console.log(f(12),[3,1,2].sort().join());";

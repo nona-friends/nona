@@ -15,6 +15,30 @@ function expectOracle(source: string): void {
     assert.equal(run.stdout, expected);
 }
 
+test("721: finalization never interrupts synchronous JavaScript", () => {
+    const source = `
+ var synchronous=false,violations=0,cleaned=0;
+ var registry=new FinalizationRegistry(function(){if(synchronous)violations++;cleaned++});
+ function phase(tag){
+  synchronous=true;
+  for(var i=0;i<12;i++)registry.register({tag:tag,index:i},i);
+  for(var j=0;j<32;j++){var garbage={value:[tag,j]};if(violations)throw Error('synchronous cleanup')}
+  synchronous=false;
+ }
+ phase('top');
+ Promise.resolve().then(function(){phase('reaction');queueMicrotask(function(){phase('micro')})});
+ setTimeout(function(){phase('timer');if(violations)throw Error('synchronous cleanup');console.log('sync checks passed')},0);
+ `;
+    const oracle = runOracle(source);
+    assert.equal(oracle.status, 0, oracle.stderr);
+    for (const gcStress of [true, false]) {
+        const result = runOnHost(source, { gcStress });
+        assert.equal(result.status, 0, result.stderr);
+        assert.equal(result.stdout, oracle.stdout);
+    }
+    // No assertion about cleaned: collection and cleanup have no deadline.
+});
+
 test("FinalizationRegistry constructor and prototype match Node.js", () =>
     expectOracle(`
 var d = function (o, k) { var x = Object.getOwnPropertyDescriptor(o, k); return [typeof x.value, x.writable, x.enumerable, x.configurable].join(); };

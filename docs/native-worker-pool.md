@@ -20,6 +20,9 @@ failure has no callback. A descriptor owns up to 1 MiB of native payload
 copied from a fixed, attached, non-shared `Uint8Array` view. Workers access
 only native descriptors and buffers. The event-loop module retains each
 JavaScript callback and any managed values captured by it until delivery.
+The event loop copies the remaining callbacks to a fresh map every 64
+completions so that deleted insertion records stay bounded even when a
+long-running request outlives many generations of other requests.
 
 A short native lock serializes admission, queue claims, cancellation,
 publication and descriptor reclamation. Every admission receives a fresh

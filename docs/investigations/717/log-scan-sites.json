@@ -1,0 +1,166 @@
+[
+    {
+        "inline": false,
+        "sites": [
+            {
+                "function": "js.main",
+                "name": "<main>",
+                "block": 2,
+                "operation": 11,
+                "slot": 48,
+                "array": true,
+                "aliases": [48],
+                "rejections": [
+                    {
+                        "cause": "mutation-or-escape",
+                        "block": 2,
+                        "operation": 12,
+                        "detail": "Alias slot 48 used by storeGlobal"
+                    }
+                ]
+            },
+            {
+                "function": "js.main",
+                "name": "<main>",
+                "block": 2,
+                "operation": 16,
+                "slot": 52,
+                "array": true,
+                "aliases": [52],
+                "rejections": [
+                    {
+                        "cause": "mutation-or-escape",
+                        "block": 2,
+                        "operation": 17,
+                        "detail": "Alias slot 52 used by storeGlobal"
+                    }
+                ]
+            },
+            {
+                "function": "js.main",
+                "name": "<main>",
+                "block": 2,
+                "operation": 18,
+                "slot": 53,
+                "array": true,
+                "aliases": [],
+                "rejections": [
+                    {
+                        "cause": "unsupported-literal-metadata",
+                        "block": 2,
+                        "operation": 18,
+                        "detail": "Requires static own data keys or a dense array of at most 32 elements"
+                    }
+                ]
+            },
+            {
+                "function": "js.main",
+                "name": "<main>",
+                "block": 40,
+                "operation": 34,
+                "slot": 406,
+                "keys": [
+                    "match",
+                    "replaceAll",
+                    "execLoop",
+                    "splitFilter",
+                    "sort",
+                    "group",
+                    "check"
+                ],
+                "array": false,
+                "aliases": [406],
+                "rejections": [
+                    {
+                        "cause": "unknown-call",
+                        "block": 40,
+                        "operation": 35,
+                        "detail": "Alias slot 406 used by invoke"
+                    }
+                ]
+            }
+        ]
+    },
+    {
+        "inline": true,
+        "sites": [
+            {
+                "function": "js.main",
+                "name": "<main>",
+                "block": 53,
+                "operation": 5,
+                "slot": 48,
+                "array": true,
+                "aliases": [48],
+                "rejections": [
+                    {
+                        "cause": "mutation-or-escape",
+                        "block": 53,
+                        "operation": 6,
+                        "detail": "Alias slot 48 used by storeGlobal"
+                    }
+                ]
+            },
+            {
+                "function": "js.main",
+                "name": "<main>",
+                "block": 53,
+                "operation": 10,
+                "slot": 52,
+                "array": true,
+                "aliases": [52],
+                "rejections": [
+                    {
+                        "cause": "mutation-or-escape",
+                        "block": 53,
+                        "operation": 11,
+                        "detail": "Alias slot 52 used by storeGlobal"
+                    }
+                ]
+            },
+            {
+                "function": "js.main",
+                "name": "<main>",
+                "block": 53,
+                "operation": 12,
+                "slot": 53,
+                "array": true,
+                "aliases": [],
+                "rejections": [
+                    {
+                        "cause": "unsupported-literal-metadata",
+                        "block": 53,
+                        "operation": 12,
+                        "detail": "Requires static own data keys or a dense array of at most 32 elements"
+                    }
+                ]
+            },
+            {
+                "function": "js.main",
+                "name": "<main>",
+                "block": 40,
+                "operation": 34,
+                "slot": 406,
+                "keys": [
+                    "match",
+                    "replaceAll",
+                    "execLoop",
+                    "splitFilter",
+                    "sort",
+                    "group",
+                    "check"
+                ],
+                "array": false,
+                "aliases": [406],
+                "rejections": [
+                    {
+                        "cause": "unknown-call",
+                        "block": 40,
+                        "operation": 35,
+                        "detail": "Alias slot 406 used by invoke"
+                    }
+                ]
+            }
+        ]
+    }
+]

@@ -1,9 +1,238 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { expectProgram } from "./helpers/program.js";
-import { regexpVmSource } from "../src/runtime/regexp-vm-source.js";
+import {
+    regexpVmSource,
+    regexpVmDiagnosticSource,
+} from "../src/runtime/regexp-vm-source.js";
+import { runOnHost } from "./helpers/host.js";
 import { lex, setRegExpValidator } from "../src/frontend/lexer.js";
 import { validateRegExp } from "../src/regexp-validator.js";
+
+// Diagnostics are an explicit bench/test source, never a runtime option.
+test("capture diagnostics are absent from ordinary RegExp sources", () => {
+    assert.doesNotMatch(regexpVmSource, /diagnostic|@@DIAGNOSTICS/);
+    assert.match(regexpVmDiagnosticSource, /diagnosticCounts/);
+});
+
+const diagnosticCases: [string, string, string, number][] = [
+    [String.raw`took (\d+)ms`, "g", "x took 12ms took 0ms", 0],
+    [String.raw`(?<n>\d+)(x)?|(z)`, "dg", "12 3x z", 0],
+    ["(a)?()", "g", "b", 0],
+    ["(.)", "gu", "😀x", 1],
+    ["(a)?b", "dy", "ab", 1],
+    ["(a)", "g", "a", 9],
+    ["(a)", "", "a", 8],
+];
+
+function diagnosticChecks(source: string) {
+    return `const vm=${source};
+const cases=${JSON.stringify(diagnosticCases)};
+function shape(m){return m===null?null:{values:Array.from(m),index:m.index,input:m.input,groups:m.groups,indices:m.indices,indexGroups:m.indices&&m.indices.groups};}
+const all=[];
+for(const [p,f,s,at] of cases){
+  const re=new RegExp(p,f);re.lastIndex=at;
+  const first=vm.exec(re,s,f.includes('g')||f.includes('y')?at:0,f.includes('y'),p,f);
+  const retained=JSON.stringify(shape(first));const nextAt=re.lastIndex;
+  const second=vm.exec(re,s,f.includes('g')||f.includes('y')?nextAt:0,f.includes('y'),p,f);
+  if(retained!==JSON.stringify(shape(first)))throw new Error('Retained result changed');
+  all.push([shape(first),nextAt,shape(second),re.lastIndex]);
+}
+console.log(JSON.stringify(all));`;
+}
+
+test("capture diagnostics preserve groups, indices, lastIndex and retained results under GC stress", () => {
+    const source = diagnosticChecks(regexpVmDiagnosticSource);
+    const expected = diagnosticChecks("{exec:(re,s)=>re.exec(s)}");
+    // Node oracle and the ordinary VM independently agree on values. Pair
+    // identity is intentionally left to #742, outside this profiling step.
+    const capture = (program: string) => {
+        let output = "";
+        const execute = new Function("console", program);
+        execute({ log: (value: string) => (output += value + "\n") });
+        return output;
+    };
+    const oracle = capture(expected);
+    assert.equal(capture(source), oracle);
+    assert.equal(capture(diagnosticChecks(regexpVmSource)), oracle);
+    const native = runOnHost(source, { gcStress: true });
+    assert.equal(native.status, 0, native.stderr);
+    assert.equal(native.stdout, oracle);
+});
+
+test("diagnostics count capture work and prove actual and forced Pike entry", () => {
+    const pattern = JSON.stringify(String.raw`took (\d+)ms`);
+    const program = `const vm=${regexpVmDiagnosticSource};
+const compiled=vm.compile(${pattern},'g');
+vm.execute(compiled,'took 12ms',0,false);vm.diagnostics.reset();
+const re={lastIndex:0};vm.exec(re,'took 12ms',0,false,${pattern},'g');
+const counts=vm.diagnostics.snapshot().counts;
+console.log(counts.candidatePositions,counts.captureCopies,counts.captureBounds,counts.substrings,counts.publicResults);
+const pathological=vm.compile('(a+)+b','');vm.setBacktrackBudget(0);vm.diagnostics.reset();
+const result=vm.execute(pathological,'aaaaaaaa!',0,false),switched=vm.diagnostics.snapshot();
+const forced=vm.diagnostics.forcePike(pathological,'aaaaaaaa!',0,false);
+console.log(result===null,forced===null,switched.counts.pikeSwitches>0,switched.counts.switchBacktracks,switched.counts.pikeActivePeak>0);
+vm.diagnostics.reset();vm.execute(compiled,'took 12ms',0,false);
+console.log(vm.diagnostics.snapshot().counts.pikeEntries);
+console.log(vm.diagnostics.pikeEligible(vm.compile(${JSON.stringify(String.raw`(a)\1`)},'')),vm.diagnostics.pikeEligible(vm.compile('(?=a)a','')));`;
+    const expected = "1 0 0 2 1\ntrue true true 1 true\n0\nfalse false\n";
+    let output = "";
+    new Function("console", program)({
+        log: (...values: unknown[]) => (output += values.join(" ") + "\n"),
+    });
+    assert.equal(output, expected);
+});
+
+test("ordinary digit capture exec skips VM preparation and intermediate bounds", () => {
+    const vm = new Function(`return ${regexpVmSource}`)();
+    const pattern = String.raw`took (?<duration>\d+)ms`;
+    const compiled = vm.compile(pattern, "dg");
+    assert.deepEqual(compiled.digitCapture, { prefix: "took ", suffix: "ms" });
+    const shape = compiled.digitCapture;
+    vm.compile("other", "");
+    assert.equal(vm.compile(pattern, "dg").digitCapture, shape);
+    const re = { lastIndex: 0 };
+    const first = vm.exec(
+        re,
+        "x took 12ms took 345ms",
+        0,
+        false,
+        pattern,
+        "dg",
+    );
+    const retained = JSON.stringify(first);
+    vm.exec(re, "x took 12ms took 345ms", re.lastIndex, false, pattern, "dg");
+    assert.equal(JSON.stringify(first), retained);
+    assert.equal(
+        compiled.program,
+        undefined,
+        "fast exec must not prepare the VM",
+    );
+    const a = vm.execute(compiled, "took 1ms", 0, false);
+    const b = vm.execute(compiled, "took 22ms", 0, false);
+    assert.deepEqual(Array.from(a.captures), [0, 0, 5, 6]);
+    assert.deepEqual(Array.from(b.captures), [0, 0, 5, 7]);
+    assert.notEqual(a.captures, b.captures);
+
+    const diagnostic = new Function(`return ${regexpVmDiagnosticSource}`)();
+    diagnostic.exec({ lastIndex: 0 }, "took 12ms", 0, false, pattern, "dg");
+    const counts = diagnostic.diagnostics.snapshot().counts;
+    assert.equal(counts.digitHits, 1);
+    assert.equal(counts.captureBuffersSaved, 1);
+    assert.equal(counts.captureCopies, 0);
+    assert.equal(counts.captureBounds, 0);
+});
+
+test("digit capture search makes one scan per rejected digit run", () => {
+    const vm = new Function("return " + regexpVmDiagnosticSource)();
+    const repeated = vm.compile(String.raw`1(\d+)x`, "");
+    const overlap = vm.compile(String.raw`11a(\d+)x`, "d");
+    for (const mode of ["production", "digits"]) {
+        vm.diagnostics.setSearchMode(mode);
+        for (const size of [16, 128]) {
+            vm.diagnostics.reset();
+            assert.equal(
+                vm.execute(repeated, "1".repeat(size) + "!", 0, false),
+                null,
+            );
+            assert.equal(
+                vm.diagnostics.snapshot().counts.candidatePositions,
+                1,
+            );
+        }
+
+        const subject = "11a111a22x";
+        const expected = /11a(\d+)x/d.exec(subject)!;
+        const match = vm.execute(overlap, subject, 0, false);
+        assert.equal(match.start, expected.index);
+        assert.equal(match.end, expected.index + expected[0].length);
+        assert.deepEqual(
+            Array.from(match.captures).slice(2),
+            expected.indices![1],
+        );
+    }
+});
+
+test("ordinary digit capture search agrees with Node and forced general execution", () => {
+    const vm = new Function(`return ${regexpVmSource}`)();
+    const patterns = [
+        String.raw`took (\d+)ms`,
+        String.raw`aba(\d+)x`,
+        String.raw`1(\d+)x`,
+        String.raw`a(?<n>\d+)x`,
+        String.raw`\.(\d+)\+`,
+        String.raw`😀(\d+)é`,
+    ];
+    const subjects = [
+        "",
+        "took xms took 12mx took 0ms took 345ms",
+        "ababa12x aba3y ababa004x",
+        "112y121x 111x 1x",
+        "a0x a12y a345x",
+        ".12+ .x+ .0+",
+        "😀12é 😀0é",
+    ];
+    // Include near misses and overlapping digit prefixes at every start offset.
+    for (let n = 0; n < 64; n++) {
+        let s = "",
+            bits = n;
+        for (let i = 0; i < 3; i++, bits >>= 2) s += "a1x0"[bits & 3];
+        subjects.push(s);
+    }
+    const shape = (m: RegExpExecArray | null) =>
+        m && {
+            values: Array.from(m),
+            index: m.index,
+            groups: m.groups,
+            indices: m.indices,
+            input: m.input,
+        };
+    for (const p of patterns)
+        for (const flags of ["", "g", "dg", "dy"]) {
+            const compiled = vm.compile(p, flags),
+                fast = compiled.digitCapture;
+            assert.notEqual(fast, null, p);
+            for (const subject of subjects)
+                for (let at = 0; at <= subject.length + 1; at++) {
+                    const oracle = new RegExp(p, flags);
+                    oracle.lastIndex = at;
+                    const expected = shape(oracle.exec(subject));
+                    for (const enabled of [true, false]) {
+                        compiled.digitCapture = enabled ? fast : null;
+                        const re = { lastIndex: at };
+                        const actual = vm.exec(
+                            re,
+                            subject,
+                            flags ? at : 0,
+                            flags.includes("y"),
+                            p,
+                            flags,
+                        );
+                        assert.deepEqual(
+                            shape(actual),
+                            expected,
+                            JSON.stringify([p, flags, subject, at, enabled]),
+                        );
+                        assert.equal(re.lastIndex, oracle.lastIndex);
+                    }
+                }
+            compiled.digitCapture = fast;
+        }
+    for (const [p, flags] of [
+        [String.raw`(\d+)ms`, ""],
+        [String.raw`took (\d+)`, ""],
+        [String.raw`took (\d+)1`, ""],
+        [String.raw`took (\d+?)ms`, ""],
+        [String.raw`took (\d{1,2})ms`, ""],
+        [String.raw`took (\d+)?ms`, ""],
+        [String.raw`took (\d+)(ms)`, ""],
+        [String.raw`took (\d+)ms\1`, ""],
+        [String.raw`took (\d+)(?:ms|s)`, ""],
+        [String.raw`(?i:took )(\d+)ms`, ""],
+        ...["i", "m", "s", "u", "v"].map((f) => [String.raw`took (\d+)ms`, f]),
+    ])
+        assert.equal(vm.compile(p, flags).digitCapture, null, p + "/" + flags);
+});
 
 test("RegExp literals use the Nona grammar during lexing", () => {
     setRegExpValidator(validateRegExp);

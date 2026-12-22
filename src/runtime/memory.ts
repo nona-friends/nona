@@ -5,13 +5,30 @@ import {
     currentNativeTarget,
     type Assembler,
 } from "../backend/machine/context.js";
-import { HeapLayout as H, HeapKind } from "./heap-layout.js";
+import {
+    ChunkLayout,
+    LargeLayout,
+    chunkBytes,
+    FreeKind,
+    HeapLayout as H,
+    HeapKind,
+} from "./heap-layout.js";
 import { ObjectLayout as O } from "./object-layout.js";
+import { emitMemoryDiagnostics } from "./memory-diagnostics.js";
+
+export {
+    ChunkLayout,
+    LargeLayout,
+    chunkBytes,
+    FreeKind,
+} from "./heap-layout.js";
 
 /** The smallest collection threshold, in managed bytes. */
 export const minimumGcThreshold = 8 << 20;
+/** Skip the empty-chunk scan in collections below this managed heap size. */
+export const chunkTrimThreshold = 32 << 20;
 
-/**
+/*
  * Managed heap: size-classed cells carved from fixed chunks.
  *
  * Every managed allocation used to be its own HeapAlloc block on a global
@@ -22,7 +39,7 @@ export const minimumGcThreshold = 8 << 20;
  * cost tens of milliseconds and allocation-heavy code spent half its time
  * in the collector.
  *
- * Now a block lives in a cell of a chunk: a 256 KiB page mapping that holds
+ * Now a block lives in a cell of a chunk: a 64 KiB page mapping that holds
  * cells of a single size class, carved from its front as needed. Freed cells
  * go on their class's free list and are reused before new ones are carved;
  * their payload is zeroed on reuse, so every allocation still starts cleared.
@@ -46,23 +63,6 @@ export const minimumGcThreshold = 8 << 20;
  * live blocks and rt.blocks their number. Page mappings come from
  * VirtualAlloc/VirtualFree (Linux: mmap/munmap shims).
  */
-export const FreeKind = 255;
-/** Chunk header: next chunk, cell size, first cell, end of the carved cells,
- * and ceil(2^40 / cell size), which turns the division of rt.blockOf into a
- * multiplication (exact for every offset inside a chunk). */
-/** sweepNext links the chunks of a class that are still to be swept (rt.unswept). */
-export const ChunkLayout = {
-    next: 0,
-    cellSize: 8,
-    cells: 16,
-    carved: 24,
-    magic: 32,
-    sweepNext: 40,
-    size: 64,
-} as const;
-/** Large mapping header, followed by the block header. */
-export const LargeLayout = { next: 0, bytes: 8, size: 64 } as const;
-export const chunkBytes = 1 << 16;
 /**
  * Total block sizes (header included): 16-byte steps up to 1024, then the
  * largest 16-byte multiple that fits k times into a chunk, for falling k.
@@ -109,6 +109,7 @@ const times24 = (
 };
 
 export function emitMemory(b: RuntimeBuilder): void {
+    if (b.memoryDiagnostics) emitMemoryDiagnostics(b);
     // rt.fail reports call statistics, so they live with it (call-stats.ts).
     emitCallStats(b);
     emitProcessSignalDefaults(b, currentNativeTarget() ?? "win32-x64");
@@ -181,6 +182,7 @@ export function emitMemory(b: RuntimeBuilder): void {
         a.store({ rip: "rt.heap" }, "rax");
         a.test("rax", "rax");
         failIf(a, "e");
+        if (b.gcProfile) a.call("rt.gcProfileInit");
     });
 
     // RCX bytes -> RAX zeroed page mapping (fails the process when exhausted).
@@ -217,11 +219,49 @@ export function emitMemory(b: RuntimeBuilder): void {
             a.store({ rip: "rt.heapHigh" }, "r10");
             a.label(high);
         }
+        if (b.memoryDiagnostics) {
+            a.load("r10", { rip: "rt.memdiag.mapped" });
+            a.load("r11", slot(40));
+            a.add("r10", "r11");
+            a.store({ rip: "rt.memdiag.mapped" }, "r10");
+            a.call("rt.memdiag.event");
+        }
     });
-    // RCX mapping, RDX bytes: returns the pages to the system.
-    b.fn("rt.unmapPages", 40, (a) => {
-        a.mov("r8", 0x4000);
+    // RCX mapping, RDX bytes: returns the pages to the system. RAX is nonzero
+    // on success.
+    const accountUnmap = b.memoryDiagnostics || b.gcProfile;
+    b.fn("rt.unmapPages", accountUnmap ? 56 : 40, (a) => {
+        if (accountUnmap) a.store(slot(40), "rdx");
+        const win32 = currentNativeTarget()?.startsWith("win32-");
+        if (win32) {
+            a.mov("rdx", 0);
+            a.mov("r8", 0x8000); // MEM_RELEASE also releases the reservation.
+        } else a.mov("r8", 0x4000);
         a.callImport("VirtualFree");
+        if (win32) {
+            // Win32 returns a 32-bit BOOL, with unspecified upper bits.
+            a.shl("rax", 32);
+            a.shr("rax", 32);
+        }
+        if (b.memoryDiagnostics) {
+            const done = a.unique("done");
+            a.test("rax", "rax");
+            a.jcc("e", done);
+            a.load("r10", { rip: "rt.memdiag.mapped" });
+            a.load("r11", slot(40));
+            a.sub("r10", "r11");
+            a.store({ rip: "rt.memdiag.mapped" }, "r10");
+            a.label(done);
+        }
+        if (b.gcProfile) {
+            const failed = a.unique("failed");
+            a.test("rax", "rax");
+            a.jcc("e", failed);
+            a.load("r10", slot(40));
+            a.addMemory("r10", { rip: "rt.gcProfileAttribution", addend: 112 });
+            a.store({ rip: "rt.gcProfileAttribution", addend: 112 }, "r10");
+            a.label(failed);
+        }
     });
 
     b.data(
@@ -625,7 +665,7 @@ export function emitMemory(b: RuntimeBuilder): void {
     // collection flag are updated as rt.alloc does. Everything else (an empty
     // list, which may need a lazy sweep or a new chunk, and large blocks) is
     // rt.alloc without the clearing pass.
-    b.raw("rt.allocRaw", (a) => {
+    b.raw(b.gcProfile ? "rt.allocRaw.impl" : "rt.allocRaw", (a) => {
         const slow = a.unique("slow"),
             last = a.unique("lastCell");
         a.lea("r9", { base: "rcx", disp: H.size + 15 });
@@ -657,6 +697,12 @@ export function emitMemory(b: RuntimeBuilder): void {
         a.load("r11", { rip: "rt.liveBytes" });
         a.add("r11", "r9");
         a.store({ rip: "rt.liveBytes" }, "r11");
+        if (b.memoryDiagnostics) {
+            // This fast allocation entry is normally a leaf without a frame.
+            a.sub("rsp", 40);
+            a.call("rt.memdiag.allocation");
+            a.add("rsp", 40);
+        }
         noteManagedBytes(a, "rt.generatorStackBytes");
         a.load("r11", { rip: "rt.blocks" });
         a.add("r11", 1);
@@ -669,12 +715,15 @@ export function emitMemory(b: RuntimeBuilder): void {
     b.fn("rt.allocRawSlow", 40, (a) => {
         a.mov("rax", 1);
         a.store({ rip: "rt.allocNoZero" }, "rax");
-        a.call("rt.alloc");
+        a.call(b.gcProfile ? "rt.alloc.impl" : "rt.alloc");
         a.mov("r10", 0);
         a.store({ rip: "rt.allocNoZero" }, "r10");
     });
     // RCX payload bytes -> RAX zeroed payload (header before it).
-    b.fn("rt.alloc", 88, (a) => {
+    // Profiling wraps each public entry once. Typed producers must set H.kind
+    // before another managed allocation or a safepoint; the pending record is
+    // finalized at that boundary, after the producer has initialized its kind.
+    b.fn(b.gcProfile ? "rt.alloc.impl" : "rt.alloc", 88, (a) => {
         a.store(slot(40), "rcx");
         a.add("rcx", H.size + 15);
         failIf(a, "b");
@@ -830,6 +879,7 @@ export function emitMemory(b: RuntimeBuilder): void {
         a.load("r11", { rip: "rt.liveBytes" });
         a.add("r11", "r10");
         a.store({ rip: "rt.liveBytes" }, "r11");
+        if (b.memoryDiagnostics) a.call("rt.memdiag.allocation");
         noteManagedBytes(a, "rt.generatorStackBytes");
         a.load("r11", { rip: "rt.blocks" });
         a.add("r11", 1);
@@ -914,6 +964,7 @@ export function emitMemory(b: RuntimeBuilder): void {
         a.load("r11", { rip: "rt.liveBytes" });
         a.add("r11", "r10");
         a.store({ rip: "rt.liveBytes" }, "r11");
+        if (b.memoryDiagnostics) a.call("rt.memdiag.allocation");
         noteManagedBytes(a, "rt.generatorStackBytes");
         a.load("r11", { rip: "rt.blocks" });
         a.add("r11", 1);
@@ -1080,6 +1131,12 @@ export function emitMemory(b: RuntimeBuilder): void {
             push = a.unique("push"),
             done = a.unique("done");
         a.store(slot(40), "rcx");
+        if (b.gcProfile) {
+            a.load("rax", { rip: "rt.gcProfileActive" });
+            a.test("rax", "rax");
+            a.callUnless("ne", "rt.gcProfileSweepBegin");
+            a.load("rcx", slot(40));
+        }
         a.load("rcx", { base: "rcx", disp: C.cellSize });
         a.call("rt.classOf");
         a.shl("rax", 3);
@@ -1179,6 +1236,13 @@ export function emitMemory(b: RuntimeBuilder): void {
         a.jmp(cells);
         a.label(done);
         a.mov("rax", "r8");
+        if (b.gcProfile) {
+            a.store(slot(96), "rax");
+            a.load("rax", { rip: "rt.gcProfileActive" });
+            a.test("rax", "rax");
+            a.callUnless("ne", "rt.gcProfileSweepEnd");
+            a.load("rax", slot(96));
+        }
     });
     // RCX class index: sweeps that class's unswept chunks until one yields a
     // free cell. RAX 1 when the free list has cells, 0 when none is left to sweep.
@@ -1204,6 +1268,74 @@ export function emitMemory(b: RuntimeBuilder): void {
         a.jmp(done);
         a.label(none);
         a.mov("rax", 0);
+        a.label(done);
+    });
+    // Only called after marking and after clearing the sweep lists. Retain the
+    // current carve chunk for each class. Entirely dead older chunks can give
+    // back their pages once their objects' native backing has been released.
+    b.fn("rt.trimEmptyChunks", 72, (a) => {
+        const chunk = a.unique("chunk");
+        const cell = a.unique("cell");
+        const release = a.unique("release");
+        const keep = a.unique("keep");
+        const done = a.unique("done");
+        a.lea("rax", { rip: "rt.chunks" });
+        a.store(slot(40), "rax");
+        a.label(chunk);
+        a.load("rax", slot(40));
+        a.load("rcx", { base: "rax" });
+        a.test("rcx", "rcx");
+        a.jcc("e", done);
+        a.store(slot(48), "rcx");
+        a.load("rcx", { base: "rcx", disp: C.cellSize });
+        a.call("rt.classOf");
+        a.shl("rax", 3);
+        a.lea("r10", { rip: "rt.classState" });
+        a.add("r10", "rax");
+        a.store(slot(56), "r10");
+        a.load("rcx", slot(48));
+        a.load("r11", { base: "r10", disp: 24 * classCount });
+        a.cmp("r11", "rcx");
+        a.jcc("e", keep);
+        a.load("rdx", { base: "rcx", disp: C.cells });
+        a.load("r8", { base: "rcx", disp: C.carved });
+        a.load("r9", { base: "rcx", disp: C.cellSize });
+        a.load("r11", { rip: "rt.gcEpoch" });
+        a.label(cell);
+        a.cmp("rdx", "r8");
+        a.jcc("ae", release);
+        a.load("r10", { base: "rdx", disp: H.marked });
+        a.cmp("r10", "r11");
+        a.jcc("e", keep);
+        a.add("rdx", "r9");
+        a.jmp(cell);
+        a.label(release);
+        a.call("rt.sweepChunk");
+        // No other cells have been queued for reuse. Drop the free list
+        // produced by this sweep before unregistering its pages.
+        a.load("r10", slot(56));
+        a.mov("rax", 0);
+        a.store({ base: "r10" }, "rax");
+        a.load("rcx", slot(48));
+        a.load("r10", { base: "rcx", disp: C.next });
+        a.store(slot(64), "r10");
+        a.mov("rdx", chunkBytes);
+        a.call("rt.unmapPages");
+        a.test("rax", "rax");
+        a.jcc("e", keep);
+        // A failed OS release leaves the chunk registered so its swept
+        // cells can still be queued and reused.
+        a.load("r10", slot(64));
+        a.load("rax", slot(40));
+        a.store({ base: "rax" }, "r10");
+        a.load("rcx", slot(48));
+        a.call("rt.pageMapRemove");
+        a.jmp(chunk);
+        a.label(keep);
+        a.load("rax", slot(48));
+        a.add("rax", C.next);
+        a.store(slot(40), "rax");
+        a.jmp(chunk);
         a.label(done);
     });
     // Releases every mapping (process exit, tests).

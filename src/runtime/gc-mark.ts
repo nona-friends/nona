@@ -29,8 +29,11 @@ export function emitGcMark(b: RuntimeBuilder): void {
             a.load("r11", { rip: "rt.gcEpoch" });
             a.cmp("r10", "r11");
             a.jcc("e", done);
+            if (b.memoryDiagnostics) a.call("rt.memdiag.remember");
             a.store({ base: "rax", disp: H.marked }, "r11");
             // Survivor bytes and blocks: rt.liveBytes and rt.blocks after the collection.
+            // Profiling survival is read from these marks after the final pause
+            // timestamp; profiler addresses never participate in root tracing.
             a.load("r10", { base: "rax", disp: H.bytes });
             a.add("r10", H.size + 15);
             a.and("r10", -16);
@@ -91,6 +94,16 @@ export function emitGcMark(b: RuntimeBuilder): void {
         a.jcc("ne", done);
         a.label(mark);
         a.load("rcx", { base: "rcx", disp: 8 });
+        if (b.memoryDiagnostics) {
+            const other = a.unique("notString");
+            a.cmp("rax", 4);
+            a.jcc("ne", other);
+            // gcMarkValue is a frameless tail dispatcher in production.
+            a.sub("rsp", 40);
+            a.call("rt.memdiag.string");
+            a.add("rsp", 40);
+            a.label(other);
+        }
         a.sub("rax", 5);
         a.cmp("rax", 1);
         const general = a.unique("general");

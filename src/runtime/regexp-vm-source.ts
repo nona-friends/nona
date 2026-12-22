@@ -44,7 +44,7 @@ const missingStringProperties =
 const unicodeSetsRegion =
     /\/\*@@UNICODE_SETS\{\*\/[\s\S]*?\/\*\}@@UNICODE_SETS\*\//g;
 
-function vmCore(link: RegExpLink): string {
+function vmCore(link: RegExpLink, diagnostics = false): string {
     if (!link.regexp)
         return (
             "(function(){throw new Error(" +
@@ -59,11 +59,13 @@ function vmCore(link: RegExpLink): string {
               folds: (JSON.parse(regexpUnicodeData) as { folds: string }).folds,
           });
     const unicodeSets = link.unicodeSets || link.unicodeStringProperties;
-    return (
-        unicodeSets
-            ? regexpVmTemplate
-            : regexpVmTemplate.replace(unicodeSetsRegion, "")
-    )
+    const template = diagnostics
+        ? regexpVmTemplate
+        : regexpVmTemplate.replace(
+              /\/\*@@DIAGNOSTICS\{\*\/[\s\S]*?\/\*\}@@DIAGNOSTICS\*\//g,
+              "",
+          );
+    return (unicodeSets ? template : template.replace(unicodeSetsRegion, ""))
         .replace("@@UNICODE_DATA@@", () => data)
         .replace("@@NO_PROPERTIES@@", () => JSON.stringify(missingProperties))
         .replace("@@EMOJI_DATA@@", () =>
@@ -80,13 +82,23 @@ function vmCore(link: RegExpLink): string {
 /** The complete engine: validates RegExp literals in the compiler and backs every executable that may use RegExp. */
 export const regexpVmSource = vmCore(fullRegExpLink);
 
+/** Opt-in bench/test source only. No diagnostic branches enter ordinary preludes. */
+export const regexpVmDiagnosticSource = vmCore(fullRegExpLink, true);
+
 /**
  * The RegExp prelude. Its helpers (Symbol.match, String.prototype.match and
  * the intrinsics other preludes use) are always present; the engine itself
  * (__nonaRegexpVm.core, created on the first match) only when linked.
  */
+const engineIntrinsicsRegion =
+    /^\/\*@@REGEXP_ENGINE_INTRINSICS\{\*\/\r?\n([\s\S]*?)^\/\*\}@@REGEXP_ENGINE_INTRINSICS\*\/\r?\n/m;
+
 export function regexpVmPrelude(link: RegExpLink): string {
-    return regexpVmPreludeTemplate.replace("@@CORE@@", () => vmCore(link));
+    return regexpVmPreludeTemplate
+        .replace(engineIntrinsicsRegion, (_region, capture: string) =>
+            link.regexp ? capture : "",
+        )
+        .replace("@@CORE@@", () => vmCore(link));
 }
 
 /**
@@ -103,5 +115,5 @@ export function fullRegexpVmPrelude(link: RegExpLink): string {
 }
 
 const regexpVmPreludeTemplate =
-    'var __nonaRegexpVm=function(re,input,start,sticky,pattern,flags){"use strict";if(__nonaRegexpVm.core===undefined)__nonaRegexpVm.core=@@CORE@@' +
+    'var __nonaRegexpVm=function(re,input,start,sticky,pattern,flags,testOnly){"use strict";if(__nonaRegexpVm.core===undefined)__nonaRegexpVm.core=@@CORE@@' +
     runtimeRegexpVmPrelude;

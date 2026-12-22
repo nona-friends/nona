@@ -5,7 +5,10 @@ import { inflateRawSync } from "node:zlib";
 import path from "node:path";
 export const sha256 = (bytes) =>
     createHash("sha256").update(bytes).digest("hex");
+export const REPOSITORY = "nona-friends/nona";
+export const REPOSITORY_ID = 1386264067;
 export const PINS = Object.freeze({
+    // The pinned source identity predates the repository transfer.
     repository: "40oleg/nona",
     branch: "nona/issue-615",
     sourceHead: "3c4fe0d93964bebf243bf39fdd72880bca1abb2c",
@@ -47,8 +50,9 @@ export function admit(a) {
     for (const [k, v] of Object.entries({
         event: "workflow_dispatch",
         mode: "latency615-triad",
-        repository: PINS.repository,
-        headRepository: PINS.repository,
+        repository: REPOSITORY,
+        repositoryId: String(REPOSITORY_ID),
+        headRepository: REPOSITORY,
         ref: "refs/heads/" + PINS.branch,
         actor: "40oleg",
         triggeringActor: "40oleg",
@@ -76,7 +80,7 @@ export function admit(a) {
     exact(a.workflowHash, a.expectedWorkflowHash, "workflow bytes");
     exact(
         a.workflowRef,
-        `${PINS.repository}/${PINS.workflowPath}@refs/heads/${PINS.branch}`,
+        `${REPOSITORY}/${PINS.workflowPath}@refs/heads/${PINS.branch}`,
         "workflow ref",
     );
     assert.match(a.expectedWorkflowId, /^[1-9][0-9]*$/);

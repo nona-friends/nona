@@ -764,7 +764,7 @@ var __nonaPromiseDrainJobs = (function () {
     Function.prototype.__nonaMarkNativeInternal(speciesGetter);
     Function.prototype.__nonaMarkPromiseInternal(Promise);
     promiseRealm(Promise.prototype, true);
-    promiseConfig(Promise, Promise.prototype, speciesGetter);
+    promiseConfig(Promise, Promise.prototype, speciesGetter, then);
 
     // Async functions and generators run on internal generator coroutines.
     // Each await suspends the coroutine with an own "await" flag in its result.

@@ -98,7 +98,7 @@ jobs:
               # compile its server with this run's compiler, never its compiler.
               uses: actions/checkout@v4
               with:
-                  repository: 40oleg/nona
+                  repository: nona-friends/nona
                   ref: ab5ea083d793e0a665fde8b0a4b33bc1fa67208e
                   path: work/http-601-soak-source
                   persist-credentials: false
@@ -161,3 +161,38 @@ jobs:
                   path: ${{ steps.admission-path.outputs.path }}
                   if-no-files-found: error
                   retention-days: 14
+    http-timeouts-agent:
+        # The Windows shard in run 51008878082 took 42 minutes for Agent
+        # alone under GC stress, exceeding the keep-alive job's 35 minutes.
+        if: github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci')
+        name: HTTP receive deadlines and Agent (${{ matrix.runner }})
+        runs-on: ${{ matrix.runner }}
+        timeout-minutes: 75
+        strategy:
+            fail-fast: false
+            matrix:
+                runner: [windows-latest, ubuntu-24.04]
+        env:
+            NONA_GC_STRESS: ${{ github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'gc-stress') && 'off' || '' }}
+        steps:
+            - name: Require a GitHub-hosted runner
+              if: runner.environment != 'github-hosted'
+              run: throw 'HTTP verification requires a GitHub-hosted runner'
+              shell: pwsh
+            - uses: actions/checkout@v4
+            - uses: actions/setup-node@v4
+              with:
+                  node-version: ${{ env.NODE_VERSION }}
+                  cache: npm
+            - run: npm ci
+            - id: build
+              run: npm run build
+            - name: HTTP receive deadlines
+              run: node --test --test-concurrency=1 dist/tests/http-timeouts.test.js
+            - name: HTTP Agent and controls
+              if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+              run: >-
+                  node --test --test-concurrency=1
+                  dist/tests/http-agent.test.js
+                  dist/tests/http-agent-fixtures.test.js
+                  dist/tests/http-agent-retained-control.test.js

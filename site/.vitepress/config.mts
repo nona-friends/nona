@@ -5,7 +5,10 @@ import {
 } from "vitepress";
 import { dictionaries, type Dictionary } from "./locales";
 
-const github = "https://github.com/40oleg/nona";
+const github = "https://github.com/nona-friends/nona";
+const pages = "https://nona-friends.github.io/nona";
+const legacyProjectUrl =
+    /^(https:\/\/github\.com\/40oleg\/nona|https:\/\/40oleg\.github\.io\/nona)(?=$|[/?#])/;
 
 /** URL prefix of a locale: '' for English (root), '/zh' for Chinese, … */
 function prefix(d: Dictionary): string {
@@ -184,7 +187,27 @@ export default defineConfig({
             { rel: "icon", type: "image/svg+xml", href: "/nona/favicon.svg" },
         ],
     ],
-    sitemap: { hostname: "https://40oleg.github.io/nona/" },
+    sitemap: { hostname: pages + "/" },
+    markdown: {
+        config(md) {
+            // Redirect rendered links from historical and translated documents.
+            md.core.ruler.push("canonical_nona_links", (state) => {
+                for (const token of state.tokens) {
+                    for (const child of token.children ?? []) {
+                        if (child.type !== "link_open") continue;
+                        const href = child.attrGet("href");
+                        if (!href) continue;
+                        child.attrSet(
+                            "href",
+                            href.replace(legacyProjectUrl, (prefix) =>
+                                prefix.includes("github.com") ? github : pages,
+                            ),
+                        );
+                    }
+                }
+            });
+        },
+    },
     locales: Object.fromEntries(dictionaries.map((d) => [d.key, locale(d)])),
     themeConfig: {
         logo: "/favicon.svg",

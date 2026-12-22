@@ -53,7 +53,11 @@ export function command(rt, script, binary) {
 
 // Runs a command once: wall time in seconds, peak RSS in MB (Linux with GNU
 // time), exit code, stdout and the tail of stderr.
-export function measure(cmd, args, { cwd, env, timeout = 600000, stdin } = {}) {
+export function measure(
+    cmd,
+    args,
+    { cwd, env, timeout = 600000, stdin, stderrLimit = 400 } = {},
+) {
     const marker = "__rss_kb=";
     const wrapped = gnuTime
         ? [gnuTime, ["-f", marker + "%M", cmd, ...args]]
@@ -91,7 +95,7 @@ export function measure(cmd, args, { cwd, env, timeout = 600000, stdin } = {}) {
         stderr: stderr
             .replace(/\x1b\[[\d;]*m/g, "")
             .trim()
-            .slice(-400),
+            .slice(-stderrLimit),
     };
 }
 

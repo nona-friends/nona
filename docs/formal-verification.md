@@ -21,6 +21,16 @@ The earlier experiment
 accepted production coverage. This scope does not imply a whole-compiler proof
 or a verification percentage.
 
+Guarded method inlining ([#716](https://github.com/40oleg/nona/issues/716))
+introduces no changes to the modeled move, numeric or switch rules or their
+assumptions. Its receiver remapping creates ordinary copies into fresh caller
+slots, which the existing production move passes process. The Lean models do
+not establish method lookup/evaluation order, code identity guards, the call ABI,
+GC stack maps or exception unwinding. Those guarantees have native oracle and
+optimized-IR regressions in `inlining`, `method-calls`, `direct-calls`,
+`call-overhead` and `prologue-stub`, explicitly scheduled on hosted Windows and
+Linux x64 by the [call workflow](../.github/workflows/call-benchmark.yml).
+
 ## Run the checker
 
 Install [Lean via elan](https://lean-lang.org/install/), then run from the
@@ -495,6 +505,17 @@ zero and uninitialized markers. No arithmetic identity is used. Abstract event
 traces are not implementations of heaps, coercion, exceptions, allocation or GC.
 Implicit frame aliases and other unmodeled effects require a richer contract
 before claiming a production semantic proof.
+
+The [guarded record transformation](architecture.md#guarded-record-scalar-replacement-717)
+introduced for #717 adds ordinary copy/constant operations, fresh provenance
+slots and CFG branches. Review against `ProductionMoves.lean` found no changed
+operand, definition, pure-operation or handler-boundary contract: materialized
+property operations remain effectful and stay at the original read point, and
+the new transformation excludes functions with handlers. Its generation/escape
+analysis and heap correspondence are tested in
+[`scalar-replacement.test.ts`](../tests/scalar-replacement.test.ts) and
+[`inlining.test.ts`](../tests/inlining.test.ts); the existing move theorems do
+not prove scalar replacement. No covered Lean statement changes.
 
 `producer_exec` connects the constructor to a single old-state write;
 `copy_producer_exec` specializes it to reading exactly the source slot. Its

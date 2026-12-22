@@ -17,7 +17,18 @@ test("exception transfer restores all GP and full 128-bit XMM nonvolatile state"
             bind(
                 parse(
                     lex(
-                        "globalThis.seed();try{globalThis.corrupt(7);}catch(e){console.log(e,globalThis.check());}",
+                        `
+                        globalThis.seed();
+                        try{globalThis.corrupt(7);}catch(e){console.log(e,globalThis.check());}
+                        // The transfer also calls native cleanup when a serializer owns
+                        // output storage. Its helper must preserve the selected handler.
+                        try{
+                            JSON.stringify({s:'x'.repeat(5000),n:8},function(k,v){
+                                if(k==='n')globalThis.corrupt(v);
+                                return v;
+                            });
+                        }catch(e){console.log(e,globalThis.check());}
+                        `,
                     ),
                 ),
             ),
@@ -90,5 +101,5 @@ test("exception transfer restores all GP and full 128-bit XMM nonvolatile state"
     const r = runNative(linkHost(program));
     assert.equal(r.error, undefined);
     assert.equal(r.status, 0, r.stderr.toString());
-    assert.equal(r.stdout.toString(), "7 true\n");
+    assert.equal(r.stdout.toString(), "7 true\n8 true\n");
 });

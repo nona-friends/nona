@@ -407,9 +407,9 @@ test("Pages CLI shares one argument vector with the initial action and preserves
         text.match(/'[^']*'|\S+/g)!.map((token) => token.replace(/^'|'$/g, ""));
     const expected = tokens(String.raw`
         --no-progress --accept 200..=299,429 --max-retries 5 --retry-wait-time 10
-        --host-concurrency 2 --cache --base-url https://40oleg.github.io/
-        --exclude '^https://github\.com/40oleg/nona/(blob|tree|edit)/'
-        --exclude '^https?://localhost' --exclude '^https://40oleg\.github\.io/'
+        --host-concurrency 2 --cache --base-url https://nona-friends.github.io/
+        --exclude '^https://github\.com/nona-friends/nona/(blob|tree|edit)/'
+        --exclude '^https?://localhost' --exclude '^https://nona-friends\.github\.io/'
         --exclude '^https://nodejs\.org/(api|docs)/' --exclude '^https://blog\.platformatic\.dev/'
         --exclude '^https://deno\.com/blog/aws-lambda-coldstart-benchmarks$'
         'site/.vitepress/dist/**/*.html'`);
@@ -519,7 +519,7 @@ for (const mode of [
             writeFileSync(
                 html,
                 paths.slice(0, -1).map(link).join("\n") +
-                    '<a href="https://40oleg.github.io/excluded">excluded</a>',
+                    '<a href="https://nona-friends.github.io/excluded">excluded</a>',
             );
             writeFileSync(
                 join(root, "site/.vitepress/dist/extra.html"),

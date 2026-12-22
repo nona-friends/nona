@@ -1,0 +1,177 @@
+name: promise-validation
+on:
+    workflow_dispatch:
+        inputs:
+            compare_candidate:
+                description: "Run the paired hosted performance comparison"
+                type: boolean
+                default: false
+    pull_request:
+        types: [opened, synchronize, reopened, ready_for_review]
+        paths:
+            - "src/runtime/promise*"
+            - "src/runtime/async*"
+            - "src/runtime/gc.ts"
+            - "src/lib/runtime/promise.js"
+            - "src/lib/runtime/async-hooks.js"
+            - "src/backend/x64/assembler.ts"
+            - "src/backend/x64/method-sites.ts"
+            - "src/backend/x64/operations.ts"
+            - "src/backend/x64/promise-call-stats.ts"
+            - "src/ir/lower/calls.ts"
+            - "src/ir/model.ts"
+            - "tests/promise*.test.ts"
+            - "tests/async*.test.ts"
+            - "tests/finalization-registry.test.ts"
+            - "tests/call-stats.test.ts"
+            - "tests/call-stats-conditional.test.ts"
+            - "scripts/test262-smoke.mjs"
+            - "bench/promise.mjs"
+            - "bench/promise-compare.mjs"
+            - "tests/promise-compare.test.mjs"
+            - "bench/lib/measure.mjs"
+            - ".github/workflows/promise-validation.yml"
+permissions:
+    contents: read
+concurrency:
+    group: promise-validation-${{ github.event.pull_request.number || github.ref }}
+    cancel-in-progress: false
+jobs:
+    promises:
+        if: ${{ github.event_name != 'workflow_dispatch' || !inputs.compare_candidate }}
+        strategy:
+            fail-fast: false
+            # Each OS validates independently on its own hosted VM.
+            max-parallel: 2
+            matrix:
+                os: [ubuntu-24.04, windows-latest]
+        runs-on: ${{ matrix.os }}
+        # Retain the entire GC-stress suite when a hosted runner is slow.
+        timeout-minutes: 240
+        env:
+            # Explicitly defeat any inherited opt-out as well as shard policy.
+            NONA_GC_STRESS: "on"
+            TEST262_REF: 7ab7fafa0003f73fc85c1b95d88094d33f7eb8bd
+            # The complete Test262 groups use isolated workers on hosted VMs,
+            # matching the regular hosted Windows Promise validation.
+            TEST262_JOBS: "4"
+            TEST262_RUN_ASYNC: "1"
+            TEST262_GC_STRESS: "1"
+            TEST262_DELETE_BINARIES: "1"
+            TEST262_RUNTIME_TIMEOUT_MS: "180000"
+            NONA_GC_STRESS_SCOPE: all
+        steps:
+            - uses: actions/checkout@v4
+            - uses: actions/setup-node@v4
+              with:
+                  node-version: "26.9.0"
+                  cache: npm
+            - run: npm ci
+            - run: npm run build
+            - name: Record source and platform
+              shell: bash
+              run: |
+                  mkdir -p work/promise-validation
+                  git rev-parse HEAD > work/promise-validation/source.txt
+                  node -p 'JSON.stringify({versions:process.versions,platform:process.platform,arch:process.arch})' > work/promise-validation/runtime.json
+            - name: Focused Promise, async, context and finalization tests
+              shell: bash
+              run: |
+                  set -o pipefail
+                  node --test --test-concurrency=1 --test-skip-pattern='200 000|100 000|long chains' dist/tests/promise.test.js dist/tests/promise-reactions.test.js dist/tests/async.test.js dist/tests/async-hooks-source.test.js dist/tests/process-portable.test.js dist/tests/timers.test.js dist/tests/finalization-registry.test.js dist/tests/call-stats.test.js dist/tests/call-stats-conditional.test.js tests/promise-compare.test.mjs 2>&1 | tee work/promise-validation/focused.txt
+            - name: Hosted behavior comparison
+              shell: bash
+              run: |
+                  set -o pipefail
+                  if [ "$RUNNER_OS" = Windows ]; then
+                    npm run compare 2>&1 | tee work/promise-validation/compare.txt
+                  else
+                    npm run compare:linux 2>&1 | tee work/promise-validation/compare.txt
+                  fi
+            - uses: actions/checkout@v4
+              with:
+                  repository: tc39/test262
+                  ref: ${{ env.TEST262_REF }}
+                  path: work/test262
+                  sparse-checkout: |
+                      harness
+                      test/built-ins/Promise
+            - name: Promise Test262 with existing check.yml exclusions
+              run: node scripts/test262-smoke.mjs built-ins/Promise
+              env:
+                  # Preserve the normal gate's exclusions verbatim. any is tested below.
+                  TEST262_EXCLUDE_PATH_FILTERS: "built-ins/Promise/any/,built-ins/Promise/allKeyed/,built-ins/Promise/allSettledKeyed/,built-ins/Promise/try/,built-ins/Promise/withResolvers/,ctx-non-ctor.js,proto-from-ctor-realm.js"
+                  TEST262_REPORT: work/promise-validation/test262-promise.json
+            - name: Promise.any Test262 separately under GC stress
+              if: ${{ !cancelled() }}
+              run: node scripts/test262-smoke.mjs built-ins/Promise/any
+              env:
+                  TEST262_EXCLUDE_PATH_FILTERS: "ctx-non-ctor.js,proto-from-ctor-realm.js"
+                  TEST262_REPORT: work/promise-validation/test262-any.json
+            - uses: actions/upload-artifact@v4
+              if: always()
+              with:
+                  name: promise-validation-${{ matrix.os }}
+                  path: work/promise-validation/
+                  if-no-files-found: error
+    comparison:
+        # PR correctness jobs and the opt-in measurement can run independently.
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.compare_candidate }}
+        # Full-size measurements stay hosted. Both revisions run sequentially
+        # on this one runner, reversing order in the second block (A B B A).
+        runs-on: ubuntu-24.04
+        timeout-minutes: 120
+        env:
+            PROMISE_BASELINE: "770c677174723c28bfd04390463c7b1f4b1d30ff"
+            # Keep patch receipts identical across both Git object databases.
+            GIT_CONFIG_COUNT: "1"
+            GIT_CONFIG_KEY_0: core.abbrev
+            GIT_CONFIG_VALUE_0: "40"
+        steps:
+            - uses: actions/checkout@v4
+              with:
+                  ref: ${{ github.event.pull_request.head.sha || github.sha }}
+                  fetch-depth: 0
+            - uses: actions/checkout@v4
+              with:
+                  ref: ${{ env.PROMISE_BASELINE }}
+                  path: work/promise-baseline-source
+            - uses: actions/setup-node@v4
+              with:
+                  node-version: "26.9.0"
+                  cache: npm
+            - run: sudo apt-get update && sudo apt-get install -y time
+            - name: Apply identical counter repair to the diagnostic baseline
+              shell: bash
+              run: |
+                  mkdir -p work/promise-comparison
+                  git diff --full-index "$PROMISE_BASELINE" -- src/backend/x64/assembler.ts > work/promise-comparison/instrumentation.patch
+                  test -s work/promise-comparison/instrumentation.patch
+                  git -C work/promise-baseline-source apply --check ../promise-comparison/instrumentation.patch
+                  git -C work/promise-baseline-source apply ../promise-comparison/instrumentation.patch
+                  test "$(git -C work/promise-baseline-source diff --name-only)" = src/backend/x64/assembler.ts
+                  cmp src/backend/x64/assembler.ts work/promise-baseline-source/src/backend/x64/assembler.ts
+            - run: npm ci
+            - run: npm run build
+            - run: npm ci
+              working-directory: work/promise-baseline-source
+            - run: npm run build
+              working-directory: work/promise-baseline-source
+            - name: Measure baseline block 1
+              run: node bench/promise.mjs --samples 5 --out ../promise-comparison/before-1
+              working-directory: work/promise-baseline-source
+            - name: Measure candidate blocks 1 and 2
+              run: |
+                  node bench/promise.mjs --samples 5 --out work/promise-comparison/after-1
+                  node bench/promise.mjs --samples 5 --out work/promise-comparison/after-2
+            - name: Measure baseline block 2
+              run: node bench/promise.mjs --samples 5 --out ../promise-comparison/before-2
+              working-directory: work/promise-baseline-source
+            - name: Compare identical protocols and require repeatable chain improvement
+              run: node bench/promise-compare.mjs work/promise-comparison
+            - uses: actions/upload-artifact@v4
+              if: always()
+              with:
+                  name: promise-comparison-linux
+                  path: work/promise-comparison/
+                  if-no-files-found: error

@@ -4,7 +4,7 @@ param([Parameter(Mandatory = $true)][string]$Output,
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or
-    $env:GITHUB_REPOSITORY -ne '40oleg/nona' -or
+    $env:GITHUB_REPOSITORY -ne 'nona-friends/nona' -or $env:GITHUB_REPOSITORY_ID -ne '1386264067' -or
     [Runtime.InteropServices.RuntimeInformation]::ProcessArchitecture.ToString() -ne 'X64' -or
     -not [OperatingSystem]::IsWindows()) { throw 'Sampler requires GitHub-hosted Windows AMD64' }
 $Output = [IO.Path]::GetFullPath($Output)

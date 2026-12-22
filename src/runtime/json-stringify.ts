@@ -1,4 +1,4 @@
-import { RuntimeBuilder, slot } from "./abi.js";
+import { RuntimeBuilder, jsonBufferOptions, slot } from "./abi.js";
 import { rootedFn } from "./root-scope.js";
 import {
     ObjectLayout as O,
@@ -13,6 +13,9 @@ import { ShapeLayout, ShapeToJSON, emitSlotAddress } from "./shapes.js";
 import { ElementsLayout as E, HoleTag } from "./array-elements.js";
 
 export function emitJsonStringify(b: RuntimeBuilder): void {
+    const segmented = jsonBufferOptions().segmented;
+    const append = (name: string) =>
+        segmented ? "rt.jsonBuilder" + name : "rt.builder" + name;
     for (const [name, value] of [
         ["openArray", "["],
         ["closeArray", "]"],
@@ -483,10 +486,10 @@ export function emitJsonStringify(b: RuntimeBuilder): void {
                 builder();
                 if (units[name] !== undefined) {
                     a.mov("rdx", units[name]!);
-                    a.call("rt.builderAppendUnit");
+                    a.call(append("AppendUnit"));
                 } else {
                     a.lea("rdx", { rip: name });
-                    a.call("rt.builderAppend");
+                    a.call(append("Append"));
                 }
             };
             const dispatch = a.unique("dispatch"),
@@ -643,7 +646,7 @@ export function emitJsonStringify(b: RuntimeBuilder): void {
                 a.jcc("le", general);
                 builder();
                 a.mov("rdx", "rax");
-                a.call("rt.builderAppendInteger");
+                a.call(append("AppendInteger"));
                 a.jmp(produced);
                 a.label(general);
             }
@@ -654,7 +657,7 @@ export function emitJsonStringify(b: RuntimeBuilder): void {
             a.call("rt.toString");
             builder();
             a.load("rdx", slot(88));
-            a.call("rt.builderAppend");
+            a.call(append("Append"));
             a.jmp(produced);
             a.label(quote);
             builder();
@@ -970,7 +973,8 @@ export function emitJsonStringify(b: RuntimeBuilder): void {
             // The separator, line break, indent and (for objects) the quoted key go in
             // first; the mark lets an omitted member take them back out again.
             builder();
-            a.load("rax", { base: "rcx", disp: 8 });
+            if (segmented) a.call("rt.jsonBuilderLength");
+            else a.load("rax", { base: "rcx", disp: 8 });
             a.store(slot(320), "rax");
             a.load("rax", slot(240));
             a.test("rax", "rax");
@@ -987,7 +991,7 @@ export function emitJsonStringify(b: RuntimeBuilder): void {
             builder();
             a.load("r10", slot(56));
             a.load("rdx", { base: "r10", disp: 40 });
-            a.call("rt.builderAppend");
+            a.call(append("Append"));
             a.label(noLine);
             a.load("rax", slot(208));
             a.test("rax", "rax");
@@ -1024,8 +1028,13 @@ export function emitJsonStringify(b: RuntimeBuilder): void {
             a.jmp(kept);
             a.label(dropMember);
             builder();
-            a.load("rax", slot(320));
-            a.store({ base: "rcx", disp: 8 }, "rax");
+            if (segmented) {
+                a.load("rdx", slot(320));
+                a.call("rt.jsonBuilderRollback");
+            } else {
+                a.load("rax", slot(320));
+                a.store({ base: "rcx", disp: 8 }, "rax");
+            }
             a.jmp(next);
             a.label(kept);
             a.mov("rax", 1);
@@ -1048,7 +1057,7 @@ export function emitJsonStringify(b: RuntimeBuilder): void {
             appendLiteral("rt.json.newline");
             builder();
             a.load("rdx", slot(304));
-            a.call("rt.builderAppend");
+            a.call(append("Append"));
             a.label(noClosingLine);
             a.load("r10", slot(208));
             a.test("r10", "r10");

@@ -1,3 +1,17 @@
+import {
+    readCacheLayout,
+    methodCacheLayout,
+    type ReadCacheLayout,
+} from "./read-cache-layout.js";
+import {
+    beginReadDiagnostics,
+    extensionHit,
+    cacheEvent,
+    observeShape,
+    probeExtension,
+    extendReadCache,
+    fixedCacheEviction,
+} from "./read-cache.js";
 import { lengthMask } from "./strings.js";
 import { RuntimeBuilder, slot, failIf } from "./abi.js";
 import { ShapeLayout } from "./shapes.js";
@@ -14,22 +28,14 @@ import type { Assembler } from "../backend/machine/context.js";
 /**
  * Inline caches for `object.name` reads.
  *
- * Without hidden classes, a named read is a walk: the key is checked, then
- * every object on the prototype chain has its property list scanned until
- * the key is found. For a method on a base class that is three lists and
- * about 140 instructions. The code generator gives every `object.name` read
- * whose name can only be a named property (cacheableName) a 32-byte record
- * in the data section, and rt.getPropertyCached remembers there which
- * property node answered the last read for which receiver.
+ * For each cacheable named read, rt.getPropertyCached uses a per-site
+ * record to avoid repeated prototype walks. Two inline shape/slot entries
+ * cache own data properties. Repeated misses at populated sites allocate
+ * six more entries (read-cache.ts). Dictionary receivers scan own keys first.
  *
- * The receiver's own list is always scanned first: an own data property is
- * the answer by itself and needs no cache. What the cache remembers is the
- * node that an inherited read ended at, keyed by the receiver's prototype:
- * every instance of a class shares one, so a method call site stays hot
- * across instances, and four entries cover a site that sees a few classes. A
- * hit needs no own property for the key, the cached prototype and the
- * current shape epoch. The node's value and attributes are read at hit
- * time, so writes to the property need no invalidation.
+ * Four inherited entries share nodes across instances by prototype. Hits
+ * require no own key, a matching prototype and the current shape epoch.
+ * Reading live node values and attributes keeps value writes visible.
  *
  * The shape epoch (rt.shapeEpoch) protects the chain above the receiver.
  * Every object that a cache fill walks through on the way to the holder is
@@ -39,34 +45,11 @@ import type { Assembler } from "../backend/machine/context.js";
  * could otherwise be mistaken for a new object at the same address). The
  * global object is never cached: script bindings alias its properties.
  * Objects that are not flagged are on no cached chain: a receiver's own
- * list and its prototype are read at every hit, so creating objects with a
- * prototype, changing an ordinary object's prototype or deleting its own
- * properties leaves every cache valid.
+ * shape and prototype are checked at hits. Deletes and redefinitions first
+ * materialize shaped receivers, so they cannot reuse an old slot entry.
  */
-/** Four entries of {prototype, node}, newest first, behind one epoch. */
-/** Then the key's property-index hash (rt.propKeyHash, seeded per process), computed on first use (0 until then). */
-/** Then the key's bit in object key filters (rt.keyFilterBit), also 0 until first use. */
-/** Then two entries of {shape, slot, offset} for shaped receivers (shapes.ts): the key's slot (32 bits), or -1 when it is not an own key, */
-/** and the slot's byte offset in the object when it is an inline slot (else 0; 32 bits), newest first. */
-/** Then one {object, node, epoch} entry for a function object that has the key as an own property (#192): static members, `Ctor.prototype`, a function's `length` and `name`. Function objects are not shaped; the entry is valid at its own epoch (see emitOwnEntryHit). */
-export const PropertyCacheLayout = {
-    epoch: 0,
-    prototype: 8,
-    node: 16,
-    entry: 16,
-    entries: 4,
-    hash: 8 + 16 * 4,
-    bit: 8 + 16 * 4 + 8,
-    shape: 8 + 16 * 4 + 16,
-    slot: 8 + 16 * 4 + 24,
-    offset: 8 + 16 * 4 + 28,
-    shapeEntry: 16,
-    shapeEntries: 2,
-    ownObject: 120,
-    ownNode: 128,
-    ownEpoch: 136,
-    size: 144,
-} as const;
+/** Layout and diagnostic controls are shared with code generation. */
+export const PropertyCacheLayout = readCacheLayout();
 
 /**
  * Record of the read of a method call `object.name(...)` (#47, rt.icMethod):
@@ -77,16 +60,7 @@ export const PropertyCacheLayout = {
  * call sites have them: every read record growing by 128 bytes cost about
  * 6 % on lodash (#228).
  */
-export const MethodCacheLayout = {
-    methods: PropertyCacheLayout.size,
-    shape: 0,
-    prototype: 8,
-    node: 16,
-    epoch: 24,
-    entry: 32,
-    entries: 4,
-    size: PropertyCacheLayout.size + 32 * 4,
-} as const;
+export const MethodCacheLayout = methodCacheLayout();
 
 /** Record of an `object.name = value` site (rt.setPropertyCached). */
 /** Two entries of {shape, slot, offset}, newest first: the slot of the key in receivers of that shape, and its byte offset in the object */
@@ -126,11 +100,10 @@ export const typedArrayFields = {
 export const typedArrayLengthGetter = "rt.typedArrayLength.fn";
 
 /**
- * Hit path of the own entry of a read record (R9) for the function object
- * whose header is in R10: the node remembered for that object at the
- * current epoch, if it is still a data property that is not an argument
- * cell, is copied to the result (RCX) and control goes to DONE; otherwise
- * it falls through. Clobbers RAX, R11.
+ * Hit path of the own entry of a read record (R9) for the object in R10.
+ * A data node at the current epoch is copied to RCX unless it holds an
+ * argument cell. For ordinary named reads an accessor branches to GETTER
+ * with R11 pointing at the node. Other cases fall through. Clobbers RAX, R11.
  *
  * The entry stays right while the node is the object's own property for the
  * key. The object is flagged ObjectFlags.cachedPrototype when the entry is
@@ -139,9 +112,13 @@ export const typedArrayLengthGetter = "rt.typedArrayLength.fn";
  * could otherwise be mistaken for a new one). Writes of the value change the
  * node in place and are read at hit time.
  */
-export function emitOwnEntryHit(a: Assembler, done: string): void {
-    const L = PropertyCacheLayout,
-        miss = a.unique("ownMiss");
+export function emitOwnEntryHit(
+    a: Assembler,
+    done: string,
+    L: ReadCacheLayout = PropertyCacheLayout,
+    getter?: string,
+): void {
+    const miss = a.unique("ownMiss");
     a.load("r11", { base: "r9", disp: L.ownObject });
     a.cmp("r11", "r10");
     a.jcc("ne", miss);
@@ -153,7 +130,7 @@ export function emitOwnEntryHit(a: Assembler, done: string): void {
     a.load("rax", { base: "r11", disp: P.attributes });
     a.and("rax", A.accessor);
     a.test("rax", "rax");
-    a.jcc("ne", miss);
+    a.jcc("ne", getter ?? miss);
     a.load("rax", { base: "r11", disp: P.value });
     a.cmp("rax", CellTag);
     a.jcc("e", miss);
@@ -497,18 +474,20 @@ export function emitPropertyCache(b: RuntimeBuilder): void {
     // as for rt.getPropertyCached. A shaped receiver whose shape is an
     // entry's reads its slot (inline or out of line); one without the key reads the data
     // property that the first prototype entry names at the current shape epoch
-    // (a method of a class instance). Anything else is rt.getPropertyCached.
-    // A stub without a frame: a hit touches no stack, and a miss jumps to
+    // (a method of a class instance). A cached own accessor delegates to
+    // rt.icOwnGetter. Data hits touch no stack. Misses jump to
     // rt.getPropertyCached with the arguments as they are, which returns to
     // the site. Unrolled per entry so that no register has to be saved.
     b.raw("rt.icGet", (a) => {
-        const L = PropertyCacheLayout,
+        const L = readCacheLayout(b.propertyCache),
             miss = a.unique("miss"),
             inherited = a.unique("inherited"),
             copy = a.unique("copy"),
             done = a.unique("done"),
             unshaped = a.unique("unshaped"),
-            primitive = a.unique("primitive");
+            primitive = a.unique("primitive"),
+            extension = a.unique("extension");
+        beginReadDiagnostics(a, L, !!b.propertyCache.diagnostics);
         a.load("rax", { base: "rdx" });
         a.cmp("rax", 5);
         a.jcc("ne", primitive);
@@ -516,6 +495,7 @@ export function emitPropertyCache(b: RuntimeBuilder): void {
         a.load("rax", { base: "r10", disp: O.shape });
         a.test("rax", "rax");
         a.jcc("e", unshaped);
+        if (b.propertyCache.diagnostics) observeShape(a, L);
         // Every shape entry (a site shared by a few classes): R11 = the
         // inline slot's address, or the entry's slot (negative: inherited).
         for (let i = 0; i < L.shapeEntries; i++) {
@@ -523,6 +503,7 @@ export function emitPropertyCache(b: RuntimeBuilder): void {
             a.load("r11", { base: "r9", disp: L.shape + L.shapeEntry * i });
             a.cmp("rax", "r11");
             a.jcc("ne", next);
+            cacheEvent(a, L, !!b.propertyCache.diagnostics, `hit${i}`);
             a.load(
                 "r11",
                 { base: "r9", disp: L.offset + L.shapeEntry * i },
@@ -537,7 +518,7 @@ export function emitPropertyCache(b: RuntimeBuilder): void {
             a.jmp(inherited);
             a.label(next);
         }
-        a.jmp(miss);
+        a.jmp(L.adaptive ? extension : miss);
         a.label(copy + ".inline");
         a.add("r11", "r10");
         a.label(copy);
@@ -552,9 +533,18 @@ export function emitPropertyCache(b: RuntimeBuilder): void {
         a.load("rax", { base: "r9", disp: L.epoch });
         a.load("r11", { rip: "rt.shapeEpoch" });
         a.cmp("rax", "r11");
-        a.jcc("ne", miss);
+        if (b.propertyCache.diagnostics) {
+            const current = a.unique("prototypeCurrent");
+            a.jcc("e", current);
+            cacheEvent(a, L, !!b.propertyCache.diagnostics, "prototypeEpoch");
+            a.jmp(miss);
+            a.label(current);
+        } else a.jcc("ne", miss);
         // The prototype entry for the receiver's prototype, if any: R11 = its node.
         a.load("rax", { base: "r10", disp: O.prototype });
+        // A null prototype shares the empty-entry representation.
+        a.test("rax", "rax");
+        a.jcc("e", miss);
         for (let i = 0; i < L.entries; i++) {
             const next = a.unique("prototypeEntry");
             a.load("r11", { base: "r9", disp: L.prototype + L.entry * i });
@@ -572,7 +562,13 @@ export function emitPropertyCache(b: RuntimeBuilder): void {
         a.jcc("ne", miss);
         a.load("rax", { base: "r11", disp: P.value });
         a.cmp("rax", CellTag);
-        a.jcc("e", miss);
+        if (b.propertyCache.diagnostics) {
+            const data = a.unique("prototypeData");
+            a.jcc("ne", data);
+            cacheEvent(a, L, !!b.propertyCache.diagnostics, "cell");
+            a.jmp(miss);
+            a.label(data);
+        } else a.jcc("e", miss);
         a.add("r11", P.value);
         a.jmp(copy);
         // An own slot past the shape's inline capacity (RAX the shape, R11
@@ -586,22 +582,64 @@ export function emitPropertyCache(b: RuntimeBuilder): void {
         a.add("r11", "rax");
         a.add("r11", ValueListLayout.values);
         a.jmp(copy);
-        // Not shaped: a function object's own property remembered by the own entry.
+        // A dictionary object can have a cached own accessor.
+        const ownGetter = a.unique("ownGetter");
         a.label(unshaped);
-        emitOwnEntryHit(a, done);
+        cacheEvent(a, L, !!b.propertyCache.diagnostics, "unshaped");
+        emitOwnEntryHit(a, done, L, ownGetter);
         a.jmp(miss);
+        a.label(ownGetter);
+        cacheEvent(a, L, !!b.propertyCache.diagnostics, "accessor");
+        a.jmp("rt.icOwnGetter");
         // A primitive string: String.prototype's own property, remembered the same
         // way (a string's own properties are its length and indices, never a
         // cached name).
         a.label(primitive);
+        cacheEvent(a, L, !!b.propertyCache.diagnostics, "primitive");
         a.cmp("rax", 4);
         a.jcc("ne", miss);
         a.lea("r10", { rip: "rt.stringPrototype" });
-        emitOwnEntryHit(a, done);
+        emitOwnEntryHit(a, done, L);
         a.label(miss);
+        a.label("rt.icGet.callbenchSlow");
+        cacheEvent(a, L, !!b.propertyCache.diagnostics, "misses");
         a.jmp("rt.getPropertyCached");
         a.label(done);
         a.ret();
+        // Only sites missing both inline entries take the adaptive probe.
+        if (L.adaptive) {
+            a.label(extension);
+            extensionHit(
+                a,
+                L,
+                !!b.propertyCache.diagnostics,
+                inherited,
+                copy,
+                miss,
+            );
+        }
+    });
+    // R11 is valid only until the call. Copy the getter before invoking it.
+    // RCX and RDX still name the output and original receiver respectively.
+    b.fn("rt.icOwnGetter", 56, (a) => {
+        const missing = a.unique("missing"),
+            done = a.unique("done");
+        a.load("rax", { base: "r11", disp: P.getter });
+        a.test("rax", "rax");
+        a.jcc("e", missing);
+        a.store(slot(40), "rax");
+        a.load("rax", { base: "r11", disp: P.getter + 8 });
+        a.store(slot(48), "rax");
+        a.store(slot(32), "rdx");
+        a.lea("rdx", slot(40));
+        a.mov("r8", 0);
+        a.mov("r9", 0);
+        a.call("rt.invoke");
+        a.jmp(done);
+        a.label(missing);
+        a.store({ base: "rcx" }, "rax");
+        a.store({ base: "rcx", disp: 8 }, "rax");
+        a.label(done);
     });
     // The callee read of `object.name(...)`: RCX..R9 as for rt.icGet, R9 a
     // MethodCacheLayout record. A shaped receiver whose shape and prototype
@@ -614,8 +652,8 @@ export function emitPropertyCache(b: RuntimeBuilder): void {
     // and the node for its prototype at the current epoch, a method entry
     // takes them.
     b.fn("rt.icMethod", 72, (a) => {
-        const L = PropertyCacheLayout,
-            M = MethodCacheLayout,
+        const L = readCacheLayout(b.propertyCache),
+            M = methodCacheLayout(b.propertyCache),
             other = a.unique("other"),
             miss = a.unique("miss"),
             found = a.unique("found"),
@@ -640,10 +678,13 @@ export function emitPropertyCache(b: RuntimeBuilder): void {
         // RAX = the shape: an own key in the first shape entry is rt.icGet's hit.
         a.cmpMemory("rax", { base: "r9", disp: L.shape });
         a.jcc("ne", miss);
-        a.load("r11", { base: "r9", disp: L.slot });
+        // The inherited sentinel is signed 32-bit. The next word is a
+        // separate inline offset, zero for inherited entries.
+        a.loadSigned32("r11", { base: "r9", disp: L.slot });
         a.test("r11", "r11");
         a.jcc("s", miss);
         a.label(other);
+        a.label("rt.icMethod.callbenchBypass");
         a.add("rsp", 72);
         a.tailJump("rt.icGet");
         // R11 = the entry for the receiver's shape and prototype.
@@ -664,6 +705,7 @@ export function emitPropertyCache(b: RuntimeBuilder): void {
         a.store({ base: "rcx", disp: 8 }, "rax");
         a.jmp(done);
         a.label(miss);
+        a.label("rt.icMethod.callbenchMiss");
         a.store(slot(32), "rdx");
         a.store(slot(40), "r9");
         a.call("rt.icGet");
@@ -687,7 +729,10 @@ export function emitPropertyCache(b: RuntimeBuilder): void {
                     disp: L.shape + L.shapeEntry * i,
                 });
                 a.jcc("ne", next);
-                a.load("r11", { base: "r9", disp: L.slot + L.shapeEntry * i });
+                a.loadSigned32("r11", {
+                    base: "r9",
+                    disp: L.slot + L.shapeEntry * i,
+                });
                 a.jmp(known);
                 a.label(next);
             }
@@ -700,6 +745,9 @@ export function emitPropertyCache(b: RuntimeBuilder): void {
         a.cmpMemory("r11", { rip: "rt.shapeEpoch" });
         a.jcc("ne", done);
         a.load("r10", { base: "r10", disp: O.prototype });
+        // As in rt.icGet, a null prototype must not match an empty entry.
+        a.test("r10", "r10");
+        a.jcc("e", done);
         {
             const node = a.unique("nodeKnown");
             for (let i = 0; i < L.entries; i++) {
@@ -841,6 +889,8 @@ export function emitPropertyCache(b: RuntimeBuilder): void {
         b.data("rt.namedKinds", table, ".data");
     }
     b.data("rt.shapeEpoch", new Uint8Array([1, 0, 0, 0, 0, 0, 0, 0]), ".data");
+    // Shared admission clock. It contains no pointers and affects only eviction.
+    b.data("rt.prototypeAdmissions", new Uint8Array(8), ".data");
     // Last hit of rt.namedGetFast: the node and the object holding it (0 on a miss).
     for (const name of ["rt.namedGetNode", "rt.namedGetHolder"])
         b.data(name, new Uint8Array(8), ".data");
@@ -852,7 +902,7 @@ export function emitPropertyCache(b: RuntimeBuilder): void {
     // (string wrappers and other exotic objects have no node for it).
     // RCX result Value*, RDX base Value*, R8 key Value* ("length"), R9 cache record.
     b.fn("rt.getLengthCached", 40, (a) => {
-        const L = PropertyCacheLayout,
+        const L = readCacheLayout(b.propertyCache),
             string = a.unique("string"),
             cached = a.unique("cached"),
             generic = a.unique("generic"),
@@ -879,7 +929,7 @@ export function emitPropertyCache(b: RuntimeBuilder): void {
         a.cmp("rax", cachedFunctionKind);
         a.jcc("ne", generic);
         // A function's own "length" through the own entry.
-        emitOwnEntryHit(a, done);
+        emitOwnEntryHit(a, done, L);
         a.jmp(cached);
         // A typed array without own properties whose prototype has an entry at the
         // current epoch for the intrinsic %TypedArray%.prototype.length accessor:
@@ -956,412 +1006,460 @@ export function emitPropertyCache(b: RuntimeBuilder): void {
     // rt.superGetCached: the same for `super.name` (R9 cache, fifth argument
     // the receiver): the lookup starts at the home object's prototype (RDX,
     // which must be an object) and a getter is called with the receiver.
-    for (const withReceiver of [false, true])
-        b.fn(
-            withReceiver ? "rt.superGetCached" : "rt.getPropertyCached",
-            104,
-            (a) => {
-                if (withReceiver) {
-                    a.load("rax", { base: "rdx" });
-                    a.cmp("rax", 5);
-                    failIf(a, "ne", "rt.throwTypeError");
-                }
-                const L = PropertyCacheLayout,
-                    ownFound = a.unique("ownFound"),
-                    getter = a.unique("getter"),
-                    generic = a.unique("generic"),
-                    done = a.unique("done"),
-                    object = a.unique("object"),
-                    ready = a.unique("ready"),
-                    scan = a.unique("scan"),
-                    inherited = a.unique("inherited"),
-                    read = a.unique("read"),
-                    fill = a.unique("fill"),
-                    flag = a.unique("flag"),
-                    flagged = a.unique("flagged"),
-                    prototypeEntries = a.unique("prototypeEntries");
-                a.store(slot(40), "rcx");
-                a.store(slot(48), "rdx");
-                a.store(slot(56), "r8");
-                a.store(slot(64), "r9");
-                // The receiver: an ordinary object, array or function, or the prototype
-                // of a string, number or boolean.
-                a.load("rax", { base: "rdx" });
-                a.cmp("rax", 5);
-                a.jcc("e", object);
-                a.cmp("rax", 4);
-                a.jcc("e", ready);
-                a.cmp("rax", 3);
-                a.jcc("e", ready);
-                a.cmp("rax", 2);
-                a.jcc("ne", generic);
-                a.label(ready);
-                a.mov("rcx", "rdx");
-                a.call("rt.propertyBase");
-                a.mov("r10", "rax");
-                a.jmp(scan);
-                a.label(object);
-                a.load("r10", { base: "rdx", disp: 8 });
-                // A shaped receiver (shapes.ts): the entry for its shape says which slot
-                // holds the key, or that the key is not an own property and the prototype
-                // entries below answer. A miss looks the key up in the shape and takes the
-                // first entry. Only plain objects are shaped, so this needs no kind checks.
-                {
-                    const unshaped = a.unique("unshaped"),
-                        slotKnown = a.unique("slotKnown"),
-                        inline = a.unique("inlineSlot");
-                    a.load("rax", { base: "r10", disp: O.shape });
-                    a.test("rax", "rax");
-                    a.jcc("e", unshaped);
-                    for (let i = 0; i < L.shapeEntries; i++) {
-                        const next = a.unique("shapeEntry");
-                        a.load("r11", {
-                            base: "r9",
-                            disp: L.shape + L.shapeEntry * i,
-                        });
-                        a.cmp("rax", "r11");
-                        a.jcc("ne", next);
-                        a.loadSigned32("r11", {
-                            base: "r9",
-                            disp: L.slot + L.shapeEntry * i,
-                        });
-                        a.jmp(slotKnown);
-                        a.label(next);
-                    }
-                    a.store(slot(72), "r10");
-                    a.mov("rcx", "rax");
-                    a.load("rdx", { base: "r8", disp: 8 });
-                    a.call("rt.shapeLookup");
-                    a.load("r9", slot(64));
-                    a.load("r10", slot(72));
-                    a.load("r8", slot(56));
-                    for (let i = L.shapeEntries - 1; i > 0; i--)
-                        for (const field of [L.shape, L.slot]) {
-                            a.load("r11", {
-                                base: "r9",
-                                disp: field + L.shapeEntry * (i - 1),
-                            });
-                            a.store(
-                                { base: "r9", disp: field + L.shapeEntry * i },
-                                "r11",
-                            );
-                        }
-                    a.load("r11", { base: "r10", disp: O.shape });
-                    a.store({ base: "r9", disp: L.shape }, "r11");
-                    a.store({ base: "r9", disp: L.slot }, "rax", 32);
-                    {
-                        const noOffset = a.unique("noOffset");
-                        a.mov("rcx", 0);
-                        a.test("rax", "rax");
-                        a.jcc("s", noOffset);
-                        a.load("rdx", {
-                            base: "r11",
-                            disp: ShapeLayout.capacity,
-                        });
-                        a.cmp("rax", "rdx");
-                        a.jcc("ae", noOffset);
-                        a.mov("rcx", "rax");
-                        a.shl("rcx", 4);
-                        a.add("rcx", O.size);
-                        a.label(noOffset);
-                        a.store({ base: "r9", disp: L.offset }, "rcx", 32);
-                    }
-                    a.mov("r11", "rax");
-                    a.label(slotKnown);
-                    a.test("r11", "r11");
-                    {
-                        const own = a.unique("ownSlot");
-                        a.jcc("ns", own);
-                        a.store(slot(72), "r10");
-                        a.jmp(prototypeEntries);
-                        a.label(own);
-                    }
-                    a.load("rax", { base: "r10", disp: O.shape });
-                    a.load("rax", { base: "rax", disp: ShapeLayout.capacity });
-                    a.cmp("r11", "rax");
-                    a.jcc("b", inline);
-                    a.sub("r11", "rax");
-                    a.shl("r11", 4);
-                    a.load("rax", { base: "r10", disp: O.keys });
-                    a.add("r11", "rax");
-                    a.add("r11", ValueListLayout.values);
-                    a.jmp(inline + ".ready");
-                    a.label(inline);
-                    a.shl("r11", 4);
-                    a.add("r11", "r10");
-                    a.add("r11", O.size);
-                    a.label(inline + ".ready");
-                    a.load("rcx", slot(40));
-                    a.load("rax", { base: "r11" });
-                    a.store({ base: "rcx" }, "rax");
-                    a.load("rax", { base: "r11", disp: 8 });
-                    a.store({ base: "rcx", disp: 8 }, "rax");
-                    a.jmp(done);
-                    a.label(unshaped);
-                }
-                emitNamedKindCheck(a, "r10", generic);
-                {
-                    const plain = a.unique("plain");
-                    a.cmp("rax", namedTypedArrayKind);
-                    a.jcc("ne", plain);
-                    a.load("r11", { base: "r8", disp: 8 });
-                    a.load("r11", { base: "r11", disp: 8 }, 16);
-                    for (const c of "-IN") {
-                        a.cmp("r11", c.charCodeAt(0));
-                        a.jcc("e", generic);
-                    }
-                    a.label(plain);
-                }
-                a.lea("rax", { rip: "rt.globalObject" });
-                a.cmp("rax", "r10");
-                a.jcc("e", generic);
-                // An own property answers by itself. A receiver with a property index is
-                // probed with the key's hash, kept in the record (no rehash per read).
-                a.label(scan);
-                a.store(slot(72), "r10");
-                {
-                    const listScan = a.unique("listScan"),
-                        hashed = a.unique("hashed"),
-                        probed = a.unique("probed");
-                    // A complete key filter of the receiver without the key's bit (kept in
-                    // the record) rules out an own property without touching the key.
-                    {
-                        const unfiltered = a.unique("unfiltered"),
-                            haveBit = a.unique("haveBit");
-                        a.load("rax", { base: "r10", disp: O.keys });
-                        a.test("rax", "rax");
-                        a.jcc("ns", unfiltered);
-                        a.load("r11", { base: "r9", disp: L.bit });
-                        a.test("r11", "r11");
-                        a.jcc("ne", haveBit);
-                        a.load("rcx", { base: "r8", disp: 8 });
-                        a.call("rt.keyFilterBit");
-                        a.mov("r11", "rax");
-                        a.load("r9", slot(64));
-                        a.store({ base: "r9", disp: L.bit }, "r11");
-                        a.load("r8", slot(56));
-                        a.load("r10", slot(72));
-                        a.load("rax", { base: "r10", disp: O.keys });
-                        a.label(haveBit);
-                        a.and("rax", "r11");
-                        a.jcc("e", probed);
-                        a.label(unfiltered);
-                    }
-                    a.load("rax", { base: "r10", disp: O.index });
-                    a.test("rax", "rax");
-                    a.jcc("e", listScan);
-                    a.load("rdx", { base: "r9", disp: L.hash });
-                    a.test("rdx", "rdx");
-                    a.jcc("ne", hashed);
-                    a.load("rcx", { base: "r8", disp: 8 });
-                    a.call("rt.propKeyHash");
-                    a.load("r9", slot(64));
-                    a.store({ base: "r9", disp: L.hash }, "rax");
-                    a.mov("rdx", "rax");
-                    a.load("r8", slot(56));
-                    a.load("r10", slot(72));
-                    a.label(hashed);
-                    a.load("rcx", { base: "r10", disp: O.index });
-                    a.load("r8", { base: "r8", disp: 8 });
-                    a.call("rt.propIndexProbe");
-                    a.test("r10", "r10");
-                    a.jcc("e", probed);
-                    a.load("rax", { base: "rax", disp: 8 });
-                    a.jmp(ownFound);
-                    a.label(listScan);
-                    a.mov("rcx", "r10");
-                    a.load("rdx", { base: "r8", disp: 8 });
-                    a.call("rt.ownNamedNodeScan");
-                    a.test("rax", "rax");
-                    a.jcc("ne", ownFound);
-                    a.jmp(probed);
-                    // RAX = an own node of the receiver (slot 72). A function object's is
-                    // remembered in the own entry (emitOwnEntryHit), and the function is
-                    // flagged so that deleting or redefining the property advances the epoch.
-                    // So is String.prototype's when the receiver is a primitive string
-                    // (`s.charCodeAt`): rt.icGet answers those from the entry too.
-                    a.label(ownFound);
-                    a.load("r10", slot(72));
-                    a.load("r11", { base: "r10", disp: O.kind });
-                    a.cmp("r11", cachedFunctionKind);
-                    {
-                        const remember = a.unique("remember");
-                        a.jcc("e", remember);
-                        a.load("r11", slot(48));
-                        a.load("r11", { base: "r11" });
-                        a.cmp("r11", 4);
-                        a.jcc("ne", read);
-                        a.label(remember);
-                    }
-                    a.load("r11", { base: "r10", disp: O.flags });
-                    a.or("r11", ObjectFlags.cachedPrototype);
-                    a.store({ base: "r10", disp: O.flags }, "r11");
-                    a.load("r9", slot(64));
-                    a.store({ base: "r9", disp: L.ownObject }, "r10");
-                    a.store({ base: "r9", disp: L.ownNode }, "rax");
-                    a.load("r11", { rip: "rt.shapeEpoch" });
-                    a.store({ base: "r9", disp: L.ownEpoch }, "r11");
-                    a.jmp(read);
-                    a.label(probed);
-                }
-                a.label(prototypeEntries);
-                // Otherwise the entry for the receiver's prototype, at the current epoch.
-                a.load("r9", slot(64));
-                a.load("r10", slot(72));
-                a.load("r10", { base: "r10", disp: O.prototype });
-                a.test("r10", "r10");
-                a.jcc("e", generic);
-                a.load("rax", { base: "r9", disp: L.epoch });
-                a.load("r11", { rip: "rt.shapeEpoch" });
+    // Both entry points preserve the incoming arguments and share the
+    // slow path. RAX selects the separate receiver used by a super read.
+    b.raw("rt.getPropertyCached", (a) => {
+        a.mov("rax", 0);
+        a.jmp("rt.readPropertyCached");
+    });
+    b.raw("rt.superGetCached", (a) => {
+        a.mov("rax", 1);
+        a.jmp("rt.readPropertyCached");
+    });
+    const frame = 120,
+        superRead = slot(104);
+    b.fn("rt.readPropertyCached", frame, (a) => {
+        const ordinaryRead = a.unique("ordinaryRead");
+        a.store(superRead, "rax");
+        a.test("rax", "rax");
+        a.jcc("e", ordinaryRead);
+        a.load("rax", { base: "rdx" });
+        a.cmp("rax", 5);
+        failIf(a, "ne", "rt.throwTypeError");
+        a.label(ordinaryRead);
+        const L = readCacheLayout(b.propertyCache),
+            ownFound = a.unique("ownFound"),
+            getter = a.unique("getter"),
+            generic = a.unique("generic"),
+            done = a.unique("done"),
+            object = a.unique("object"),
+            ready = a.unique("ready"),
+            scan = a.unique("scan"),
+            inherited = a.unique("inherited"),
+            read = a.unique("read"),
+            fill = a.unique("fill"),
+            flag = a.unique("flag"),
+            flagged = a.unique("flagged"),
+            prototypeEntries = a.unique("prototypeEntries");
+        a.store(slot(40), "rcx");
+        a.store(slot(48), "rdx");
+        a.store(slot(56), "r8");
+        a.store(slot(64), "r9");
+        // The receiver: an ordinary object, array or function, or the prototype
+        // of a string, number or boolean.
+        a.load("rax", { base: "rdx" });
+        a.cmp("rax", 5);
+        a.jcc("e", object);
+        a.cmp("rax", 4);
+        a.jcc("e", ready);
+        a.cmp("rax", 3);
+        a.jcc("e", ready);
+        a.cmp("rax", 2);
+        a.jcc("ne", generic);
+        a.label(ready);
+        a.mov("rcx", "rdx");
+        a.call("rt.propertyBase");
+        a.mov("r10", "rax");
+        a.jmp(scan);
+        a.label(object);
+        a.load("r10", { base: "rdx", disp: 8 });
+        // A shaped receiver (shapes.ts): the entry for its shape says which slot
+        // holds the key, or that the key is not an own property and the prototype
+        // entries below answer. A miss looks the key up in the shape and takes the
+        // first entry. Only plain objects are shaped, so this needs no kind checks.
+        {
+            const unshaped = a.unique("unshaped"),
+                slotKnown = a.unique("slotKnown"),
+                inline = a.unique("inlineSlot");
+            a.load("rax", { base: "r10", disp: O.shape });
+            a.test("rax", "rax");
+            a.jcc("e", unshaped);
+            for (let i = 0; i < L.shapeEntries; i++) {
+                const next = a.unique("shapeEntry");
+                a.load("r11", {
+                    base: "r9",
+                    disp: L.shape + L.shapeEntry * i,
+                });
                 a.cmp("rax", "r11");
-                a.jcc("ne", fill);
-                for (let i = 0; i < L.entries; i++) {
-                    const next = i + 1 < L.entries ? a.unique("entry") : fill;
-                    a.load("rax", {
+                a.jcc("ne", next);
+                a.loadSigned32("r11", {
+                    base: "r9",
+                    disp: L.slot + L.shapeEntry * i,
+                });
+                a.jmp(slotKnown);
+                a.label(next);
+            }
+            probeExtension(a, L, false, (entry) => {
+                a.loadSigned32("r11", { base: "r11", disp: entry + 8 });
+                a.jmp(slotKnown);
+            });
+            cacheEvent(a, L, !!b.propertyCache.diagnostics, "shapeLookup");
+            a.store(slot(72), "r10");
+            a.mov("rcx", "rax");
+            a.load("rdx", { base: "r8", disp: 8 });
+            a.call("rt.shapeLookup");
+            a.load("r9", slot(64));
+            a.load("r10", slot(72));
+            a.load("r8", slot(56));
+            extendReadCache(a, L, !!b.propertyCache.diagnostics);
+            fixedCacheEviction(a, L, !!b.propertyCache.diagnostics);
+            for (let i = L.shapeEntries - 1; i > 0; i--)
+                for (const field of [L.shape, L.slot]) {
+                    a.load("r11", {
                         base: "r9",
-                        disp: L.prototype + L.entry * i,
+                        disp: field + L.shapeEntry * (i - 1),
                     });
-                    a.cmp("rax", "r10");
-                    a.jcc("ne", next);
-                    a.load("rax", { base: "r9", disp: L.node + L.entry * i });
-                    a.jmp(read);
-                    if (i + 1 < L.entries) a.label(next);
+                    a.store(
+                        { base: "r9", disp: field + L.shapeEntry * i },
+                        "r11",
+                    );
                 }
-                // RAX = the node: a data property that is not an argument cell, or an
-                // accessor whose getter is called with the original receiver.
-                a.label(read);
+            a.load("r11", { base: "r10", disp: O.shape });
+            a.store({ base: "r9", disp: L.shape }, "r11");
+            a.store({ base: "r9", disp: L.slot }, "rax", 32);
+            {
+                const noOffset = a.unique("noOffset");
+                a.mov("rcx", 0);
+                a.test("rax", "rax");
+                a.jcc("s", noOffset);
+                a.load("rdx", {
+                    base: "r11",
+                    disp: ShapeLayout.capacity,
+                });
+                a.cmp("rax", "rdx");
+                a.jcc("ae", noOffset);
+                a.mov("rcx", "rax");
+                a.shl("rcx", 4);
+                a.add("rcx", O.size);
+                a.label(noOffset);
+                a.store({ base: "r9", disp: L.offset }, "rcx", 32);
+            }
+            a.mov("r11", "rax");
+            a.label(slotKnown);
+            a.test("r11", "r11");
+            {
+                const own = a.unique("ownSlot");
+                a.jcc("ns", own);
+                a.store(slot(72), "r10");
+                a.jmp(prototypeEntries);
+                a.label(own);
+            }
+            a.load("rax", { base: "r10", disp: O.shape });
+            a.load("rax", { base: "rax", disp: ShapeLayout.capacity });
+            a.cmp("r11", "rax");
+            a.jcc("b", inline);
+            a.sub("r11", "rax");
+            a.shl("r11", 4);
+            a.load("rax", { base: "r10", disp: O.keys });
+            a.add("r11", "rax");
+            a.add("r11", ValueListLayout.values);
+            a.jmp(inline + ".ready");
+            a.label(inline);
+            a.shl("r11", 4);
+            a.add("r11", "r10");
+            a.add("r11", O.size);
+            a.label(inline + ".ready");
+            a.load("rcx", slot(40));
+            a.load("rax", { base: "r11" });
+            a.store({ base: "rcx" }, "rax");
+            a.load("rax", { base: "r11", disp: 8 });
+            a.store({ base: "rcx", disp: 8 }, "rax");
+            a.jmp(done);
+            a.label(unshaped);
+        }
+        emitNamedKindCheck(a, "r10", generic);
+        {
+            const plain = a.unique("plain");
+            a.cmp("rax", namedTypedArrayKind);
+            a.jcc("ne", plain);
+            a.load("r11", { base: "r8", disp: 8 });
+            a.load("r11", { base: "r11", disp: 8 }, 16);
+            for (const c of "-IN") {
+                a.cmp("r11", c.charCodeAt(0));
+                a.jcc("e", generic);
+            }
+            a.label(plain);
+        }
+        a.lea("rax", { rip: "rt.globalObject" });
+        a.cmp("rax", "r10");
+        a.jcc("e", generic);
+        // An own property answers by itself. A receiver with a property index is
+        // probed with the key's hash, kept in the record (no rehash per read).
+        a.label(scan);
+        a.store(slot(72), "r10");
+        {
+            const listScan = a.unique("listScan"),
+                hashed = a.unique("hashed"),
+                probed = a.unique("probed");
+            // A complete key filter of the receiver without the key's bit (kept in
+            // the record) rules out an own property without touching the key.
+            {
+                const unfiltered = a.unique("unfiltered"),
+                    haveBit = a.unique("haveBit");
+                a.load("rax", { base: "r10", disp: O.keys });
+                a.test("rax", "rax");
+                a.jcc("ns", unfiltered);
+                a.load("r11", { base: "r9", disp: L.bit });
+                a.test("r11", "r11");
+                a.jcc("ne", haveBit);
+                a.load("rcx", { base: "r8", disp: 8 });
+                a.call("rt.keyFilterBit");
+                a.mov("r11", "rax");
+                a.load("r9", slot(64));
+                a.store({ base: "r9", disp: L.bit }, "r11");
+                a.load("r8", slot(56));
+                a.load("r10", slot(72));
+                a.load("rax", { base: "r10", disp: O.keys });
+                a.label(haveBit);
+                a.and("rax", "r11");
+                a.jcc("e", probed);
+                a.label(unfiltered);
+            }
+            a.load("rax", { base: "r10", disp: O.index });
+            a.test("rax", "rax");
+            a.jcc("e", listScan);
+            a.load("rdx", { base: "r9", disp: L.hash });
+            a.test("rdx", "rdx");
+            a.jcc("ne", hashed);
+            a.load("rcx", { base: "r8", disp: 8 });
+            a.call("rt.propKeyHash");
+            a.load("r9", slot(64));
+            a.store({ base: "r9", disp: L.hash }, "rax");
+            a.mov("rdx", "rax");
+            a.load("r8", slot(56));
+            a.load("r10", slot(72));
+            a.label(hashed);
+            a.load("rcx", { base: "r10", disp: O.index });
+            a.load("r8", { base: "r8", disp: 8 });
+            a.call("rt.propIndexProbe");
+            a.test("r10", "r10");
+            a.jcc("e", probed);
+            a.load("rax", { base: "rax", disp: 8 });
+            a.jmp(ownFound);
+            a.label(listScan);
+            a.mov("rcx", "r10");
+            a.load("rdx", { base: "r8", disp: 8 });
+            a.call("rt.ownNamedNodeScan");
+            a.test("rax", "rax");
+            a.jcc("ne", ownFound);
+            a.jmp(probed);
+            // RAX = an own node of the receiver (slot 72). A function object's is
+            // remembered in the own entry (emitOwnEntryHit), and the function is
+            // flagged so that deleting or redefining the property advances the epoch.
+            // So is String.prototype's when the receiver is a primitive string
+            // (`s.charCodeAt`): rt.icGet answers those from the entry too.
+            a.label(ownFound);
+            a.load("r10", slot(72));
+            a.load("r11", { base: "r10", disp: O.kind });
+            a.cmp("r11", cachedFunctionKind);
+            {
+                const remember = a.unique("remember"),
+                    primitive = a.unique("primitive");
+                a.jcc("e", remember);
+                // Cache plain dictionary accessors without marking all data
+                // objects as prototypes. Shape transitions bypass this path.
+                a.test("r11", "r11");
+                a.jcc("ne", primitive);
                 a.load("r11", { base: "rax", disp: P.attributes });
                 a.and("r11", A.accessor);
                 a.test("r11", "r11");
-                a.jcc("ne", getter);
-                a.load("r11", { base: "rax", disp: P.value });
-                a.cmp("r11", CellTag);
-                a.jcc("e", generic);
-                a.load("rcx", slot(40));
-                a.store({ base: "rcx" }, "r11");
-                a.load("r11", { base: "rax", disp: P.value + 8 });
-                a.store({ base: "rcx", disp: 8 }, "r11");
-                a.jmp(done);
-                // Miss: the named fast path answers and reports the node it found; the
-                // entries shift and the new one takes the first place.
-                // An accessor found by the fast path (answered 0, node reported) is
-                // remembered like a data property and then read through its getter.
-                a.label(fill);
-                a.load("rcx", slot(40));
-                a.load("rdx", slot(48));
-                a.load("r8", slot(56));
-                a.call("rt.namedGetFast");
-                a.store(slot(80), "rax");
-                {
-                    const node = a.unique("node");
-                    a.load("rax", { rip: "rt.namedGetNode" });
-                    a.test("rax", "rax");
-                    a.jcc("ne", node);
-                    a.load("r10", slot(80));
-                    a.test("r10", "r10");
-                    a.jcc("e", generic);
-                    a.jmp(done);
-                    a.label(node);
-                }
-                a.load("r9", slot(64));
-                a.load("r10", slot(72));
-                a.load("r10", { base: "r10", disp: O.prototype });
-                a.load("r11", { rip: "rt.shapeEpoch" });
-                {
-                    const sameEpoch = a.unique("sameEpoch"),
-                        shifted = a.unique("shifted");
-                    a.load("rcx", { base: "r9", disp: L.epoch });
-                    a.cmp("rcx", "r11");
-                    a.jcc("e", sameEpoch);
-                    // A stale record is emptied before the new entry goes in.
-                    a.mov("rcx", 0);
-                    for (let i = 1; i < L.entries; i++) {
-                        a.store(
-                            { base: "r9", disp: L.prototype + L.entry * i },
-                            "rcx",
-                        );
-                        a.store(
-                            { base: "r9", disp: L.node + L.entry * i },
-                            "rcx",
-                        );
-                    }
-                    a.jmp(shifted);
-                    a.label(sameEpoch);
-                    for (let i = L.entries - 1; i > 0; i--) {
-                        a.load("rcx", {
-                            base: "r9",
-                            disp: L.prototype + L.entry * (i - 1),
-                        });
-                        a.store(
-                            { base: "r9", disp: L.prototype + L.entry * i },
-                            "rcx",
-                        );
-                        a.load("rcx", {
-                            base: "r9",
-                            disp: L.node + L.entry * (i - 1),
-                        });
-                        a.store(
-                            { base: "r9", disp: L.node + L.entry * i },
-                            "rcx",
-                        );
-                    }
-                    a.label(shifted);
-                }
-                a.store({ base: "r9", disp: L.epoch }, "r11");
-                a.store({ base: "r9", disp: L.prototype }, "r10");
-                a.store({ base: "r9", disp: L.node }, "rax");
-                // Flag every prototype from the receiver's up to the holder.
-                a.load("r11", { rip: "rt.namedGetHolder" });
-                a.label(flag);
-                a.test("r10", "r10");
-                a.jcc("e", flagged);
-                a.load("rcx", { base: "r10", disp: O.flags });
-                a.or("rcx", ObjectFlags.cachedPrototype);
-                a.store({ base: "r10", disp: O.flags }, "rcx");
-                a.cmp("r10", "r11");
-                a.jcc("e", flagged);
-                a.load("r10", { base: "r10", disp: O.prototype });
-                a.jmp(flag);
-                a.label(flagged);
-                a.load("r10", slot(80));
-                a.test("r10", "r10");
-                a.jcc("ne", done);
-                a.load("rax", { rip: "rt.namedGetNode" });
-                a.jmp(read);
-                a.label(getter);
-                a.load("r11", { base: "rax", disp: P.getter });
-                a.store(slot(88), "r11");
-                a.load("r11", { base: "rax", disp: P.getter + 8 });
-                a.store(slot(96), "r11");
-                {
-                    const call = a.unique("call");
-                    a.load("r11", slot(88));
-                    a.test("r11", "r11");
-                    a.jcc("ne", call);
-                    a.load("rcx", slot(40));
-                    a.mov("rax", 0);
-                    a.store({ base: "rcx" }, "rax");
-                    a.store({ base: "rcx", disp: 8 }, "rax");
-                    a.jmp(done);
-                    a.label(call);
-                    a.load("rax", withReceiver ? slot(104 + 40) : slot(48));
-                    a.store(slot(32), "rax");
-                    a.load("rcx", slot(40));
-                    a.lea("rdx", slot(88));
-                    a.mov("r8", 0);
-                    a.mov("r9", 0);
-                    a.call("rt.invoke");
-                    a.jmp(done);
-                }
-                a.label(generic);
-                a.load("rcx", slot(40));
-                a.load("rdx", slot(48));
-                a.load("r8", slot(56));
-                if (withReceiver) {
-                    a.load("r9", slot(104 + 40));
-                    a.call("rt.getPropertyWithReceiver");
-                } else a.call("rt.getProperty");
-                a.label(done);
-            },
-        );
+                a.jcc("ne", remember);
+                a.label(primitive);
+                a.load("r11", slot(48));
+                a.load("r11", { base: "r11" });
+                a.cmp("r11", 4);
+                a.jcc("ne", read);
+                a.label(remember);
+            }
+            a.load("r11", { base: "r10", disp: O.flags });
+            a.or("r11", ObjectFlags.cachedPrototype);
+            a.store({ base: "r10", disp: O.flags }, "r11");
+            a.load("r9", slot(64));
+            a.store({ base: "r9", disp: L.ownObject }, "r10");
+            a.store({ base: "r9", disp: L.ownNode }, "rax");
+            a.load("r11", { rip: "rt.shapeEpoch" });
+            a.store({ base: "r9", disp: L.ownEpoch }, "r11");
+            a.jmp(read);
+            a.label(probed);
+        }
+        a.label(prototypeEntries);
+        // Otherwise the entry for the receiver's prototype, at the current epoch.
+        a.load("r9", slot(64));
+        a.load("r10", slot(72));
+        a.load("r10", { base: "r10", disp: O.prototype });
+        a.test("r10", "r10");
+        a.jcc("e", generic);
+        a.load("rax", { base: "r9", disp: L.epoch });
+        a.load("r11", { rip: "rt.shapeEpoch" });
+        a.cmp("rax", "r11");
+        a.jcc("ne", fill);
+        for (let i = 0; i < L.entries; i++) {
+            const next = i + 1 < L.entries ? a.unique("entry") : fill;
+            a.load("rax", {
+                base: "r9",
+                disp: L.prototype + L.entry * i,
+            });
+            a.cmp("rax", "r10");
+            a.jcc("ne", next);
+            a.load("rax", { base: "r9", disp: L.node + L.entry * i });
+            a.jmp(read);
+            if (i + 1 < L.entries) a.label(next);
+        }
+        // RAX = the node: a data property that is not an argument cell, or an
+        // accessor whose getter is called with the original receiver.
+        a.label(read);
+        a.load("r11", { base: "rax", disp: P.attributes });
+        a.and("r11", A.accessor);
+        a.test("r11", "r11");
+        a.jcc("ne", getter);
+        a.load("r11", { base: "rax", disp: P.value });
+        a.cmp("r11", CellTag);
+        a.jcc("e", generic);
+        a.load("rcx", slot(40));
+        a.store({ base: "rcx" }, "r11");
+        a.load("r11", { base: "rax", disp: P.value + 8 });
+        a.store({ base: "rcx", disp: 8 }, "r11");
+        a.jmp(done);
+        // Miss: the named fast path answers and reports the node it found; the
+        // new entry takes the first place, optionally shifting older entries.
+        // An accessor found by the fast path (answered 0, node reported) is
+        // remembered like a data property and then read through its getter.
+        a.label(fill);
+        a.load("r9", slot(64));
+        cacheEvent(a, L, !!b.propertyCache.diagnostics, "prototypeMiss");
+        a.load("rcx", slot(40));
+        a.load("rdx", slot(48));
+        a.load("r8", slot(56));
+        a.call("rt.namedGetFast");
+        a.store(slot(80), "rax");
+        {
+            const node = a.unique("node");
+            a.load("rax", { rip: "rt.namedGetNode" });
+            a.test("rax", "rax");
+            a.jcc("ne", node);
+            a.load("r10", slot(80));
+            a.test("r10", "r10");
+            a.jcc("e", generic);
+            a.jmp(done);
+            a.label(node);
+        }
+        a.load("r9", slot(64));
+        a.load("r10", slot(72));
+        a.load("r10", { base: "r10", disp: O.prototype });
+        a.load("r11", { rip: "rt.shapeEpoch" });
+        {
+            const sameEpoch = a.unique("sameEpoch"),
+                shifted = a.unique("shifted");
+            a.load("rcx", { base: "r9", disp: L.epoch });
+            a.cmp("rcx", "r11");
+            a.jcc("e", sameEpoch);
+            // A stale record is emptied before the new entry goes in.
+            a.mov("rcx", 0);
+            for (let i = 1; i < L.entries; i++) {
+                a.store({ base: "r9", disp: L.prototype + L.entry * i }, "rcx");
+                a.store({ base: "r9", disp: L.node + L.entry * i }, "rcx");
+            }
+            a.jmp(shifted);
+            a.label(sameEpoch);
+            // A cyclic scan one larger than the cache would evict the next
+            // receiver on every read. Use the front as a probationary slot
+            // when full, periodically admitting a new entry to the tail.
+            const shift = a.unique("shift");
+            a.load("rcx", {
+                base: "r9",
+                disp: L.prototype + L.entry * (L.entries - 1),
+            });
+            a.test("rcx", "rcx");
+            a.jcc("e", shift);
+            a.load("rcx", { rip: "rt.prototypeAdmissions" });
+            a.add("rcx", 1);
+            a.store({ rip: "rt.prototypeAdmissions" }, "rcx");
+            a.and("rcx", 3);
+            a.jcc("ne", shifted);
+            a.label(shift);
+            for (let i = L.entries - 1; i > 0; i--) {
+                a.load("rcx", {
+                    base: "r9",
+                    disp: L.prototype + L.entry * (i - 1),
+                });
+                a.store({ base: "r9", disp: L.prototype + L.entry * i }, "rcx");
+                a.load("rcx", {
+                    base: "r9",
+                    disp: L.node + L.entry * (i - 1),
+                });
+                a.store({ base: "r9", disp: L.node + L.entry * i }, "rcx");
+            }
+            a.label(shifted);
+        }
+        a.store({ base: "r9", disp: L.epoch }, "r11");
+        a.store({ base: "r9", disp: L.prototype }, "r10");
+        a.store({ base: "r9", disp: L.node }, "rax");
+        // Flag every prototype from the receiver's up to the holder.
+        a.load("r11", { rip: "rt.namedGetHolder" });
+        a.label(flag);
+        a.test("r10", "r10");
+        a.jcc("e", flagged);
+        a.load("rcx", { base: "r10", disp: O.flags });
+        a.or("rcx", ObjectFlags.cachedPrototype);
+        a.store({ base: "r10", disp: O.flags }, "rcx");
+        a.cmp("r10", "r11");
+        a.jcc("e", flagged);
+        a.load("r10", { base: "r10", disp: O.prototype });
+        a.jmp(flag);
+        a.label(flagged);
+        a.load("r10", slot(80));
+        a.test("r10", "r10");
+        a.jcc("ne", done);
+        a.load("rax", { rip: "rt.namedGetNode" });
+        a.jmp(read);
+        a.label(getter);
+        a.load("r9", slot(64));
+        cacheEvent(a, L, !!b.propertyCache.diagnostics, "accessor");
+        a.load("r11", { base: "rax", disp: P.getter });
+        a.store(slot(88), "r11");
+        a.load("r11", { base: "rax", disp: P.getter + 8 });
+        a.store(slot(96), "r11");
+        {
+            const call = a.unique("call");
+            a.load("r11", slot(88));
+            a.test("r11", "r11");
+            a.jcc("ne", call);
+            a.load("rcx", slot(40));
+            a.mov("rax", 0);
+            a.store({ base: "rcx" }, "rax");
+            a.store({ base: "rcx", disp: 8 }, "rax");
+            a.jmp(done);
+            a.label(call);
+            const ordinaryReceiver = a.unique("ordinaryReceiver");
+            a.load("rax", slot(48));
+            a.load("r11", superRead);
+            a.test("r11", "r11");
+            a.jcc("e", ordinaryReceiver);
+            a.load("rax", slot(frame + 40));
+            a.label(ordinaryReceiver);
+            a.store(slot(32), "rax");
+            a.load("rcx", slot(40));
+            a.lea("rdx", slot(88));
+            a.mov("r8", 0);
+            a.mov("r9", 0);
+            a.call("rt.invoke");
+            a.jmp(done);
+        }
+        a.label(generic);
+        a.load("r9", slot(64));
+        cacheEvent(a, L, !!b.propertyCache.diagnostics, "generic");
+        a.load("rcx", slot(40));
+        a.load("rdx", slot(48));
+        a.load("r8", slot(56));
+        const ordinaryGetter = a.unique("ordinaryGetter");
+        a.load("rax", superRead);
+        a.test("rax", "rax");
+        a.jcc("e", ordinaryGetter);
+        a.load("r9", slot(frame + 40));
+        a.call("rt.getPropertyWithReceiver");
+        a.jmp(done);
+        a.label(ordinaryGetter);
+        a.call("rt.getProperty");
+        a.label(done);
+    });
 }

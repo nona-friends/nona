@@ -169,7 +169,8 @@ function hosted() {
     assert.equal(process.env.GITHUB_ACTIONS, "true", "Hosted-only witness");
     assert.equal(process.env.RUNNER_ENVIRONMENT, "github-hosted");
     assert.equal(process.versions.node, "26.9.0");
-    assert.equal(process.env.GITHUB_REPOSITORY, "40oleg/nona");
+    assert.equal(process.env.GITHUB_REPOSITORY, "nona-friends/nona");
+    assert.equal(process.env.GITHUB_REPOSITORY_ID, "1386264067");
     assert.equal(
         process.env.GITHUB_RUN_ATTEMPT,
         "1",
@@ -178,7 +179,7 @@ function hosted() {
 }
 async function api(path) {
     const response = await fetch(
-        `https://api.github.com/repos/40oleg/nona/${path}`,
+        `https://api.github.com/repos/nona-friends/nona/${path}`,
         {
             headers: {
                 authorization: `Bearer ${process.env.GH_TOKEN}`,
@@ -195,7 +196,7 @@ async function currentHead() {
     assert.equal(pr.state, "open");
     assert.equal(pr.draft, true);
     assert.equal(pr.user.login, "40oleg");
-    assert.equal(pr.head.repo.full_name, "40oleg/nona");
+    assert.equal(pr.head.repo.full_name, "nona-friends/nona");
     assert.equal(pr.head.user.login, "40oleg");
     assert.equal(pr.head.ref, "nona/issue-646");
     assert.equal(pr.head.sha, process.env.WITNESS_HEAD, "Stale head");
@@ -384,7 +385,7 @@ function prepare(out, candidate, historical) {
         run: process.env.GITHUB_RUN_ID,
         attempt: process.env.GITHUB_RUN_ATTEMPT,
         job: process.env.GITHUB_JOB,
-        runUrl: `https://github.com/40oleg/nona/actions/runs/${process.env.GITHUB_RUN_ID}`,
+        runUrl: `https://github.com/nona-friends/nona/actions/runs/${process.env.GITHUB_RUN_ID}`,
         platform: process.platform,
         arch: process.arch,
         node: process.version,

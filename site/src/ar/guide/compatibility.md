@@ -1,5 +1,7 @@
 # التوافق والقيود
 
+HTTP/1.1 servers enforce `headersTimeout` and `requestTimeout`, with independent zero disabling, keep-alive reception resets and `clientError` ownership. See [server receive deadlines](/reference/network#server-receive-deadlines).
+
 يتوفر `fetch` العام دون استيراد وحدات الشبكة على Windows x64 وLinux x64 في البرامج النصية وCommonJS ووحدات ES. يدعم JSON والأجسام الثنائية وإعادة التوجيه والإلغاء والقراءة التدريجية بطوابير بايتات حجمها 16 KiB. يجب استهلاك كل جسم استجابة أو إلغاؤه، بما في ذلك 401؛ ويتحكم التطبيق في إعادة المصادقة. راجع [مجموعة Fetch المدعومة وملكية الاستجابة](/reference/network#global-fetch) (بالإنجليزية).
 
 ## النطاق
@@ -38,7 +40,7 @@ EvalError: Nona compiles ahead of time: eval and Function need source text known
 ## الأداء
 
 - تستخدم المصفوفات والكائنات و`Map`/`Set` تخزينًا كثيفًا ومجزّأً مع الأشكال وذاكرات التخزين المضمّنة، لكن الاستدعاءات والإغلاقات (closures) وتخصيص الذاكرة لا تزال أبطأ من V8 بعدة أضعاف؛ وتسرد صفحة [الأداء](/ar/guide/performance) المواضع البطيئة.
-- محرك RegExp آلة افتراضية بالتراجع مكتوبة بلغة JavaScript. النمط الخالي من المراجع الخلفية والنظر الأمامي والخلفي الذي يكثر التراجع (دون العلامة `u`) يكمله محرك بزمن خطي.
+- محرك RegExp آلة افتراضية بالتراجع مكتوبة بلغة JavaScript. النمط الخالي من المراجع الخلفية والنظر الأمامي والخلفي الذي يكثر التراجع (دون العلامة `u`) يكمله محرك بزمن خطي. للأنماط المؤهلة مثل `/took (\d+)ms/g`، يستخدم `exec` بحثًا متخصصًا دون مصفوفات وسيطة لحدود الالتقاط ([الشروط وملكية النتائج](https://github.com/40oleg/nona/blob/main/docs/runtime-memory.md#regexp-capture-result-ownership)).
 - على Windows تستيقظ المؤقتات مع نبضة النظام (عادةً 15.6 ms).
 - لا يوجد JIT: تُترجَم الشيفرة مرة واحدة مسبقًا، دون تحسين موجَّه بالتنميط.
 

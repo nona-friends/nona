@@ -1,0 +1,2838 @@
+{
+    "status": "incomplete; no hosted measurement or regression runs; 400 MiB unverified",
+    "date": "2026-12-16",
+    "issue": 718,
+    "beforeCommit": "ef9583026ca2e8d3a7711ebc92959e4f84ad934b",
+    "optimizedRuntimeCommit": "d99b8cc02a81405dab86f7633d017d6593ba1bfd",
+    "hostedAttempt": {
+        "command": "gh workflow run json-memory.yml --repo 40oleg/nona --ref nona/issue-718",
+        "result": "HTTP 404: workflow json-memory.yml not found on the default branch",
+        "endpoint": "https://api.github.com/repos/40oleg/nona/actions/workflows/json-memory.yml",
+        "branchHeadVerified": "d99b8cc02a81405dab86f7633d017d6593ba1bfd",
+        "exactHeadRuns": {
+            "total_count": 0,
+            "runs": []
+        },
+        "runUrl": null,
+        "artifactUrl": null,
+        "reason": "New workflow absent from main; task prohibits pushing or opening a PR. Updated workflow can run on the eventual issue PR."
+    },
+    "releaseGate": {
+        "tag": "v0.38.0",
+        "publishedNonDraft": true,
+        "tagCommit": "f7839e01ce0512689c2cb5dd7b576f01d5ac5e7c",
+        "releaseRun": "https://github.com/40oleg/nona/actions/runs/49733587336",
+        "conclusion": "success",
+        "nonemptyUploadedAssets": 9,
+        "milestone": 33,
+        "milestoneState": "closed",
+        "openIssues": 0
+    },
+    "local": {
+        "scope": "single-run Windows x64 smoke only; no comparable pre-optimization measurements; self-paired report tests reduction plumbing only",
+        "identity": {
+            "date": "2026-12-16T16:32:31.205Z",
+            "smoke": true,
+            "scale": "0.0001",
+            "runs": 1,
+            "commit": "d99b8cc02a81405dab86f7633d017d6593ba1bfd",
+            "sourceTree": "99a960c539e231ad04869ca8018dbfd2ba832505",
+            "status": "M .github/workflows/json-memory.yml\n M CHANGELOG.md\n M PERFORMANCE.md\n M bench/README.md\n M bench/json-buffers.mjs\n M bench/json-memory.mjs\n M bench/json-memory.test.mjs\n M bench/lib/json-memory.mjs\n M docs/README.md\n?? bench/json-memory-report.mjs\n?? bench/lib/json-memory-report.mjs\n?? docs/evidence/json-memory-step3-status.json\n?? docs/issue-718-json-memory.md",
+            "fixtureSha256": "ad12f8aa20a0494ee92b67074c7342c4038dce02cc453f12e2cb98c4965679be",
+            "compilerFixtureHash": "ad12f8aa20a0494ee92b67074c7342c4038dce02cc453f12e2cb98c4965679be",
+            "tooling": {
+                "bench/json-memory.mjs": "49e9e36744a621e723db4ff8abc08f4108374324f8f5beca43aed50a8e68baff",
+                "bench/lib/json-memory.mjs": "7f87f8e6b1bcfc8df6f7ea2603f6326989059904501b7b5a89e22cdb15d14333"
+            },
+            "sources": {
+                "bench/json-memory.mjs": "49e9e36744a621e723db4ff8abc08f4108374324f8f5beca43aed50a8e68baff",
+                "bench/lib/json-memory.mjs": "7f87f8e6b1bcfc8df6f7ea2603f6326989059904501b7b5a89e22cdb15d14333",
+                "src/runtime/memory-diagnostics.ts": "046b0c1182892531a0daed8de5cedade6c324b0802e7ce5b09f99090d8e07eae",
+                "src/runtime/memory.ts": "3ec96eb8ad64da2cda2f6a9e1445216583c45ca160dd69839d80a99e950d4f45",
+                "src/runtime/gc.ts": "594713045089bb5a2b22f767f8110c403e8a8f7356b4660ca3d3c31d400dabb9",
+                "src/runtime/gc-mark.ts": "18d4795f108371f42dac9e30bb2a21f95fa83c3a840d4ae9834af4121c8f53c9",
+                "src/runtime/string-builder.ts": "5e5cee8cbfa6ab7f1af6124df8a619ac48743622f62c67128913d575f93cf922",
+                "src/runtime/abi.ts": "eee643f3d43d817ed9fce8884d5ce23a1ccb0646b6acfba0a8add866d0fabd4f",
+                "src/runtime/json.ts": "16addef1e6ff6cdd6c9b6bfee7d21381a86a8c0a5704a94686b63adc4a32fc3d",
+                "src/runtime/json-builder.ts": "f9ea46b874f05ca0d8357b616b7a206cb790918a8dfe48b492c25a454f6d4dbf",
+                "src/runtime/json-stringify.ts": "97cb75258a7053bdf704e6142ff06ad059e4581874ee0e975268df3543f07d3b",
+                "src/runtime/json-parser.ts": "1ba50b62fe2e07f2a9bb06039c35b96534b293d7f535545cc3055d51ec7c7505",
+                "src/runtime/exceptions.ts": "d64da0727ec17a52cc09364fc986cf54ebdff3d6cb915a22d847a2ee48d17dfd",
+                "src/backend/x64/codegen.ts": "884b7c8e832ebad6a405d88caae33179298e311c1441176cdce65dbd957dd762",
+                "src/runtime/process-memory.ts": "7fc34fa04941dafdebfaf19271b8eb53a9a3e872df3b5c539a45ce6a4b630897",
+                "src/lib/modules/fs-common.js": "2ddb4dc022d77fa62f7830f54dbb901045897417bacb2d154e12c3ee19dfe52a",
+                "package-lock.json": "de8aab68fb0b5061f660fe8066a1f42ce0de50390b7a72fbf0905202ef4f131e"
+            },
+            "machine": {
+                "platform": "win32",
+                "arch": "x64",
+                "release": "10.0.26300",
+                "cpus": [
+                    {
+                        "model": "AMD Ryzen 9 9950X3D 16-Core Processor          ",
+                        "speed": 4292,
+                        "times": {
+                            "user": 746671,
+                            "nice": 0,
+                            "sys": 3222234,
+                            "idle": 28639906,
+                            "irq": 1027484
+                        }
+                    },
+                    {
+                        "model": "AMD Ryzen 9 9950X3D 16-Core Processor          ",
+                        "speed": 4292,
+                        "times": {
+                            "user": 923218,
+                            "nice": 0,
+                            "sys": 801234,
+                            "idle": 30884203,
+                            "irq": 85984
+                        }
+                    },
+                    {
+                        "model": "AMD Ryzen 9 9950X3D 16-Core Processor          ",
+                        "speed": 4292,
+                        "times": {
+                            "user": 2028562,
+                            "nice": 0,
+                            "sys": 593281,
+                            "idle": 29986796,
+                            "irq": 24390
+                        }
+                    },
+                    {
+                        "model": "AMD Ryzen 9 9950X3D 16-Core Processor          ",
+                        "speed": 4292,
+                        "times": {
+                            "user": 1991656,
+                            "nice": 0,
+                            "sys": 540296,
+                            "idle": 30076687,
+                            "irq": 23328
+                        }
+                    },
+                    {
+                        "model": "AMD Ryzen 9 9950X3D 16-Core Processor          ",
+                        "speed": 4292,
+                        "times": {
+                            "user": 931234,
+                            "nice": 0,
+                            "sys": 491468,
+                            "idle": 31185953,
+                            "irq": 23640
+                        }
+                    },
+                    {
+                        "model": "AMD Ryzen 9 9950X3D 16-Core Processor          ",
+                        "speed": 4292,
+                        "times": {
+                            "user": 973421,
+                            "nice": 0,
+                            "sys": 345765,
+                            "idle": 31289468,
+                            "irq": 19234
+                        }
+                    },
+                    {
+                        "model": "AMD Ryzen 9 9950X3D 16-Core Processor          ",
+                        "speed": 4292,
+                        "times": {
+                            "user": 964328,
+                            "nice": 0,
+                            "sys": 340343,
+                            "idle": 31303968,
+                            "irq": 18468
+                        }
+                    },
+                    {
+                        "model": "AMD Ryzen 9 9950X3D 16-Core Processor          ",
+                        "speed": 4292,
+                        "times": {
+                            "user": 994406,
+                            "nice": 0,
+                            "sys": 322859,
+                            "idle": 31291375,
+                            "irq": 16359
+                        }
+                    },
+                    {
+                        "model": "AMD Ryzen 9 9950X3D 16-Core Processor          ",
+                        "speed": 4292,
+                        "times": {
+                            "user": 950640,
+                            "nice": 0,
+                            "sys": 336296,
+                            "idle": 31321718,
+                            "irq": 18968
+                        }
+                    },
+                    {
+                        "model": "AMD Ryzen 9 9950X3D 16-Core Processor          ",
+                        "speed": 4292,
+                        "times": {
+                            "user": 972953,
+                            "nice": 0,
+                            "sys": 326453,
+                            "idle": 31309250,
+                            "irq": 16718
+                        }
+                    },
+                    {
+                        "model": "AMD Ryzen 9 9950X3D 16-Core Processor          ",
+                        "speed": 4292,
+                        "times": {
+                            "user": 963656,
+                            "nice": 0,
+                            "sys": 323578,
+                            "idle": 31321406,
+                            "irq": 17296
+                        }
+                    },
+                    {
+                        "model": "AMD Ryzen 9 9950X3D 16-Core Processor          ",
+                        "speed": 4292,
+                        "times": {
+                            "user": 1003156,
+                            "nice": 0,
+                            "sys": 311109,
+                            "idle": 31294375,
+                            "irq": 16625
+                        }
+                    },
+                    {
+                        "model": "AMD Ryzen 9 9950X3D 16-Core Processor          ",
+                        "speed": 4292,
+                        "times": {
+                            "user": 1829671,
+                            "nice": 0,
+                            "sys": 514031,
+                            "idle": 30264937,
+                            "irq": 21609
+                        }
+                    },
+                    {
+                        "model": "AMD Ryzen 9 9950X3D 16-Core Processor          ",
+                        "speed": 4292,
+                        "times": {
+                            "user": 1942703,
+                            "nice": 0,
+                            "sys": 455031,
+                            "idle": 30210906,
+                            "irq": 20484
+                        }
+                    },
+                    {
+                        "model": "AMD Ryzen 9 9950X3D 16-Core Processor          ",
+                        "speed": 4292,
+                        "times": {
+                            "user": 8394765,
+                            "nice": 0,
+                            "sys": 1813781,
+                            "idle": 22400109,
+                            "irq": 49437
+                        }
+                    },
+                    {
+                        "model": "AMD Ryzen 9 9950X3D 16-Core Processor          ",
+                        "speed": 4292,
+                        "times": {
+                            "user": 8350781,
+                            "nice": 0,
+                            "sys": 1578515,
+                            "idle": 22679359,
+                            "irq": 48312
+                        }
+                    },
+                    {
+                        "model": "AMD Ryzen 9 9950X3D 16-Core Processor          ",
+                        "speed": 4292,
+                        "times": {
+                            "user": 1475359,
+                            "nice": 0,
+                            "sys": 1275375,
+                            "idle": 29857921,
+                            "irq": 53500
+                        }
+                    },
+                    {
+                        "model": "AMD Ryzen 9 9950X3D 16-Core Processor          ",
+                        "speed": 4292,
+                        "times": {
+                            "user": 1429000,
+                            "nice": 0,
+                            "sys": 1158203,
+                            "idle": 30021453,
+                            "irq": 49359
+                        }
+                    },
+                    {
+                        "model": "AMD Ryzen 9 9950X3D 16-Core Processor          ",
+                        "speed": 4292,
+                        "times": {
+                            "user": 4362109,
+                            "nice": 0,
+                            "sys": 1871250,
+                            "idle": 26375296,
+                            "irq": 79187
+                        }
+                    },
+                    {
+                        "model": "AMD Ryzen 9 9950X3D 16-Core Processor          ",
+                        "speed": 4292,
+                        "times": {
+                            "user": 2181859,
+                            "nice": 0,
+                            "sys": 1572750,
+                            "idle": 28854046,
+                            "irq": 75000
+                        }
+                    },
+                    {
+                        "model": "AMD Ryzen 9 9950X3D 16-Core Processor          ",
+                        "speed": 4292,
+                        "times": {
+                            "user": 1199937,
+                            "nice": 0,
+                            "sys": 502859,
+                            "idle": 30905843,
+                            "irq": 26109
+                        }
+                    },
+                    {
+                        "model": "AMD Ryzen 9 9950X3D 16-Core Processor          ",
+                        "speed": 4292,
+                        "times": {
+                            "user": 1172093,
+                            "nice": 0,
+                            "sys": 485718,
+                            "idle": 30950828,
+                            "irq": 22359
+                        }
+                    },
+                    {
+                        "model": "AMD Ryzen 9 9950X3D 16-Core Processor          ",
+                        "speed": 4292,
+                        "times": {
+                            "user": 2837546,
+                            "nice": 0,
+                            "sys": 1755875,
+                            "idle": 28015234,
+                            "irq": 79703
+                        }
+                    },
+                    {
+                        "model": "AMD Ryzen 9 9950X3D 16-Core Processor          ",
+                        "speed": 4292,
+                        "times": {
+                            "user": 2757343,
+                            "nice": 0,
+                            "sys": 1631031,
+                            "idle": 28220281,
+                            "irq": 77390
+                        }
+                    },
+                    {
+                        "model": "AMD Ryzen 9 9950X3D 16-Core Processor          ",
+                        "speed": 4292,
+                        "times": {
+                            "user": 1158437,
+                            "nice": 0,
+                            "sys": 488531,
+                            "idle": 30961671,
+                            "irq": 28906
+                        }
+                    },
+                    {
+                        "model": "AMD Ryzen 9 9950X3D 16-Core Processor          ",
+                        "speed": 4292,
+                        "times": {
+                            "user": 1163609,
+                            "nice": 0,
+                            "sys": 453203,
+                            "idle": 30991828,
+                            "irq": 27109
+                        }
+                    },
+                    {
+                        "model": "AMD Ryzen 9 9950X3D 16-Core Processor          ",
+                        "speed": 4292,
+                        "times": {
+                            "user": 1069234,
+                            "nice": 0,
+                            "sys": 615468,
+                            "idle": 30923937,
+                            "irq": 35796
+                        }
+                    },
+                    {
+                        "model": "AMD Ryzen 9 9950X3D 16-Core Processor          ",
+                        "speed": 4292,
+                        "times": {
+                            "user": 1028218,
+                            "nice": 0,
+                            "sys": 566984,
+                            "idle": 31013437,
+                            "irq": 34109
+                        }
+                    },
+                    {
+                        "model": "AMD Ryzen 9 9950X3D 16-Core Processor          ",
+                        "speed": 4292,
+                        "times": {
+                            "user": 1321156,
+                            "nice": 0,
+                            "sys": 416562,
+                            "idle": 30870906,
+                            "irq": 22609
+                        }
+                    },
+                    {
+                        "model": "AMD Ryzen 9 9950X3D 16-Core Processor          ",
+                        "speed": 4292,
+                        "times": {
+                            "user": 1326375,
+                            "nice": 0,
+                            "sys": 387265,
+                            "idle": 30894953,
+                            "irq": 21937
+                        }
+                    },
+                    {
+                        "model": "AMD Ryzen 9 9950X3D 16-Core Processor          ",
+                        "speed": 4292,
+                        "times": {
+                            "user": 1418703,
+                            "nice": 0,
+                            "sys": 429875,
+                            "idle": 30760078,
+                            "irq": 22109
+                        }
+                    },
+                    {
+                        "model": "AMD Ryzen 9 9950X3D 16-Core Processor          ",
+                        "speed": 4292,
+                        "times": {
+                            "user": 1465156,
+                            "nice": 0,
+                            "sys": 417531,
+                            "idle": 30725968,
+                            "irq": 21203
+                        }
+                    }
+                ],
+                "totalmem": 33406349312
+            },
+            "runtimeVersions": {
+                "node": "v26.9.0",
+                "bun": null,
+                "deno": null
+            },
+            "nonaVersion": "0.38.0"
+        },
+        "verification": [
+            {
+                "phase": "generate",
+                "bytes": 2766,
+                "sha256": "067c5c71d4b0e8e2663ae22cb377e2951326b9deee50cb7370abad686de32cfe"
+            },
+            {
+                "phase": "stringify",
+                "bytes": 2766,
+                "sha256": "067c5c71d4b0e8e2663ae22cb377e2951326b9deee50cb7370abad686de32cfe"
+            },
+            {
+                "phase": "write",
+                "bytes": 2766,
+                "sha256": "067c5c71d4b0e8e2663ae22cb377e2951326b9deee50cb7370abad686de32cfe"
+            },
+            {
+                "phase": "read",
+                "bytes": 2766,
+                "sha256": "067c5c71d4b0e8e2663ae22cb377e2951326b9deee50cb7370abad686de32cfe"
+            },
+            {
+                "phase": "parse",
+                "bytes": 2766,
+                "sha256": "067c5c71d4b0e8e2663ae22cb377e2951326b9deee50cb7370abad686de32cfe"
+            },
+            {
+                "phase": "pretty",
+                "bytes": 4538,
+                "sha256": "3c4c26a05c7803a1059edc9a4197f01316bc6983cd0aa232b771b669c834e796"
+            }
+        ],
+        "baseline": [
+            {
+                "runtime": "node",
+                "run": 0,
+                "wallMs": 73.96680000000015,
+                "peakRss": null,
+                "data": {
+                    "stringify": 0.027999999999998693,
+                    "read": 6.276900000000001,
+                    "parse": 0.056400000000000006,
+                    "pretty": 0.0406000000000013,
+                    "bytes": 2756,
+                    "check": 7174
+                },
+                "hash": "067c5c71d4b0e8e2663ae22cb377e2951326b9deee50cb7370abad686de32cfe",
+                "fileBytes": 2766
+            },
+            {
+                "runtime": "nona",
+                "run": 0,
+                "wallMs": 164.1527000000001,
+                "peakRss": null,
+                "data": {
+                    "stringify": 0.06670000031590462,
+                    "read": 0.7687999978661537,
+                    "parse": 0.03110000118613243,
+                    "pretty": 0.03629999980330467,
+                    "bytes": 2756,
+                    "check": 7174
+                },
+                "hash": "067c5c71d4b0e8e2663ae22cb377e2951326b9deee50cb7370abad686de32cfe",
+                "fileBytes": 2766
+            }
+        ],
+        "small": [
+            {
+                "workload": "11_json",
+                "sourceSha256": "5a3676d5c1f22a3879f89aaf616fa77f385a89f021f3b896c275b2d905b5a715",
+                "scale": "0.0001",
+                "runtime": "node",
+                "run": 0,
+                "data": {
+                    "stringify": 0.014900000000000801,
+                    "parse": 0.02669999999999817,
+                    "bytes": 2574,
+                    "check": 30
+                }
+            },
+            {
+                "workload": "11_json",
+                "sourceSha256": "5a3676d5c1f22a3879f89aaf616fa77f385a89f021f3b896c275b2d905b5a715",
+                "scale": "0.0001",
+                "runtime": "nona",
+                "run": 0,
+                "data": {
+                    "stringify": 0.052000001072883606,
+                    "parse": 0.031099997460842133,
+                    "bytes": 2574,
+                    "check": 30
+                }
+            },
+            {
+                "workload": "small-document",
+                "sourceSha256": "ca444959ae9db03fd40842f945e49ffa49487af00bdad0bbf7db8dcd45208e45",
+                "scale": "1",
+                "runtime": "node",
+                "run": 0,
+                "data": {
+                    "stringify": 0.11270000000000024,
+                    "parse": 0.05990000000000251,
+                    "bytes": 104,
+                    "check": 10,
+                    "compact": "{\"id\":1,\"name\":\"small é中😀\",\"escaped\":\"\\\"\\\\\\n\",\"values\":[0,1e-300,1e+30,null,true],\"nested\":{\"ok\":true}}"
+                }
+            },
+            {
+                "workload": "small-document",
+                "sourceSha256": "ca444959ae9db03fd40842f945e49ffa49487af00bdad0bbf7db8dcd45208e45",
+                "scale": "1",
+                "runtime": "nona",
+                "run": 0,
+                "data": {
+                    "stringify": 0.13049999997019768,
+                    "parse": 0.04740000143647194,
+                    "bytes": 104,
+                    "check": 10,
+                    "compact": "{\"id\":1,\"name\":\"small é中😀\",\"escaped\":\"\\\"\\\\\\n\",\"values\":[0,1e-300,1e+30,null,true],\"nested\":{\"ok\":true}}"
+                }
+            }
+        ],
+        "attribution": {
+            "status": "smoke-only; no scale-1 attribution",
+            "largestAccountedPhase": "pretty",
+            "peak": {
+                "managedAccounted": 1632288,
+                "nativeRequested": 357864,
+                "mapped": 3877039,
+                "managedAllocations": 74,
+                "managedRequestedTotal": 10628,
+                "nativeAllocations": 7,
+                "builderGrowths": 7,
+                "builderCopied": 16076,
+                "builderCurrent": 0,
+                "builderOldNewPeak": 24576,
+                "builderFinalOverlapPeak": 25440,
+                "finalCopied": 9056,
+                "accountedPeak": 2006536,
+                "peakManaged": 1632288,
+                "peakNative": 374248,
+                "peakBuilder": 16384,
+                "mappedPeak": 3877039,
+                "graphManaged": 0,
+                "graphNative": 0,
+                "graphStrings": 0,
+                "censusScratch": 0,
+                "allocatedRequested": 1103648,
+                "allocatedRounded": 1520112,
+                "largeCacheBytes": 0,
+                "staleUnsweptRequested": 0,
+                "unreachableRequested": 0,
+                "unreachableRounded": 0,
+                "nativePrefixBytes": 9120,
+                "peakPrefixBytes": 9136
+            },
+            "graphLowerBounds": [
+                {
+                    "phase": "generate",
+                    "managedRounded": 14512,
+                    "nativeOwned": 1160,
+                    "stringsSubset": 3520
+                },
+                {
+                    "phase": "stringify",
+                    "managedRounded": 5568,
+                    "nativeOwned": 0,
+                    "stringsSubset": 5568
+                },
+                {
+                    "phase": "write",
+                    "managedRounded": 5568,
+                    "nativeOwned": 0,
+                    "stringsSubset": 5568
+                },
+                {
+                    "phase": "read",
+                    "managedRounded": 5568,
+                    "nativeOwned": 0,
+                    "stringsSubset": 5568
+                },
+                {
+                    "phase": "parse",
+                    "managedRounded": 15504,
+                    "nativeOwned": 2040,
+                    "stringsSubset": 4992
+                },
+                {
+                    "phase": "pretty",
+                    "managedRounded": 9104,
+                    "nativeOwned": 0,
+                    "stringsSubset": 9104
+                }
+            ],
+            "constraints": [
+                "Never sum graph measurements from different markers or passes; generated data can die after stringify.",
+                "At each marker graphManaged + graphNative is a storage lower bound for that root; strings are a subset.",
+                "managedAccounted and nativeRequested are disjoint; mapped and builder/final counters overlap their owners.",
+                "Forced-collection results are perturbation evidence, not production peaks or throughput.",
+                "Inspect raw same-process RSS samples, allocation peaks, retained strings and collector evidence before choosing a bottleneck."
+            ]
+        },
+        "bufferIdentity": {
+            "date": "2026-12-16T16:28:50.968Z",
+            "smoke": true,
+            "runs": 1,
+            "scale": "0.0001",
+            "smallJsonScale": "0.0001",
+            "commit": "d99b8cc02a81405dab86f7633d017d6593ba1bfd",
+            "status": "M .github/workflows/json-memory.yml\n M bench/json-buffers.mjs\n M bench/json-memory.mjs\n M bench/json-memory.test.mjs\n M bench/lib/json-memory.mjs\n?? bench/json-memory-report.mjs\n?? bench/lib/json-memory-report.mjs",
+            "fixtureSha256": "ad12f8aa20a0494ee92b67074c7342c4038dce02cc453f12e2cb98c4965679be",
+            "node": "v26.9.0",
+            "platform": "win32",
+            "arch": "x64",
+            "cpus": [
+                {
+                    "model": "AMD Ryzen 9 9950X3D 16-Core Processor          ",
+                    "speed": 4292,
+                    "times": {
+                        "user": 730687,
+                        "nice": 0,
+                        "sys": 3194296,
+                        "idle": 28463578,
+                        "irq": 1020484
+                    }
+                },
+                {
+                    "model": "AMD Ryzen 9 9950X3D 16-Core Processor          ",
+                    "speed": 4292,
+                    "times": {
+                        "user": 897937,
+                        "nice": 0,
+                        "sys": 789750,
+                        "idle": 30700718,
+                        "irq": 84781
+                    }
+                },
+                {
+                    "model": "AMD Ryzen 9 9950X3D 16-Core Processor          ",
+                    "speed": 4292,
+                    "times": {
+                        "user": 2000156,
+                        "nice": 0,
+                        "sys": 584390,
+                        "idle": 29803843,
+                        "irq": 24140
+                    }
+                },
+                {
+                    "model": "AMD Ryzen 9 9950X3D 16-Core Processor          ",
+                    "speed": 4292,
+                    "times": {
+                        "user": 1963046,
+                        "nice": 0,
+                        "sys": 531937,
+                        "idle": 29893406,
+                        "irq": 23031
+                    }
+                },
+                {
+                    "model": "AMD Ryzen 9 9950X3D 16-Core Processor          ",
+                    "speed": 4292,
+                    "times": {
+                        "user": 915406,
+                        "nice": 0,
+                        "sys": 482843,
+                        "idle": 30990156,
+                        "irq": 23218
+                    }
+                },
+                {
+                    "model": "AMD Ryzen 9 9950X3D 16-Core Processor          ",
+                    "speed": 4292,
+                    "times": {
+                        "user": 953234,
+                        "nice": 0,
+                        "sys": 338687,
+                        "idle": 31096468,
+                        "irq": 18890
+                    }
+                },
+                {
+                    "model": "AMD Ryzen 9 9950X3D 16-Core Processor          ",
+                    "speed": 4292,
+                    "times": {
+                        "user": 943500,
+                        "nice": 0,
+                        "sys": 333312,
+                        "idle": 31111593,
+                        "irq": 18125
+                    }
+                },
+                {
+                    "model": "AMD Ryzen 9 9950X3D 16-Core Processor          ",
+                    "speed": 4292,
+                    "times": {
+                        "user": 971187,
+                        "nice": 0,
+                        "sys": 316125,
+                        "idle": 31101093,
+                        "irq": 16093
+                    }
+                },
+                {
+                    "model": "AMD Ryzen 9 9950X3D 16-Core Processor          ",
+                    "speed": 4292,
+                    "times": {
+                        "user": 931062,
+                        "nice": 0,
+                        "sys": 328890,
+                        "idle": 31128453,
+                        "irq": 18703
+                    }
+                },
+                {
+                    "model": "AMD Ryzen 9 9950X3D 16-Core Processor          ",
+                    "speed": 4292,
+                    "times": {
+                        "user": 951781,
+                        "nice": 0,
+                        "sys": 319546,
+                        "idle": 31117062,
+                        "irq": 16437
+                    }
+                },
+                {
+                    "model": "AMD Ryzen 9 9950X3D 16-Core Processor          ",
+                    "speed": 4292,
+                    "times": {
+                        "user": 944968,
+                        "nice": 0,
+                        "sys": 317500,
+                        "idle": 31125921,
+                        "irq": 17000
+                    }
+                },
+                {
+                    "model": "AMD Ryzen 9 9950X3D 16-Core Processor          ",
+                    "speed": 4292,
+                    "times": {
+                        "user": 982953,
+                        "nice": 0,
+                        "sys": 305453,
+                        "idle": 31099984,
+                        "irq": 16250
+                    }
+                },
+                {
+                    "model": "AMD Ryzen 9 9950X3D 16-Core Processor          ",
+                    "speed": 4292,
+                    "times": {
+                        "user": 1803984,
+                        "nice": 0,
+                        "sys": 507437,
+                        "idle": 30076968,
+                        "irq": 21359
+                    }
+                },
+                {
+                    "model": "AMD Ryzen 9 9950X3D 16-Core Processor          ",
+                    "speed": 4292,
+                    "times": {
+                        "user": 1916500,
+                        "nice": 0,
+                        "sys": 448578,
+                        "idle": 30023312,
+                        "irq": 20171
+                    }
+                },
+                {
+                    "model": "AMD Ryzen 9 9950X3D 16-Core Processor          ",
+                    "speed": 4292,
+                    "times": {
+                        "user": 8282265,
+                        "nice": 0,
+                        "sys": 1788640,
+                        "idle": 22317500,
+                        "irq": 48921
+                    }
+                },
+                {
+                    "model": "AMD Ryzen 9 9950X3D 16-Core Processor          ",
+                    "speed": 4292,
+                    "times": {
+                        "user": 8243125,
+                        "nice": 0,
+                        "sys": 1556781,
+                        "idle": 22588500,
+                        "irq": 47687
+                    }
+                },
+                {
+                    "model": "AMD Ryzen 9 9950X3D 16-Core Processor          ",
+                    "speed": 4292,
+                    "times": {
+                        "user": 1464437,
+                        "nice": 0,
+                        "sys": 1260000,
+                        "idle": 29663968,
+                        "irq": 52843
+                    }
+                },
+                {
+                    "model": "AMD Ryzen 9 9950X3D 16-Core Processor          ",
+                    "speed": 4292,
+                    "times": {
+                        "user": 1418125,
+                        "nice": 0,
+                        "sys": 1145796,
+                        "idle": 29824484,
+                        "irq": 49000
+                    }
+                },
+                {
+                    "model": "AMD Ryzen 9 9950X3D 16-Core Processor          ",
+                    "speed": 4292,
+                    "times": {
+                        "user": 4337703,
+                        "nice": 0,
+                        "sys": 1847484,
+                        "idle": 26203218,
+                        "irq": 77656
+                    }
+                },
+                {
+                    "model": "AMD Ryzen 9 9950X3D 16-Core Processor          ",
+                    "speed": 4292,
+                    "times": {
+                        "user": 2160812,
+                        "nice": 0,
+                        "sys": 1555750,
+                        "idle": 28671843,
+                        "irq": 74343
+                    }
+                },
+                {
+                    "model": "AMD Ryzen 9 9950X3D 16-Core Processor          ",
+                    "speed": 4292,
+                    "times": {
+                        "user": 1194796,
+                        "nice": 0,
+                        "sys": 498250,
+                        "idle": 30695343,
+                        "irq": 25890
+                    }
+                },
+                {
+                    "model": "AMD Ryzen 9 9950X3D 16-Core Processor          ",
+                    "speed": 4292,
+                    "times": {
+                        "user": 1166640,
+                        "nice": 0,
+                        "sys": 481750,
+                        "idle": 30740000,
+                        "irq": 22218
+                    }
+                },
+                {
+                    "model": "AMD Ryzen 9 9950X3D 16-Core Processor          ",
+                    "speed": 4292,
+                    "times": {
+                        "user": 2812625,
+                        "nice": 0,
+                        "sys": 1732671,
+                        "idle": 27843109,
+                        "irq": 78484
+                    }
+                },
+                {
+                    "model": "AMD Ryzen 9 9950X3D 16-Core Processor          ",
+                    "speed": 4292,
+                    "times": {
+                        "user": 2735187,
+                        "nice": 0,
+                        "sys": 1615218,
+                        "idle": 28038000,
+                        "irq": 76843
+                    }
+                },
+                {
+                    "model": "AMD Ryzen 9 9950X3D 16-Core Processor          ",
+                    "speed": 4292,
+                    "times": {
+                        "user": 1152078,
+                        "nice": 0,
+                        "sys": 483750,
+                        "idle": 30752562,
+                        "irq": 28656
+                    }
+                },
+                {
+                    "model": "AMD Ryzen 9 9950X3D 16-Core Processor          ",
+                    "speed": 4292,
+                    "times": {
+                        "user": 1156765,
+                        "nice": 0,
+                        "sys": 448421,
+                        "idle": 30783218,
+                        "irq": 26937
+                    }
+                },
+                {
+                    "model": "AMD Ryzen 9 9950X3D 16-Core Processor          ",
+                    "speed": 4292,
+                    "times": {
+                        "user": 1060953,
+                        "nice": 0,
+                        "sys": 608046,
+                        "idle": 30719406,
+                        "irq": 35265
+                    }
+                },
+                {
+                    "model": "AMD Ryzen 9 9950X3D 16-Core Processor          ",
+                    "speed": 4292,
+                    "times": {
+                        "user": 1019625,
+                        "nice": 0,
+                        "sys": 560812,
+                        "idle": 30807968,
+                        "irq": 33781
+                    }
+                },
+                {
+                    "model": "AMD Ryzen 9 9950X3D 16-Core Processor          ",
+                    "speed": 4292,
+                    "times": {
+                        "user": 1316343,
+                        "nice": 0,
+                        "sys": 413593,
+                        "idle": 30658453,
+                        "irq": 22390
+                    }
+                },
+                {
+                    "model": "AMD Ryzen 9 9950X3D 16-Core Processor          ",
+                    "speed": 4292,
+                    "times": {
+                        "user": 1321515,
+                        "nice": 0,
+                        "sys": 384718,
+                        "idle": 30682156,
+                        "irq": 21812
+                    }
+                },
+                {
+                    "model": "AMD Ryzen 9 9950X3D 16-Core Processor          ",
+                    "speed": 4292,
+                    "times": {
+                        "user": 1365750,
+                        "nice": 0,
+                        "sys": 415984,
+                        "idle": 30606671,
+                        "irq": 21671
+                    }
+                },
+                {
+                    "model": "AMD Ryzen 9 9950X3D 16-Core Processor          ",
+                    "speed": 4292,
+                    "times": {
+                        "user": 1411046,
+                        "nice": 0,
+                        "sys": 404890,
+                        "idle": 30572468,
+                        "irq": 20828
+                    }
+                }
+            ],
+            "totalmem": 33406349312,
+            "strategies": [
+                {
+                    "growth": "contiguous",
+                    "reservation": "current"
+                },
+                {
+                    "growth": "contiguous",
+                    "reservation": "adaptive"
+                },
+                {
+                    "growth": "segmented",
+                    "reservation": "current"
+                },
+                {
+                    "growth": "segmented",
+                    "reservation": "adaptive"
+                }
+            ],
+            "segmentBytes": 16384,
+            "sources": {
+                "src/backend/x64/codegen.ts": "884b7c8e832ebad6a405d88caae33179298e311c1441176cdce65dbd957dd762",
+                "src/runtime/json.ts": "16addef1e6ff6cdd6c9b6bfee7d21381a86a8c0a5704a94686b63adc4a32fc3d",
+                "src/runtime/json-builder.ts": "f9ea46b874f05ca0d8357b616b7a206cb790918a8dfe48b492c25a454f6d4dbf",
+                "src/runtime/json-stringify.ts": "97cb75258a7053bdf704e6142ff06ad059e4581874ee0e975268df3543f07d3b",
+                "src/runtime/abi.ts": "eee643f3d43d817ed9fce8884d5ce23a1ccb0646b6acfba0a8add866d0fabd4f",
+                "src/runtime/string-builder.ts": "5e5cee8cbfa6ab7f1af6124df8a619ac48743622f62c67128913d575f93cf922",
+                "src/runtime/exceptions.ts": "d64da0727ec17a52cc09364fc986cf54ebdff3d6cb915a22d847a2ee48d17dfd",
+                "bench/json-buffers.mjs": "c77923c386af12b4c39dfeb5be7c5c65fbf4144be177a2f1be5cfc9dca7e9a76"
+            }
+        },
+        "bufferRows": [
+            {
+                "workload": "long-ascii",
+                "growth": "contiguous",
+                "reservation": "current",
+                "production": [
+                    {
+                        "run": 0,
+                        "data": {
+                            "stringify": 0.08809999749064445,
+                            "contentBytes": 32768,
+                            "outputUnits": 32777,
+                            "fields": 1,
+                            "check": 32768,
+                            "hash": 3540895929
+                        },
+                        "identity": {
+                            "contentBytes": 32768,
+                            "outputUnits": 32777,
+                            "fields": 1,
+                            "check": 32768,
+                            "hash": 3540895929
+                        },
+                        "peakRss": null
+                    }
+                ],
+                "phases": [
+                    {
+                        "event": "end",
+                        "phase": "stringify",
+                        "at": 1797438535146,
+                        "elapsedMs": 0.07210000231862068,
+                        "before": {
+                            "managedAccounted": 552416,
+                            "nativeRequested": 103024,
+                            "mapped": 1507328,
+                            "managedAllocations": 1,
+                            "managedRequestedTotal": 65562,
+                            "nativeAllocations": 3,
+                            "builderGrowths": 2,
+                            "builderCopied": 12,
+                            "builderCurrent": 0,
+                            "builderOldNewPeak": 524544,
+                            "builderFinalOverlapPeak": 589842,
+                            "finalCopied": 65554,
+                            "accountedPeak": 1179728,
+                            "peakManaged": 552416,
+                            "peakNative": 627312,
+                            "peakBuilder": 524288,
+                            "mappedPeak": 1507328,
+                            "graphManaged": 0,
+                            "graphNative": 0,
+                            "graphStrings": 0,
+                            "censusScratch": 0,
+                            "allocatedRequested": 328818,
+                            "allocatedRounded": 421472,
+                            "largeCacheBytes": 0,
+                            "staleUnsweptRequested": 0,
+                            "unreachableRequested": 0,
+                            "unreachableRounded": 0,
+                            "nativePrefixBytes": 2256,
+                            "peakPrefixBytes": 2272
+                        },
+                        "sampledPeakRss": null,
+                        "sampleCount": 0
+                    }
+                ]
+            },
+            {
+                "workload": "short-ascii",
+                "growth": "contiguous",
+                "reservation": "current",
+                "production": [
+                    {
+                        "run": 0,
+                        "data": {
+                            "stringify": 0.14269999787211418,
+                            "contentBytes": 32768,
+                            "outputUnits": 37779,
+                            "fields": 512,
+                            "check": 32768,
+                            "hash": 1543845875
+                        },
+                        "identity": {
+                            "contentBytes": 32768,
+                            "outputUnits": 37779,
+                            "fields": 512,
+                            "check": 32768,
+                            "hash": 1543845875
+                        },
+                        "peakRss": null
+                    }
+                ],
+                "phases": [
+                    {
+                        "event": "end",
+                        "phase": "stringify",
+                        "at": 1797438537075,
+                        "elapsedMs": 0.12539999932050705,
+                        "before": {
+                            "managedAccounted": 639552,
+                            "nativeRequested": 156224,
+                            "mapped": 1835008,
+                            "managedAllocations": 2,
+                            "managedRequestedTotal": 75638,
+                            "nativeAllocations": 11,
+                            "builderGrowths": 9,
+                            "builderCopied": 124872,
+                            "builderCurrent": 0,
+                            "builderOldNewPeak": 196608,
+                            "builderFinalOverlapPeak": 206630,
+                            "finalCopied": 75558,
+                            "accountedPeak": 926848,
+                            "peakManaged": 639552,
+                            "peakNative": 287296,
+                            "peakBuilder": 131072,
+                            "mappedPeak": 1835008,
+                            "graphManaged": 0,
+                            "graphNative": 0,
+                            "graphStrings": 0,
+                            "censusScratch": 0,
+                            "allocatedRequested": 398824,
+                            "allocatedRounded": 583184,
+                            "largeCacheBytes": 0,
+                            "staleUnsweptRequested": 0,
+                            "unreachableRequested": 0,
+                            "unreachableRounded": 0,
+                            "nativePrefixBytes": 4320,
+                            "peakPrefixBytes": 4336
+                        },
+                        "sampledPeakRss": null,
+                        "sampleCount": 0
+                    }
+                ]
+            },
+            {
+                "workload": "json-big",
+                "growth": "contiguous",
+                "reservation": "current",
+                "production": [
+                    {
+                        "run": 0,
+                        "data": {
+                            "stringify": 0.02800000086426735,
+                            "read": 0.7042000032961369,
+                            "parse": 0.020500000566244125,
+                            "pretty": 0.0210999995470047,
+                            "bytes": 2756,
+                            "check": 7174
+                        },
+                        "identity": {
+                            "bytes": 2756,
+                            "check": 7174,
+                            "fileSha256": "067c5c71d4b0e8e2663ae22cb377e2951326b9deee50cb7370abad686de32cfe"
+                        },
+                        "peakRss": null
+                    }
+                ],
+                "phases": [
+                    {
+                        "event": "end",
+                        "phase": "generate",
+                        "at": 1797438543158,
+                        "elapsedMs": 0.09429999813437462,
+                        "before": {
+                            "managedAccounted": 1517984,
+                            "nativeRequested": 349784,
+                            "mapped": 3484084,
+                            "managedAllocations": 224,
+                            "managedRequestedTotal": 103460,
+                            "nativeAllocations": 28,
+                            "builderGrowths": 0,
+                            "builderCopied": 0,
+                            "builderCurrent": 0,
+                            "builderOldNewPeak": 0,
+                            "builderFinalOverlapPeak": 0,
+                            "finalCopied": 0,
+                            "accountedPeak": 1867768,
+                            "peakManaged": 1517984,
+                            "peakNative": 349784,
+                            "peakBuilder": 0,
+                            "mappedPeak": 3484084,
+                            "graphManaged": 0,
+                            "graphNative": 0,
+                            "graphStrings": 0,
+                            "censusScratch": 0,
+                            "allocatedRequested": 1028499,
+                            "allocatedRounded": 1422048,
+                            "largeCacheBytes": 0,
+                            "staleUnsweptRequested": 0,
+                            "unreachableRequested": 0,
+                            "unreachableRounded": 0,
+                            "nativePrefixBytes": 7776,
+                            "peakPrefixBytes": 7776
+                        },
+                        "census": null,
+                        "collected": null,
+                        "outputHash": null,
+                        "sampledPeakRss": null,
+                        "sampleCount": 0
+                    },
+                    {
+                        "event": "end",
+                        "phase": "stringify",
+                        "at": 1797438543159,
+                        "elapsedMs": 0.026999998837709427,
+                        "before": {
+                            "managedAccounted": 1553184,
+                            "nativeRequested": 354968,
+                            "mapped": 3680692,
+                            "managedAllocations": 11,
+                            "managedRequestedTotal": 5810,
+                            "nativeAllocations": 6,
+                            "builderGrowths": 6,
+                            "builderCopied": 7124,
+                            "builderCurrent": 0,
+                            "builderOldNewPeak": 12288,
+                            "builderFinalOverlapPeak": 13704,
+                            "finalCopied": 5512,
+                            "accountedPeak": 1916344,
+                            "peakManaged": 1553184,
+                            "peakNative": 363160,
+                            "peakBuilder": 8192,
+                            "mappedPeak": 3680692,
+                            "graphManaged": 0,
+                            "graphNative": 0,
+                            "graphStrings": 0,
+                            "censusScratch": 0,
+                            "allocatedRequested": 1048575,
+                            "allocatedRounded": 1453840,
+                            "largeCacheBytes": 0,
+                            "staleUnsweptRequested": 0,
+                            "unreachableRequested": 0,
+                            "unreachableRounded": 0,
+                            "nativePrefixBytes": 8640,
+                            "peakPrefixBytes": 8656
+                        },
+                        "census": null,
+                        "collected": null,
+                        "outputHash": null,
+                        "sampledPeakRss": null,
+                        "sampleCount": 0
+                    },
+                    {
+                        "event": "end",
+                        "phase": "write",
+                        "at": 1797438543159,
+                        "elapsedMs": 0.3895000033080578,
+                        "before": {
+                            "managedAccounted": 1565792,
+                            "nativeRequested": 354968,
+                            "mapped": 3811764,
+                            "managedAllocations": 8,
+                            "managedRequestedTotal": 3558,
+                            "nativeAllocations": 1,
+                            "builderGrowths": 0,
+                            "builderCopied": 0,
+                            "builderCurrent": 0,
+                            "builderOldNewPeak": 0,
+                            "builderFinalOverlapPeak": 0,
+                            "finalCopied": 0,
+                            "accountedPeak": 1920760,
+                            "peakManaged": 1565792,
+                            "peakNative": 354968,
+                            "peakBuilder": 0,
+                            "mappedPeak": 3811764,
+                            "graphManaged": 0,
+                            "graphNative": 0,
+                            "graphStrings": 0,
+                            "censusScratch": 0,
+                            "allocatedRequested": 1058060,
+                            "allocatedRounded": 1464448,
+                            "largeCacheBytes": 0,
+                            "staleUnsweptRequested": 0,
+                            "unreachableRequested": 0,
+                            "unreachableRounded": 0,
+                            "nativePrefixBytes": 8640,
+                            "peakPrefixBytes": 8640
+                        },
+                        "census": null,
+                        "collected": null,
+                        "outputHash": null,
+                        "sampledPeakRss": null,
+                        "sampleCount": 0
+                    },
+                    {
+                        "event": "end",
+                        "phase": "read",
+                        "at": 1797438543160,
+                        "elapsedMs": 0.6294999979436398,
+                        "before": {
+                            "managedAccounted": 1596528,
+                            "nativeRequested": 354968,
+                            "mapped": 3942836,
+                            "managedAllocations": 44,
+                            "managedRequestedTotal": 16334,
+                            "nativeAllocations": 1,
+                            "builderGrowths": 0,
+                            "builderCopied": 0,
+                            "builderCurrent": 0,
+                            "builderOldNewPeak": 0,
+                            "builderFinalOverlapPeak": 0,
+                            "finalCopied": 0,
+                            "accountedPeak": 1951496,
+                            "peakManaged": 1596528,
+                            "peakNative": 354968,
+                            "peakBuilder": 0,
+                            "mappedPeak": 3942836,
+                            "graphManaged": 0,
+                            "graphNative": 0,
+                            "graphStrings": 0,
+                            "censusScratch": 0,
+                            "allocatedRequested": 1080192,
+                            "allocatedRounded": 1489168,
+                            "largeCacheBytes": 0,
+                            "staleUnsweptRequested": 0,
+                            "unreachableRequested": 0,
+                            "unreachableRounded": 0,
+                            "nativePrefixBytes": 8640,
+                            "peakPrefixBytes": 8640
+                        },
+                        "census": null,
+                        "collected": null,
+                        "outputHash": null,
+                        "sampledPeakRss": null,
+                        "sampleCount": 0
+                    },
+                    {
+                        "event": "end",
+                        "phase": "parse",
+                        "at": 1797438543160,
+                        "elapsedMs": 0.023800000548362732,
+                        "before": {
+                            "managedAccounted": 1620288,
+                            "nativeRequested": 357776,
+                            "mapped": 3942836,
+                            "managedAllocations": 147,
+                            "managedRequestedTotal": 9890,
+                            "nativeAllocations": 31,
+                            "builderGrowths": 0,
+                            "builderCopied": 0,
+                            "builderCurrent": 0,
+                            "builderOldNewPeak": 0,
+                            "builderFinalOverlapPeak": 0,
+                            "finalCopied": 0,
+                            "accountedPeak": 1978064,
+                            "peakManaged": 1620288,
+                            "peakNative": 357776,
+                            "peakBuilder": 0,
+                            "mappedPeak": 3942836,
+                            "graphManaged": 0,
+                            "graphNative": 0,
+                            "graphStrings": 0,
+                            "censusScratch": 0,
+                            "allocatedRequested": 1095890,
+                            "allocatedRounded": 1512096,
+                            "largeCacheBytes": 0,
+                            "staleUnsweptRequested": 0,
+                            "unreachableRequested": 0,
+                            "unreachableRounded": 0,
+                            "nativePrefixBytes": 9104,
+                            "peakPrefixBytes": 9104
+                        },
+                        "census": null,
+                        "collected": null,
+                        "outputHash": null,
+                        "sampledPeakRss": null,
+                        "sampleCount": 0
+                    },
+                    {
+                        "event": "end",
+                        "phase": "pretty",
+                        "at": 1797438543160,
+                        "elapsedMs": 0.034699998795986176,
+                        "before": {
+                            "managedAccounted": 1643472,
+                            "nativeRequested": 357776,
+                            "mapped": 3942836,
+                            "managedAllocations": 74,
+                            "managedRequestedTotal": 10628,
+                            "nativeAllocations": 7,
+                            "builderGrowths": 7,
+                            "builderCopied": 15218,
+                            "builderCurrent": 0,
+                            "builderOldNewPeak": 24576,
+                            "builderFinalOverlapPeak": 25440,
+                            "finalCopied": 9056,
+                            "accountedPeak": 2017632,
+                            "peakManaged": 1643472,
+                            "peakNative": 374160,
+                            "peakBuilder": 16384,
+                            "mappedPeak": 3942836,
+                            "graphManaged": 0,
+                            "graphNative": 0,
+                            "graphStrings": 0,
+                            "censusScratch": 0,
+                            "allocatedRequested": 1112355,
+                            "allocatedRounded": 1532672,
+                            "largeCacheBytes": 0,
+                            "staleUnsweptRequested": 0,
+                            "unreachableRequested": 0,
+                            "unreachableRounded": 0,
+                            "nativePrefixBytes": 9104,
+                            "peakPrefixBytes": 9120
+                        },
+                        "census": null,
+                        "collected": null,
+                        "outputHash": null,
+                        "sampledPeakRss": null,
+                        "sampleCount": 0
+                    }
+                ]
+            },
+            {
+                "workload": "small-json",
+                "growth": "contiguous",
+                "reservation": "current",
+                "production": [
+                    {
+                        "run": 0,
+                        "data": {
+                            "stringify": 0.04009999707341194,
+                            "parse": 0.02800000086426735,
+                            "bytes": 2574,
+                            "check": 30
+                        },
+                        "identity": {
+                            "bytes": 2574,
+                            "check": 30
+                        },
+                        "peakRss": null
+                    }
+                ]
+            },
+            {
+                "workload": "long-ascii",
+                "growth": "contiguous",
+                "reservation": "adaptive",
+                "production": [
+                    {
+                        "run": 0,
+                        "data": {
+                            "stringify": 0.10080000013113022,
+                            "contentBytes": 32768,
+                            "outputUnits": 32777,
+                            "fields": 1,
+                            "check": 32768,
+                            "hash": 3540895929
+                        },
+                        "identity": {
+                            "contentBytes": 32768,
+                            "outputUnits": 32777,
+                            "fields": 1,
+                            "check": 32768,
+                            "hash": 3540895929
+                        },
+                        "peakRss": null
+                    }
+                ],
+                "phases": [
+                    {
+                        "event": "end",
+                        "phase": "stringify",
+                        "at": 1797438547764,
+                        "elapsedMs": 0.09200000017881393,
+                        "before": {
+                            "managedAccounted": 552416,
+                            "nativeRequested": 103024,
+                            "mapped": 1507328,
+                            "managedAllocations": 1,
+                            "managedRequestedTotal": 65562,
+                            "nativeAllocations": 3,
+                            "builderGrowths": 2,
+                            "builderCopied": 12,
+                            "builderCurrent": 0,
+                            "builderOldNewPeak": 131328,
+                            "builderFinalOverlapPeak": 196626,
+                            "finalCopied": 65554,
+                            "accountedPeak": 786512,
+                            "peakManaged": 552416,
+                            "peakNative": 234096,
+                            "peakBuilder": 131072,
+                            "mappedPeak": 1507328,
+                            "graphManaged": 0,
+                            "graphNative": 0,
+                            "graphStrings": 0,
+                            "censusScratch": 0,
+                            "allocatedRequested": 328818,
+                            "allocatedRounded": 421472,
+                            "largeCacheBytes": 0,
+                            "staleUnsweptRequested": 0,
+                            "unreachableRequested": 0,
+                            "unreachableRounded": 0,
+                            "nativePrefixBytes": 2256,
+                            "peakPrefixBytes": 2272
+                        },
+                        "sampledPeakRss": null,
+                        "sampleCount": 0
+                    }
+                ]
+            },
+            {
+                "workload": "short-ascii",
+                "growth": "contiguous",
+                "reservation": "adaptive",
+                "production": [
+                    {
+                        "run": 0,
+                        "data": {
+                            "stringify": 0.24310000240802765,
+                            "contentBytes": 32768,
+                            "outputUnits": 37779,
+                            "fields": 512,
+                            "check": 32768,
+                            "hash": 1543845875
+                        },
+                        "identity": {
+                            "contentBytes": 32768,
+                            "outputUnits": 37779,
+                            "fields": 512,
+                            "check": 32768,
+                            "hash": 1543845875
+                        },
+                        "peakRss": null
+                    }
+                ],
+                "phases": [
+                    {
+                        "event": "end",
+                        "phase": "stringify",
+                        "at": 1797438549838,
+                        "elapsedMs": 0.20999999716877937,
+                        "before": {
+                            "managedAccounted": 639552,
+                            "nativeRequested": 156224,
+                            "mapped": 1835008,
+                            "managedAllocations": 2,
+                            "managedRequestedTotal": 75638,
+                            "nativeAllocations": 12,
+                            "builderGrowths": 10,
+                            "builderCopied": 130442,
+                            "builderCurrent": 0,
+                            "builderOldNewPeak": 196608,
+                            "builderFinalOverlapPeak": 206630,
+                            "finalCopied": 75558,
+                            "accountedPeak": 926848,
+                            "peakManaged": 639552,
+                            "peakNative": 287296,
+                            "peakBuilder": 131072,
+                            "mappedPeak": 1835008,
+                            "graphManaged": 0,
+                            "graphNative": 0,
+                            "graphStrings": 0,
+                            "censusScratch": 0,
+                            "allocatedRequested": 398824,
+                            "allocatedRounded": 583184,
+                            "largeCacheBytes": 0,
+                            "staleUnsweptRequested": 0,
+                            "unreachableRequested": 0,
+                            "unreachableRounded": 0,
+                            "nativePrefixBytes": 4320,
+                            "peakPrefixBytes": 4336
+                        },
+                        "sampledPeakRss": null,
+                        "sampleCount": 0
+                    }
+                ]
+            },
+            {
+                "workload": "json-big",
+                "growth": "contiguous",
+                "reservation": "adaptive",
+                "production": [
+                    {
+                        "run": 0,
+                        "data": {
+                            "stringify": 0.028800003230571747,
+                            "read": 0.8050999976694584,
+                            "parse": 0.020500000566244125,
+                            "pretty": 0.02160000056028366,
+                            "bytes": 2756,
+                            "check": 7174
+                        },
+                        "identity": {
+                            "bytes": 2756,
+                            "check": 7174,
+                            "fileSha256": "067c5c71d4b0e8e2663ae22cb377e2951326b9deee50cb7370abad686de32cfe"
+                        },
+                        "peakRss": null
+                    }
+                ],
+                "phases": [
+                    {
+                        "event": "end",
+                        "phase": "generate",
+                        "at": 1797438558129,
+                        "elapsedMs": 0.07809999957680702,
+                        "before": {
+                            "managedAccounted": 1518048,
+                            "nativeRequested": 349784,
+                            "mapped": 3484085,
+                            "managedAllocations": 224,
+                            "managedRequestedTotal": 103460,
+                            "nativeAllocations": 28,
+                            "builderGrowths": 0,
+                            "builderCopied": 0,
+                            "builderCurrent": 0,
+                            "builderOldNewPeak": 0,
+                            "builderFinalOverlapPeak": 0,
+                            "finalCopied": 0,
+                            "accountedPeak": 1867832,
+                            "peakManaged": 1518048,
+                            "peakNative": 349784,
+                            "peakBuilder": 0,
+                            "mappedPeak": 3484085,
+                            "graphManaged": 0,
+                            "graphNative": 0,
+                            "graphStrings": 0,
+                            "censusScratch": 0,
+                            "allocatedRequested": 1028544,
+                            "allocatedRounded": 1422112,
+                            "largeCacheBytes": 0,
+                            "staleUnsweptRequested": 0,
+                            "unreachableRequested": 0,
+                            "unreachableRounded": 0,
+                            "nativePrefixBytes": 7776,
+                            "peakPrefixBytes": 7776
+                        },
+                        "census": null,
+                        "collected": null,
+                        "outputHash": null,
+                        "sampledPeakRss": null,
+                        "sampleCount": 0
+                    },
+                    {
+                        "event": "end",
+                        "phase": "stringify",
+                        "at": 1797438558129,
+                        "elapsedMs": 0.02250000089406967,
+                        "before": {
+                            "managedAccounted": 1552592,
+                            "nativeRequested": 354968,
+                            "mapped": 3680693,
+                            "managedAllocations": 11,
+                            "managedRequestedTotal": 5810,
+                            "nativeAllocations": 6,
+                            "builderGrowths": 6,
+                            "builderCopied": 7870,
+                            "builderCurrent": 0,
+                            "builderOldNewPeak": 12288,
+                            "builderFinalOverlapPeak": 13704,
+                            "finalCopied": 5512,
+                            "accountedPeak": 1915752,
+                            "peakManaged": 1552592,
+                            "peakNative": 363160,
+                            "peakBuilder": 8192,
+                            "mappedPeak": 3680693,
+                            "graphManaged": 0,
+                            "graphNative": 0,
+                            "graphStrings": 0,
+                            "censusScratch": 0,
+                            "allocatedRequested": 1048350,
+                            "allocatedRounded": 1453248,
+                            "largeCacheBytes": 0,
+                            "staleUnsweptRequested": 0,
+                            "unreachableRequested": 0,
+                            "unreachableRounded": 0,
+                            "nativePrefixBytes": 8640,
+                            "peakPrefixBytes": 8656
+                        },
+                        "census": null,
+                        "collected": null,
+                        "outputHash": null,
+                        "sampledPeakRss": null,
+                        "sampleCount": 0
+                    },
+                    {
+                        "event": "end",
+                        "phase": "write",
+                        "at": 1797438558130,
+                        "elapsedMs": 0.3993000015616417,
+                        "before": {
+                            "managedAccounted": 1565200,
+                            "nativeRequested": 354968,
+                            "mapped": 3811765,
+                            "managedAllocations": 8,
+                            "managedRequestedTotal": 3558,
+                            "nativeAllocations": 1,
+                            "builderGrowths": 0,
+                            "builderCopied": 0,
+                            "builderCurrent": 0,
+                            "builderOldNewPeak": 0,
+                            "builderFinalOverlapPeak": 0,
+                            "finalCopied": 0,
+                            "accountedPeak": 1920168,
+                            "peakManaged": 1565200,
+                            "peakNative": 354968,
+                            "peakBuilder": 0,
+                            "mappedPeak": 3811765,
+                            "graphManaged": 0,
+                            "graphNative": 0,
+                            "graphStrings": 0,
+                            "censusScratch": 0,
+                            "allocatedRequested": 1057828,
+                            "allocatedRounded": 1463856,
+                            "largeCacheBytes": 0,
+                            "staleUnsweptRequested": 0,
+                            "unreachableRequested": 0,
+                            "unreachableRounded": 0,
+                            "nativePrefixBytes": 8640,
+                            "peakPrefixBytes": 8640
+                        },
+                        "census": null,
+                        "collected": null,
+                        "outputHash": null,
+                        "sampledPeakRss": null,
+                        "sampleCount": 0
+                    },
+                    {
+                        "event": "end",
+                        "phase": "read",
+                        "at": 1797438558130,
+                        "elapsedMs": 0.7570999972522259,
+                        "before": {
+                            "managedAccounted": 1595936,
+                            "nativeRequested": 354968,
+                            "mapped": 3942837,
+                            "managedAllocations": 44,
+                            "managedRequestedTotal": 16334,
+                            "nativeAllocations": 1,
+                            "builderGrowths": 0,
+                            "builderCopied": 0,
+                            "builderCurrent": 0,
+                            "builderOldNewPeak": 0,
+                            "builderFinalOverlapPeak": 0,
+                            "finalCopied": 0,
+                            "accountedPeak": 1950904,
+                            "peakManaged": 1595936,
+                            "peakNative": 354968,
+                            "peakBuilder": 0,
+                            "mappedPeak": 3942837,
+                            "graphManaged": 0,
+                            "graphNative": 0,
+                            "graphStrings": 0,
+                            "censusScratch": 0,
+                            "allocatedRequested": 1079960,
+                            "allocatedRounded": 1488576,
+                            "largeCacheBytes": 0,
+                            "staleUnsweptRequested": 0,
+                            "unreachableRequested": 0,
+                            "unreachableRounded": 0,
+                            "nativePrefixBytes": 8640,
+                            "peakPrefixBytes": 8640
+                        },
+                        "census": null,
+                        "collected": null,
+                        "outputHash": null,
+                        "sampledPeakRss": null,
+                        "sampleCount": 0
+                    },
+                    {
+                        "event": "end",
+                        "phase": "parse",
+                        "at": 1797438558131,
+                        "elapsedMs": 0.035099998116493225,
+                        "before": {
+                            "managedAccounted": 1619696,
+                            "nativeRequested": 357776,
+                            "mapped": 3942837,
+                            "managedAllocations": 147,
+                            "managedRequestedTotal": 9890,
+                            "nativeAllocations": 31,
+                            "builderGrowths": 0,
+                            "builderCopied": 0,
+                            "builderCurrent": 0,
+                            "builderOldNewPeak": 0,
+                            "builderFinalOverlapPeak": 0,
+                            "finalCopied": 0,
+                            "accountedPeak": 1977472,
+                            "peakManaged": 1619696,
+                            "peakNative": 357776,
+                            "peakBuilder": 0,
+                            "mappedPeak": 3942837,
+                            "graphManaged": 0,
+                            "graphNative": 0,
+                            "graphStrings": 0,
+                            "censusScratch": 0,
+                            "allocatedRequested": 1095658,
+                            "allocatedRounded": 1511504,
+                            "largeCacheBytes": 0,
+                            "staleUnsweptRequested": 0,
+                            "unreachableRequested": 0,
+                            "unreachableRounded": 0,
+                            "nativePrefixBytes": 9104,
+                            "peakPrefixBytes": 9104
+                        },
+                        "census": null,
+                        "collected": null,
+                        "outputHash": null,
+                        "sampledPeakRss": null,
+                        "sampleCount": 0
+                    },
+                    {
+                        "event": "end",
+                        "phase": "pretty",
+                        "at": 1797438558131,
+                        "elapsedMs": 0.04919999837875366,
+                        "before": {
+                            "managedAccounted": 1642880,
+                            "nativeRequested": 357776,
+                            "mapped": 3942837,
+                            "managedAllocations": 74,
+                            "managedRequestedTotal": 10628,
+                            "nativeAllocations": 7,
+                            "builderGrowths": 7,
+                            "builderCopied": 16076,
+                            "builderCurrent": 0,
+                            "builderOldNewPeak": 24576,
+                            "builderFinalOverlapPeak": 25440,
+                            "finalCopied": 9056,
+                            "accountedPeak": 2017040,
+                            "peakManaged": 1642880,
+                            "peakNative": 374160,
+                            "peakBuilder": 16384,
+                            "mappedPeak": 3942837,
+                            "graphManaged": 0,
+                            "graphNative": 0,
+                            "graphStrings": 0,
+                            "censusScratch": 0,
+                            "allocatedRequested": 1112123,
+                            "allocatedRounded": 1532080,
+                            "largeCacheBytes": 0,
+                            "staleUnsweptRequested": 0,
+                            "unreachableRequested": 0,
+                            "unreachableRounded": 0,
+                            "nativePrefixBytes": 9104,
+                            "peakPrefixBytes": 9120
+                        },
+                        "census": null,
+                        "collected": null,
+                        "outputHash": null,
+                        "sampledPeakRss": null,
+                        "sampleCount": 0
+                    }
+                ]
+            },
+            {
+                "workload": "small-json",
+                "growth": "contiguous",
+                "reservation": "adaptive",
+                "production": [
+                    {
+                        "run": 0,
+                        "data": {
+                            "stringify": 0.04399999976158142,
+                            "parse": 0.03110000118613243,
+                            "bytes": 2574,
+                            "check": 30
+                        },
+                        "identity": {
+                            "bytes": 2574,
+                            "check": 30
+                        },
+                        "peakRss": null
+                    }
+                ]
+            },
+            {
+                "workload": "long-ascii",
+                "growth": "segmented",
+                "reservation": "current",
+                "production": [
+                    {
+                        "run": 0,
+                        "data": {
+                            "stringify": 0.07320000231266022,
+                            "contentBytes": 32768,
+                            "outputUnits": 32777,
+                            "fields": 1,
+                            "check": 32768,
+                            "hash": 3540895929
+                        },
+                        "identity": {
+                            "contentBytes": 32768,
+                            "outputUnits": 32777,
+                            "fields": 1,
+                            "check": 32768,
+                            "hash": 3540895929
+                        },
+                        "peakRss": null
+                    }
+                ],
+                "phases": [
+                    {
+                        "event": "end",
+                        "phase": "stringify",
+                        "at": 1797438562890,
+                        "elapsedMs": 0.06359999999403954,
+                        "before": {
+                            "managedAccounted": 552416,
+                            "nativeRequested": 103024,
+                            "mapped": 1507328,
+                            "managedAllocations": 1,
+                            "managedRequestedTotal": 65562,
+                            "nativeAllocations": 4,
+                            "builderGrowths": 2,
+                            "builderCopied": 0,
+                            "builderCurrent": 0,
+                            "builderOldNewPeak": 540672,
+                            "builderFinalOverlapPeak": 606226,
+                            "finalCopied": 65554,
+                            "accountedPeak": 1196152,
+                            "peakManaged": 552416,
+                            "peakNative": 643736,
+                            "peakBuilder": 540672,
+                            "mappedPeak": 1507328,
+                            "graphManaged": 0,
+                            "graphNative": 0,
+                            "graphStrings": 0,
+                            "censusScratch": 0,
+                            "allocatedRequested": 328818,
+                            "allocatedRounded": 421472,
+                            "largeCacheBytes": 0,
+                            "staleUnsweptRequested": 0,
+                            "unreachableRequested": 0,
+                            "unreachableRounded": 0,
+                            "nativePrefixBytes": 2256,
+                            "peakPrefixBytes": 2304
+                        },
+                        "sampledPeakRss": null,
+                        "sampleCount": 0
+                    }
+                ]
+            },
+            {
+                "workload": "short-ascii",
+                "growth": "segmented",
+                "reservation": "current",
+                "production": [
+                    {
+                        "run": 0,
+                        "data": {
+                            "stringify": 0.1671999990940094,
+                            "contentBytes": 32768,
+                            "outputUnits": 37779,
+                            "fields": 512,
+                            "check": 32768,
+                            "hash": 1543845875
+                        },
+                        "identity": {
+                            "contentBytes": 32768,
+                            "outputUnits": 37779,
+                            "fields": 512,
+                            "check": 32768,
+                            "hash": 1543845875
+                        },
+                        "peakRss": null
+                    }
+                ],
+                "phases": [
+                    {
+                        "event": "end",
+                        "phase": "stringify",
+                        "at": 1797438565324,
+                        "elapsedMs": 0.13419999927282333,
+                        "before": {
+                            "managedAccounted": 639552,
+                            "nativeRequested": 156224,
+                            "mapped": 1835008,
+                            "managedAllocations": 2,
+                            "managedRequestedTotal": 75638,
+                            "nativeAllocations": 11,
+                            "builderGrowths": 5,
+                            "builderCopied": 0,
+                            "builderCurrent": 0,
+                            "builderOldNewPeak": 81920,
+                            "builderFinalOverlapPeak": 157478,
+                            "finalCopied": 75558,
+                            "accountedPeak": 877856,
+                            "peakManaged": 639552,
+                            "peakNative": 238304,
+                            "peakBuilder": 81920,
+                            "mappedPeak": 1835008,
+                            "graphManaged": 0,
+                            "graphNative": 0,
+                            "graphStrings": 0,
+                            "censusScratch": 0,
+                            "allocatedRequested": 398824,
+                            "allocatedRounded": 583184,
+                            "largeCacheBytes": 0,
+                            "staleUnsweptRequested": 0,
+                            "unreachableRequested": 0,
+                            "unreachableRounded": 0,
+                            "nativePrefixBytes": 4320,
+                            "peakPrefixBytes": 4464
+                        },
+                        "sampledPeakRss": null,
+                        "sampleCount": 0
+                    }
+                ]
+            },
+            {
+                "workload": "json-big",
+                "growth": "segmented",
+                "reservation": "current",
+                "production": [
+                    {
+                        "run": 0,
+                        "data": {
+                            "stringify": 0.045499999076128006,
+                            "read": 1.3412000015377998,
+                            "parse": 0.05810000002384186,
+                            "pretty": 0.05260000005364418,
+                            "bytes": 2756,
+                            "check": 7174
+                        },
+                        "identity": {
+                            "bytes": 2756,
+                            "check": 7174,
+                            "fileSha256": "067c5c71d4b0e8e2663ae22cb377e2951326b9deee50cb7370abad686de32cfe"
+                        },
+                        "peakRss": null
+                    }
+                ],
+                "phases": [
+                    {
+                        "event": "end",
+                        "phase": "generate",
+                        "at": 1797438571935,
+                        "elapsedMs": 0.11430000141263008,
+                        "before": {
+                            "managedAccounted": 1517920,
+                            "nativeRequested": 349784,
+                            "mapped": 3484083,
+                            "managedAllocations": 224,
+                            "managedRequestedTotal": 103460,
+                            "nativeAllocations": 28,
+                            "builderGrowths": 0,
+                            "builderCopied": 0,
+                            "builderCurrent": 0,
+                            "builderOldNewPeak": 0,
+                            "builderFinalOverlapPeak": 0,
+                            "finalCopied": 0,
+                            "accountedPeak": 1867704,
+                            "peakManaged": 1517920,
+                            "peakNative": 349784,
+                            "peakBuilder": 0,
+                            "mappedPeak": 3484083,
+                            "graphManaged": 0,
+                            "graphNative": 0,
+                            "graphStrings": 0,
+                            "censusScratch": 0,
+                            "allocatedRequested": 1028454,
+                            "allocatedRounded": 1421984,
+                            "largeCacheBytes": 0,
+                            "staleUnsweptRequested": 0,
+                            "unreachableRequested": 0,
+                            "unreachableRounded": 0,
+                            "nativePrefixBytes": 7776,
+                            "peakPrefixBytes": 7776
+                        },
+                        "census": null,
+                        "collected": null,
+                        "outputHash": null,
+                        "sampledPeakRss": null,
+                        "sampleCount": 0
+                    },
+                    {
+                        "event": "end",
+                        "phase": "stringify",
+                        "at": 1797438571935,
+                        "elapsedMs": 0.020500000566244125,
+                        "before": {
+                            "managedAccounted": 1552544,
+                            "nativeRequested": 354968,
+                            "mapped": 3680691,
+                            "managedAllocations": 11,
+                            "managedRequestedTotal": 5810,
+                            "nativeAllocations": 1,
+                            "builderGrowths": 1,
+                            "builderCopied": 0,
+                            "builderCurrent": 0,
+                            "builderOldNewPeak": 16384,
+                            "builderFinalOverlapPeak": 21896,
+                            "finalCopied": 5512,
+                            "accountedPeak": 1923896,
+                            "peakManaged": 1552544,
+                            "peakNative": 371352,
+                            "peakBuilder": 16384,
+                            "mappedPeak": 3680691,
+                            "graphManaged": 0,
+                            "graphNative": 0,
+                            "graphStrings": 0,
+                            "censusScratch": 0,
+                            "allocatedRequested": 1048358,
+                            "allocatedRounded": 1453200,
+                            "largeCacheBytes": 0,
+                            "staleUnsweptRequested": 0,
+                            "unreachableRequested": 0,
+                            "unreachableRounded": 0,
+                            "nativePrefixBytes": 8640,
+                            "peakPrefixBytes": 8656
+                        },
+                        "census": null,
+                        "collected": null,
+                        "outputHash": null,
+                        "sampledPeakRss": null,
+                        "sampleCount": 0
+                    },
+                    {
+                        "event": "end",
+                        "phase": "write",
+                        "at": 1797438571935,
+                        "elapsedMs": 0.3984999991953373,
+                        "before": {
+                            "managedAccounted": 1565152,
+                            "nativeRequested": 354968,
+                            "mapped": 3811763,
+                            "managedAllocations": 8,
+                            "managedRequestedTotal": 3558,
+                            "nativeAllocations": 1,
+                            "builderGrowths": 0,
+                            "builderCopied": 0,
+                            "builderCurrent": 0,
+                            "builderOldNewPeak": 0,
+                            "builderFinalOverlapPeak": 0,
+                            "finalCopied": 0,
+                            "accountedPeak": 1920120,
+                            "peakManaged": 1565152,
+                            "peakNative": 354968,
+                            "peakBuilder": 0,
+                            "mappedPeak": 3811763,
+                            "graphManaged": 0,
+                            "graphNative": 0,
+                            "graphStrings": 0,
+                            "censusScratch": 0,
+                            "allocatedRequested": 1057833,
+                            "allocatedRounded": 1463808,
+                            "largeCacheBytes": 0,
+                            "staleUnsweptRequested": 0,
+                            "unreachableRequested": 0,
+                            "unreachableRounded": 0,
+                            "nativePrefixBytes": 8640,
+                            "peakPrefixBytes": 8640
+                        },
+                        "census": null,
+                        "collected": null,
+                        "outputHash": null,
+                        "sampledPeakRss": null,
+                        "sampleCount": 0
+                    },
+                    {
+                        "event": "end",
+                        "phase": "read",
+                        "at": 1797438571936,
+                        "elapsedMs": 1.0725999996066093,
+                        "before": {
+                            "managedAccounted": 1595888,
+                            "nativeRequested": 354968,
+                            "mapped": 3942835,
+                            "managedAllocations": 44,
+                            "managedRequestedTotal": 16334,
+                            "nativeAllocations": 1,
+                            "builderGrowths": 0,
+                            "builderCopied": 0,
+                            "builderCurrent": 0,
+                            "builderOldNewPeak": 0,
+                            "builderFinalOverlapPeak": 0,
+                            "finalCopied": 0,
+                            "accountedPeak": 1950856,
+                            "peakManaged": 1595888,
+                            "peakNative": 354968,
+                            "peakBuilder": 0,
+                            "mappedPeak": 3942835,
+                            "graphManaged": 0,
+                            "graphNative": 0,
+                            "graphStrings": 0,
+                            "censusScratch": 0,
+                            "allocatedRequested": 1079965,
+                            "allocatedRounded": 1488528,
+                            "largeCacheBytes": 0,
+                            "staleUnsweptRequested": 0,
+                            "unreachableRequested": 0,
+                            "unreachableRounded": 0,
+                            "nativePrefixBytes": 8640,
+                            "peakPrefixBytes": 8640
+                        },
+                        "census": null,
+                        "collected": null,
+                        "outputHash": null,
+                        "sampledPeakRss": null,
+                        "sampleCount": 0
+                    },
+                    {
+                        "event": "end",
+                        "phase": "parse",
+                        "at": 1797438571936,
+                        "elapsedMs": 0.03720000013709068,
+                        "before": {
+                            "managedAccounted": 1619648,
+                            "nativeRequested": 357776,
+                            "mapped": 3942835,
+                            "managedAllocations": 147,
+                            "managedRequestedTotal": 9890,
+                            "nativeAllocations": 31,
+                            "builderGrowths": 0,
+                            "builderCopied": 0,
+                            "builderCurrent": 0,
+                            "builderOldNewPeak": 0,
+                            "builderFinalOverlapPeak": 0,
+                            "finalCopied": 0,
+                            "accountedPeak": 1977424,
+                            "peakManaged": 1619648,
+                            "peakNative": 357776,
+                            "peakBuilder": 0,
+                            "mappedPeak": 3942835,
+                            "graphManaged": 0,
+                            "graphNative": 0,
+                            "graphStrings": 0,
+                            "censusScratch": 0,
+                            "allocatedRequested": 1095663,
+                            "allocatedRounded": 1511456,
+                            "largeCacheBytes": 0,
+                            "staleUnsweptRequested": 0,
+                            "unreachableRequested": 0,
+                            "unreachableRounded": 0,
+                            "nativePrefixBytes": 9104,
+                            "peakPrefixBytes": 9104
+                        },
+                        "census": null,
+                        "collected": null,
+                        "outputHash": null,
+                        "sampledPeakRss": null,
+                        "sampleCount": 0
+                    },
+                    {
+                        "event": "end",
+                        "phase": "pretty",
+                        "at": 1797438571936,
+                        "elapsedMs": 0.02879999950528145,
+                        "before": {
+                            "managedAccounted": 1642816,
+                            "nativeRequested": 357776,
+                            "mapped": 3942835,
+                            "managedAllocations": 74,
+                            "managedRequestedTotal": 10628,
+                            "nativeAllocations": 1,
+                            "builderGrowths": 1,
+                            "builderCopied": 0,
+                            "builderCurrent": 0,
+                            "builderOldNewPeak": 16384,
+                            "builderFinalOverlapPeak": 25440,
+                            "finalCopied": 9056,
+                            "accountedPeak": 2016976,
+                            "peakManaged": 1642816,
+                            "peakNative": 374160,
+                            "peakBuilder": 16384,
+                            "mappedPeak": 3942835,
+                            "graphManaged": 0,
+                            "graphNative": 0,
+                            "graphStrings": 0,
+                            "censusScratch": 0,
+                            "allocatedRequested": 1112121,
+                            "allocatedRounded": 1532000,
+                            "largeCacheBytes": 0,
+                            "staleUnsweptRequested": 0,
+                            "unreachableRequested": 0,
+                            "unreachableRounded": 0,
+                            "nativePrefixBytes": 9104,
+                            "peakPrefixBytes": 9120
+                        },
+                        "census": null,
+                        "collected": null,
+                        "outputHash": null,
+                        "sampledPeakRss": null,
+                        "sampleCount": 0
+                    }
+                ]
+            },
+            {
+                "workload": "small-json",
+                "growth": "segmented",
+                "reservation": "current",
+                "production": [
+                    {
+                        "run": 0,
+                        "data": {
+                            "stringify": 0.03110000118613243,
+                            "parse": 0.024300001561641693,
+                            "bytes": 2574,
+                            "check": 30
+                        },
+                        "identity": {
+                            "bytes": 2574,
+                            "check": 30
+                        },
+                        "peakRss": null
+                    }
+                ]
+            },
+            {
+                "workload": "long-ascii",
+                "growth": "segmented",
+                "reservation": "adaptive",
+                "production": [
+                    {
+                        "run": 0,
+                        "data": {
+                            "stringify": 0.07730000093579292,
+                            "contentBytes": 32768,
+                            "outputUnits": 32777,
+                            "fields": 1,
+                            "check": 32768,
+                            "hash": 3540895929
+                        },
+                        "identity": {
+                            "contentBytes": 32768,
+                            "outputUnits": 32777,
+                            "fields": 1,
+                            "check": 32768,
+                            "hash": 3540895929
+                        },
+                        "peakRss": null
+                    }
+                ],
+                "phases": [
+                    {
+                        "event": "end",
+                        "phase": "stringify",
+                        "at": 1797438576367,
+                        "elapsedMs": 0.11600000038743019,
+                        "before": {
+                            "managedAccounted": 552416,
+                            "nativeRequested": 103024,
+                            "mapped": 1507328,
+                            "managedAllocations": 1,
+                            "managedRequestedTotal": 65562,
+                            "nativeAllocations": 4,
+                            "builderGrowths": 2,
+                            "builderCopied": 0,
+                            "builderCurrent": 0,
+                            "builderOldNewPeak": 147456,
+                            "builderFinalOverlapPeak": 213010,
+                            "finalCopied": 65554,
+                            "accountedPeak": 802936,
+                            "peakManaged": 552416,
+                            "peakNative": 250520,
+                            "peakBuilder": 147456,
+                            "mappedPeak": 1507328,
+                            "graphManaged": 0,
+                            "graphNative": 0,
+                            "graphStrings": 0,
+                            "censusScratch": 0,
+                            "allocatedRequested": 328818,
+                            "allocatedRounded": 421472,
+                            "largeCacheBytes": 0,
+                            "staleUnsweptRequested": 0,
+                            "unreachableRequested": 0,
+                            "unreachableRounded": 0,
+                            "nativePrefixBytes": 2256,
+                            "peakPrefixBytes": 2304
+                        },
+                        "sampledPeakRss": null,
+                        "sampleCount": 0
+                    }
+                ]
+            },
+            {
+                "workload": "short-ascii",
+                "growth": "segmented",
+                "reservation": "adaptive",
+                "production": [
+                    {
+                        "run": 0,
+                        "data": {
+                            "stringify": 0.10489999875426292,
+                            "contentBytes": 32768,
+                            "outputUnits": 37779,
+                            "fields": 512,
+                            "check": 32768,
+                            "hash": 1543845875
+                        },
+                        "identity": {
+                            "contentBytes": 32768,
+                            "outputUnits": 37779,
+                            "fields": 512,
+                            "check": 32768,
+                            "hash": 1543845875
+                        },
+                        "peakRss": null
+                    }
+                ],
+                "phases": [
+                    {
+                        "event": "end",
+                        "phase": "stringify",
+                        "at": 1797438577960,
+                        "elapsedMs": 0.11160000041127205,
+                        "before": {
+                            "managedAccounted": 639552,
+                            "nativeRequested": 156224,
+                            "mapped": 1835008,
+                            "managedAllocations": 2,
+                            "managedRequestedTotal": 75638,
+                            "nativeAllocations": 11,
+                            "builderGrowths": 5,
+                            "builderCopied": 0,
+                            "builderCurrent": 0,
+                            "builderOldNewPeak": 81920,
+                            "builderFinalOverlapPeak": 157478,
+                            "finalCopied": 75558,
+                            "accountedPeak": 877856,
+                            "peakManaged": 639552,
+                            "peakNative": 238304,
+                            "peakBuilder": 81920,
+                            "mappedPeak": 1835008,
+                            "graphManaged": 0,
+                            "graphNative": 0,
+                            "graphStrings": 0,
+                            "censusScratch": 0,
+                            "allocatedRequested": 398824,
+                            "allocatedRounded": 583184,
+                            "largeCacheBytes": 0,
+                            "staleUnsweptRequested": 0,
+                            "unreachableRequested": 0,
+                            "unreachableRounded": 0,
+                            "nativePrefixBytes": 4320,
+                            "peakPrefixBytes": 4464
+                        },
+                        "sampledPeakRss": null,
+                        "sampleCount": 0
+                    }
+                ]
+            },
+            {
+                "workload": "json-big",
+                "growth": "segmented",
+                "reservation": "adaptive",
+                "production": [
+                    {
+                        "run": 0,
+                        "data": {
+                            "stringify": 0.040699999779462814,
+                            "read": 1.436700001358986,
+                            "parse": 0.04600000008940697,
+                            "pretty": 0.043299999088048935,
+                            "bytes": 2756,
+                            "check": 7174
+                        },
+                        "identity": {
+                            "bytes": 2756,
+                            "check": 7174,
+                            "fileSha256": "067c5c71d4b0e8e2663ae22cb377e2951326b9deee50cb7370abad686de32cfe"
+                        },
+                        "peakRss": null
+                    }
+                ],
+                "phases": [
+                    {
+                        "event": "end",
+                        "phase": "generate",
+                        "at": 1797438585438,
+                        "elapsedMs": 0.1444000005722046,
+                        "before": {
+                            "managedAccounted": 1517984,
+                            "nativeRequested": 349784,
+                            "mapped": 3484084,
+                            "managedAllocations": 224,
+                            "managedRequestedTotal": 103460,
+                            "nativeAllocations": 28,
+                            "builderGrowths": 0,
+                            "builderCopied": 0,
+                            "builderCurrent": 0,
+                            "builderOldNewPeak": 0,
+                            "builderFinalOverlapPeak": 0,
+                            "finalCopied": 0,
+                            "accountedPeak": 1867768,
+                            "peakManaged": 1517984,
+                            "peakNative": 349784,
+                            "peakBuilder": 0,
+                            "mappedPeak": 3484084,
+                            "graphManaged": 0,
+                            "graphNative": 0,
+                            "graphStrings": 0,
+                            "censusScratch": 0,
+                            "allocatedRequested": 1028499,
+                            "allocatedRounded": 1422048,
+                            "largeCacheBytes": 0,
+                            "staleUnsweptRequested": 0,
+                            "unreachableRequested": 0,
+                            "unreachableRounded": 0,
+                            "nativePrefixBytes": 7776,
+                            "peakPrefixBytes": 7776
+                        },
+                        "census": null,
+                        "collected": null,
+                        "outputHash": null,
+                        "sampledPeakRss": null,
+                        "sampleCount": 0
+                    },
+                    {
+                        "event": "end",
+                        "phase": "stringify",
+                        "at": 1797438585438,
+                        "elapsedMs": 0.04430000111460686,
+                        "before": {
+                            "managedAccounted": 1552608,
+                            "nativeRequested": 354968,
+                            "mapped": 3680692,
+                            "managedAllocations": 11,
+                            "managedRequestedTotal": 5810,
+                            "nativeAllocations": 1,
+                            "builderGrowths": 1,
+                            "builderCopied": 0,
+                            "builderCurrent": 0,
+                            "builderOldNewPeak": 16384,
+                            "builderFinalOverlapPeak": 21896,
+                            "finalCopied": 5512,
+                            "accountedPeak": 1923960,
+                            "peakManaged": 1552608,
+                            "peakNative": 371352,
+                            "peakBuilder": 16384,
+                            "mappedPeak": 3680692,
+                            "graphManaged": 0,
+                            "graphNative": 0,
+                            "graphStrings": 0,
+                            "censusScratch": 0,
+                            "allocatedRequested": 1048396,
+                            "allocatedRounded": 1453264,
+                            "largeCacheBytes": 0,
+                            "staleUnsweptRequested": 0,
+                            "unreachableRequested": 0,
+                            "unreachableRounded": 0,
+                            "nativePrefixBytes": 8640,
+                            "peakPrefixBytes": 8656
+                        },
+                        "census": null,
+                        "collected": null,
+                        "outputHash": null,
+                        "sampledPeakRss": null,
+                        "sampleCount": 0
+                    },
+                    {
+                        "event": "end",
+                        "phase": "write",
+                        "at": 1797438585439,
+                        "elapsedMs": 0.7256000004708767,
+                        "before": {
+                            "managedAccounted": 1565216,
+                            "nativeRequested": 354968,
+                            "mapped": 3811764,
+                            "managedAllocations": 8,
+                            "managedRequestedTotal": 3558,
+                            "nativeAllocations": 1,
+                            "builderGrowths": 0,
+                            "builderCopied": 0,
+                            "builderCurrent": 0,
+                            "builderOldNewPeak": 0,
+                            "builderFinalOverlapPeak": 0,
+                            "finalCopied": 0,
+                            "accountedPeak": 1920184,
+                            "peakManaged": 1565216,
+                            "peakNative": 354968,
+                            "peakBuilder": 0,
+                            "mappedPeak": 3811764,
+                            "graphManaged": 0,
+                            "graphNative": 0,
+                            "graphStrings": 0,
+                            "censusScratch": 0,
+                            "allocatedRequested": 1057864,
+                            "allocatedRounded": 1463872,
+                            "largeCacheBytes": 0,
+                            "staleUnsweptRequested": 0,
+                            "unreachableRequested": 0,
+                            "unreachableRounded": 0,
+                            "nativePrefixBytes": 8640,
+                            "peakPrefixBytes": 8640
+                        },
+                        "census": null,
+                        "collected": null,
+                        "outputHash": null,
+                        "sampledPeakRss": null,
+                        "sampleCount": 0
+                    },
+                    {
+                        "event": "end",
+                        "phase": "read",
+                        "at": 1797438585440,
+                        "elapsedMs": 1.0832000002264977,
+                        "before": {
+                            "managedAccounted": 1595952,
+                            "nativeRequested": 354968,
+                            "mapped": 3942836,
+                            "managedAllocations": 44,
+                            "managedRequestedTotal": 16334,
+                            "nativeAllocations": 1,
+                            "builderGrowths": 0,
+                            "builderCopied": 0,
+                            "builderCurrent": 0,
+                            "builderOldNewPeak": 0,
+                            "builderFinalOverlapPeak": 0,
+                            "finalCopied": 0,
+                            "accountedPeak": 1950920,
+                            "peakManaged": 1595952,
+                            "peakNative": 354968,
+                            "peakBuilder": 0,
+                            "mappedPeak": 3942836,
+                            "graphManaged": 0,
+                            "graphNative": 0,
+                            "graphStrings": 0,
+                            "censusScratch": 0,
+                            "allocatedRequested": 1079996,
+                            "allocatedRounded": 1488592,
+                            "largeCacheBytes": 0,
+                            "staleUnsweptRequested": 0,
+                            "unreachableRequested": 0,
+                            "unreachableRounded": 0,
+                            "nativePrefixBytes": 8640,
+                            "peakPrefixBytes": 8640
+                        },
+                        "census": null,
+                        "collected": null,
+                        "outputHash": null,
+                        "sampledPeakRss": null,
+                        "sampleCount": 0
+                    },
+                    {
+                        "event": "end",
+                        "phase": "parse",
+                        "at": 1797438585441,
+                        "elapsedMs": 0.0422000028192997,
+                        "before": {
+                            "managedAccounted": 1619712,
+                            "nativeRequested": 357776,
+                            "mapped": 3942836,
+                            "managedAllocations": 147,
+                            "managedRequestedTotal": 9890,
+                            "nativeAllocations": 31,
+                            "builderGrowths": 0,
+                            "builderCopied": 0,
+                            "builderCurrent": 0,
+                            "builderOldNewPeak": 0,
+                            "builderFinalOverlapPeak": 0,
+                            "finalCopied": 0,
+                            "accountedPeak": 1977488,
+                            "peakManaged": 1619712,
+                            "peakNative": 357776,
+                            "peakBuilder": 0,
+                            "mappedPeak": 3942836,
+                            "graphManaged": 0,
+                            "graphNative": 0,
+                            "graphStrings": 0,
+                            "censusScratch": 0,
+                            "allocatedRequested": 1095694,
+                            "allocatedRounded": 1511520,
+                            "largeCacheBytes": 0,
+                            "staleUnsweptRequested": 0,
+                            "unreachableRequested": 0,
+                            "unreachableRounded": 0,
+                            "nativePrefixBytes": 9104,
+                            "peakPrefixBytes": 9104
+                        },
+                        "census": null,
+                        "collected": null,
+                        "outputHash": null,
+                        "sampledPeakRss": null,
+                        "sampleCount": 0
+                    },
+                    {
+                        "event": "end",
+                        "phase": "pretty",
+                        "at": 1797438585441,
+                        "elapsedMs": 0.0340999998152256,
+                        "before": {
+                            "managedAccounted": 1642880,
+                            "nativeRequested": 357776,
+                            "mapped": 3942836,
+                            "managedAllocations": 74,
+                            "managedRequestedTotal": 10628,
+                            "nativeAllocations": 1,
+                            "builderGrowths": 1,
+                            "builderCopied": 0,
+                            "builderCurrent": 0,
+                            "builderOldNewPeak": 16384,
+                            "builderFinalOverlapPeak": 25440,
+                            "finalCopied": 9056,
+                            "accountedPeak": 2017040,
+                            "peakManaged": 1642880,
+                            "peakNative": 374160,
+                            "peakBuilder": 16384,
+                            "mappedPeak": 3942836,
+                            "graphManaged": 0,
+                            "graphNative": 0,
+                            "graphStrings": 0,
+                            "censusScratch": 0,
+                            "allocatedRequested": 1112145,
+                            "allocatedRounded": 1532064,
+                            "largeCacheBytes": 0,
+                            "staleUnsweptRequested": 0,
+                            "unreachableRequested": 0,
+                            "unreachableRounded": 0,
+                            "nativePrefixBytes": 9104,
+                            "peakPrefixBytes": 9120
+                        },
+                        "census": null,
+                        "collected": null,
+                        "outputHash": null,
+                        "sampledPeakRss": null,
+                        "sampleCount": 0
+                    }
+                ]
+            },
+            {
+                "workload": "small-json",
+                "growth": "segmented",
+                "reservation": "adaptive",
+                "production": [
+                    {
+                        "run": 0,
+                        "data": {
+                            "stringify": 0.05260000005364418,
+                            "parse": 0.04019999876618385,
+                            "bytes": 2574,
+                            "check": 30
+                        },
+                        "identity": {
+                            "bytes": 2574,
+                            "check": 30
+                        },
+                        "peakRss": null
+                    }
+                ]
+            }
+        ],
+        "reportTarget": {
+            "MiB": 400,
+            "met": null,
+            "remainingMiB": null,
+            "reductionPercent": null
+        },
+        "checks": [
+            {
+                "command": "npm run build",
+                "result": "pass"
+            },
+            {
+                "command": "node --test --test-concurrency=1 bench/json-memory.test.mjs",
+                "result": "4 passed"
+            },
+            {
+                "command": "node --test --test-concurrency=1 --test-name-pattern='absent from ordinary builds|instrumented JSON preserves' dist/tests/json-memory.test.js",
+                "result": "2 passed; semantic case uses gcStress:true"
+            },
+            {
+                "command": "node bench/json-memory.mjs --smoke --compiler-root . --out work/json-718-verified-smoke",
+                "result": "pass; full outputs match Node"
+            },
+            {
+                "command": "node bench/json-buffers.mjs --smoke --out work/json-718-buffers-smoke",
+                "result": "pass; 16 comparisons, all oracle checks passed"
+            },
+            {
+                "command": "node bench/json-memory-report.mjs --before work/json-718-verified-smoke --after work/json-718-verified-smoke --buffers work/json-718-buffers-smoke --out work/json-718-verified-report",
+                "result": "pass; intentionally one revision, target.met=null"
+            },
+            {
+                "command": "npm run format",
+                "result": "pass"
+            },
+            {
+                "command": "npm run check:doc-links",
+                "result": "pass; 2279 links in 331 documents"
+            },
+            {
+                "command": "git diff --check",
+                "result": "pass"
+            }
+        ],
+        "failures": [
+            {
+                "path": "work/json-718-after-smoke/failure.json",
+                "message": "Diagnostic checksum/hash mismatch",
+                "cause": "Initial step-3 tooling included fileBytes in only the production identity, corrected before successful reruns; raw diagnostic output itself matched Node."
+            }
+        ],
+        "rawEvidenceDirectories": [
+            "work/json-718-verified-smoke",
+            "work/json-718-buffers-smoke"
+        ]
+    },
+    "outstanding": [
+        "Ten fresh SCALE=1 production RSS samples per revision on one hosted runner",
+        "Scale-1 phase peaks, generation and per-phase throughput, parsed-graph storage bound",
+        "Before/after full-value and compact/pretty SHA-256 verification",
+        "Hosted four-way growth/reservation comparison",
+        "Before/after 11_json and tiny-document throughput",
+        "Hosted Linux/Windows JSON, UTF-8 and shared-builder regressions under GC stress",
+        "Required hosted full CI with full-ci and gc-stress PR labels",
+        "Actual run/artifact URLs and durable archive digest"
+    ],
+    "commitAttempt": {
+        "command": "git add -- <step-3 files>",
+        "result": "fatal: Unable to create 'C:/Users/helgus/Documents/ChatGPT/nona/harness/.nona/repos/40oleg__nona/clone/.git/worktrees/issue-718/index.lock': Permission denied",
+        "commit": null,
+        "reason": "Shared Git metadata is outside the writable checkout; no permission escalation is available. Source changes remain in place for the harness."
+    }
+}

@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { runOracle } from "./helpers/oracle.js";
-import { runOnHost } from "./helpers/host.js";
+import { runOnHost, runModulesOnHost } from "./helpers/host.js";
 import { compile } from "../src/compiler.js";
 
 const cases: [string, string][] = [
@@ -50,6 +50,37 @@ const cases: [string, string][] = [
         "var async=1;function await(){return 2;}var o={async:3,await:4,async(){return 5;}};console.log(async,await(),o.async());var f=async=>async*2;console.log(f(4));",
     ],
 ];
+test("721: async continuation contexts survive suspension, rejection and nested scheduling", () => {
+    const source = `
+ import {AsyncLocalStorage} from 'node:async_hooks';
+ // Start in a timer callback: Node's ESM evaluation itself runs inside a
+ // microtask, so its top-level nextTick ordering differs from script entry.
+ setTimeout(function(){
+ var store=new AsyncLocalStorage(),log=[],resolve,pending=new Promise(function(r){resolve=r});
+ function note(tag){log.push(tag+':'+store.getStore())}
+ store.run('A',function(){
+  (async function(){note('start');await 0;note('primitive');await pending;note('pending');try{await {then:function(r,j){j('no');r('ignored')}}}catch(e){note(e)}return 'done'})().then(function(v){note(v)});
+  pending.then(function(){note('handler');store.enterWith('changed');throw 'error'}).catch(function(){note('caught')});
+  process.nextTick(function(){note('tick');resolve()});
+  queueMicrotask(function(){note('micro');queueMicrotask(function(){note('nested')})});
+ });
+ store.run('B',function(){Promise.resolve().then(function(){note('B')})});
+ note('root');setTimeout(function(){note('timer');console.log(log.join('|'))},0);
+ },0);
+ `;
+    for (const gcStress of [true, false]) {
+        const result = runModulesOnHost({ "main.mjs": source }, "main.mjs", {
+            gcStress,
+        });
+        assert.equal(result.oracleStatus, 0, result.oracleStderr);
+        assert.equal(result.native.status, 0, result.native.stderr);
+        assert.equal(
+            result.native.stdout,
+            result.oracle,
+            `gcStress ${gcStress}`,
+        );
+    }
+});
 for (const [name, source] of cases)
     test("async: " + name, () => {
         const result = runOnHost(source);

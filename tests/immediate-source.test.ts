@@ -40,6 +40,84 @@ const cases = [
     'var handle=setImmediate(function(a,b){console.log(this===handle,a,b,arguments.length)},1,2);for(var value of [undefined,null,1,"x",{},false])clearImmediate(value)',
     'var handle=setImmediate(function(){console.log("called")});console.log(typeof handle[Symbol.for("nodejs.ref")],typeof handle[Symbol.for("nodejs.unref")])',
 ];
+test("the private timer registry bounds retired records through all lifecycles", () => {
+    let registry: TrackingMap;
+    let clock = 0;
+    class TrackingMap extends Map<number, unknown> {
+        inserted = 0;
+        constructor() {
+            super();
+            registry = this;
+        }
+        override set(key: number, value: unknown) {
+            if (!this.has(key)) this.inserted++;
+            return super.set(key, value);
+        }
+    }
+    const events: string[] = [];
+    const runtime = { enqueueJob: (fn: Function) => fn() };
+    runInNewContext(
+        "var __nonaPromiseDrainJobs=function(){};" +
+            timersPreludeSource +
+            `
+function unexpected(){ throw Error("cancelled callback ran"); }
+var first = setTimeout(function(){ record("timeout"); }, 20);
+var immediate = setImmediate(function(){ record("immediate"); });
+var later = setTimeout(unexpected, 60000);
+var ticks = 0;
+var interval = setInterval(function(){
+    if (++ticks === 2) clearInterval(interval);
+    record("tick");
+}, 5);
+var unref = setImmediate(function(){ record("unref"); }).unref();
+for(var i=0;i<1000;i++){
+    var id = setTimeout(unexpected, 60000);
+    clearTimeout(id);
+    clearTimeout(id);
+    var handle = setImmediate(unexpected);
+    clearImmediate(handle);
+    clearImmediate(handle);
+    inspect(5);
+}
+if (__nonaRegexpVm.activeTimerResources().join(",") !== "Timeout,Immediate,Timeout,Timeout")
+    throw Error("resource order changed");
+clearTimeout(String(later));
+inspect(4);
+var completed=0;
+function step(){
+    inspect(2);
+    if (++completed < 250) setImmediate(step);
+    else record("completed");
+}
+setImmediate(step);
+__nonaPromiseDrainJobs();
+inspect(0);
+`,
+        {
+            Map: TrackingMap,
+            __nonaRegexpVm: runtime,
+            __nonaHostNow: () => clock,
+            __nonaHostWait: (delay: number) => (clock += delay),
+            record: (event: string) => events.push(event),
+            inspect: (size: number) => {
+                assert.equal(registry.size, size);
+                assert.ok(
+                    registry.inserted - registry.size <=
+                        Math.max(64, registry.size),
+                    `retained ${registry.inserted - registry.size} retired records`,
+                );
+            },
+        },
+    );
+    assert.deepEqual(events, [
+        "immediate",
+        "unref",
+        "completed",
+        "tick",
+        "tick",
+        "timeout",
+    ]);
+});
 test("network readiness drains jobs before check-phase Immediates", () => {
     assert.equal(
         run(

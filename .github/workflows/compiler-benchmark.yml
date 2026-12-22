@@ -75,11 +75,11 @@ jobs:
                   GH_TOKEN: ${{ github.token }}
               run: |
                   test "$(git -C work/compiler/release-source rev-parse HEAD)" = "$RELEASE_SHA"
-                  git ls-remote https://github.com/40oleg/nona.git 'refs/tags/v0.36.0*' > work/compiler/evidence/release-tag.txt
+                  git ls-remote https://github.com/nona-friends/nona.git 'refs/tags/v0.36.0*' > work/compiler/evidence/release-tag.txt
                   test "$(awk '$2 == "refs/tags/v0.36.0^{}" {print $1}' work/compiler/evidence/release-tag.txt)" = "$RELEASE_SHA"
-                  gh release view v0.36.0 --repo 40oleg/nona --json tagName,isDraft,publishedAt,assets,url > work/compiler/evidence/release.json
+                  gh release view v0.36.0 --repo nona-friends/nona --json tagName,isDraft,publishedAt,assets,url > work/compiler/evidence/release.json
                   mkdir -p work/compiler/assets work/compiler/release-tools
-                  gh release download v0.36.0 --repo 40oleg/nona --pattern nona-0.36.0-linux-x64.tar.gz --pattern SHA256SUMS --dir work/compiler/assets
+                  gh release download v0.36.0 --repo nona-friends/nona --pattern nona-0.36.0-linux-x64.tar.gz --pattern SHA256SUMS --dir work/compiler/assets
                   (cd work/compiler/assets && grep '  nona-0.36.0-linux-x64.tar.gz$' SHA256SUMS | sha256sum -c -)
                   printf '%s  %s\n' f3c69612788e6ac1c7cd577d651aec6569845b1b3e700f0032195ae7c9d8d75d work/compiler/assets/nona-0.36.0-linux-x64.tar.gz | sha256sum -c -
                   tar -tzf work/compiler/assets/nona-0.36.0-linux-x64.tar.gz > work/compiler/evidence/archive-files.txt

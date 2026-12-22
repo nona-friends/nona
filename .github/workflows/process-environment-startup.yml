@@ -39,11 +39,11 @@ concurrency:
 jobs:
     comparison:
         if: >-
-            github.repository == '40oleg/nona' && github.repository_owner == '40oleg' &&
+            github.repository == 'nona-friends/nona' && github.repository_id == '1386264067' && github.repository_owner == 'nona-friends' &&
             ((github.event_name == 'pull_request' && github.event.pull_request.number == 639 &&
             github.event.pull_request.user.login == '40oleg' &&
-            github.event.pull_request.head.repo.full_name == '40oleg/nona' &&
-            github.event.pull_request.head.repo.owner.login == '40oleg' &&
+            github.event.pull_request.head.repo.full_name == 'nona-friends/nona' &&
+            github.event.pull_request.head.repo.owner.login == 'nona-friends' &&
             github.event.pull_request.head.ref == 'nona/issue-638' &&
             github.event.pull_request.base.ref == 'main') ||
             (github.event_name == 'workflow_dispatch' && github.actor == '40oleg' &&
@@ -74,14 +74,14 @@ jobs:
             - uses: actions/checkout@v4
               id: candidate-source
               with:
-                  repository: 40oleg/nona
+                  repository: nona-friends/nona
                   ref: ${{ env.NONA_CANDIDATE }}
                   path: candidate
                   persist-credentials: false
             - uses: actions/checkout@v4
               id: baseline-source
               with:
-                  repository: 40oleg/nona
+                  repository: nona-friends/nona
                   ref: cbd9d287fd2cdd3b5e65bdc592d88e91b3fab876
                   path: old
                   persist-credentials: false

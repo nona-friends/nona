@@ -13,6 +13,22 @@ const agree = (source: string) => {
     assert.equal(run.stdout, runOracle(source).stdout);
 };
 
+test("guarded methods and direct calls keep missing and extra arguments at arities 0/1/2/4/8 (#716)", () =>
+    agree(String.raw`
+const log=[];
+function direct(a,b){'use strict';return String(a)+':'+String(b)}
+class Base { m(a,b){return this.v+':'+String(a)+':'+String(b)} }
+class Child extends Base {}
+const o=new Child();o.v='receiver';
+function arg(n){log.push('arg'+n);return n}
+log.push(direct(),o.m());
+log.push(direct(arg(1)),o.m(arg(1)));
+log.push(direct(arg(1),arg(2)),o.m(arg(1),arg(2)));
+log.push(direct(arg(1),arg(2),arg(3),arg(4)),o.m(arg(1),arg(2),arg(3),arg(4)));
+log.push(direct(arg(1),arg(2),arg(3),arg(4),arg(5),arg(6),arg(7),arg(8)),o.m(arg(1),arg(2),arg(3),arg(4),arg(5),arg(6),arg(7),arg(8)));
+console.log(log.join('|'));
+`));
+
 test("calls to known declarations keep this, arguments and reassignment semantics", () =>
     agree(String.raw`
 const out=[];

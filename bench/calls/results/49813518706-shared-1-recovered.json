@@ -1,0 +1,171 @@
+{
+    "scope": "One retained baseline shared-1 trace only; not the complete trace matrix. Prelude sites omitted; all user-program sites retained.",
+    "run": "49813518706",
+    "sourceCommit": "05872ef80771172f4718b19b01c900ec89f21d6f",
+    "artifact": {
+        "id": 17011652711,
+        "url": "https://github.com/40oleg/nona/actions/runs/49813518706/artifacts/17011652711",
+        "sha256": "9004579568b0ea6b161a7def77f09e08a9a85e25f3137554bbee1839c0b4f22e"
+    },
+    "iterations": 30,
+    "check": 258,
+    "readerSha256": "5ab47ef4692466d6464b85ca08fcad5b2e0e079456ecd0cb163d0b139e05b952",
+    "logSha256": "1de470bead2a7d7f54b4eaf2582b5d54ec5ae4bc8c92c368281dee7d1d3e3257",
+    "mapSha256": "229f55663d0008bb374078e50eee364e1ea2d900f57a0d38c7644675836024ed",
+    "executions": 402318,
+    "lookups": [
+        {
+            "id": "js.main$14049$callbench.lookup.prototype$14107",
+            "key": "prototype",
+            "entries": 1,
+            "methodEntries": 0,
+            "methodMisses": 0,
+            "methodBypasses": 0,
+            "slowLookups": 1
+        },
+        {
+            "id": "js.main$14049$callbench.lookup.scaled$14108",
+            "key": "scaled",
+            "entries": 1,
+            "methodEntries": 0,
+            "methodMisses": 0,
+            "methodBypasses": 0,
+            "slowLookups": 1
+        },
+        {
+            "id": "js.main$14049$callbench.lookup.map$14112",
+            "key": "map",
+            "entries": 1,
+            "methodEntries": 1,
+            "methodMisses": 0,
+            "methodBypasses": 1,
+            "slowLookups": 1
+        },
+        {
+            "id": "js.main$14049$callbench.lookup.now$14123",
+            "key": "now",
+            "entries": 1,
+            "methodEntries": 1,
+            "methodMisses": 0,
+            "methodBypasses": 1,
+            "slowLookups": 1
+        },
+        {
+            "id": "js.main$14049$callbench.lookup.shared$14155",
+            "key": "shared",
+            "entries": 30,
+            "methodEntries": 30,
+            "methodMisses": 1,
+            "methodBypasses": 29,
+            "slowLookups": 1
+        },
+        {
+            "id": "js.main$14049$callbench.lookup.now$14166",
+            "key": "now",
+            "entries": 1,
+            "methodEntries": 1,
+            "methodMisses": 0,
+            "methodBypasses": 1,
+            "slowLookups": 1
+        },
+        {
+            "id": "js.main$14049$callbench.lookup.log$14177",
+            "key": "log",
+            "entries": 1,
+            "methodEntries": 1,
+            "methodMisses": 0,
+            "methodBypasses": 1,
+            "slowLookups": 1
+        },
+        {
+            "id": "js.main$14049$callbench.lookup.stringify$14178",
+            "key": "stringify",
+            "entries": 1,
+            "methodEntries": 1,
+            "methodMisses": 0,
+            "methodBypasses": 1,
+            "slowLookups": 1
+        },
+        {
+            "id": "js.fn.0$14199$callbench.lookup.w$14202",
+            "key": "w",
+            "entries": 30,
+            "methodEntries": 0,
+            "methodMisses": 0,
+            "methodBypasses": 0,
+            "slowLookups": 1
+        },
+        {
+            "id": "js.fn.1$14210$callbench.lookup.area$14213",
+            "key": "area",
+            "entries": 0,
+            "methodEntries": 0,
+            "methodMisses": 0,
+            "methodBypasses": 0,
+            "slowLookups": 0
+        },
+        {
+            "id": "js.fn.3$14226$callbench.lookup.w$14229",
+            "key": "w",
+            "entries": 0,
+            "methodEntries": 0,
+            "methodMisses": 0,
+            "methodBypasses": 0,
+            "slowLookups": 0
+        },
+        {
+            "id": "js.fn.5$14242$callbench.lookup.scaled$14243",
+            "key": "scaled",
+            "entries": 1,
+            "methodEntries": 0,
+            "methodMisses": 0,
+            "methodBypasses": 0,
+            "slowLookups": 1
+        }
+    ],
+    "methods": [
+        {
+            "id": "js.main$14049$14115",
+            "entries": 1,
+            "fast": 1,
+            "fallback": 0
+        },
+        {
+            "id": "js.main$14049$14124",
+            "entries": 1,
+            "fast": 1,
+            "fallback": 0
+        },
+        {
+            "id": "js.main$14049$14158",
+            "entries": 30,
+            "fast": 30,
+            "fallback": 0
+        },
+        {
+            "id": "js.main$14049$14167",
+            "entries": 1,
+            "fast": 1,
+            "fallback": 0
+        },
+        {
+            "id": "js.main$14049$14187",
+            "entries": 1,
+            "fast": 1,
+            "fallback": 0
+        },
+        {
+            "id": "js.main$14049$14192",
+            "entries": 1,
+            "fast": 1,
+            "fallback": 0
+        },
+        {
+            "id": "js.fn.1$14210$14214",
+            "entries": 0,
+            "fast": 0,
+            "fallback": 0
+        }
+    ],
+    "guards": []
+}

@@ -40,7 +40,7 @@ const errorInfo = (error) => ({
 mkdirSync(out, { recursive: true });
 writeFileSync(join(out, "harness-exit.json"), "");
 const report = {
-    sourceRepository: "https://github.com/40oleg/nona",
+    sourceRepository: "https://github.com/nona-friends/nona",
     sourcePullRequest: 603,
     sourceCommit,
     events: [],

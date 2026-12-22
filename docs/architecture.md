@@ -148,7 +148,7 @@ covered rule changes, review its assumptions, matching production tests and Lean
 statement in the same PR. Model verification does not replace tests of the
 production compiler or Node/native and OS integration checks.
 
-`optimizeFunction()` in `src/ir/lower.ts` runs these passes on every function after lowering, in this order; `annotateDirectCalls()` then runs once over the module, followed by `inlineDirectCalls()`, which optimizes every caller it changes again. Each pass keeps ECMAScript semantics exactly: it only uses facts that hold on every path, and an operation that could run user code (a conversion of an object, a getter, a Proxy trap) or throw is never assumed to be pure. The catalogue of further transformations and their correctness conditions is [#146](https://github.com/40oleg/nona/issues/146).
+`optimizeFunction()` in `src/ir/lower.ts` runs these passes on every function after lowering, in this order; `annotateDirectCalls()` then runs once over the module, followed by `inlineDirectCalls()`, which optimizes every caller it changes again, and the module-level `fuseArrayPipelines()`. Each pass keeps ECMAScript semantics exactly: it only uses facts that hold on every path, and an operation that could run user code (a conversion of an object, a getter, a Proxy trap) or throw is never assumed to be pure. The catalogue of further transformations and their correctness conditions is [#146](https://github.com/40oleg/nona/issues/146).
 
 | Pass               | File                    | What it does                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
 | ------------------ | ----------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -160,9 +160,131 @@ production compiler or Node/native and OS integration checks.
 | Numbers            | `numbers.ts`            | Marks arithmetic and comparisons whose operands are proven Numbers (`numeric`), which the code generator emits without tag checks or runtime fallback. Numbers come from Number constants, operations on Numbers, operators that produce a Number or throw (unary `+` and `>>>` always; `- * / % ** & \| ^ << >>` and `~` with a Number operand, since a BigInt mixed with a Number throws) and the edge of a branch on `typeof x === 'number'` where the test holds.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
 | Moves              | `copies.ts`             | `t = op; x = t` with `t` dead becomes `x = op` for constants and Number operations.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 | Direct calls       | `calls.ts`              | Annotates calls of known function declarations (a global every store fills with one declaration, or a captured declaration the binder knows nothing else writes: `readCell.function`); the code generator checks the callee and calls its code directly.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
-| Inlining           | `inline.ts`             | Guarded inlining of small known callees (#235): a direct call without receiver of a plain program function of at most `maxInlineCalleeSize` (30) operations, with no handler, closure, capture, `arguments`, `new.target`, `super` or self-call, becomes `isFunctionCode g, callee, code; branch g ? body : call` and both paths join. The body gets fresh slots and blocks (the call block's exception target), parameters copied from the arguments (missing ones undefined), locals undefined, `this` the global object or undefined, `return` a copy into the call's destination. The caller is folded again, so `square(12)` becomes 144 on the inlined path. Bodies are inlined as they were before inlining (depth 1); budgets per caller (600 operations), per module (a quarter of its size, at least 2000) and a caller size limit bound the growth. Off with coverage and call statistics.                                                                                                                                                                                                                                                                                                                 |
+| Inlining           | `inline.ts`             | Guarded inlining of small known callees (#235): a direct call of a plain program function, or a strict method candidate (#716), of at most `maxInlineCalleeSize` (30) operations, with no handler, closure, capture, `arguments`, `new.target`, `super` or self-call, becomes `isFunctionCode g, callee, code; branch g ? body : call` and both paths join. The body gets fresh slots and blocks (the call block's exception target), parameters copied from the arguments (missing ones undefined), locals undefined, `this` the evaluated strict receiver (or the global object/undefined for bare calls), `return` a copy into the call's destination. The caller is folded again, so `square(12)` becomes 144 on the inlined path. Bodies are inlined as they were before inlining (depth 1); budgets per caller (600 operations), per module (a quarter of its size, at least 2000) and a caller size limit bound the growth. Off with coverage and call statistics.                                                                                                                                                                                                                                             |
 
 A temporary defined once by a constant has no frame location: the code generator keeps its Value in read-only data. Blocks are emitted in IR order, and a jump or the last conditional jump of a branch to the block emitted next is left out. A strict equality with an `undefined`, `null`, Boolean or Number constant operand is an inline tag test (with `ucomisd` for Numbers) instead of a call to `rt.strictEquals`; when the result only decides the block's branch, the test jumps to the branch targets directly. `switch` cases with such constants benefit the same way.
+
+### Numeric array pipelines
+
+[`src/ir/array-pipelines.ts`](../src/ir/array-pipelines.ts) owns the callback
+and ordering proof for contiguous `map` → `filter` → `reduce` chains
+([#719](https://github.com/nona-friends/nona/issues/719)). It reads the optimized
+`FunctionIR` bodies across the module. The first implementation requires inline,
+capture-free plain callback definitions within one block, a literal Number
+initial accumulator, and no `thisArg`. Intermediate results must have exactly
+their two expected uses as the next method's lookup receiver and call receiver.
+They cannot escape through a binding, callback argument, handler or later block.
+
+Each callback is one returning block with at most 32 operations and 128 slots.
+Only constants, copies, Number `+ - * / %`, unary `+ -`, and Number comparisons
+`< <= > >= === !==` qualify. Map and reduce return Numbers; filter returns a
+Number or Boolean. The proof tracks operand types at every operation, including
+parameter reassignment. It rejects heap/property reads, captures, unknown calls,
+allocation, `arguments`, rest inspection, observable `this`, third map/filter
+arguments, fourth reduce arguments, handlers and unsupported control flow.
+The resulting expressions terminate and cannot invoke coercion hooks or throw
+under the admitted inputs. No arithmetic is reassociated: NaN, signed zero and
+the left-to-right accumulator sequence retain the existing Number semantics.
+
+No callback/type facts cross block boundaries. A callback established on only
+one branch, an intervening unknown call, a prototype write, or a species lookup
+cannot establish eligibility. Chains inside loops are admitted anew on every
+iteration. Analysis is bounded to 64 operations per candidate, eight sites per
+original block, 128 sites per module, and callers of at most 512 blocks/20,000
+operations. There is no speculative fact cache to invalidate across calls.
+
+[`src/runtime/array-pipelines.ts`](../src/runtime/array-pipelines.ts) owns
+admission. It checks an ordinary non-proxy array with no own named properties,
+complete dense Number-tagged storage, no holes/indexed descriptor nodes, the
+exact local Array/Object prototype chain, and no recorded indexed prototype
+properties. It scans internal descriptor lists for the still-linked intrinsic
+map/filter/reduce methods, Array prototype constructor, Array constructor
+prototype, and default species getter. Their descriptor kinds and Values must
+match. Deleted/recreated descriptors, shaped intrinsics, other realms, proxy
+chains and custom species conservatively fall back. Scans are bounded to 256
+nodes. Checks read memory without getters, proxy traps, materialization or
+allocation. Callback code identities are validated with `isFunctionCode` and
+checked by admission; names and arities alone never authorize fusion.
+
+All admission checks, including a full element-tag scan, precede the first
+callback. The fast loop clones the proven expressions into fresh slots/blocks,
+using source indices for map/filter and compacted indices for reduce. This
+interleaving is allowed only because the callback proof excludes observable
+effects, exceptions and intermediate identity. On any proof failure the stages
+are retained; on any admission failure the original property lookups, argument
+evaluation and calls execute in their original order with the original exception
+target. Pure constants and capture-free closure creation may run speculatively;
+no observable argument work is duplicated and no executed stage is replayed.
+The ordinary fallback never inherits fast-path numeric assumptions.
+
+`NONA_NO_ARRAY_PIPELINES=1` disables fusion in the compiler for comparisons;
+`LowerOptions.arrayPipelines: false` does the same for IR clients. Coverage and
+call statistics disable fusion, following the inlining convention. Transformed
+callers drop stale loop representation annotations. The pass uses existing IR
+and arithmetic operations; it changes no move/numeric backend rule. The
+[Lean proof scope](formal-verification.md) does not establish fusion correctness.
+
+[`tests/array-pipelines.test.ts`](../tests/array-pipelines.test.ts) checks
+eligibility, original fallback structure, observable stage/index order, late
+throws, intermediate mutations, prototype/callback facts at joins and loops,
+and Node/native behavior with GC stress. Post-generation test instrumentation
+counts fast admissions and completed array/backing allocations independently
+of elapsed time; see the [benchmark protocol](../bench/README.md#numeric-array-pipelines).
+
+### Guarded record scalar replacement (#717)
+
+[`scalar-replacement.ts`](../src/ir/scalar-replacement.ts) also handles the
+measured case of a small record-returning helper inlined into local own-key
+reads. Its producer is the guarded inliner; its consumers are the ordinary
+copy/liveness passes and every native backend. The fallback `invoke` and the
+original callable helper retain materialization. See the
+[investigation and measurement protocol](object-allocation-investigation-717.md).
+
+The additional preconditions are deliberately narrow:
+
+- The allocation has static own data keys and a combined `literal` value table;
+  its initializers have already run in source order. Arrays and incremental
+  literal construction use only the existing scalar-replacement rules.
+- The copy-closed alias set has exactly one additional definition: an `invoke`
+  in the false successor of its matching `isFunctionCode` guard. The true
+  successor reaches the allocation without passing through that fallback.
+  Other allocations, constants, arbitrary calls and conflicting joins reject it.
+- Every object use is a constant own-key get, literal initialization, copy or
+  TDZ check. At most eight property reads qualify, bounding added CFG growth.
+  Escape, capture, identity observation, alias mutation, missing/inherited keys
+  and dynamic keys retain materialization. Getter literals never qualify.
+- The containing function has no handlers, exceptional successors or generator
+  suspension. The original scalar pass can still optimize proven local literals
+  inside a try; this extension excludes even apparently harmless handlers.
+
+The forward analysis distinguishes current virtual objects, stale generations,
+materialized fallback results, uninitialized bindings and other definitions.
+At each allocation it invalidates aliases of the previous virtual generation;
+every read must contain only current/fallback states. Copies snapshot both the
+Value and a fresh Boolean provenance slot. Field slots are refreshed at each
+allocation, after its initializer expressions. Virtual reads copy the matching
+field; materialized reads execute the **original property operation at its
+original point**, behind a provenance branch. Thus fallback getters, proxies,
+external mutation, repeated reads and throws are never eagerly projected at a
+join. A fallback result may be a primitive or undefined; its original get still
+throws or boxes normally. No object is materialized from virtual fields later.
+
+The inliner previews small consumers of literal-returning helpers. When their
+own inlining/cleanup removes an allocation, it retains calls to those consumers
+rather than copying their older body into a caller. This keeps inline depth one
+and existing growth budgets: otherwise `main` could execute an old consumer
+snapshot that still calls the allocating helper, despite a removed allocation
+in the separately optimized consumer. Allocation-count regressions check that
+the optimized path actually executes.
+
+[`tests/scalar-replacement.test.ts`](../tests/scalar-replacement.test.ts),
+[`tests/inlining.test.ts`](../tests/inlining.test.ts) and the
+[completed-allocation tests](../tests/object-allocation-counter.test.ts) check
+IR removal, retained materialization and Node agreement in ordinary/GC-stress
+modes. These are production tests, **not a Lean proof of escape analysis**.
+[`ProductionMoves.lean`](../verification/Nona/ProductionMoves.lean) covers the
+unchanged downstream copy/liveness contracts; it does not model the heap,
+provenance CFG fixed point, allocation elimination or operational exceptions.
 
 ### Numeric IR guarantee
 
@@ -174,6 +296,12 @@ must-analysis, intersecting Number facts at control-flow joins, and
 `markNumericOperations()` checks the facts at each operation before annotating
 supported binary operators. A `typeof x === "number"` guard establishes a fact
 only on the edge where it holds; assignments update or invalidate that fact.
+
+The [array pipeline pass](#numeric-array-pipelines) is a second producer: it
+annotates only the cloned expressions and induction updates dominated by its
+full admission check. It proves Number operands from the guarded source and
+initial accumulator, numeric callback inputs and its bounded expression proof.
+No such annotation is added to the original generic stages.
 
 The consumer is [`src/backend/x64/operations.ts`](../src/backend/x64/operations.ts).
 For annotated addition, it uses `emitKnownNumberBinary()` to emit arithmetic
@@ -264,6 +392,15 @@ The inliner is bounded by these constants in `src/ir/inline.ts`:
 | `maxInlineModuleGrowth` | 25 % of the module, at least 2 000 operations | Total growth of a module.                                                         |
 | `inlineDepthLimit`      | 1                                             | Calls inside an inlined body are not inlined again.                               |
 
+Method candidates use static property spellings recorded by lowering on named
+class/object methods and by `calls.ts` on paired reads/invokes. These are discovery
+hints, never facts about a receiver shape, prototype or property identity. Only
+small strict bodies with simple parameter setup and no captures pass the existing
+operation exclusions; recursive same-name lookups are conservatively excluded.
+At most `maxInlineMethodTargets` (4) distinct eligible bodies are considered per
+spelling, in source discovery order, within the existing growth/depth budgets.
+Additional targets and all unsupported callables take the original method path.
+
 `NONA_NO_INLINE=1` in the environment disables the inliner in `nona build` (as coverage and call-statistics builds do); it exists to measure the effect below.
 
 Measured on 2026-10-20 at commit `cecf377e` (plus the switch above), Windows 11, Intel Core i7-13620H, 16 GB, Node.js 22.23.2, win32-x64 executables, `SCALE=0.1`; median of 3 builds and 3 runs on a shared machine, so differences below about 10 % are noise. `ops` is the module's IR size (operations plus terminators) from `compileToIR`; "guards" is the number of inlined call sites.
@@ -284,13 +421,55 @@ Measured on 2026-10-20 at commit `cecf377e` (plus the switch above), Windows 11,
 
 Runtime routines are written once, against the register set and operations of the x64 `Assembler` (`src/backend/x64/assembler.ts`), with `RuntimeBuilder.fn(name, frameSize, body)` (`src/runtime/abi.ts`). The register names are _logical roles_: `rax`, `rcx`, `rdx`, `rbx`, `rbp`, `rsi`, `rdi`, `r8`-`r15`, `rsp`. A routine that produces a value writes it to the out pointer it receives in `rcx`; the builtin entry convention passes `out`, `argc`, `argv` and `callee`, and native construct entries get the prepared receiver as a fifth argument.
 
-Compiled JavaScript functions (`emitFunction()` in `src/backend/x64/operations.ts`, called by `generate()` in `codegen.ts`) keep every local and temporary in a 16-byte stack slot. A function's frame holds a root frame (previous frame, the Value array and the count), the locations of its locals and the `this`, `new.target` and `super` receivers; the layout is fixed (`src/runtime/frame-layout.ts`). A function starts with `lea r10,[descriptor]; call rt.enterFrame`: the shared stub (`src/runtime/prologue.ts`) reads the function's static descriptor (frame size, slot count, parameter count, the number of slots that start as undefined), checks the stack limit, builds the frame below the function's return address, copies the arguments and links the root frame, then returns into the function. Only the parameters and the locations live at the function's entry (a variable read before it is assigned) start as undefined; every other location is written before a stack map lists it. A function with a frame below a page whose only such slots are its (at most four) parameters uses `rt.enterFrame0`…`rt.enterFrame4`, which copy the parameters without a loop when the caller passed them all. A function that reads neither `this` nor `new.target` (no arrow inside either, `usesFrameThis` in `src/ir/calls.ts`) uses the lean variants `rt.enterFrameLean*`, which clear the three receiver slots instead of copying them; callers still pass valid pointers. A function that some direct call enters with exactly its parameter count also has a second entry `<id>.direct`: for a frame below a page with few parameters and live slots, it is the stub's work inline with the descriptor's values as constants (`emitDirectEntry`), placed after the function's body and jumping to its first block; a stack overflow there falls back to the ordinary entry. The collector runs only at safepoints, and every live Value is in a rooted slot at that point. A safepoint is one byte test: `rt.gcNeeded`, raised by the allocator when the managed bytes reach the threshold and cleared by `rt.collect`. Which slots the collector scans is decided by the function's stack map table (`src/runtime/stack-maps.ts`): for every call the function makes, a bitmap of the locations live at that return address. A JS frame's root record has a negative count; `rt.gcMarkFrame` reads the return address below the record, finds its entry and marks the listed locations plus `this`, `new.target` and the super receiver. Dead slots are therefore never cleared; only a destination that was dead before an operation gets its tag reset, because the runtime may keep its result there across a nested call. Exceptions use handler records and `rt.throw` unwinds them.
+Compiled JavaScript functions (`emitFunction()` in `src/backend/x64/operations.ts`, called by `generate()` in `codegen.ts`) keep every local and temporary in a 16-byte stack slot. A function's frame holds a root frame (previous frame, the Value array and the count), the locations of its locals and the `this`, `new.target` and `super` receivers; the layout is fixed (`src/runtime/frame-layout.ts`). A function starts with `lea r10,[descriptor]; call rt.enterFrame`: the shared stub (`src/runtime/prologue.ts`) reads the function's static descriptor (frame size, slot count, parameter count, the number of slots that start as undefined), checks the stack limit, builds the frame below the function's return address, copies the arguments and links the root frame, then returns into the function. Only the parameters and the locations live at the function's entry (a variable read before it is assigned) start as undefined; every other location is written before a stack map lists it. A function with a frame below a page whose only such slots are its (at most eight) parameters uses `rt.enterFrame0`…`rt.enterFrame8`, which copy the parameters without a loop when the caller passed them all. A function that reads neither `this` nor `new.target` (no arrow inside either, `usesFrameThis` in `src/ir/calls.ts`) uses the lean variants `rt.enterFrameLean*`, which clear the three receiver slots instead of copying them; callers still pass valid pointers. A function that some direct call enters with exactly its parameter count also has a second entry `<id>.direct`: for a frame below a page with few parameters and live slots, it is the stub's work inline with the descriptor's values as constants (`emitDirectEntry`), placed after the function's body and jumping to its first block; a stack overflow there falls back to the ordinary entry. The collector runs only at safepoints, and every live Value is in a rooted slot at that point. A safepoint is one byte test: `rt.gcNeeded`, raised by the allocator when the managed bytes reach the threshold and cleared by `rt.collect`. Which slots the collector scans is decided by the function's stack map table (`src/runtime/stack-maps.ts`): for every call the function makes, a bitmap of the locations live at that return address. A JS frame's root record has a negative count; `rt.gcMarkFrame` reads the return address below the record, finds its entry and marks the listed locations plus `this`, `new.target` and the super receiver. Dead slots are therefore never cleared; only a destination that was dead before an operation gets its tag reset, because the runtime may keep its result there across a nested call. Exceptions use handler records and `rt.throw` unwinds them.
+
+Guarded method inlining (#716) preserves this ABI. Lowering evaluates the receiver,
+property lookup and arguments once in JavaScript order. `calls.ts` pairs a lookup
+and invoke only while their callee/receiver slots remain unchanged. `inline.ts`
+then tests the already-read callee's object kind and code address against bounded
+candidates. A hit copies parameters from evaluated argument slots (missing
+arguments become undefined; extra argument expressions still run), maps
+`currentThis` to the original strict receiver and uses fresh caller slots. A miss
+invokes the same saved callee with that receiver and arguments, even if argument
+evaluation replaced/deleted the method or changed the receiver variable. Getters
+and proxies still run at lookup. Bound functions, arrows, noncallables and methods
+requiring their own frame retain ordinary dispatch. The caller's liveness/stack
+maps root the inline body's Values across allocation; cloned blocks inherit its
+exception handler. See the [GC guarantees](runtime-memory.md) and the optimized-IR,
+Node-oracle and unwind regressions in `inlining`, `method-calls`, `direct-calls`,
+`call-overhead` and `prologue-stub`. No runtime prologue, two-half parameter copy,
+receiver ABI or tail-call staging contract changes.
 
 Closure creation and general calls are described by static site descriptors (`src/runtime/call-sites.ts`). A function literal is `lea rcx,[dest]; lea rdx,[rip+closure.N]; call rt.newClosure`; the descriptor holds the code address, the kind flags (arrow, generator, async, class constructor, strict, no prototype), the parameter count for `length`, the name, the source text and one entry per captured cell, home object or computed name. A call whose callee is not known at compile time is `lea rcx,[dest]; lea rdx,[rip+site.N]; call rt.invokeSite` (`rt.constructSite` for `new`, `rt.tailCallSite` for a strict tail call); the descriptor names the callee, the receiver, the TypeError message of a callee that is not callable (`o.foo is not a function`, from the callee's source text, #504), new.target, the argument area and each argument, and the stub copies the arguments and calls `rt.invoke` (`rt.invokeFromSite` for a call, which also takes the descriptor in R11 and throws the site's message when the callee is neither a function nor a callable proxy). An operand entry is a signed 32-bit value: an even one is the RBP displacement of a frame slot, an odd one a rel32 fixup (addend 1) to a constant Value in `.rdata`. The stubs read the creating or calling frame through RBP, which the runtime preserves. The call stubs have no frame: they store the receiver and new.target into the caller's outgoing argument slots and jump to `rt.invoke`, which returns straight to the call site; sites with up to four arguments use a stub for their count (`rt.invokeSite0`…`rt.invokeSite4`). `rt.invoke` runs an ordinary function object (not bound, not a generator, async function or class constructor) from a small frame of its own: an arrow gets its lexical this and new.target, a strict function the receiver as is, a sloppy one an object receiver or its realm's global object; everything else (proxies, bound functions, primitive receivers that need boxing) goes to `rt.invokeGeneral`. `rt.invokeConstruct` calls a compiled constructor's code directly. A `new` site has a record (`NewCacheLayout`) that remembers the constructor and the node of its `prototype` property at the shape epoch, so that `rt.newInstanceCached` creates the instance without looking `prototype` up. Arrows and plain functions have their own closure entries (`rt.newArrowClosure`, `rt.newPlainClosure`). Known direct calls keep their inline fast path and use the same stub for their out-of-line general case. A `Math.imul(a, b)` call (`invoke.intrinsic`, #426) is still evaluated as a call (the callee is read as usual), but tests inline that the callee is `rt.Math.imul.fn` and both arguments are Numbers whose `cvttsd2si` truncation is valid (not NaN, an infinity or |x| >= 2^63); then the low 32 bits of each are ToInt32 and the product is a 32-bit `imul`. Anything else takes the same stub out of line. ARM64 targets share this path through `Arm64Assembler`, whose `cvttsd2si` gives the same invalid result.
+
+For a bare call with zero through four arguments and a frame-local callee,
+the generator selects `rt.invokeSite0Bare` through `rt.invokeSite4Bare`
+(#716, #800). For these calls the generator stages arguments in the normal caller area
+before entry, using the known slot or constant addresses. The descriptor
+still records every argument. The stub must not copy them a second time.
+Calls above four arguments and non-nullary calls in the runtime prelude
+keep descriptor-based staging to bound the size of the linked image.
+The stub reads the signed callee and
+argument-area displacements directly and passes the implicit undefined
+receiver. It forwards the original descriptor in R11 to `rt.invokeFromSite`,
+which still checks callability, handles receiver conversion and reports
+site-specific errors. Constant callees, explicit receivers, constructors and
+tail calls keep their existing stubs. See [call-site tests](../tests/call-sites.test.ts).
 
 ## Machine model
 
 The code generator and the runtime are not duplicated per architecture. `src/backend/machine/context.ts` keeps the active native target (`withNativeTarget`) and `createAssembler(name)` returns an `Arm64Assembler` for ARM64 targets and the x64 `Assembler` otherwise. `Arm64Assembler` is a subclass: it keeps the logical x64 register names and re-encodes each operation as A64, mapping `rax`...`r15` and `rsp` onto `x0`...`x22` and `x28`, and it throws when raw x64 bytes are emitted. Code that emits raw bytes must therefore be guarded by an x64-only branch.
+
+ARM64 direct branches have a signed 26-bit displacement measured in words.
+Before laying out a large text section, the PE, ELF and Mach-O writers use
+[branch islands](../src/backend/arm64/branches.ts) to split a distant transfer
+into reachable hops at fragment boundaries. An island uses a direct `B` and
+leaves registers, flags and the logical return stack intact. Only the original
+`BL` sets the link register. Fall-through skips the island. The writers recompute
+distances after insertion and still validate each relocation. A single indivisible
+fragment without a suitable intermediate boundary can still exceed the range.
+[Image relocation tests](../tests/arm64-image-relocations.test.ts) cover forward
+calls, backward jumps, near targets and both signed limits.
 
 Vector operations are part of the same model. `vectorEqual32`, `vectorEqual16`, `vectorEqual8`, `vectorOr`, `vectorAnd`, `vectorZero`, `vectorBroadcast16`, `vectorMask`, `bitScanForward` and `bitScanReverse` work on 128-bit registers (`xmm0`...`xmm15`, which are `v0`...`v15` on ARM64) and are defined by their effect: SSE2 on x64 and NEON on ARM64. The one difference is the width of the mask: one bit per byte on x64 and four on ARM64, given by `vectorMaskBitsPerByte` and `vectorMaskAll`. See [simd.md](simd.md).
 
@@ -304,7 +483,20 @@ Large parts of the built-ins are JavaScript: the RegExp engine, Promise machiner
 
 Promises are split the same way (#44). The semantics live in `src/lib/runtime/promise.js`. A promise is a native object kind, though (`PromiseKind`, `src/runtime/promise-layout.ts`) whose state, value and pending reaction list sit in the object. A reaction is a promise object too: `then` allocates one object that is both the derived promise and the reaction carrying the handlers, the async context and the source. The job queue and the lists of rejections to report are agent-wide linked lists shared by every realm. `src/runtime/promise-native.ts` implements the hot path natively. `then` on a promise whose species constructor is the unmodified `%Promise%` builds the reaction without running JavaScript. Settling splices the pending list into the queue. The job runner calls each handler directly and settles the derived promise for a primitive result or a thrown error. Everything else goes back to the prelude: thenable results, foreign or subclass capabilities, jobs such as `queueMicrotask`, and async context tracking.
 
+A direct `then` method site uses the already evaluated callee and arguments.
+It enters native reaction construction only when the callee matches the
+realm's original `then`, that realm has no async context tracker, and the
+receiver, constructor and species pass the existing intrinsic guards. A
+declined guard preserves the original operands for ordinary invocation, as
+checked by the [reaction regressions](../tests/promise-reactions.test.ts).
+An immediate internal result still enters the shared deferred queue.
+Thenable assimilation has its own job. Native locals remain rooted across
+allocating calls, and the runner initializes its exception record before each
+native callback. See the [Promise measurement record](promise-performance.md).
+
 Optional runtime parts are linked only when the program can reach them. While a program is parsed (`collectSourceUsage`), `recordProgramUsage` (`src/frontend/link-usage.ts`) walks the AST with its scopes and records free identifiers, property names and the strings in key positions, and `src/link.ts` maps trigger names to preludes; `--full-runtime` links everything. A local binding or an ordinary string selects nothing (#438). The rules are documented in the site's compatibility guide; [runtime-linking.md](runtime-linking.md) records the decision (#182, superseded in part by #438), with `--link` and `--print-link`. The compiled runtime and prelude image is cached on disk (`BaseImageCache`, `src/cache.ts`), so a build only compiles the program.
+
+The disk cache uses a private versioned format. In `NONABAS2`, each fragment stores relocation records as groups of four numbers (offset, target index, addend and kind index). Targets share one string table per image. Changing the kind order requires a new format version. A different version or an invalid relocation table causes a cache miss. [Cache tests](../tests/base-cache.test.ts) check the format and byte-identical builds across processes.
 
 ## Tests and verification
 

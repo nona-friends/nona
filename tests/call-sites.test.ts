@@ -18,6 +18,24 @@ const agree = (source: string, gcStress = true) => {
     assert.equal(run.stdout, runOracle(source).stdout);
 };
 
+test("bare nullary calls skip operand decoding and retain general dispatch (#716)", () => {
+    const source = `
+function bare(f) { const v=f(); return v; }
+function strict() { "use strict"; return this===undefined; }
+function sloppy() {return this===globalThis;}
+function bound() {return this.x;}
+const owner={x:7};
+const proxy = new Proxy(strict,{apply(t,r,args){return args.length+3;}});
+console.log(bare(strict),bare(sloppy),bare(bound.bind(owner)),bare(proxy),bare(()=>9));
+try { bare(1); } catch(e) {console.log(e instanceof TypeError,e.message);}
+`;
+    const ir = compileToIR(source);
+    const fn = ir.functions.find((f) => f.name === "bare");
+    const fragment = generate(ir).fragments.find((f) => f.name === fn?.id);
+    assert.ok(fragment?.fixups.some((f) => f.target === "rt.invokeSite0Bare"));
+    agree(source);
+});
+
 test("closure creation and general calls go through site descriptors", () => {
     const program = generate(
         compileToIR(`
@@ -152,3 +170,46 @@ console.log(s);
 `,
         false,
     ));
+
+test("bare indirect calls retain argument and receiver semantics (#800)", () => {
+    const source = `
+function bare(f,x) {
+    const a=f(x), b=f(x,2), c=f(x,2,x), d=f(x,2,x,4), e=f(x,2,x,4,5);
+    return [a,b,c,d,e];
+}
+function strict() { "use strict"; return [this===undefined,arguments.length,arguments[0].n,arguments[3]]; }
+function sloppy() { return this===globalThis; }
+const obj = {n:8};
+const proxy = new Proxy(strict,{apply(t,r,args){return [r===undefined,args.length,args[0].n];}});
+for(const f of [strict,sloppy,strict.bind(obj),proxy]) console.log(JSON.stringify(bare(f,obj)));
+try {bare(1,obj);} catch(e){console.log(e instanceof TypeError);}
+`;
+    const ir = compileToIR(source);
+    const fn = ir.functions.find((f) => f.name === "bare");
+    const fragment = generate(ir).fragments.find((f) => f.name === fn?.id);
+    for (const stub of [
+        "rt.invokeSite1Bare",
+        "rt.invokeSite2Bare",
+        "rt.invokeSite3Bare",
+        "rt.invokeSite4Bare",
+        "rt.invokeSite",
+    ])
+        assert.ok(
+            fragment?.fixups.some((f) => f.target === stub),
+            stub,
+        );
+    agree(source);
+});
+
+test("bare calls stage live slots and constants before dispatch (#722)", () => {
+    agree(`
+function run(f,x,y) {
+    const a=f(y,x,y,x);
+    const b=f(x,2,3,4);
+    const c=f(1,2,3,4);
+    return [a,b,c];
+}
+function collect(a,b,c,d) { return [a,b,c,d,arguments.length]; }
+console.log(JSON.stringify(run(collect,{x:"x"},["y"])));
+`);
+});

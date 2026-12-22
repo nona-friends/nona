@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { runModulesOnHost } from "./helpers/host.js";
-import { compile } from "../src/compiler.js";
+import { compile, compileModuleToIR } from "../src/compiler.js";
 
 const cases: [string, Record<string, string>][] = [
     [
@@ -46,6 +46,27 @@ const cases: [string, Record<string, string>][] = [
         },
     ],
     [
+        "private constants keep the dead zone, exports and closure references",
+        {
+            "main.mjs": `
+                import { shared, getCaptured } from "./private.mjs";
+                console.log(shared[0], getCaptured()[0]);
+                Promise.resolve().then(() => console.log(shared[0], getCaptured()[0]));
+            `,
+            "private.mjs": `
+                try { console.log(onlyHere[0]); }
+                catch (error) { console.log(error instanceof ReferenceError); }
+                const onlyHere = [3];
+                console.log(onlyHere[0]);
+                const evalOnly = [11];
+                console.log(eval("evalOnly[0]"), (0, eval)("typeof evalOnly"));
+                export const shared = [5];
+                const captured = [7];
+                export function getCaptured() { return captured; }
+            `,
+        },
+    ],
+    [
         "module code is strict with undefined this",
         {
             "main.mjs":
@@ -85,6 +106,26 @@ const host = (files: Record<string, string>) => ({
     resolve: (s: string) => "/" + s.replace("./", ""),
     read: (p: string) => files[p.slice(1)],
 });
+test("unshared private module constants use evaluation-frame storage", () => {
+    const source = "const local = [1, 2]; console.log(local[0]);";
+    const ir = compileModuleToIR(
+        source,
+        "/main.mjs",
+        host({ "main.mjs": source }),
+        "",
+        "linux-x64",
+    );
+    const body = ir.functions.find((fn) => fn.id === "js.module.0");
+    assert.ok(body);
+    assert.ok(
+        body.blocks.every((block) =>
+            block.operations.every(
+                (op) => op.kind !== "loadGlobal" && op.kind !== "storeGlobal",
+            ),
+        ),
+    );
+});
+
 for (const [name, files] of [
     [
         "unresolvable import",

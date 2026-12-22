@@ -15,6 +15,17 @@ function expectStress(source: string): void {
     assert.equal(run.stdout.toString(), runOracle(source).stdout);
 }
 
+test("721: Promise.any errors follow input order when rejection order differs", () =>
+    expectStress(`
+ var reject=[],log=[];
+ var inputs=[0,1,2].map(function(i){return new Promise(function(r,j){reject[i]=j})});
+ Promise.any(inputs).then(function(){throw Error('unexpected fulfillment')},function(e){
+  log.push(e instanceof AggregateError,e.errors.join(','));
+  console.log(log.join('|'));
+ });
+ queueMicrotask(function(){log.push('reject2');reject[2]('third');reject[2]('ignored');queueMicrotask(function(){log.push('reject0');reject[0]('first');queueMicrotask(function(){log.push('reject1');reject[1]('second')})})});
+`));
+
 test("Promise reactions, thenable assimilation and chains drain after main", () =>
     expectStress(`
  console.log('sync');

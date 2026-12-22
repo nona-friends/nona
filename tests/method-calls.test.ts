@@ -133,3 +133,70 @@ test("method calls are flagged on the read and the call, other calls are not", (
         ),
     );
 });
+
+test("guard hits and misses use one lookup and the original receiver across argument mutation (#716)", () =>
+    agree(String.raw`
+const log=[];
+class Base { m(x) { return this.v + ':' + x; } }
+class Child extends Base {}
+const first=new Child(); first.v='first';
+const second=new Child(); second.v='second';
+let current=first, reads=0;
+const saved=Base.prototype.m;
+function other(x) { 'use strict'; return 'other:'+this.v+':'+x; }
+Object.defineProperty(first,'m',{configurable:true,get(){reads++;log.push('get');return reads===1?saved:other;}});
+function argument(x){log.push('arg'+x);current=second;Base.prototype.m=other;return x;}
+log.push(current.m(argument(1)),reads,current===second);
+current=first;log.push(current.m(argument(2)),reads);
+delete first.m;log.push(first.m(3));
+Base.prototype.m=saved;log.push(first.m(4));
+Object.defineProperty(first,'m',{configurable:true,get(){reads++;return saved;}});
+try { first.m((log.push('throw-arg'), (()=>{throw new Error('arg')})())); } catch(e){log.push(e.message,reads);}
+Object.defineProperty(first,'m',{get(){reads++;throw new Error('getter');}});
+try { first.m(log.push('must not run')); } catch(e){log.push(e.message,reads);}
+console.log(log.join('|'));
+`));
+
+test("bounded polymorphic method guards keep overrides, prototype mutation and deletion (#716)", () =>
+    agree(String.raw`
+class Base { constructor(w){this.w=w} m(x){return this.w+x} }
+class A extends Base { m(x){return this.w+x+1} }
+class B extends Base { m(x){return this.w+x+2} }
+class C extends Base { m(x){return this.w+x+3} }
+class D extends Base { m(x){return this.w+x+4} }
+class E extends Base { m(x){return this.w+x+5} }
+const list=[new Base(1),new A(2),new B(3),new C(4),new D(5),new E(6)];
+function call(o,x){return o.m(x)+10}
+const out=[];
+for(let i=0;i<18;i++)out.push(call(list[i%6],i));
+const known=Base.prototype.m;
+list[0].m=known.bind({w:99});out.push(call(list[0],1));delete list[0].m;
+list[0].m=new Proxy(known,{});out.push(call(list[0],2));delete list[0].m;
+delete A.prototype.m;out.push(call(list[1],1));
+Object.setPrototypeOf(list[2],C.prototype);out.push(call(list[2],2));
+Base.prototype.m=function(x){return this.w-x};out.push(call(list[0],3));
+list[3].m=Base.prototype.m.bind({w:100});out.push(call(list[3],4));
+list[4].m=new Proxy(function(x){return this.w*x},{apply(t,r,a){return r.w+a[0]+1000}});out.push(call(list[4],5));
+list[5].m=undefined;try{call(list[5],6)}catch(e){out.push(e instanceof TypeError)}
+console.log(out.join('|'));
+`));
+
+test("strict method receiver remapping and conservative sloppy, lexical and frame fallbacks (#716)", () =>
+    agree(String.raw`
+const out=[];
+class A {
+  m(x){return typeof this+':'+this+':'+x}
+  args(a){return this.v+':'+arguments.length+':'+a}
+  rest(a,...r){return this.v+':'+a+':'+r.join(',')}
+  defaults(a=3,b=a+1){return this.v+':'+a+':'+b}
+}
+String.prototype.m=A.prototype.m;out.push('s'.m(1));
+Number.prototype.m=A.prototype.m;out.push((7).m(2));
+Boolean.prototype.m=A.prototype.m;out.push(true.m(3));
+const bare=A.prototype.m;out.push(bare(4));
+const a=new A();a.v='A';out.push(a.args(),a.args(1,2,3),a.rest(1,2,3),a.defaults(),a.defaults(5));
+const o={m(x){return typeof this+':'+(this instanceof Number)+':'+x}};
+Number.prototype.m=o.m;out.push((8).m(6));
+const lexical={v:'lex',m(){return (()=>this.v)()}};out.push(lexical.m());
+console.log(out.join('|'));
+`));

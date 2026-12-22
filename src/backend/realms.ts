@@ -30,6 +30,7 @@ const sharedData = new Set([
     "rt.hashSeed",
     "rt.gcPoison",
     "rt.gcNeeded",
+    "rt.jsonParseHintAfterGc",
     "rt.generatorStackBytes",
     "rt.gcEpoch",
     "rt.markedBytes",
@@ -81,6 +82,7 @@ const sharedData = new Set([
 ]);
 const isShared = (name: string): boolean =>
     sharedData.has(name) ||
+    name.startsWith("rt.gcProfile") ||
     /^rt\.Symbol\.[A-Za-z]+\.value$/.test(name) ||
     name.startsWith("realm.") ||
     name.startsWith("host.") ||

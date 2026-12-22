@@ -1,7 +1,11 @@
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { measure } from "../scripts/ci-metrics.mjs";
+import {
+    createActionsClient,
+    measure,
+    writeReport,
+} from "../scripts/ci-metrics.mjs";
 import { median, profile } from "../scripts/ci-weights.mjs";
 import {
     assignShards,
@@ -63,6 +67,280 @@ test("timings distinguish a cancelled queue entry, job wait and first failure", 
         [200, 90, 10, 102, 3],
     );
 });
+
+const timingRun = {
+    id: 123,
+    workflow_id: 45,
+    event: "push",
+    run_attempt: 2,
+    conclusion: "success",
+    html_url: "https://example.test/runs/123",
+    created_at: "2026-01-01T00:00:00Z",
+    updated_at: "2026-01-01T00:02:00Z",
+};
+
+function timingJob(name) {
+    return {
+        name,
+        runner_id: 1,
+        created_at: timingRun.created_at,
+        started_at: "2026-01-01T00:00:06Z",
+        completed_at: "2026-01-01T00:00:18Z",
+        conclusion: "success",
+    };
+}
+
+function mockActions(request, options) {
+    let elapsedMs = 0;
+    const calls = [];
+    const waits = [];
+    const diagnostics = [];
+    const api = createActionsClient({
+        repository: "40oleg/nona",
+        token: "fixture-secret",
+        random: () => 0.5,
+        now: () => elapsedMs,
+        logRetry: (line) => diagnostics.push(line),
+        wait: async (ms) => {
+            waits.push(ms);
+            elapsedMs += ms;
+        },
+        request: (url, init) => {
+            const route = new URL(url);
+            const page = route.searchParams.get("page");
+            calls.push(
+                page === null
+                    ? "recent"
+                    : route.pathname.split("/")[6] + "/" + page,
+            );
+            return request(route, page, init);
+        },
+        ...options,
+    });
+    return {
+        api,
+        calls,
+        waits,
+        diagnostics,
+        advance: (ms) => (elapsedMs += ms),
+    };
+}
+
+test("timing report retries the same middle page and counts each successful page once", async () => {
+    let middleFailures = 0;
+    const date = new Date("2026-01-01T00:00:00Z");
+    const { api, calls, waits, diagnostics } = mockActions(
+        (route, page) => {
+            if (page === null)
+                return Response.json({ workflow_runs: [timingRun] });
+            assert.match(route.pathname, /runs\/123\/attempts\/2\/jobs$/);
+            if (page === "2") {
+                if (middleFailures++ === 0)
+                    throw new TypeError("fetch failed", {
+                        cause: {
+                            code: "ECONNRESET",
+                            message: "fixture-secret",
+                        },
+                    });
+                if (middleFailures === 2)
+                    return new Response("fixture-secret", {
+                        status: 429,
+                        headers: {
+                            "Retry-After": new Date(+date + 2000).toUTCString(),
+                        },
+                    });
+            }
+            return Response.json({
+                jobs: [timingJob("job " + page)],
+                total_count: 3,
+            });
+        },
+        { wallNow: () => +date },
+    );
+    const summaries = [];
+    await writeReport(timingRun, {
+        api,
+        append: (summary) => summaries.push(summary),
+    });
+    assert.deepEqual(calls, [
+        "recent",
+        "123/1",
+        "123/2",
+        "123/2",
+        "123/2",
+        "123/3",
+    ]);
+    assert.deepEqual(waits, [375, 2000]);
+    assert.deepEqual(diagnostics, [
+        "Actions API temporary transport failure on attempt 1/4. Retrying in 375 ms.",
+        "Actions API HTTP 429 on attempt 2/4. Retrying in 2000 ms.",
+    ]);
+    assert.equal(summaries.length, 1);
+    assert.match(
+        summaries[0],
+        /\[123\].* \| success \| 2\.0 \| 0\.1 \| 0\.6 \| — \| —/,
+    );
+    assert.equal(
+        summaries[0].match(/^job [123] \| 0\.2 \| 0\.1$/gm)?.length,
+        3,
+    );
+    assert.doesNotMatch(summaries[0], /fixture-secret|Partial|Unavailable/);
+});
+
+test("timing report records exhausted final-page retries as partial evidence", async () => {
+    const older = {
+        ...timingRun,
+        id: 122,
+        html_url: "https://example.test/runs/122",
+    };
+    const statuses = [500, 502, 503, 504];
+    const { api, calls, waits } = mockActions((route, page) => {
+        if (page === null) return Response.json({ workflow_runs: [older] });
+        if (page === "1")
+            return Response.json({
+                jobs: [timingJob("completed page")],
+                total_count: route.pathname.includes("/123/") ? 1 : 2,
+            });
+        return new Response("fixture-secret", { status: statuses.shift() });
+    });
+    const summaries = [];
+    await assert.rejects(
+        writeReport(timingRun, {
+            api,
+            append: (summary) => summaries.push(summary),
+        }),
+        { message: "Actions API: HTTP 504", attempts: 4, elapsedMs: 2625 },
+    );
+    assert.deepEqual(calls, [
+        "recent",
+        "123/1",
+        "122/1",
+        "122/2",
+        "122/2",
+        "122/2",
+        "122/2",
+    ]);
+    assert.deepEqual(waits, [375, 750, 1500]);
+    assert.equal(summaries.length, 1);
+    assert.match(summaries[0], /\*\*Partial CI timing evidence\.\*\*/);
+    assert.match(
+        summaries[0],
+        /Run 122 jobs page 2 \(last successful page: 1, jobs collected: 1\): Actions API: HTTP 504 after 4 request attempt\(s\) and 2625 ms/,
+    );
+    assert.equal(summaries[0].match(/^\[123\]/gm)?.length, 1);
+    assert.doesNotMatch(summaries[0], /^\[122\]|fixture-secret/m);
+});
+
+test("timing report immediately surfaces authentication and configuration failures", async () => {
+    for (const status of [401, 403, 404]) {
+        const { api, calls, waits } = mockActions(
+            () => new Response("fixture-secret", { status }),
+        );
+        const summaries = [];
+        await assert.rejects(
+            writeReport(timingRun, {
+                api,
+                append: (summary) => summaries.push(summary),
+            }),
+            {
+                message: "Actions API: HTTP " + status,
+                attempts: 1,
+                elapsedMs: 0,
+            },
+        );
+        assert.deepEqual(calls, ["recent"]);
+        assert.deepEqual(waits, []);
+        assert.equal(summaries.length, 1);
+        assert.match(summaries[0], /\*\*Unavailable CI timing evidence\.\*\*/);
+        assert.doesNotMatch(summaries[0], /fixture-secret/);
+    }
+    const { api, calls } = mockActions(assert.fail, { token: "" });
+    await assert.rejects(
+        api("unused", () => true),
+        {
+            message: "Actions API: missing or invalid configuration",
+            attempts: 0,
+        },
+    );
+    assert.deepEqual(calls, []);
+});
+
+test("timing requests abort stalled response bodies and retry within the page deadline", async (t) => {
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    const signals = [];
+    const { api, waits, advance } = mockActions((_route, _page, { signal }) => {
+        signals.push(signal);
+        return {
+            ok: true,
+            json: () =>
+                new Promise((_, reject) => {
+                    signal.addEventListener("abort", () =>
+                        reject(new Error("fixture-secret")),
+                    );
+                }),
+        };
+    });
+    const pending = api("test", () => true);
+    const rejected = assert.rejects(pending, {
+        message:
+            "Actions API: request timed out (retry delay exceeds remaining budget)",
+        attempts: 2,
+        elapsedMs: 20_000,
+    });
+    await Promise.resolve();
+    t.mock.timers.tick(9999);
+    advance(9999);
+    assert.equal(signals[0].aborted, false);
+    advance(1);
+    t.mock.timers.tick(1);
+    await new Promise(setImmediate);
+    assert.equal(signals.length, 2);
+    advance(9625);
+    t.mock.timers.tick(9625);
+    await rejected;
+    assert.deepEqual(
+        signals.map((signal) => signal.aborted),
+        [true, true],
+    );
+    assert.deepEqual(waits, [375]);
+});
+
+test("timing requests honor a Retry-After in seconds only within their time budget", async () => {
+    const headers = { "Retry-After": "5" };
+    const { api, calls, waits, advance } = mockActions(
+        () => new Response(null, { status: 503, headers }),
+    );
+    await assert.rejects(
+        api("test", () => true),
+        {
+            message: "Actions API: HTTP 503",
+            attempts: 4,
+            elapsedMs: 15_000,
+        },
+    );
+    assert.deepEqual(waits, [5000, 5000, 5000]);
+    headers["Retry-After"] = "20";
+    await assert.rejects(
+        api("test", () => true),
+        {
+            message:
+                "Actions API: HTTP 503 (retry delay exceeds remaining budget)",
+            attempts: 1,
+            elapsedMs: 0,
+        },
+    );
+    advance(105_000);
+    await assert.rejects(
+        api("test", () => true),
+        {
+            message: "Actions API: report request budget exhausted",
+            attempts: 0,
+            elapsedMs: 0,
+        },
+    );
+    assert.equal(calls.length, 5);
+});
+
 test("domain selectors preserve eligibility and fail open on incomplete inventories", () => {
     const source = select(["src/runtime/gui-pointer.ts"], false);
     assert.equal(source["gui-text-layout"], false);

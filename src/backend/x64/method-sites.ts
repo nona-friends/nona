@@ -202,13 +202,46 @@ function emitCallApplySite(f: SiteFrame, op: Invoke): void {
  */
 function emitMethodSite(f: SiteFrame, op: Invoke): void {
     const a = f.a,
-        receiver = op.receiver!;
+        receiver = op.receiver!,
+        general = a.unique("generalCall"),
+        called = a.unique("called"),
+        object = a.unique("objectThis");
+    if (
+        op.intrinsic === "promiseThen" &&
+        op.arguments.length >= 1 &&
+        op.arguments.length <= 2
+    ) {
+        const regular = a.unique("regularThen");
+        // All non-native paths enter the ordinary method trace together.
+        functionObject(f, op.callee, regular);
+        a.cmpMemory("r9", { rip: "rt.promiseRealm", addend: 56 });
+        a.jcc("ne", regular);
+        a.load("rax", { rip: "rt.promiseThenHasContext" });
+        a.test("rax", "rax");
+        a.jcc("ne", regular);
+        // A failed guard must preserve every operand for the original call.
+        const result = f.stack(f.argsBase);
+        a.lea("rcx", result);
+        f.pointer("rdx", receiver);
+        const [onFulfilled, onRejected] = op.arguments;
+        f.pointer("r8", onFulfilled!);
+        if (onRejected === undefined) a.lea("r9", { rip: "rt.undefinedValue" });
+        else f.pointer("r9", onRejected);
+        a.call("rt.promiseThenSite");
+        a.load("rax", result);
+        a.test("rax", "rax");
+        a.jcc("e", regular);
+        f.copy(f.value(op.dest), result);
+        a.jmp(called);
+        a.label(regular);
+    }
+    // Zero-byte labels for the bounded bench/calls QEMU trace, exported only
+    // by NONA_ELF_MAP. They leave code, inlining and the call ABI unchanged.
+    const trace = a.unique("callbench.method");
+    a.label(trace.replace(".method$", ".method.enter$"));
     op.arguments.forEach((n, i) =>
         f.copy(f.stack(f.argsBase + 16 * i), f.value(n)),
     );
-    const general = a.unique("generalCall"),
-        called = a.unique("called"),
-        object = a.unique("objectThis");
     functionObject(f, op.callee, general);
     plainFunction(a, general);
     a.load("rax", f.value(receiver));
@@ -220,9 +253,11 @@ function emitMethodSite(f: SiteFrame, op: Invoke): void {
     a.label(object);
     a.lea("rax", f.value(receiver));
     a.store(f.stack(32), "rax");
+    a.label(trace.replace(".method$", ".method.fast$"));
     callCode(f, op, op.arguments.length, called);
     f.pushCold(() => {
         a.label(general);
+        a.label(trace.replace(".method$", ".method.fallback$"));
         f.callSite(op);
         a.jmp(called);
     });

@@ -1,5 +1,7 @@
 # Compatibilité et limites
 
+HTTP/1.1 servers enforce `headersTimeout` and `requestTimeout`, with independent zero disabling, keep-alive reception resets and `clientError` ownership. See [server receive deadlines](/reference/network#server-receive-deadlines).
+
 Le `fetch` global est disponible sans import réseau sous Windows x64 et Linux x64, dans les scripts, CommonJS et les modules ES. Il prend en charge JSON, les corps binaires, les redirections, l’annulation et la lecture progressive avec des files de 16 Kio. Consommez ou annulez chaque corps de réponse, y compris les réponses 401 ; l’application gère la réauthentification. Voir le [sous-ensemble Fetch et la gestion des réponses](/reference/network#global-fetch) (en anglais).
 
 ## Périmètre
@@ -38,7 +40,7 @@ C’est une exception permanente et documentée ([#11](https://github.com/40oleg
 ## Performances
 
 - Les tableaux, les objets et `Map`/`Set` utilisent un stockage dense et haché avec des shapes et des caches en ligne, mais les appels, les fermetures et l’allocation restent plusieurs fois plus lents qu’avec V8 ; la page [Performances](/fr/guide/performance) liste les points lents.
-- Le moteur RegExp est une VM à retour arrière écrite en JavaScript. Un motif sans références arrière ni assertions avant/arrière qui revient trop souvent en arrière (sans le drapeau `u`) est terminé par un moteur en temps linéaire.
+- Le moteur RegExp est une VM à retour arrière écrite en JavaScript. Un motif sans références arrière ni assertions avant/arrière qui revient trop souvent en arrière (sans le drapeau `u`) est terminé par un moteur en temps linéaire. Pour les motifs admissibles comme `/took (\d+)ms/g`, `exec` utilise une recherche spécialisée sans tableaux intermédiaires de bornes de capture ([conditions et propriété des résultats](https://github.com/40oleg/nona/blob/main/docs/runtime-memory.md#regexp-capture-result-ownership)).
 - Sous Windows, les minuteurs se réveillent au rythme du tick système (en général 15,6 ms).
 - Il n’y a pas de JIT : le code est compilé une seule fois, à l’avance, sans optimisation guidée par profil.
 

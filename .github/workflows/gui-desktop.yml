@@ -26,7 +26,7 @@ jobs:
               with:
                   script: |
                       const {data: pr} = await github.rest.pulls.get({...context.repo, pull_number: context.issue.number});
-                      const issueNumber = [700, 698, 697, 695, 664].find(n => new RegExp(`(?:^|/)issue-${n}(?:-|$)`).test(pr.head.ref) || new RegExp(`(?:closes|fixes|resolves|part of)\\s+(?:40oleg/nona)?#${n}\\b`, 'i').test(pr.body || ''));
+                      const issueNumber = [700, 698, 697, 695, 664].find(n => new RegExp(`(?:^|/)issue-${n}(?:-|$)`).test(pr.head.ref) || new RegExp(`(?:closes|fixes|resolves|part of)\\s+(?:(?:40oleg|nona-friends)/nona)?#${n}\\b`, 'i').test(pr.body || ''));
                       if (!issueNumber) return core.info('Reusable GUI regression: scoped metadata requirements do not apply to this PR.');
                       const {data: issue} = await github.rest.issues.get({...context.repo, issue_number: issueNumber});
                       const labels = pr.labels.map(x => x.name);

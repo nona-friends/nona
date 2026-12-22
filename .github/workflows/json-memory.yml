@@ -1,0 +1,140 @@
+name: json-memory-diagnostics
+on:
+    # The PR is open. Synchronize measures each update once, on the exact head.
+    pull_request:
+        types: [opened, synchronize, reopened, ready_for_review]
+        paths-ignore: ["**/*.md"]
+    workflow_dispatch:
+permissions:
+    contents: read
+concurrency:
+    # Serialize measurements for the same source branch.
+    group: json-memory-${{ github.event.pull_request.head.ref || github.ref_name }}
+    cancel-in-progress: false
+env:
+    NODE_VERSION: "26.9.0"
+    BEFORE_SHA: ef9583026ca2e8d3a7711ebc92959e4f84ad934b
+jobs:
+    comparison:
+        if: github.event_name == 'workflow_dispatch' || contains(github.head_ref, 'issue-718')
+        runs-on: ubuntu-24.04
+        timeout-minutes: 180
+        defaults:
+            run:
+                shell: bash
+        steps:
+            - uses: actions/checkout@v4
+              with:
+                  ref: ${{ github.event.pull_request.head.sha || github.sha }}
+                  persist-credentials: false
+            - uses: actions/setup-node@v4
+              with:
+                  node-version: ${{ env.NODE_VERSION }}
+                  cache: npm
+            - name: Verify hosted runner and retain workflow context
+              run: |
+                  test '${{ runner.environment }}' = github-hosted
+                  test "$(uname -m)" = x86_64
+                  mkdir -p work/json-acceptance
+                  cp "$GITHUB_EVENT_PATH" work/json-acceptance/event.json
+                  cp .github/workflows/json-memory.yml work/json-acceptance/workflow.yml
+                  uname -a > work/json-acceptance/machine.txt
+                  cat /etc/os-release >> work/json-acceptance/machine.txt
+                  lscpu >> work/json-acceptance/machine.txt
+                  /usr/bin/time --version >> work/json-acceptance/machine.txt
+            - uses: actions/checkout@v4
+              with:
+                  ref: ${{ env.BEFORE_SHA }}
+                  path: work/json-before
+                  persist-credentials: false
+            - name: Build measurement tooling and optimized compiler
+              run: |
+                  set -o pipefail
+                  npm ci 2>&1 | tee work/json-acceptance/after-install.log
+                  npm run build 2>&1 | tee work/json-acceptance/after-build.log
+                  node --test --test-concurrency=1 bench/json-memory.test.mjs dist/tests/json-memory.test.js 2>&1 | tee work/json-acceptance/tooling-tests.log
+            - name: Build pre-optimization compiler sequentially
+              run: |
+                  set -o pipefail
+                  npm ci --prefix work/json-before 2>&1 | tee work/json-acceptance/before-install.log
+                  (cd work/json-before && npm run build) 2>&1 | tee work/json-acceptance/before-build.log
+            - name: Measure before revision with the current protocol
+              run: |
+                  set -o pipefail
+                  node bench/json-memory.mjs --compiler-root work/json-before --out work/json-acceptance/before 2>&1 | tee work/json-acceptance/before.log
+            - name: Measure optimized production defaults on the same runner
+              run: |
+                  set -o pipefail
+                  node bench/json-memory.mjs --out work/json-acceptance/after 2>&1 | tee work/json-acceptance/after.log
+            - name: Repeat independent growth and reservation comparison
+              run: |
+                  set -o pipefail
+                  node bench/json-buffers.mjs --out work/json-acceptance/buffers 2>&1 | tee work/json-acceptance/buffers.log
+            - name: Validate paired identity and summarize raw evidence
+              run: |
+                  set -o pipefail
+                  node bench/json-memory-report.mjs --before work/json-acceptance/before --after work/json-acceptance/after --buffers work/json-acceptance/buffers --out work/json-acceptance/report 2>&1 | tee work/json-acceptance/report.log
+                  cat work/json-acceptance/report.md >> "$GITHUB_STEP_SUMMARY"
+            - uses: actions/upload-artifact@v4
+              if: always()
+              with:
+                  name: json-acceptance-linux-${{ github.event.pull_request.head.sha || github.sha }}-${{ github.run_attempt }}
+                  path: work/json-acceptance/
+                  retention-days: 90
+                  if-no-files-found: error
+    regressions:
+        # Benchmark failures must not suppress independent correctness evidence.
+        if: github.event_name == 'workflow_dispatch' || contains(github.head_ref, 'issue-718')
+        runs-on: ${{ matrix.os }}
+        timeout-minutes: 120
+        strategy:
+            max-parallel: 2
+            fail-fast: false
+            matrix:
+                os: [ubuntu-24.04, windows-latest]
+        defaults:
+            run:
+                shell: bash
+        steps:
+            - uses: actions/checkout@v4
+              with:
+                  ref: ${{ github.event.pull_request.head.sha || github.sha }}
+                  persist-credentials: false
+            - uses: actions/setup-node@v4
+              with:
+                  node-version: ${{ env.NODE_VERSION }}
+                  cache: npm
+            - run: npm ci
+            - run: npm run build
+            - name: JSON, module evaluation and shared-builder regressions under GC stress
+              env:
+                  NONA_MEMORY_DIAGNOSTICS: "1"
+                  NONA_GC_STRESS_SCOPE: all
+                  NONA_TEST_CONCURRENCY: "1"
+                  NONA_EXECUTION_EVIDENCE: work/json-regressions/executions
+              run: |
+                  set -o pipefail
+                  mkdir -p work/json-regressions
+                  pe_strings=()
+                  # This test file invokes a Windows executable directly.
+                  if [[ '${{ matrix.os }}' == windows-latest ]]; then
+                      pe_strings+=(dist/tests/strings.test.js)
+                  fi
+                  node --test --test-concurrency=1 bench/json-memory.test.mjs \
+                      dist/tests/json-memory.test.js dist/tests/json.test.js \
+                      dist/tests/json-bytes.test.js dist/tests/http-json-bytes.test.js \
+                      dist/tests/string-builtins.test.js dist/tests/well-formed-strings.test.js \
+                      dist/tests/number-to-string.test.js dist/tests/buffer.test.js \
+                      dist/tests/fs.test.js dist/tests/exceptions.test.js \
+                      dist/tests/modules.test.js dist/tests/top-level-await.test.js \
+                      "${pe_strings[@]}" 2>&1 | tee work/json-regressions/tests.log
+                  node --test --test-concurrency=1 \
+                      --test-name-pattern='a large collection handles empty retired chunks' \
+                      dist/tests/gc.test.js 2>&1 | tee work/json-regressions/chunks.log
+            - uses: actions/upload-artifact@v4
+              if: always()
+              with:
+                  name: json-regressions-${{ matrix.os }}-${{ github.event.pull_request.head.sha || github.sha }}-${{ github.run_attempt }}
+                  path: work/json-regressions/
+                  retention-days: 90
+                  if-no-files-found: error

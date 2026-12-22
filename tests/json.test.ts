@@ -7,6 +7,63 @@ import { compileToIR } from "../src/compiler.js";
 import { generate } from "../src/backend/x64/codegen.js";
 import { linkHost } from "./helpers/program.js";
 import { runOnHost } from "./helpers/host.js";
+import {
+    jsonBufferStrategies,
+    withJsonBuffers,
+} from "./helpers/json-buffers.js";
+
+const bufferBoundarySource = String.raw`
+function hash(s){let h=0;for(let i=0;i<s.length;i++)h=(Math.imul(h,31)+s.charCodeAt(i))|0;return h}
+for(const n of [0,1,63,127,128,2047,2048,4095,8191]){
+    const s='a'.repeat(n)+'é中😀\ud800x\udc00"\\\n\u0001',text=JSON.stringify({s:s});
+    console.log(n,text,JSON.parse(text).s===s);
+}
+// Exercise exact-size reservations dominated by escapes and each UTF-8 width,
+// rather than only an ASCII prefix with a short escaped suffix.
+for(const unit of ['\u0000','\b\t\n\f\r','"\\','é','中','😀','\ud800','\udc00']){
+    for(const n of [127,128,2047,2048]){
+        const s=unit.repeat(n),text=JSON.stringify(s);
+        console.log(text.length,text,JSON.parse(text)===s);
+    }
+}
+// A very long omitted key forces rollback over several completed segments.
+const key='x'.repeat(17000),obj={head:'a'.repeat(2040)};
+obj[key]=undefined;obj.tail=[-0,1e-300,1e30,NaN,Infinity,9007199254740991];
+for(const gap of [0,2,'é→😀','abcdefghijk']){
+    const text=JSON.stringify(obj,function(k,v){if(k==='head')JSON.stringify({nested:'y'.repeat(2200)});return v},gap);
+    console.log(text.length,hash(text));
+}
+console.log(JSON.stringify(obj,['tail','head'],2));
+const parsed=JSON.parse('[{"key":"a"},{"key":"b"},{"key":"c"}]',function(k,v){if(k==='key')return v+'!';if(k==='1')return undefined;return v});
+console.log(JSON.stringify(parsed));
+for(const bad of ['"'+ 'x'.repeat(4096), '"\\u00xz"','[1e+]','{"key":1,}','"a\n"']){
+    try{JSON.parse(bad)}catch(e){console.log(e.name)}
+}
+for(let i=0;i<2;i++){
+    const x={prefix:'a'.repeat(6000),tail:1};
+    for(const mode of ['replacer','getter','toJSON','cycle','bigint','reviver']){
+        try{
+            if(mode==='cycle'){x.tail=x;JSON.stringify(x)}
+            else if(mode==='bigint'){x.tail=1n;JSON.stringify(x)}
+            else if(mode==='getter'){Object.defineProperty(x,'tail',{get(){throw new RangeError('user')},configurable:true});JSON.stringify(x)}
+            else if(mode==='toJSON'){x.tail={toJSON(){throw new RangeError('user')}};JSON.stringify(x)}
+            else if(mode==='reviver')JSON.parse('[1]',()=>{throw new RangeError('user')});
+            else JSON.stringify(x,(k,v)=>{if(k==='tail')throw new RangeError('user');return v});
+        }catch(e){console.log(mode,e.name)}
+        Object.defineProperty(x,'tail',{value:1,writable:true,enumerable:true,configurable:true});
+        console.log(JSON.stringify(x).length);
+    }
+}
+// A caught nested throw must retain the outer invocation's buffers and marks.
+console.log(JSON.stringify({s:'a'.repeat(5000),tail:1},function(k,v){if(k==='tail'){try{JSON.stringify({s:'b'.repeat(5000),n:1n})}catch(e){return e.name}}return v}).length);
+`;
+for (const [growth, reservation] of jsonBufferStrategies)
+    test(`JSON buffers ${growth}/${reservation} preserve growth, rollback and callbacks under GC stress`, () =>
+        withJsonBuffers(growth, reservation, () => {
+            const run = runOnHost(bufferBoundarySource, { gcStress: true });
+            assert.equal(run.status, 0, run.stderr);
+            assert.equal(run.stdout, runOracle(bufferBoundarySource).stdout);
+        }));
 
 test("JSON Proxy traversal preserves values during GC stress", () => {
     const source = `var replacer=new Proxy(['b'],{get:function(t,k){for(var i=0;i<12;i++)({i:i});return t[k]}});

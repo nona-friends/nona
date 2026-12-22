@@ -1,13 +1,14 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
+    Arm64Assembler,
     createAssembler,
     currentNativeTarget,
 } from "../src/backend/machine/context.js";
 import { Assembler } from "../src/backend/x64/assembler.js";
 import { linkHost } from "./helpers/program.js";
 import { emitRuntime } from "../src/runtime/index.js";
-import { runNative } from "./helpers/native.js";
+import { replaceImport, runNative } from "./helpers/native.js";
 import { lex, collectSourceUsage } from "../src/frontend/lexer.js";
 import { parse } from "../src/frontend/parser.js";
 import { bind } from "../src/frontend/binder.js";
@@ -18,6 +19,7 @@ import { expectProgram } from "./helpers/program.js";
 import { RuntimeBuilder } from "../src/runtime/abi.js";
 import { emitProcessMemory } from "../src/runtime/process-memory.js";
 import { HeapLayout as H, HeapKind } from "../src/runtime/heap-layout.js";
+import { chunkTrimThreshold } from "../src/runtime/memory.js";
 import {
     ArrayBufferKind,
     ArrayBufferLayout as B,
@@ -31,7 +33,7 @@ import { prependFunctionBuiltin } from "../src/runtime/function-builtin.js";
 import { compileModuleToIR } from "../src/compiler.js";
 import { resolve } from "node:path";
 
-function native(body: (a: Assembler) => void): void {
+function native(body: (a: Assembler) => void, failPageRelease = false): void {
     const r = emitRuntime(),
         a = createAssembler("entry");
     const memory = new RuntimeBuilder();
@@ -72,7 +74,26 @@ function native(body: (a: Assembler) => void): void {
         stackAllocation: 104,
         savedRegisters: [],
     });
-    const run = runNative(linkHost({ ...r, entry: "entry" }));
+    const program = { ...r, entry: "entry" };
+    if (failPageRelease) {
+        const name = "test.rejectPageRelease";
+        const stub = createAssembler(name);
+        stub.mov(
+            "rax",
+            currentNativeTarget()?.startsWith("win32-") ? 0x100000000n : 0,
+        );
+        // Windows ARM64 calls this IAT slot with BLR, so return to X30.
+        // Nona's logical ret would instead pop a nonexistent x28 stack entry.
+        if (
+            currentNativeTarget() === "win32-arm64" &&
+            stub instanceof Arm64Assembler
+        )
+            stub.nativeWord(0xd65f03c0); // ret x30
+        else stub.ret();
+        program.fragments.push({ ...stub.finish(), name, section: ".text" });
+        replaceImport(program, "VirtualFree", name);
+    }
+    const run = runNative(linkHost(program));
     assert.equal(run.error, undefined);
     assert.equal(run.status, 0, run.stderr.toString());
 }
@@ -473,6 +494,42 @@ test("interior string roots retain the containing allocation then release it", (
         a.call("rt.collect");
         equal(a, "rt.liveBytes", 0);
     }));
+for (const [scenario, poison, failPageRelease] of [
+    ["ordinary sweep", false, false],
+    ["GC poison", true, false],
+    ["OS release failure", false, true],
+] as const)
+    test(`a large collection handles empty retired chunks: ${scenario}`, () =>
+        native((a) => {
+            // One cell per chunk. Keep the middle cell live, leave the oldest
+            // fully dead, and keep the newest chunk available as the carve chunk.
+            for (const offset of [40, 48, 56]) {
+                a.mov("rcx", 60000);
+                a.call("rt.alloc");
+                a.store({ base: "rsp", disp: offset }, "rax");
+            }
+            a.load("rax", { base: "rsp", disp: 48 });
+            a.store({ rip: "test.roots", addend: 8 }, "rax");
+            a.mov("rax", 4);
+            a.store({ rip: "test.roots" }, "rax");
+            equal(a, "rt.chunkCount", 3);
+            // Exercise the large-heap policy without allocating that much memory.
+            a.mov("rax", chunkTrimThreshold);
+            a.store({ rip: "rt.liveBytes" }, "rax");
+            a.mov("rax", Number(poison));
+            a.store({ rip: "rt.gcPoison" }, "rax");
+            a.call("rt.collect");
+            equal(a, "rt.chunkCount", failPageRelease ? 3 : 2);
+            equal(a, "rt.blocks", 1);
+            blockAt(a, 40, 0, false);
+            blockAt(a, 48, 1);
+            a.mov("rcx", 60000);
+            a.call("rt.alloc");
+            a.load("r10", { base: "rsp", disp: failPageRelease ? 40 : 56 });
+            a.cmp("rax", "r10");
+            a.jcc("ne", "test.fail");
+            equal(a, "rt.chunkCount", failPageRelease ? 3 : 2);
+        }, failPageRelease));
 test("numeric bits that resemble heap pointers are not roots", () =>
     native((a) => {
         a.mov("rcx", 64);

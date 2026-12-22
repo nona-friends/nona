@@ -1,4 +1,4 @@
-import { RuntimeBuilder, slot, failIf } from "./abi.js";
+import { RuntimeBuilder, slot, failIf, jsonBufferOptions } from "./abi.js";
 import type { Assembler, Reg } from "../backend/machine/context.js";
 import { ObjectLayout as O } from "./object-layout.js";
 import { HeapKind, HeapLayout as H } from "./heap-layout.js";
@@ -19,26 +19,30 @@ import {
  * until it returned — joining twenty thousand parts needed gigabytes.
  *
  * A builder is a 32-byte record on the caller's stack {buffer, length,
- * capacity, utf8} over a raw-heap UTF-16 buffer that doubles when it fills;
+ * capacity, mode} over a raw-heap UTF-16 buffer that doubles when it fills;
  * the pieces are copied once, and rt.builderFinish allocates the managed
  * string of exactly the final length. The record holds no Values, so it
  * needs no roots, and `length` may simply be stored back to drop what was
  * appended after a mark (JSON.stringify does this for a property whose value
  * is omitted).
  *
- * With `utf8` set (#155) the same record collects UTF-8 bytes instead:
+ * In UTF-8 mode (#155) the same record collects UTF-8 bytes instead:
  * `length` and `capacity` count bytes, every append encodes what it is given
  * (a lone surrogate of a plain append as U+FFFD, as Buffer.from does; JSON
  * Quote writes them as \uXXXX escapes), and rt.builderFinishBytes turns the
- * result into a Uint8Array. Owners zero all four fields, then set `utf8`.
+ * result into a Uint8Array. Owners zero all four fields, then set the mode.
+ * The contiguous JSON builder can also collect Latin-1 code units in single
+ * bytes. Promotion widens the existing buffer without changing any positions.
  */
 export const BuilderLayout = {
     buffer: 0,
     length: 8,
     capacity: 16,
-    utf8: 24,
+    mode: 24,
     size: 32,
 } as const;
+/** The JSON string builder can keep Latin-1 code units in one byte each. */
+export const latin1BuilderMode = 2;
 const B = BuilderLayout;
 
 /** Copies R9 UTF-16 units from R10 to R11; clobbers the volatile registers. */
@@ -50,9 +54,9 @@ const copyUnits = (a: Assembler) => {
     a.call("rt.copyBytes");
 };
 
-/** Jumps to `target` when the builder at `builder` collects UTF-8 bytes. Clobbers RAX. */
-export const ifUtf8Builder = (a: Assembler, builder: Reg, target: string) => {
-    a.load("rax", { base: builder, disp: B.utf8 });
+/** Jumps when the builder uses one byte per buffer unit. Clobbers RAX. */
+export const ifByteBuilder = (a: Assembler, builder: Reg, target: string) => {
+    a.load("rax", { base: builder, disp: B.mode });
     a.test("rax", "rax");
     a.jcc("ne", target);
 };
@@ -141,6 +145,61 @@ function emitAppendInteger(a: Assembler, width: 1 | 2): void {
 }
 
 export function emitStringBuilder(b: RuntimeBuilder): void {
+    // RCX destination, RDX source, R8 length. Each byte widens to one code unit.
+    b.fn("rt.builderWidenLatin1", 40, (a) => {
+        const loop = a.unique("loop"),
+            done = a.unique("done");
+        a.label(loop);
+        a.test("r8", "r8");
+        a.jcc("e", done);
+        a.load("rax", { base: "rdx" }, 8);
+        a.store({ base: "rcx" }, "rax", 16);
+        a.add("rdx", 1);
+        a.add("rcx", 2);
+        a.sub("r8", 1);
+        a.jmp(loop);
+        a.label(done);
+    });
+    // Promote a contiguous builder in place. Its logical length is unchanged,
+    // so the caller's rollback positions still refer to the same code units.
+    b.fn("rt.builderPromoteLatin1", 72, (a) => {
+        a.store(slot(40), "rcx");
+        a.load("r8", { base: "rcx", disp: B.buffer });
+        a.store(slot(48), "r8");
+        const mode = a.unique("wide");
+        a.test("r8", "r8");
+        a.jcc("e", mode);
+        a.load("r8", { base: "rcx", disp: B.capacity });
+        a.shl("r8", 1);
+        a.store(slot(64), "r8");
+        a.load("rcx", { rip: "rt.heap" });
+        a.mov("rdx", 0);
+        a.callImport("HeapAlloc");
+        a.test("rax", "rax");
+        failIf(a, "e");
+        a.store(slot(56), "rax");
+        if (b.memoryDiagnostics) {
+            a.load("rcx", slot(40));
+            a.load("r8", slot(64));
+            a.call("rt.memdiag.builderGrow");
+        }
+        a.load("r10", slot(40));
+        a.load("r8", { base: "r10", disp: B.length });
+        a.load("rcx", slot(56));
+        a.load("rdx", slot(48));
+        a.call("rt.builderWidenLatin1");
+        a.load("r8", slot(48));
+        a.load("rcx", { rip: "rt.heap" });
+        a.mov("rdx", 0);
+        a.callImport("HeapFree");
+        a.load("rcx", slot(40));
+        a.load("rax", slot(56));
+        a.store({ base: "rcx", disp: B.buffer }, "rax");
+        a.label(mode);
+        a.load("rcx", slot(40));
+        a.mov("rax", 0);
+        a.store({ base: "rcx", disp: B.mode }, "rax");
+    });
     // RCX builder (zeroed by its owner), RDX units (bytes in UTF-8 mode) to
     // make room for.
     b.fn("rt.builderReserve", 88, (a) => {
@@ -168,20 +227,26 @@ export function emitStringBuilder(b: RuntimeBuilder): void {
         a.label(fits);
         a.store(slot(56), "r10");
         a.mov("r8", "r10");
-        ifUtf8Builder(a, "rcx", allocBytes);
+        ifByteBuilder(a, "rcx", allocBytes);
         a.shl("r8", 1);
         a.label(allocBytes);
+        if (b.memoryDiagnostics) a.store(slot(80), "r8");
         a.load("rcx", { rip: "rt.heap" });
         a.mov("rdx", 0);
         a.callImport("HeapAlloc");
         a.test("rax", "rax");
         failIf(a, "e");
         a.store(slot(64), "rax");
+        if (b.memoryDiagnostics) {
+            a.load("rcx", slot(40));
+            a.load("r8", slot(80));
+            a.call("rt.memdiag.builderGrow");
+        }
         a.load("rcx", slot(40));
         a.load("r10", { base: "rcx", disp: B.buffer });
         a.store(slot(72), "r10");
         a.load("r9", { base: "rcx", disp: B.length });
-        ifUtf8Builder(a, "rcx", copyBytes);
+        ifByteBuilder(a, "rcx", copyBytes);
         a.shl("r9", 1);
         a.label(copyBytes);
         a.load("rcx", slot(64));
@@ -210,7 +275,7 @@ export function emitStringBuilder(b: RuntimeBuilder): void {
             loop = a.unique("loop"),
             bytes = a.unique("bytes"),
             done = a.unique("done");
-        ifUtf8Builder(a, "rcx", bytes);
+        ifByteBuilder(a, "rcx", bytes);
         a.load("r9", { base: "rdx" });
         a.cmp("r9", 8);
         a.jcc("a", slow);
@@ -337,7 +402,7 @@ export function emitStringBuilder(b: RuntimeBuilder): void {
             done = a.unique("done");
         {
             const slow = a.unique("slow");
-            ifUtf8Builder(a, "rcx", bytes);
+            ifByteBuilder(a, "rcx", bytes);
             a.load("r11", { base: "rcx", disp: B.length });
             a.load("rax", { base: "rcx", disp: B.capacity });
             a.cmp("r11", "rax");
@@ -393,7 +458,7 @@ export function emitStringBuilder(b: RuntimeBuilder): void {
     b.fn("rt.builderAppendInteger", 56, (a) => {
         const bytes = a.unique("bytes"),
             done = a.unique("done");
-        ifUtf8Builder(a, "rcx", bytes);
+        ifByteBuilder(a, "rcx", bytes);
         emitAppendInteger(a, 2);
         a.jmp(done);
         a.label(bytes);
@@ -402,107 +467,168 @@ export function emitStringBuilder(b: RuntimeBuilder): void {
     });
     // RCX builder, RDX result Value*: the accumulated string; the builder is
     // released and zeroed.
-    b.fn("rt.builderFinish", 72, (a) => {
-        a.store(slot(40), "rcx");
-        a.store(slot(48), "rdx");
-        a.load("rcx", { base: "rcx", disp: B.length });
-        a.store(slot(56), "rcx");
-        a.shl("rcx", 1);
-        a.add("rcx", 8);
-        a.call("rt.allocRaw");
-        a.store(slot(64), "rax");
-        a.load("r9", slot(56));
-        a.store({ base: "rax" }, "r9");
-        a.lea("r11", { base: "rax", disp: 8 });
-        a.load("rcx", slot(40));
-        a.load("r10", { base: "rcx", disp: B.buffer });
-        copyUnits(a);
-        const noBuffer = a.unique("noBuffer");
-        a.load("rcx", slot(40));
-        a.load("r8", { base: "rcx", disp: B.buffer });
-        a.test("r8", "r8");
-        a.jcc("e", noBuffer);
-        a.load("rcx", { rip: "rt.heap" });
-        a.mov("rdx", 0);
-        a.callImport("HeapFree");
-        a.label(noBuffer);
-        a.load("rcx", slot(40));
-        a.mov("rax", 0);
-        for (const offset of [B.buffer, B.length, B.capacity])
-            a.store({ base: "rcx", disp: offset }, "rax");
-        a.load("rdx", slot(48));
-        a.mov("rax", 4);
-        a.store({ base: "rdx" }, "rax");
-        a.load("rax", slot(64));
-        a.store({ base: "rdx", disp: 8 }, "rax");
-    });
-    // RCX builder in UTF-8 mode, RDX result Value*: a fresh Uint8Array over a
-    // fixed-length ArrayBuffer holding exactly the accumulated bytes; the
-    // builder's buffer is released and the builder zeroed. Nothing here
-    // reaches a safepoint, so the new objects need no roots.
-    b.fn("rt.builderFinishBytes", 88, (a) => {
-        a.store(slot(40), "rcx");
-        a.store(slot(48), "rdx");
-        a.load("rcx", { base: "rcx", disp: B.length });
-        a.store(slot(56), "rcx");
-        a.call("rt.allocRaw");
-        a.store(slot(64), "rax");
-        a.mov("rcx", "rax");
-        a.load("r10", slot(40));
-        a.load("rdx", { base: "r10", disp: B.buffer });
-        a.load("r8", slot(56));
-        a.call("rt.copyBytes");
-        const noBuffer = a.unique("noBuffer");
-        a.load("rcx", slot(40));
-        a.load("r8", { base: "rcx", disp: B.buffer });
-        a.test("r8", "r8");
-        a.jcc("e", noBuffer);
-        a.load("rcx", { rip: "rt.heap" });
-        a.mov("rdx", 0);
-        a.callImport("HeapFree");
-        a.label(noBuffer);
-        a.load("rcx", slot(40));
-        a.mov("rax", 0);
-        for (const offset of [B.buffer, B.length, B.capacity, B.utf8])
-            a.store({ base: "rcx", disp: offset }, "rax");
-        const header = (kind: number, prototype: string) => {
-            a.mov("r10", HeapKind.object);
-            a.store({ base: "rax", disp: H.kind - H.size }, "r10");
-            a.mov("r10", kind);
-            a.store({ base: "rax", disp: O.kind }, "r10");
-            a.mov("r10", 0);
-            for (const offset of [O.properties, O.length, O.shape, O.flags])
-                a.store({ base: "rax", disp: offset }, "r10");
-            a.lea("r10", { rip: prototype });
-            a.store({ base: "rax", disp: O.prototype }, "r10");
-        };
-        a.mov("rcx", AB.size);
-        a.call("rt.alloc");
-        header(ArrayBufferKind, "rt.arraybufferPrototype");
-        a.load("r10", slot(64));
-        a.store({ base: "rax", disp: AB.bytes }, "r10");
-        a.load("r10", slot(56));
-        a.store({ base: "rax", disp: AB.byteLength }, "r10");
-        a.mov("r10", 0);
-        a.store({ base: "rax", disp: AB.detached }, "r10");
-        a.mov("r10", -1);
-        a.store({ base: "rax", disp: AB.maxByteLength }, "r10");
-        a.store(slot(72), "rax");
-        a.mov("rcx", T.size);
-        a.call("rt.alloc");
-        header(TypedArrayKind, "rt.uint8arrayPrototype");
-        a.load("r10", slot(72));
-        a.store({ base: "rax", disp: T.buffer }, "r10");
-        a.mov("r10", 0);
-        a.store({ base: "rax", disp: T.byteOffset }, "r10");
-        a.load("r10", slot(56));
-        for (const offset of [T.byteLength, T.length, T.fixedByteLength])
-            a.store({ base: "rax", disp: offset }, "r10");
-        a.mov("r10", 1);
-        a.store({ base: "rax", disp: T.elementType }, "r10");
-        a.load("rdx", slot(48));
-        a.mov("r10", 5);
-        a.store({ base: "rdx" }, "r10");
-        a.store({ base: "rdx", disp: 8 }, "rax");
-    });
+    for (const json of jsonBufferOptions().segmented
+        ? [false, true]
+        : [false]) {
+        b.fn(json ? "rt.jsonBuilderFinish" : "rt.builderFinish", 72, (a) => {
+            a.store(slot(40), "rcx");
+            a.store(slot(48), "rdx");
+            if (json) {
+                a.call("rt.jsonBuilderLength");
+                a.mov("rcx", "rax");
+            } else a.load("rcx", { base: "rcx", disp: B.length });
+            a.store(slot(56), "rcx");
+            a.shl("rcx", 1);
+            a.add("rcx", 8);
+            a.call("rt.allocRaw");
+            if (b.memoryDiagnostics) {
+                a.load("r8", slot(56));
+                a.shl("r8", 1);
+                a.call("rt.memdiag.builderFinish");
+            }
+            a.store(slot(64), "rax");
+            a.load("r9", slot(56));
+            a.store({ base: "rax" }, "r9");
+            a.lea("r11", { base: "rax", disp: 8 });
+            a.load("rcx", slot(40));
+            a.load("r10", { base: "rcx", disp: B.buffer });
+            if (json) {
+                a.mov("rdx", "r11");
+                a.call("rt.jsonBuilderCopy");
+            } else {
+                const wide = a.unique("wide"),
+                    copied = a.unique("copied");
+                a.load("rax", { base: "rcx", disp: B.mode });
+                a.cmp("rax", latin1BuilderMode);
+                a.jcc("ne", wide);
+                a.mov("rcx", "r11");
+                a.mov("rdx", "r10");
+                a.mov("r8", "r9");
+                a.call("rt.builderWidenLatin1");
+                a.jmp(copied);
+                a.label(wide);
+                copyUnits(a);
+                a.label(copied);
+            }
+            const noBuffer = a.unique("noBuffer");
+            a.load("rcx", slot(40));
+            if (json) {
+                a.call("rt.jsonBuilderDispose");
+                a.jmp(noBuffer);
+            }
+            a.load("r8", { base: "rcx", disp: B.buffer });
+            a.test("r8", "r8");
+            a.jcc("e", noBuffer);
+            a.load("rcx", { rip: "rt.heap" });
+            a.mov("rdx", 0);
+            a.callImport("HeapFree");
+            a.label(noBuffer);
+            a.load("rcx", slot(40));
+            a.mov("rax", 0);
+            for (const offset of [B.buffer, B.length, B.capacity])
+                a.store({ base: "rcx", disp: offset }, "rax");
+            a.load("rdx", slot(48));
+            a.mov("rax", 4);
+            a.store({ base: "rdx" }, "rax");
+            a.load("rax", slot(64));
+            a.store({ base: "rdx", disp: 8 }, "rax");
+        });
+        // RCX builder in UTF-8 mode, RDX result Value*: a fresh Uint8Array over a
+        // fixed-length ArrayBuffer holding exactly the accumulated bytes; the
+        // builder's buffer is released and the builder zeroed. Nothing here
+        // reaches a safepoint, so the new objects need no roots.
+        b.fn(
+            json ? "rt.jsonBuilderFinishBytes" : "rt.builderFinishBytes",
+            88,
+            (a) => {
+                a.store(slot(40), "rcx");
+                a.store(slot(48), "rdx");
+                if (json) {
+                    a.call("rt.jsonBuilderLength");
+                    a.mov("rcx", "rax");
+                } else a.load("rcx", { base: "rcx", disp: B.length });
+                a.store(slot(56), "rcx");
+                a.call("rt.allocRaw");
+                if (b.memoryDiagnostics) {
+                    a.load("r8", slot(56));
+                    a.call("rt.memdiag.builderFinish");
+                }
+                a.store(slot(64), "rax");
+                a.mov("rcx", "rax");
+                a.load("r10", slot(40));
+                a.load("rdx", { base: "r10", disp: B.buffer });
+                a.load("r8", slot(56));
+                if (json) {
+                    a.mov("rdx", "rcx");
+                    a.load("rcx", slot(40));
+                    a.call("rt.jsonBuilderCopy");
+                } else a.call("rt.copyBytes");
+                const noBuffer = a.unique("noBuffer");
+                a.load("rcx", slot(40));
+                if (json) {
+                    a.call("rt.jsonBuilderDispose");
+                    a.jmp(noBuffer);
+                }
+                a.load("r8", { base: "rcx", disp: B.buffer });
+                a.test("r8", "r8");
+                a.jcc("e", noBuffer);
+                a.load("rcx", { rip: "rt.heap" });
+                a.mov("rdx", 0);
+                a.callImport("HeapFree");
+                a.label(noBuffer);
+                a.load("rcx", slot(40));
+                a.mov("rax", 0);
+                for (const offset of [B.buffer, B.length, B.capacity, B.mode])
+                    a.store({ base: "rcx", disp: offset }, "rax");
+                const header = (kind: number, prototype: string) => {
+                    a.mov("r10", HeapKind.object);
+                    a.store({ base: "rax", disp: H.kind - H.size }, "r10");
+                    a.mov("r10", kind);
+                    a.store({ base: "rax", disp: O.kind }, "r10");
+                    a.mov("r10", 0);
+                    for (const offset of [
+                        O.properties,
+                        O.length,
+                        O.shape,
+                        O.flags,
+                    ])
+                        a.store({ base: "rax", disp: offset }, "r10");
+                    a.lea("r10", { rip: prototype });
+                    a.store({ base: "rax", disp: O.prototype }, "r10");
+                };
+                a.mov("rcx", AB.size);
+                a.call("rt.alloc");
+                header(ArrayBufferKind, "rt.arraybufferPrototype");
+                a.load("r10", slot(64));
+                a.store({ base: "rax", disp: AB.bytes }, "r10");
+                a.load("r10", slot(56));
+                a.store({ base: "rax", disp: AB.byteLength }, "r10");
+                a.mov("r10", 0);
+                a.store({ base: "rax", disp: AB.detached }, "r10");
+                a.mov("r10", -1);
+                a.store({ base: "rax", disp: AB.maxByteLength }, "r10");
+                a.store(slot(72), "rax");
+                a.mov("rcx", T.size);
+                a.call("rt.alloc");
+                header(TypedArrayKind, "rt.uint8arrayPrototype");
+                a.load("r10", slot(72));
+                a.store({ base: "rax", disp: T.buffer }, "r10");
+                a.mov("r10", 0);
+                a.store({ base: "rax", disp: T.byteOffset }, "r10");
+                a.load("r10", slot(56));
+                for (const offset of [
+                    T.byteLength,
+                    T.length,
+                    T.fixedByteLength,
+                ])
+                    a.store({ base: "rax", disp: offset }, "r10");
+                a.mov("r10", 1);
+                a.store({ base: "rax", disp: T.elementType }, "r10");
+                a.load("rdx", slot(48));
+                a.mov("r10", 5);
+                a.store({ base: "rdx" }, "r10");
+                a.store({ base: "rdx", disp: 8 }, "rax");
+            },
+        );
+    }
 }

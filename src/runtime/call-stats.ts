@@ -4,7 +4,9 @@ import { RuntimeBuilder, slot } from "./abi.js";
  * Call statistics (compile option callStats, CLI --call-stats): every call
  * instruction of the program and its runtime is preceded by an increment of
  * a counter for its target, and the counts are printed to stderr when the
- * program ends, most frequent first. The code generator fills
+ * program ends, most frequent first. Opt-in event.* rows also classify
+ * internal Promise allocation/queue sites; they are not additional calls.
+ * The code generator fills
  * rt.callStatsTable ({count, then per target: name record, counter}); in a
  * normal build it is empty and rt.callStatsReport returns at once.
  */

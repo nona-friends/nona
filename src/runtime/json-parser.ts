@@ -1,8 +1,15 @@
 import { RuntimeBuilder, slot } from "./abi.js";
+import { minimumGcThreshold } from "./memory.js";
 import { emptyLiteralCapacity } from "./shapes.js";
 import { rootedFn } from "./root-scope.js";
 import { stringLiteral } from "./value.js";
 import type { Assembler } from "../backend/machine/context.js";
+
+const keyCacheEntries = 64,
+    valueCacheEntries = 256;
+export const jsonKeyCacheBytes = 8 * (1 + keyCacheEntries),
+    jsonValueCacheBytes = 8 * (1 + valueCacheEntries);
+export const largeJsonInputUnits = minimumGcThreshold / 2;
 
 /**
  * JSON.parse as a recursive-descent parser over the source text.
@@ -237,7 +244,18 @@ export function emitJsonParser(b: RuntimeBuilder): void {
             a.lea("rcx", slot(96));
             a.load("rdx", slot(48));
             a.load("r8", slot(56));
+            const decodeValue = a.unique("decodeValue"),
+                valueReady = a.unique("valueReady");
+            a.load("rax", slot(64));
+            a.cmp("rax", largeJsonInputUnits);
+            a.jcc("b", decodeValue);
+            a.load("r9", slot(168));
+            a.add("r9", jsonKeyCacheBytes);
+            a.call("rt.jsonParseShortValueAt");
+            a.jmp(valueReady);
+            a.label(decodeValue);
             a.call("rt.jsonParseStringAt");
+            a.label(valueReady);
             a.store(slot(56), "rax");
             a.load("rcx", slot(40));
             for (const n of [0, 8]) {
@@ -776,13 +794,21 @@ export function emitJsonParser(b: RuntimeBuilder): void {
         b.data("rt.json.powersOfTen", powers, ".rdata");
     }
 
-    // RCX out Value*, RDX source string Value*, R8 position of a key's opening
-    // quote, R9 key cache -> RAX position after the closing quote. Keys repeat
-    // in most documents, so a key without escapes is looked up in a small
-    // direct-mapped cache of string records first and shares the record on a
-    // hit. The cache lives on JSON.parse's frame: an epoch word (rt.gcCount when
-    // it was filled; a collection may free records it holds) and 64 records.
-    b.fn("rt.jsonParseKeyAt", 88, (a) => {
+    emitJsonStringCache(b, "rt.jsonParseKeyAt", keyCacheEntries, null);
+    emitJsonStringCache(b, "rt.jsonParseShortValueAt", valueCacheEntries, 8);
+}
+
+// RCX output Value*, RDX rooted source Value*, R8 opening quote position and
+// R9 cache. Return the position after the closing quote in RAX. The key and
+// short-value caches share their algorithm and keep separate records so values
+// cannot evict keys. Each stack cache starts with the GC count of its records.
+function emitJsonStringCache(
+    b: RuntimeBuilder,
+    name: string,
+    entries: number,
+    maxUnits: number | null,
+): void {
+    b.fn(name, 88, (a) => {
         a.store(slot(40), "rcx");
         a.store(slot(48), "rdx");
         a.store(slot(56), "r8");
@@ -805,7 +831,7 @@ export function emitJsonParser(b: RuntimeBuilder): void {
             a.jcc("e", fresh);
             a.store({ base: "r9" }, "r8");
             a.mov("r10", 0);
-            a.mov("rcx", 64);
+            a.mov("rcx", entries);
             const zero = a.unique("zero");
             a.label(zero);
             a.store({ base: "r9", disp: 8 }, "r10");
@@ -816,6 +842,15 @@ export function emitJsonParser(b: RuntimeBuilder): void {
         };
         a.load("r10", { base: "rdx", disp: 8 });
         a.load("r11", { base: "r10" });
+        if (maxUnits !== null) {
+            const within = a.unique("within");
+            // The exclusive bound includes a closing quote after maxUnits.
+            a.lea("rax", { base: "r8", disp: maxUnits + 2 });
+            a.cmp("r11", "rax");
+            a.jcc("be", within);
+            a.mov("r11", "rax");
+            a.label(within);
+        }
         a.add("r10", 8);
         a.mov("rcx", "r8");
         a.add("rcx", 1);
@@ -841,7 +876,7 @@ export function emitJsonParser(b: RuntimeBuilder): void {
         // RCX closing quote, RAX hash; slot 72 = entry address, slot 80 = end.
         a.label(found);
         a.store(slot(80), "rcx");
-        a.and("rax", 63);
+        a.and("rax", entries - 1);
         a.shl("rax", 3);
         a.store(slot(72), "rax");
         resetIfStale();

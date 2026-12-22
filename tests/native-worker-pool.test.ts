@@ -236,6 +236,58 @@ test("timerless native I/O keeps polling signal watches before it closes", () =>
     assert.equal(closed, 1);
 });
 
+test("worker pool bounds callback records while one descriptor remains pending", () => {
+    // Native Map keeps an insertion-order record even after delete.
+    let highWater = 0;
+    class Registry extends Map<number, unknown> {
+        records = 0;
+        override set(id: number, callback: unknown) {
+            if (!this.has(id)) highWater = Math.max(highWater, ++this.records);
+            return super.set(id, callback);
+        }
+    }
+    let next = 0,
+        ready = 0;
+    let poller: { poll(timeout: number): number; run(): void } | undefined;
+    const context = createContext({
+        Map: Registry,
+        __nonaIoLoop: (value: typeof poller) => {
+            poller = value;
+        },
+        __nonaWorkerPool(command: number, id: number) {
+            if (command === 1) return ++next;
+            if (command === 2) return ready;
+            assert.ok(command === 3 || command === 4);
+            assert.equal(id, ready);
+            return 0;
+        },
+    });
+    const submit = runInContext(
+        modulesWorkerPool.replace(/^export /gm, "") + "\nsubmit",
+        context,
+    );
+    const input = new Uint8Array(0);
+    let slow = 0,
+        fast = 0;
+    submit(1, input, () => slow++);
+    assert.ok(poller);
+    for (let i = 1; i <= 512; i++) {
+        submit(1, input, () => {
+            assert.equal(++fast, i);
+        });
+        ready = next;
+        assert.equal(poller.poll(0), 1);
+        poller.run();
+        assert.equal(slow, 0);
+    }
+    ready = 1;
+    assert.equal(poller.poll(0), 1);
+    poller.run();
+    assert.equal(slow, 1);
+    assert.equal(fast, 512);
+    assert.ok(highWater <= 66, "callback records grew to " + highWater);
+});
+
 test("worker pool discards a ready descriptor when copying its result fails", async () => {
     const id = 1;
     let descriptorOwned = false;

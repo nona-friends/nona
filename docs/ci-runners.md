@@ -3,8 +3,14 @@
 Full suites and long validation run on GitHub-hosted runners. This applies to
 pull requests, pushes to `main` and manual runs, even when hosted jobs queue
 and the owner's self-hosted runner is idle. The owner's PC is reserved for at
-most three agents running small targeted checks with concurrency 1
+most seven agents sharing Windows affinity mask 3 and BelowNormal priority,
+running small targeted checks with concurrency 1
 ([#620](https://github.com/40oleg/nona/issues/620)).
+
+Hosted jobs that restrict execution to the Nona repository verify
+`nona-friends/nona` and repository ID `1386264067`. Actor checks still
+identify the user who submitted or dispatched a run. Retained evidence
+may record the repository name at the time of capture.
 
 ## Measuring hosted CI
 
@@ -15,6 +21,20 @@ Windows shards, repeated failures and recent cancellations. Never sum job
 waits to estimate elapsed time. See each Windows shard summary for slow
 test files. Treat forecasts as estimates until several comparable runs
 finish with the same stress profile.
+
+The timing report retries Actions API HTTP 429, 500, 502, 503 and 504,
+request timeouts and temporary transport errors. Each page gets up to four
+attempts within 20 seconds, with a 10-second limit per request and 120 seconds
+for all metadata requests. Retries use exponential backoff with jitter and
+honor `Retry-After` when another request fits within the remaining budget.
+The workflow logs each retry's reason, attempt and delay. Authentication
+and configuration failures surface immediately.
+
+If collection stops, the step fails with a partial or unavailable summary.
+The summary keeps complete timing rows and records the failed request, last
+successful job page, collected job count, attempts, elapsed time and a safe
+reason. Timing calculations use only complete job lists.
+See [#727](https://github.com/40oleg/nona/issues/727).
 
 Keep each successful run's four Windows timing artifacts under a separate
 numeric directory. For example, run `gh run download RUN_ID -p 'windows-test-timings-*' -D work/timing-inputs/RUN_ID`
@@ -34,10 +54,23 @@ before writing the canonical group report. A failing case stays a failure.
 Reflect, ArrayBuffer, SharedArrayBuffer and JSON share setup, run in separate
 processes even after an earlier failure, and retain individual reports.
 
+The dedicated Promise validation runs its independent Linux and Windows
+correctness jobs concurrently on separate hosted runners. Focused tests
+run serially, while the complete Promise and Promise.any Test262 groups use
+four isolated workers, as in the regular hosted Windows Test262 validation.
+Each correctness job has a four-hour outer timeout for slow hosted runners.
+The opt-in paired performance comparison
+continues to run both revisions sequentially on one machine.
+
 The macOS and Windows ARM64 loaders retain platform probes and the isolated
 Windows oracle. Each platform runs its portable builtins inventory in two
 independent jobs, weighted by the full-stress profile. Other targets keep
 their existing loader suites.
+
+The Linux and Windows x64 self-hosting bootstrap jobs have a 90-minute hosted
+job budget for the sequential compiler generations, native regressions, full
+CLI cache and output checks, and packaging. Individual verification limits
+and acceptance checks remain in force.
 
 ## Pull request admission
 
@@ -193,6 +226,49 @@ coordinator must arrange the skipped final head, intentional-absence handling,
 hosted benchmark dispatch and merge-message policy before claiming automated
 release-PR skipping works. A later head without the directive can start CI again;
 manual runs and already-running workflows are not cancelled by adding it.
+
+## Pre-merge RegExp capture profiling
+
+The [capture-profile workflow](../.github/workflows/regexp-capture-profile.yml)
+allows the same-repository `nona/issue-713` PR to `main` to establish evidence
+before merging the new workflow. Its path filters and revision-selection job
+exclude unrelated PRs and forks. Manual dispatch still requires the workflow on
+the default branch, even when selecting another ref. All checkouts disable
+persisted credentials; workflow permissions remain `contents: read`.
+
+One job validates the baseline, candidate and driver as full commit SHAs. PR
+candidate and driver pins use `pull_request.head.sha`, never the synthetic merge
+commit; the baseline defaults to preserved diagnostic commit `97c7af75`. The
+profile and regression jobs consume those same pins and verify their checkouts.
+The current driver's probes run against the pinned compilers, including a manually
+selected older candidate. The harness and step 2 rely on these receipts to associate
+measurements with the code tested. These rules apply to this diagnostic experiment,
+not to other workflows' checkout conventions.
+
+Timing, allocation and diagnostic images remain separate. Ten or more SCALE=1
+samples run serially on one hosted Linux x64 runner; native GC-stress probes also
+run on Linux and Windows. Raw evidence is uploaded for 90 days, including partial
+results on failure. The [protocol and baseline status](../bench/regexp-capture/README.md)
+describe invocation and required evidence; the
+[revision-selection tests](../bench/regexp-capture/revisions.test.mjs) check head
+pinning and input rejection. Local smoke success alone does not establish a
+measured bottleneck or authorize step 2's optimization.
+
+The regression job selects all `dist/tests/regexp*.test.js` files serially on
+Linux and Windows and retains the TAP transcript as `suite.log` in its regression
+artifact. The [public capture cases](../tests/regexp-exec-captures.test.ts) use
+`runOnHost(source, { gcStress: true })`, including retained results, coercion,
+reentrancy and prototype hooks; this tests the native dispatcher as well as the
+VM. Private `execute` results retain independently owned capture bounds across
+later success and failure, which callers of that internal API rely on.
+
+The dedicated job sets `NONA_GC_STRESS=on` so the code generator does not suppress
+requested stress. This value does not override explicit non-stress builds.
+Legacy Unicode/property and timing controls keep their documented modes; running
+the full file inventory does not establish forced GC for every legacy case.
+The harness must retain the actual hosted transcript and acceptance report before
+claiming successful validation or a measured optimization. Adding the pre-merge
+trigger to a local branch without publishing its PR creates no run.
 
 ## How a Windows job picks its runner
 

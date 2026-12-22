@@ -10,7 +10,7 @@ export function emitExceptions(b: RuntimeBuilder): void {
     b.data("rt.exceptionHandler", new Uint8Array(8), ".data");
     b.data("rt.cleanupHead", new Uint8Array(8), ".data");
     // Explicit JS throw only. All work before the transfer is callback/GC-free.
-    b.fn("rt.throw", 40, (a) => {
+    b.fn("rt.throw", 72, (a) => {
         a.load("r11", { rip: "rt.exceptionHandler" });
         a.test("r11", "r11");
         failIf(a, "e");
@@ -41,9 +41,26 @@ export function emitExceptions(b: RuntimeBuilder): void {
         a.cmp("r10", "r9");
         a.jcc("e", restored);
         a.load("r8", { base: "r10", disp: 8 });
+        const object = a.unique("object"),
+            next = a.unique("next");
+        a.test("r8", "r8");
+        a.jcc("ne", object);
+        // JSON owner records are [next, null, builder]. Freeing native scratch
+        // cannot call JS or collect; preserve the selected handler and boundary.
+        a.store(slot(40), "r11");
+        a.store(slot(48), "r9");
+        a.store(slot(56), "r10");
+        a.load("rcx", { base: "r10", disp: 16 });
+        a.call("rt.jsonBuilderDispose");
+        a.load("r11", slot(40));
+        a.load("r9", slot(48));
+        a.load("r10", slot(56));
+        a.jmp(next);
+        a.label(object);
         a.load("rax", { base: "r8", disp: O.flags });
         a.and("rax", ~ObjectFlags.stringifying);
         a.store({ base: "r8", disp: O.flags }, "rax");
+        a.label(next);
         a.load("r10", { base: "r10" });
         a.jmp(cleanup);
         a.label(restored);

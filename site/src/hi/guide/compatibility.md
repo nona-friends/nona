@@ -1,5 +1,7 @@
 # संगतता और सीमाएँ
 
+HTTP/1.1 servers enforce `headersTimeout` and `requestTimeout`, with independent zero disabling, keep-alive reception resets and `clientError` ownership. See [server receive deadlines](/reference/network#server-receive-deadlines).
+
 Windows x64 और Linux x64 पर स्क्रिप्ट, CommonJS और ES मॉड्यूल में नेटवर्क आयात के बिना वैश्विक `fetch` उपलब्ध है। यह JSON, बाइनरी बॉडी, रीडायरेक्ट, रद्दीकरण और 16 KiB बाइट कतारों के साथ क्रमिक पठन का समर्थन करता है। हर प्रतिक्रिया की बॉडी, 401 सहित, पढ़ें या रद्द करें; दोबारा प्रमाणीकरण अनुप्रयोग नियंत्रित करता है। [Fetch उपसमुच्चय और प्रतिक्रिया स्वामित्व](/reference/network#global-fetch) देखें (अंग्रेज़ी में)।
 
 ## दायरा
@@ -38,7 +40,7 @@ EvalError: Nona compiles ahead of time: eval and Function need source text known
 ## प्रदर्शन
 
 - ऐरे, ऑब्जेक्ट और `Map`/`Set` शेप और इनलाइन कैश के साथ डेंस व हैश्ड स्टोरेज का उपयोग करते हैं, लेकिन कॉल, क्लोज़र और आवंटन अब भी V8 से कई गुना धीमे चलते हैं; धीमे स्थान [प्रदर्शन](/hi/guide/performance) पर सूचीबद्ध हैं।
-- RegExp इंजन JavaScript में लिखी बैकट्रैकिंग VM है। बैकरेफ़रेंस और लुकअराउंड के बिना कोई पैटर्न बहुत ज़्यादा बैकट्रैक करे (`u` फ़्लैग के बिना), तो उसे लीनियर-टाइम इंजन पूरा करता है।
+- RegExp इंजन JavaScript में लिखी बैकट्रैकिंग VM है। बैकरेफ़रेंस और लुकअराउंड के बिना कोई पैटर्न बहुत ज़्यादा बैकट्रैक करे (`u` फ़्लैग के बिना), तो उसे लीनियर-टाइम इंजन पूरा करता है। `/took (\d+)ms/g` जैसे योग्य पैटर्न के लिए `exec` विशेष खोज का उपयोग करता है और बीच में कैप्चर सीमाओं की ऐरे नहीं बनाता ([शर्तें और परिणामों का स्वामित्व](https://github.com/40oleg/nona/blob/main/docs/runtime-memory.md#regexp-capture-result-ownership))।
 - Windows पर टाइमर सिस्टम टिक पर जागते हैं (आम तौर पर 15.6 ms)।
 - JIT नहीं है: कोड एक ही बार, पहले से, प्रोफ़ाइल-आधारित ऑप्टिमाइज़ेशन के बिना कंपाइल होता है।
 

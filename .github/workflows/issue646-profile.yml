@@ -10,10 +10,10 @@ permissions:
 jobs:
     preflight:
         if: >-
-            github.repository == '40oleg/nona' && github.repository_owner == '40oleg' &&
+            github.repository == 'nona-friends/nona' && github.repository_id == '1386264067' && github.repository_owner == 'nona-friends' &&
             github.actor == '40oleg' &&
             ((github.event_name == 'pull_request' && github.event.pull_request.number == 647 &&
-            github.event.pull_request.head.repo.full_name == '40oleg/nona' &&
+            github.event.pull_request.head.repo.full_name == 'nona-friends/nona' &&
             github.event.pull_request.head.user.login == '40oleg' &&
             github.event.pull_request.head.ref == 'nona/issue-646') ||
             (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/nona/issue-646'))
@@ -42,7 +42,7 @@ jobs:
                           // getCommit lists THIS commit's changes, not the cumulative PR diff.
                           for (let page = 1; page <= 30; page++) {
                               const { data } = await github.rest.repos.getCommit({
-                                  owner: '40oleg', repo: 'nona', ref: head, per_page: 100, page
+                                  owner: context.repo.owner, repo: context.repo.repo, ref: head, per_page: 100, page
                               });
                               if (data.sha !== head || !Array.isArray(data.files) || !data.commit?.tree?.sha)
                                   throw Error('Unknown commit metadata');

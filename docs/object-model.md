@@ -154,17 +154,33 @@ understand shapes directly and keep objects shaped: named reads and writes
 Every `object.name` read and `object.name = value` write whose name is a
 plain name has a record in the data section.
 
-- Reads (`PropertyCacheLayout`): two entries of (shape, slot, byte offset)
+- Reads (`PropertyCacheLayout`, #715): two inline entries of (shape, slot, byte offset)
   for shaped receivers - slot -1 records that the key is not own - and four
   (prototype, node) entries for inherited properties, valid for one _shape
   epoch_. Every site calls `rt.icGet`, a short hit path: the first shape
   entry's inline slot, or a method found through the first prototype entry.
-  Everything else goes on to `rt.getPropertyCached`. Function objects are
+  Everything else goes on to `rt.getPropertyCached`. On a full inherited
+  cache, a miss replaces the front entry. Every fourth full-cache admission
+  across sites shifts the older entries first. This limits churn when a loop
+  visits more prototypes than fit. The shared counter holds no pointers and
+  never participates in hit checks. Epoch changes still invalidate all four
+  entries. See [inherited read tests](../tests/polymorphic-read-cache.test.ts).
+  Function objects are
   not shaped: a read record also has an own entry (object, node, epoch) for
   a function that has the key as an own property (static members,
   `Ctor.prototype`), which `rt.icGet` and the `.length` sites check. Filling
   it flags the function like a cached prototype, so deleting or redefining
   the property advances the epoch.
+  A 152-byte read record adds one tagged word: values 0 through 2 count
+  misses after both inline entries were populated; the third such miss
+  replaces it with a pointer to a 104-byte extension holding six entries
+  and a counter. The runtime allocates at most one extension per site.
+  Misses shift entries through the two inline slots into the extension.
+  Every 32 extension hits in `rt.icGet`, the hit entry swaps with the first inline slot.
+  The swap retains both shape and slot data, and inline hits leave the
+  counter untouched.
+  At its total capacity of eight, a miss drops the last extension entry.
+  See the [diagnostics and measurements](own-read-cache.md).
 - Method calls (`MethodCacheLayout`, #47): the read of `object.name` whose
   value is the callee of the call that follows, with `object` as the
   receiver (flagged `method` by `src/ir/calls.ts`), has a read record plus
@@ -206,6 +222,49 @@ measurable speed-up over a call.
 The shape epoch (`rt.shapeEpoch`) advances when a property is added to,
 removed from or redefined on an object that some cache uses as a prototype,
 when such an object's prototype changes, and at every collection.
+
+### Read-cache invalidation guarantees
+
+`shapes.ts` establishes immutable, process-lifetime shape IDs and maps each
+key to one slot, including its inline capacity. `property-cache.ts` and
+`read-cache.ts` rely on this for both inline entries and extension entries:
+
+- An own hit checks the receiver's current nonzero shape and reads the
+  current receiver's value slot. It stores neither a value nor a receiver
+  pointer. Ordinary writes need no invalidation. Added keys change the
+  shape; deletes, accessors and incompatible attributes materialize the
+  receiver into dictionary mode (`shape = 0`). Old slot entries cannot hit.
+- Out-of-line slots are resolved through the current receiver's `keys`
+  value list and the immutable shape capacity. The cache never stores the
+  address of that list. Growing or collecting it cannot leave a stale
+  cached address.
+- Slot -1 means only that the key is absent from that shape. It does not
+  cache the inherited answer. Such hits still check the receiver's current
+  prototype, the prototype cache epoch and the current node attributes.
+  Accessors and argument cells fall back. Prototype-chain mutations and GC
+  continue to invalidate node/object entries through `rt.shapeEpoch`.
+  An own data hit is independent of the prototype epoch, even when a typed
+  array appears farther up the chain.
+- The extension stores only immortal shape IDs and integer slot/offset
+  metadata. `HeapAlloc` with zero initialization allocates it outside the
+  managed heap and cannot collect or run JavaScript. It needs no new roots,
+  contributes no managed `liveBytes`, and lasts until process exit, like
+  shapes. The 104-byte payload includes the counter and excludes host
+  allocator bookkeeping.
+- `super.name` uses the same shape entries for its lookup base and preserves
+  its separate getter receiver. `Reflect.get` retains the generic receiver
+  path. Getters can mutate receivers or chains: no getter result or
+  post-call node pointer is published as an own slot. Function, method and
+  typed-array length caches retain their existing guards and receive the
+  matching record offsets from the shared layout factory.
+
+These guarantees apply only to cacheable named reads, not proxy traps,
+integer-indexed exotic reads or global-binding aliases. The portable
+[polymorphic read tests](../tests/polymorphic-read-cache.test.ts) compare
+mutations, typed-array chains, alternate receivers, getters, out-of-line
+slots and GC stress with Node.js. Existing
+[function/typed-array cache tests](../tests/function-typed-array-caches.test.ts)
+cover their specialized entries.
 
 ## Element sites
 

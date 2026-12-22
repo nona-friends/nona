@@ -1,0 +1,124 @@
+{
+    "date": "2026-12-16T13:27:42.998Z",
+    "baseCommit": "f7839e01ce0512689c2cb5dd7b576f01d5ac5e7c",
+    "description": "Uncommitted step-1 instrumentation on the release base; exact file hashes below. Windows x64, focused fixtures only. No local application benchmark timings.",
+    "command": "node --test --test-concurrency=1 dist/tests/scalar-replacement-diagnostics.test.js dist/tests/object-allocation-counter.test.js",
+    "machine": {
+        "platform": "win32 10.0.26300 x64",
+        "cpu": "AMD Ryzen 9 9950X3D 16-Core Processor",
+        "cpus": 32,
+        "memoryGB": 31.1,
+        "governor": null
+    },
+    "versions": {
+        "nona": "0.38.0",
+        "commit": "f7839e01",
+        "node": "v26.9.0",
+        "deno": null,
+        "bun": null,
+        "hyperfine": null,
+        "valgrind": null
+    },
+    "inputs": {
+        "src/ir/scalar-replacement.ts": "8daaa4d84a6e14ea22eef4d4a6d2ef7d304dace730803afcfb7cf33d30c0312d",
+        "tests/helpers/gui-allocation-counter.ts": "6000d7431045fc83f081a4253a56d0fe2abe1ad85594249525d16b0c8ff7cf3f",
+        "tests/helpers/object-allocation-counter.ts": "5959e7fbaccb391ddfafb596f0213e2b8b4f50eb1ec1ce4fa0f734be4f2de7b3",
+        "tests/helpers/object-allocation-cases.ts": "80f950deec8e2b42d54c92cb5820339eb6a9f9571c972e3ae999a138890d34e4",
+        "tests/scalar-replacement-diagnostics.test.ts": "390c4eb981c4d03dfe7d3654489a110073ed1128964e274b0f3b0372338e4c14",
+        "tests/object-allocation-counter.test.ts": "95c00908dd296b471317c11c70f032140bad3d4904286de7fad0533fd489883e",
+        "package-lock.json": "de8aab68fb0b5061f660fe8066a1f42ce0de50390b7a72fbf0905202ef4f131e"
+    },
+    "fixtures": {
+        "record": {
+            "source": "\nfunction pair(x) { return { x, y: x + 1 }; }\nfunction work(n) { let sum = 0; for (let i = 0; i < n; i++) { const p = pair(i); sum += p.x + p.y; } return sum; }\nconsole.log(work(20));",
+            "sha256": "e7ad687a1ea7d6b7e326da39518edc133222368b7445c28471108c3b5e7230d3"
+        },
+        "scalar": {
+            "source": "\nfunction work(n) { let sum = 0; for (let i = 0; i < n; i++) { const x = i, y = i + 1; sum += x + y; } return sum; }\nconsole.log(work(20));",
+            "sha256": "894e419d0ef1df37a6186d9e4aa066d782837e096dcba318bbb2ddfc0924d8df"
+        },
+        "alias": {
+            "source": "\nfunction pair(x) { return { x, y: x + 1 }; }\nfunction work(n) { let sum = 0; for (let i = 0; i < n; i++) { const p = pair(i); const q = p; q.x = 100; sum += p.x + p.y; } return sum; }\nconsole.log(work(20));",
+            "sha256": "18de0ae11d66a14e2480ea3a7f27fdedb2210b99456be1d51826214462ede01a"
+        },
+        "exceptional": {
+            "source": "\nfunction pair(x) { return { x, y: x + 1 }; }\nfunction work(n) { let sum = 0, previous; for (let i = 0; i < n; i++) { try { const p = pair(i); previous = p; if (i % 2) throw 0; sum += p.x + p.y; } catch (e) { sum += previous.x + previous.y; } } return sum; }\nconsole.log(work(20));",
+            "sha256": "beb731f32fd95459563552b69f752b8b2df0189236cc0623ef77e89cf38d9a49"
+        }
+    },
+    "receipts": [
+        {
+            "name": "record",
+            "gcStress": false,
+            "output": "400\n",
+            "allocations": 1090
+        },
+        {
+            "name": "scalar",
+            "gcStress": false,
+            "output": "400\n",
+            "allocations": 1064
+        },
+        {
+            "name": "alias",
+            "gcStress": false,
+            "output": "2210\n",
+            "allocations": 1090
+        },
+        {
+            "name": "exceptional",
+            "gcStress": false,
+            "output": "400\n",
+            "allocations": 1090
+        },
+        {
+            "name": "record0",
+            "gcStress": false,
+            "output": "0\n",
+            "allocations": 1070
+        },
+        {
+            "name": "scalar0",
+            "gcStress": false,
+            "output": "0\n",
+            "allocations": 1064
+        },
+        {
+            "name": "record",
+            "gcStress": true,
+            "output": "400\n",
+            "allocations": 1090
+        },
+        {
+            "name": "scalar",
+            "gcStress": true,
+            "output": "400\n",
+            "allocations": 1064
+        },
+        {
+            "name": "alias",
+            "gcStress": true,
+            "output": "2210\n",
+            "allocations": 1090
+        },
+        {
+            "name": "exceptional",
+            "gcStress": true,
+            "output": "400\n",
+            "allocations": 1090
+        },
+        {
+            "name": "record0",
+            "gcStress": true,
+            "output": "0\n",
+            "allocations": 1070
+        },
+        {
+            "name": "scalar0",
+            "gcStress": true,
+            "output": "0\n",
+            "allocations": 1064
+        }
+    ],
+    "rawTestOutput": "✔ record-return witness and alias/exception controls agree with Node in both GC modes (22289.3907ms)\nℹ {\"name\":\"record\",\"gcStress\":false,\"output\":\"400\\n\",\"allocations\":1090}\nℹ {\"name\":\"scalar\",\"gcStress\":false,\"output\":\"400\\n\",\"allocations\":1064}\nℹ {\"name\":\"alias\",\"gcStress\":false,\"output\":\"2210\\n\",\"allocations\":1090}\nℹ {\"name\":\"exceptional\",\"gcStress\":false,\"output\":\"400\\n\",\"allocations\":1090}\nℹ {\"name\":\"record0\",\"gcStress\":false,\"output\":\"0\\n\",\"allocations\":1070}\nℹ {\"name\":\"scalar0\",\"gcStress\":false,\"output\":\"0\\n\",\"allocations\":1064}\nℹ {\"name\":\"record\",\"gcStress\":true,\"output\":\"400\\n\",\"allocations\":1090}\nℹ {\"name\":\"scalar\",\"gcStress\":true,\"output\":\"400\\n\",\"allocations\":1064}\nℹ {\"name\":\"alias\",\"gcStress\":true,\"output\":\"2210\\n\",\"allocations\":1090}\nℹ {\"name\":\"exceptional\",\"gcStress\":true,\"output\":\"400\\n\",\"allocations\":1090}\nℹ {\"name\":\"record0\",\"gcStress\":true,\"output\":\"0\\n\",\"allocations\":1070}\nℹ {\"name\":\"scalar0\",\"gcStress\":true,\"output\":\"0\\n\",\"allocations\":1064}\n✔ completed allocation counter: alloc, raw slow and raw fast each count once (357.9668ms)\n✔ scalar diagnostics classify surviving sites and preserve default compilation (31.0589ms)\n✔ scalar diagnostics inspect inlined caller, fallback and join definitions (7.4675ms)\n✔ scalar diagnostics include handler flow without blanket rejection of try (3.6439ms)\nℹ tests 5\nℹ suites 0\nℹ pass 5\nℹ fail 0\nℹ cancelled 0\nℹ skipped 0\nℹ todo 0\nℹ duration_ms 23504.4704\n"
+}

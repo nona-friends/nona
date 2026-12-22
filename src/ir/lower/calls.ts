@@ -80,6 +80,13 @@ export abstract class CallLowerer extends ClassLowerer {
             calleeNode && !construct && !tail && !("array" in args)
                 ? this.calleeText(calleeNode)
                 : undefined;
+        const promiseThen =
+            !construct &&
+            !tail &&
+            receiver !== undefined &&
+            calleeNode?.kind === "Member" &&
+            calleeNode.property.kind === "Literal" &&
+            calleeNode.property.value === "then";
         if ("array" in args)
             this.emit({
                 kind: "invokeArray",
@@ -102,7 +109,11 @@ export abstract class CallLowerer extends ClassLowerer {
                 ...(newTarget === undefined ? {} : { newTarget }),
                 ...(tail ? { tail: true } : {}),
                 ...(hasOwn ? { hasOwn } : {}),
-                ...(intrinsic ? { intrinsic } : {}),
+                ...(intrinsic
+                    ? { intrinsic }
+                    : promiseThen
+                      ? { intrinsic: "promiseThen" }
+                      : {}),
                 ...(stringIndex && !construct && !tail ? { stringIndex } : {}),
                 ...(text === undefined
                     ? {}

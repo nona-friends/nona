@@ -35,8 +35,9 @@ function admission() {
     return {
         event: "workflow_dispatch",
         mode: "latency615-triad",
-        repository: "40oleg/nona",
-        headRepository: "40oleg/nona",
+        repository: "nona-friends/nona",
+        repositoryId: "1386264067",
+        headRepository: "nona-friends/nona",
         ref: "refs/heads/nona/issue-615",
         actor: "40oleg",
         triggeringActor: "40oleg",
@@ -46,7 +47,7 @@ function admission() {
         tree,
         workflowSha: head,
         workflowRef:
-            "40oleg/nona/.github/workflows/http-keepalive.yml@refs/heads/nona/issue-615",
+            "nona-friends/nona/.github/workflows/http-keepalive.yml@refs/heads/nona/issue-615",
         workflowHash,
         workflowId: 402730666,
         expectedWorkflowId: "402730666",
@@ -199,6 +200,7 @@ test("admission rejects a changed identity before execution, never invents futur
         event: "pull_request",
         mode: "normal",
         repository: "fork/nona",
+        repositoryId: "1",
         headRepository: "fork/nona",
         ref: "refs/pull/629/merge",
         actor: "intruder",
@@ -1214,7 +1216,7 @@ test("manual triad preserves the complete ordinary hosted job and its manual adm
         );
     assert.equal(
         digest(yaml),
-        "7c23f626d88cdffc9d4eae2e3761ec8ece3f95213bd765cf6388e2565f29513a",
+        "071290ae1529280274e455173c07f85314969e856a89d24c65978a0875784cac",
     );
     assert.ok(yaml.toString().includes("timeout-minutes: 31"));
     assert.ok(yaml.toString().includes("latency615-triad:"));

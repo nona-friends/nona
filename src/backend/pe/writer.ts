@@ -1,3 +1,4 @@
+import { routeArm64Branches } from "../arm64/branches.js";
 import type { NativeProgram, NamedFragment } from "../machine/model.js";
 import { isArm64Relocation, relocateArm64 } from "../arm64/relocations.js";
 import { checkedRel32 } from "../x64/encoder.js";
@@ -36,6 +37,7 @@ export function linkPe(
     const arch = options.arch ?? "x64";
     if (arch !== "x64" && arch !== "arm64")
         throw new Error("Unsupported PE architecture");
+    if (arch === "arm64") program = routeArm64Branches(program);
     // System call declarations only exist in ELF images; in a PE image their
     // import cells point to the declaring prefix's "unavailable" stub instead.
     const syscalls = program.imports.filter((i) => i.dll === "syscall");

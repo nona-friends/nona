@@ -10,6 +10,9 @@ __nonaPromiseDrainJobs = (function (fullDrain) {
             : fullDrain;
     var hostNow = __nonaHostNow,
         hostWait = __nonaHostWait;
+    // Internal receive deadlines share the scheduler clock, independent of
+    // application changes to the public performance object.
+    __nonaRegexpVm.receiveNow = hostNow;
     delete globalThis.__nonaHostNow;
     delete globalThis.__nonaHostWait;
     var defineProperty = Object.defineProperty,
@@ -18,8 +21,14 @@ __nonaPromiseDrainJobs = (function (fullDrain) {
         ceil = Math.ceil,
         toNumber = Number;
     var enqueueJob = __nonaRegexpVm.enqueueJob;
+    var MapConstructor = Map,
+        mapGet = Map.prototype.get,
+        mapSet = Map.prototype.set,
+        mapDelete = Map.prototype["delete"],
+        mapForEach = Map.prototype.forEach;
     var heap = [],
-        active = new Map(),
+        active = new MapConstructor(),
+        retired = 0,
         count = 0,
         referenced = 0,
         nextId = 1,
@@ -35,15 +44,17 @@ __nonaPromiseDrainJobs = (function (fullDrain) {
     };
     __nonaRegexpVm.activeTimerResources = function () {
         var resources = [];
-        active.forEach(function (timer) {
-            if (timer.referenced)
-                append(resources, timer.immediate ? "Immediate" : "Timeout");
-        });
+        reflectApply(mapForEach, active, [
+            function (timer) {
+                if (timer.referenced)
+                    append(
+                        resources,
+                        timer.immediate ? "Immediate" : "Timeout",
+                    );
+            },
+        ]);
         return resources;
     };
-    var getTimer = Map.prototype.get.bind(active),
-        setTimer = Map.prototype.set.bind(active),
-        deleteTimer = Map.prototype["delete"].bind(active);
     var nativeAppend =
         __nonaRegexpVm.append ||
         function (array, value) {
@@ -99,9 +110,27 @@ __nonaPromiseDrainJobs = (function (fullDrain) {
         }
         return top;
     }
-    // Cancelled timers are removed lazily; rebuild when they dominate the heap.
-    function compact() {
-        if (heap.length <= 64 || heap.length <= 2 * count) return;
+    function retireTimer(timer, compactHeap) {
+        reflectApply(mapDelete, active, [timer.id]);
+        count--;
+        if (timer.referenced) referenced--;
+        // Map keeps its insertion-order records after entries are deleted.
+        // Rebuild this private registry when retired records dominate its live
+        // entries, keeping a small allowance to amortize the copying cost.
+        retired++;
+        if (retired > 64 && retired > count) {
+            var registry = new MapConstructor();
+            reflectApply(mapForEach, active, [
+                function (record, id) {
+                    reflectApply(mapSet, registry, [id, record]);
+                },
+            ]);
+            active = registry;
+            retired = 0;
+        }
+        // Cancelled heap timers are removed lazily; rebuild when they dominate.
+        if (!compactHeap || heap.length <= 64 || heap.length <= 2 * count)
+            return;
         var live = [];
         for (var i = 0; i < heap.length; i++)
             if (!heap[i].cancelled) append(live, heap[i]);
@@ -132,7 +161,7 @@ __nonaPromiseDrainJobs = (function (fullDrain) {
             referenced: !unreferenced,
             context: context ? context.activeRecord : undefined,
         };
-        setTimer(id, timer);
+        reflectApply(mapSet, active, [id, timer]);
         count++;
         if (timer.referenced) referenced++;
         push(timer);
@@ -145,13 +174,10 @@ __nonaPromiseDrainJobs = (function (fullDrain) {
     }
     function cancel(id) {
         if (typeof id !== "number" && typeof id !== "string") return;
-        var timer = getTimer(toNumber(id));
+        var timer = reflectApply(mapGet, active, [toNumber(id)]);
         if (timer === undefined) return;
         timer.cancelled = true;
-        deleteTimer(timer.id);
-        count--;
-        if (timer.referenced) referenced--;
-        compact();
+        retireTimer(timer, true);
     }
     function setTimeout(callback, delay) {
         return schedule(callback, delay, rest(arguments), false);
@@ -199,9 +225,7 @@ __nonaPromiseDrainJobs = (function (fullDrain) {
         var state = immediateGet(handle);
         if (!state || state.cancelled) return;
         state.cancelled = true;
-        deleteTimer(state.id);
-        count--;
-        if (state.referenced) referenced--;
+        retireTimer(state);
         state.referenced = false;
     }
     function immediateDispose() {
@@ -243,7 +267,7 @@ __nonaPromiseDrainJobs = (function (fullDrain) {
             context: context ? context.activeRecord : undefined,
         };
         immediateSet(handle, state);
-        setTimer(id, state);
+        reflectApply(mapSet, active, [id, state]);
         count++;
         referenced++;
         append(immediates, state);
@@ -251,6 +275,9 @@ __nonaPromiseDrainJobs = (function (fullDrain) {
     }
     __nonaRegexpVm.scheduleUnreferencedTimeout = function (callback, delay) {
         return schedule(callback, delay, [], false, true);
+    };
+    __nonaRegexpVm.scheduleUnreferencedInterval = function (callback, delay) {
+        return schedule(callback, delay, [], true, true);
     };
     function queueMicrotask(callback) {
         if (typeof callback !== "function")
@@ -488,9 +515,7 @@ __nonaPromiseDrainJobs = (function (fullDrain) {
             timer.seq = ++seq;
             push(timer);
         } else {
-            deleteTimer(timer.id);
-            count--;
-            if (timer.referenced) referenced--;
+            retireTimer(timer);
             if (timer.immediate) {
                 timer.cancelled = true;
                 timer.referenced = false;

@@ -1,4 +1,4 @@
-// Links to files of this repository (github.com/40oleg/nona/{blob,tree,edit}/main/…)
+// Links to files of this repository (github.com/nona-friends/nona/{blob,tree,edit}/main/…)
 // cannot be checked by an external link checker before the pull request is
 // merged, so check them against the working tree instead. Run after a build.
 import { existsSync, readdirSync, readFileSync } from "node:fs";
@@ -9,7 +9,7 @@ const site = dirname(dirname(fileURLToPath(import.meta.url)));
 const root = dirname(site);
 const dist = join(site, ".vitepress", "dist");
 const pattern =
-    /https:\/\/github\.com\/40oleg\/nona\/(?:blob|tree|edit)\/main\/([^"'#?<>\s)\\]+)/g;
+    /https:\/\/github\.com\/nona-friends\/nona\/(?:blob|tree|edit)\/main\/([^"'#?<>\s)\\]+)/g;
 const missing = new Set();
 let checked = 0;
 

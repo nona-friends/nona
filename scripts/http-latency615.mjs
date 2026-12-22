@@ -17,6 +17,8 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import {
     PINS,
+    REPOSITORY,
+    REPOSITORY_ID,
     BUDGET,
     sha256,
     admit,
@@ -855,7 +857,7 @@ export async function retrieveFile(
     }
 }
 async function retrieve(env, output, deadline) {
-    const base = "https://api.github.com/repos/40oleg/nona";
+    const base = `https://api.github.com/repos/${REPOSITORY}`;
     const token = env.GH_TOKEN;
     assert.ok(token, "job-only read token required");
     let seq = 0;
@@ -887,21 +889,27 @@ async function retrieve(env, output, deadline) {
     assert.equal(sourceJob.run_id, PINS.run);
     assert.equal(sourceJob.run_attempt, 1);
     assert.equal(artifact.workflow_run.id, PINS.run);
-    assert.equal(artifact.workflow_run.repository_id, sourceRun.repository.id);
-    assert.equal(sourceRun.repository.full_name, PINS.repository);
-    assert.equal(sourceRun.head_repository.full_name, PINS.repository);
+    assert.equal(artifact.workflow_run.repository_id, REPOSITORY_ID);
+    assert.equal(sourceRun.repository.id, REPOSITORY_ID);
+    assert.equal(sourceRun.head_repository.id, REPOSITORY_ID);
+    for (const repository of [
+        sourceRun.repository,
+        sourceRun.head_repository,
+    ]) {
+        assert.ok([REPOSITORY, PINS.repository].includes(repository.full_name));
+    }
     const receipt = {
         schemaVersion: 1,
         repository: {
             id: sourceRun.repository.id,
-            fullName: sourceRun.repository.full_name,
+            fullName: PINS.repository,
         },
         workflow: { id: sourceWorkflow.id, path: sourceWorkflow.path },
         run: {
             id: sourceRun.id,
             attempt: sourceRun.run_attempt,
             event: sourceRun.event,
-            headRepository: sourceRun.head_repository.full_name,
+            headRepository: PINS.repository,
             headBranch: sourceRun.head_branch,
             headSha: sourceRun.head_sha,
         },
@@ -946,7 +954,7 @@ async function retrieve(env, output, deadline) {
         ["cbd9d287fd2cdd3b5e65bdc592d88e91b3fab876", PINS.sourceHead],
     );
     const fixture = await get(
-        `https://raw.githubusercontent.com/40oleg/nona/${PINS.fixtureCommit}/bench/http/soak-server.mjs`,
+        `https://raw.githubusercontent.com/${REPOSITORY}/${PINS.fixtureCommit}/bench/http/soak-server.mjs`,
         1024 * 1024,
     );
     assert.equal(sha256(fixture), PINS.fixture);
@@ -1409,6 +1417,7 @@ export async function main(env = process.env) {
             event: env.GITHUB_EVENT_NAME,
             mode: env.DIAGNOSTIC_MODE,
             repository: env.GITHUB_REPOSITORY,
+            repositoryId: env.GITHUB_REPOSITORY_ID,
             headRepository: current.head_repository.full_name,
             ref: env.GITHUB_REF,
             actor: env.GITHUB_ACTOR,
@@ -1444,7 +1453,9 @@ export async function main(env = process.env) {
         assert.equal(current.head_sha, env.EXPECTED_HEAD);
         assert.equal(current.event, "workflow_dispatch");
         assert.equal(current.head_branch, PINS.branch);
-        assert.equal(current.repository.full_name, PINS.repository);
+        assert.equal(current.repository.full_name, REPOSITORY);
+        assert.equal(current.repository.id, REPOSITORY_ID);
+        assert.equal(current.head_repository.id, REPOSITORY_ID);
         assert.equal(current.path, PINS.workflowPath);
         assert.equal(current.actor.login, env.GITHUB_ACTOR);
         assert.equal(

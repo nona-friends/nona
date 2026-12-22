@@ -1,3 +1,5 @@
+import { appendReadCache } from "./read-cache-report.js";
+import type { ReadCacheOptions } from "../../runtime/read-cache-layout.js";
 import { createAssembler } from "../machine/context.js";
 import {
     HandlerLayout as H,
@@ -77,21 +79,21 @@ import {
 import { TailCallTag, ConstructErrorTag } from "../../runtime/tail-calls.js";
 import type { CoverageOptions } from "./coverage.js";
 import {
+    beginPromiseCallStats,
+    emitPromiseAllocation,
+} from "./promise-call-stats.js";
+import {
     CellTag,
     EnvironmentLayout as E,
 } from "../../runtime/environment-layout.js";
-import {
-    PropertyCacheLayout,
-    MethodCacheLayout,
-    SetCacheLayout,
-    cacheableName,
-} from "../../runtime/property-cache.js";
+import { SetCacheLayout, cacheableName } from "../../runtime/property-cache.js";
 import { HasCacheLayout } from "../../runtime/has-cache.js";
 import {
     ClosureDescriptor as CD,
     ClosureFlags as CF,
     callSiteDescriptor,
     callSiteStub,
+    unrolledArguments,
     closureStub,
     writeSiteEntry,
 } from "../../runtime/call-sites.js";
@@ -178,7 +180,15 @@ export interface EmitContext {
         allocationCodeOffset?: number,
         savedRegisters?: UnwindFunction["savedRegisters"],
     ) => void;
-    options: { gcStress?: boolean; coverage?: CoverageOptions };
+    options: {
+        gcStress?: boolean;
+        coverage?: CoverageOptions;
+        callStats?: boolean;
+        propertyCache?: ReadCacheOptions;
+    };
+    sourceName?: string;
+    scripts?: string[];
+    gcProfileSite?: number;
     globalProperties: NonNullable<ModuleIR["globalProperties"]>;
     /** Symbols whose per-realm addresses realmFunction reads. */
     realmCodeTables: Set<string>;
@@ -252,6 +262,8 @@ export function emitFunction(context: EmitContext, fn: FunctionIR): void {
         newTargetBase = thisBase + 16,
         superReceiverBase = newTargetBase + 16,
         argsBase = superReceiverBase + 16;
+    if (context.gcProfileSite !== undefined)
+        a.allocationProfileSite = () => context.gcProfileSite!;
     let argumentsObjectCount = 0;
     for (const block of fn.blocks)
         for (const op of block.operations) {
@@ -347,6 +359,9 @@ export function emitFunction(context: EmitContext, fn: FunctionIR): void {
     a.call(enterFrameStub(fn.parameterCount, clear, allocation, copyThis));
     const entered = fn.id + ".entered";
     a.label(entered);
+    const promiseDiagnostic = options.callStats
+        ? beginPromiseCallStats(a, fn)
+        : undefined;
     // For the unwind information the frame exists once the stub has returned.
     const allocated = a.offset,
         prologSize = a.offset;
@@ -640,6 +655,8 @@ export function emitFunction(context: EmitContext, fn: FunctionIR): void {
         op: Extract<Operation, { kind: "isFunctionCode" }>,
         differ: string,
     ) => {
+        const trace = a.unique("callbench.guard");
+        a.label(trace.replace(".guard$", ".guard.enter$"));
         a.load("rax", value(op.callee));
         a.cmp("rax", 5);
         a.jcc("ne", differ);
@@ -651,6 +668,7 @@ export function emitFunction(context: EmitContext, fn: FunctionIR): void {
         a.lea("r10", { rip: op.target });
         a.cmp("rax", "r10");
         a.jcc("ne", differ);
+        a.label(trace.replace(".guard$", ".guard.hit$"));
     };
     // Operands proven Numbers by src/ir/numbers.ts: no tag checks, no runtime fallback.
     const knownArithmetic: Record<
@@ -1468,6 +1486,8 @@ export function emitFunction(context: EmitContext, fn: FunctionIR): void {
         let fusedGuard:
             Extract<Operation, { kind: "isFunctionCode" }> | undefined;
         for (const [index, op] of block.operations.entries()) {
+            if (promiseDiagnostic)
+                emitPromiseAllocation(a, promiseDiagnostic, op);
             const live = liveness.get(block.id)!.before[index]!,
                 dests = destinations(op).filter(
                     (d) => d >= floor && !staticConstant(d),
@@ -1911,15 +1931,13 @@ export function emitFunction(context: EmitContext, fn: FunctionIR): void {
                 case "superGet":
                     // `super.name` with a literal name: a per-site inline cache like `object.name`.
                     if (op.keyName !== undefined && cacheableName(op.keyName)) {
-                        const cache = "ic." + fragments.length;
-                        fragments.push({
-                            name: cache,
-                            section: ".data",
-                            alignment: 8,
-                            bytes: new Uint8Array(PropertyCacheLayout.size),
-                            fixups: [],
-                            symbols: {},
-                        });
+                        const cache = appendReadCache(
+                            context,
+                            fn,
+                            block.id,
+                            index,
+                            op,
+                        );
                         a.lea("rax", value(op.receiver));
                         a.store(stack(32), "rax");
                         pointer("rcx", op.dest);
@@ -2103,16 +2121,10 @@ export function emitFunction(context: EmitContext, fn: FunctionIR): void {
                     break;
                 }
                 case "invoke": {
-                    // A general call is one static descriptor (call-sites.ts) and a
-                    // stub that copies the arguments into this frame's argument area
-                    // and calls rt.invoke with the callee, receiver and new.target it
-                    // names.
                     const callSite = (
                         op: Extract<Operation, { kind: "invoke" }>,
                     ) => {
-                        // rt.invoke and rt.prepareTailCall take no new.target; a construct
-                        // site ends with its new.target entry (SiteNone: the callee).
-                        // Only an invoke site names the message of a callee that is not callable.
+                        // Only constructors carry new.target. Only invokes carry call errors.
                         const construct = !!op.construct && !op.tail;
                         const message =
                             op.notCallableMessage !== undefined &&
@@ -2120,9 +2132,25 @@ export function emitFunction(context: EmitContext, fn: FunctionIR): void {
                             !op.tail
                                 ? op.notCallableMessage
                                 : undefined;
+                        const callee = value(op.callee);
+                        const bareSlot =
+                            op.receiver === undefined &&
+                            !("rip" in callee) &&
+                            (!op.arguments.length ||
+                                !fn.id.startsWith("js.regexpVm."));
+
+                        if (
+                            bareSlot &&
+                            !op.tail &&
+                            !construct &&
+                            op.arguments.length <= unrolledArguments
+                        )
+                            op.arguments.forEach((n, i) =>
+                                copy(stack(argsBase + 16 * i), value(n)),
+                            );
                         const { bytes, fixups } = callSiteDescriptor(
                             argsBase - frameBias,
-                            value(op.callee),
+                            callee,
                             op.receiver === undefined
                                 ? { rip: "rt.undefinedValue" }
                                 : value(op.receiver),
@@ -2155,6 +2183,7 @@ export function emitFunction(context: EmitContext, fn: FunctionIR): void {
                                       ? "construct"
                                       : "invoke",
                                 op.arguments.length,
+                                bareSlot,
                             ),
                         );
                     };
@@ -2408,20 +2437,17 @@ export function emitFunction(context: EmitContext, fn: FunctionIR): void {
                         cacheableName(op.keyName)
                     ) {
                         // The callee of a method call gets a record with method entries.
-                        const cache = "ic." + fragments.length;
-                        fragments.push({
-                            name: cache,
-                            section: ".data",
-                            alignment: 8,
-                            bytes: new Uint8Array(
-                                op.method
-                                    ? MethodCacheLayout.size
-                                    : PropertyCacheLayout.size,
-                            ),
-                            fixups: [],
-                            symbols: {},
-                        });
+                        const cache = appendReadCache(
+                            context,
+                            fn,
+                            block.id,
+                            index,
+                            op,
+                        );
                         a.lea("r9", { rip: cache });
+                        // Source-site identity in the optional ELF symbol map;
+                        // a label emits no bytes and needs no runtime counter.
+                        a.label(a.unique("callbench.lookup." + op.keyName));
                         a.call(op.method ? "rt.icMethod" : "rt.icGet");
                         break;
                     }
@@ -2445,15 +2471,13 @@ export function emitFunction(context: EmitContext, fn: FunctionIR): void {
                         break;
                     }
                     if (op.operation === "get" && op.keyName === "length") {
-                        const cache = "ic." + fragments.length;
-                        fragments.push({
-                            name: cache,
-                            section: ".data",
-                            alignment: 8,
-                            bytes: new Uint8Array(PropertyCacheLayout.size),
-                            fixups: [],
-                            symbols: {},
-                        });
+                        const cache = appendReadCache(
+                            context,
+                            fn,
+                            block.id,
+                            index,
+                            op,
+                        );
                         a.lea("r9", { rip: cache });
                         a.call("rt.getLengthCached");
                         break;

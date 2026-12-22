@@ -6,7 +6,12 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createHash } from "node:crypto";
 import { runInNewContext } from "node:vm";
-import { evaluateRun, newHistogram, record } from "./http-soak-support.mjs";
+import {
+    evaluateRun,
+    newHistogram,
+    postWarmupSummary,
+    record,
+} from "./http-soak-support.mjs";
 import { readConfig, acceptancePass } from "./http-soak-evidence.mjs";
 import {
     patchDriver,
@@ -113,7 +118,7 @@ test("actual hosted control provisions the exact bounded pin before the smoke an
         assert.equal(requests.length, 1, "no retry or alternate source");
         assert.equal(
             requests[0].url,
-            "https://raw.githubusercontent.com/40oleg/nona/ab5ea083d793e0a665fde8b0a4b33bc1fa67208e/scripts/http-soak.mjs",
+            "https://raw.githubusercontent.com/nona-friends/nona/ab5ea083d793e0a665fde8b0a4b33bc1fa67208e/scripts/http-soak.mjs",
         );
         assert.deepEqual(JSON.parse(JSON.stringify(requests[0].options)), {
             redirect: "error",
@@ -1252,6 +1257,7 @@ function currentDecision(e, covered = true) {
     const code = runInNewContext(`(() => {${section}})()`, {
         ...e,
         evaluateRun,
+        postWarmupSummary,
         acceptancePass,
         receipt,
         failureExamples: [],
@@ -1260,7 +1266,7 @@ function currentDecision(e, covered = true) {
         routeCounts: Object.fromEntries(
             routes.map((r) => [r, covered ? 1 : 0]),
         ),
-        process: { version: "synthetic" },
+        process: { version: "synthetic", env: {} },
         serverLog: [],
         NEAR_CRASH_MS: 2000,
         outDir: "OUT",

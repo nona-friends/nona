@@ -1,5 +1,7 @@
 # সামঞ্জস্য ও সীমাবদ্ধতা
 
+HTTP/1.1 servers enforce `headersTimeout` and `requestTimeout`, with independent zero disabling, keep-alive reception resets and `clientError` ownership. See [server receive deadlines](/reference/network#server-receive-deadlines).
+
 Windows x64 ও Linux x64-এ স্ক্রিপ্ট, CommonJS এবং ES মডিউলে নেটওয়ার্ক ইমপোর্ট ছাড়াই গ্লোবাল `fetch` পাওয়া যায়। JSON, বাইনারি বডি, রিডাইরেক্ট, বাতিলকরণ এবং 16 KiB বাইট কিউ দিয়ে ধাপে ধাপে পড়া সমর্থিত। 401 সহ প্রতিটি রেসপন্স বডি পড়ুন বা বাতিল করুন; পুনরায় প্রমাণীকরণ অ্যাপ্লিকেশন নিয়ন্ত্রণ করে। [Fetch উপসেট ও রেসপন্সের মালিকানা](/reference/network#global-fetch) দেখুন (ইংরেজিতে)।
 
 ## পরিধি
@@ -38,7 +40,7 @@ EvalError: Nona compiles ahead of time: eval and Function need source text known
 ## পারফরম্যান্স
 
 - অ্যারে, অবজেক্ট ও `Map`/`Set` shape ও ইনলাইন ক্যাশসহ dense ও hashed স্টোরেজ ব্যবহার করে, কিন্তু কল, ক্লোজার ও মেমরি বরাদ্দ এখনও V8-এর চেয়ে কয়েক গুণ ধীর; ধীর জায়গাগুলো [পারফরম্যান্স](/bn/guide/performance) পৃষ্ঠায় আছে।
-- RegExp ইঞ্জিনটি JavaScript-এ লেখা একটি ব্যাকট্র্যাকিং VM। ব্যাকরেফারেন্স ও লুকঅ্যারাউন্ড ছাড়া কোনো প্যাটার্ন অতিরিক্ত ব্যাকট্র্যাক করলে (`u` ফ্ল্যাগ ছাড়া) একটি লিনিয়ার-টাইম ইঞ্জিন তা শেষ করে।
+- RegExp ইঞ্জিনটি JavaScript-এ লেখা একটি ব্যাকট্র্যাকিং VM। ব্যাকরেফারেন্স ও লুকঅ্যারাউন্ড ছাড়া কোনো প্যাটার্ন অতিরিক্ত ব্যাকট্র্যাক করলে (`u` ফ্ল্যাগ ছাড়া) একটি লিনিয়ার-টাইম ইঞ্জিন তা শেষ করে। `/took (\d+)ms/g`-এর মতো উপযুক্ত প্যাটার্নে `exec` বিশেষ অনুসন্ধান ব্যবহার করে, মাঝখানে ক্যাপচার সীমার অ্যারে তৈরি করে না ([শর্ত ও ফলাফলের মালিকানা](https://github.com/40oleg/nona/blob/main/docs/runtime-memory.md#regexp-capture-result-ownership))।
 - Windows-এ টাইমার সিস্টেম টিকে জাগে (সাধারণত 15.6 ms)।
 - কোনো JIT নেই: কোড একবার, আগেভাগে, profile-guided অপ্টিমাইজেশন ছাড়া কম্পাইল হয়।
 

@@ -1,0 +1,98 @@
+{
+    "issue": 718,
+    "observedAt": "2026-12-16T16:41:16Z",
+    "status": "blocking review finding unresolved: hosted acceptance cannot run before harness publication",
+    "reviewedHead": "53fbcc57ca7959a14a577ed626e2bf5af7b05ef4",
+    "beforeCommit": "ef9583026ca2e8d3a7711ebc92959e4f84ad934b",
+    "fixtureSha256": "ad12f8aa20a0494ee92b67074c7342c4038dce02cc453f12e2cb98c4965679be",
+    "hostedAttempt": {
+        "command": "gh workflow run json-memory.yml --repo 40oleg/nona --ref nona/issue-718",
+        "exitCode": 1,
+        "stderr": "HTTP 404: workflow json-memory.yml not found on the default branch (https://api.github.com/repos/40oleg/nona/actions/workflows/json-memory.yml)",
+        "branchQuery": "https://api.github.com/repos/40oleg/nona/branches/nona%2Fissue-718",
+        "publishedHead": "53fbcc57ca7959a14a577ed626e2bf5af7b05ef4",
+        "runsQuery": "https://api.github.com/repos/40oleg/nona/actions/runs?head_sha=53fbcc57ca7959a14a577ed626e2bf5af7b05ef4&per_page=100",
+        "runs": { "total_count": 0, "workflow_runs": [] },
+        "pullsQuery": "https://api.github.com/repos/40oleg/nona/pulls?state=all&head=40oleg:nona/issue-718&per_page=100",
+        "pulls": [],
+        "runUrl": null,
+        "artifactUrl": null,
+        "constraint": "User prohibits pushing or opening a PR; no publication or hosted launch occurred."
+    },
+    "startupRepair": {
+        "workflow": ".github/workflows/json-memory.yml",
+        "trigger": "Non-Markdown push to nona/issue-718",
+        "jobCondition": "Accept refs/heads/nona/issue-718 as well as existing PR/manual events",
+        "concurrency": "Push and PR events for the same branch share a workflow concurrency group; cancel-in-progress remains false",
+        "activation": "Harness must commit and publish this follow-up to the existing branch; verify the exact head SHA of the resulting run",
+        "countsAsAcceptance": false
+    },
+    "releaseGate": {
+        "release": "https://github.com/40oleg/nona/releases/tag/v0.38.0",
+        "publishedNonDraft": true,
+        "tagCommit": "f7839e01ce0512689c2cb5dd7b576f01d5ac5e7c",
+        "releaseRun": "https://github.com/40oleg/nona/actions/runs/49733587336",
+        "runHead": "f7839e01ce0512689c2cb5dd7b576f01d5ac5e7c",
+        "conclusion": "success",
+        "nonemptyUploadedNativeArchives": 8,
+        "nonemptyUploadedSHA256SUMS": true,
+        "milestone": 33,
+        "milestoneState": "closed",
+        "openIssues": 0,
+        "issueMilestone": 34,
+        "issueMilestoneTitle": "v0.39.0"
+    },
+    "localChecks": {
+        "scope": "Bounded Windows x64 tooling/native diagnostics only; no scale-1 benchmarks or full suites",
+        "node": "v26.9.0",
+        "concurrency": 1,
+        "temporaryFiles": "work/issue-718-review/tmp (TEMP and TMP set inside this checkout)",
+        "build": { "command": "npm run build", "exitCode": 0 },
+        "formatting": {
+            "command": "node node_modules/prettier/bin/prettier.cjs --write .github/workflows/json-memory.yml CHANGELOG.md bench/README.md docs/issue-718-json-memory.md docs/evidence/json-memory-review-status.json",
+            "exitCode": 0
+        },
+        "docLinks": {
+            "command": "npm run check:doc-links",
+            "exitCode": 0,
+            "linksChecked": 2280,
+            "documentsChecked": 331
+        },
+        "whitespace": { "command": "git diff --check", "exitCode": 0 },
+        "tests": {
+            "command": "node --test --test-concurrency=1 bench/json-memory.test.mjs dist/tests/json-memory.test.js",
+            "exitCode": 0,
+            "passed": 12,
+            "failed": 0,
+            "skipped": 0,
+            "hostExecutions": 11,
+            "hostExecutionsWithGCStress": 6,
+            "allHostExitCodes": 0,
+            "gcStressOverride": null,
+            "log": "work/issue-718-review/tests.log",
+            "logSha256": "4fcba1b9dfdc797ca4f9710de54dd29e66a5e3ecf1c43449e2d76850ea3ae338",
+            "rawExecutions": "work/issue-718-review/executions",
+            "coverage": "Fixture-preserving markers, same-process sampling and failures, paired report validation, four buffer strategies, exception cleanup, ordinary-build exclusion, Unicode/escapes/numeric edges/replacers/revivers/indentation/errors, graph census and synchronous overlap"
+        }
+    },
+    "outstanding": [
+        "Ten fresh scale-1 RSS samples per revision and a measured median at or below 400 MiB",
+        "Scale-1 same-process phase peaks, parsed graph storage and largest-contributor attribution",
+        "Before/after phase, 11_json and tiny-document throughput",
+        "Full-scale parsed values, output hashes and original fixture checksum verification",
+        "Hosted four-way growth/reservation comparison",
+        "Hosted Linux/Windows JSON, direct UTF-8 and shared-builder GC-stress results",
+        "Required full-ci and gc-stress PR labels before the relevant PR CI-triggering push, exact-head check results and verified milestone",
+        "Run/artifact links, durable archive and SHA-256"
+    ],
+    "commitAttempt": {
+        "command": "git add -- .github/workflows/json-memory.yml CHANGELOG.md bench/README.md docs/issue-718-json-memory.md docs/evidence/json-memory-review-status.json",
+        "exitCode": 128,
+        "stderr": "fatal: Unable to create 'C:/Users/helgus/Documents/ChatGPT/nona/harness/.nona/repos/40oleg__nona/clone/.git/worktrees/issue-718/index.lock': Permission denied",
+        "commit": null,
+        "intendedSubject": "Enable hosted JSON acceptance on harness branch pushes (#718)",
+        "reason": "Shared Git metadata is outside the writable checkout. No escalation is available; changes remain unstaged for the harness."
+    },
+    "targetMet": null,
+    "issueMayClose": false
+}

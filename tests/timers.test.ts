@@ -64,6 +64,27 @@ for (var i = 0; i < 40; i++) (function(i){ setTimeout(function(){ out.push(i); i
 var ticks = 0, iv = setInterval(function(){ var garbage = []; for (var j = 0; j < 10; j++) garbage.push({j: j}); if (++ticks === 10) { clearInterval(iv); console.log('ticks', ticks); } }, 1);
 `));
 
+test("cancelled timers release registry storage during GC stress", () => {
+    const run = runOnHost(
+        `
+function noop(){}
+var live=setTimeout(function(){throw Error("live timer was not cancelled")}, 60000);
+for(var i=0;i<128;i++)clearTimeout(setTimeout(noop,60000));
+var before=process.memoryUsage().heapUsed;
+for(var i=0;i<768;i++)clearTimeout(setTimeout(noop,60000));
+var after=process.memoryUsage().heapUsed;
+var resources=process.getActiveResourcesInfo().filter(function(name){return name==="Timeout"});
+console.log(after-before<24576,resources.length);
+clearTimeout(String(live));
+console.log(process.getActiveResourcesInfo().filter(function(name){return name==="Timeout"}).length);
+`,
+        { gcStress: true },
+    );
+    assert.equal(run.error, undefined);
+    assert.equal(run.status, 0, run.stderr);
+    assert.equal(run.stdout, "true 1\n0\n");
+});
+
 test("an uncaught exception in a timer callback fails the process", () => {
     const native = runOnHost(
         `setTimeout(function(){ console.log('before'); throw new Error('boom'); }, 1); setTimeout(function(){ console.log('never'); }, 50);`,

@@ -412,6 +412,7 @@ console.log(JSON.stringify({a:1,b:2,c:{d:4}},["a","c","d"]),JSON.stringify({a:1,
 console.log(JSON.stringify({toJSON(){return {x:1};}}),JSON.stringify({a:new Number(3),b:new String("s"),c:new Boolean(false)}));
 const big=[];for(let i=0;i<300;i++)big.push({id:i,name:"item"+i,tags:["a","b"]});const s=JSON.stringify(big);console.log(s.length,JSON.parse(s)[299].name,[1,2,3].join("-"),big.map(x=>x.id).join(",").length,Array(5).join("x"),[null,undefined,1].join());
 const parts=[];for(let i=0;i<500;i++)parts.push("abc"+i);const j=parts.join("-");console.log(j.length,j.slice(0,20),j.split("-").length);
+for(const n of [63,127,128,2047,2048,4095,4096]){const u='é😀'.repeat(n);const joined=[u,u,u].join('--');console.log(joined.length,joined===u+'--'+u+'--'+u,JSON.parse(JSON.stringify(joined))===joined);}
 try{const cyc={};cyc.self=cyc;JSON.stringify(cyc);}catch(e){console.log(e.constructor.name);}
 console.log(JSON.stringify({a:{b:undefined,c:undefined}}),JSON.stringify([{a:undefined}]),JSON.stringify({},null,2),JSON.stringify([],null,2),JSON.stringify({a:[]},null,1));
 const cyc=[1];cyc.push(cyc);try{cyc.join();console.log("join ok");}catch(e){console.log(e.constructor.name);}

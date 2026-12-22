@@ -693,14 +693,18 @@ test("hosted admission rejects a fork, different PR/owner/ref/event and dispatch
         head: {
             sha: candidate,
             ref: "nona/issue-638",
-            repo: { full_name: "40oleg/nona", owner: { login: "40oleg" } },
+            repo: {
+                full_name: "nona-friends/nona",
+                owner: { login: "nona-friends" },
+            },
         },
-        base: { ref: "main", repo: { full_name: "40oleg/nona" } },
+        base: { ref: "main", repo: { full_name: "nona-friends/nona" } },
     };
     const input = {
         name: "pull_request",
-        repository: "40oleg/nona",
-        owner: "40oleg",
+        repository: "nona-friends/nona",
+        repositoryId: "1386264067",
+        owner: "nona-friends",
         ref: "refs/pull/639/merge",
         sha: "3".repeat(40),
         actor: "40oleg",
@@ -713,6 +717,7 @@ test("hosted admission rejects a fork, different PR/owner/ref/event and dispatch
     for (const change of [
         { name: "pull_request_target" },
         { repository: "fork/nona" },
+        { repositoryId: "1" },
         { owner: "fork" },
         { ref: "refs/heads/main" },
         { candidate: "4".repeat(40) },

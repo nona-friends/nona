@@ -1,0 +1,194 @@
+diff --git a/bench/README.md b/bench/README.md
+index ba3972cb..bf68e903 100644
+--- a/bench/README.md
++++ b/bench/README.md
+@@ -43,17 +43,38 @@ node bench/promise.mjs --smoke --out work/promise-smoke
+ node bench/promise.mjs --smoke --cases settled-plain,pending-plain,await-context --out work/promise-probes
+ ```
+ 
+-Dispatch [promise-validation](../.github/workflows/promise-validation.yml) on the
+-implementation branch for hosted Windows/Linux GC-stress validation and the
+-long Linux baseline. Before a CI-triggering push, the coordinator must apply
++[promise-validation](../.github/workflows/promise-validation.yml) runs on the
++implementation PR or by manual dispatch for hosted Windows/Linux GC-stress
++validation and the paired Linux comparison. Before a CI-triggering push, the coordinator must apply
+ and read back `gc-stress` and `full-ci` on the implementation PR; this step's
+ worker does not push or open a PR. The serial release gate still applies.
+-The baseline command on hosted Linux is:
++The individual baseline command on hosted Linux is:
+ 
+ ```sh
+ node bench/promise.mjs --samples 5 --out work/promise-baseline
+ ```
+ 
++The comparison job builds the diagnostic baseline at
++`770c677174723c28bfd04390463c7b1f4b1d30ff` and the exact candidate head. It runs
++the baseline with only the identical x64 conditional-counter repair applied;
++the retained `instrumentation.patch` and `source.patch` must match exactly.
++Previously, `callUnless` instrumentation clobbered condition flags before the
++branch, forcing extra collections. Those earlier diagnostic counts cannot
++establish allocator or GC costs. Normal binaries were unaffected.
++The corrected job runs
++all workloads in order A B B A on **one** GitHub-hosted Linux runner, with five
++normal samples per runtime/workload/block plus retained warmups and separate
++instrumented runs. No GC stress is enabled for performance measurements.
++`node bench/promise-compare.mjs work/promise-comparison` verifies identical
++drivers, workloads, versions, lockfiles, sample counts and Promise events;
++it writes `comparison.json` (median/min/max, RSS and separate timer phases)
++and `comparison.md`, including regressions. It fails unless the original
++100,000-link chain improves in both blocks. Both Node control runs and all raw
++outputs, diagnostic counts, source patches and metadata remain in the
++`promise-comparison-linux` artifact. Smoke reports can exercise the comparator
++but cannot produce a performance conclusion. See the
++[scoped report](../docs/promise-performance.md) for current evidence and limits.
++
+ The full driver requires `CI=true` on Linux with GNU `/usr/bin/time`. It runs
+ the **unchanged** `10_async.js` at `SCALE=0.1`: 100,000 `.then()` links followed
+ by 1,000 timers, with expected `check=101000`. `promise1M` retains the historical
+@@ -155,9 +176,9 @@ Promise.any rejects inputs out of order while checking input-ordered errors.
+ The finalization trace checks that cleanup cannot interrupt synchronous JS and
+ makes no assertion about cleanup by a deadline. Hook comparisons use the
+ [documented host boundaries](../docs/host-apis.md): automatic Node Promise
+-resource hooks are outside Nona's contract. This step establishes tools and
+-regressions; an optimization/improvement claim requires the later paired,
+-same-machine baseline/candidate measurements and hosted artifact links.
++resource hooks are outside Nona's contract. A timing improvement claim requires
++successful paired same-machine baseline/candidate measurements and hosted
++artifact links; local smoke results establish accounting only.
+ 
+ ## The report (`report.mjs`)
+ 
+diff --git a/src/backend/x64/assembler.ts b/src/backend/x64/assembler.ts
+index 39cce474..b81acd4d 100644
+--- a/src/backend/x64/assembler.ts
++++ b/src/backend/x64/assembler.ts
+@@ -408,9 +408,13 @@ export class Assembler {
+     }
+     /** Calls `s` unless the condition holds: a short jump over the call. */
+     callUnless(c: Condition, s: string): void {
+-        this.countCall(s);
+-        this.emit([0x70 + conditionCodes[c], 5]);
+-        this.rel32(0xe8, s);
++        // Test the caller's flags before the optional counter increment, which
++        // clobbers them. A skipped call must not be counted either.
++        const branch = this.offset;
++        this.emit([0x70 + conditionCodes[c], 0]);
++        this.call(s);
++        // Five bytes normally, twelve with the RIP-relative counter increment.
++        this.bytes[branch + 1] = this.offset - branch - 2;
+     }
+     private shift(d: Reg, c: number | "cl", g: number): void {
+         if (c !== "cl" && (!Number.isInteger(c) || c < 0 || c > 63))
+diff --git a/src/lib/runtime/promise.js b/src/lib/runtime/promise.js
+index 42ff9e13..151fcfc7 100644
+--- a/src/lib/runtime/promise.js
++++ b/src/lib/runtime/promise.js
+@@ -50,10 +50,29 @@ var __nonaPromiseDrainJobs = (function () {
+             else getSlots(tail)[4] = first;
+             lists[2 * list + 1] = last;
+         };
+-        var newSlots = function (prototype, bits) {
++        var newSlots = function (
++            prototype,
++            bits,
++            onFulfilled,
++            onRejected,
++            context,
++            capability,
++        ) {
+             var promise = objectCreate(isObject(prototype) ? prototype : null);
+-            var slots = [bits];
+-            for (var i = 1; i < 10; i++) slots[i] = undefined;
++            // Initialize the supplied reaction fields once. All other slots
++            // start empty before the node is linked.
++            var slots = [
++                bits,
++                undefined,
++                undefined,
++                undefined,
++                undefined,
++                onFulfilled,
++                onRejected,
++                context,
++                capability,
++                undefined,
++            ];
+             setSlots(promise, slots);
+             return promise;
+         };
+@@ -83,13 +102,16 @@ var __nonaPromiseDrainJobs = (function () {
+             context,
+             capability,
+         ) {
+-            var node = newSlots(prototype, isObject(prototype) ? 16 : 0),
++            var node = newSlots(
++                    prototype,
++                    isObject(prototype) ? 16 : 0,
++                    onFulfilled,
++                    onRejected,
++                    context,
++                    capability,
++                ),
+                 slots = getSlots(node),
+                 from = isObject(source) ? getSlots(source) : undefined;
+-            slots[5] = onFulfilled;
+-            slots[6] = onRejected;
+-            slots[7] = context;
+-            slots[8] = capability;
+             if (from === undefined) {
+                 slots[0] |= 5;
+                 slots[1] = source;
+diff --git a/src/runtime/promise-native.ts b/src/runtime/promise-native.ts
+index 7c7a5026..26911151 100644
+--- a/src/runtime/promise-native.ts
++++ b/src/runtime/promise-native.ts
+@@ -736,6 +736,24 @@ function emitPromiseRunner(b: RuntimeBuilder): void {
+                 objectResult = a.unique("objectResult"),
+                 done = a.unique("done");
+             a.store(slot(40), "rcx");
++            // The runner changes only volatile registers and uses one fixed
++            // frame. Invoked functions preserve nonvolatile registers on return;
++            // rt.throw restores this same snapshot without modifying the record.
++            // Save these invariants once per drain, not once per handler.
++            a.mov("rax", "rsp");
++            a.store(slot(record + EH.stack), "rax");
++            a.lea("rax", { rip: caught });
++            a.store(slot(record + EH.target), "rax");
++            a.lea("rax", slot(error));
++            a.store(slot(record + EH.value), "rax");
++            preservedGp.forEach((reg, i) =>
++                a.store(slot(record + EH.gp + 8 * i), reg),
++            );
++            preservedXmm.forEach((reg, i) =>
++                a.storeXmm128(slot(record + EH.xmm + 16 * i), reg),
++            );
++            a.mov("rax", 0);
++            a.store(slot(record + EH.kind), "rax");
+             a.label(loop);
+             popList(a, Q.queue, empty);
+             a.countEvent("promise.queue.dequeue");
+@@ -770,24 +788,10 @@ function emitPromiseRunner(b: RuntimeBuilder): void {
+             // handler(value) with an exception handler record around it.
+             a.load("rax", { rip: "rt.exceptionHandler" });
+             a.store(slot(record + EH.next), "rax");
+-            a.mov("rax", "rsp");
+-            a.store(slot(record + EH.stack), "rax");
+-            a.lea("rax", { rip: caught });
+-            a.store(slot(record + EH.target), "rax");
+             a.load("rax", { rip: "rt.gcRoots" });
+             a.store(slot(record + EH.roots), "rax");
+-            a.lea("rax", slot(error));
+-            a.store(slot(record + EH.value), "rax");
+             a.load("rax", { rip: "rt.cleanupHead" });
+             a.store(slot(record + EH.cleanup), "rax");
+-            preservedGp.forEach((reg, i) =>
+-                a.store(slot(record + EH.gp + 8 * i), reg),
+-            );
+-            preservedXmm.forEach((reg, i) =>
+-                a.storeXmm128(slot(record + EH.xmm + 16 * i), reg),
+-            );
+-            a.mov("rax", 0);
+-            a.store(slot(record + EH.kind), "rax");
+             a.lea("rax", slot(record));
+             a.store({ rip: "rt.exceptionHandler" }, "rax");
+             a.lea("rax", { rip: "rt.undefinedValue" });

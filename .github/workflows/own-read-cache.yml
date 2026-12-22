@@ -1,0 +1,101 @@
+name: Own-read cache validation
+on:
+    pull_request:
+        types: [opened, synchronize, reopened, ready_for_review]
+        paths:
+            - "src/runtime/property-cache.ts"
+            - "src/runtime/read-cache*.ts"
+            - "src/backend/x64/codegen*.ts"
+            - "src/backend/x64/operations.ts"
+            - "src/backend/x64/read-cache-report.ts"
+            - "bench/own-read-cache.mjs"
+            - "bench/awfy/fetch.mjs"
+            - "scripts/verify-own-read-cache.mjs"
+            - "tests/polymorphic-read-cache.test.ts"
+            - "tests/own-read-cache-evidence.test.mjs"
+            - "package.json"
+            - "package-lock.json"
+            - ".github/workflows/own-read-cache.yml"
+            - "!**/*.md"
+    workflow_dispatch:
+permissions:
+    contents: read
+concurrency:
+    group: own-read-cache-${{ github.event.pull_request.number || github.ref }}
+    cancel-in-progress: false
+jobs:
+    native:
+        strategy:
+            fail-fast: false
+            max-parallel: 1
+            matrix:
+                os: [ubuntu-24.04, windows-latest]
+        runs-on: ${{ matrix.os }}
+        timeout-minutes: 30
+        defaults:
+            run:
+                shell: pwsh
+        env:
+            NONA_TEST_CONCURRENCY: "1"
+            NONA_DIAGNOSTIC_SOURCE: ${{ github.event.pull_request.head.sha || github.sha }}
+        steps:
+            - uses: actions/checkout@v4
+              with:
+                  ref: ${{ env.NONA_DIAGNOSTIC_SOURCE }}
+                  persist-credentials: false
+            - uses: actions/setup-node@v4
+              with:
+                  node-version: "26.9.0"
+                  cache: npm
+            - name: Require hosted execution and retain exact source identity
+              env:
+                  NONA_RUNNER_ENVIRONMENT: ${{ runner.environment }}
+              run: |
+                  if ($env:NONA_RUNNER_ENVIRONMENT -ne 'github-hosted') { throw 'GitHub-hosted execution required' }
+                  if ((git rev-parse HEAD) -ne $env:NONA_DIAGNOSTIC_SOURCE) { throw 'Wrong source checkout' }
+                  "NONA_RUNNER_ENVIRONMENT=$env:NONA_RUNNER_ENVIRONMENT" | Add-Content $env:GITHUB_ENV
+                  New-Item -ItemType Directory -Force work/own-read-cache, bench/results/own-read-cache | Out-Null
+                  $temporary = Join-Path $PWD 'work/own-read-cache/tmp'
+                  New-Item -ItemType Directory -Force $temporary | Out-Null
+                  "TMP=$temporary", "TEMP=$temporary", "TMPDIR=$temporary" | Add-Content $env:GITHUB_ENV
+                  git show -s --format=fuller HEAD | Set-Content work/own-read-cache/source.txt
+                  node -e "const os=require('node:os');console.log(JSON.stringify({source:process.env.NONA_DIAGNOSTIC_SOURCE,run:process.env.GITHUB_RUN_ID,attempt:process.env.GITHUB_RUN_ATTEMPT,runner:process.env.RUNNER_NAME,environment:process.env.NONA_RUNNER_ENVIRONMENT,platform:process.platform,arch:process.arch,node:process.version,release:os.release(),cpu:os.cpus()[0].model},null,2))" > work/own-read-cache/host.json
+            - run: npm ci
+            - run: npm run build
+            - name: Evidence validator regressions
+              run: node --test --test-concurrency=1 tests/own-read-cache-evidence.test.mjs
+            - name: Native cache regressions including mutation and GC stress
+              env:
+                  NONA_GC_STRESS: "on"
+                  NONA_EXECUTION_EVIDENCE: work/own-read-cache/native
+              run: >-
+                  node --test --test-concurrency=1
+                  --test-reporter=tap --test-reporter-destination=stdout
+                  --test-reporter=tap --test-reporter-destination=work/own-read-cache/native.tap
+                  dist/tests/polymorphic-read-cache.test.js
+                  dist/tests/function-typed-array-caches.test.js
+            - name: Shape history, isolated cases and counterbalanced production timings
+              run: node bench/own-read-cache.mjs --paired --output=bench/results/own-read-cache/timing.json
+            - name: Separate diagnostic shape and history matrix
+              run: node bench/own-read-cache.mjs --diagnostics --output=bench/results/own-read-cache/diagnostics.json
+            - name: Fetch the pinned Richards workload
+              run: node bench/awfy/fetch.mjs
+            - name: Richards checksums and production timing controls
+              run: node bench/own-read-cache.mjs --richards --paired --output=bench/results/own-read-cache/richards.json
+            - name: Reject incomplete or mismatched measurement evidence
+              if: always()
+              run: |
+                  git diff --exit-code
+                  if ($LASTEXITCODE -ne 0) { throw 'Tracked source changed during validation' }
+                  node scripts/verify-own-read-cache.mjs bench/results/own-read-cache
+            - uses: actions/upload-artifact@v4
+              if: always()
+              with:
+                  name: own-read-cache-${{ matrix.os }}-${{ env.NONA_DIAGNOSTIC_SOURCE }}-${{ github.run_id }}-${{ github.run_attempt }}
+                  path: |
+                      work/own-read-cache
+                      bench/results/own-read-cache
+                      bench/results/own-read-cache-work
+                      bench/awfy/vendor
+                  if-no-files-found: error
+                  retention-days: 90

@@ -1,3 +1,5 @@
+import { addReadCacheReport } from "./read-cache-report.js";
+import type { ReadCacheOptions } from "../../runtime/read-cache-layout.js";
 import { createAssembler, currentNativeTarget } from "../machine/context.js";
 import {
     HandlerLayout as H,
@@ -24,7 +26,12 @@ import type {
 } from "../machine/model.js";
 import type { ModuleIR, FunctionIR } from "../../ir/model.js";
 import { emitRuntime } from "../../runtime/index.js";
-import { RuntimeBuilder, failIf } from "../../runtime/abi.js";
+import {
+    RuntimeBuilder,
+    failIf,
+    memoryDiagnosticsEnabled,
+    jsonBufferOptions,
+} from "../../runtime/abi.js";
 import { RootLayout as R } from "../../runtime/heap-layout.js";
 import { StackBudget } from "../../runtime/context-switch.js";
 import { FunctionLayout, FunctionKind } from "../../runtime/functions.js";
@@ -51,6 +58,7 @@ import { mergeAgentPrograms, agentSymbol } from "../agents.js";
 import { stringLiteral } from "../../runtime/value.js";
 import { emitFfi } from "../../runtime/ffi.js";
 import { workerPoolHelpers } from "../../runtime/worker-pool-builtin.js";
+import { prependFunctionBuiltin } from "../../runtime/function-builtin.js";
 import { win32SettingsHelpers } from "../../runtime/win32-settings.js";
 import { guiHelpers } from "../../runtime/gui-bridge.js";
 import { guiTextSeparatorKernel } from "../../runtime/gui-packet.js";
@@ -80,6 +88,8 @@ const gcStressDisabled = globalThis.process?.env?.NONA_GC_STRESS === "off";
 export function generate(
     module: ModuleIR,
     options: {
+        propertyCache?: ReadCacheOptions;
+        sourceName?: string;
         gcStress?: boolean;
         unhandledRejections?: "throw" | "ignore";
         realms?: number;
@@ -88,6 +98,8 @@ export function generate(
         link?: RuntimeLink;
         baseCache?: BaseImageCache;
         callStats?: boolean;
+        gcProfile?: string;
+        gcProfileSource?: string;
         coverage?: CoverageOptions;
         listing?: boolean;
     } = {},
@@ -95,12 +107,18 @@ export function generate(
     if (options.gcStress && gcStressDisabled)
         options = { ...options, gcStress: false };
     if (!options.callStats && !options.coverage)
-        return generateImage(module, options);
-    if (!options.callStats)
-        return addCoverage(
-            module,
+        return addReadCacheReport(
             generateImage(module, options),
-            options.coverage!,
+            options.propertyCache ?? {},
+        );
+    if (!options.callStats)
+        return addReadCacheReport(
+            addCoverage(
+                module,
+                generateImage(module, options),
+                options.coverage!,
+            ),
+            options.propertyCache ?? {},
         );
     const counted = new Set<string>();
     setCallCounter((call) => {
@@ -162,14 +180,19 @@ export function generate(
     )!;
     fragment.bytes = table;
     fragment.fixups = fixups;
-    return options.coverage
-        ? addCoverage(module, program, options.coverage)
-        : program;
+    return addReadCacheReport(
+        options.coverage
+            ? addCoverage(module, program, options.coverage)
+            : program,
+        options.propertyCache ?? {},
+    );
 }
 /** `link` selects the optional runtime parts (all by default). */
 function generateImage(
     module: ModuleIR,
     options: {
+        propertyCache?: ReadCacheOptions;
+        sourceName?: string;
         gcStress?: boolean;
         unhandledRejections?: "throw" | "ignore";
         realms?: number;
@@ -178,6 +201,8 @@ function generateImage(
         link?: RuntimeLink;
         baseCache?: BaseImageCache;
         callStats?: boolean;
+        gcProfile?: string;
+        gcProfileSource?: string;
         coverage?: CoverageOptions;
         listing?: boolean;
     } = {},
@@ -190,17 +215,24 @@ function generateImage(
     const linked = linkedPreludes(link);
     const regexpLink = runtimeRegExpLink(link, linked);
     const hasPrelude = !!module.runtimePrelude;
+    const regexpEngine = hasPrelude && regexpLink.regexp;
+    const regexpReplaceAll =
+        hasPrelude && (regexpLink.regexp || linked.includes("regexpProtocol"));
     const realms = hasPrelude ? (options.realms ?? 0) : 0;
     const baseKey = JSON.stringify({
         target: currentNativeTarget(),
         prelude: hasPrelude,
         rejectionPolicy,
         gcStress: !!options.gcStress,
+        gcProfile: options.gcProfile ?? null,
         realms,
         regexpLink,
         unicodeNormalization: link.unicodeNormalization,
         float16: link.float16,
+        memoryDiagnostics: memoryDiagnosticsEnabled(),
+        jsonBuffers: jsonBufferOptions(),
         linked,
+        propertyCache: options.propertyCache ?? {},
     });
     // A call-statistics build counts the runtime's calls too: it is generated afresh.
     let base = options.callStats ? undefined : baseImages.get(baseKey);
@@ -267,9 +299,13 @@ function generateImage(
     } else {
         const runtime = emitRuntime({
             operations: new Set(),
+            propertyCache: options.propertyCache,
+            regexpEngine,
+            regexpReplaceAll,
             realms,
             unicodeNormalization: link.unicodeNormalization,
             float16: link.float16,
+            gcProfile: options.gcProfile,
         });
         fragments = [...runtime.fragments];
         functions = [...runtime.functions];
@@ -483,7 +519,7 @@ function generateImage(
             savedRegisters,
         });
     }
-    function emitFunction(fn: FunctionIR): void {
+    function emitFunction(fn: FunctionIR, profileIndex = -1): void {
         recordName(fn);
         // Only the linker-owned builtin module body captures these primitives.
         // Load the original callable directly: no global property exists before
@@ -496,8 +532,19 @@ function generateImage(
                 literal,
                 constantValue,
                 sourceRange,
+                gcProfileSite:
+                    options.gcProfile !== undefined
+                        ? profileIndex >= 0 && profileIndex < 2048
+                            ? 2048 + profileIndex
+                            : 0
+                        : undefined,
                 finish,
                 options,
+                sourceName:
+                    module.scripts?.[fn.source?.script ?? 0] ||
+                    options.sourceName ||
+                    "<script>",
+                scripts: module.scripts,
                 globalProperties,
                 realmCodeTables,
                 privateGlobal:
@@ -523,7 +570,7 @@ function generateImage(
     if (options.listing) {
         setAssemblyListing(true);
         try {
-            module.functions.forEach((fn) => emitFunction(fn));
+            module.functions.forEach((fn, index) => emitFunction(fn, index));
         } finally {
             setAssemblyListing(false);
         }
@@ -534,7 +581,7 @@ function generateImage(
                 return renderListing(fn.id, f.bytes, f.listing ?? []);
             })
             .join("\n");
-    } else module.functions.forEach((fn) => emitFunction(fn));
+    } else module.functions.forEach((fn, index) => emitFunction(fn, index));
     // Per-realm addresses of the code and intrinsics realmFunction uses.
     for (const symbol of realmCodeTables)
         fragments.push({
@@ -677,11 +724,26 @@ function generateImage(
         hostGlobals.push(base);
     };
     // Windows APIs and the selected POSIX syscalls share the prelude boundary.
+    if (memoryDiagnosticsEnabled())
+        hostGlobal("__nonaMemoryDiagnostic", "rt.memdiag.snapshot.code", 3);
     // On x64, Windows/Linux declarations retain dual PE/ELF linking. Private
     // memory/vector helpers bind directly to original code in the image.
     const hostFfi =
         hasPrelude && linked.includes("process")
-            ? processHostDeclarations(currentNativeTarget() ?? "win32-x64")
+            ? processHostDeclarations(currentNativeTarget() ?? "win32-x64").map(
+                  (host) =>
+                      options.gcProfile !== undefined &&
+                      ["ExitProcess", "sys_exit"].includes(host.name)
+                          ? {
+                                ...host,
+                                declaration: {
+                                    ...host.declaration,
+                                    dll: "nona.internal",
+                                    name: "gcProfileExit",
+                                },
+                            }
+                          : host,
+              )
             : [];
     if (module.ffi?.length || hostFfi.length) {
         const ffi = emitFfi(module.ffi ?? []).bundle;
@@ -694,9 +756,13 @@ function generateImage(
             hostFfi.map((h) => h.declaration),
             { prefix: "hostffi", support: false },
         ).bundle;
-        const internal = hostFfi.filter(
-            (h) => h.declaration.dll === "nona.internal",
-        );
+        const internal = [
+            ...new Map(
+                hostFfi
+                    .filter((h) => h.declaration.dll === "nona.internal")
+                    .map((h) => [ffiImportSymbol(h.declaration), h]),
+            ).values(),
+        ];
         const internalSymbols = new Set(
             internal.map(
                 (h) => "hostffi" + ffiImportSymbol(h.declaration).slice(3),
@@ -868,10 +934,56 @@ function generateImage(
         functions.push(...helpers.functions);
         hostGlobal("__nonaGcCount", "rt.gcCountValue.code", 0);
     }
-    if (hasPrelude && regexpLink.regexp)
+    if (regexpEngine) {
         // First-unit scan of the RegExp engine (#258), captured and removed by the prelude.
         hostGlobal("__nonaRegexpScan", "rt.regexpScan.code", 3);
-    if (hasPrelude && (regexpLink.regexp || linked.includes("regexpProtocol")))
+        // Keep the engine helpers on one captured static callable.
+        const helpers = new RuntimeBuilder();
+        helpers.bundle.fragments = fragments;
+        prependFunctionBuiltin(
+            helpers,
+            "rt.regexpDigitExec",
+            "digitExec",
+            7,
+            "host.__nonaRegexpScan.fn",
+        );
+        prependFunctionBuiltin(
+            helpers,
+            "rt.regexpAscii",
+            "ascii",
+            1,
+            "host.__nonaRegexpScan.fn",
+        );
+        prependFunctionBuiltin(
+            helpers,
+            "rt.regexpCollectable",
+            "collectable",
+            2,
+            "host.__nonaRegexpScan.fn",
+        );
+        prependFunctionBuiltin(
+            helpers,
+            "rt.regexpReplaceMiss",
+            "replaceMiss",
+            2,
+            "host.__nonaRegexpScan.fn",
+        );
+        prependFunctionBuiltin(
+            helpers,
+            "rt.regexpChoice",
+            "choice",
+            2,
+            "host.__nonaRegexpScan.fn",
+        );
+        prependFunctionBuiltin(
+            helpers,
+            "rt.regexpMatchSlot",
+            "matchSlot",
+            3,
+            "host.__nonaRegexpScan.fn",
+        );
+    }
+    if (regexpReplaceAll)
         // Literal replaceAll (#387), captured and removed by the RegExp protocol prelude.
         hostGlobal("__nonaReplaceAllInternal", "rt.replaceAllUnits.code", 3);
     if (hasPrelude && linked.includes("network")) {
@@ -1157,7 +1269,8 @@ function generateImage(
         entry.ret();
         finish(entry, "entry", entryFrame, p);
     } else {
-        if (options.callStats) entry.call("rt.callStatsReport");
+        if (options.callStats || options.propertyCache?.diagnostics)
+            entry.call("rt.callStatsReport");
         entry.call("rt.runExitHook");
         entry.call("rt.dispose");
         entry.mov("rcx", 0);
@@ -1165,6 +1278,41 @@ function generateImage(
         entry.add("rsp", entryFrame);
         entry.ret();
         finish(entry, "entry", entryFrame, p);
+    }
+    if (options.gcProfile !== undefined) {
+        const sites = module.functions.slice(0, 2048).map((fn, index) => ({
+            id: 2048 + index,
+            function: fn.id,
+            source: fn.source
+                ? {
+                      ...fn.source,
+                      path:
+                          module.scripts?.[fn.source.script] ||
+                          (fn.source.script === 0
+                              ? options.gcProfileSource
+                              : null) ||
+                          null,
+                  }
+                : null,
+        }));
+        const json = new TextEncoder().encode(JSON.stringify(sites));
+        const record = new Uint8Array(8 + json.length);
+        new DataView(record.buffer).setBigUint64(0, BigInt(json.length), true);
+        record.set(json, 8);
+        const metadata = fragments.find(
+            (f) => f.name === "rt.gcProfileSources",
+        )!;
+        metadata.bytes = record;
+        const size = fragments
+            .filter(
+                (f) =>
+                    f.section !== ".text" && f.name.startsWith("rt.gcProfile"),
+            )
+            .reduce((n, f) => n + f.bytes.length, 0);
+        new DataView(
+            fragments.find((f) => f.name === "rt.gcProfileMetadataBytes")!.bytes
+                .buffer,
+        ).setBigUint64(0, BigInt(size), true);
     }
     return {
         fragments,

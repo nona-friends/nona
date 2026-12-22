@@ -10,7 +10,7 @@ import { fileURLToPath } from "node:url";
 const site = dirname(dirname(fileURLToPath(import.meta.url)));
 const root = dirname(site);
 const out = join(site, "generated");
-const github = "https://github.com/40oleg/nona/blob/main/";
+const github = "https://github.com/nona-friends/nona/blob/main/";
 
 /** Repository file → generated file name. */
 const sources = {

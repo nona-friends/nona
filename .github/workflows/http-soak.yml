@@ -10,6 +10,14 @@ on:
             connections:
                 description: "Number of concurrent connections (optional)"
                 required: false
+            warmup_minutes:
+                description: "Warm-up duration in minutes (default 10)"
+                required: false
+                default: "10"
+            sample_seconds:
+                description: "Seconds between observations (default 60)"
+                required: false
+                default: "60"
 
 permissions:
     contents: read
@@ -49,6 +57,8 @@ jobs:
               env:
                   NONA_SOAK_MINUTES: ${{ github.event.inputs.minutes }}
                   NONA_SOAK_CONNECTIONS: ${{ github.event.inputs.connections }}
+                  NONA_SOAK_WARMUP_MINUTES: ${{ inputs.warmup_minutes }}
+                  NONA_SOAK_SAMPLE_SECONDS: ${{ inputs.sample_seconds }}
             - run: node scripts/http-soak-summary.mjs soak-report
               if: always()
               env:

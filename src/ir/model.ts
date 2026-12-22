@@ -14,6 +14,7 @@ export type Operation =
           dest: number;
           target: string;
           method?: boolean;
+          /** Static property spelling for bounded inline candidate discovery; never a function identity guarantee. */ methodKey?: string;
           classConstructor?: boolean;
           arrow?: boolean;
           generator?: boolean;
@@ -75,6 +76,8 @@ export type Operation =
     | { kind: "superBase"; dest: number }
     | {
           kind: "superGet";
+          sourceOffset?: number;
+          sourceScript?: number;
           dest: number;
           object: number;
           key: number;
@@ -117,6 +120,7 @@ export type Operation =
           /** That function reads neither this nor new.target (usesFrameThis): the call passes no receiver. */ directNoThis?: boolean;
           /** The call passes exactly that function's parameters: it enters at `<direct>.direct`. */ directEntry?: boolean;
           /** `object.name(...)` (src/ir/calls.ts): a plain function callee's code is called directly. */ method?: boolean;
+          /** Static lookup spelling used only to select guarded inline candidates. */ methodKey?: string;
           /**
            * `f.call(thisArg, ...args)` or `f.apply(thisArg, list)` (src/ir/calls.ts): when the callee is
            * %Function.prototype.call% / %Function.prototype.apply% and `f` a function object, `f` is called
@@ -126,7 +130,8 @@ export type Operation =
           callApply?: "call" | "apply" | "applyElements";
           /** `object.hasOwnProperty(key)` ('method') or `f.call(object, key)` ('call'): when the callee is %Object.prototype.hasOwnProperty% (or `call` of it), a shaped object may be answered by a per-site cache (has-cache.ts). */ hasOwn?:
               "method" | "call";
-          /** `Math.imul(a, b)`: when the callee is %Math.imul% and both arguments are Numbers, computed inline (#426). */ intrinsic?: "imul";
+          /** An intrinsic call specialization guarded by the evaluated callee. */
+          intrinsic?: "imul" | "promiseThen";
           /**
            * `string.charCodeAt(position)` or `string.charAt(position)` with at most one argument:
            * when the callee is the intrinsic %String.prototype.charCodeAt% / %String.prototype.charAt%,
@@ -218,6 +223,8 @@ export type Operation =
     | { kind: "forOfValue"; dest: number; iterable: number; index: number }
     | {
           kind: "property";
+          /** Original member expression UTF-16 offset, for cache diagnostics. */ sourceOffset?: number;
+          /** Script index retained when this operation is inlined into another script. */ sourceScript?: number;
           strict?: boolean;
           operation: "get" | "delete" | "has";
           dest: number;

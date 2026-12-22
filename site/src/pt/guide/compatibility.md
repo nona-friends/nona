@@ -1,5 +1,7 @@
 # Compatibilidade e limitações
 
+HTTP/1.1 servers enforce `headersTimeout` and `requestTimeout`, with independent zero disabling, keep-alive reception resets and `clientError` ownership. See [server receive deadlines](/reference/network#server-receive-deadlines).
+
 O `fetch` global está disponível sem importar módulos de rede no Windows x64 e Linux x64, em scripts, CommonJS e módulos ES. Suporta JSON, corpos binários, redirecionamentos, cancelamento e leitura incremental com filas de 16 KiB. Consuma ou cancele cada corpo de resposta, incluindo 401; a aplicação controla a reautenticação. Consulte o [subconjunto Fetch e a gestão de respostas](/reference/network#global-fetch) (em inglês).
 
 ## Escopo
@@ -38,7 +40,7 @@ EvalError: Nona compiles ahead of time: eval and Function need source text known
 ## Desempenho
 
 - Arrays, objetos e `Map`/`Set` usam armazenamento denso e com hash, com shapes e caches inline, mas chamadas, closures e alocação ainda são várias vezes mais lentas que no V8; [Desempenho](/pt/guide/performance) lista os pontos lentos.
-- O motor de RegExp é uma VM com backtracking escrita em JavaScript. Um padrão sem referências inversas nem lookarounds que retrocede em excesso (sem a flag `u`) é concluído por um motor de tempo linear.
+- O motor de RegExp é uma VM com backtracking escrita em JavaScript. Um padrão sem referências inversas nem lookarounds que retrocede em excesso (sem a flag `u`) é concluído por um motor de tempo linear. Para padrões compatíveis como `/took (\d+)ms/g`, `exec` usa uma busca especializada sem arrays intermediários de limites de captura ([condições e propriedade dos resultados](https://github.com/40oleg/nona/blob/main/docs/runtime-memory.md#regexp-capture-result-ownership)).
 - No Windows, os timers acordam no tick do sistema (normalmente 15,6 ms).
 - Não há JIT: o código é compilado uma única vez, antecipadamente, sem otimização guiada por perfil.
 

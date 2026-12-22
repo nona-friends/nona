@@ -8,6 +8,150 @@
 16 байт: tag и payload. Только String/Object payload считается pointer root;
 числа с похожими битами не удерживают память. Адреса живых объектов не меняются.
 
+## Returning empty chunks to the operating system
+
+After marking a collection entered with at least 32 MiB of accounted managed
+storage, the allocator checks retired 64 KiB size-class chunks for marked
+cells. It keeps the current carve chunk of each class and every chunk
+containing a survivor. For a wholly dead retired chunk, the ordinary sweep
+releases owned native side tables. The allocator removes the chunk's page-map
+entry after the operating system releases its mapping. A failed release
+keeps that mapping registered and its cells available for reuse. The allocator
+builds the lazy-sweep lists from the remaining chunks. The page-map removal lets
+interior-pointer lookup reject addresses in mappings that no longer belong to
+the heap. [Allocator tests](../tests/gc.test.ts) cover the live, retired and
+current-chunk cases across a collection and the next allocation.
+
+## Private JSON memory diagnostics
+
+The [JSON attribution protocol](../bench/README.md#json-memory-attribution-718-opt-in)
+defines the private, disabled-by-default `NONA_MEMORY_DIAGNOSTICS=1` build.
+The benchmark runner relies on allocation-event accounting inside synchronous
+calls and a reversible mark-only traversal of ordinary JSON graphs. The latter
+restores the GC epoch, per-block marks/grey links and mark accounting; it neither
+sweeps nor changes collection thresholds. This guarantee applies only to the
+trusted diagnostic hook and supported JSON graph kinds, not arbitrary host
+objects or weak collections. The collector and optimized property-chain marker
+must both save original metadata before changing it in this mode.
+
+The snapshot hook validates the destination typed array and its current bounds
+before writing the report. The view needs enough bytes for every 64-bit field.
+A short view raises a range error and a detached or out-of-bounds view raises
+a type error. The focused tests verify writes through a nonzero view offset.
+
+`liveBytes` and `heapUsed` describe allocator accounting, not graph reachability.
+Diagnostic graph totals deduplicate allocation identities, exclude globally
+owned shapes/static strings, and include inline elements in their owning cell.
+Native side tables and string/output subsets must not be counted twice. Explicit
+full-root collection probes run in a separate process from allocation/RSS probes;
+their scheduling and overhead are not production measurements.
+[The focused GC-stress regression](../tests/json-memory.test.ts) checks repeated
+censuses, sharing, cycles and unchanged JSON behavior. The protocol documents
+units, unsupported graphs, host allocator residuals and current hosted evidence.
+
+## Module evaluation roots
+
+Lowering gives an immutable private module binding a frame slot when all its
+uses occur in the same synchronous module evaluation. The slot starts in
+the dead zone. The backend roots it through its last live use, so a large
+object or string can become collectible during the rest of evaluation.
+An export getter, closure or another module that accesses the binding
+requires its persistent slot. Modules using top-level `await` keep their
+persistent slots. [Module tests](../tests/modules.test.ts) cover the frame
+storage, dead-zone checks and later access through exports and closures.
+
+## JSON parsing and input retention
+
+Large JSON inputs use a separate 256-entry cache for unescaped string values
+of up to eight UTF-16 code units. A hit shares the immutable string record.
+Longer or escaped values go through the ordinary decoder. The parser keeps
+the value cache on its stack beside the key cache. Both caches check the
+collector's epoch before reusing a record, since a collection can reclaim
+records held only by the cache. [JSON memory tests](../tests/json-memory.test.ts)
+cover colliding values, escaped strings and revivers under GC stress.
+
+After parsing an input of at least 4,194,304 UTF-16 code units, the
+parser requests collection at the next existing safepoint. The caller's
+normal root map protects both the result and any input that is still in use.
+This lets later work reuse storage for a large input whose last use was the
+parse call. [JSON memory tests](../tests/json-memory.test.ts) exercise the
+reclamation path with ordinary collection scheduling. Across realms, at least
+one further collection separates parse requests for collection. Repeated parses
+of a retained large input still follow the allocator's ordinary threshold
+between requests.
+
+## JSON output ownership and reservation
+
+`JSON.stringify` and `nona:json` byte serialization own their native output
+buffers in a per-invocation stack record. They publish a cleanup-chain entry
+before any user callback. An ordinary cleanup entry is `[next, object]` and
+clears the object's cycle guard; a JSON owner entry is `[next, null, builder]`
+and releases native buffers. `rt.throw` processes entries only as far as the
+selected handler's saved boundary. A nested callback that catches its own
+exception therefore keeps the outer serializer's storage and guards intact.
+Disposal does not allocate managed objects, call JS or reach a safepoint.
+
+The contiguous builder can store Latin-1 code units in single bytes when
+pretty printing large arrays with a nonempty ASCII gap. In that mode plain
+appends are ASCII punctuation, indentation or number text. Quote checks
+each input string and promotes the builder to UTF-16 before emitting a
+non-Latin-1 code unit. Promotion preserves every logical output position,
+including rollback positions for omitted properties. Other gaps and
+segmented pretty printing use UTF-16 from the start. A Latin-1 result widens
+directly into the managed UTF-16 string. During promotion, the old one-byte
+buffer and the new wide buffer overlap until the prefix has been widened.
+The diagnostic `builderCopied` counter counts bytes read from the old prefix.
+`finalCopied` counts bytes written into the managed result.
+The [JSON memory regressions](../tests/json-memory.test.ts) cover both growth
+modes, rollback, Unicode output and cleanup on throw.
+The exception transfer preserves the selected handler and its saved nonvolatile
+register state across native disposal; the
+[register regression](../tests/exception-registers.test.ts) throws from a
+replacer after output storage has been allocated.
+Normal completion, omitted roots and exceptions release the output storage;
+this does not claim to free managed intermediate values before the next GC or
+return the host allocator's cached pages to the OS.
+
+Production output remains contiguous. Quoted appends retain the inexpensive
+worst-case reservation when it already fits; otherwise `rt.jsonQuotedLength`
+measures the actual escaped size before reserving. The count matches UTF-16
+output units or direct UTF-8 output bytes, including paired/lone surrogates.
+It reads the rooted source without callbacks or safepoints. The managed final
+copy remains necessary. Parsing already decodes strings into exact-sized
+records and caches repeated keys; this change does not add another parser
+buffer, source slice or cache. These buffers cannot reduce the storage of the
+reachable parsed graph measured by the diagnostic census.
+
+The compiler-only `NONA_JSON_BUFFER=segmented` experiment extends the JSON
+record's 32-byte active builder with `first`, `last` and `completed` at offsets
+32, 40 and 48 (56 bytes total). Completed native segments own their buffers;
+logical length is completed length plus active length. JSON append wrappers
+reserve one contiguous append in the active segment. Large quoted values may
+occupy a dedicated large segment; they are not streamed across fixed chunks.
+Marks use logical offsets, and rollback frees later segments and restores the
+segment containing the mark. Final string/byte output copies segments directly
+to the exact-sized managed destination once; it never consolidates to an
+intermediate native buffer. Checked reservation arithmetic bounds doubling,
+byte multiplication and the final string header within native address sizes.
+The serializer's stack state keeps its three rooted Values at offsets 0–47,
+with the builder at 48; its owner frame reserves the complete extended record
+and cleanup entry. The shared `BuilderLayout` and other builder users retain
+their layout and growth policy. Runtime base-image cache keys include both
+diagnostic enablement and all JSON buffer options, so switching build strategies
+within one compiler process or on disk cannot reuse another strategy's runtime.
+[JSON tests](../tests/json.test.ts),
+[byte-output tests](../tests/json-bytes.test.ts) and
+[native cleanup accounting](../tests/json-memory.test.ts) exercise all four
+growth/reservation combinations, GC stress, cross-segment omission and
+reentrant throwing callbacks against Node where applicable. Boundary cases
+include long control-only strings, every UTF-8 width and lone surrogates, so
+exact reservation is checked for escape-heavy output as well as ASCII. In a
+diagnostic build the byte-output tests also require zero outstanding builder
+capacity after each repeated callback/cycle/BigInt failure and omitted root.
+
+The opt-in collection/allocation timing, survival and storage-ownership contract is documented in
+[GC profiling](gc-profiling.md) (English).
+
 ## Аллокации и обход графа
 
 Header перед payload: next, payload bytes, kind, marked, greyNext (40 байт).
@@ -41,6 +185,20 @@ entries. It does not change collection thresholds or safepoints. Static nodes
 still require explicit realm roots; arbitrary/interior pointers, including typed
 storage, retain the general lookup. See [property tracing](object-model.md#property-tracing)
 and the explicit-collection weak-key/storage checks in [GC tests](../tests/gc.test.ts).
+
+The Promise diagnostics in #721 retain the existing allocation and delivery
+paths. The native runner initializes its exception record, including the
+nonvolatile-register snapshot, outer handler, current roots and cleanup chain,
+before each native callback. The snapshot is not a replacement for Value roots.
+GC continues tracing all nine Promise slots with the existing layout, including
+queued sources and capabilities. Native delivery clears handlers, context and source; prelude
+delivery releases slots 5 through 9 before invoking user code. List removal
+clears the link, and settlement clears pending-list endpoints. No queue roots,
+collection safepoints or finalization checkpoints change. The bounded
+[reaction reuse and ordering tests](../tests/promise-reactions.test.ts) exercise
+these paths under GC stress; [performance evidence](promise-performance.md)
+records the rejected optimization attempts and remaining acceptance gates.
+Production reaction allocation still uses `rt.alloc`.
 
 Tagged Object (5) and Symbol (6) Values also contain exact payload starts, or
 static image addresses. Object/function/box/view allocators publish the payload
@@ -119,6 +277,36 @@ payload. Перед каждой сборкой создаётся индекс 
 Сложность индекса O(B log B), обхода O(E log B), sweep O(B). Пользовательский граф
 обходится итеративно через grey list, глубина цепочки не расходует стек сборщика.
 
+## Numeric array pipeline storage and roots
+
+The [numeric pipeline pass](architecture.md#numeric-array-pipelines) (#719)
+relies on the existing dense element invariant from
+[`src/runtime/array-elements.ts`](../src/runtime/array-elements.ts): capacity
+covers length, count equals length, indexed descriptor-node count is zero,
+and every slot below length has the Number tag (which excludes `HoleTag`).
+The admission helper checks all these conditions before reading any element
+for a callback. It also rejects own named descriptors and modified prototype
+chains. A late non-Number or hole fails before any callback can execute.
+
+The guard, length and element helpers in
+[`src/runtime/array-pipelines.ts`](../src/runtime/array-pipelines.ts) make no
+calls, allocate nothing and invoke no user code. They retain no raw pointer
+between calls; each element read reloads the source's current table from its
+compiler-rooted Value. The admitted callback IR cannot allocate or mutate that
+table, its length or relevant prototypes. Source/callback Values live in the
+ordinary compiler frame and stack maps; the generic fallback keeps its existing
+rooted builtin implementations. This adds no layout, collector or rooting ABI.
+Future allocating helpers retaining Values must use `rootedFn`.
+
+[`tests/helpers/array-pipeline-counters.ts`](../tests/helpers/array-pipeline-counters.ts)
+instruments only generated test executables. It counts completed `rt.newObject`
+array creations and `rt.elementsAlloc` backing allocations, including growth,
+with requested backing bytes (`24 + capacity * 16`). Counts bracket only the
+pipeline, excluding source construction and console/prelude setup. The generic
+intermediates use these out-of-line paths; source inline literals are outside
+the interval. These are cumulative completed calls, independent of GC live heap
+size. Timed benchmark images contain no counter wrappers.
+
 ## Корни и safepoints
 
 Корни: global Value array, static global object/Object/Array/Function prototypes и цепочка активных
@@ -139,8 +327,8 @@ slots, которые начинаются с undefined) проверяет ли
 root frame и возвращается в функцию. Undefined получают только параметры и
 locations, живые на входе в функцию (переменная, читаемая до присваивания);
 остальные записываются раньше, чем их перечислит stack map. Функция с кадром
-меньше страницы, у которой это только параметры (не больше четырёх),
-использует `rt.enterFrame0`…`rt.enterFrame4`: они копируют параметры без
+меньше страницы, у которой это только параметры (не больше восьми),
+использует `rt.enterFrame0`…`rt.enterFrame8`: они копируют параметры без
 цикла, если caller передал их все.
 Safepoint в начале блока — проверка одного байта `rt.gcNeeded`: аллокатор
 поднимает флаг, когда managed bytes (liveBytes + generator stacks) достигают
@@ -148,8 +336,25 @@ Safepoint в начале блока — проверка одного байт�
 в callee. Результат копируется в caller до снятия callee root frame.
 
 Receiver передаётся пятым аргументом Windows x64 ABI (caller stack+32).
+
 Каждый JS frame копирует его до первой safepoint в дополнительный tagged Value
 после обычных slots. Этот this root живёт до return и не очищается liveness.
+
+For guarded method inlining (#716), `src/ir/inline.ts` replaces `currentThis`
+with the evaluated receiver slot and gives each candidate fresh caller slots.
+There is no separate callee frame on a guard hit. `src/ir/liveness.ts` and
+`src/runtime/stack-maps.ts` establish the roots consumed by the collector:
+receiver, saved callee, arguments and intermediate/result Values stay live
+where either the inline body or original fallback needs them across a safepoint.
+The result is written into the original call destination before the join.
+These are ordinary precise caller roots, not an extra permanently live `this`
+root. Fallback calls keep the ordinary ABI and receiver root. Inlined throwing
+blocks inherit the call site's handler; no callee root record needs unwinding.
+The allocation and catch/finally cases in `tests/call-overhead.test.ts` exercise
+both paths with the hosted GC matrix. This does not cover captured state,
+`arguments`, rest/default parameter setup, `new.target`, `super` or coroutines;
+such method bodies retain their own frame.
+
 Script var/function properties глобального объекта ссылаются на те же global
 Values через static key/Value* table; lexical globals в неё не входят.
 Два статических property nodes Function.prototype (name/length) трассируются
@@ -488,3 +693,67 @@ identity descriptor. Управляемые дескрипторы имеют `H
 а source/iterator/next/result Values в вызовах пользовательских методов имеют
 точные временные корни. Lowering хранит iterator и next в отдельных IR slots;
 выход из тела цикла закрывает итератор, а исключение из next не закрывает его.
+
+## RegExp replacement miss checks
+
+For a pattern with only the global flag, the [RegExp compiler](../src/lib/runtime/regexp-vm-prelude.js)
+can return a string of possible first units. It returns an empty string for
+a single class that excludes ASCII and no string when no proof is available.
+The native constructor roots the result across allocation, stores the optional
+string pointer in the RegExp and marks it during collection. Recompilation
+copies the pointer together with the new pattern and flags, including a null
+pointer when the old proof no longer applies.
+
+After input and replacement coercion, the replacement protocol may return
+an unchanged ASCII string of at most 128 units when none of its units can
+start a match. The [native guard](../src/runtime/regexp-ascii.ts) requires
+an ordinary RegExp whose only own property is a writable, positive-zero
+`lastIndex`, the original prototype, all original flag getters and the original
+data property for `exec`. An unrecognized layout, possible match or other
+input uses the regular protocol. It reads global and Unicode mode from the
+observed flags string, avoiding a second observable read of `global`.
+The [replacement tests](../tests/regexp-replace.test.ts)
+cover reentrant coercion, recompilation, getters and frozen receivers under GC stress.
+
+## RegExp capture result ownership
+
+The [RegExp VM](../src/lib/runtime/regexp-vm.js) reuses private matching registers
+between searches. Its `execute(compiled, subject, start, sticky)` API returns
+successful capture bounds in an independently owned `Uint32Array`. The general
+matcher copies registers; the digit-capture specialization writes its scalar
+bounds directly into a fresh array. Internal consumers may retain that result
+across another successful or failed `execute` call; the new search must not
+overwrite its bounds. Slots 0/1 are unused, and `4294967295` marks a group that
+did not participate. This guarantee
+concerns results with captures, not identity of the shared empty capture buffer.
+
+The public `RegExp.exec` consumer materializes strings and, for `d`, index arrays
+from those bounds. For a mandatory literal prefix, one greedy captured `\d+`
+and a nonempty literal suffix starting with a non-digit, compilation records a
+specialized search shape. It excludes modifiers, `i/m/s/u/v`, alternatives,
+lookarounds, backreferences, lazy/bounded/optional captures and missing literals.
+The non-digit suffix makes backing up through digits unnecessary. After a rejected
+run, search skips prefix starts whose captures would reach the same suffix or start
+at the non-digit boundary. Prefixes that cross the boundary into a later run remain
+eligible. The specialized public path consumes per-call scalar bounds without
+an intermediate capture array or VM register preparation. The
+[native implementation](../src/runtime/regexp-digit-exec.ts) handles unnamed
+captures without `d`. It updates `lastIndex` before copying either string.
+The constructor installs `lastIndex` as the first own writable property node;
+its direct write checks that node and its attributes. A different node or a
+read-only property uses the ordinary strict setter. The native path creates
+every match property as an own data property, even when a prototype defines a
+setter. The subject, receiver, copied strings and result are rooted
+across allocation. Named captures and `d` use the VM's result materialization.
+Unsupported patterns retain the general matcher and its Pike fallback.
+
+Retained public results must remain stable across later calls,
+collection and input/`lastIndex` coercion that reenters `exec`. Private buffer reuse
+must preserve these independently observable values. The explicit native
+GC-stress [capture oracles](../tests/regexp-exec-captures.test.ts) check these
+ownership boundaries on the host target. They do not specify named index-pair
+identity (#742), cache eviction policy (#744), or a measured performance gain.
+The [ordinary-source VM checks](../tests/regexp-vm.test.ts) also compare specialized
+execution with Node and a forced general matcher, and verify that eligible public
+calls avoid VM preparation and capture-bound buffers. Hosted performance acceptance
+is tracked in the [capture report](../bench/regexp-capture/README.md).

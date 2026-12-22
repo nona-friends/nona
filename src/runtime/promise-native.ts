@@ -127,9 +127,10 @@ export function emitPromiseNative(b: RuntimeBuilder): void {
     // Nonzero while some realm tracks async contexts (async_hooks): every
     // reaction then runs in the prelude.
     b.data("rt.promiseTracking", new Uint8Array(8), ".data");
-    // Per realm: %Promise%, %Promise.prototype% and the original
-    // %Promise%[@@species] getter (__nonaPromiseConfigInternal).
-    b.data("rt.promiseRealm", new Uint8Array(48), ".data");
+    // The method guard needs the context state of this realm.
+    b.data("rt.promiseThenHasContext", new Uint8Array(8), ".data");
+    // Per realm: %Promise%, its prototype, species getter and original then.
+    b.data("rt.promiseRealm", new Uint8Array(64), ".data");
     // The shape epoch at which the nodes of %Promise.prototype%.constructor and
     // %Promise%[@@species] were found (none yet: all ones), then the nodes.
     const protect = new Uint8Array(24);
@@ -153,6 +154,7 @@ export function emitPromiseNative(b: RuntimeBuilder): void {
             a.store(slot(56), "r8");
             a.mov("rcx", L.size);
             a.call("rt.alloc");
+            a.countEvent("promise.allocation.standalone");
             a.mov("r10", HeapKind.object);
             a.store({ base: "rax", disp: H.kind - H.size }, "r10");
             a.mov("r10", PromiseKind);
@@ -295,6 +297,7 @@ export function emitPromiseNative(b: RuntimeBuilder): void {
         a.load("rax", { base: "rcx", disp: L.first });
         a.test("rax", "rax");
         a.jcc("e", noReactions);
+        a.countEvent("promise.queue.splice");
         a.load("r10", { base: "rcx", disp: L.first + 8 });
         a.load("rax", list(Q.queue + 16));
         a.test("rax", "rax");
@@ -343,6 +346,7 @@ export function emitPromiseNative(b: RuntimeBuilder): void {
             a.store({ base: "rdx", disp: O.kind }, "r10");
             a.load("r8", slot(48));
             const hidden = a.unique("hidden");
+            a.countEvent("promise.allocation.reactionTotal");
             a.mov("r10", 0);
             a.mov("r11", 0);
             a.load("rax", { base: "r8", disp: 16 });
@@ -350,6 +354,7 @@ export function emitPromiseNative(b: RuntimeBuilder): void {
             a.jcc("ne", hidden);
             a.load("r10", { base: "r8", disp: 24 });
             a.mov("r11", S.target);
+            a.countEvent("promise.allocation.derivedReaction");
             a.label(hidden);
             a.store({ base: "rdx", disp: O.prototype }, "r10");
             a.store({ base: "rdx", disp: L.state }, "r11");
@@ -390,6 +395,7 @@ export function emitPromiseNative(b: RuntimeBuilder): void {
             a.and("r9", S.kindMask);
             a.test("r9", "r9");
             a.jcc("ne", queued);
+            a.countEvent("promise.queue.pendingAppend");
             appendNode(
                 a,
                 (part) => ({ base: "r10", disp: L.first + part }),
@@ -406,6 +412,7 @@ export function emitPromiseNative(b: RuntimeBuilder): void {
             a.store({ base: "rdx", disp: L.source }, "rax");
             a.store({ base: "rdx", disp: L.source + 8 }, "rdx");
             a.label(queued);
+            a.countEvent("promise.queue.readyAppend");
             appendToList(a, Q.queue, "rdx");
             a.label(done);
             a.load("rcx", slot(40));
@@ -660,7 +667,20 @@ export function emitPromiseNative(b: RuntimeBuilder): void {
         a.label(done);
     });
 
-    // __nonaPromiseConfigInternal(Promise, prototype, speciesGetter) records
+    // A then method site has already checked the original callee and that
+    // contexts are untracked. Build the intrinsic's four Value arguments.
+    // Its rooted entry verifies the receiver and species before allocating.
+    b.fn("rt.promiseThenSite", 104, (a) => {
+        copyValue(a, slot(40), { base: "rdx" });
+        copyValue(a, slot(56), { base: "r8" });
+        copyValue(a, slot(72), { base: "r9" });
+        clearValues(a, "rsp", 88, 1);
+        a.mov("rdx", 4);
+        a.lea("r8", slot(40));
+        a.call("rt.promiseThenInternal.code");
+    });
+
+    // __nonaPromiseConfigInternal(Promise, prototype, speciesGetter, then) records
     // the realm's intrinsics; (tracking) whether reactions must run in the
     // prelude because async contexts are tracked.
     b.fn("rt.promiseConfigInternal.code", 40, (a) => {
@@ -679,11 +699,12 @@ export function emitPromiseNative(b: RuntimeBuilder): void {
         a.load("r10", { base: "r8", disp: 8 });
         a.label(flag);
         a.store({ rip: "rt.promiseTracking" }, "r10");
+        a.store({ rip: "rt.promiseThenHasContext" }, "r10");
         a.jmp(done);
         a.label(realm);
-        a.cmp("rdx", 3);
+        a.cmp("rdx", 4);
         failIf(a, "b", "rt.throwTypeError");
-        for (let i = 0; i < 6; i++) {
+        for (let i = 0; i < 8; i++) {
             a.load("rax", { base: "r8", disp: 8 * i });
             a.store({ rip: "rt.promiseRealm", addend: 8 * i }, "rax");
         }
@@ -732,6 +753,7 @@ function emitPromiseRunner(b: RuntimeBuilder): void {
             a.store(slot(40), "rcx");
             a.label(loop);
             popList(a, Q.queue, empty);
+            a.countEvent("promise.queue.dequeue");
             a.mov("rax", 5);
             a.store(slot(carrier), "rax");
             a.store(slot(carrier + 8), "r10");
@@ -804,6 +826,7 @@ function emitPromiseRunner(b: RuntimeBuilder): void {
             a.label(passThrough);
             copyValue(a, slot(result), slot(value));
             a.label(complete);
+            a.countEvent("promise.delivery.native");
             a.load("r10", slot(carrier + 8));
             clearValues(a, "r10", L.onFulfilled, 3);
             clearValues(a, "r10", L.source, 1);
@@ -830,11 +853,13 @@ function emitPromiseRunner(b: RuntimeBuilder): void {
             a.jmp(loop);
             // Resolving to an object looks up its then: the prelude does that.
             a.label(objectResult);
+            a.countEvent("promise.handoff.objectResult");
             copyValue(a, { base: "r10", disp: L.onFulfilled }, slot(result));
             a.load("rax", { base: "r10", disp: L.state });
             a.or("rax", S.result);
             a.store({ base: "r10", disp: L.state }, "rax");
             a.label(hand);
+            a.countEvent("promise.handoff.prelude");
             a.load("rcx", slot(40));
             copyValue(a, { base: "rcx" }, slot(carrier));
             a.jmp(done);

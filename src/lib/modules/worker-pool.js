@@ -16,10 +16,14 @@ const CHANGE = 5,
 const Bytes = Uint8Array;
 const integer = Number.isInteger;
 
-const requests = new Map();
-const getRequest = Map.prototype.get.bind(requests);
-const setRequest = Map.prototype.set.bind(requests);
-const forgetRequest = Map.prototype.delete.bind(requests);
+const MapConstructor = Map;
+const apply = Reflect.apply;
+const mapGet = Map.prototype.get;
+const mapSet = Map.prototype.set;
+const mapDelete = Map.prototype.delete;
+const mapForEach = Map.prototype.forEach;
+let requests = new MapConstructor();
+let retired = 0;
 const handles = new WeakMap();
 const getId = WeakMap.prototype.get.bind(handles);
 const setId = WeakMap.prototype.set.bind(handles);
@@ -81,7 +85,7 @@ function finishShutdown() {
 
 function run() {
     const id = readyId,
-        request = getRequest(id);
+        request = apply(mapGet, requests, [id]);
     readyId = 0;
     let bytes, error;
     let status;
@@ -102,8 +106,20 @@ function run() {
         native(TAKE, id, 1);
         error = allocationError;
     }
-    forgetRequest(id);
+    apply(mapDelete, requests, [id]);
     pending--;
+    // Native Map retains insertion records after delete. Copy live callbacks
+    // once per 64 completions (the maximum number of native descriptors).
+    if (++retired === 64) {
+        const live = new MapConstructor();
+        apply(mapForEach, requests, [
+            function (callback, generation) {
+                apply(mapSet, live, [generation, callback]);
+            },
+        ]);
+        requests = live;
+        retired = 0;
+    }
     completed++;
     if (status === -1) cancelled++;
     else if (error !== undefined) failed++;
@@ -145,7 +161,7 @@ export function submit(kind, bytes, callback, gated = false) {
         throw errorFor(id);
     }
     setId(handle, id);
-    setRequest(id, callback);
+    apply(mapSet, requests, [id, callback]);
     pending++;
     submitted++;
     return handle;

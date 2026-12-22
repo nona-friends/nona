@@ -1,6 +1,51 @@
 import copy
 import unittest
+from unittest.mock import patch
+import file_choice
 from file_choice_receipts import SCENARIOS, validate
+
+
+class FilterInput(unittest.TestCase):
+    def test_navigation_waits_for_popup_and_selection_is_observed(self):
+        for wanted in ["Models", "Text MIME"]:
+            calls, now = [], [0.0]
+            root, combo = object(), object()
+            scope = (object(), "chooser", "dialog")
+            def find(tree, name, role=None, **kwargs):
+                self.assertIs(tree, root)
+                self.assertEqual(kwargs["pid"], 42)
+                self.assertEqual(kwargs["within"], scope)
+                if role == "combo box" and name == "Images": return combo
+                if role is None:
+                    self.assertEqual(kwargs["required_state"], 99)
+                    return object() if now[0] >= 0.1 else None
+                if role == "combo box" and name == wanted:
+                    return combo if now[0] >= 0.2 and calls[-1] == "Return" else None
+                return None
+            def key(name):
+                self.assertGreaterEqual(now[0], 0.1, "navigation raced popup mapping")
+                calls.append(name)
+            def click(label, node):
+                self.assertEqual(label, "Images")
+                self.assertIs(node, combo)
+                calls.append("click")
+            with patch.object(file_choice, "find", find), \
+                 patch.object(file_choice.time, "monotonic", lambda: now[0]), \
+                 patch.object(file_choice.time, "sleep", lambda seconds: now.__setitem__(0, now[0]+seconds)):
+                selected = file_choice.select_chooser_filter(root, 42, scope, wanted, click, key, 99)
+            self.assertEqual(selected, wanted)
+            self.assertGreaterEqual(now[0], 0.2, "requested selection was treated as observed")
+            self.assertEqual(calls, ["click", "Home", "Down", "Return"] if wanted == "Models" else ["click", "End", "Return"])
+
+    def test_requested_filter_cannot_replace_a_missing_selection(self):
+        now = [0.0]
+        def find(root, name, role=None, **kwargs):
+            return None if name == "Text MIME" and role == "combo box" else object()
+        with patch.object(file_choice, "find", find), \
+             patch.object(file_choice.time, "sleep", lambda seconds: now.__setitem__(0, now[0]+16)), \
+             patch.object(file_choice.time, "monotonic", lambda: now[0]):
+            with self.assertRaisesRegex(AssertionError, "selected chooser filter Text MIME"):
+                file_choice.select_chooser_filter(None, 42, None, "Text MIME", lambda *args: None, lambda key: None, 99)
 
 
 def receipt(scenario="matching",backend="x11",scale=1,gc=False):

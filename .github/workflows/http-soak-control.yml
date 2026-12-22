@@ -51,7 +51,7 @@ jobs:
                   import { createHash } from "node:crypto";
                   import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
                   import { resolve } from "node:path";
-                  const response = await fetch("https://raw.githubusercontent.com/40oleg/nona/ab5ea083d793e0a665fde8b0a4b33bc1fa67208e/scripts/http-soak.mjs", {
+                  const response = await fetch("https://raw.githubusercontent.com/nona-friends/nona/ab5ea083d793e0a665fde8b0a4b33bc1fa67208e/scripts/http-soak.mjs", {
                       redirect: "error",
                       signal: AbortSignal.timeout(20000),
                   });

@@ -392,6 +392,7 @@ export function requireHosted(host) {
 export function admitEvent({
     name,
     repository,
+    repositoryId,
     owner,
     ref,
     sha,
@@ -401,8 +402,9 @@ export function admitEvent({
     candidateBlob,
     pairs = "2",
 }) {
-    assert.equal(repository, "40oleg/nona");
-    assert.equal(owner, "40oleg");
+    assert.equal(repository, "nona-friends/nona");
+    assert.equal(repositoryId, "1386264067");
+    assert.equal(owner, "nona-friends");
     assert.match(candidate, /^[0-9a-f]{40}$/);
     assert.match(candidateBlob, /^[0-9a-f]{40}$/);
     assert.notEqual(candidate, BASELINE);
@@ -1004,6 +1006,7 @@ async function main(args) {
         report.admission = admitEvent({
             name: process.env.GITHUB_EVENT_NAME,
             repository: process.env.GITHUB_REPOSITORY,
+            repositoryId: process.env.GITHUB_REPOSITORY_ID,
             owner: process.env.GITHUB_REPOSITORY_OWNER,
             ref: process.env.GITHUB_REF,
             sha: process.env.GITHUB_SHA,
@@ -1325,6 +1328,7 @@ if (
         const admission = admitEvent({
             name: process.env.GITHUB_EVENT_NAME,
             repository: process.env.GITHUB_REPOSITORY,
+            repositoryId: process.env.GITHUB_REPOSITORY_ID,
             owner: process.env.GITHUB_REPOSITORY_OWNER,
             ref: process.env.GITHUB_REF,
             sha: process.env.GITHUB_SHA,

@@ -190,7 +190,8 @@ export function requireHosted() {
     assert.equal(process.platform, "win32");
     assert.equal(process.arch, "x64");
     assert.equal(process.version, "v26.9.0");
-    assert.equal(process.env.GITHUB_REPOSITORY, "40oleg/nona");
+    assert.equal(process.env.GITHUB_REPOSITORY, "nona-friends/nona");
+    assert.equal(process.env.GITHUB_REPOSITORY_ID, "1386264067");
 }
 const json = (dir, name, value) => {
     writeFileSync(
@@ -532,7 +533,7 @@ export function decodeCapture(bytes, metadata = false) {
 }
 async function api(endpoint) {
     const response = await fetch(
-        `https://api.github.com/repos/40oleg/nona/${endpoint}`,
+        `https://api.github.com/repos/nona-friends/nona/${endpoint}`,
         {
             headers: {
                 Authorization: `Bearer ${process.env.GH_TOKEN}`,
