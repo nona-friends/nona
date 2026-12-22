@@ -1,5 +1,9 @@
 # Nona documentation
 
+The [string profiling experiment](string-profiling-714.md) defines isolated
+Lodash/Marked workloads, independent diagnostic builds, a bounded ASCII casing
+candidate and the hosted evidence still required for #714's acceptance.
+
 The [virtual GUI reference](gui-virtual.md) documents bounded lists, log batches,
 SQL cells, stable row identity, navigation and validation (#699).
 
@@ -63,6 +67,11 @@ paired hosted protocol, complete output verification, buffer experiment and
 pending scale-1 results for #718, including the workflow activation blocker.
 
 The [HTTP and HTTPS drain verification record](issue-615-verification.md) documents the drain propagation repair, reproduced partial-send failure, focused local evidence and pending hosted acceptance for #615.
+
+The [GC profiling contract](gc-profiling.md) defines opt-in collection events,
+phase boundaries, byte accounting, bounded capture and offline pause reports.
+The [dated hosted GC comparison record](gc-profile-bench-2026-12-16.md) reports
+paired overhead, executable sizes, HTTP stability and sampling limitations.
 
 The [native GC diagnosis record](native-gc-diagnosis-646.md) documents scoped native execution diagnosis, retained failure evidence and a candidate lookup optimization for #646. Full hosted acceptance remains pending; the evidence does not establish a universal cause or a released fix.
 

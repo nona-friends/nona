@@ -1,0 +1,71 @@
+name: HTTP receive deadline comparison
+on:
+    pull_request:
+        paths:
+            - "src/lib/modules/http.js"
+            - "src/lib/modules/native.js"
+            - "src/lib/runtime/timers.js"
+            - "src/lib/runtime/network.js"
+            - "tests/http-timeouts.test.ts"
+            - "scripts/http-timeouts-benchmark.mjs"
+            - ".github/workflows/http-timeouts-benchmark.yml"
+    workflow_dispatch:
+        inputs:
+            candidate:
+                description: Exact candidate commit (40 hex characters)
+                required: true
+                type: string
+permissions:
+    contents: read
+concurrency:
+    group: http-timeouts-${{ github.head_ref || github.ref }}
+    cancel-in-progress: true
+jobs:
+    comparison:
+        if: github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci')
+        runs-on: ${{ matrix.runner }}
+        timeout-minutes: 20
+        strategy:
+            max-parallel: 1
+            fail-fast: false
+            matrix:
+                runner: [ubuntu-24.04, windows-latest]
+        env:
+            BASELINE: 9446dc5ebfe888dfe67a9a26fe319f6454679c32
+            CANDIDATE: ${{ github.event.pull_request.head.sha || inputs.candidate }}
+        steps:
+            - uses: actions/checkout@v4
+              with:
+                  ref: ${{ env.CANDIDATE }}
+                  persist-credentials: false
+            - uses: actions/setup-node@v4
+              with:
+                  node-version: "26.9.0"
+            - name: Verify hosted runner and candidate pin
+              shell: pwsh
+              run: |
+                  if ('${{ runner.environment }}' -ne 'github-hosted') { throw 'hosted runner required' }
+                  if ($env:CANDIDATE -notmatch '^[a-f0-9]{40}$') { throw 'exact candidate SHA required' }
+                  if ((git rev-parse HEAD) -ne $env:CANDIDATE) { throw 'candidate checkout mismatch' }
+            - uses: actions/checkout@v4
+              with:
+                  ref: ${{ env.BASELINE }}
+                  path: work/http-726-baseline
+                  persist-credentials: false
+            - name: Build baseline
+              working-directory: work/http-726-baseline
+              run: npm ci && npm run build
+            - name: Baseline measurement with candidate fixture
+              run: node scripts/http-timeouts-benchmark.mjs --root work/http-726-baseline --phase baseline
+            - name: Build candidate
+              run: npm ci && npm run build
+            - name: Candidate measurement on the same runner
+              run: node scripts/http-timeouts-benchmark.mjs --phase candidate
+            - name: Retain raw samples, source and cleanup/error observations
+              if: always()
+              uses: actions/upload-artifact@v4
+              with:
+                  name: http-726-${{ matrix.runner }}-${{ env.CANDIDATE }}
+                  path: work/http-726/benchmark
+                  if-no-files-found: error
+                  retention-days: 30

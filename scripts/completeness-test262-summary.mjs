@@ -80,7 +80,7 @@ if (
                 "Usage: node scripts/completeness-test262-summary.mjs <pinned-test262-checkout> <reports-directory> <output.json>",
             );
         const pin = readFileSync(
-            new URL("./test262-smoke.mjs", import.meta.url),
+            new URL("./test262-filtered.mjs", import.meta.url),
             "utf8",
         ).match(/const PIN = "([0-9a-f]+)"/)[1];
         const git = (...args) =>

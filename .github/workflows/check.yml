@@ -1,7 +1,7 @@
 name: check
 env:
     NODE_VERSION: "26.9.0"
-    # tc39/test262 revision; scripts/test262-smoke.mjs pins the same one.
+    # tc39/test262 revision; scripts/test262-filtered.mjs pins the same one.
     TEST262_REF: 7ab7fafa0003f73fc85c1b95d88094d33f7eb8bd
 on:
     # Branch pushes are checked by their pull request; a second push run in the

@@ -26,6 +26,9 @@ on:
             - "tests/call-stats.test.ts"
             - "tests/call-stats-conditional.test.ts"
             - "scripts/test262-smoke.mjs"
+            - "scripts/test262-filtered.mjs"
+            - "scripts/test262-host.mjs"
+            - "scripts/semantic-replay/cleanup.mjs"
             - "bench/promise.mjs"
             - "bench/promise-compare.mjs"
             - "tests/promise-compare.test.mjs"
@@ -41,16 +44,20 @@ jobs:
         if: ${{ github.event_name != 'workflow_dispatch' || !inputs.compare_candidate }}
         strategy:
             fail-fast: false
-            max-parallel: 1
+            # Each OS validates independently on its own hosted VM.
+            max-parallel: 2
             matrix:
                 os: [ubuntu-24.04, windows-latest]
         runs-on: ${{ matrix.os }}
-        timeout-minutes: 180
+        # Retain the entire GC-stress suite when a hosted runner is slow.
+        timeout-minutes: 240
         env:
             # Explicitly defeat any inherited opt-out as well as shard policy.
             NONA_GC_STRESS: "on"
             TEST262_REF: 7ab7fafa0003f73fc85c1b95d88094d33f7eb8bd
-            TEST262_JOBS: "1"
+            # The complete Test262 groups use isolated workers on hosted VMs,
+            # matching the regular hosted Windows Promise validation.
+            TEST262_JOBS: "4"
             TEST262_RUN_ASYNC: "1"
             TEST262_GC_STRESS: "1"
             TEST262_DELETE_BINARIES: "1"

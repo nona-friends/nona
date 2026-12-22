@@ -1,4 +1,5 @@
 import { partition } from "./ci-test262.mjs";
+import { removeOwnedImage } from "./semantic-replay/cleanup.mjs";
 import { spawnSync } from "node:child_process";
 import {
     readFileSync,
@@ -210,7 +211,7 @@ function hasExcludedFeature(path) {
             .map((value) => value.trim()) || [];
     return excludeFeatures.some((value) => features.includes(value));
 }
-function runCase(path) {
+async function runCase(path) {
     // Windows Git may rewrite checkout line endings. Tests of source text must
     // use the pinned blob so their intended CR, LF, and CRLF bytes survive.
     const blob = path.includes("line-terminator-normalisation-")
@@ -361,7 +362,10 @@ function runCase(path) {
         if (run.error?.code !== "ETXTBSY") break;
         Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);
     }
-    if (deleteBinaries) rmSync(exe, { force: true });
+    if (deleteBinaries)
+        await removeOwnedImage(exe, {
+            unlink: (image) => rmSync(image, { force: true }),
+        });
     const completions = asyncCase
         ? (run.stdout?.match(/Test262:AsyncTestComplete/g)?.length ?? 0)
         : 0;
@@ -383,9 +387,9 @@ function runCase(path) {
     };
 }
 // A compiler crash is reported as that test's failure instead of aborting the run.
-function safeRunCase(path) {
+async function safeRunCase(path) {
     try {
-        return runCase(path);
+        return await runCase(path);
     } catch (error) {
         return {
             path,
@@ -397,7 +401,7 @@ function safeRunCase(path) {
 }
 if (!isMainThread) {
     for (const path of workerData.paths)
-        parentPort.postMessage(safeRunCase(path));
+        parentPort.postMessage(await safeRunCase(path));
 } else {
     const selected = (
         group
@@ -441,13 +445,14 @@ if (!isMainThread) {
             appendFileSync(progressPath, JSON.stringify(result) + "\n");
     };
     let results;
-    if (jobs === 1 || paths.length < 2)
-        results = paths.map((path) => {
-            const result = safeRunCase(path);
+    if (jobs === 1 || paths.length < 2) {
+        results = [];
+        for (const path of paths) {
+            const result = await safeRunCase(path);
             record(result);
-            return result;
-        });
-    else {
+            results.push(result);
+        }
+    } else {
         const received = new Map();
         const activeJobs = Math.min(jobs, paths.length);
         const batches = Array.from({ length: activeJobs }, () => []);

@@ -53,9 +53,11 @@ def logs(start=0, count=120):
 def json_lines(path):
     result = []
     if path.exists():
-        for line in path.read_text(encoding="utf-8").splitlines():
-            try: result.append(json.loads(line))
-            except json.JSONDecodeError: pass  # final write may still be in flight
+        # A clipboard peer can append a multi-megabyte JSON record while we
+        # poll it. Decode only newline-terminated records: the last bytes may
+        # split a UTF-8 character or precede the final newline.
+        for line in path.read_bytes().split(b"\n")[:-1]:
+            result.append(json.loads(line.decode("utf-8")))
     return result
 
 

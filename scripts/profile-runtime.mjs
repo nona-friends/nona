@@ -3,6 +3,7 @@
 //
 //   node scripts/profile-runtime.mjs <program.js|.mjs> [--scale 0.1] [--top 30]
 //        [--json out.json] [--cwd directory] [--group]
+//        [--compiler dist/cli.js] [--timeout seconds] [--max-trace-mb MiB]
 //
 // Linux x64 host only; needs `qemu-x86_64` (or qemu-x86_64-static) from
 // qemu-user, `objdump` from binutils and a built compiler (dist/). The program
@@ -48,6 +49,18 @@ const top = Number(option("--top", "30"));
 const json = option("--json", undefined);
 const group = flag("--group");
 const cwdOption = option("--cwd", undefined);
+const compiler = resolve(option("--compiler", join(root, "dist", "cli.js")));
+const timeout = Number(option("--timeout", "0"));
+const maxTraceMb = Number(option("--max-trace-mb", "0"));
+if (
+    !Number.isFinite(timeout) ||
+    timeout < 0 ||
+    !Number.isFinite(maxTraceMb) ||
+    maxTraceMb < 0
+)
+    throw new Error(
+        "Profile resource bounds must be nonnegative finite numbers",
+    );
 if (!args[0]) {
     console.error(
         "usage: node scripts/profile-runtime.mjs <program> [--scale s] [--top n] [--json file] [--cwd dir] [--group]",
@@ -91,15 +104,7 @@ try {
     const map = executable + ".map.json";
     const build = spawnSync(
         process.execPath,
-        [
-            join(root, "dist", "cli.js"),
-            "build",
-            program,
-            "-o",
-            executable,
-            "--target",
-            "linux-x64",
-        ],
+        [compiler, "build", program, "-o", executable, "--target", "linux-x64"],
         { encoding: "utf8", env: { ...process.env, NONA_ELF_MAP: map }, cwd },
     );
     if (build.status !== 0)
@@ -207,19 +212,28 @@ try {
     // instructions. (A pipe would avoid the file, but QEMU's small log
     // writes make it several times slower.)
     const log = join(directory, "trace.log");
+    const traceBytes = Math.floor(maxTraceMb * 1024 * 1024);
+    const qemuArgs = ["-d", "in_asm,exec,nochain", "-D", log, executable];
+    // prlimit execs QEMU directly, so spawnSync's timeout kills the trace
+    // producer itself. A file-size limit bounds disk use independently.
     const run = spawnSync(
-        qemu,
-        ["-d", "in_asm,exec,nochain", "-D", log, executable],
+        traceBytes ? "prlimit" : qemu,
+        traceBytes
+            ? [`--fsize=${traceBytes}:${traceBytes}`, "--", qemu, ...qemuArgs]
+            : qemuArgs,
         {
             cwd,
             env: { ...process.env, SCALE: scale },
             stdio: ["ignore", "ignore", "pipe"],
             encoding: "utf8",
             maxBuffer: 1 << 28,
+            ...(timeout ? { timeout: Math.ceil(timeout * 1000) } : {}),
         },
     );
     if (run.status !== 0)
-        throw new Error(`run failed (status ${run.status}):\n${run.stderr}`);
+        throw new Error(
+            `run failed (status ${run.status}, signal ${run.signal}, error ${run.error?.message ?? "none"}):\n${run.stderr}`,
+        );
 
     const blocks = new Map(); // start address -> instructions in the block
     const executions = new Map(); // start address -> times executed

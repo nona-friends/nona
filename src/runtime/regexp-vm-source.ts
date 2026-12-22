@@ -115,5 +115,5 @@ export function fullRegexpVmPrelude(link: RegExpLink): string {
 }
 
 const regexpVmPreludeTemplate =
-    'var __nonaRegexpVm=function(re,input,start,sticky,pattern,flags){"use strict";if(__nonaRegexpVm.core===undefined)__nonaRegexpVm.core=@@CORE@@' +
+    'var __nonaRegexpVm=function(re,input,start,sticky,pattern,flags,testOnly){"use strict";if(__nonaRegexpVm.core===undefined)__nonaRegexpVm.core=@@CORE@@' +
     runtimeRegexpVmPrelude;

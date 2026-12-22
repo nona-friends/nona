@@ -156,8 +156,12 @@ separate columns. Site IDs are local to a build; numeric suffixes must not be us
 to join sites across compilers. Partial receipts fail instead of producing a report.
 
 The [`call-benchmark` workflow](../.github/workflows/call-benchmark.yml) runs the
-matrix on GitHub-hosted Ubuntu x64 and Windows x64, with `max-parallel: 1` and
-Node 26.9.0. Linux additionally collects traces using the current reader and trace
+matrix concurrently on separate GitHub-hosted Ubuntu x64 and Windows x64 runners with
+Node 26.9.0. Each host retains 30 fresh-process runs and 12 builds per cache
+condition for each revision and case. Both sample counts balance which revision
+runs first. Measurements on each host remain serial. All cases, including Node
+controls, use the same regression criteria as before.
+Linux additionally collects traces using the current reader and trace
 runner for both compilers, leaving baseline compiler sources unchanged. Timing
 comparison runs before tracing, and both diagnostic passes run independently even
 when the comparison or the other pass fails. It uploads raw evidence for
@@ -329,6 +333,26 @@ successful paired same-machine baseline/candidate measurements and hosted
 artifact links; local smoke results establish accounting only.
 
 ## The report (`report.mjs`)
+
+The opt-in [string profiling experiment](../docs/string-profiling-714.md) (#714)
+separates Lodash helpers and Marked lexing/prebuilt-token rendering, retains the
+unchanged originals and plain-string `replaceAll`, and compares complete values
+with Node. Its [scoped branch-push workflow](../.github/workflows/string-profile.yml) runs
+the pinned baseline, candidate and Node 26.9.0 on one hosted Linux x64 runner at `SCALE=1`,
+with one process warm-up and ten samples. Artifacts retain medians/spread, RSS,
+checksums, full receipts, separate native/source counters and QEMU profiles for
+both compilers. The comparison records RSS/allocation deltas and tests the 10×
+target against the unchanged original Lodash strings phase.
+Hosted measurements and measured priorities await publication of the push trigger; the
+focused report documents the evidence gap, source/library pins and raw links.
+
+```sh
+# Hosted only, after building the pinned baseline in ../baseline:
+node bench/real/fetch.mjs
+node scripts/string-profile.mjs --baseline-root ../baseline --out work/string-profile --runs 10
+# Targeted local validation, after npm run build:
+node --test --test-concurrency=1 dist/tests/string-profile.test.js dist/tests/suites.test.js
+```
 
 ```
 npm run build
@@ -774,6 +798,28 @@ baseline, and no crashes or failed requests occur. See `docs/network.md` for
 details and the GitHub Actions workflow in `.github/workflows/http-soak.yml`.
 
 ## Profiling
+
+The opt-in [hosted GC comparison](../docs/gc-profile-bench-2026-12-16.md) (#722)
+uses `scripts/gc-profile-bench.mjs` and the `GC profile evidence` workflow for
+`09_gc.js`, json-big and sustained HTTP. Three interleaved arms compare prechange
+diagnostics-off, current off and current on builds using identical workload
+sources/settings. Raw profiles, process receipts, hashes, paired overhead and
+disabled-size deltas are uploaded even on failure; numerical results remain
+pending until a successful hosted run is published. Both `full-ci` and `gc-stress`
+must be present before the PR-triggering push. The driver refuses local or
+self-hosted measurement runs. Local checks use only small fixtures:
+
+```sh
+npm run build
+node --test --test-concurrency=1 dist/tests/gc-profile-bench.test.js dist/tests/suites.test.js scripts/http-soak.test.mjs scripts/http-soak-completion.test.mjs
+```
+
+HTTP profiling reuses the soak's content/health checks and merged post-warm-up
+latency histograms. `NONA_SOAK_SEED=722` enables per-worker deterministic route/body
+streams; `NONA_SOAK_CONTROLLED_EXIT=1` enables the off-path shutdown endpoint after
+load/settle, allowing the exit hook to flush diagnostics before cleanup. These
+options apply to all comparison arms. A missing/truncated profile fails the run;
+bounded startup sampling is always labelled and cannot establish full-run survival.
 
 `node scripts/profile-runtime.mjs <script> [--scale s] [--group]` runs a script compiled for Linux x64 under QEMU's execution trace and prints how many instructions each runtime routine and compiled function executed (Linux x64 host; needs `qemu-user` and `binutils`). The trace takes about 20 bytes per instruction, so keep profiled runs to a few hundred million instructions. [docs/simd.md](../docs/simd.md) describes the method and shows results.
 
