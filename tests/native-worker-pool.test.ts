@@ -121,6 +121,7 @@ const waiting = submit(1, bytes(), cancelled, true);
 await running(one);
 await running(two);
 check(state(waiting) === 1 && stats().threads === 2, 'pool exceeded worker count');
+check(stats().queued === 1 && stats().running === 2, 'wrong queue depth');
 check(cancel(one), 'running cancellation lost');
 const closing = shutdown(true);
 check(shutdown() === closing, 'shutdown is not idempotent');
@@ -165,6 +166,69 @@ process.once('beforeExit', () => {
 });
 `),
             "first\nlast\n",
+        );
+    },
+);
+
+test(
+    "native pool races cancellations against publication across descriptor reuse",
+    { skip: !nativeSupported },
+    (t) => {
+        const result = runPool(`
+configure(3, 4);
+let slowCalls = 0, callbacks = 0, wins = 0;
+const payload = new Uint8Array(1024);
+const slow = submit(1, payload, (error, result) => {
+    check(!error && result.length === payload.length, 'slow request lost');
+    slowCalls++;
+}, true);
+await running(slow);
+async function race(i) {
+    let finish;
+    const done = new Promise(resolve => { finish = resolve; });
+    let cancelled = false, delivered = false;
+    payload[0] = i;
+    const job = submit(1, payload, (error, result) => {
+        check(!delivered, 'duplicate callback');
+        delivered = true;
+        if (cancelled) {
+            check(error.code === 'ERR_NATIVE_POOL_CANCELLED' && result === undefined, 'cancel lost');
+        } else {
+            check(!error && result[0] === 255 - i && result[1023] === 255, 'corrupt completion');
+        }
+        callbacks++;
+        finish();
+    }, true);
+    await running(job);
+    check(release(job), 'gate did not release');
+    if (i % 3 !== 0) cancelled = cancel(job);
+    if (cancelled) wins++;
+    await done;
+    check(state(job) === 0 && !cancel(job), 'stale descriptor');
+}
+const start = performance.now();
+await new Promise(resolve => setTimeout(resolve, 2));
+const elapsed = performance.now() - start;
+for (let i = 0; i < 128; i += 2) {
+    await Promise.all([race(i), race(i + 1)]);
+    const live = stats();
+    check(slowCalls === 0 && live.pending === 1 && live.running === 1, 'wrong live jobs');
+    check(live.payloadBytes === 1024 && live.queued === 0 && live.ready === 0, 'payload leak');
+}
+check(release(slow), 'lost original handle');
+await shutdown();
+await turn();
+const end = stats();
+check(end.cancelled === wins && end.submitted === 129 && end.completed === 129, 'totals');
+console.log(slowCalls, callbacks, end.threads, end.running, end.queued, end.ready, end.pending, end.payloadBytes);
+console.log(elapsed, wins);
+`);
+        const [summary, metrics] = result.trim().split("\n");
+        assert.equal(summary, "1 128 0 0 0 0 0 0");
+        const [latency, cancellations] = metrics!.split(" ").map(Number);
+        assert.ok(Number.isFinite(latency) && latency! >= 0);
+        t.diagnostic(
+            `2 ms timer observed after ${latency} ms, ${cancellations} cancellation wins in 128 jobs`,
         );
     },
 );

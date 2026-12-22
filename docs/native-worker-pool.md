@@ -49,7 +49,13 @@ result to managed storage, releases native ownership and calls
 through `error.nativeStatus`. Outstanding jobs keep the event loop alive
 through dispatch. `stats()` reports started, unjoined worker and descriptor counts and
 the event-loop totals for accepted, completed, failed, cancelled and rejected
-submissions.
+submissions. The same locked snapshot includes `payloadBytes`, the sum of
+the actual input view lengths for queued, running and undelivered jobs.
+Divide by `pending` when nonzero for mean native payload per admitted job.
+This excludes descriptor storage, thread stacks and managed callback data.
+The native race test retains one 1 KiB job across 128 short operations,
+reports the observed delay of a 2 ms timer, and checks that all descriptor,
+payload and thread counts reach zero after shutdown.
 
 `shutdown()` closes admission and returns a promise that settles after
 accepted work and its callbacks drain and native thread resources are joined

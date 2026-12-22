@@ -1,6 +1,5 @@
 // Internal provider for native filesystem, DNS and compression adapters.
 const native = __nonaWorkerPool;
-delete globalThis.__nonaWorkerPool;
 const registerPoller = __nonaIoLoop;
 
 const CONFIGURE = 0,
@@ -15,6 +14,7 @@ const CHANGE = 5,
     SNAPSHOT = 9;
 const Bytes = Uint8Array;
 const integer = Number.isInteger;
+const floor = Math.floor;
 
 const MapConstructor = Map;
 const apply = Reflect.apply;
@@ -187,10 +187,11 @@ export function state(handle) {
 export function stats() {
     const snapshot = native(SNAPSHOT);
     return {
-        queued: snapshot & 255,
-        running: (snapshot >>> 8) & 255,
-        ready: (snapshot >>> 16) & 255,
-        threads: snapshot >>> 24,
+        queued: snapshot & 127,
+        running: (snapshot >>> 7) & 127,
+        ready: (snapshot >>> 14) & 127,
+        threads: (snapshot >>> 21) & 31,
+        payloadBytes: floor(snapshot / 0x4000000),
         submitted: submitted,
         completed: completed,
         cancelled: cancelled,

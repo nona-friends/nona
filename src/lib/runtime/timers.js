@@ -16,6 +16,7 @@ __nonaPromiseDrainJobs = (function (fullDrain) {
     delete globalThis.__nonaHostNow;
     delete globalThis.__nonaHostWait;
     var defineProperty = Object.defineProperty,
+        hasOwn = Object.prototype.hasOwnProperty,
         reflectApply = Reflect.apply,
         floor = Math.floor,
         ceil = Math.ceil,
@@ -690,8 +691,13 @@ __nonaPromiseDrainJobs = (function (fullDrain) {
                 __nonaRegexpVm.hasPendingIO()
             );
         if (finished)
-            for (var i = 0; i < pollers.length; i++)
-                if (typeof pollers[i].close === "function") pollers[i].close();
+            for (var i = 0; i < pollers.length; i++) {
+                var poller = pollers[i];
+                if (!reflectApply(hasOwn, poller, ["close"])) continue;
+                var close = poller.close;
+                if (typeof close === "function")
+                    reflectApply(close, poller, []);
+            }
         return finished;
     }
     return function eventLoop() {

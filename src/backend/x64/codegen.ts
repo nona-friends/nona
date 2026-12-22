@@ -560,7 +560,9 @@ function generateImage(
                                 __nonaGuiPackLines: "gui.packLines",
                                 __nonaGuiWriteRecord: "gui.writeRecord",
                             }
-                          : undefined,
+                          : path === "nona:internal/worker-pool"
+                            ? { __nonaWorkerPool: "workerPool.builtin" }
+                            : undefined,
             },
             fn,
         );
@@ -839,7 +841,6 @@ function generateImage(
         fragments.push(...helpers.fragments);
         functions.push(...helpers.functions);
         runtime.imports.push(...helpers.imports);
-        hostGlobal("__nonaWorkerPool", "workerPool.builtin", 4);
     }
     if (hasPrelude && linked.includes("timers")) {
         // Event-loop primitives, captured and removed from the global object by the timer prelude.

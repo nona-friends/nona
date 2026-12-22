@@ -138,7 +138,11 @@
         },
         "async": {
             "description": "Async functions (Linux check job and native loader jobs).",
-            "files": ["async", "native-worker-pool"]
+            "files": [
+                "async",
+                "native-worker-pool",
+                "native-worker-pool-privacy"
+            ]
         },
         "core-runtime": {
             "description": "Math, numbers, GC, generators, promises and atomics (native loader jobs).",

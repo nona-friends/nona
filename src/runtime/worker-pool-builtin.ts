@@ -1,4 +1,5 @@
 import { RuntimeBuilder, slot } from "./abi.js";
+import { emitNativeFunction } from "./function-builtin.js";
 import {
     ArrayBufferKind,
     ArrayBufferLayout as B,
@@ -14,8 +15,8 @@ import {
     workerThreadLimit,
 } from "./worker-pool.js";
 
-// Only the internal JS event-loop module uses these commands. Keep the
-// numeric bridge checked even if it is called before that module captures it.
+// Only the internal worker-pool module captures this callable. Validate the
+// commands and borrowed views before entering the native pool.
 const commands = [
     "configure",
     "submit",
@@ -32,7 +33,8 @@ const commands = [
 export function workerPoolHelpers(linux: boolean): RuntimeBuilder {
     const b = new RuntimeBuilder();
     emitWorkerPoolCore(b, linux);
-    b.fn(poolSymbol("builtin"), 88, (a) => {
+    emitNativeFunction(b, poolSymbol("builtin"), "__nonaWorkerPool", 4);
+    b.fn(poolSymbol("builtin.code"), 88, (a) => {
         a.store(slot(40), "rcx");
         const invalid = a.unique("invalid"),
             done = a.unique("done"),

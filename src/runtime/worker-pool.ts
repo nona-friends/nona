@@ -728,19 +728,26 @@ function emitControl(b: RuntimeBuilder): void {
         unlock(a);
     });
     b.fn(poolSymbol("snapshot"), 40, (a) => {
+        // One exact JS number: three 7-bit counts (<=64), 5 thread bits
+        // (<=16), then 27 bits for payload bytes (<=64 * 1 MiB).
         const loop = a.unique("loop"),
             skip = a.unique("skip");
         lock(a);
         a.load("rax", memory("threads"));
-        a.shl("rax", 24);
+        a.shl("rax", 21);
         a.lea("r10", memory("jobs"));
         a.load("r8", memory("capacity"));
         a.label(loop);
         a.load("rcx", { base: "r10", disp: J.state });
         a.test("rcx", "rcx");
         a.jcc("e", skip);
+        a.load("rdx", { base: "r10", disp: J.length });
+        a.shl("rdx", 26);
+        a.add("rax", "rdx");
         a.sub("rcx", 1);
+        a.mov("rdx", "rcx");
         a.shl("rcx", 3);
+        a.sub("rcx", "rdx"); // (state - 1) * 7
         a.mov("rdx", 1);
         a.shl("rdx", "cl");
         a.add("rax", "rdx");
