@@ -1,7 +1,7 @@
 import type { Assembler, Mem, Reg, Xmm } from "./assembler.js";
 import type { Operation } from "../../ir/model.js";
 import { ObjectLayout as O } from "../../runtime/object-layout.js";
-import { ElementsLayout } from "../../runtime/array-elements.js";
+import { ElementsLayout, HoleTag } from "../../runtime/array-elements.js";
 import {
     ArrayBufferLayout,
     TypedArrayKind,
@@ -26,6 +26,22 @@ type SetPropertyOp = Extract<Operation, { kind: "setProperty" }>;
 // inline typed array test would only add size and a miss before every call.
 const programCode = (fnId: string) => !fnId.startsWith("js.regexpVm.");
 
+// A numeric key must round-trip exactly. The following unsigned bounds
+// comparison rejects negative integers and the out-of-range sentinel.
+function checkedIndex(s: SiteEmitter, key: number, slow: string) {
+    const { a } = s,
+        integer = s.integerKey?.(key);
+    if (integer) a.mov("rax", integer);
+    else {
+        a.movsd("xmm0", s.payload(key));
+        a.cvttsd2si("rax", "xmm0");
+        a.cvtsi2sd("xmm1", "rax");
+        a.ucomisd("xmm0", "xmm1");
+        a.jcc("ne", slow);
+        a.jcc("p", slow);
+    }
+}
+
 /**
  * The inline part of an element site with a Number key (#240), as the typed
  * array path of rt.elementGet / rt.elementSet (array-elements.ts): a typed
@@ -41,6 +57,7 @@ function typedElement(
     object: number,
     key: number,
     slow: string | undefined,
+    ordinary?: string,
 ): void {
     const { a } = s,
         integer = s.integerKey?.(key);
@@ -68,7 +85,7 @@ function typedElement(
     a.load("r10", s.payload(object));
     a.load("rax", { base: "r10", disp: O.kind });
     a.cmp("rax", TypedArrayKind);
-    a.jcc("ne", slow);
+    a.jcc("ne", ordinary ?? slow);
     a.load("r11", { base: "r10", disp: TypedArrayLayout.buffer });
     a.load("rax", { base: "r11", disp: ArrayBufferLayout.maxByteLength });
     a.test("rax", "rax");
@@ -76,15 +93,7 @@ function typedElement(
     a.load("rax", { base: "r11", disp: ArrayBufferLayout.detached });
     a.test("rax", "rax");
     a.jcc("ne", slow);
-    if (integer) a.mov("rax", integer);
-    else {
-        a.movsd("xmm0", s.payload(key));
-        a.cvttsd2si("rax", "xmm0");
-        a.cvtsi2sd("xmm1", "rax");
-        a.ucomisd("xmm0", "xmm1");
-        a.jcc("ne", slow);
-        a.jcc("p", slow);
-    }
+    checkedIndex(s, key, slow);
     a.load("r9", { base: "r10", disp: TypedArrayLayout.length });
     a.cmp("rax", "r9");
     a.jcc("ae", slow);
@@ -149,7 +158,7 @@ export function typedElementSite(
 
 /**
  * `object[i]` with a Number i in program code: Float64 elements inline, Int32,
- * Float32 and Uint8 out of line, everything else rt.elementGet (#240). False
+ * Float32, Uint8 and dense own elements out of line, misses via rt.elementGet. False
  * when the site does not qualify (nothing is emitted).
  */
 export function emitTypedElementGet(
@@ -169,12 +178,14 @@ export function emitTypedElementGet(
         slow = a.unique("elementSlow"),
         other = a.unique("elementOther"),
         number = a.unique("elementNumber"),
+        dense = target || op.unchecked ? undefined : a.unique("elementDense"),
         done = a.unique("elementDone");
     typedElement(
         s,
         op.object,
         op.key,
         op.unchecked && op.typedAccess ? undefined : slow,
+        dense,
     );
     a.cmp("r9", 9);
     a.jcc("ne", other);
@@ -214,6 +225,31 @@ export function emitTypedElementGet(
         a.label(integer);
         a.cvtsi2sd("xmm0", "rax");
         a.jmp(number);
+        if (dense) {
+            // The receiver tag is Object. R10 still holds its payload and
+            // RAX its kind. Mirror rt.elementGet for ordinary objects and
+            // arrays only. Holes must consult descriptors and prototypes.
+            a.label(dense);
+            a.cmp("rax", 1);
+            a.jcc("a", slow);
+            checkedIndex(s, op.key, slow);
+            a.load("r11", { base: "r10", disp: O.elements });
+            a.test("r11", "r11");
+            a.jcc("e", slow);
+            a.load("r9", { base: "r11", disp: ElementsLayout.capacity });
+            a.cmp("rax", "r9");
+            a.jcc("ae", slow);
+            a.shl("rax", 4);
+            a.add("rax", "r11");
+            a.load("r9", { base: "rax", disp: ElementsLayout.values });
+            a.cmp("r9", HoleTag);
+            a.jcc("e", slow);
+            // Read both words before writing a potentially aliased result.
+            a.load("r11", { base: "rax", disp: ElementsLayout.values + 8 });
+            a.store(s.value(op.dest), "r9");
+            a.store(s.payload(op.dest), "r11");
+            a.jmp(done);
+        }
         a.label(slow);
         s.pointer("rcx", op.dest);
         s.pointer("rdx", op.object);

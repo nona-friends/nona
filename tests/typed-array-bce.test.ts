@@ -533,6 +533,47 @@ test("the versioned loop body of a Float64Array sum calls no element stub", () =
     assert.match(rest, /call rt\.elementGet/);
 });
 
+test("782: checked numeric reads keep a guarded dense path and the generic miss", () => {
+    const source = `
+function read(a, k) { return a[+k] }
+function column(rows, j) {
+    let total = 0;
+    for (let i = 0; i < rows.length; i++) total += rows[i][+j];
+    return total;
+}
+console.log(column([[1, 2], [3, 4]], 1), column([new Uint8Array([5, 6]), [7, 8]], 0));
+const a = [11, , -0, undefined, { value: 9 }];
+const proto = Object.create(Array.prototype);
+let calls = 0;
+Object.defineProperty(proto, "1", {get(){ calls++; return 47; }});
+Object.setPrototypeOf(a, proto);
+console.log(read(a, -0), read(a, 1), calls, Object.is(read(a, 2), -0), read(a, 3), read(a, 4).value);
+delete a[0];
+console.log(read(a, 0));
+Object.defineProperty(a, "0", {get(){ calls++; return 31; }});
+console.log(read(a, 0), calls);
+for (const key of [-1, 0.5, NaN, Infinity, 2 ** 32, 2 ** 63]) {
+    a[key] = "special:" + key;
+    console.log(read(a, key));
+}
+const p = new Proxy([1], {get(t,k){ calls++; return "proxy:" + k; }});
+console.log(read(p, 0), calls, read("xy", 1), read({0: 8}, 0));
+try { read(null, 0) } catch (e) { console.log(e.name); }
+`;
+    const result = compile(source, {
+        fileName: "/app.js",
+        target: "linux-x64",
+        printAsm: true,
+    });
+    assert.ok(result.ok, result.ok ? "" : JSON.stringify(result.diagnostics));
+    const body = result
+        .assembly!.split(/^js\.fn\.0:$/m)[1]!
+        .split(/^js\.fn\.0\.end:$/m)[0]!;
+    assert.ok(body.includes("elementDense"), "missing checked dense read");
+    assert.match(body, /call rt\.elementGet/);
+    for (const stress of [false, true]) expectOracle(source, stress);
+});
+
 test("782: affine guards dominate only the renamed accesses", () => {
     const ir = compileToIR(affineRows);
     for (const name of ["rows", "walk", "reverse"]) {

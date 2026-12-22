@@ -37,6 +37,25 @@ For the experimental comparison only, use the same setup and run
 traces and vectorization diagnostics go to `work/fast6-experimental/`.
 The hosted job checks the research regression probes separately.
 
+## Numeric loop regression check
+
+The independent [numeric loop run](https://github.com/nona-friends/nona/actions/runs/51133972501)
+failed on `95044747c512e9c97c5ea293bbaea4f31b18018c`. The ten retained
+`matmul200` samples ranged from 151.39 to 156.91 ms versus 116.50 to
+130.64 ms at the pinned baseline. The median rose from 117.63 to 152.89 ms.
+The nested ordinary arrays in that case took the runtime fallback for
+every checked indexed read. The observations do not isolate the cause
+of the slowdown.
+
+The x64 candidate now checks dense own elements after the typed-array
+kind check misses. An exact numeric index, an ordinary receiver, an
+in-bounds table slot and a non-hole value are required. The fast path
+copies the tag and payload without a call or allocation. A miss still
+goes through `rt.elementGet`, preserving prototype and accessor lookups.
+The added out-of-line code costs space per checked site. Recheck the
+paired medians with the original thresholds and inspect code sizes on
+the new commit before drawing a performance conclusion.
+
 ## Production evidence
 
 The job summary and `work/fast6/summary.md` show the native table.
