@@ -52,6 +52,7 @@ const nextDone = new Promise(resolve => { nextCompletion = resolve; });
 const queuedDone = new Promise(resolve => { queuedCompletion = resolve; });
 function startOwner() {
     const owner = { label: 'retained owner' };
+    ownerRef = new WeakRef(owner);
     const input = new Uint8Array([10, 20, 30, 40]);
     const handle = submit(1, input.subarray(1, 3), (error, result) => {
         check(!error && result.length === 2, 'probe failed');
@@ -62,6 +63,7 @@ function startOwner() {
     input[1] = 99;
     return handle;
 }
+let ownerRef;
 const first = startOwner();
 let queuedCalls = 0, replacementCalls = 0;
 const old = submit(2, bytes(), error => {
@@ -92,6 +94,9 @@ check(!cancel(first), 'cancel overrode a committed result');
 await firstDone;
 await nextDone;
 check(!cancel(replacement) && queuedCalls === 1 && replacementCalls === 1, 'duplicate delivery');
+await turn();
+for (let i = 0; i < 20; i++) ({ i });
+check(ownerRef.deref() === undefined, 'completed callback retained its owner');
 await shutdown();
 const s = stats();
 console.log(s.threads, s.pending, s.submitted, s.completed, s.cancelled, s.failed, s.rejected);
@@ -99,6 +104,47 @@ console.log(s.threads, s.pending, s.submitted, s.completed, s.cancelled, s.faile
                 true,
             ),
             "retained owner\n0 0 3 3 1 1 1\n",
+        );
+    },
+);
+
+test(
+    "a closed resource can be reused while its previous native job is running",
+    { skip: !nativeSupported },
+    () => {
+        assert.equal(
+            runPool(
+                `
+configure(2, 2);
+const resource = { generation: 1, value: 0 };
+let calls = 0, stale = 0;
+function send(value, gated) {
+    const generation = resource.generation;
+    return submit(1, new Uint8Array([value]), (error, result) => {
+        check(!error && result[0] === 255 - value, 'native result lost');
+        calls++;
+        if (generation !== resource.generation) {
+            stale++;
+            return;
+        }
+        resource.value = result[0];
+    }, gated);
+}
+const old = send(5, true);
+await running(old);
+// The adapter closes and reopens a resource under the same external ID.
+resource.generation++;
+const current = send(17, false);
+while (state(current) !== 0) await turn();
+check(state(old) === 2 && resource.value === 238 && calls === 1, 'replacement blocked');
+check(release(old), 'old job did not resume');
+await shutdown();
+check(calls === 2 && stale === 1 && resource.value === 238, 'stale result reached new resource');
+console.log(stats().completed, stats().pending, stats().payloadBytes);
+`,
+                true,
+            ),
+            "2 0 0\n",
         );
     },
 );
