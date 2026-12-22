@@ -89,15 +89,20 @@ Neither run establishes support for other versions or the v0.40.0 candidate.
 ### Outstanding host and styling work
 
 - **Windows x64** is unsupported for both adapters in this checkout.
-  [#784](https://github.com/nona-friends/nona/issues/784) must provide the
-  shared scene host, including native editing, focus, selection, accessibility
-  and event lifetime. The [settings form](win32-settings.md) has a narrower
+  [#784](https://github.com/nona-friends/nona/issues/784) calls for GTK 4
+  with its Win32 backend. The same application source and retained scene
+  must support editing, focus, selection, accessibility and event lifetime
+  on both platforms. The [settings form](win32-settings.md) has a narrower
   API. A Node/WPF preview supplies no evidence of a Nona-built EXE.
 - **macOS x64 and arm64** are unsupported. [#785](https://github.com/nona-friends/nona/issues/785)
-  depends on the host contract in #784 and requires separate native runs.
+  depends on the shared scene contract in #784. Its AppKit host requires
+  separate native runs on both architectures.
 - **UI libraries** need accessible styled controls across hosts
-  ([#786](https://github.com/nona-friends/nona/issues/786), initial
-  [GTK PR #787](https://github.com/nona-friends/nona/pull/787)). The
+  ([#786](https://github.com/nona-friends/nona/issues/786)).
+  [Draft PR #787](https://github.com/nona-friends/nona/pull/787) adds
+  state-specific appearance and scene stacking for GTK on Linux. Verify
+  these on the candidate commit and check each new host independently.
+  Framework CSS interpretation stays in the adapters. The
   [Angular settings preview](https://github.com/nona-friends/angular-nona-compat/issues/14)
   covers selected Taiga controls. The reusable logical DOM and CSS cascade
   remain under [Angular #16](https://github.com/nona-friends/angular-nona-compat/issues/16)
@@ -127,8 +132,9 @@ the template, rebuild and verify the change in the window.
 Record logical tree and listener assertions separately. A renderer flush or
 `applied()` alone cannot confirm what appeared on screen. Drive the same
 sequence with native keyboard and pointer input on the Ubuntu x64 GTK ELF
-and Windows x64 EXE. Observe the actual controls through platform accessibility
-APIs. The application must run without Node.js, a browser, WebView, Electron
+and Windows x64 GTK EXE. Observe the controls through platform accessibility
+APIs such as AT-SPI on Linux and UI Automation on Windows. The application
+must run without Node.js, a browser, WebView, Electron
 or an external preview process.
 
 1. Start with one open task. Add `Купить хлеб` and verify two open rows.
@@ -2082,6 +2088,9 @@ the observation rejects more than 4096 nodes. Start/end window identity,
 ancestry, visibility and daemon PID validation remain live and independent.
 
 The 800 ms per-RPC cap and absolute eight-second observation budget remain.
+A desktop startup snapshot may retry a transient missing RPC reply within
+that same observation budget, preserving the incomplete receipt and collecting
+a fresh, complete tree. Other snapshot failures retain their existing checks.
 A GLib timeout source also bounds a missing callback. Failures cancel outstanding
 calls and write incomplete tree/query/error receipts. After collection stops,
 production cleanup dispatches cancellation callbacks on the driver's existing

@@ -564,12 +564,14 @@ test("CLI protects a dependency aliased after compilation and cleans its tempora
         );
     }));
 test("CLI help and version", () => {
+    const expected = JSON.parse(readFileSync("package.json", "utf8")).version;
+    assert.equal(typeof expected, "string");
     const help = cli(["--help"]);
     assert.equal(help.status, 0);
-    assert.match(help.stdout, /Nona 0.38.0/);
+    assert.ok(help.stdout.startsWith("Nona " + expected + " "), help.stdout);
     const version = cli(["--version"]);
     assert.equal(version.status, 0);
-    assert.equal(version.stdout, "0.38.0\n");
+    assert.equal(version.stdout, expected + "\n");
 });
 test("CLI builds nested output and runs executable", () =>
     fixture((dir) => {

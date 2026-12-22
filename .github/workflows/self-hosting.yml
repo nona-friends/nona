@@ -33,7 +33,10 @@ jobs:
                       target: win32-x64
                       image: stage1.exe
         runs-on: ${{ matrix.os }}
-        timeout-minutes: 60
+        # Both compiler generations and the full CLI cache/output checks run
+        # sequentially. A busy hosted runner can exceed the old one-hour budget
+        # after the deterministic bootstrap and native regressions have passed.
+        timeout-minutes: 90
         steps:
             - uses: actions/checkout@v4
             - uses: actions/setup-node@v4
