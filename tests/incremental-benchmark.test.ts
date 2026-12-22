@@ -5,6 +5,7 @@ import {
     mkdtempSync,
     readFileSync,
     rmSync,
+    statSync,
     writeFileSync,
 } from "node:fs";
 import { join, resolve } from "node:path";
@@ -236,6 +237,13 @@ test(
             readFileSync(join(out, "samples.json"), "utf8"),
         );
         assert.equal(sample.imageEqual, true);
+        const row = join(out, sample.id);
+        const ext = process.platform === "win32" ? ".exe" : "";
+        assert.ok(statSync(join(row, "uncached")).isDirectory());
+        assert.deepEqual(
+            readFileSync(join(row, "uncached-image" + ext)),
+            readFileSync(join(row, "sample" + ext)),
+        );
         assert.ok(sample.stats.stages["runtime-base"].diskHits);
         assert.ok(sample.stats.stages["emitted-fragments"].hits);
         assert.equal(sample.reference.stats.stages.parsing.hits, 0);

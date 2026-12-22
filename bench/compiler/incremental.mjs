@@ -602,11 +602,12 @@ export async function runIncremental(output, options = {}) {
                         sample.elapsedMs = measured.elapsedMs;
                         sample.stats = measured.stats;
                         sample.cacheBytesAfter = footprint(cache);
+                        // The uncached/ directory holds command receipts on every host.
                         const reference = join(
                             dir,
                             process.platform === "win32"
-                                ? "uncached.exe"
-                                : "uncached",
+                                ? "uncached-image.exe"
+                                : "uncached-image",
                         );
                         sample.reference = build(
                             "uncached",
