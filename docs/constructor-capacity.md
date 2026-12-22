@@ -77,9 +77,57 @@ live histograms, allocation traffic, per-trial checksums and native tests.
 Rerun both variants together after shared layout or cache changes, including
 #746 integration. Never combine old and new samples.
 
+## Hosted comparison on December 22, 2026
+
+**Keep first-overflow growth.** Requiring a second overflow saved 35.54%
+of the combined footprint of the nine outlier cohorts on each platform.
+It missed the throughput criterion in seven of 22 Linux cases and eight
+of 22 Windows cases. Neither host exceeded the individual space, metadata
+or Acorn RSS limits.
+
+[Run 51124784276](https://github.com/nona-friends/nona/actions/runs/51124784276)
+measured the clean revision `e502b19c2ccaa66690f63456faa0cb16e918fa62`
+with Node.js 26.9.0 and Acorn 8.18.0. The
+[Linux archive](https://github.com/nona-friends/nona/actions/runs/51124784276/artifacts/17582000224)
+is from Ubuntu 24.04 on an Intel Xeon 6975P-C. The
+[Windows archive](https://github.com/nona-friends/nona/actions/runs/51124784276/artifacts/17586061729)
+is from Windows 10.0.26100 on an AMD EPYC 7763. Each contains the original
+report, executable images, input sources and native test receipts.
+These measurements predate the shaped-object emitter extraction in
+`58827595`. Repeat the comparison if the shared layout changes.
+
+Each runner passed all 15 constructor tests, including the normal and
+GC-stress comparisons with Node. Recomputing the paired results from 616
+rows per host reproduced both the JSON and Markdown summaries. All 12
+image and source hashes matched their build records on each runner.
+The [combined table](../bench/constructor-capacity-e502b19c.csv) keeps the
+platforms separate. It lists the median rate in objects or parses per second,
+the median process peak RSS in bytes and the repeated/current rate ratios
+in ascending order at ranks three and ten, plus the median ratio.
+
+For a cold start with one wide object per 1,000, repeated growth reduced
+bytes per additional live instance from 465.51 to 176.51 on both hosts.
+It removed 1,988,210 unused inline slots but raised backing storage from
+5,824 to 56,000 bytes. Read misses fell from 43 to 3 over 110,001 reads.
+Median paired throughput ratios reached 1.602 on Linux and 1.501 on Windows.
+
+The gains did not carry over to inherited constructors. Cold instances
+still took 495.99 bytes each and backing storage doubled to 11,648 bytes.
+The third ordered throughput ratios were 0.966 on Linux and 0.931 on
+Windows, below the required 0.98. Both platforms also missed that threshold
+for narrow cold starts, both warmed wide cases, narrow-then-wide alternating
+instances and both warmed inherited cases. Windows also missed it for wide
+cold starts.
+
+Acorn retained 108,108 live instances. Repeated growth cut total charged
+storage by only 2,144 bytes per host and added 8,976 bytes of metadata
+already included in that total. The median paired parse-rate ratios were
+1.022 on Linux and 1.008 on Windows. Median peak RSS moved from 77,864,960
+to 77,860,864 bytes on Linux and from 75,560,960 to 75,526,144 on Windows.
+
 ## Windows smoke measurements
 
-The hosted matrix is pending. On 2026-12-20 UTC the Windows x64 smoke
+On 2026-12-20 UTC the Windows x64 smoke
 run used Windows 10.0.26300, Ryzen 9 9950X3D, Node 26.9.0, the runtime
 at `a6b5903ba7b4b2e99d57095de69b2a38cb1d6ba3` and the uncommitted paired
 driver (SHA-256
