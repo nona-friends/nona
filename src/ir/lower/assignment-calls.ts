@@ -232,9 +232,12 @@ export abstract class AssignmentCallLowerer extends OperatorLowerer {
         const receiver =
             optional?.receiver ??
             (ref && "object" in ref ? (ref.receiver ?? ref.object) : undefined);
+        const previous = this.profileSpan;
+        if (ref && previous) this.profileSpan = e.callee.span;
         const callee =
             optional?.callee ??
             (ref ? this.getReference(ref) : this.expression(e.callee));
+        this.profileSpan = previous;
         const args = this.lowerArguments(e.arguments),
             dest = this.slot();
         this.invokeWithArguments(

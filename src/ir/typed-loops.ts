@@ -613,9 +613,18 @@ function version(fn: FunctionIR, plan: Plan, headerBlock: BlockIR): FunctionIR {
     const renameSlot = (n: number) => slotMap.get(n) ?? n;
     const cloneTarget = (id: number) => blockMap.get(id) ?? id;
     const clones: BlockIR[] = [];
+    let origin = headerBlock.profileLoop;
     for (const block of fn.blocks) {
         if (!plan.blocks.has(block.id)) continue;
         const t = block.terminator;
+        // Threading can bypass the original loop header. Only a transfer
+        // from inside this loop back to its header identifies its origin.
+        if (
+            !origin &&
+            t.profileEdges &&
+            terminatorTargets(t).includes(plan.header)
+        )
+            origin = t.profileEdges.get(plan.header);
         clones.push({
             id: blockMap.get(block.id)!,
             ...(block.profileLoop ? { profileLoop: block.profileLoop } : {}),
@@ -673,7 +682,6 @@ function version(fn: FunctionIR, plan: Plan, headerBlock: BlockIR): FunctionIR {
         target: "rt.typedLoopGuard",
         arguments: args,
     });
-    const origin = headerBlock.profileLoop;
     const guardBlock: BlockIR = {
         id: guard,
         operations,

@@ -25,6 +25,11 @@ import {
     type SiteEmitter,
 } from "./element-sites.js";
 import { planRegisterLoops, type RegisterLoop } from "./register-loops.js";
+import {
+    planBlockEmission,
+    profileEdgeLabels,
+    type BlockEmission,
+} from "./block-emission.js";
 import { emitNewObject } from "./literals.js";
 import { ElementsLayout } from "../../runtime/array-elements.js";
 import {
@@ -1057,57 +1062,11 @@ export function emitFunction(context: EmitContext, fn: FunctionIR): void {
         (!!region && (region.compares.has(op) || region.steps.has(op)));
     const needsSafepoint = (block: BlockIR): boolean =>
         !block.operations.every(inlineHere);
-    // The blocks in emission order. A register loop is emitted at its
-    // header's place: the entry stub (labelled as the header, so that every
-    // entry edge reaches it), the register copy of its blocks (`.r` labels)
-    // and, when the stub tests a bound, the unchanged copy (`.generic`) that a
-    // failed test runs.
-    type Emission =
-        | { block: BlockIR; copy: "plain" }
-        | { block: BlockIR; copy: "register" | "generic"; loop: RegisterLoop }
-        | { stub: RegisterLoop };
-    const emissions: Emission[] = [];
-    {
-        const byId = new Map(fn.blocks.map((b) => [b.id, b])),
-            planOf = new Map<number, RegisterLoop>();
-        for (const loop of registerLoops)
-            for (const id of loop.members) planOf.set(id, loop);
-        for (const block of fn.blocks) {
-            const loop = planOf.get(block.id);
-            if (!loop) emissions.push({ block, copy: "plain" });
-            else if (block.id === loop.header) {
-                emissions.push({ stub: loop });
-                for (const id of loop.blocks)
-                    emissions.push({
-                        block: byId.get(id)!,
-                        copy: "register",
-                        loop,
-                    });
-                if (loop.checks.length)
-                    for (const id of loop.blocks)
-                        emissions.push({
-                            block: byId.get(id)!,
-                            copy: "generic",
-                            loop,
-                        });
-            }
-        }
-    }
-    const startLabel = (e: Emission): string =>
-        "stub" in e
-            ? fn.id + ".block." + e.stub.header
-            : fn.id +
-              ".block." +
-              e.block.id +
-              (e.copy === "register"
-                  ? ".r"
-                  : e.copy === "generic"
-                    ? ".generic"
-                    : "");
+    const { emissions, startLabel } = planBlockEmission(fn, registerLoops);
     // The copy being emitted, for its jump targets: inside a loop's copy the
     // copy's own blocks, out of the register copy the exit stub that writes
     // back the registers live there and restores the saved GPRs.
-    let emitting: Exclude<Emission, { stub: RegisterLoop }> | undefined;
+    let emitting: BlockEmission | undefined;
     const exitStubs = new Map<string, string>();
     const exitLabel = (from: number, to: number): string => {
         const key = from + ":" + to,
@@ -2871,23 +2830,13 @@ export function emitFunction(context: EmitContext, fn: FunctionIR): void {
             }
             view = true;
         }
-        // Redirect only selected transfers, including fallthroughs, fused
-        // comparisons, switch tables and both register-loop copies.
-        let blockLabel = destinationLabel;
-        if (points?.edges.size) {
-            const redirects = new Map<number, string>();
-            for (const [id, events] of points.edges) {
-                const label = a.unique("profileEdge"),
-                    target = destinationLabel(id);
-                redirects.set(id, label);
-                pushCold(() => {
-                    a.label(label);
-                    countEvents(events);
-                    a.jmp(target);
-                });
-            }
-            blockLabel = (id) => redirects.get(id) ?? destinationLabel(id);
-        }
+        const blockLabel = profileEdgeLabels(
+            a,
+            points?.edges,
+            destinationLabel,
+            pushCold,
+            countEvents,
+        );
         // A jump to the block emitted next falls through (#146).
         const goto = (target: number) => {
             const label = blockLabel(target);

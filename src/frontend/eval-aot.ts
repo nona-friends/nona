@@ -2,6 +2,7 @@ import type * as A from "./ast.js";
 import type { Span } from "../source.js";
 import { lex } from "./lexer.js";
 import { parseGenerated as parse } from "./parser.js";
+import { attachSourceText } from "./generated-source.js";
 import { bind } from "./binder.js";
 import { boundNames, collectDeclarations } from "./declarations.js";
 import {
@@ -325,26 +326,6 @@ function parseEval(
                     : "Invalid eval source",
         };
     }
-}
-
-/** Source text for functions and classes compiled from eval code. */
-function attachSourceText(node: unknown, text: string): void {
-    if (!node || typeof node !== "object") return;
-    if (Array.isArray(node)) {
-        for (const n of node) attachSourceText(n, text);
-        return;
-    }
-    const n = node as A.Node & { sourceText?: string; sourceSpan?: Span };
-    if (
-        (n.kind === "FunctionExpression" || n.kind === "Function") &&
-        n.sourceText === undefined
-    ) {
-        const span = n.sourceSpan ?? n.span;
-        n.sourceText = text.slice(span.start, span.end);
-    }
-    for (const [key, value] of Object.entries(n))
-        if (key !== "span" && key !== "sourceSpan")
-            attachSourceText(value, text);
 }
 
 /** Completion value: `\0cv` holds the value of the last value-producing statement (ES2020 UpdateEmpty). */

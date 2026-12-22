@@ -99,6 +99,25 @@ function checkSpans(map: ProfileMap, sources: string[]) {
     });
 }
 
+test("threaded typed loop guards retain their loop spans in the callee and both callers", () => {
+    const loop = "for(;;){if(i<a.length){s+=a[i];i++}else break}";
+    const calls = ["sum([1,2,3])", "sum(new Uint8Array([1,2,3]))"];
+    const source =
+        "function sum(a){let s=0,i=0;" +
+        loop +
+        "return s} console.log(" +
+        calls.join(", ") +
+        ")";
+    const { sites } = profile(source);
+    const guards = sites.filter(
+        (site) => site.kind === "fallback" && slice(source)(site) === loop,
+    );
+    assert.deepEqual(
+        guards.map((site) => site.inline.map(slice(source))),
+        [[calls[0]], [calls[1]], []],
+    );
+});
+
 test("literal eval and Function retain the source of every site and inline frame", () => {
     for (const [source, generated] of [
         ['eval("g(1)")', "(function(){\ng(1)\n})"],
@@ -481,6 +500,22 @@ test("optional chains, spread, tagged templates and nested fallback calls retain
             "response.end(JSON.stringify(data))",
         ],
     );
+});
+
+test("method reads and calls keep distinct spans in the original and inlined body", () => {
+    const source = "function run(x){return x.f(123)} run(value)";
+    const { sites } = profile(source, { profileReads: true });
+    const origins = (kind: "read" | "call") =>
+        sites
+            .filter(
+                (s) => s.kind === kind && (s.owner === 1 || s.inline.length),
+            )
+            .map((s) => [slice(source)(s), ...s.inline.map(slice(source))]);
+    assert.deepEqual(origins("read"), [["x.f", "run(value)"], ["x.f"]]);
+    assert.deepEqual(origins("call"), [
+        ["x.f(123)", "run(value)"],
+        ["x.f(123)"],
+    ]);
 });
 
 test("endJson cache reads retain the spans of the individual members", () => {

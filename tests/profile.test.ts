@@ -117,6 +117,29 @@ function check(directory: string, source: string, gcStress = false) {
     }));
 }
 
+test("a threaded typed loop counts only the ordinary array as a guard miss", (t) => {
+    const loop = "for(;;){if(i<a.length){s+=a[i];i++}else break}";
+    const source =
+        "function sum(a){let s=0,i=0;" +
+        loop +
+        "return s} console.log(sum([1,2,3]), sum(new Uint8Array([1,2,3])))";
+    const rows = check(temporary(t), source, true);
+    const misses = rows.filter((r) => r.kind === "fallback" && r.text === loop);
+    assert.deepEqual(
+        misses.map(({ site, count }) => [
+            site.inline.map((frame) => source.slice(frame.start, frame.end)),
+            count,
+        ]),
+        [[["sum([1,2,3])"], 1]],
+    );
+    assert.deepEqual(
+        rows
+            .filter((r) => r.kind === "backedge" && r.text === loop)
+            .map((r) => r.count),
+        [3, 3],
+    );
+});
+
 test("rotated loops count returns to the body separately for each inline caller", (t) => {
     const source = "function f(n){while(n)n--;} f(4); f(5);";
     const rows = check(temporary(t), source, true).filter(
