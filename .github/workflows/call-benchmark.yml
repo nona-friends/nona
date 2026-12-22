@@ -1,28 +1,6 @@
 name: call-benchmark
 on:
     workflow_dispatch:
-    # Bootstrap this new workflow before it exists on the default branch.
-    # The harness publishes this branch; local review fixes must not push it.
-    push:
-        branches: ["nona/issue-716"]
-        paths:
-            - "bench/calls/**"
-            - "src/backend/x64/method-sites.ts"
-            - "src/backend/x64/operations.ts"
-            - "src/runtime/property-cache.ts"
-            - "src/runtime/call-sites.ts"
-            - "src/runtime/prologue.ts"
-            - "src/ir/calls.ts"
-            - "src/ir/inline.ts"
-            - "src/ir/model.ts"
-            - "src/ir/lower/**"
-            - "tests/inlining.test.ts"
-            - "tests/method-calls.test.ts"
-            - "tests/direct-calls.test.ts"
-            - "tests/call-overhead.test.ts"
-            - "tests/prologue-stub.test.ts"
-            - "src/compiler.ts"
-            - ".github/workflows/call-benchmark.yml"
     pull_request:
         paths:
             - "bench/calls/**"

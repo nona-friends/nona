@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { builtinShards } from "../scripts/native-builtins.mjs";
-import { combine, partition } from "../scripts/ci-test262.mjs";
+import { combine, partition, verifyPromise } from "../scripts/ci-test262.mjs";
 import { loadSuites, suiteTests, testNames } from "../scripts/run-suite.mjs";
 
 function workflow(name) {
@@ -111,7 +111,11 @@ test("only superseded PR runs cancel, and distinct hosted OS rows run independen
     assert.doesNotMatch(lanes, /max-parallel:/);
     assert.match(lanes, /TEST262_JOBS: "4"/);
     assert.match(lanes, /timeout-minutes: 240/);
-    const calls = workflow("call-benchmark").split("    measure:\n")[1];
+    const callWorkflow = workflow("call-benchmark");
+    assert.doesNotMatch(callWorkflow, /^    push:/m);
+    assert.match(callWorkflow, /^    workflow_dispatch:/m);
+    assert.match(callWorkflow, /^    pull_request:/m);
+    const calls = callWorkflow.split("    measure:\n")[1];
     assert.match(calls, /timeout-minutes: 240/);
     assert.match(calls, /--runs 30 --builds 12\b/);
     for (const flag of ["TEST262_GC_STRESS", "TEST262_RUN_ASYNC"])
@@ -132,7 +136,15 @@ test("Promise Test262 lanes preserve all results and reject inconsistent reports
     const yaml = workflow("promise-validation");
     assert.ok(yaml.includes("part: [0, 1, 2, 3]"));
     assert.ok(yaml.includes("TEST262_PROMISE_PART: ${{ matrix.part }}"));
-    assert.ok(yaml.includes("node scripts/ci-test262.mjs --promise"));
+    assert.match(yaml, /repository: tc39\/test262[\s\S]*Focused Promise/);
+    assert.match(yaml, /ls-tree .* > work\/promise-validation\/paths.txt/);
+    const merge = yaml.indexOf(
+        "node scripts/ci-test262.mjs --promise ${{ matrix.os }}",
+    );
+    assert.ok(
+        merge > 0 &&
+            merge < yaml.indexOf("test -s work/promise-validation/focused.txt"),
+    );
     assert.ok(yaml.includes("needs: promises"));
     const group = "built-ins/Promise";
     const paths = Array.from(
@@ -168,5 +180,74 @@ test("Promise Test262 lanes preserve all results and reject inconsistent reports
         const invalid = structuredClone(parts);
         edit(invalid[1]);
         assert.throws(() => combine(invalid, group));
+    }
+});
+
+test("both Promise reports must match the pinned inventory and hosted profile", () => {
+    const root = "built-ins/Promise";
+    const files = [
+        "b.js",
+        "a.js",
+        "any/a.js",
+        "any/b.js",
+        "any/ctx-non-ctor.js",
+        "any/data_FIXTURE.js",
+        "allKeyed/excluded.js",
+        "proto-from-ctor-realm.js",
+    ].map((path) => "test/" + root + "/" + path);
+    for (const group of [root, root + "/any"]) {
+        const report = {
+            group,
+            target: "linux-x64",
+            revision: "pin",
+            runAsync: true,
+            gcStress: true,
+            jobs: 4,
+            runtimeTimeout: 180000,
+            counts: { pass: 2, fail: 0, skip: 0 },
+            results: ["a.js", "b.js"].map((name) => ({
+                path: group + "/" + name,
+                outcome: "pass",
+            })),
+        };
+        const check = (edit) =>
+            verifyPromise(
+                { ...report, ...edit },
+                group,
+                files,
+                "pin",
+                "ubuntu-24.04",
+            );
+        check({});
+        verifyPromise(
+            { ...report, target: "win32-x64" },
+            group,
+            files,
+            "pin",
+            "windows-latest",
+        );
+        for (const edit of [
+            { group: "other" },
+            { revision: "other" },
+            { target: "win32-x64" },
+            { runAsync: false },
+            { gcStress: false },
+            { jobs: 1 },
+            { runtimeTimeout: 30000 },
+            { counts: { pass: 1, fail: 0, skip: 0 } },
+            { results: [], counts: { pass: 0, fail: 0, skip: 0 } },
+            {
+                results: report.results.slice(1),
+                counts: { pass: 1, fail: 0, skip: 0 },
+            },
+            {
+                results: [
+                    report.results[0],
+                    { ...report.results[1], outcome: "fail" },
+                ],
+                counts: { pass: 1, fail: 1, skip: 0 },
+            },
+        ])
+            assert.throws(() => check(edit));
     }
 });

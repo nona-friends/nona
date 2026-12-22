@@ -67,10 +67,12 @@ on one machine in its original order. The Promise correctness workflow uses
 four Test262 workers per VM and a four-hour timeout per correctness job.
 Each OS runs serial focused checks, behavior comparison and Promise.any in one
 job and the other filtered Promise cases in three parallel jobs.
-A final job per OS checks the shard metadata, ordered path digest, counts
-and completeness before writing the combined Test262 report. A new PR revision
-supersedes older runs of these workflows for the same PR. Manual measurements
-use separate concurrency groups.
+A final job per OS checks the shard metadata, ordered path digest and counts,
+then writes the combined report even when a focused check fails. It verifies
+both Promise reports against the pinned Test262 Git tree and the required
+platform and GC-stress settings. A new PR revision supersedes older runs of
+these workflows for the same PR. Manual measurements use separate concurrency
+groups.
 
 The Linux and Windows x64 self-hosting bootstrap jobs have a 90-minute hosted
 job budget for the sequential compiler generations, native regressions, full

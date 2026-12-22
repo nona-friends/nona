@@ -34,6 +34,8 @@ on:
             - ".github/workflows/promise-validation.yml"
 permissions:
     contents: read
+env:
+    TEST262_REF: 7ab7fafa0003f73fc85c1b95d88094d33f7eb8bd
 concurrency:
     group: promise-validation-${{ github.event.pull_request.number || github.ref }}
     cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -53,7 +55,6 @@ jobs:
         env:
             # Explicitly defeat any inherited opt-out as well as shard policy.
             NONA_GC_STRESS: "on"
-            TEST262_REF: 7ab7fafa0003f73fc85c1b95d88094d33f7eb8bd
             # Match the regular hosted Windows Promise validation per VM.
             TEST262_JOBS: "4"
             TEST262_RUN_ASYNC: "1"
@@ -69,11 +70,20 @@ jobs:
                   cache: npm
             - run: npm ci
             - run: npm run build
+            - uses: actions/checkout@v4
+              with:
+                  repository: tc39/test262
+                  ref: ${{ env.TEST262_REF }}
+                  path: work/test262
+                  sparse-checkout: |
+                      harness
+                      test/built-ins/Promise
             - name: Record source and platform
               if: matrix.part == 0
               shell: bash
               run: |
                   mkdir -p work/promise-validation
+                  git -C work/test262 -c core.quotePath=false ls-tree -r --name-only HEAD test/built-ins/Promise > work/promise-validation/paths.txt
                   git rev-parse HEAD > work/promise-validation/source.txt
                   node -p 'JSON.stringify({versions:process.versions,platform:process.platform,arch:process.arch})' > work/promise-validation/runtime.json
             - name: Focused Promise, async, context and finalization tests
@@ -92,14 +102,6 @@ jobs:
                   else
                     npm run compare:linux 2>&1 | tee work/promise-validation/compare.txt
                   fi
-            - uses: actions/checkout@v4
-              with:
-                  repository: tc39/test262
-                  ref: ${{ env.TEST262_REF }}
-                  path: work/test262
-                  sparse-checkout: |
-                      harness
-                      test/built-ins/Promise
             - name: Promise Test262 with existing check.yml exclusions
               if: matrix.part != 0
               run: node scripts/test262-smoke.mjs built-ins/Promise
@@ -139,12 +141,15 @@ jobs:
                   pattern: partial-promise-${{ matrix.os }}-*
                   path: work/promise-validation
                   merge-multiple: true
-            - name: Require the focused lane and reassemble the complete ordered Test262 inventory
+            - name: Reassemble and verify both Test262 inventories
+              run: node scripts/ci-test262.mjs --promise ${{ matrix.os }}
+            - name: Require focused results and platform evidence
+              if: ${{ !cancelled() }}
               run: |
-                  test -s work/promise-validation/test262-any.json
+                  test -s work/promise-validation/source.txt
+                  test -s work/promise-validation/runtime.json
                   test -s work/promise-validation/focused.txt
                   test -s work/promise-validation/compare.txt
-                  node scripts/ci-test262.mjs --promise
             - uses: actions/upload-artifact@v4
               if: always()
               with:

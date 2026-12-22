@@ -81,6 +81,62 @@ export function combine(reports, group = "built-ins/TypedArray") {
     return { ...base, date: new Date().toISOString(), counts, results };
 }
 
+// Check against the pinned Git tree, independently of the runner's selection
+// and the digest supplied by the shards. Promise.any runs without sharding.
+export function verifyPromise(report, group, files, revision, os) {
+    const target = {
+        "ubuntu-24.04": "linux-x64",
+        "windows-latest": "win32-x64",
+    }[os];
+    if (
+        !target ||
+        !revision ||
+        report.target !== target ||
+        report.revision !== revision ||
+        report.group !== group ||
+        report.runAsync !== true ||
+        report.gcStress !== true ||
+        report.jobs !== 4 ||
+        report.runtimeTimeout !== 180000
+    )
+        throw Error("Unexpected Test262 profile for " + group);
+    const paths = files
+        .filter(
+            (file) =>
+                file.startsWith("test/" + group + "/") &&
+                file.endsWith(".js") &&
+                !file.includes("_FIXTURE") &&
+                !file.includes("ctx-non-ctor.js") &&
+                !file.includes("proto-from-ctor-realm.js") &&
+                (group === "built-ins/Promise/any" ||
+                    !/^test\/built-ins\/Promise\/(any|allKeyed|allSettledKeyed|try|withResolvers)\//.test(
+                        file,
+                    )),
+        )
+        .map((file) => file.slice(5))
+        .sort();
+    if (
+        !paths.length ||
+        !isDeepStrictEqual(
+            report.results.map((row) => row.path),
+            paths,
+        )
+    )
+        throw Error("Incomplete Test262 inventory for " + group);
+    const counts = { pass: 0, fail: 0, skip: 0 };
+    for (const row of report.results) {
+        if (!["pass", "fail", "skip"].includes(row.outcome))
+            throw Error("Invalid Test262 outcome for " + group);
+        counts[row.outcome]++;
+    }
+    if (
+        !isDeepStrictEqual(counts, report.counts) ||
+        !counts.pass ||
+        counts.fail
+    )
+        throw Error("Failed or inconsistent Test262 results for " + group);
+}
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
     const promise = process.argv[2] === "--promise";
     const prefix = promise
@@ -99,4 +155,15 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
         JSON.stringify(report, null, 2) + "\n",
     );
     if (report.counts.fail) process.exitCode = 1;
+    if (promise) {
+        const root = "work/promise-validation/";
+        const files = readFileSync(root + "paths.txt", "utf8").split(/\r?\n/);
+        const profile = [files, process.env.TEST262_REF, process.argv[3]];
+        verifyPromise(report, "built-ins/Promise", ...profile);
+        verifyPromise(
+            JSON.parse(readFileSync(root + "test262-any.json", "utf8")),
+            "built-ins/Promise/any",
+            ...profile,
+        );
+    }
 }
