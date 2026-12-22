@@ -1,6 +1,7 @@
 import type { Assembler } from "../x64/assembler.js";
 import { RuntimeBuilder, slot } from "../../runtime/abi.js";
 import { GeneratorStack } from "../../runtime/generator-stack.js";
+import { emitUtf8Sequence } from "../../runtime/string-builder.js";
 import type { NamedFragment, NativeProgram } from "../machine/model.js";
 
 /** Linux syscall implementations of the small Win64-style native ABI used by
@@ -618,14 +619,14 @@ export function linuxShims(
     fn("linux.WriteConsoleW.code", 40, (a) => a.mov("rax", 0));
     // CreateFileW for coverage output: RCX UTF-16 path (NUL-terminated); opened
     // write-only, created or truncated (CREATE_ALWAYS), mode 0644. The path is
-    // converted to UTF-8 (code points up to U+FFFF) in a 4 KiB stack buffer.
+    // converted to UTF-8 in a 4 KiB stack buffer.
     fn("linux.CreateFileW.code", 4168, (a) => {
         a.store(slot(40), "rsi");
         a.store(slot(48), "rdi");
         const loop = a.unique("loop"),
             one = a.unique("one"),
             two = a.unique("two"),
-            next = a.unique("next"),
+            three = a.unique("three"),
             end = a.unique("end"),
             failed = a.unique("failed"),
             done = a.unique("done");
@@ -642,28 +643,30 @@ export function linuxShims(
         a.jcc("b", one);
         a.cmp("rax", 0x800);
         a.jcc("b", two);
-        a.mov("r10", "rax");
-        a.shr("r10", 12);
-        a.or("r10", 0xe0);
-        a.store({ base: "r11" }, "r10", 8);
-        a.add("r11", 1);
-        a.mov("r10", "rax");
-        a.shr("r10", 6);
-        a.and("r10", 0x3f);
-        a.or("r10", 0x80);
-        a.store({ base: "r11" }, "r10", 8);
-        a.add("r11", 1);
-        a.and("rax", 0x3f);
-        a.or("rax", 0x80);
-        a.jmp(one);
+        a.cmp("rax", 0xd800);
+        a.jcc("b", three);
+        a.cmp("rax", 0xdfff);
+        a.jcc("a", three);
+        a.cmp("rax", 0xdbff);
+        a.jcc("a", failed);
+        a.load("r10", { base: "rcx" }, 16);
+        a.cmp("r10", 0xdc00);
+        a.jcc("b", failed);
+        a.cmp("r10", 0xdfff);
+        a.jcc("a", failed);
+        a.sub("rax", 0xd800);
+        a.shl("rax", 10);
+        a.add("rax", "r10");
+        a.add("rax", 0x10000 - 0xdc00);
+        a.add("rcx", 2);
+        emitUtf8Sequence(a, 4, "rax", "r10", "r11");
+        a.jmp(loop);
+        a.label(three);
+        emitUtf8Sequence(a, 3, "rax", "r10", "r11");
+        a.jmp(loop);
         a.label(two);
-        a.mov("r10", "rax");
-        a.shr("r10", 6);
-        a.or("r10", 0xc0);
-        a.store({ base: "r11" }, "r10", 8);
-        a.add("r11", 1);
-        a.and("rax", 0x3f);
-        a.or("rax", 0x80);
+        emitUtf8Sequence(a, 2, "rax", "r10", "r11");
+        a.jmp(loop);
         a.label(one);
         a.store({ base: "r11" }, "rax", 8);
         a.add("r11", 1);
@@ -719,12 +722,16 @@ export function linuxShims(
     fn("linux.GetLastError.code", 40, (a) => a.mov("rax", 0));
     // Monotonic clock in nanoseconds; the frequency is fixed at 1e9.
     fn("linux.QueryPerformanceCounter.code", 72, (a) => {
+        const failed = a.unique("clockFailed"),
+            done = a.unique("clockDone");
         a.store(slot(40), "rsi");
         a.store(slot(48), "rdi");
         a.store(slot(56), "rcx");
         a.mov("rdi", 1);
         a.lea("rsi", slot(24));
         systemCall(a, 228);
+        a.test("rax", "rax");
+        a.jcc("ne", failed);
         a.load("rax", slot(24));
         a.mov("r10", 1000000000);
         a.imul("rax", "r10");
@@ -733,6 +740,10 @@ export function linuxShims(
         a.load("rcx", slot(56));
         a.store({ base: "rcx" }, "rax");
         a.mov("rax", 1);
+        a.jmp(done);
+        a.label(failed);
+        a.mov("rax", 0);
+        a.label(done);
         a.load("rsi", slot(40));
         a.load("rdi", slot(48));
     });

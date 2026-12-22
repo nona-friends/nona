@@ -65,7 +65,8 @@
                 "source-budget",
                 "top-level-await",
                 "bench-report",
-                "compiler-benchmark"
+                "compiler-benchmark",
+                "gc-profile-bench"
             ]
         },
         "native-packaging": {
@@ -151,6 +152,7 @@
                 "unboxed-numbers",
                 "parse-number-fast",
                 "gc",
+                "gc-profile",
                 "generators",
                 "promise",
                 "atomics"
@@ -351,6 +353,7 @@
                 "harness",
                 "has-cache",
                 "http",
+                "http-timeouts",
                 "http-backpressure",
                 "http-backpressure-source",
                 "http-keepalive",
