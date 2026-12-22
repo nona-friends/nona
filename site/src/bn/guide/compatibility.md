@@ -1,5 +1,7 @@
 # সামঞ্জস্য ও সীমাবদ্ধতা
 
+HTTP/1.1 servers enforce `headersTimeout` and `requestTimeout`, with independent zero disabling, keep-alive reception resets and `clientError` ownership. See [server receive deadlines](/reference/network#server-receive-deadlines).
+
 Windows x64 ও Linux x64-এ স্ক্রিপ্ট, CommonJS এবং ES মডিউলে নেটওয়ার্ক ইমপোর্ট ছাড়াই গ্লোবাল `fetch` পাওয়া যায়। JSON, বাইনারি বডি, রিডাইরেক্ট, বাতিলকরণ এবং 16 KiB বাইট কিউ দিয়ে ধাপে ধাপে পড়া সমর্থিত। 401 সহ প্রতিটি রেসপন্স বডি পড়ুন বা বাতিল করুন; পুনরায় প্রমাণীকরণ অ্যাপ্লিকেশন নিয়ন্ত্রণ করে। [Fetch উপসেট ও রেসপন্সের মালিকানা](/reference/network#global-fetch) দেখুন (ইংরেজিতে)।
 
 ## পরিধি

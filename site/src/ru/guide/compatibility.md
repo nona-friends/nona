@@ -1,5 +1,7 @@
 # Совместимость и ограничения
 
+HTTP/1.1 servers enforce `headersTimeout` and `requestTimeout`, with independent zero disabling, keep-alive reception resets and `clientError` ownership. See [server receive deadlines](/reference/network#server-receive-deadlines).
+
 Глобальный `fetch` доступен без сетевых импортов в Windows x64 и Linux x64 в скриптах, CommonJS и ES-модулях. Поддерживаются JSON и двоичные тела, редиректы, отмена и потоковое чтение с очередями по 16 КиБ. Каждое тело ответа, включая 401, нужно прочитать или отменить; повторной аутентификацией управляет приложение. См. [поддерживаемое подмножество Fetch и владение ответом](/reference/network#global-fetch) (англ.).
 
 ## Область действия

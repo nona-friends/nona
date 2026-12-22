@@ -15,6 +15,7 @@ test(
     async (t) => {
         for (const mode of [
             "control",
+            "controlled",
             "corrupt-json",
             "crash",
             "early-exit",
@@ -77,7 +78,8 @@ test(
                                     : mode === "missing-server"
                                       ? resolve("missing-server-image")
                                       : resolve(
-                                            mode === "control"
+                                            mode === "control" ||
+                                                mode === "controlled"
                                                 ? "bench/http/soak-server.mjs"
                                                 : "scripts/fixtures/http-soak-server.mjs",
                                         ),
@@ -86,12 +88,22 @@ test(
                             NONA_SOAK_WARMUP_MINUTES: "0.02",
                             NONA_SOAK_SAMPLE_SECONDS:
                                 mode === "insufficient" ? "20" : "0.2",
-                            NONA_SOAK_CONNECTIONS: "2",
+                            // Seeded clients can both be on deliberately aborted slow
+                            // requests for an entire 200 ms interval. Keep independent
+                            // requests in flight so every window has latency samples.
+                            NONA_SOAK_CONNECTIONS:
+                                mode === "controlled" ? "8" : "2",
                             NONA_SOAK_PAUSE_MS: "2",
                             NONA_SOAK_MIX:
                                 mode === "corrupt-json"
                                     ? "json=1"
                                     : "text=35,json=28,big=5,echo=12,close=10,slow=4,missing=3,throw=3",
+                            ...(mode === "controlled"
+                                ? {
+                                      NONA_SOAK_CONTROLLED_EXIT: "1",
+                                      NONA_SOAK_SEED: "722",
+                                  }
+                                : {}),
                         },
                         stdio: ["ignore", "pipe", "pipe"],
                     },
@@ -124,7 +136,14 @@ test(
                 const md = readFileSync(join(dir, "http-soak.md"), "utf8");
                 assert.equal(report.summary.acceptancePass, false);
                 assert.match(md, /Native three-hour acceptance: NOT SATISFIED/);
-                if (mode === "control") {
+                if (mode === "control" || mode === "controlled") {
+                    if (mode === "controlled") {
+                        assert.equal(report.shutdown.code, 0);
+                        assert.equal(report.shutdown.signal, null);
+                        assert.equal(report.loadInput.seed, 722);
+                        assert.ok(report.summary.postWarmup.successfulRps > 0);
+                        assert.ok(report.summary.postWarmup.latencyMs.p95 > 0);
+                    }
                     assert.equal(report.crash, null);
                     assert.equal(report.summary.failed, 0);
                     assert.ok(

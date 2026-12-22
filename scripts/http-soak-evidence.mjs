@@ -2,6 +2,86 @@ import { createHash } from "node:crypto";
 import { readFileSync, mkdirSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import os from "node:os";
+import http from "node:http";
+
+// Benchmark-only input stream. Each worker owns a stream so scheduling cannot
+// change another worker's route/body sequence. Duration still controls its length.
+export function seededRandom(seed, worker) {
+    let state = (seed + Math.imul(worker + 1, 0x9e3779b9)) >>> 0;
+    return () => {
+        state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
+        return state / 2 ** 32;
+    };
+}
+
+// Called only after clients and the final stats sample have drained. Normal
+// process.exit invokes the native profiler's exit hook; signals cannot do so.
+export async function controlledShutdown(child, port, timeoutMs = 10000) {
+    const started = performance.now();
+    let timer, request;
+    const closed = new Promise((resolveClose) => {
+        if (child.exitCode !== null || child.signalCode !== null)
+            resolveClose();
+        else child.once("close", resolveClose);
+    });
+    try {
+        await Promise.race([
+            (async () => {
+                await new Promise((done, reject) => {
+                    request = http.request(
+                        {
+                            host: "127.0.0.1",
+                            port,
+                            path: "/__benchmark_exit",
+                            method: "POST",
+                            agent: false,
+                        },
+                        (res) => {
+                            let body = "";
+                            res.on("data", (chunk) => (body += chunk));
+                            res.on("error", reject);
+                            res.on("aborted", () =>
+                                reject(new Error("shutdown response aborted")),
+                            );
+                            res.on("end", () =>
+                                res.statusCode === 200 &&
+                                body === "benchmark exit"
+                                    ? done()
+                                    : reject(
+                                          new Error(
+                                              "shutdown response mismatch",
+                                          ),
+                                      ),
+                            );
+                        },
+                    );
+                    request.on("error", reject);
+                    request.end();
+                });
+                await closed;
+                if (child.exitCode !== 0 || child.signalCode !== null)
+                    throw new Error(
+                        "controlled shutdown did not exit successfully",
+                    );
+            })(),
+            new Promise((_, reject) => {
+                timer = setTimeout(
+                    () => reject(new Error("controlled shutdown timed out")),
+                    timeoutMs,
+                );
+            }),
+        ]);
+        return {
+            method: "off-path process.exit",
+            code: child.exitCode,
+            signal: child.signalCode,
+            seconds: (performance.now() - started) / 1000,
+        };
+    } finally {
+        clearTimeout(timer);
+        request?.destroy();
+    }
+}
 
 export function readConfig(env, smoke) {
     function number(name, fallback, positive = false, integer = false) {

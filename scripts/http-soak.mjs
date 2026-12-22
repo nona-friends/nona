@@ -28,6 +28,7 @@ import {
     newHistogram,
     record,
     quantile,
+    postWarmupSummary,
     evaluateRun,
 } from "./http-soak-support.mjs";
 import {
@@ -38,6 +39,8 @@ import {
     waitForReady,
     writeFailureReceipt,
     hashFile,
+    seededRandom,
+    controlledShutdown,
 } from "./http-soak-evidence.mjs";
 
 const receipt = {
@@ -87,6 +90,20 @@ async function main() {
     if (outIndex >= 0 && !cliArgs[outIndex + 1])
         throw new Error("--out requires a directory");
     const config = readConfig(process.env, smoke);
+    const seed =
+        process.env.NONA_SOAK_SEED === undefined
+            ? null
+            : Number(process.env.NONA_SOAK_SEED);
+    if (
+        seed !== null &&
+        (!Number.isInteger(seed) || seed < 0 || seed > 0xffffffff)
+    )
+        throw new RangeError("NONA_SOAK_SEED must be a uint32");
+    receipt.loadInput = {
+        seed,
+        algorithm: seed === null ? "random" : "per-worker-lcg32-v1",
+        workers: [],
+    };
     receipt.config = config;
     receipt.commit = gitCommit();
     const sourcePath = join(root, "bench", "http", "soak-server.mjs");
@@ -135,8 +152,8 @@ async function main() {
             }
     }
     const mixTotal = mix.reduce((sum, [, weight]) => sum + weight, 0);
-    function pickRoute() {
-        let r = Math.random() * mixTotal;
+    function pickRoute(random) {
+        let r = random() * mixTotal;
         for (const [name, weight] of mix) if ((r -= weight) < 0) return name;
         return mix[0][0];
     }
@@ -366,7 +383,7 @@ async function main() {
     }
 
     // One request on the worker's keep-alive agent.
-    function request(agent, route) {
+    function request(agent, route, random) {
         return new Promise((done) => {
             const started = performance.now();
             let settled = false;
@@ -395,7 +412,11 @@ async function main() {
             };
             let payload = null;
             if (route === "echo") {
-                payload = randomBytes(1024 + Math.floor(Math.random() * 64512));
+                const length = 1024 + Math.floor(random() * 64512);
+                payload =
+                    seed === null
+                        ? randomBytes(length)
+                        : Buffer.alloc(length, Math.floor(random() * 256));
                 options.method = "POST";
                 options.path = "/echo";
                 options.headers["Content-Type"] = "application/octet-stream";
@@ -487,13 +508,27 @@ async function main() {
     }
 
     const agents = [];
-    async function worker() {
+    async function worker(index) {
+        const input =
+            seed === null ? null : { index, draws: 0, requests: 0, routes: {} };
+        if (input) receipt.loadInput.workers.push(input);
+        const next = seed === null ? Math.random : seededRandom(seed, index);
+        const random = input
+            ? () => {
+                  input.draws++;
+                  return next();
+              }
+            : next;
         const agent = new http.Agent({ keepAlive: true, maxSockets: 1 });
         agents.push(agent);
         while (running) {
-            const route = pickRoute();
+            const route = pickRoute(random);
+            if (input) {
+                input.requests++;
+                input.routes[route] = (input.routes[route] ?? 0) + 1;
+            }
             if (route === "slow") await slowClient();
-            else await request(agent, route);
+            else await request(agent, route, random);
             if (config.pauseMs) await sleep(config.pauseMs);
         }
     }
@@ -594,6 +629,7 @@ async function main() {
                     ? Math.round((current.requests / seconds) * 10) / 10
                     : 0,
             p50: round(quantile(current.hist, 0.5)),
+            p95: round(quantile(current.hist, 0.95)),
             p99: round(quantile(current.hist, 0.99)),
             deliberate: current.deliberate,
             failed: current.failed,
@@ -632,7 +668,7 @@ async function main() {
     running = true;
     receipt.phase = "load";
     const workers = [];
-    for (let i = 0; i < config.connections; i++) workers.push(worker());
+    for (let i = 0; i < config.connections; i++) workers.push(worker(i));
 
     const endAt = loadStart + config.minutes * 60000;
     while (performance.now() < endAt && crash === null) {
@@ -655,6 +691,8 @@ async function main() {
     if (crash === null) await sleep(config.settleSeconds * 1000);
     const after = crash === null ? await sample("after") : null;
     stopping = true;
+    if (crash === null && process.env.NONA_SOAK_CONTROLLED_EXIT === "1")
+        receipt.shutdown = await controlledShutdown(child, port);
     await cleanup();
 
     // --- Criteria -------------------------------------------------------------
@@ -689,6 +727,13 @@ async function main() {
         summary,
     });
     receipt.summary = summary;
+    // Merge bins, never average interval percentiles. Exclude warm-up and the
+    // clipped terminal interval, retaining the same complete samples as the soak.
+    summary.postWarmup = postWarmupSummary(
+        samples,
+        histograms,
+        config.warmupMinutes,
+    );
     receipt.phase = "complete";
     const report = {
         test: "http-soak",
@@ -707,7 +752,16 @@ async function main() {
         summary,
         criteria,
         samples,
+        ...(process.env.NONA_SOAK_CONTROLLED_EXIT === "1" && {
+            loadSeconds,
+            histograms: histograms.map(({ counts, n }) => ({
+                counts: Array.from(counts),
+                n,
+            })),
+        }),
         serverLog,
+        loadInput: receipt.loadInput,
+        shutdown: receipt.shutdown ?? null,
     };
     writeFileSync(
         join(outDir, "http-soak.json"),
