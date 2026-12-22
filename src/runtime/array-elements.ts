@@ -121,7 +121,8 @@ export function emitArrayElements(b: RuntimeBuilder): void {
         a.add("r8", E.values);
         a.load("rcx", { rip: "rt.heap" });
         a.mov("rdx", 8);
-        a.callImport("HeapAlloc");
+        if (b.gcProfile) a.call("rt.gcProfileTableAlloc.element");
+        else a.callImport("HeapAlloc");
         a.test("rax", "rax");
         failIf(a, "e");
         a.load("r10", slot(40));
@@ -351,7 +352,8 @@ export function emitArrayElements(b: RuntimeBuilder): void {
             a.jcc("e", inline);
             a.load("rcx", { rip: "rt.heap" });
             a.mov("rdx", 0);
-            a.callImport("HeapFree");
+            if (b.gcProfile) a.call("rt.gcProfileTableFree.element");
+            else a.callImport("HeapFree");
             a.label(inline);
         }
         a.load("rcx", slot(40));
@@ -749,7 +751,8 @@ export function emitArrayElements(b: RuntimeBuilder): void {
         a.jcc("e", done);
         a.load("rcx", { rip: "rt.heap" });
         a.mov("rdx", 0);
-        a.callImport("HeapFree");
+        if (b.gcProfile) a.call("rt.gcProfileTableFree.element");
+        else a.callImport("HeapFree");
         a.label(done);
     });
     // RCX object payload: marks every dense element (GC).
