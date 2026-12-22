@@ -62,25 +62,6 @@ export const PropertyCacheLayout = readCacheLayout();
  */
 export const MethodCacheLayout = methodCacheLayout();
 
-/** Two immutable shape pairs per literal DefineField site, newest fill first. */
-export const FieldCacheLayout = {
-    from: 0,
-    to: 8,
-    entry: 16,
-    size: 32,
-} as const;
-/** Diagnostic builds append one word per event to each field record. */
-export const fieldCacheEvents = [
-    "hit",
-    "miss",
-    "nonObject",
-    "exotic",
-    "nonExtensible",
-    "dictionary",
-    "own",
-    "transitionLimit",
-] as const;
-
 /** Record of an `object.name = value` site (rt.setPropertyCached). */
 /** Two entries of {shape, slot, offset}, newest first: the slot of the key in receivers of that shape, and its byte offset in the object */
 /** when it is inline (else 0; slot and offset are 32-bit halves of one word). Then two entries of {from, to, prototype}, newest first: */

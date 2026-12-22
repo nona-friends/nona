@@ -1,3 +1,22 @@
+/** Two immutable shape pairs per literal DefineField site, newest fill first. */
+export const FieldCacheLayout = {
+    from: 0,
+    to: 8,
+    entry: 16,
+    size: 32,
+} as const;
+/** Diagnostic builds append one word per event to each field record. */
+export const fieldCacheEvents = [
+    "hit",
+    "miss",
+    "nonObject",
+    "exotic",
+    "nonExtensible",
+    "dictionary",
+    "own",
+    "transitionLimit",
+] as const;
+
 /** Experimental fixed capacities are controls for #715; adaptive is production. */
 export interface ReadCacheOptions {
     strategy?: 2 | 4 | 8 | "adaptive";

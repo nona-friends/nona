@@ -1,10 +1,7 @@
 import { RuntimeBuilder, slot, failIf } from "./abi.js";
 import { emitShapeGuard } from "./shapes.js";
-import {
-    bumpEpochIfPrototype,
-    FieldCacheLayout,
-    fieldCacheEvents,
-} from "./property-cache.js";
+import { bumpEpochIfPrototype } from "./property-cache.js";
+import { FieldCacheLayout, fieldCacheEvents } from "./read-cache-layout.js";
 import { rootedFn } from "./root-scope.js";
 import {
     DescriptorLayout as D,

@@ -3,13 +3,19 @@ import type { FunctionIR } from "../../ir/model.js";
 import {
     FieldCacheLayout,
     fieldCacheEvents,
-} from "../../runtime/property-cache.js";
-import {
     readCacheEvents,
     readCacheLayout,
     methodCacheLayout,
     type ReadCacheOptions,
 } from "../../runtime/read-cache-layout.js";
+
+export interface PropertyCacheSite {
+    kind: string;
+    keyName?: string;
+    sourceOffset?: number;
+    sourceScript?: number;
+    method?: boolean;
+}
 
 /** Per-site records and optional attribution for reads and field definitions. */
 export function appendPropertyCache(
@@ -22,13 +28,7 @@ export function appendPropertyCache(
     fn: FunctionIR,
     block: number,
     index: number,
-    op: {
-        kind: string;
-        keyName?: string;
-        sourceOffset?: number;
-        sourceScript?: number;
-        method?: boolean;
-    },
+    op: PropertyCacheSite,
 ): string {
     const options = context.options.propertyCache;
     const field = op.kind === "defineField";
