@@ -6,7 +6,12 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createHash } from "node:crypto";
 import { runInNewContext } from "node:vm";
-import { evaluateRun, newHistogram, record } from "./http-soak-support.mjs";
+import {
+    evaluateRun,
+    newHistogram,
+    postWarmupSummary,
+    record,
+} from "./http-soak-support.mjs";
 import { readConfig, acceptancePass } from "./http-soak-evidence.mjs";
 import {
     patchDriver,
@@ -1252,6 +1257,7 @@ function currentDecision(e, covered = true) {
     const code = runInNewContext(`(() => {${section}})()`, {
         ...e,
         evaluateRun,
+        postWarmupSummary,
         acceptancePass,
         receipt,
         failureExamples: [],
@@ -1260,7 +1266,7 @@ function currentDecision(e, covered = true) {
         routeCounts: Object.fromEntries(
             routes.map((r) => [r, covered ? 1 : 0]),
         ),
-        process: { version: "synthetic" },
+        process: { version: "synthetic", env: {} },
         serverLog: [],
         NEAR_CRASH_MS: 2000,
         outDir: "OUT",

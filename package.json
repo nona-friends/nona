@@ -1,6 +1,6 @@
 {
     "name": "nona",
-    "version": "0.38.0",
+    "version": "0.39.0",
     "description": "Experimental JavaScript subset AOT compiler for native Windows, Linux, macOS and BSD executables",
     "private": true,
     "license": "MIT",

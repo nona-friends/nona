@@ -443,7 +443,9 @@ packets, Unicode, kind-scoped cancellation, errors, focus and stale completions.
 The independent [file chooser desktop scenarios](../tests/fixtures/gui/file_choice.py)
 observe matching/nonmatching files, pattern/MIME switching, Unicode selection,
 Escape/API cancellation, application-driven owner close/disposal/reopen, detached invokers and timer/
-Promise/I/O progress. Required hosted `gui-desktop` rows cover X11/Wayland, scales
+Promise/I/O progress. Filter navigation waits for a showing popup option, and the
+driver records the switch only after observing the selected combo-box label.
+Required hosted `gui-desktop` rows cover X11/Wayland, scales
 1/2 and compiler GC off/on. The pending-owner-close driver first observes the native
 chooser and event-loop progress, then signals stdin EOF for the application's
 `Window.close()`; its receipt requires the application close before null completion.
@@ -1983,6 +1985,9 @@ the observation rejects more than 4096 nodes. Start/end window identity,
 ancestry, visibility and daemon PID validation remain live and independent.
 
 The 800 ms per-RPC cap and absolute eight-second observation budget remain.
+A desktop startup snapshot may retry a transient missing RPC reply within
+that same observation budget, preserving the incomplete receipt and collecting
+a fresh, complete tree. Other snapshot failures retain their existing checks.
 A GLib timeout source also bounds a missing callback. Failures cancel outstanding
 calls and write incomplete tree/query/error receipts. After collection stops,
 production cleanup dispatches cancellation callbacks on the driver's existing

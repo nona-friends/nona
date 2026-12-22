@@ -1,5 +1,7 @@
 # Compatibility and limitations
 
+HTTP/1.1 servers enforce `headersTimeout` and `requestTimeout`, with independent zero disabling, keep-alive reception resets and `clientError` ownership. See [server receive deadlines](/reference/network#server-receive-deadlines).
+
 Global `fetch` is available without networking imports on Windows x64 and Linux x64 in scripts, CommonJS and ES modules. It supports JSON/binary uploads, redirects, cancellation and incremental response streams with 16 KiB byte queues. Consume or cancel every response body, including 401 responses; the application controls reauthentication. See the [Fetch subset and ownership guarantees](/reference/network#global-fetch).
 
 ## Scope

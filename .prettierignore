@@ -29,6 +29,8 @@ bench/awfy/vendor/
 bench/results/
 # Generated #721 measurement evidence: retain the driver's exact report bytes.
 bench/promise-evidence/*.json
+# Exact #726 benchmark reports and compiled fixture (hashes in the reports).
+docs/evidence/http-timeouts-726/
 # Written by scripts/snapshot-program-corpus.mjs
 programs/manifest.json
 programs/*/cases.json

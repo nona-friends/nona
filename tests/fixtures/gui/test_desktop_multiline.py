@@ -7,7 +7,33 @@ from unittest.mock import patch
 from types import SimpleNamespace
 
 from multiline_receipts import CASES, validate, utf16_length, payload, whole_log
-from multiline_desktop import Driver, text_capabilities
+from multiline_desktop import Driver, json_lines, text_capabilities
+
+
+class JsonLines(unittest.TestCase):
+    def test_partial_utf8_peer_record_is_retried_after_newline(self):
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "peer.jsonl"
+            first = b'{"type":"ready"}\n'
+            second = '{"type":"offer","text":"東京🐈"}'.encode("utf-8")
+            split = second.index("東".encode("utf-8")) + 1
+            path.write_bytes(first + second[:split])
+            self.assertEqual(json_lines(path), [{"type": "ready"}])
+            with path.open("ab") as stream:
+                stream.write(second[split:])
+            self.assertEqual(json_lines(path), [{"type": "ready"}])
+            with path.open("ab") as stream:
+                stream.write(b"\n")
+            self.assertEqual(json_lines(path), [
+                {"type": "ready"}, {"type": "offer", "text": "東京🐈"},
+            ])
+
+    def test_complete_malformed_record_is_not_ignored(self):
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "peer.jsonl"
+            path.write_bytes(b'{"type": "\xff"}\n')
+            with self.assertRaises(UnicodeDecodeError):
+                json_lines(path)
 
 
 def complete():
