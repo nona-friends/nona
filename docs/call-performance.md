@@ -4,17 +4,74 @@ This records the baseline, measurement tools and guarded method inlining for
 [#716](https://github.com/40oleg/nona/issues/716).
 `bench/14_calls.js` and `bench/15_classes.js` remain unchanged.
 
-## Evidence and remaining measurement gate
+## Integrated calls and GC profiling — 2026-12-21
+
+[Run 50814878357](https://github.com/nona-friends/nona/actions/runs/50814878357)
+compared [117b3054](https://github.com/nona-friends/nona/commit/117b30542bb4bcd6f2bfc3ac83c4e981b92cf040)
+with `05872ef80771172f4718b19b01c900ec89f21d6f` on both hosts.
+Each revision retained 30 runs per workload and 12 builds per cache
+condition. Both reports contain 350 comparisons and no regression flags.
+
+| Median Nona elapsed time vs baseline              | [Linux x64](https://github.com/nona-friends/nona/actions/runs/50814878357/artifacts/17462310661) | [Windows x64](https://github.com/nona-friends/nona/actions/runs/50814878357/artifacts/17451042079) |
+| ------------------------------------------------- | ------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------- |
+| Five rotating prototypes                          | −35.48%                                                                                          | −34.26%                                                                                            |
+| Indirect call, four arguments and four parameters | +2.19%                                                                                           | +1.99%                                                                                             |
+| Direct call, eight arguments and seven parameters | −2.47%                                                                                           | +1.26%                                                                                             |
+| Direct call, eight arguments and nine parameters  | −0.11%                                                                                           | +0.30%                                                                                             |
+
+Negative values mean shorter execution. Small differences can reflect
+host variation. The [first Linux run](https://github.com/nona-friends/nona/actions/runs/50814878357/artifacts/17449722421) flagged a regression of 11.39% on 14_calls/calls10M. Only Linux was repeated on the same revision. The table uses Linux attempt 2 and Windows attempt 1.
+
+## Earlier paired hosted measurements — 2026-12-20
+
+[Exact hosted run 50609080527](https://github.com/nona-friends/nona/actions/runs/50609080527)
+completed both correctness and measurement jobs on Linux and Windows x64.
+The measured candidate was
+[`69fc85da`](https://github.com/nona-friends/nona/commit/69fc85da6ae4aa928fc7050091af7c0a33d78151);
+the baseline was `05872ef80771172f4718b19b01c900ec89f21d6f`. Linux also
+completed the paired, bounded source-site trace matrix and its completeness
+check. Both comparison reports record complete data, ten statistically
+separated inherited/polymorphic improvements, and zero flagged regressions.
+
+| Unchanged workload and metric      | Linux paired change | Windows paired change |
+| ---------------------------------- | ------------------- | --------------------- |
+| 14_calls whole-process time        | +1.23%              | +0.45%                |
+| 14_calls direct calls              | +9.86%              | −0.85%                |
+| 15_classes whole-process time      | −14.16%             | −18.51%               |
+| 15_classes inherited method loop   | −12.69%             | −22.80%               |
+| 15_classes polymorphic method loop | −30.72%             | −23.72%               |
+
+Positive time changes are slower. Across the reported cases, median warm
+compile-time changes were +3.31% on Linux and +1.17% on Windows.
+The uninstrumented executable sizes for the two original programs were:
+
+| Host        | 14_calls before / after bytes | 15_classes before / after bytes |
+| ----------- | ----------------------------- | ------------------------------- |
+| Linux x64   | 4,820,992 / 4,890,624         | 4,833,280 / 4,911,104           |
+| Windows x64 | 4,891,648 / 4,965,376         | 4,903,424 / 4,980,736           |
+
+The [Linux raw artifact](https://github.com/nona-friends/nona/actions/runs/50609080527/artifacts/17361974914)
+is 348,166,573 bytes, SHA-256
+`7d140546855b150b57c94ea4caa09bba18e2f890403d4c380afaff6e634b6a78`.
+The [Windows raw artifact](https://github.com/nona-friends/nona/actions/runs/50609080527/artifacts/17364181870)
+is 303,489,891 bytes, SHA-256
+`ba226078554dbefdfda273d918188ee27946a262d71edda4c3f0b883263b552c`.
+Both retain the per-sample distributions, compiler sizes, checksums and
+comparison reports. The Linux archive also retains the completed source-site
+trace matrix. This resolves the older measurement gate; integration validation
+is tracked in [PR #756](https://github.com/nona-friends/nona/pull/756).
+
+## Earlier evidence and measurement gate — 2026-12-16
 
 The paired hosted Linux measurements below demonstrate lower inherited and
 polymorphic method overhead, including both unchanged acceptance programs. Hosted
 correctness validation passed on both x64 hosts with and without GC stress.
-**The blocking review finding remains open:** Windows measurement is running, and
+At this earlier point, the blocking review finding was open: Windows measurement was running, and
 the Linux trace pass stopped on its first baseline case because the reader
 rejected QEMU's byte-only output. The repaired reader recovers that retained case,
 but the other baseline cases and all candidate traces were never collected.
-Do not mark #716 resolved until those remaining receipts exist and have been
-investigated. The harness published the reader/workflow repair at
+Resolution required the remaining receipts and investigation documented in the
+latest measurement above. The harness published the reader/workflow repair at
 `b2ee42b5a483ade0b71104b81424d0067f5b3c5b` and started
 [run 49826919380](https://github.com/40oleg/nona/actions/runs/49826919380).
 That run is pending behind the original run's Windows measurements; its synthetic

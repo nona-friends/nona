@@ -28,23 +28,14 @@ import type { Assembler } from "../backend/machine/context.js";
 /**
  * Inline caches for `object.name` reads.
  *
- * Without hidden classes, a named read is a walk: the key is checked, then
- * every object on the prototype chain has its property list scanned until
- * the key is found. For a method on a base class that is three lists and
- * about 140 instructions. The code generator gives every `object.name` read
- * whose name can only be a named property (cacheableName) a 152-byte record
- * in the data section, and rt.getPropertyCached remembers there which
- * property node answered the last read for which receiver.
+ * For each cacheable named read, rt.getPropertyCached uses a per-site
+ * record to avoid repeated prototype walks. Two inline shape/slot entries
+ * cache own data properties. Repeated misses at populated sites allocate
+ * six more entries (read-cache.ts). Dictionary receivers scan own keys first.
  *
- * Two inline shape/slot entries cover own data properties; repeated misses
- * at a populated site allocate six bounded tail entries (read-cache.ts).
- * Dictionary receivers scan their own list first. The inherited cache keeps
- * the node that a read ended at, keyed by the receiver's prototype:
- * every instance of a class shares one, so a method call site stays hot
- * across instances, and four entries cover a site that sees a few classes. A
- * hit needs no own property for the key, the cached prototype and the
- * current shape epoch. The node's value and attributes are read at hit
- * time, so writes to the property need no invalidation.
+ * Four inherited entries share nodes across instances by prototype. Hits
+ * require no own key, a matching prototype and the current shape epoch.
+ * Reading live node values and attributes keeps value writes visible.
  *
  * The shape epoch (rt.shapeEpoch) protects the chain above the receiver.
  * Every object that a cache fill walks through on the way to the holder is
@@ -917,6 +908,8 @@ export function emitPropertyCache(b: RuntimeBuilder): void {
         b.data("rt.namedKinds", table, ".data");
     }
     b.data("rt.shapeEpoch", new Uint8Array([1, 0, 0, 0, 0, 0, 0, 0]), ".data");
+    // Shared admission clock. It contains no pointers and affects only eviction.
+    b.data("rt.prototypeAdmissions", new Uint8Array(8), ".data");
     // Last hit of rt.namedGetFast: the node and the object holding it (0 on a miss).
     for (const name of ["rt.namedGetNode", "rt.namedGetHolder"])
         b.data(name, new Uint8Array(8), ".data");
@@ -1347,7 +1340,7 @@ export function emitPropertyCache(b: RuntimeBuilder): void {
         a.store({ base: "rcx", disp: 8 }, "r11");
         a.jmp(done);
         // Miss: the named fast path answers and reports the node it found; the
-        // entries shift and the new one takes the first place.
+        // new entry takes the first place, optionally shifting older entries.
         // An accessor found by the fast path (answered 0, node reported) is
         // remembered like a data property and then read through its getter.
         a.label(fill);
@@ -1387,6 +1380,22 @@ export function emitPropertyCache(b: RuntimeBuilder): void {
             }
             a.jmp(shifted);
             a.label(sameEpoch);
+            // A cyclic scan one larger than the cache would evict the next
+            // receiver on every read. Use the front as a probationary slot
+            // when full, periodically admitting a new entry to the tail.
+            const shift = a.unique("shift");
+            a.load("rcx", {
+                base: "r9",
+                disp: L.prototype + L.entry * (L.entries - 1),
+            });
+            a.test("rcx", "rcx");
+            a.jcc("e", shift);
+            a.load("rcx", { rip: "rt.prototypeAdmissions" });
+            a.add("rcx", 1);
+            a.store({ rip: "rt.prototypeAdmissions" }, "rcx");
+            a.and("rcx", 3);
+            a.jcc("ne", shifted);
+            a.label(shift);
             for (let i = L.entries - 1; i > 0; i--) {
                 a.load("rcx", {
                     base: "r9",
