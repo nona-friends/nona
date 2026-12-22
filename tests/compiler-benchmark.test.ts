@@ -931,9 +931,10 @@ test("small CommonJS and ES module graph executables agree with the Node oracle"
             module: name === "esm",
         });
         assert.equal(result.ok, true, JSON.stringify(result.diagnostics));
+        // Keep extensionless Linux executables out of the fixture directories.
         const output = join(
             dir,
-            name + (process.platform === "win32" ? ".exe" : ""),
+            name + "-native" + (process.platform === "win32" ? ".exe" : ""),
         );
         writeFileSync(output, result.image);
         chmodSync(output, 0o755);
