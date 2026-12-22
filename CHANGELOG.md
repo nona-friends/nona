@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Enforce HTTP server header and complete-request reception deadlines with
+  Node 26 defaults, independent disabling, keep-alive/pipeline resets and
+  `ERR_HTTP_REQUEST_TIMEOUT`/408 handling. Retire completed receptions and
+  cancel the unreferenced server checker on close
+  ([#726](https://github.com/nona-friends/nona/issues/726)).
+
 ## v0.39.0 — 2026-12-22
 
 - Extend fixed frame entry to functions with five through eight parameters
