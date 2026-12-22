@@ -12,11 +12,11 @@ Hello, from Nona!
 
 The executable contains your program's machine code and Nona's runtime, and nothing else. It does not embed Node.js, V8 or an interpreter, and building it needs no C/C++ toolchain or LLVM.
 
-> **Status:** version `0.38.0`, experimental. The last full Test262 audit (v0.8.0; later releases have not repeated it) passed on the pinned suite (ES2020 features and the supported later ones, such as ES2022 class elements) passes **22436/22492** language, **15868/15933** built-in, **268/268** Atomics and **996/1016** Annex B tests on Windows x64. Every remaining failure is classified on the [status page](https://nona-friends.github.io/nona/guide/status). Nona is not a drop-in replacement for Node.js and has not had a security audit.
+> **Status:** version `0.39.0`, experimental. The last full Test262 audit (v0.8.0; later releases have not repeated it) passed on the pinned suite (ES2020 features and the supported later ones, such as ES2022 class elements) passes **22436/22492** language, **15868/15933** built-in, **268/268** Atomics and **996/1016** Annex B tests on Windows x64. Every remaining failure is classified on the [status page](https://nona-friends.github.io/nona/guide/status). Nona is not a drop-in replacement for Node.js and has not had a security audit.
 
 ## Why Nona
 
-- **Small and fast to start.** In the v0.38.0 Linux x64 measurement (2026-12-15), hello world is 1.24 MiB, starts in 0.468 ms and uses 1.32 MiB peak RSS. Node.js took 18.9 ms and used 47.5 MiB. Deno took 14.0 ms and Bun took 2.44 ms. Only reachable runtime parts are linked, including the RegExp engine, Unicode tables and built-in modules ([pruning](docs/builtin-module-pruning.md), [filesystem dependencies](docs/fs-path-dependencies.md)). [Measurement](PERFORMANCE.md#current-release-v0380-against-nodejs-deno-and-bun).
+- **Small and fast to start.** In the v0.39.0 Linux x64 measurement (2026-12-21), hello world is 1.23 MiB, starts in 0.437 ms and uses 1.28 MiB peak RSS. Node.js took 18.3 ms and used 47.6 MiB. Deno took 13.0 ms and Bun took 2.08 ms. Only reachable runtime parts are linked, including the RegExp engine, Unicode tables and built-in modules ([pruning](docs/builtin-module-pruning.md), [filesystem dependencies](docs/fs-path-dependencies.md)). [Measurement](PERFORMANCE.md#current-release-v0390-against-nodejs-deno-and-bun).
 - **No dependencies at run time.** Windows executables import system DLLs required by their selected services. Default Linux/BSD output uses direct kernel calls without libc; macOS may use the system dyld and libSystem. Explicit shared-library FFI adds loader/library dependencies.
 - **Eight targets from any host.** Cross-compile with `--target`; one Linux binary per CPU runs on Mint, Ubuntu, Debian, Fedora and Alpine.
 - **Self-hosting.** The compiler compiles itself. The released `nona` is a native executable built by Nona, with no Node.js inside. On Windows and Linux x64 it rebuilds itself into a byte-identical second stage ([bootstrap](docs/self-hosting.md)).
@@ -84,7 +84,7 @@ Command line:
 nona build <input.js|package directory> -o <output> [--target <target>] [--module]
            [--conditions name]... [--full-runtime] [--link part,...] [--print-link]
            [--trace-resolution] [--dependency-report]
-           [--call-stats] [--coverage dir] [--print-asm]
+           [--call-stats] [--coverage dir] [--gc-profile path] [--print-asm]
            [--subsystem console|windows] [--icon app.ico] [--manifest app.manifest]
            [--version-info version.json]
 nona --help | --version
@@ -93,6 +93,12 @@ nona --help | --version
 `--trace-resolution` writes module lookups to stderr. `--dependency-report` prints a [JSON dependency report](docs/npm.md#inspecting-a-build) to stdout.
 
 Static imports with `nona:text:` and `nona:bytes:` [embed individual resources](docs/npm.md#embedded-resources) from relative paths or package subpaths as UTF-8 strings and binary buffers.
+
+`--gc-profile path` records opt-in native collection, allocation-kind, survival,
+storage and allocation-latency diagnostics for the
+[offline GC profile reporter](docs/gc-profiling.md).
+The [hosted GC comparison](docs/gc-profile-bench-2026-12-16.md) reproduces paired
+off/on overhead and prechange disabled-size checks; measured results are pending.
 
 `.mjs` inputs (or `--module`) are compiled as ES modules, together with the modules they import. A CommonJS input is compiled with everything it `require`s, and a package directory builds its `"bin"` command or `"main"` module. `--full-runtime` links every runtime part instead of only the reachable ones; `--link part,...` adds single parts and `--print-link` shows what was linked and why. `--print-asm` prints the x86-64 assembly generated for the program's own functions (`-o` may then be omitted). The [CLI reference](https://nona-friends.github.io/nona/reference/cli) describes every option, and the `examples` directory has more programs, including a [matrix calculator](docs/matrix-calculator.md).
 
@@ -109,6 +115,9 @@ Capturing `RegExp.exec` specializes patterns such as `/took (\d+)ms/g`, avoiding
 **`eval` and `Function`** work when their source text is known at compile time: a string literal, a concatenation of literals, or a variable only ever given such constants. That source is compiled ahead of time with full direct and indirect `eval` semantics. Source computed at run time throws `EvalError`; this is the one deliberate exception ([contract](docs/es2020-contract.md)).
 
 **Node.js-compatible APIs.** These are written for Nona, not taken from Node.js, and cover the subsets described in the linked pages. HTTP, HTTPS and TCP producers should stop on a false `write()` and resume on `drain`, with terminal error/close handling; see the [buffering limits](docs/network.md#write-backpressure).
+
+HTTP servers enforce configurable header and request reception deadlines;
+see [timeout timing and error ownership](docs/network.md#server-receive-deadlines).
 
 HTTPS applications can inspect the live peer with `X509Certificate` and add
 IP SAN and SHA-256 certificate pinning while preserving TLS verification; see
@@ -212,29 +221,29 @@ the [cache measurements and validation limits](docs/own-read-cache.md).
 
 Nona's strengths are startup time, executable size and memory use. Inside the program, computation is still typically several times to tens of times slower than V8's JIT, and closing that gap is the main line of the [roadmap](docs/roadmap.md).
 
-The table gives geometric mean Nona / Node.js time ratios from the v0.38.0 measurement on 2026-12-15. The same GitHub-hosted Linux x64 machine ran Node.js 26.9.0, Deno 2.9.9 and Bun 1.4.5. Ratios below 1 indicate a shorter time for Nona. Startup includes ten complete corpus programs. [Full tables and method](PERFORMANCE.md#current-release-v0380-against-nodejs-deno-and-bun).
+The table gives geometric mean Nona / Node.js time ratios from the v0.39.0 measurement on 2026-12-21. The same GitHub-hosted Linux x64 machine ran Node.js 26.9.0, Deno 2.9.9 and Bun 1.5.0. Ratios below 1 indicate a shorter time for Nona. Startup includes ten complete corpus programs. [Full tables and method](PERFORMANCE.md#current-release-v0390-against-nodejs-deno-and-bun).
 
 | Category                                        | Cases | Nona / Node |
 | ----------------------------------------------- | ----- | ----------- |
 | Start-up (hello world, lodash, corpus programs) | 12    | ×0.1        |
 | Compute (calls, numbers, typed arrays)          | 17    | ×2.1        |
-| Allocation, objects and collections             | 10    | ×2.0        |
-| Strings, RegExp and JSON                        | 26    | ×3.1        |
+| Allocation, objects and collections             | 11    | ≈×1.4       |
+| Strings, RegExp and JSON                        | 26    | ×2.6        |
 | I/O and the event loop                          | 5     | ×2.4        |
-| Real programs                                   | 9     | ×12         |
-| Are-We-Fast-Yet (steady state)                  | 14    | ×14         |
-| Benchmarks Game (whole process)                 | 9     | ×8.5        |
+| Real programs                                   | 11    | ×7.7        |
+| Are-We-Fast-Yet (steady state)                  | 14    | ×13         |
+| Benchmarks Game (whole process)                 | 9     | ×8.9        |
 
-Node.js v26.9.0 and Nona v0.38.0 ran the same HTTP program on the same machine on 2026-12-15. The table shows median throughput from five three-second wrk runs after warm-up, with 32 connections and separate CPUs for the server and generator. [All scenarios and raw measurements](PERFORMANCE.md#release-http-server-v0380).
+Node.js v26.9.0 and Nona v0.39.0 ran the same HTTP program on the same machine on 2026-12-21. The table shows median throughput from five three-second wrk runs after warm-up, with 32 connections and separate CPUs for the server and generator. [All scenarios and raw measurements](PERFORMANCE.md#release-http-server-v0390).
 
 | Case                       | Node.js req/s | Nona req/s | Nona / Node | RSS Node.js / Nona, MiB |
 | -------------------------- | ------------- | ---------- | ----------- | ----------------------- |
-| hello (keep-alive)         | 116.8k        | 159.3k     | ×1.36       | 101 / 18                |
-| JSON response              | 111.9k        | 131.1k     | ×1.17       | 101 / 18                |
-| ten headers read, five set | 91.9k         | 114.3k     | ×1.24       | 92 / 24                 |
-| new connection per request | 45.7k         | 45.2k      | ×0.99       | 154 / 18                |
-| 16 KiB request body        | 67.8k         | 84.4k      | ×1.24       | 117 / 18                |
-| 64 KiB response            | 42.7k         | 64.3k      | ×1.50       | 145 / 18                |
+| hello (keep-alive)         | 114.0k        | 156.5k     | ×1.37       | 99 / 19                 |
+| JSON response              | 109.9k        | 125.2k     | ×1.14       | 98 / 19                 |
+| ten headers read, five set | 89.0k         | 109.9k     | ×1.23       | 92 / 25                 |
+| new connection per request | 44.3k         | 43.5k      | ×0.98       | 149 / 19                |
+| 16 KiB request body        | 73.8k         | 83.0k      | ×1.12       | 114 / 19                |
+| 64 KiB response            | 40.6k         | 63.7k      | ×1.57       | 141 / 19                |
 
 [PERFORMANCE.md](PERFORMANCE.md) retains the complete comparison and documented limitations, including Deno's lodash import failure. The [optimized C++ comparison](docs/perf-cpp.md) is a separate historical measurement from 2026-10-20.
 

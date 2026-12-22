@@ -104,6 +104,7 @@ export interface CompileOptions {
     /** Return the linked optional parts and why each was linked as `linked`. */ reportLink?: boolean;
     /** A store that keeps the compiled runtime and preludes between processes (see fileBaseImageCache in src/cache.ts). */ baseCache?: BaseImageCache;
     /** Count every call by target and print the counts to stderr when the program ends. */ callStats?: boolean;
+    /** Write opt-in native GC events to this path at process exit. */ gcProfile?: string;
     /** Tests: collect garbage on every allocation and poison freed cells, so a missing GC root fails at once. */ gcStress?: boolean;
     /** Write V8-format per-function coverage to `directory` when the program ends; `url` names the program's script (file:// URL). */ coverage?: {
         directory: string;
@@ -476,6 +477,19 @@ function compileOnTarget(
     let moduleHost = options.moduleHost;
     try {
         if (
+            options.gcProfile !== undefined &&
+            (!options.gcProfile || options.gcProfile.includes("\0"))
+        )
+            throw new CompileError([
+                {
+                    code: "E_OPTION",
+                    file: options.fileName,
+                    span: { start: 0, end: 0 },
+                    message:
+                        "GC profile path must be nonempty and contain no NUL characters",
+                },
+            ]);
+        if (
             options.target === undefined ||
             !getTarget(options.target) ||
             !supportedNativeTargets.includes(options.target)
@@ -626,6 +640,12 @@ function compileOnTarget(
                 link,
                 ...(options.callStats ? { callStats: true } : {}),
                 ...(options.gcStress ? { gcStress: true } : {}),
+                ...(options.gcProfile !== undefined
+                    ? {
+                          gcProfile: options.gcProfile,
+                          gcProfileSource: options.fileName,
+                      }
+                    : {}),
                 ...(options.printAsm ? { listing: true } : {}),
                 ...(options.coverage
                     ? {

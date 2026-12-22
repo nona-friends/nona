@@ -5,7 +5,52 @@ compares a candidate against the published v0.38.0 compiler at
 `f7839e01ce0512689c2cb5dd7b576f01d5ac5e7c`. The comparison keeps that
 baseline fixed when incorporating the [RegExp capture optimization](https://github.com/nona-friends/nona/pull/755).
 
-## Evidence status
+## Latest accepted profile — 2026-12-20
+
+[Integrated hosted run 50635687258](https://github.com/nona-friends/nona/actions/runs/50635687258)
+passed the Linux and Windows regressions and the profile on candidate
+[`70ee9dcb`](https://github.com/nona-friends/nona/commit/70ee9dcbbfd69c4a9297d9ed5d3db44fc73b9ada).
+The unchanged combined Lodash strings phase decreased from 26,428.227 ms to
+669.945 ms against 70.510 ms for Node.js on that runner, meeting the 10×
+target at 9.501×. The whole-process original Lodash ratio to Node.js was 8.274;
+the plain replaceAll control took 20% longer than the baseline while peak RSS
+fell by 20,248 KiB. The [raw profile artifact 17371029286](https://github.com/nona-friends/nona/actions/runs/50635687258/artifacts/17371029286)
+is 83,958,932 bytes, SHA-256
+`8c9be63489754184b2ec553abf28f70cdc7c9477bd4e0139b955e3bcdd75aa9b`.
+
+### Earlier accepted profile on the pre-integration head
+
+[Hosted run 50609129391](https://github.com/nona-friends/nona/actions/runs/50609129391)
+completed successfully on exact candidate
+[`80ae82e5`](https://github.com/nona-friends/nona/commit/80ae82e5b0032eefc5d49e320133176d61be010b),
+including Windows and Linux regression jobs. The unchanged combined Lodash
+strings phase decreased from 34,530.191 ms to 989.544 ms, compared with
+101.404 ms for Node.js on the same runner. The candidate / Node ratio of
+9.758× meets the 10× target.
+
+The whole-process medians below use the original scale-1 inputs and ten
+fresh measured processes per row. All workload checks matched.
+
+| Case                     | Baseline ms | Candidate ms | Node.js ms | Candidate RSS delta KiB |
+| ------------------------ | ----------- | ------------ | ---------- | ----------------------- |
+| camelCase                | 18,550      | 750          | 160        | +2,058                  |
+| kebabCase                | 14,885      | 460          | 140        | −6,768                  |
+| capitalize               | 930         | 180          | 100        | −32,100                 |
+| Original Lodash          | 37,630      | 3,950        | 410        | −71,924                 |
+| Original Marked          | 4,200       | 2,885        | 120        | +756                    |
+| Plain replaceAll control | 380         | 460          | 230        | −20,248                 |
+
+The original Lodash checksum stayed at 1,808,687; allocation-request counts
+decreased by 58,104,550 and diagnostic payload bytes by 1,458,720,441.
+These counters describe requests and payloads separately from RSS.
+The plain replaceAll control became slower by 21.05% in whole-process
+time while peak RSS fell, and the Marked checksum stayed at 56,560.
+The hosted [raw profile artifact 17360204987](https://github.com/nona-friends/nona/actions/runs/50609129391/artifacts/17360204987)
+is 83,909,385 bytes, SHA-256
+`89e738b17b24694eda07fddc87a1df5112c6f94835f4f799b2917ce6133d8894`.
+It retains all distributions, counters, test checksums and comparison reports.
+
+## Earlier evidence status
 
 The [first profile](https://github.com/nona-friends/nona/actions/runs/49870364844)
 measured `b7f6be5fd13777f45221659da714e4547c27b19c` before the RegExp change.
