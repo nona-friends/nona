@@ -208,6 +208,7 @@ function annotateMethodCalls(module: ModuleIR): ModuleIR {
             // dest of a cacheable read -> [its index, its object, its name]
             const reads = new Map<number, [number, number, string]>(),
                 flagged = new Set<number>(),
+                methodKeys = new Map<number, string>(),
                 callApply = new Map<number, "call" | "apply">();
             block.operations.forEach((op, index) => {
                 if (
@@ -228,6 +229,7 @@ function annotateMethodCalls(module: ModuleIR): ModuleIR {
                         else if (!op.hasOwn) {
                             flagged.add(read[0]);
                             flagged.add(index);
+                            methodKeys.set(index, name);
                         }
                     }
                 }
@@ -250,7 +252,13 @@ function annotateMethodCalls(module: ModuleIR): ModuleIR {
                 ...block,
                 operations: block.operations.map((op, index) =>
                     flagged.has(index)
-                        ? { ...op, method: true }
+                        ? {
+                              ...op,
+                              method: true,
+                              ...(methodKeys.has(index)
+                                  ? { methodKey: methodKeys.get(index)! }
+                                  : {}),
+                          }
                         : callApply.has(index)
                           ? { ...op, callApply: callApply.get(index) }
                           : op,

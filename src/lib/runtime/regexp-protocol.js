@@ -25,14 +25,14 @@ __nonaRegexpVm.regExpExec = function (R, S) {
 };
 // Whether exec, just read from R, is the builtin one and every later read
 // of R.exec returns it without running user code (#389): R is a genuine
-// RegExp (not a Proxy: the source getter throws for anything else) without
-// an own exec, whose prototype is the original RegExp.prototype with its
-// exec a data property. [Symbol.match] may then let the engine run the
-// whole global loop.
+// RegExp with no own exec. Its prototype must be the original RegExp.prototype
+// with exec as a data property. The captured global getter checks the same
+// receiver brand as the source getter without scanning the pattern.
+// [Symbol.match] may then let the engine run the whole global loop.
 __nonaRegexpVm.isBuiltinExec = (function (
     builtinExec,
     regexpPrototype,
-    sourceGetter,
+    globalGetter,
     getOwnPropertyDescriptor,
     getPrototypeOf,
     apply,
@@ -40,7 +40,7 @@ __nonaRegexpVm.isBuiltinExec = (function (
     return function (R, exec) {
         if (exec !== builtinExec || R === regexpPrototype) return false;
         try {
-            apply(sourceGetter, R);
+            apply(globalGetter, R);
         } catch (error) {
             return false;
         }
@@ -52,7 +52,7 @@ __nonaRegexpVm.isBuiltinExec = (function (
 })(
     RegExp.prototype.exec,
     RegExp.prototype,
-    Object.getOwnPropertyDescriptor(RegExp.prototype, "source").get,
+    Object.getOwnPropertyDescriptor(RegExp.prototype, "global").get,
     Object.getOwnPropertyDescriptor,
     Object.getPrototypeOf,
     Function.prototype.call.bind(Function.prototype.call),
@@ -66,6 +66,26 @@ Object.defineProperty(RegExp.prototype, Symbol.match, {
                     "Cannot convert a Symbol value to a string",
                 );
             var input = String(string);
+            // Only a previously collected VM expression can take this edge.
+            // Coercion may have replaced exec, flags or the expression itself.
+            var engine = __nonaRegexpVm,
+                recent = engine.collectPattern;
+            if (
+                recent !== undefined &&
+                typeof input === "string" &&
+                engine.collect === 0 &&
+                engine.collectable(this, recent)
+            )
+                return engine.core.matchStrings(
+                    this,
+                    input,
+                    0,
+                    false,
+                    recent,
+                    "g",
+                    false,
+                    true,
+                );
             var flags = String(this.flags);
             var global = flags.indexOf("g") >= 0,
                 unicode = flags.indexOf("u") >= 0 || flags.indexOf("v") >= 0;
@@ -239,20 +259,25 @@ Object.defineProperty(RegExp.prototype, Symbol.replace, {
                     );
                 replacement = String(replaceValue);
             }
+            if (safe.replaceMiss && safe.replaceMiss(this, input)) return input;
             var flags = String(this.flags);
-            var global = Boolean(this.global),
+            // The flags getter may already have read an observable global.
+            var global = safe.replaceIndexOf.call(flags, "g", 0) >= 0,
                 unicode =
                     global &&
-                    (flags.indexOf("u") >= 0 || flags.indexOf("v") >= 0);
+                    (safe.replaceIndexOf.call(flags, "u", 0) >= 0 ||
+                        safe.replaceIndexOf.call(flags, "v", 0) >= 0);
             if (global) this.lastIndex = 0;
             // A replacement without $ is used as it is, not expanded per match (#387).
             var literal =
                 !functional &&
                 safe.replaceIndexOf.call(replacement, "$", 0) < 0;
+            // Reuse the first result. A miss needs neither a match list
+            // nor output pieces, but still runs every coercion and exec.
+            var result = __nonaRegexpVm.regExpExec(this, input);
+            if (result === null) return input;
             var results = [];
-            while (true) {
-                var result = __nonaRegexpVm.regExpExec(this, input);
-                if (result === null) break;
+            do {
                 if (typeof result !== "object" && typeof result !== "function")
                     throw new TypeError("RegExp exec returned invalid result");
                 Object.defineProperty(results, results.length, {
@@ -284,22 +309,24 @@ Object.defineProperty(RegExp.prototype, Symbol.replace, {
                                 : 1);
                     } else this.lastIndex = index + 1;
                 }
-            }
+                result = __nonaRegexpVm.regExpExec(this, input);
+            } while (result !== null);
             // The result is joined from its pieces once: appending to one string
             // copied it for every match (quadratic in the number of matches).
             var pieces = [],
                 nextSourcePosition = 0;
             for (var i = 0; i < results.length; i++) {
                 var item = results[i],
-                    match = String(item[0]),
+                    length = Number(item.length);
+                if (length !== length || length < 0) length = 0;
+                else if (length > 9007199254740991) length = 9007199254740991;
+                else length = Math.floor(length);
+                var match = String(item[0]),
                     position = Number(item.index);
                 if (position !== position || position < 0) position = 0;
                 else if (position > input.length) position = input.length;
                 else position = Math.floor(position);
-                var captures = [],
-                    length = Number(item.length);
-                if (length !== length || length < 0) length = 0;
-                else length = Math.floor(length);
+                var captures = [];
                 for (var j = 1; j < length; j++) {
                     var capture = item[j];
                     if (capture !== undefined) {
@@ -348,9 +375,16 @@ Object.defineProperty(RegExp.prototype, Symbol.replace, {
                             enumerable: true,
                             configurable: true,
                         });
-                    value = String(
-                        safe.replaceApply.call(replaceValue, undefined, args),
+                    var callbackResult = safe.replaceApply.call(
+                        replaceValue,
+                        undefined,
+                        args,
                     );
+                    if (typeof callbackResult === "symbol")
+                        throw new TypeError(
+                            "Cannot convert a Symbol value to a string",
+                        );
+                    value = String(callbackResult);
                 } else if (literal) value = replacement;
                 else {
                     for (var j = 0; j < replacement.length; j++) {
@@ -820,9 +854,14 @@ Object.defineProperty(String.prototype, "replaceAll", {
             while (position >= 0) {
                 add(pieces, safe.replaceSlice.call(input, end, position));
                 var value = constant;
-                if (functional)
-                    value = String(replaceValue(search, position, input));
-                else if (parts !== null) {
+                if (functional) {
+                    var callbackResult = replaceValue(search, position, input);
+                    if (typeof callbackResult === "symbol")
+                        throw new TypeError(
+                            "Cannot convert a Symbol value to a string",
+                        );
+                    value = String(callbackResult);
+                } else if (parts !== null) {
                     value = "";
                     for (var i = 0; i < parts.length; i++) {
                         var part = parts[i];

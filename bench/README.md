@@ -34,6 +34,144 @@ It exercises package exports/self-reference, shared JSON, subpath imports,
 optional resolution misses and a CommonJS cycle; it has no third-party dependency.
 The larger size is not yet calibrated against VI Toolkit's unavailable graph.
 
+## Focused call-cost matrix (#716)
+
+[`calls/`](calls/) generates independent, checksum-checked programs to separate
+inherited lookup, nested method dispatch, caller argument staging, receiver setup
+and frame costs. The [investigation record](../docs/call-performance.md) explains
+the matrix, baseline and attribution limits. The acceptance workloads
+`14_calls.js` and `15_classes.js` are reused without modification.
+
+```sh
+npm ci
+npm run build
+node --test --test-concurrency=1 bench/calls/calls.test.mjs bench/calls/measurement-plan.test.mjs bench/calls/trace-report.test.mjs
+# Small local correctness check; no performance claim:
+node bench/calls/run.mjs --smoke --only shared-1,nested-3,getter-call --out work/calls-smoke
+# Substantial measurements belong on a GitHub-hosted runner:
+node bench/calls/run.mjs --out work/calls-baseline --runs 10 --builds 5 --iterations 1000000 --scale 0.1
+# Separate Linux-only diagnostic pass; requires qemu-x86_64:
+node bench/calls/trace.mjs --out work/calls-trace --iterations 30
+```
+
+Use a new output directory each time. The timing runner accepts `--only` with
+comma-separated matrix IDs (or `14_calls,15_classes`) and `--node-only` for an
+oracle-only run. `--iterations` controls focused cases; `--scale` controls only
+the unchanged acceptance workloads. `--smoke` uses 30 focused iterations,
+`SCALE=0.00003`, one retained run and one retained build per cache condition.
+It still compiles ordinary executables; select only a few cases on the owner's PC.
+Every process and build runs sequentially, with no harness worker pool.
+
+The hosted comparison uses one runner per OS. Running an entire revision first
+left about 18 minutes between the starts of the two Linux measurements in run 50374658261. Even unchanged Node controls crossed the regression threshold.
+To reduce sensitivity to drift, the candidate driver now accepts
+`--before <built-checkout> --before-out <baseline-directory>` alongside
+`--out <candidate-directory>`. It runs each build or runtime sample on both
+revisions consecutively. Within each case the first pair runs baseline then
+candidate, the next runs candidate then baseline, and the order keeps alternating
+through both cache conditions, warm-ups and timed runs. Each runtime goes first
+on each revision for five of its ten retained pairs. No measurements are retried
+or selected by timing. Frequency, thermal state and OS caches remain uncontrolled.
+
+Each checkout supplies its own CLI, compiler, working directory and acceptance
+scripts. The driver generates identical focused inputs and checks input hashes
+before running either side. Build outputs and disk caches stay separate.
+Each receipt identifies its own revision, package and compiler, plus the shared
+driver commit and file hashes. In paired runs each raw sample records a zero-based
+`pair` within its case and `position` within that pair.
+
+The default protocol takes ten samples per runtime after a discarded pair,
+alternating the Node/Nona order between pairs. It checks every exit status,
+numeric checksum and observable getter count against Node and an independent
+expected value. It retains all loop metrics plus whole-process wall time and RSS
+where supported by `bench/lib/measure.mjs`, using `bench/lib/stats.mjs` for
+medians and interpolated quartiles. Each new process has a fresh JIT; this is a
+fresh-process loop measurement, not a warmed long-lived Node server.
+
+Compile measurements use five fresh Node processes per cache condition after an
+excluded build. `disabled` sets `NONA_CACHE=0` (runtime generation included);
+`warm` uses a fresh per-case `NONA_CACHE_DIR`, seeded by its excluded build.
+Every build includes Node startup, compilation, linking and writing the binary.
+There is no source/optimized-module cache here. OS page caches are uncontrolled;
+“disabled” does not mean a cold disk or reboot. Compiler options are only
+`--target <host-x64>`; the runner clears `NONA_NO_INLINE`, diagnostic map variables
+and `NODE_OPTIONS`, and never enables call statistics, coverage or GC stress for
+timings. Runtime `CALL_TARGET` is fixed to the primary indirect body; the unit
+oracle also checks the alternate selection.
+
+`environment.json`, `samples.jsonl` and `summary.json` retain the full source
+commit, dirty status/diff, machine/runtime versions, compiler/source checksums,
+effective protocol, each raw run/build sample including discarded warm-ups,
+per-input SHA-256 and repeated compile summaries. Each case retains its generated
+input (or a copy of the acceptance input) and executable with size and SHA-256.
+Text size means executable `PT_LOAD` file bytes on ELF; on PE the report gives
+`.text` virtual bytes and padded file bytes separately. Compare like definitions
+within each host. A failed or interrupted run must not be reported as complete.
+
+`trace.mjs` uses separate, cache-disabled builds with zero-byte map labels and
+ordinary inlining, never `--call-stats`. It records lookup misses and bypasses, method
+eligibility fallbacks and existing code-identity guard misses **per source site**,
+with raw QEMU logs, executable/input/map hashes, source-function offsets,
+assembly, commands, versions and results. The default selection includes nested
+dispatch at one/two/three/five targets, a shared-body control, getter controls and
+a bound-method fallback. `--only` selects other matrix cases. Both QEMU runs use
+only `PATH=/usr/bin:/bin`, `LC_ALL=C` and the empty `CALL_TARGET`. This bounds
+unrelated work when the arity fixtures initialize `process.env`. The trace
+summary and each run record the environment. Ordinary timed runs retain their
+existing protocol.
+
+For arity diagnostics on QEMU 8.2, importing the process API alone can exhaust
+the log budget before the first user call. The runner uses `-dfilter` on both
+builds. It includes every mapped event and every possible translation block
+start up to 7,680 bytes before it. QEMU filters [disassembly](https://github.com/qemu/qemu/blob/v8.2.2/accel/tcg/translator.c)
+and [execution](https://github.com/qemu/qemu/blob/v8.2.2/accel/tcg/cpu-exec.c)
+by block start. The [512-instruction bound](https://github.com/qemu/qemu/blob/v8.2.2/include/tcg/tcg.h)
+and 15-byte x86 instruction limit cover events inside a block. The recorded
+command retains the merged ranges. Execution counts describe logged blocks
+only. Per-site counts retain all lookup, method and guard events. Other QEMU
+versions and non-arity fixtures use the full trace.
+
+Each run is limited
+to 30 seconds and approximately 64 MiB of trace (checked every 100 ms); iteration
+count is restricted to 1..300. QEMU wall time is never a baseline metric. This
+reader accepts instruction disassembly and QEMU's `OBJD-T` byte fallback. The
+fallback supplies the consecutive bytes of each translation block; the reader
+counts mapped instruction-boundary labels within its half-open address range in
+execution order. Missing blocks, empty/malformed byte payloads and mixed formats
+fail explicitly. Trace summaries record the reader's SHA-256. A replay can recover
+counts from an already retained byte trace without running the program again.
+It is a bounded fixture diagnostic, independent of profiler #743.
+
+To report a retained before/after trace pair without rerunning programs:
+
+```sh
+node bench/calls/report-traces.mjs work/calls-trace-before work/calls-trace-after work/calls-comparison
+```
+
+This requires complete matrices with matching inputs, iterations, machine, Node,
+QEMU and reader digest. `traces.json` and `traces.md` preserve each build's user
+sites separately, including setup and zero-entry sites. Lookup cache-fill misses,
+bypasses, slow lookups, method eligibility fallbacks and code-identity misses have
+separate columns. Site IDs are local to a build; numeric suffixes must not be used
+to join sites across compilers. Partial receipts fail instead of producing a report.
+
+The [`call-benchmark` workflow](../.github/workflows/call-benchmark.yml) runs the
+matrix concurrently on separate GitHub-hosted Ubuntu x64 and Windows x64 runners with
+Node 26.9.0. Each host retains 30 fresh-process runs and 12 builds per cache
+condition for each revision and case. Both sample counts balance which revision
+runs first. Measurements on each host remain serial. All cases, including Node
+controls, use the same regression criteria as before.
+Linux additionally collects traces using the current reader and trace
+runner for both compilers, leaving baseline compiler sources unchanged. Timing
+comparison runs before tracing, and both diagnostic passes run independently even
+when the comparison or the other pass fails. It uploads raw evidence for
+90 days even on failure. The harness's next relevant push to `nona/issue-716`
+starts this workflow, including before a PR exists. PR triggers remain enabled;
+manual dispatch requires the workflow to be registered on the default branch.
+Retain the run URL and artifact digest in the investigation record. Preparing
+the workflow locally does not supply a hosted receipt; see the recorded
+[startup blocker](../docs/call-performance.md#review-follow-up-hosted-startup-blocker-2026-12-16).
+
 ## Promise allocation and scheduling baseline (#721)
 
 `promise.mjs` is opt-in and runs each build/process sequentially. Build the
@@ -195,6 +333,26 @@ successful paired same-machine baseline/candidate measurements and hosted
 artifact links; local smoke results establish accounting only.
 
 ## The report (`report.mjs`)
+
+The opt-in [string profiling experiment](../docs/string-profiling-714.md) (#714)
+separates Lodash helpers and Marked lexing/prebuilt-token rendering, retains the
+unchanged originals and plain-string `replaceAll`, and compares complete values
+with Node. Its [scoped branch-push workflow](../.github/workflows/string-profile.yml) runs
+the pinned baseline, candidate and Node 26.9.0 on one hosted Linux x64 runner at `SCALE=1`,
+with one process warm-up and ten samples. Artifacts retain medians/spread, RSS,
+checksums, full receipts, separate native/source counters and QEMU profiles for
+both compilers. The comparison records RSS/allocation deltas and tests the 10×
+target against the unchanged original Lodash strings phase.
+Hosted measurements and measured priorities await publication of the push trigger; the
+focused report documents the evidence gap, source/library pins and raw links.
+
+```sh
+# Hosted only, after building the pinned baseline in ../baseline:
+node bench/real/fetch.mjs
+node scripts/string-profile.mjs --baseline-root ../baseline --out work/string-profile --runs 10
+# Targeted local validation, after npm run build:
+node --test --test-concurrency=1 dist/tests/string-profile.test.js dist/tests/suites.test.js
+```
 
 ```
 npm run build
@@ -640,6 +798,28 @@ baseline, and no crashes or failed requests occur. See `docs/network.md` for
 details and the GitHub Actions workflow in `.github/workflows/http-soak.yml`.
 
 ## Profiling
+
+The opt-in [hosted GC comparison](../docs/gc-profile-bench-2026-12-16.md) (#722)
+uses `scripts/gc-profile-bench.mjs` and the `GC profile evidence` workflow for
+`09_gc.js`, json-big and sustained HTTP. Three interleaved arms compare prechange
+diagnostics-off, current off and current on builds using identical workload
+sources/settings. Raw profiles, process receipts, hashes, paired overhead and
+disabled-size deltas are uploaded even on failure; numerical results remain
+pending until a successful hosted run is published. Both `full-ci` and `gc-stress`
+must be present before the PR-triggering push. The driver refuses local or
+self-hosted measurement runs. Local checks use only small fixtures:
+
+```sh
+npm run build
+node --test --test-concurrency=1 dist/tests/gc-profile-bench.test.js dist/tests/suites.test.js scripts/http-soak.test.mjs scripts/http-soak-completion.test.mjs
+```
+
+HTTP profiling reuses the soak's content/health checks and merged post-warm-up
+latency histograms. `NONA_SOAK_SEED=722` enables per-worker deterministic route/body
+streams; `NONA_SOAK_CONTROLLED_EXIT=1` enables the off-path shutdown endpoint after
+load/settle, allowing the exit hook to flush diagnostics before cleanup. These
+options apply to all comparison arms. A missing/truncated profile fails the run;
+bounded startup sampling is always labelled and cannot establish full-run survival.
 
 `node scripts/profile-runtime.mjs <script> [--scale s] [--group]` runs a script compiled for Linux x64 under QEMU's execution trace and prints how many instructions each runtime routine and compiled function executed (Linux x64 host; needs `qemu-user` and `binutils`). The trace takes about 20 bytes per instruction, so keep profiled runs to a few hundred million instructions. [docs/simd.md](../docs/simd.md) describes the method and shows results.
 
