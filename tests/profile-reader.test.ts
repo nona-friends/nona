@@ -6,7 +6,13 @@ import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { compile, compileToIR, hostTarget } from "../src/compiler.js";
 import { decodeProfile, readProfile, topSites } from "../src/profile-reader.js";
-import { nativeBuildId, maxProfileBytes } from "../src/ir/profile.js";
+import {
+    nativeBuildId,
+    maxProfileBytes,
+    sourceDigest,
+    type ProfileSite,
+} from "../src/ir/profile.js";
+import type { ProfileSpan } from "../src/ir/model.js";
 import { checkProfileSize } from "../src/backend/x64/profile.js";
 import { removeTemporaryDirectory } from "./helpers/cleanup.js";
 import { runOracle } from "./helpers/oracle.js";
@@ -205,9 +211,9 @@ test("CLI diagnostic flags need a profile and work independently", (t) => {
 
 const source =
     "function read(o){return o.secretKey} const o={secretKey:42};for(let i=0;i<5;i++)console.log(read(o))";
-function native(t: TestContext, capacity: number) {
+function native(t: TestContext, capacity: number, program = source) {
     const directory = temp(t);
-    const result = compile(source, {
+    const result = compile(program, {
         target: hostTarget,
         fileName: join(directory, "hidden.js"),
         gcStress: true,
@@ -222,7 +228,7 @@ function native(t: TestContext, capacity: number) {
         windowsHide: true,
         timeout: 60000,
     });
-    const oracle = runOracle(source);
+    const oracle = runOracle(program);
     assert.equal(run.status, 0, run.stderr);
     assert.equal(run.stdout, oracle.stdout);
     assert.equal(run.stderr, oracle.stderr);
@@ -289,4 +295,61 @@ test("bounded snapshots report omitted caches separately from dropped events", (
     assert.equal(cli.status, 2);
     assert.equal(JSON.parse(cli.stdout).complete, false);
     assert.match(cli.stderr, /Partial profile/);
+});
+
+test("native cache events distinguish materialized member reads from their operations and inline callers", (t) => {
+    const program = `/*🚀*/ function optional(o){return (o.method)?.(2)}
+function tagged(o){return o.tag\`A\`}
+function increment(o){return o.n++}
+function compound(o){return o.n+=3}
+function logical(o){return o.ready||=(console.log("rhs"),4)}
+const o={n:1,ready:0,method(x){return this.n+x},tag(s){return s[0]+this.n}};
+for(let i=0;i<3;i++)console.log(optional(o),tagged(o),increment(o),compound(o),logical(o));
+console.log(optional(o /* again */));`;
+    const { path } = native(t, 1024, program);
+    const profile = readProfile(path);
+    assert.equal(profile.complete, true);
+    const digest = sourceDigest(program);
+    const inProgram = (site: ProfileSpan) =>
+        profile.map.digests[site.script] === digest;
+    const slice = ({ script, start, end }: ProfileSpan) => {
+        assert.equal(profile.map.digests[script], digest);
+        return program.slice(start, end);
+    };
+    const ranked = topSites(profile, profile.map.sites.length);
+    const reads = ranked.reads!.filter(
+        ({ site, count }) =>
+            count > 0n &&
+            inProgram(site) &&
+            ["o.method", "o.tag", "o.n", "o.ready"].includes(slice(site)),
+    );
+    assert.equal(reads.length, 6);
+    const origin = (site: ProfileSite) =>
+        [slice(site), ...site.inline.map(slice)].join(" | ");
+    assert.deepEqual(
+        new Map(reads.map(({ site, count }) => [origin(site), count])),
+        new Map([
+            ["o.method | optional(o)", 3n],
+            ["o.method | optional(o /* again */)", 1n],
+            ["o.tag", 3n],
+            ["o.n | increment(o)", 3n],
+            ["o.n | compound(o)", 3n],
+            ["o.ready | logical(o)", 3n],
+        ]),
+    );
+    const calls = ranked.sites.filter(
+        ({ site }) =>
+            site.kind === "call" &&
+            inProgram(site) &&
+            ["(o.method)?.(2)", "o.tag`A`"].includes(slice(site)),
+    );
+    assert.equal(calls.length, 3);
+    assert.deepEqual(
+        new Map(calls.map(({ site, count }) => [origin(site), count])),
+        new Map([
+            ["(o.method)?.(2) | optional(o)", 3n],
+            ["(o.method)?.(2) | optional(o /* again */)", 1n],
+            ["o.tag`A`", 3n],
+        ]),
+    );
 });

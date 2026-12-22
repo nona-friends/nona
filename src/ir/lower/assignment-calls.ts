@@ -19,8 +19,11 @@ export abstract class AssignmentCallLowerer extends OperatorLowerer {
             e.operator === "||=" ||
             e.operator === "??="
         ) {
-            const ref = this.settledReference(this.reference(e.left, false)),
-                previous = this.getReference(ref),
+            const ref = this.settledReference(
+                    this.reference(e.left, false),
+                    e.left.span,
+                ),
+                previous = this.getReference(ref, e.left.span),
                 dest = this.slot();
             this.emit({ kind: "copy", dest, source: previous });
             let condition = previous;
@@ -56,8 +59,12 @@ export abstract class AssignmentCallLowerer extends OperatorLowerer {
         }
         // Compound assignment reads its left value BEFORE evaluating the RHS.
         const raw = this.reference(e.left, e.operator === "="),
-            ref = e.operator === "=" ? raw : this.settledReference(raw),
-            previous = e.operator === "=" ? null : this.getReference(ref);
+            ref =
+                e.operator === "="
+                    ? raw
+                    : this.settledReference(raw, e.left.span),
+            previous =
+                e.operator === "=" ? null : this.getReference(ref, e.left.span);
         const right = this.expression(
             e.right,
             e.operator === "=" &&
@@ -232,12 +239,11 @@ export abstract class AssignmentCallLowerer extends OperatorLowerer {
         const receiver =
             optional?.receiver ??
             (ref && "object" in ref ? (ref.receiver ?? ref.object) : undefined);
-        const previous = this.profileSpan;
-        if (ref && previous) this.profileSpan = e.callee.span;
         const callee =
             optional?.callee ??
-            (ref ? this.getReference(ref) : this.expression(e.callee));
-        this.profileSpan = previous;
+            (ref
+                ? this.getReference(ref, e.callee.span)
+                : this.expression(e.callee));
         const args = this.lowerArguments(e.arguments),
             dest = this.slot();
         this.invokeWithArguments(

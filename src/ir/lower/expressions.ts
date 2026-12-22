@@ -396,7 +396,7 @@ export abstract class ExpressionLowerer extends ControlLowerer {
             (ref && "object" in ref ? (ref.receiver ?? ref.object) : undefined);
         const callee =
             optional?.callee ??
-            (ref ? this.getReference(ref) : this.expression(e.tag));
+            (ref ? this.getReference(ref, e.tag.span) : this.expression(e.tag));
         const cache = this.templateCaches.next++,
             cached = this.slot(),
             missing = this.slot(),

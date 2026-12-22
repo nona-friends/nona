@@ -518,6 +518,112 @@ test("method reads and calls keep distinct spans in the original and inlined bod
     ]);
 });
 
+test("materialized member reads retain their spans and cache eligibility", () => {
+    const fixtures: {
+        expression: string;
+        member: string;
+        calls: string[];
+        copies?: number;
+        inline?: boolean;
+    }[] = [
+        { expression: "(x.f)?.(123)", member: "x.f", calls: ["(x.f)?.(123)"] },
+        {
+            expression: "x.f`abc`",
+            member: "x.f",
+            calls: ["x.f`abc`"],
+            inline: false,
+        },
+        { expression: "x.n++", member: "x.n", calls: [], copies: 2 },
+        { expression: "--x.n", member: "x.n", calls: [], copies: 2 },
+        ...["+=", "&&=", "||=", "??="].map((operator) => ({
+            expression: `x["n"]${operator}rhs()`,
+            member: 'x["n"]',
+            calls: ["rhs()"],
+            copies: 2,
+        })),
+    ];
+    for (const {
+        expression,
+        member,
+        calls,
+        copies = 1,
+        inline = true,
+    } of fixtures) {
+        const source = `/*🚀*/ function run(x){return ${expression}} run(first); run(second);`;
+        const map = profile(source, { profileReads: true });
+        checkSpans(map, [source]);
+        const origins = (kind: "read" | "call") =>
+            map.sites
+                .filter(
+                    (s) =>
+                        s.kind === kind && (s.owner === 1 || s.inline.length),
+                )
+                .map((s) => [slice(source)(s), ...s.inline.map(slice(source))]);
+        const expected = (members: string[]) =>
+            (inline ? [["run(first)"], ["run(second)"], []] : [[]]).flatMap(
+                (frames) => members.map((member) => [member, ...frames]),
+            );
+        // Read-modify-write has a separate read on the nullish error path.
+        assert.deepEqual(
+            origins("read"),
+            expected(Array.from({ length: copies }, () => member)),
+            expression,
+        );
+        assert.deepEqual(origins("call"), expected(calls), expression);
+    }
+});
+
+test("flattened optional links retain member provenance without gaining cache sites", () => {
+    const expression = "x?.a.f?.(123)";
+    const source = `/*🚀*/ function run(x){return ${expression}} run(first); run(second);`;
+    const map = compare((profile) => {
+        const ir = compileToIR(source, undefined, undefined, "linux-x64", {
+            profile,
+            profileReads: true,
+        });
+        if (profile) {
+            const reads = ir.functions.flatMap((fn) =>
+                fn.blocks.flatMap((block) =>
+                    block.operations.flatMap((op) => {
+                        if (op.kind !== "property" || op.operation !== "get")
+                            return [];
+                        assert.equal(op.keyName, undefined);
+                        assert.ok(op.profile);
+                        return [
+                            [
+                                slice(source)(op.profile),
+                                ...op.profile.inline.map(slice(source)),
+                            ],
+                        ];
+                    }),
+                ),
+            );
+            assert.deepEqual(reads, [
+                ["x?.a", "run(first)"],
+                ["x?.a.f", "run(first)"],
+                ["x?.a", "run(second)"],
+                ["x?.a.f", "run(second)"],
+                ["x?.a"],
+                ["x?.a.f"],
+            ]);
+        }
+        return ir;
+    });
+    checkSpans(map, [source]);
+    assert.deepEqual(
+        map.sites.filter((s) => s.kind === "read"),
+        [],
+    );
+    assert.deepEqual(
+        map.sites
+            .filter(
+                (s) => s.kind === "call" && (s.owner === 1 || s.inline.length),
+            )
+            .map((s) => [slice(source)(s), ...s.inline.map(slice(source))]),
+        [[expression, "run(first)"], [expression, "run(second)"], [expression]],
+    );
+});
+
 test("endJson cache reads retain the spans of the individual members", () => {
     const source = "response.end(JSON.stringify(data))";
     assert.deepEqual(

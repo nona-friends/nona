@@ -99,8 +99,11 @@ export abstract class OperatorLowerer extends ExpressionLowerer {
     protected lowerUpdate(e: A.Update): number {
         if ((e.argument as A.Node).kind === "Call")
             return this.callTargetError(e.argument as unknown as A.Call);
-        const ref = this.settledReference(this.reference(e.argument)),
-            previous = this.getReference(ref),
+        const ref = this.settledReference(
+                this.reference(e.argument),
+                e.argument.span,
+            ),
+            previous = this.getReference(ref, e.argument.span),
             numeric = this.slot();
         this.emit({
             kind: "unary",

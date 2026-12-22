@@ -372,10 +372,7 @@ export abstract class CallLowerer extends ClassLowerer {
                 object: number;
                 key: number;
             };
-            const previous = this.profileSpan;
-            if (previous) this.profileSpan = member.span;
-            const value = this.getReference(ref);
-            this.profileSpan = previous;
+            const value = this.getReference(ref, member.span);
             return { object: ref.object, value };
         };
         const { object: receiver, value: end } = readMember(callee),
@@ -451,7 +448,11 @@ export abstract class CallLowerer extends ClassLowerer {
         }
         let state: ChainState;
         if (e.base.kind === "Member")
-            state = { kind: "reference", reference: this.reference(e.base) };
+            state = {
+                kind: "reference",
+                reference: this.reference(e.base),
+                span: e.base.span,
+            };
         else if (e.base.kind === "OptionalChain") {
             const nested = this.optionalChainCallee(e.base);
             state = {
@@ -464,7 +465,7 @@ export abstract class CallLowerer extends ClassLowerer {
         } else state = { kind: "value", slot: this.expression(e.base) };
         const materialize = (): number => {
             if (state.kind === "value") return state.slot;
-            const slot = this.getReference(state.reference);
+            const slot = this.getReference(state.reference, state.span);
             state = { kind: "value", slot };
             return slot;
         };
@@ -491,6 +492,7 @@ export abstract class CallLowerer extends ClassLowerer {
                 if (link.optional) optionalCheck(object);
                 state = {
                     kind: "reference",
+                    span: link.span,
                     reference:
                         link.property.kind === "PrivateName"
                             ? {
@@ -540,7 +542,7 @@ export abstract class CallLowerer extends ClassLowerer {
                 }
             } else {
                 if (state.kind === "reference")
-                    this.getReference(state.reference);
+                    this.getReference(state.reference, state.span);
                 value = this.constant(true);
             }
             this.emit({ kind: "copy", dest: result, source: value });
