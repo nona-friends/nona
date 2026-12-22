@@ -1,5 +1,5 @@
 {
-    "$comment": "Test files that keep GC stress on pull requests (#372). On a pull request without the gc-stress label, scripts/run-shard.mjs runs every other file with NONA_GC_STRESS=off (gcStress builds become normal ones); main runs everything with GC stress. Patterns as in suites.json.",
+    "$comment": "Test files that keep GC stress on pull requests (#372), including tests whose memory lifetime assertions require forced collections. On a pull request without the gc-stress label, scripts/run-shard.mjs runs every other file with NONA_GC_STRESS=off (gcStress builds become normal ones); main runs everything with GC stress. Patterns as in suites.json.",
     "always": [
         "win32-settings",
         "gui-bridge",
@@ -12,6 +12,8 @@
         "gui-desktop",
         "events",
         "gc",
+        "gc-profile",
+        "timers",
         "http-backpressure",
         "uncaught-report",
         "gc-stress-roadmap",
