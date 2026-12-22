@@ -126,6 +126,53 @@ conversion, out-of-line slots and receivers used as prototypes must preserve
 own-property order, descriptors and subsequent cached prototype reads.
 Static blocks and private brands retain their existing ordering.
 
+### Hosted field definitions (2026-12-22 UTC)
+
+[Run 51119021713](https://github.com/nona-friends/nona/actions/runs/51119021713)
+compared `4fdcedcce9a754920ad0d3e57cdf78fd38fe359e` with
+`497d49ca5cf069f85e98516c4415c103d1fd05cc` on Node.js 26.9.0 and AMD EPYC
+9V74 runners. The [Linux](https://github.com/nona-friends/nona/actions/runs/51119021713/artifacts/17578490893)
+and [Windows](https://github.com/nona-friends/nona/actions/runs/51119021713/artifacts/17578842972)
+archives include raw samples and diagnostic runs. The baseline checkout
+reported local changes after the workflow copied in the driver. Both compiler
+input hashes matched the respective Git revisions, and the driver hash and
+generated case inputs matched across builds. Both platforms passed the class
+and shape tests in normal and GC-stress modes.
+
+Arrows show baseline → candidate. Times are medians of seven batches of
+10,000, excluding warm-up. Allocation counts come from separate diagnostic
+batches. Ordinary field cache bytes and allocations per instance agreed on
+both platforms. Text and image columns give byte increases in Linux / Windows
+order. These sizes include linked runtime changes shared by the cases.
+
+| Case         |   Linux ns/instance | Windows ns/instance | Allocations/instance | Cache bytes | Text increase | Image increase |
+| ------------ | ------------------: | ------------------: | -------------------: | ----------: | ------------: | -------------: |
+| stable       |     518.34 → 177.29 |     565.21 → 182.12 |                8 → 3 |         128 |   4576 / 4368 |    4096 / 4096 |
+| stable-empty |       86.07 → 83.10 |       81.61 → 88.82 |                2 → 2 |           0 |   4560 / 4352 |    4096 / 5632 |
+| mixed        |     517.36 → 172.63 |     537.47 → 175.02 |                8 → 3 |         128 |   4576 / 4368 |    4096 / 4608 |
+| mixed-empty  |       79.92 → 85.27 |       82.65 → 82.46 |                2 → 2 |           0 |   4560 / 4352 |    8192 / 6144 |
+| computed     |     515.81 → 513.02 |     538.85 → 513.27 |                8 → 8 |           0 |   4592 / 4384 |    4096 / 4608 |
+| private      |   2199.67 → 2493.43 |   1920.84 → 1902.81 |                6 → 6 |           0 |   4560 / 4352 |    4096 / 5120 |
+| proxy        | 12113.83 → 11113.63 | 12319.80 → 12920.01 |              52 → 52 |         128 |   4576 / 4368 |    4096 / 5120 |
+| proxy-empty  |       54.70 → 50.51 |       52.95 → 52.61 |                2 → 2 |           0 |   4560 / 4352 |    4096 / 4608 |
+| fresh        |     352.10 → 160.85 |     352.75 → 136.97 |                5 → 1 |         128 |   4528 / 4320 |    4096 / 5632 |
+| fresh-empty  |       29.83 → 26.02 |       25.32 → 25.84 |                1 → 1 |           0 |   4512 / 4304 |    4096 / 5120 |
+| allocation   |       15.96 → 15.76 |       15.13 → 15.18 |                1 → 1 |           0 |   4528 / 4320 |    4096 / 6656 |
+
+Subtracting the matched empty constructor estimates the cost of four stable
+fields at 432.27 → 94.19 ns on Linux and 483.60 → 93.30 ns on Windows.
+For mixed order the corresponding estimates are 437.44 → 87.36 ns and
+454.82 → 92.56 ns. In both cases the extra allocations fell from six to
+one per instance. The fresh-object case also includes constructing the object.
+
+On each platform stable and fresh sites recorded 79,996 hits and four
+cold misses each. Mixed shapes recorded 79,992 hits and eight misses.
+All 80,000 proxy operations took the exotic receiver fallback. Computed
+and private fields recorded no transitions. The private case took about
+13% longer on Linux, and the proxy case about 5% longer on Windows.
+Neither increase repeated on the other platform. A single ordered comparison
+cannot isolate those timing differences from runner variation.
+
 ### Local smoke baseline (2026-12-20 UTC)
 
 Compiler revision `4fdcedcce9a754920ad0d3e57cdf78fd38fe359e`,
@@ -137,7 +184,7 @@ Windows x64 (10.0.26300), AMD Ryzen 9 9950X3D, Node v26.9.0.
 The checkout contained the benchmark and test changes; compiler sources were
 unchanged. Both smoke modes passed all 11 cases. These are 32-instance
 microsecond-scale batches on a shared PC, suitable for validating the protocol.
-Full baseline timings and regression comparisons remain for hosted runners.
+The hosted comparison above uses the full batch sizes.
 Timing samples below exclude the warm-up; allocation counts are from one
 separate counted batch.
 
