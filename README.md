@@ -111,6 +111,9 @@ Capturing `RegExp.exec` specializes patterns such as `/took (\d+)ms/g`, avoiding
 
 **Node.js-compatible APIs.** These are written for Nona, not taken from Node.js, and cover the subsets described in the linked pages. HTTP, HTTPS and TCP producers should stop on a false `write()` and resume on `drain`, with terminal error/close handling; see the [buffering limits](docs/network.md#write-backpressure).
 
+HTTP servers enforce configurable header and request reception deadlines;
+see [timeout timing and error ownership](docs/network.md#server-receive-deadlines).
+
 HTTPS applications can inspect the live peer with `X509Certificate` and add
 IP SAN and SHA-256 certificate pinning while preserving TLS verification; see
 the [pinning example and trust contract](docs/network.md#https-peer-pinning).

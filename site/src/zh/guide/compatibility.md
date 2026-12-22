@@ -1,5 +1,7 @@
 # 兼容性与限制
 
+HTTP/1.1 servers enforce `headersTimeout` and `requestTimeout`, with independent zero disabling, keep-alive reception resets and `clientError` ownership. See [server receive deadlines](/reference/network#server-receive-deadlines).
+
 Windows x64 和 Linux x64 上的脚本、CommonJS 和 ES 模块无需导入网络模块即可使用全局 `fetch`。支持 JSON、二进制请求体、重定向、取消以及使用 16 KiB 字节队列的增量读取。每个响应体（包括 401）都必须读取或取消；重新认证由应用程序控制。参见 [Fetch 子集和响应所有权保证](/reference/network#global-fetch)（英文）。
 
 ## 范围
