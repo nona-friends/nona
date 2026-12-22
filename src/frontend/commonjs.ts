@@ -331,7 +331,8 @@ export function analyzeCommonJs(program: A.Program): CommonJsAnalysis {
  * through the functions `module.createRequire` makes: `const require =
  * createRequire(import.meta.url)` (also through `module.createRequire`, an
  * imported alias or `const { createRequire: alias } = require('module')`) and
- * `createRequire(...)('x')`.
+ * inline calls such as `createRequire(...)('x')` or
+ * `createRequire(...).resolve('x')`.
  */
 export function analyzeCreateRequire(
     program: A.Program,
@@ -394,6 +395,9 @@ export function analyzeCreateRequire(
     });
     const requires: string[] = [],
         resolves: string[] = [];
+    const isRequire = (node: A.Expression): boolean =>
+        (node.kind === "Identifier" && names.has(node.name)) ||
+        makesRequire(node);
     const add = (list: string[], value: string | undefined) => {
         if (value !== undefined && !list.includes(value)) list.push(value);
     };
@@ -401,10 +405,7 @@ export function analyzeCreateRequire(
         if (node.kind !== "Call") return;
         const { callee, arguments: args } = node as A.Call;
         const specifier = stringOf(args[0] as A.Node | undefined);
-        if (
-            (callee.kind === "Identifier" && names.has(callee.name)) ||
-            makesRequire(callee)
-        ) {
+        if (isRequire(callee)) {
             sites.push({
                 kind: "require",
                 specifier: specifier ?? null,
@@ -414,8 +415,7 @@ export function analyzeCreateRequire(
         }
         if (
             callee.kind === "Member" &&
-            callee.object.kind === "Identifier" &&
-            names.has(callee.object.name) &&
+            isRequire(callee.object) &&
             stringOf(callee.property) === "resolve"
         ) {
             sites.push({
@@ -1105,10 +1105,16 @@ export class NodeModuleHost implements ModuleHost {
             }
             if (this.options.isBuiltin?.(specifier))
                 return { path: specifier, kind: 2, native: specifier };
+            // A shared require/resolve entry also protects its filename if
+            // the load later fails before the file can be read.
+            if (
+                resolved.startsWith("/") &&
+                (kind === "require.resolve" ||
+                    analysis.resolves.includes(specifier))
+            )
+                this.options.onResolvedFile?.(nativePath(resolved));
             // A resolution-only entry needs a filename and no getter.
             if (kind === "require.resolve") {
-                if (resolved.startsWith("/"))
-                    this.options.onResolvedFile?.(nativePath(resolved));
                 return {
                     path: resolved,
                     kind: 0,

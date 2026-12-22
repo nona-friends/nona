@@ -111,6 +111,24 @@ exports.phase = 'ready';
         },
     ],
     [
+        "require(esm) rejects a mixed cycle before evaluating an earlier sibling",
+        {
+            "main.mjs": "import './entry.cjs';",
+            "entry.cjs": "console.log('done', require('./start.cjs').phase);",
+            "start.cjs": `
+exports.phase = 'starting';
+try { require('./b.mjs'); } catch (e) { console.log('cycle', e.code); }
+exports.phase = 'ready';
+`,
+            "b.mjs": `
+import './side.mjs';
+import start from './start.cjs';
+console.log('body', start.phase);
+`,
+            "side.mjs": "console.log('side');",
+        },
+    ],
+    [
         "a mixed cycle through an evaluating CommonJS facade rejects before the ESM body",
         {
             "main.mjs": "import './a.cjs';",

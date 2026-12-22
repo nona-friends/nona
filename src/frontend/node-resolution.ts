@@ -401,7 +401,8 @@ export class NodeResolver {
             else bin = undefined;
         }
         if (typeof bin === "string") {
-            const found = this.loadFile(normalizePath(join(directory, bin)));
+            const path = normalizePath(join(directory, bin));
+            const found = this.loadFile(path) ?? this.extraFile(path);
             if (found) return this.real(found);
         }
         const found = this.loadDirectory(directory);
@@ -410,38 +411,53 @@ export class NodeResolver {
 
     /** LOAD_AS_FILE then LOAD_AS_DIRECTORY. */
     loadFileOrDirectory(path: string): string | undefined {
-        return this.loadFile(path) ?? this.loadDirectory(path);
+        return this.loadFile(path) ?? this.loadDirectory(path, true);
     }
 
     private loadFile(path: string): string | undefined {
-        if (this.fs.isFile(path)) return path;
-        for (const extension of [".js", ".json", ".mjs", ".cjs", ".node"])
+        return this.fs.isFile(path) ? path : this.loadWithExtension(path);
+    }
+
+    private loadWithExtension(path: string): string | undefined {
+        for (const extension of [".js", ".json", ".node"])
             if (this.fs.isFile(path + extension)) return path + extension;
         return undefined;
     }
 
-    private loadDirectory(path: string): string | undefined {
-        if (!this.fs.isDirectory(path)) return undefined;
+    private extraFile(path: string): string | undefined {
+        for (const extension of [".mjs", ".cjs"])
+            if (this.fs.isFile(path + extension)) return path + extension;
+        return undefined;
+    }
+
+    private loadDirectory(
+        path: string,
+        probeSibling = false,
+    ): string | undefined {
+        if (!this.fs.isDirectory(path))
+            return probeSibling ? this.extraFile(path) : undefined;
         const pkg = this.packageAt(path);
-        if (pkg?.main) {
-            const main = normalizePath(join(path, pkg.main));
+        const main = pkg?.main
+            ? normalizePath(join(path, pkg.main))
+            : undefined;
+        if (main !== undefined) {
             const found = this.loadFile(main) ?? this.loadIndex(main);
             if (found) return found;
         }
-        return this.loadIndex(path);
+        // A sibling x.mjs must not hide a Node-resolvable x/index.js.
+        return (
+            this.loadIndex(path) ??
+            (probeSibling ? this.extraFile(path) : undefined) ??
+            (main === undefined
+                ? undefined
+                : (this.extraFile(main) ??
+                  this.extraFile(join(main, "index")))) ??
+            this.extraFile(join(path, "index"))
+        );
     }
 
     private loadIndex(directory: string): string | undefined {
-        for (const name of [
-            "index.js",
-            "index.json",
-            "index.mjs",
-            "index.cjs",
-            "index.node",
-        ])
-            if (this.fs.isFile(join(directory, name)))
-                return join(directory, name);
-        return undefined;
+        return this.loadWithExtension(join(directory, "index"));
     }
 
     private resolvePackage(
@@ -650,13 +666,18 @@ export class NodeResolver {
             result.reason = `Invalid package ${imports ? "imports" : "exports"} target ${JSON.stringify(selected.invalid)}`;
             return undefined;
         }
-        if (match !== undefined && invalidSegments(match)) {
+        const name =
+            match === undefined ? selected : selected.split("*").join(match);
+        // A capture can complete an encoded traversal segment in the template.
+        if (
+            match !== undefined &&
+            (invalidSegments(match) ||
+                (name.startsWith("./") && invalidSegments(name.slice(2))))
+        ) {
             result.failure = "invalid-specifier";
             result.reason = `Invalid package pattern match '${match}'`;
             return undefined;
         }
-        const name =
-            match === undefined ? selected : selected.split("*").join(match);
         if (/%2f|%5c/i.test(name)) {
             result.failure = "invalid-specifier";
             result.reason = `Encoded path separator in package target '${name}'`;
@@ -678,7 +699,22 @@ export class NodeResolver {
                 result,
             );
         }
-        const resolved = normalizePath(join(packageDirectory, name));
+        // Local targets are URL paths. Decode once, leaving the filesystem
+        // path of the package itself untouched.
+        let local: string;
+        try {
+            local = decodeURIComponent(name);
+        } catch {
+            result.failure = "invalid-specifier";
+            result.reason = `Invalid percent encoding in package target '${name}'`;
+            return undefined;
+        }
+        if (local.includes("\0")) {
+            result.failure = "invalid-specifier";
+            result.reason = `Null byte in package target '${name}'`;
+            return undefined;
+        }
+        const resolved = normalizePath(join(packageDirectory, local));
         result.failure = "missing-entry";
         result.reason = `Selected package target '${name}' was not found`;
         return this.fs.isFile(resolved) ? resolved : undefined;

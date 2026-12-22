@@ -1366,6 +1366,16 @@ var __nonaPromiseDrainJobs = (function () {
             missing.code = record.linkError[0];
             throw missing;
         }
+        // A require() can start a CommonJS factory before its ESM facade
+        // runs. Check that factory during linking, before any sibling body.
+        if (requiring && record.status === 0) {
+            var factoryIndex = record.resolved[record.path + "?commonjs"];
+            if (factoryIndex !== undefined) {
+                var factory = moduleTable[factoryIndex];
+                if (factory.status === 2 && !factory.failed)
+                    factory.namespace.default.checkImport();
+            }
+        }
         for (var i = 0; i < record.requests.length; i++) {
             var error = linkError(record.requests[i], seen, requiring);
             if (error !== undefined) return error;

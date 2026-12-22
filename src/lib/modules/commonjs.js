@@ -58,7 +58,7 @@ function asyncModule(filename, module) {
 const records = new Map();
 
 export function define(filename, dirname, factory, table) {
-    const record = { filename, dirname, factory, table };
+    const record = { filename, dirname, factory, table, checkImport };
     if (!records.has(filename)) records.set(filename, record);
     return record;
 }
@@ -189,17 +189,22 @@ function load(record, parent, main) {
     return module.exports;
 }
 
-/** An import of a CommonJS file: its module.exports. */
-export function importDefault(record) {
+// The linker can check the factory record without running its facade.
+function checkImport() {
     // Only a CommonJS require may observe a factory's partial exports.
-    const cached = cache[record.filename];
+    const cached = cache[this.filename];
     if (cached && cached.loaded === false) {
         const error = new Error(
-            "Cannot import CommonJS Module " + record.filename + " in a cycle.",
+            "Cannot import CommonJS Module " + this.filename + " in a cycle.",
         );
         error.code = "ERR_REQUIRE_CYCLE_MODULE";
         throw error;
     }
+}
+
+/** An import of a CommonJS file: its module.exports. */
+export function importDefault(record) {
+    record.checkImport();
     return load(record, null, false);
 }
 

@@ -291,6 +291,7 @@ test("package targets match Node for import and require, including rejected requ
                 "#missing": ["dep/missing", ok],
                 "#external": ["nona-absent-fixture-777", ok],
                 "#file/*": "./lib/*.cjs",
+                "#encoded/*": "./lib/*%20%2520.cjs",
             },
         }),
         "node_modules/dep/package.json": JSON.stringify({
@@ -311,6 +312,7 @@ test("package targets match Node for import and require, including rejected requ
                 "./blocked-array": ["../outside.cjs", null],
                 "./invalid-type": 42,
                 "./invalid-path": "./lib/../ok.cjs",
+                "./encoded-space": "./my%20entry.mjs",
                 "./encoded-dot": "./%2e%2e/ok.cjs",
                 "./encoded-modules": "./%6eode_modules/ok.cjs",
                 "./encoded-separator": "./lib%2fok.cjs",
@@ -324,6 +326,7 @@ test("package targets match Node for import and require, including rejected requ
                 "./lib/hidden": null,
             },
         }),
+        "node_modules/dep/my entry.mjs": "export default import.meta.filename;",
         "node_modules/legacy/package.json": JSON.stringify({
             exports: null,
             main: ok,
@@ -336,6 +339,7 @@ test("package targets match Node for import and require, including rejected requ
     for (const file of [
         "ok.cjs",
         "lib/a.cjs",
+        "lib/a %20.cjs",
         "node_modules/app/private.js",
         "node_modules/dep/ok.cjs",
         "node_modules/dep/esm.cjs",
@@ -366,6 +370,7 @@ test("package targets match Node for import and require, including rejected requ
         "dep/blocked-array",
         "dep/invalid-type",
         "dep/invalid-path",
+        "dep/encoded-space",
         "dep/encoded-dot",
         "dep/encoded-modules",
         "dep/encoded-separator",
@@ -387,6 +392,7 @@ test("package targets match Node for import and require, including rejected requ
         "#external",
         "#file/a",
         "#file/../ok",
+        "#encoded/a",
         "legacy",
         "mixed",
     ];
@@ -397,7 +403,8 @@ const require = createRequire(import.meta.url);
 for (const id of ${JSON.stringify(requests)}) {
     for (const kind of ["import", "require"]) {
         try {
-            const file = kind === "import" ? (await import(id)).default : require(id);
+            const loaded = kind === "import" ? await import(id) : require(id);
+            const file = loaded.default ?? loaded;
             console.log("/app/" + relative(process.cwd(), file).split(sep).join("/"));
         } catch (error) {
             if (!error.code) throw error;
@@ -443,6 +450,29 @@ for (const id of ${JSON.stringify(requests)}) {
         }
     } finally {
         removeTemporaryDirectory(directory);
+    }
+});
+
+test("package targets reject malformed escapes and traversal after substitution", () => {
+    const resolver = new NodeResolver(
+        virtualFs({
+            "/app/package.json": JSON.stringify({
+                imports: {
+                    "#bad": "./bad%ZZ.cjs",
+                    "#null": "./bad%00.cjs",
+                    "#separator": "./lib%5Cok.cjs",
+                    "#pattern/*": "./%2e%2*/outside.cjs",
+                },
+            }),
+            "/app/bad%ZZ.cjs": "",
+            "/app/lib/ok.cjs": "",
+            "/outside.cjs": "",
+        }),
+    );
+    for (const id of ["#bad", "#null", "#separator", "#pattern/e"]) {
+        const result = resolver.resolveRequest(id, "/app/main.cjs", "require");
+        assert.equal(result.failure, "invalid-specifier", id);
+        assert.equal(result.path, undefined, id);
     }
 });
 
@@ -738,13 +768,26 @@ test("require.resolve returns addon paths even alongside unsupported loads", () 
 console.log(require.resolve("./only.node").endsWith("only.node"));
 try { require("./addon.node"); } catch { console.log("rejected"); }
 console.log(require.resolve("./addon.node").endsWith("addon.node"));
+console.log(require.resolve("./addon").endsWith("addon.node"));
+console.log(require.resolve("./folder").endsWith("index.node"));
+console.log(require("./entry"), require("./with-main"));
+try { require("./folder"); } catch { console.log("rejected"); }
 `,
             "only.node": "@",
             "addon.node": "@",
+            "addon.cjs": "module.exports = 1;",
+            "folder/index.node": "@",
+            "folder/index.mjs": "export default 2;",
+            "folder.cjs": "module.exports = 3;",
+            "entry.mjs": "export default 4;",
+            "entry/index.js": "module.exports = 5;",
+            "with-main.cjs": "module.exports = 6;",
+            "with-main/package.json": '{"main":"./value.js"}',
+            "with-main/value.js": "module.exports = 7;",
         },
         "app.cjs",
     );
-    assert.equal(oracle, "true\nrejected\ntrue\n");
+    assert.equal(oracle, "true\nrejected\ntrue\ntrue\ntrue\n5 7\nrejected\n");
     assert.equal(native, oracle);
 });
 
@@ -767,6 +810,25 @@ test("require.resolve alone never reads the plugin source", () => {
     );
     assert.ok(host.program("/app.cjs" + factorySuffix));
     assert.deepEqual(resolved, ["/node_modules/plugin/index.mjs"]);
+});
+
+test("require.resolve protects a filename even when a shared load cannot read it", () => {
+    const fs = virtualFs({
+        "/app.cjs": "require.resolve('./plugin.cjs'); require('./plugin.cjs');",
+        "/plugin.cjs": "module.exports = 42;",
+    });
+    const protectedFiles: string[] = [];
+    const host = new NodeModuleHost(
+        {
+            ...fs,
+            read(path) {
+                return path === "/plugin.cjs" ? undefined : fs.read(path);
+            },
+        },
+        { onResolvedFile: (path) => protectedFiles.push(path) },
+    );
+    assert.ok(host.program("/app.cjs" + factorySuffix));
+    assert.deepEqual(protectedFiles, ["/plugin.cjs"]);
 });
 
 test("require.resolve skips plugin dependencies and require defers invalid package scopes", () => {

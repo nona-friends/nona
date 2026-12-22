@@ -28,8 +28,10 @@ The [resolver tests](../tests/npm.test.ts) compare package lookups with
 Node.js 26.9.0 in CI. Nona resolves specifiers at build time.
 
 - **Relative and absolute paths** with the CommonJS file probing: `./x` loads
-  `./x`, `./x.js`, `./x.json`, `./x.mjs`, `./x.cjs`, then `./x/package.json`
-  `"main"` and `./x/index.js`. ES modules get the same probing, so Nona
+  `./x`, `./x.js`, `./x.json`, `./x.node`, then checks `./x/package.json`
+  `"main"` and directory index files. Nona tries extra `.mjs` and `.cjs`
+  extensions only after those candidates. A native addon's path can be
+  resolved, but loading it is unsupported. ES modules get the same probing, so Nona
   accepts imports that Node.js would reject for a missing extension.
 - **Bare specifiers** (`pkg`, `pkg/sub/path`, `@scope/pkg`) are looked up in
   `node_modules` from the importing file up to the root. A transitive
