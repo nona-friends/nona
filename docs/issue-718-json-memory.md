@@ -2,6 +2,23 @@
 
 ## Current results
 
+The final integrated [JSON comparison and native regressions](https://github.com/nona-friends/nona/actions/runs/50424732646)
+on PR head `72f63c9b4256db98e7ced24d333c029dee6abfec` measured ten fresh
+scale-1 executions per revision on the same Linux x64 runner. Median production
+peak RSS fell from 769.211 to 397.246 MiB (48.357% reduction), meeting the
+400 MiB target. Median whole-process time increased from 1,504.679 to
+1,861.650 ms (23.7%). The original fixture and byte-for-byte Node.js oracle
+checks are retained. The Linux and Windows GC-stress regressions and
+[full integrated validation](https://github.com/nona-friends/nona/actions/runs/50424732901)
+passed on this head before [PR #760](https://github.com/nona-friends/nona/pull/760)
+merged.
+
+[Raw comparison artifact 17283457630](https://github.com/nona-friends/nona/actions/runs/50424732646/artifacts/17283457630),
+SHA-256 `a80e4102d2061c5c905b1f4ce2314d1bbc2ee2a80e48e921de1c8364b78a4ee5`.
+Earlier measurements below preserve the progression toward that target.
+
+## Earlier measurements
+
 The [paired Linux run](https://github.com/40oleg/nona/actions/runs/49881760391/job/153731331984)
 measured ten fresh scale-1 processes per revision on one runner. Production
 median peak RSS fell from 769.207 MiB at `ef958302` to 660.789 MiB at
@@ -238,10 +255,9 @@ remain beside them. Regression artifacts are named
 execution evidence. Artifacts are retained for 90 days; preserve a durable copy
 and SHA-256 before expiry.
 
-The 400 MiB target and integrated validation from the PR's `full-ci` and
-`gc-stress` labels remain open. With [PR #760](https://github.com/nona-friends/nona/pull/760)
-open, PR synchronization supersedes the temporary pre-PR push trigger. The workflow
-checks out the exact PR head once per update and retains manual dispatch support.
+The final acceptance run met the 400 MiB target and the PR's full
+`full-ci` and `gc-stress` validation passed. The workflow checks out the exact PR
+head once per update and retains manual dispatch support.
 
 The shared-builder regression suite runs the portable string tests on both
 hosts. The separate `strings.test.ts` file invokes compiled PE images and

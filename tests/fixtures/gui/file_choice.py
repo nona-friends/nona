@@ -55,6 +55,29 @@ def find_chooser_filter(root, pid, scope):
     return None
 
 
+def select_chooser_filter(root, pid, scope, wanted, click_target, key, showing_state):
+    label, node = await_value(lambda: find_chooser_filter(root, pid, scope), "native chooser filter")
+    click_target(label, node)
+    def option():
+        with budget(4):
+            return find(root, wanted, pid=pid, within=scope, required_state=showing_state)
+    # A seat acknowledgement only confirms input delivery to Weston. GTK must
+    # map its popup before navigation; do not race it with a burst of keys.
+    await_value(option, "mapped filter option " + wanted)
+    if wanted == "Models":
+        key("Home"); key("Down")
+    else:
+        assert wanted == "Text MIME"
+        key("End")
+    key("Return")
+    def selected():
+        with budget(4):
+            return find(root, wanted, "combo box", pid=pid, within=scope)
+    # Record an observed selection, rather than the filter we asked GTK for.
+    await_value(selected, "selected chooser filter " + wanted)
+    return wanted
+
+
 def drive(binary, destination, backend, scenario):
     import pyatspi
     binary = binary.with_name("file-choice")
@@ -137,10 +160,11 @@ def drive(binary, destination, backend, scenario):
     def close_owner():
         if backend == "x11": run(["wmctrl","-ic",hex(int(await_value(lambda:xid(title),"owner window")))])
         else: weston("close-title " + title)
-    def observe_files(visible, hidden):
+    def observe_files(visible, hidden, *, seconds=15):
         # Require an observed matching row before testing absence, so a missing
         # dialog/empty traversal cannot prove a filter rejected every file.
-        for name in visible: await_value(lambda: lookup(name), "visible file " + name)
+        for name in visible:
+            await_value(lambda: lookup(name), "visible file " + name, seconds=seconds)
         time.sleep(0.15)
         class Observation:
             def tree(self, value): self.value = value
@@ -177,13 +201,14 @@ def drive(binary, destination, backend, scenario):
             if scenario in ["switch","mime"]:
                 dialog = await_value(lambda: lookup(chooser, "dialog"), "owned chooser dialog")
                 scope = (dialog, chooser, "dialog")
-                label, node = await_value(lambda: find_chooser_filter(root, app.pid, scope), "native chooser filter")
-                click_target(label, node)
-                key("Home"); key("Down")
-                if scenario == "mime": key("Down")
-                key("Return")
-                receipt["filter_switch"] = "Models" if scenario=="switch" else "Text MIME"
-                observe_files(["model.gguf"] if scenario=="switch" else ["model.gguf","note.txt"],["match.png","猫 café.png"])
+                receipt["filter_switch"] = select_chooser_filter(
+                    root, app.pid, scope, "Models" if scenario=="switch" else "Text MIME",
+                    click_target, key, pyatspi.STATE_SHOWING)
+                # GTK can expose the new combo label before its filtered
+                # directory model finishes refreshing. Keep both visibility
+                # and absence assertions, with a bounded wait for this switch.
+                observe_files(["model.gguf"] if scenario=="switch" else ["model.gguf","note.txt"],
+                              ["match.png","猫 café.png"], seconds=30)
             if expected:
                 click(expected); click("Open","push button")
             elif scenario == "owner-close":

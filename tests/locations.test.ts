@@ -78,3 +78,37 @@ test("locations never alias live slots, parameters or handler error slots", () =
  `);
     for (const fn of ir.functions) checkFunction(fn);
 });
+
+test("frame coloring preserves interference across word and storage boundaries (#800)", () => {
+    const template = compileToIR("function f(x) { return x; }").functions.find(
+        (fn) => fn.name === "f",
+    )!;
+    for (const slotCount of [66, 2048, 2049]) {
+        const last = slotCount - 1;
+        const fn: FunctionIR = {
+            ...template,
+            localCount: 1,
+            slotCount,
+            blocks: [
+                {
+                    id: 0,
+                    operations: [
+                        { kind: "copy", dest: 31, source: 0 },
+                        { kind: "copy", dest: 32, source: 31 },
+                        { kind: "copy", dest: 63, source: 32 },
+                        { kind: "copy", dest: 64, source: 63 },
+                        { kind: "copy", dest: last, source: 64 },
+                    ],
+                    terminator: { kind: "return", value: last },
+                },
+            ],
+        };
+        checkFunction(fn);
+        const { location, count } = assignLocations(fn, analyzeLiveness(fn));
+        assert.equal(count, 3);
+        assert.deepEqual(
+            [0, 31, 32, 63, 64, last].map((i) => location[i]),
+            [0, 1, 2, 1, 2, 1],
+        );
+    }
+});

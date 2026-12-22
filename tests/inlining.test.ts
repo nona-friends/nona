@@ -4,6 +4,7 @@ import { runOnHost } from "./helpers/host.js";
 import { runOracle } from "./helpers/oracle.js";
 import { compileToIR } from "../src/compiler.js";
 import { requireHostTarget } from "../src/target.js";
+import { generate } from "../src/backend/x64/codegen.js";
 import type { FunctionIR, ModuleIR, Operation } from "../src/ir/model.js";
 import { record } from "./helpers/object-allocation-cases.js";
 import { readFileSync } from "node:fs";
@@ -11,6 +12,7 @@ import {
     inlineDepthLimit,
     maxInlineCalleeSize,
     maxInlineCallerGrowth,
+    maxInlineMethodTargets,
 } from "../src/ir/inline.js";
 
 // Guarded inlining of small known callees (#235): a direct call of a small
@@ -209,6 +211,140 @@ test("greet('from Nona') folds to its string on the inlined path; the call is on
         calls.map((block) => block.id),
         [t.no],
         "only the fallback calls greet",
+    );
+});
+
+test("strict inherited methods inline with the saved receiver and an unchanged fallback (#716)", () => {
+    const ir = compileToIR(`
+class Base { shared(x) { return this.w + x; } }
+class A extends Base {} class B extends Base {} class C extends Base {}
+function dispatch(o, x) { return o.shared(x) + 1; }
+console.log(dispatch(new A(), 2), dispatch(new B(), 3), dispatch(new C(), 4));
+`);
+    const fn = ir.functions.find((f) => f.name === "dispatch")!;
+    const ops = operations(fn);
+    const guard = guards(fn)[0]!;
+    assert.equal(
+        guards(fn).length,
+        1,
+        "one inherited body, independent of receiver shapes",
+    );
+    const fallback = ops.find(
+        (op): op is Extract<Operation, { kind: "invoke" }> =>
+            op.kind === "invoke" && op.methodKey === "shared",
+    )!;
+    assert.equal(
+        guard.callee,
+        fallback.callee,
+        "guard tests the saved lookup result",
+    );
+    assert.equal(
+        ops.filter((op) => op.kind === "property" && op.keyName === "shared")
+            .length,
+        1,
+    );
+    assert.ok(
+        ops.some(
+            (op) =>
+                op.kind === "property" &&
+                op.keyName === "w" &&
+                op.object === fallback.receiver,
+        ),
+        "currentThis remapped to original receiver",
+    );
+    assert.ok(!ops.some((op) => op.kind === "currentThis"));
+    const g = fn.blocks.find((b) => b.operations.includes(guard))!;
+    assert.equal(g.terminator.kind, "branch");
+    if (g.terminator.kind === "branch") {
+        const no = g.terminator.no;
+        const miss = fn.blocks.find((b) => b.id === no)!;
+        assert.ok(
+            miss.operations.includes(fallback),
+            "the miss retains the method call",
+        );
+    }
+    const fragment = generate(ir).fragments.find((f) => f.name === fn.id)!;
+    assert.equal(
+        Object.keys(fragment.symbols).filter((s) =>
+            s.includes("callbench.guard.hit$"),
+        ).length,
+        1,
+        "emitted identity check",
+    );
+    assert.ok(
+        fragment.fixups.some((f) => f.target === guard.target),
+        "guard compares the candidate's code label",
+    );
+});
+
+test("method target chains are bounded and keep a general fallback (#716)", () => {
+    const ir = compileToIR(
+        Array.from(
+            { length: 6 },
+            (_, i) => `class C${i} { area(x) { return this.w + x + ${i}; } }`,
+        ).join("\n") +
+            `function dispatch(o,x) { return o.area(x) * 2; } console.log(dispatch(new C0(),1));`,
+    );
+    const fn = ir.functions.find((f) => f.name === "dispatch")!;
+    assert.equal(guards(fn).length, maxInlineMethodTargets);
+    const fallbacks = operations(fn).filter(
+        (op) => op.kind === "invoke" && op.methodKey === "area",
+    );
+    assert.equal(fallbacks.length, 1);
+    assert.ok(
+        guards(fn).every(
+            (g) =>
+                g.callee ===
+                (fallbacks[0] as Extract<Operation, { kind: "invoke" }>).callee,
+        ),
+    );
+});
+
+test("strict object methods inline and cloned throws inherit the caller's handler (#716)", () => {
+    const ir =
+        compileToIR(`const o={m(x){'use strict';if(x)throw x;return this.w}};
+        try { console.log(o.m(globalThis.error)); } catch(e) {console.log(e)} finally { console.log('done') }`);
+    const fn = main(ir),
+        g = guards(fn)[0]!;
+    assert.ok(g, "object method guard");
+    const guardBlock = fn.blocks.find((b) => b.operations.includes(g))!;
+    assert.notEqual(guardBlock.exceptionTarget, undefined);
+    const throws = fn.blocks.filter((b) => b.terminator.kind === "throw");
+    assert.ok(
+        throws.some((b) => b.exceptionTarget === guardBlock.exceptionTarget),
+        "inline throw reaches the original catch",
+    );
+    const fallback = operations(fn).find(
+        (op) => op.kind === "invoke" && op.methodKey === "m",
+    )!;
+    assert.equal(
+        fn.blocks.find((b) => b.operations.includes(fallback))!.exceptionTarget,
+        guardBlock.exceptionTarget,
+    );
+});
+
+test("method inlining excludes captures, sloppy this, arguments, rest/defaults, handlers, super and recursion (#716)", () => {
+    const ir = compileToIR(`
+class A {
+    args(){return arguments.length}
+    rest(...r){return r.length}
+    defaults(x=1){return x}
+    handler(){try{return 1}catch(e){return 2}}
+    recursive(n){return n ? 1+this.recursive(n-1) : 0}
+}
+class B extends A { parent(){return super.args()} }
+function outer(x) { const o={ captured(){'use strict';return x} }; return o.captured()+1; }
+const o={ sloppy(){return typeof this} };
+function dispatch(a){ return a.args()+a.rest()+a.defaults()+a.handler()+a.recursive(2)+a.parent()+o.sloppy(); }
+console.log(dispatch(new B()),outer(3));
+`);
+    assert.equal(
+        guards(ir.functions.find((f) => f.name === "dispatch")!).length,
+        0,
+    );
+    assert.equal(
+        guards(ir.functions.find((f) => f.name === "outer")!).length,
+        0,
     );
 });
 

@@ -278,6 +278,11 @@ export abstract class ClassLowerer extends LowererBase {
                     method.accessor ? method.accessor + " " : undefined,
                 ),
                 target,
+                !method.accessor &&
+                    method.key.kind === "Literal" &&
+                    typeof method.key.value === "string"
+                    ? method.key.value
+                    : undefined,
             );
             if (method.accessor)
                 this.emit({
