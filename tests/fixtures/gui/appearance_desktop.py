@@ -106,11 +106,6 @@ def exercise(app, connection, output, root):
                                     str(app.pid), "--name", "^" + TITLE + "$"], text=True, timeout=4).splitlines()
     subprocess.run(["xdotool", "windowactivate", "--sync", wid], check=True, timeout=4)
 
-    def client_focus():
-        receipt = wait(lambda: a11y.x11_client_focus(wid, app.pid, TITLE), "owned X11 client focus")
-        trace.emit("client-focus", window=int(wid), **receipt)
-
-    client_focus()
     geom = dict(line.split("=", 1) for line in subprocess.check_output(
         ["xdotool", "getwindowgeometry", "--shell", wid], text=True, timeout=4).splitlines())
     client = geometry(connection, int(wid))
@@ -137,9 +132,8 @@ def exercise(app, connection, output, root):
         x, y, w, h = LOGICAL[target]
         point = [x + (w // 2 if offset is None else offset), y + h // 2]
         a11y.validate_input(frame, nodes[target])
-        receipt = a11y.x11_click(wid, point, geom,
-                                 lambda args, **kwargs: subprocess.run(args, check=True, **kwargs),
-                                 pid=app.pid, title=TITLE, action=action)
+        receipt = a11y.x11_client_pointer(wid, point, geom, pid=app.pid, title=TITLE,
+                                          action=action, wait=wait, trace=trace)
         trace.emit("pointer", target=target, action=action, receipt=receipt)
 
     def state(target, flag, enabled=True):
@@ -309,12 +303,10 @@ def exercise(app, connection, output, root):
     capture("popup", "mode", popup)
     key("Escape")
     state("mode", pyatspi.STATE_EXPANDED, False)
-    client_focus()
     navigate()
     key("Return")
     event("mode weekly")
     state("mode", pyatspi.STATE_EXPANDED, False)
-    client_focus()
     pointer("name")
     focus("name")
     capture("accepted", "mode", dropdown)

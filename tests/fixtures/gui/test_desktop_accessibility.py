@@ -1365,6 +1365,34 @@ class X11ClientFocus(unittest.TestCase):
         with self.assertRaisesRegex(AssertionError, "client focus"):
             self.prepare()
 
+    def test_pointer_rechecks_gtk_proxy_between_transactions(self):
+        observed = []
+
+        def wait(check, description):
+            result = check()
+            if result is None:
+                raise TimeoutError(description)
+            return result
+
+        def pointer(action):
+            return access.x11_client_pointer(
+                "42", [4, 5], {}, pid=1234, title="Window", action=action,
+                wait=wait, run=self.command,
+                trace=SimpleNamespace(emit=lambda stage, **data: observed.append(data)))
+
+        with patch.object(access, "x11_click") as send:
+            pointer("click")
+            self.raw = "43"  # GTK assigned focus to its proxy again.
+            pointer("down")
+            self.assertEqual([r["raw_before"] for r in observed], [42, 43])
+            self.assertEqual(self.moves, [["--sync", "42"]])
+            self.assertEqual([c.kwargs["action"] for c in send.call_args_list], ["click", "down"])
+            self.focus = self.raw = "73"
+            with self.assertRaises(TimeoutError):
+                pointer("up")
+            self.assertEqual(send.call_count, 2)
+            self.assertEqual(len(self.moves), 1)
+
 
 class X11ClickDriver(unittest.TestCase):
     """Deadline/fault injection only; xtest_click.py checks actual X11 delivery."""

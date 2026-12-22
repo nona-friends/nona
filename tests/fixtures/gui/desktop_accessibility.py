@@ -1728,6 +1728,15 @@ def x11_client_focus(wid, pid, title, *, run=subprocess.run):
     return dict(raw_before=int(before), raw_after=int(after))
 
 
+def x11_client_pointer(wid, point, geometry, *, pid, title, action, wait, trace, run=subprocess.run):
+    # A previous click or key can return raw focus to GTK's child proxy.
+    # Recheck ownership before each transaction, never during delivery.
+    focus = wait(lambda: x11_client_focus(wid, pid, title, run=run), "owned X11 client focus")
+    trace.emit("client-focus", window=int(wid), action=action, **focus)
+    return x11_click(wid, point, geometry, lambda args, **kw: run(args, check=True, **kw),
+                     pid=pid, title=title, action=action)
+
+
 def x11_click(wid, point, geometry, run, *, pid, title, action="click"):
     """One bounded XTest transaction on the fixture's private Xvfb display.
 
