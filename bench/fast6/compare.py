@@ -145,13 +145,27 @@ SCALAR = {
 BOXED_ONLY = {"digestReal.5"}
 MIXED_BODIES = {"prefix.16", "insertion.18", "heapSort.24", "shellSort.18", "countingSort.17"}
 
-# Required nonempty scalar bodies of packed loops (stride, layout or tail).
-REMAINDERS = {"fft": "fft.28", "endGame": "endGame.15", "prim": "prim.23",
-              "sparseMin": "sparseMin.23"}
+# Scalar iterations at packed sites. Even an admitted prefix fails if
+# it silently leaves a complete vector to the scalar path. Word vectors
+# cover eight elements, double and widening vectors cover four.
+REMAINDERS = {
+    "convolution.7": 2046 * (2046 % 8),
+    "convolutionReal.7": 510 * (510 % 4),
+    "prim.23": 2 * (1023 % 8),
+    "bellmanFord.17": 2 * (4095 % 8),
+    # Each byte-view copy runs entirely in the scalar body.
+    "endGame.15": 3800,
+    "sparseMin.23": 131072,
+    # Every stage except the last has nonunit stride and n/2 butterflies.
+    "fft.28": 17 * 131072 + 16 * 65536,
+}
 
 
 def expected_counts(name):
-    return {**PACKED.get(name, {}),
+    packed = PACKED.get(name, {})
+    sites = {event.rsplit(".", 1)[0] for event in packed}
+    return {**packed,
+            **{site + ".register": REMAINDERS.get(site, 0) for site in sorted(sites)},
             **{site + ".decision": pair for site, pair in SCALAR.get(name, {}).items()}}
 
 
@@ -166,8 +180,6 @@ def required_events(name):
             events.add(site + ".boxed")
         if rejected:
             events.add(site + ".fallback")
-    if name in REMAINDERS:
-        events.add(REMAINDERS[name] + ".register")
     if name in RECORDS:
         producer, consumer = RECORDS[name]
         events.update([producer + ".recordAppend", consumer + ".recordProject"])
@@ -418,7 +430,7 @@ def suite_trace(out, row, build, *, replay=False):
         trace = row["trace"] = dict(command=cmd, policy=policy, required=required, counts=counts)
         script.write_text(trace_script(points, counts))
         # Only the untimed debugger runs have this larger stop budget.
-        stops = sum(PACKED.get(name, {}).values()) + sum(map(sum, SCALAR.get(name, {}).values()))
+        stops = sum(value if isinstance(value, int) else sum(value) for value in counts.values())
         timeout = 900 if stops > 500000 else 300 if stops > 10000 else TIMEOUT
         proc = subprocess.run(cmd, capture_output=True, timeout=timeout)
         trace.update(returncode=proc.returncode, stdout=proc.stdout.decode(errors="replace"),
@@ -474,7 +486,7 @@ def run_probe(out, log):
         proc = subprocess.run([executable, str(PROBE)], check=True,
                               capture_output=True, timeout=TIMEOUT)
         log[name] = proc.stdout.decode()
-    # Unlike the suite traces, count every iteration of this small probe.
+    # For this small probe also verify the order of individual hits.
     (out / "probe.gdb.txt").write_text(trace_script(log["emission"].get("breakpoints")))
     trace = log["trace"] = {"command": trace_command(out)}
     proc = subprocess.run(trace["command"], capture_output=True, timeout=TIMEOUT)

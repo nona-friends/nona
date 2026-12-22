@@ -41,11 +41,12 @@ jobs:
                   test ! -e dist
                   lscpu | tee work/fast6/cpu.txt
                   grep -qw avx2 /proc/cpuinfo
-                  if ! command -v gdb >/dev/null; then
+                  if ! command -v gdb >/dev/null || ! command -v qemu-x86_64 >/dev/null; then
                       sudo apt-get update
-                      sudo apt-get install -y --no-install-recommends gdb
+                      sudo apt-get install -y --no-install-recommends gdb qemu-user
                   fi
                   gdb --version
+                  qemu-x86_64 --version
                   rustup toolchain install 1.85.1 --profile minimal
                   rustc -Vv
                   g++-13 --version
@@ -69,6 +70,16 @@ jobs:
               if: ${{ !cancelled() && steps.build.outcome == 'success' }}
               run: |
                   timeout -k 30s -s INT 90m python3 bench/fast6/compare.py 2>&1 | tee work/fast6/comparison.txt
+            - name: Exercise the same native probe without AVX2
+              if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+              timeout-minutes: 2
+              run: |
+                  test -x work/fast6/probe
+                  sha256sum work/fast6/probe > work/fast6/probe-no-avx2-sha256.txt
+                  node bench/fast6/probe.js > work/fast6/probe-node.txt
+                  test -s work/fast6/probe-node.txt
+                  qemu-x86_64 -cpu max,-avx2 work/fast6/probe "$PWD/bench/fast6/probe.js" > work/fast6/probe-no-avx2.txt
+                  cmp work/fast6/probe-node.txt work/fast6/probe-no-avx2.txt
             - name: Publish the table and require a complete native report
               if: always()
               working-directory: bench/fast6

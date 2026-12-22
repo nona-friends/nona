@@ -112,7 +112,7 @@ for [#660](https://github.com/40oleg/nona/issues/660). Its statements live in
 `Nona.Numeric` and are imported by the normal library and transitive audit.
 The production specification is
 [`integer-ops.ts`](../src/backend/x64/integer-ops.ts), with Number type checks
-and literal selection in [`operations.ts`](../src/backend/x64/operations.ts).
+and literal selection in [`primitive-ops.ts`](../src/backend/x64/primitive-ops.ts).
 This correspondence is a source-level argument supported by native regressions;
 the TypeScript emitter and target encoders have not been proved in Lean.
 

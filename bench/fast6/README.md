@@ -91,13 +91,23 @@ CI retains `probe.gdb.txt` and the raw GDB command, output and exit status
 under `probe.trace` in `report.json`. Map the recorded `NONA_PC` addresses
 through `probe.emission.breakpoints`.
 
+The hosted job also runs the same CLI-built probe in QEMU user mode
+with AVX2 masked at runtime (`-cpu max,-avx2`). Its output must match
+Node byte for byte. The artifact retains both outputs and the SHA-256
+of the executable. The emulated run contributes no timing samples.
+
 Every algorithm also gets an untimed GDB run of the exact CLI executable
 with its measured arguments. Each packed site is keyed by function, checked
 IR loop header and outcome. Persistent breakpoints count completed prefixes
-and expected admission failures. Separate rejection addresses distinguish
+and expected admission failures. Each packed site's `.register` counter
+must match the exact number of scalar iterations, including zero. For
+example, the matrix products must have no tail, while the 2,046 interior
+rows of the integer convolution must leave six elements each. An extra
+scalar vector fails even when the prefix and output match.
+Separate rejection addresses distinguish
 outer guard, register entry, endpoint or CPU, layout and stride failures
 from the scalar remainder after a successful prefix. A single hit suffices
-to reject a forbidden path or confirm a nonempty body or record operation.
+to reject a forbidden path or confirm a non-packed body or record operation.
 The debugger gets five minutes above 10,000 expected stops and fifteen
 minutes above 500,000. Timed samples keep their original timeout and run
 without GDB.

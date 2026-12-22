@@ -462,6 +462,36 @@ class Gate(unittest.TestCase):
                     with self.assertRaisesRegex(ValueError, "unexpected native dispatch"):
                         compare.suite_trace(out, row, build, replay=True)
 
+    def test_packed_scalar_iterations_are_exact_even_with_a_completed_prefix(self):
+        with tempfile.TemporaryDirectory(dir=compare.ROOT) as folder, \
+                patch("compare.subprocess.run", side_effect=compile_stub):
+            out = Path(folder)
+            build = {"emission": {"breakpoints": SUITE_POINTS}}
+            addresses = {event: pc for pc, event in SUITE_POINTS.items()}
+            for name, site, expected, width in (
+                ("matrix", "multiply.13", 0, 4), ("matrix", "multiplyReal.13", 0, 4),
+                ("conv", "convolution.7", 12276, 8), ("conv", "convolutionReal.7", 1020, 4),
+                ("prim", "prim.23", 14, 8), ("bellmanFord", "bellmanFord.17", 14, 8),
+                ("endGame", "endGame.15", 3800, 8), ("sparseMin", "sparseMin.23", 131072, 8),
+                ("fft", "fft.28", 3276800, 4),
+            ):
+                with self.subTest(site=site):
+                    row = fixture(name)
+                    compare.suite_trace(out, row, build)
+                    raw = row["trace"]["stdout"]
+                    pc = addresses[site + ".register"]
+                    total = f"NONA_COUNT={pc}:{expected}\n"
+                    self.assertIn(total, raw)
+                    self.assertIn(f"\nbreak *{hex(int(pc))}\n", (out / f"{name}.gdb.txt").read_text())
+                    for replacement in ("", f"NONA_COUNT={pc}:{expected + width}\n",
+                                        f"NONA_COUNT={pc}:{expected - 1}\n"):
+                        row["trace"]["stdout"] = raw.replace(total, replacement)
+                        with self.assertRaisesRegex(ValueError, "unexpected native dispatch"):
+                            compare.suite_trace(out, row, build, replay=True)
+                    missing = {k: v for k, v in SUITE_POINTS.items() if k != pc}
+                    with self.assertRaisesRegex(ValueError, "missing or ambiguous dispatch site"):
+                        compare.suite_trace(out, row, {"emission": {"breakpoints": missing}})
+
     def test_saved_report_rejects_substitutions(self):
         with tempfile.TemporaryDirectory(dir=compare.ROOT) as folder, \
                 patch("compare.verify_native"), patch("compare.platform.platform", return_value="host"), \

@@ -497,7 +497,7 @@ eight-unit ASCII strings as unsigned 64-bit words. Both lengths and all
 bits above bit 6 in every unit are checked before packing. The first byte
 is most significant, so the first different unit decides the result,
 including embedded zeros. For comparisons such as `s < "abcdefgh"` the
-[native emitter](../src/backend/x64/operations.ts) can prepack the static
+[native emitter](../src/backend/x64/primitive-ops.ts) can prepack the static
 operand and check the dynamic operand inline. Other lengths, non-ASCII
 units, objects and coercions keep the regular comparison paths. The
 machine implementations use baseline SSE2 and ARM64 NEON.
