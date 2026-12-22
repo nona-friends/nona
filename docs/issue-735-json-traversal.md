@@ -70,20 +70,46 @@ continuation, reentrant ancestor ownership, and GC-stress overflow disposal),
 and all four `bench/json-memory.test.mjs` tooling tests. Documentation link
 checking passed for the generated site and repository documents.
 
-## Hosted acceptance outstanding
+## Hosted Linux comparison, 2026-12-22 UTC
 
-The [json-memory workflow](../.github/workflows/json-memory.yml) now has a
-#735-specific paired Linux job and triggers the shared hosted Linux/Windows
-GC-stress regression job for the implementation PR. It retains exact head
-and baseline SHAs, install/build logs, fixture, counter ABI, raw samples and
-summaries in `json-traversal-linux-<head-sha>-<attempt>` artifacts. Full runs
-use ten fresh-process samples, peak RSS, larger inputs and an isolated 65,536
-container depth ceiling. No hosted run or artifact for #735 was available at
-this step. The remote branch was absent and PR searches returned no result.
-The work harness is responsible for pushing and opening the single PR. Before
-the validation-triggering push it must verify `enhancement`, `complex`,
-`full-ci`, `gc-stress` and milestone `v0.40.0`. Its existing claimed issue has
-`enhancement`, `complex`, `nona-agent`, `blocked`, `nona-agent:wip` and that
-milestone. The workflow also validates the PR event metadata. Hosted results
-are required before making a throughput or peak-RSS claim. Later release work
-remains subject to the owner's merge gate.
+[Run 51131862520](https://github.com/nona-friends/nona/actions/runs/51131862520)
+compared the recursive baseline above with
+`c7790cb80bb9ae49994ea68db67f55c891779702` on one Linux x64 Intel Xeon
+Platinum 8370C runner with Node.js 26.9.0. The [paired archive](https://github.com/nona-friends/nona/actions/runs/51131862520/artifacts/17580648452)
+contains the build identities, fixture, raw outputs, counter snapshots
+and summaries. The separate GC-stress jobs passed on
+[Linux](https://github.com/nona-friends/nona/actions/runs/51131862520/job/157904405409)
+and [Windows](https://github.com/nona-friends/nona/actions/runs/51131862520/job/157904405075).
+
+The table shows recursive → iterative medians over ten fresh processes
+after two excluded warm-ups per variant. Elapsed time covers all calls
+in one process. RSS covers the entire process. Overflow bytes come from
+a separate diagnostic serialization and exclude the inline frame area.
+
+| Workload |  Size | Calls |     Elapsed ms | Peak RSS (MiB) | Iterative overflow bytes |
+| -------- | ----: | ----: | -------------: | -------------: | -----------------------: |
+| shallow  |     1 |  2000 |  1.508 → 1.349 |  5.750 → 5.828 |                        0 |
+| wide     | 20000 |    10 |  9.552 → 5.393 |  8.359 → 8.434 |                        0 |
+| array    |  1000 |    20 |  1.834 → 0.530 |  6.625 → 5.828 |                   114688 |
+| mixed    |  1000 |    10 | 11.865 → 9.408 |  9.775 → 9.852 |                        0 |
+| fallback |   100 |   100 |  0.707 → 0.313 |  5.500 → 5.453 |                    16384 |
+| generic  |    30 |   100 |  0.757 → 0.759 |  6.000 → 6.078 |                        0 |
+
+The largest reduction occurred in the nested array case. The generic
+control changed by less than 1%. Peak RSS increased in some workloads
+and decreased in others. The diagnostic fallback recorded one fallback
+in one call. All six workloads matched the Node output.
+
+| Chain         | Last recursive success | First recursive RangeError | Iterative depth tested | Iterative overflow bytes at ceiling |
+| ------------- | ---------------------: | -------------------------: | ---------------------: | ----------------------------------: |
+| Array         |                  6,369 |                      6,370 |                 65,536 |                           7,356,416 |
+| Shaped object |                  6,369 |                      6,370 |                 65,536 |                           7,897,088 |
+| Alternating   |                  6,369 |                      6,370 |                 65,536 |                           7,618,560 |
+
+Each iterative chain matched the independently generated string at depths
+10, 100, 1,000, 10,000 and 65,536. The last depth is a lower bound on the
+maximum. The raw receipts contain 294 verified outputs and 27 recursive
+RangeErrors from the boundary search and depth probes. No candidate process
+crashed. All iterative diagnostic runs ended with zero live builder and
+traversal overflow bytes. The recursive implementation has no traversal
+overflow counters.
