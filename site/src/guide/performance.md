@@ -7,7 +7,7 @@ The [hosted GC comparison protocol and dated evidence record](https://github.com
 :::
 
 ::: info Source
-This page is [`PERFORMANCE.md`](https://github.com/40oleg/nona/blob/main/PERFORMANCE.md) from the repository. The current v0.38.0 measurements (2026-12-15) include the measured source, protocol and raw artifact hashes; `node bench/report.mjs` reproduces the report suites.
+This page is [`PERFORMANCE.md`](https://github.com/40oleg/nona/blob/main/PERFORMANCE.md) from the repository. The current v0.39.0 measurements (2026-12-21) include the measured source, protocol and raw artifact hashes; `node bench/report.mjs` reproduces the report suites.
 :::
 
 <!--@include: ../../generated/performance.md-->

@@ -1,4 +1,59 @@
-# GC profiling evidence — 2026-12-18 and 2026-12-20
+# GC profiling evidence — December 2026
+
+## Release candidate — 2026-12-21
+
+[Hosted run 50814878635](https://github.com/nona-friends/nona/actions/runs/50814878635)
+measured [117b3054](https://github.com/nona-friends/nona/commit/117b30542bb4bcd6f2bfc3ac83c4e981b92cf040).
+All 33 processes completed without errors, timeouts or aborts.
+The measured HTTP runs served 26,215,492 requests with zero failures.
+
+| Workload | Median peak RSS increase | Maximum peak RSS increase |
+| -------- | ------------------------ | ------------------------- |
+| GC loop  | 7.433%                   | 7.433%                    |
+| json-big | 0.209%                   | 0.216%                    |
+| HTTP     | 6.221%                   | 6.613%                    |
+
+Each of the three paired observations per workload stayed below the 10%
+limit for profiling enabled versus disabled in the same build.
+[Raw profiles and comparison report](https://github.com/nona-friends/nona/actions/runs/50814878635/artifacts/17454064225)
+
+## Profiling after string optimization — 2026-12-20
+
+[Hosted run 50662927002](https://github.com/nona-friends/nona/actions/runs/50662927002) measured
+[28e8ab36](https://github.com/nona-friends/nona/commit/28e8ab361555172521ef3fe952d63c37c84fa39f) before the #800 frame changes.
+All three pairs per workload stayed within the 10% peak RSS limit when
+profiling was enabled relative to the same build with profiling disabled.
+
+| Workload | Paired median RSS increase | Maximum RSS increase |
+| -------- | -------------------------- | -------------------- |
+| GC loop  | 6.930%                     | 6.930%               |
+| json-big | 0.213%                     | 0.223%               |
+| HTTP     | 6.725%                     | 6.999%               |
+
+The nine measured HTTP processes completed 25,216,577 successful requests
+with zero failures. None of the 33 runs timed out or aborted.
+[Raw archive 17386233812](https://github.com/nona-friends/nona/actions/runs/50662927002/artifacts/17386233812)
+
+## Earlier call-cost integration — 2026-12-20
+
+[Hosted run 50634138841](https://github.com/nona-friends/nona/actions/runs/50634138841)
+completed on exact source
+[`72b14713`](https://github.com/nona-friends/nona/commit/72b14713d6e528099f49d8eaec627b25ae2906f2)
+after integrating the call-cost changes. All three pairs per workload met
+the 10% enabled-to-disabled peak RSS limit:
+
+| Workload | Paired median RSS increase | Maximum RSS increase |
+| -------- | -------------------------- | -------------------- |
+| GC loop  | 6.683%                     | 6.683%               |
+| json-big | 0.184%                     | 0.196%               |
+| HTTP     | 5.902%                     | 6.068%               |
+
+All nine measured 900-second HTTP processes completed 24,965,320 requests
+with zero failures. No measured process timed out or was aborted. The
+[raw archive 17374413821](https://github.com/nona-friends/nona/actions/runs/50634138841/artifacts/17374413821)
+was verified at 71,689,787 bytes with SHA-256
+`7d0b737619567a53d086e72530db18e2c7c88b9ace6cb7d3537b62e33935c158`.
+The earlier results and collector-design limitations below still apply.
 
 ## Integrated remeasurement — 2026-12-20
 
