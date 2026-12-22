@@ -190,7 +190,13 @@ plain name has a record in the data section.
   (prototype, node) entries for inherited properties, valid for one _shape
   epoch_. Every site calls `rt.icGet`, a short hit path: the first shape
   entry's inline slot, or a method found through the first prototype entry.
-  Everything else goes on to `rt.getPropertyCached`. Function objects are
+  Everything else goes on to `rt.getPropertyCached`. On a full inherited
+  cache, a miss replaces the front entry. Every fourth full-cache admission
+  across sites shifts the older entries first. This limits churn when a loop
+  visits more prototypes than fit. The shared counter holds no pointers and
+  never participates in hit checks. Epoch changes still invalidate all four
+  entries. See [inherited read tests](../tests/polymorphic-read-cache.test.ts).
+  Function objects are
   not shaped: a read record also has an own entry (object, node, epoch) for
   a function that has the key as an own property (static members,
   `Ctor.prototype`), which `rt.icGet` and the `.length` sites check. Filling
