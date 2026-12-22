@@ -1321,6 +1321,51 @@ class Driver(unittest.TestCase):
                 x11_point(bounds, frame, geometry)
 
 
+class X11ClientFocus(unittest.TestCase):
+    def setUp(self):
+        self.active = self.focus = self.raw = "42"
+        self.pid, self.title = "1234", "Window"
+        self.moves = []
+        self.accept = True
+
+    def command(self, args, *, check, timeout, capture_output, text):
+        self.assertTrue(check and capture_output and text and 0 < timeout <= 3)
+        self.assertEqual(args[0], "xdotool")
+        if args[1] == "windowfocus":
+            self.moves.append(args[2:])
+            if self.accept:
+                self.raw = args[-1]
+            return SimpleNamespace(stdout="")
+        values = {("getactivewindow",): self.active, ("getwindowfocus",): self.focus,
+                  ("getwindowfocus", "-f"): self.raw, ("getwindowpid", "42"): self.pid,
+                  ("getwindowname", "42"): self.title}
+        return SimpleNamespace(stdout=values[tuple(args[1:])] + "\n")
+
+    def prepare(self):
+        return access.x11_client_focus("42", 1234, "Window", run=self.command)
+
+    def test_no_change_for_raw_client(self):
+        self.assertEqual(self.prepare(), {"raw_before": 42, "raw_after": 42})
+        self.assertEqual(self.moves, [])
+
+    def test_gtk_focus_proxy(self):
+        self.raw = "43"
+        self.assertEqual(self.prepare(), {"raw_before": 43, "raw_after": 42})
+        self.assertEqual(self.moves, [["--sync", "42"]])
+
+    def test_never_focus_another_window(self):
+        for field in ("active", "focus", "pid", "title"):
+            self.raw = "43"
+            with self.subTest(field=field), patch.object(self, field, "73"):
+                self.assertIsNone(self.prepare())
+                self.assertEqual(self.moves, [])
+
+    def test_raw_focus_stays_mandatory(self):
+        self.raw, self.accept = "43", False
+        with self.assertRaisesRegex(AssertionError, "client focus"):
+            self.prepare()
+
+
 class X11ClickDriver(unittest.TestCase):
     """Deadline/fault injection only; xtest_click.py checks actual X11 delivery."""
     def setUp(self):

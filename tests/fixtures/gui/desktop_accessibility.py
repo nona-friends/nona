@@ -1702,6 +1702,32 @@ def x11_point(bounds, frame, geometry):
     return [round(x * scale), round(y * scale)]
 
 
+def x11_client_focus(wid, pid, title, *, run=subprocess.run):
+    """Prepare an already active GTK client for strict XTest delivery."""
+    def query(*args):
+        return run(["xdotool", *args], check=True, timeout=3,
+                   capture_output=True, text=True).stdout.strip()
+
+    def owned():
+        return (query("getactivewindow") == wid and query("getwindowfocus") == wid
+                and query("getwindowpid", wid) == str(pid)
+                and query("getwindowname", wid) == title)
+
+    try:
+        if not owned():
+            return None
+        before = query("getwindowfocus", "-f")
+    except subprocess.CalledProcessError:
+        return None  # Openbox can still be assigning initial focus.
+    # WM_TAKE_FOCUS can leave raw focus on GTK's child proxy. Only
+    # normalize it after verifying the focused top-level and its owner.
+    if before != wid:
+        query("windowfocus", "--sync", wid)
+    after = query("getwindowfocus", "-f")
+    assert after == wid and owned(), "X11 client focus not established"
+    return dict(raw_before=int(before), raw_after=int(after))
+
+
 def x11_click(wid, point, geometry, run, *, pid, title, action="click"):
     """One bounded XTest transaction on the fixture's private Xvfb display.
 

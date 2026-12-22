@@ -105,6 +105,12 @@ def exercise(app, connection, output, root):
     wid, = subprocess.check_output(["xdotool", "search", "--all", "--onlyvisible", "--pid",
                                     str(app.pid), "--name", "^" + TITLE + "$"], text=True, timeout=4).splitlines()
     subprocess.run(["xdotool", "windowactivate", "--sync", wid], check=True, timeout=4)
+
+    def client_focus():
+        receipt = wait(lambda: a11y.x11_client_focus(wid, app.pid, TITLE), "owned X11 client focus")
+        trace.emit("client-focus", window=int(wid), **receipt)
+
+    client_focus()
     geom = dict(line.split("=", 1) for line in subprocess.check_output(
         ["xdotool", "getwindowgeometry", "--shell", wid], text=True, timeout=4).splitlines())
     client = geometry(connection, int(wid))
@@ -303,10 +309,12 @@ def exercise(app, connection, output, root):
     capture("popup", "mode", popup)
     key("Escape")
     state("mode", pyatspi.STATE_EXPANDED, False)
+    client_focus()
     navigate()
     key("Return")
     event("mode weekly")
     state("mode", pyatspi.STATE_EXPANDED, False)
+    client_focus()
     pointer("name")
     focus("name")
     capture("accepted", "mode", dropdown)
