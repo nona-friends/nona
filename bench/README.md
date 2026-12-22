@@ -405,6 +405,85 @@ measurements in the `json-layouts` artifact and writes the comparison to the
 job summary. The report checks the runner, tooling and fixture identities
 before pairing the measurements.
 
+### Layout comparison on Linux x64 (2026-12-22 UTC)
+
+[Run 51115932381](https://github.com/nona-friends/nona/actions/runs/51115932381)
+compared `2aef697f7ab0bcde2d1e6bb0bea98dd311172288` with
+`fb7aea5203d459311b900cd53171667dc8c816a2` on the same hosted Intel Xeon
+6975P-C runner. The [raw artifact](https://github.com/nona-friends/nona/actions/runs/51115932381/artifacts/17572342203)
+contains both clean source identities, matching driver and fixture hashes,
+the Node references and 480 measured cold processes. Separate verification
+runs are excluded. Each median uses ten samples. Sizes are decimal MB targets.
+Arrows show baseline → candidate, with candidate/baseline ratios in parentheses.
+
+**Production.** Parsing throughput rose by 46–63% on one repeated layout
+and 44–57% on two alternating layouts. With 1,024 layouts it fell by 2–4%.
+At 100 MB the polymorphic ranges did not overlap. Every prediction missed
+in that workload, leaving the ordinary transition count unchanged.
+The measurements include the cost of failed predictions but do not
+isolate it from other compiler changes.
+The whole-process peak RSS medians provide no evidence of a memory saving.
+
+| Layout and MB   |                     MB/s |           Peak RSS (MiB) |      Min–max MB/s |
+| --------------- | -----------------------: | -----------------------: | ----------------: |
+| homogeneous 1   | 192.02 → 313.24 (1.631×) |   12.52 → 12.53 (1.001×) | 178–195 → 294–316 |
+| homogeneous 10  | 159.92 → 235.40 (1.472×) |   52.75 → 52.77 (1.000×) | 153–162 → 228–245 |
+| homogeneous 20  | 156.96 → 230.45 (1.468×) |   99.72 → 99.73 (1.000×) | 156–159 → 226–236 |
+| homogeneous 100 | 154.76 → 225.80 (1.459×) | 472.59 → 472.60 (1.000×) | 154–156 → 225–227 |
+| alternating 1   | 189.53 → 297.20 (1.568×) |   12.39 → 12.53 (1.011×) | 184–193 → 281–306 |
+| alternating 10  | 155.88 → 236.86 (1.520×) |   52.75 → 52.77 (1.000×) | 141–158 → 232–239 |
+| alternating 20  | 154.80 → 225.14 (1.454×) |   99.72 → 99.73 (1.000×) | 154–157 → 223–229 |
+| alternating 100 | 153.04 → 220.47 (1.441×) | 472.59 → 472.60 (1.000×) | 152–154 → 219–222 |
+| polymorphic 1   | 156.22 → 151.94 (0.973×) |   13.14 → 13.16 (1.001×) | 146–159 → 147–155 |
+| polymorphic 10  | 138.35 → 135.43 (0.979×) |   53.42 → 53.44 (1.000×) | 137–139 → 133–138 |
+| polymorphic 20  | 136.08 → 133.62 (0.982×) | 100.39 → 100.41 (1.000×) | 134–138 → 133–134 |
+| polymorphic 100 | 135.61 → 129.85 (0.958×) | 473.26 → 473.27 (1.000×) | 134–136 → 129–131 |
+
+**Diagnostic builds.** These times include instrumentation. Native allocation
+counts matched between revisions in every pair. At 100 MB both repeating
+layouts saved eight managed allocations and 96 requested bytes each.
+The throughput gains coincide with avoided key and shape work, with little
+change to the allocation totals.
+
+| Layout and MB   |                     MB/s |           Peak RSS (MiB) | Managed allocations | Native allocations |         Managed bytes |
+| --------------- | -----------------------: | -----------------------: | ------------------: | -----------------: | --------------------: |
+| homogeneous 1   | 202.38 → 321.66 (1.589×) |   12.54 → 12.54 (1.001×) |       18875 → 18875 |                 24 |     1962232 → 1962232 |
+| homogeneous 10  | 165.40 → 244.37 (1.477×) |   52.77 → 52.78 (1.000×) |     188695 → 188687 |                 29 |   19622776 → 19622680 |
+| homogeneous 20  | 162.48 → 235.39 (1.449×) |   99.74 → 99.75 (1.000×) |     377375 → 377367 |                 30 |   39245496 → 39245400 |
+| homogeneous 100 | 159.57 → 231.69 (1.452×) | 472.61 → 472.61 (1.000×) |   1886809 → 1886801 |                 33 | 196226632 → 196226536 |
+| alternating 1   | 194.50 → 315.70 (1.623×) |   12.54 → 12.54 (1.001×) |       18875 → 18875 |                 32 |     1962232 → 1962232 |
+| alternating 10  | 160.20 → 250.31 (1.563×) |   52.77 → 52.78 (1.000×) |     188695 → 188687 |                 37 |   19622776 → 19622680 |
+| alternating 20  | 157.56 → 239.88 (1.522×) |   99.74 → 99.74 (1.000×) |     377375 → 377367 |                 38 |   39245496 → 39245400 |
+| alternating 100 | 156.72 → 230.94 (1.474×) | 472.61 → 472.61 (1.000×) |   1886809 → 1886801 |                 41 | 196226632 → 196226536 |
+| polymorphic 1   | 156.30 → 158.98 (1.017×) |   13.16 → 13.17 (1.001×) |       18875 → 18875 |               5536 |     1962232 → 1962232 |
+| polymorphic 10  | 138.87 → 141.73 (1.021×) |   53.44 → 53.45 (1.000×) |     188695 → 188695 |               5541 |   19622776 → 19622776 |
+| polymorphic 20  | 136.71 → 136.65 (1.000×) | 100.41 → 100.42 (1.000×) |     377375 → 377375 |               5542 |   39245496 → 39245496 |
+| polymorphic 100 | 136.40 → 135.93 (0.997×) | 473.28 → 473.29 (1.000×) |   1886809 → 1886809 |               5545 | 196226632 → 196226632 |
+
+The baseline recorded zero predictions, matched keys, mismatches and reused
+transitions. Neither build bypassed the key cache for an ordinary key lookup.
+A predicted key avoids that lookup entirely. The middle column counts
+candidate sequence predictions, individual keys matched and sequence
+mismatches, in that order. No forced collection was requested during these
+timings. GC-stress and Test262 checks remain separate.
+
+| Layout and MB   |         Cache hits / misses | Predictions / keys / mismatches | Baseline ordinary → candidate ordinary / reused |
+| --------------- | --------------------------: | ------------------------------: | ----------------------------------------------: |
+| homogeneous 1   |           75456 / 8 → 0 / 8 |                9432 / 75456 / 0 |                               75464 → 8 / 75456 |
+| homogeneous 10  |         754696 / 16 → 0 / 8 |              94338 / 754704 / 0 |                             754712 → 8 / 754704 |
+| homogeneous 20  |        1509416 / 16 → 0 / 8 |            188678 / 1509424 / 0 |                           1509432 → 8 / 1509424 |
+| homogeneous 100 |        7547152 / 16 → 0 / 8 |            943395 / 7547160 / 0 |                           7547168 → 8 / 7547160 |
+| alternating 1   |           75456 / 8 → 8 / 8 |                9431 / 75448 / 0 |                              75464 → 16 / 75448 |
+| alternating 10  |         754696 / 16 → 8 / 8 |              94337 / 754696 / 0 |                            754712 → 16 / 754696 |
+| alternating 20  |        1509416 / 16 → 8 / 8 |            188677 / 1509416 / 0 |                          1509432 → 16 / 1509416 |
+| alternating 100 |        7547152 / 16 → 8 / 8 |            943394 / 7547152 / 0 |                          7547168 → 16 / 7547152 |
+| polymorphic 1   |       75456 / 8 → 75456 / 8 |                 9431 / 0 / 9431 |                               75464 → 75464 / 0 |
+| polymorphic 10  |   754696 / 16 → 754696 / 16 |               94337 / 0 / 94337 |                             754712 → 754712 / 0 |
+| polymorphic 20  | 1509416 / 16 → 1509416 / 16 |             188677 / 0 / 188677 |                           1509432 → 1509432 / 0 |
+| polymorphic 100 | 7547152 / 16 → 7547152 / 16 |             943394 / 0 / 943394 |                           7547168 → 7547168 / 0 |
+
+### Reading the layout reports
+
 Each input is a compact ASCII array just under 1, 10, 20 or 100 decimal MB
 (16 KiB in smoke). Every row contributes 106 bytes including its separator.
 The eight fixed keys `k0` through `k7` have distinct key-cache indices and the
