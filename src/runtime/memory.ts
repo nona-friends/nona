@@ -182,6 +182,7 @@ export function emitMemory(b: RuntimeBuilder): void {
         a.store({ rip: "rt.heap" }, "rax");
         a.test("rax", "rax");
         failIf(a, "e");
+        if (b.gcProfile) a.call("rt.gcProfileInit");
     });
 
     // RCX bytes -> RAX zeroed page mapping (fails the process when exhausted).
@@ -228,8 +229,9 @@ export function emitMemory(b: RuntimeBuilder): void {
     });
     // RCX mapping, RDX bytes: returns the pages to the system. RAX is nonzero
     // on success.
-    b.fn("rt.unmapPages", b.memoryDiagnostics ? 56 : 40, (a) => {
-        if (b.memoryDiagnostics) a.store(slot(40), "rdx");
+    const accountUnmap = b.memoryDiagnostics || b.gcProfile;
+    b.fn("rt.unmapPages", accountUnmap ? 56 : 40, (a) => {
+        if (accountUnmap) a.store(slot(40), "rdx");
         const win32 = currentNativeTarget()?.startsWith("win32-");
         if (win32) {
             a.mov("rdx", 0);
@@ -250,6 +252,15 @@ export function emitMemory(b: RuntimeBuilder): void {
             a.sub("r10", "r11");
             a.store({ rip: "rt.memdiag.mapped" }, "r10");
             a.label(done);
+        }
+        if (b.gcProfile) {
+            const failed = a.unique("failed");
+            a.test("rax", "rax");
+            a.jcc("e", failed);
+            a.load("r10", slot(40));
+            a.addMemory("r10", { rip: "rt.gcProfileAttribution", addend: 112 });
+            a.store({ rip: "rt.gcProfileAttribution", addend: 112 }, "r10");
+            a.label(failed);
         }
     });
 
@@ -654,7 +665,7 @@ export function emitMemory(b: RuntimeBuilder): void {
     // collection flag are updated as rt.alloc does. Everything else (an empty
     // list, which may need a lazy sweep or a new chunk, and large blocks) is
     // rt.alloc without the clearing pass.
-    b.raw("rt.allocRaw", (a) => {
+    b.raw(b.gcProfile ? "rt.allocRaw.impl" : "rt.allocRaw", (a) => {
         const slow = a.unique("slow"),
             last = a.unique("lastCell");
         a.lea("r9", { base: "rcx", disp: H.size + 15 });
@@ -704,12 +715,15 @@ export function emitMemory(b: RuntimeBuilder): void {
     b.fn("rt.allocRawSlow", 40, (a) => {
         a.mov("rax", 1);
         a.store({ rip: "rt.allocNoZero" }, "rax");
-        a.call("rt.alloc");
+        a.call(b.gcProfile ? "rt.alloc.impl" : "rt.alloc");
         a.mov("r10", 0);
         a.store({ rip: "rt.allocNoZero" }, "r10");
     });
     // RCX payload bytes -> RAX zeroed payload (header before it).
-    b.fn("rt.alloc", 88, (a) => {
+    // Profiling wraps each public entry once. Typed producers must set H.kind
+    // before another managed allocation or a safepoint; the pending record is
+    // finalized at that boundary, after the producer has initialized its kind.
+    b.fn(b.gcProfile ? "rt.alloc.impl" : "rt.alloc", 88, (a) => {
         a.store(slot(40), "rcx");
         a.add("rcx", H.size + 15);
         failIf(a, "b");
@@ -1117,6 +1131,12 @@ export function emitMemory(b: RuntimeBuilder): void {
             push = a.unique("push"),
             done = a.unique("done");
         a.store(slot(40), "rcx");
+        if (b.gcProfile) {
+            a.load("rax", { rip: "rt.gcProfileActive" });
+            a.test("rax", "rax");
+            a.callUnless("ne", "rt.gcProfileSweepBegin");
+            a.load("rcx", slot(40));
+        }
         a.load("rcx", { base: "rcx", disp: C.cellSize });
         a.call("rt.classOf");
         a.shl("rax", 3);
@@ -1216,6 +1236,13 @@ export function emitMemory(b: RuntimeBuilder): void {
         a.jmp(cells);
         a.label(done);
         a.mov("rax", "r8");
+        if (b.gcProfile) {
+            a.store(slot(96), "rax");
+            a.load("rax", { rip: "rt.gcProfileActive" });
+            a.test("rax", "rax");
+            a.callUnless("ne", "rt.gcProfileSweepEnd");
+            a.load("rax", slot(96));
+        }
     });
     // RCX class index: sweeps that class's unswept chunks until one yields a
     // free cell. RAX 1 when the free list has cells, 0 when none is left to sweep.
