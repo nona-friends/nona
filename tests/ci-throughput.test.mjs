@@ -105,7 +105,15 @@ test("only superseded PR runs cancel, and distinct hosted OS rows run independen
         assert.match(yaml, /fail-fast: false/, name);
     }
     const promises = workflow("promise-validation");
-    assert.match(promises, /TEST262_JOBS: "3"/);
+    const lanes = promises
+        .split("    promises:\n")[1]
+        .split(/\n    [a-z-]+:/)[0];
+    assert.doesNotMatch(lanes, /max-parallel:/);
+    assert.match(lanes, /TEST262_JOBS: "4"/);
+    assert.match(lanes, /timeout-minutes: 240/);
+    const calls = workflow("call-benchmark").split("    measure:\n")[1];
+    assert.match(calls, /timeout-minutes: 240/);
+    assert.match(calls, /--runs 30 --builds 12\b/);
     for (const flag of ["TEST262_GC_STRESS", "TEST262_RUN_ASYNC"])
         assert.ok(promises.includes(flag + ': "1"'));
     assert.match(promises, /TEST262_RUNTIME_TIMEOUT_MS: "180000"/);

@@ -3,7 +3,8 @@
 Full suites and long validation run on GitHub-hosted runners. This applies to
 pull requests, pushes to `main` and manual runs, even when hosted jobs queue
 and the owner's self-hosted runner is idle. The owner's PC is reserved for at
-most three agents running small targeted checks with concurrency 1
+most seven agents sharing Windows affinity mask 3 and BelowNormal priority,
+running small targeted checks with concurrency 1
 ([#620](https://github.com/40oleg/nona/issues/620)).
 
 Hosted jobs that restrict execution to the Nona repository verify
@@ -63,12 +64,18 @@ job and still run serially within it.
 The Promise, call, array pipeline and own-read workflows can run their Linux
 and Windows rows concurrently. Each comparison still measures both versions
 on one machine in its original order. The Promise correctness workflow uses
-three Test262 workers per VM. Each OS runs focused checks, comparison and
-Promise.any in one job and the other filtered Promise cases in three parallel
-jobs. A final job per OS checks the shard metadata, ordered path digest, counts
+four Test262 workers per VM and a four-hour timeout per correctness job.
+Each OS runs serial focused checks, behavior comparison and Promise.any in one
+job and the other filtered Promise cases in three parallel jobs.
+A final job per OS checks the shard metadata, ordered path digest, counts
 and completeness before writing the combined Test262 report. A new PR revision
 supersedes older runs of these workflows for the same PR. Manual measurements
 use separate concurrency groups.
+
+The Linux and Windows x64 self-hosting bootstrap jobs have a 90-minute hosted
+job budget for the sequential compiler generations, native regressions, full
+CLI cache and output checks, and packaging. Individual verification limits
+and acceptance checks remain in force.
 
 ## Pull request admission
 

@@ -21,8 +21,18 @@ import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { BaseImage, BaseImageCache } from "./backend/x64/base-image.js";
+import type { Fixup } from "./backend/machine/model.js";
 
-const magic = "NONABAS1";
+const magic = "NONABAS2";
+// The order is part of this private cache version. Keep all machine targets.
+const fixupKinds: Fixup["kind"][] = [
+    "rel32",
+    "rva32",
+    "va64",
+    "arm64-page21",
+    "arm64-pageoff12",
+    "arm64-branch26",
+];
 
 /** The default cache directory: NONA_CACHE_DIR, else the platform's user cache directory. */
 export function defaultCacheDirectory(
@@ -69,13 +79,15 @@ interface StoredFragment {
     name: string;
     section: BaseImage["fragments"][number]["section"];
     alignment?: number;
-    fixups: BaseImage["fragments"][number]["fixups"];
+    // Flat groups of offset, target index, addend and relocation kind.
+    fixups: number[];
     syscalls?: BaseImage["fragments"][number]["syscalls"];
     symbols: Record<string, number>;
     offset: number;
     length: number;
 }
 interface StoredImage {
+    targets: string[];
     fragments: StoredFragment[];
     functions: BaseImage["functions"];
     imports: BaseImage["imports"];
@@ -84,12 +96,28 @@ interface StoredImage {
 }
 
 export function encodeBaseImage(image: BaseImage): Uint8Array {
+    // Runtime images contain hundreds of thousands of relocations. Intern
+    // repeated symbols once rather than parsing each target for every use.
+    const targets: string[] = [];
+    const ids = new Map<string, number>();
     let offset = 0;
     const fragments: StoredFragment[] = image.fragments.map((f) => {
+        const fixups: number[] = [];
+        for (const fixup of f.fixups) {
+            let id = ids.get(fixup.target);
+            if (id === undefined) {
+                id = targets.length;
+                ids.set(fixup.target, id);
+                targets.push(fixup.target);
+            }
+            const kind = fixupKinds.indexOf(fixup.kind);
+            if (kind < 0) throw new Error("unknown fixup kind");
+            fixups.push(fixup.offset, id, fixup.addend, kind);
+        }
         const stored: StoredFragment = {
             name: f.name,
             section: f.section,
-            fixups: f.fixups,
+            fixups,
             symbols: f.symbols,
             offset,
             length: f.bytes.length,
@@ -102,6 +130,7 @@ export function encodeBaseImage(image: BaseImage): Uint8Array {
     const header = Buffer.from(
         JSON.stringify({
             fragments,
+            targets,
             functions: image.functions,
             imports: image.imports,
             literals: [...image.literals],
@@ -133,10 +162,33 @@ export function decodeBaseImage(data: Uint8Array): BaseImage | undefined {
     const fragments = stored.fragments.map((f) => {
         if (blob + f.offset + f.length > buffer.length)
             throw new Error("truncated");
+        const packed = f.fixups;
+        if (!Array.isArray(packed) || packed.length % 4 !== 0)
+            throw new Error("invalid fixup table");
+        const fixups = new Array<Fixup>(packed.length / 4);
+        for (let i = 0; i < packed.length; i += 4) {
+            const offset = packed[i]!,
+                id = packed[i + 1]!,
+                addend = packed[i + 2]!,
+                index = packed[i + 3]!;
+            const target = stored.targets[id],
+                kind = fixupKinds[index];
+            if (
+                !Number.isSafeInteger(offset) ||
+                offset < 0 ||
+                !Number.isInteger(id) ||
+                typeof target !== "string" ||
+                !Number.isSafeInteger(addend) ||
+                !Number.isInteger(index) ||
+                !kind
+            )
+                throw new Error("invalid cached fixup");
+            fixups[i / 4] = { offset, target, addend, kind };
+        }
         const fragment: BaseImage["fragments"][number] = {
             name: f.name,
             section: f.section,
-            fixups: f.fixups,
+            fixups,
             symbols: f.symbols,
             bytes: Uint8Array.from(
                 buffer.subarray(blob + f.offset, blob + f.offset + f.length),
