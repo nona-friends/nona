@@ -14,6 +14,7 @@ import {
     HeapKind,
 } from "./heap-layout.js";
 import { ObjectLayout as O } from "./object-layout.js";
+import { emitSharedBackingStore } from "./shared-backing-store.js";
 import { emitMemoryDiagnostics } from "./memory-diagnostics.js";
 
 export {
@@ -1338,6 +1339,7 @@ export function emitMemory(b: RuntimeBuilder): void {
         a.jmp(chunk);
         a.label(done);
     });
+    emitSharedBackingStore(b);
     // Releases every mapping (process exit, tests).
     b.fn("rt.dispose", 56, (a) => {
         a.call("rt.sharedBackingDispose");
