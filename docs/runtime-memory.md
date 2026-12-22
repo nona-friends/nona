@@ -84,8 +84,8 @@ between requests.
 
 `JSON.stringify` and `nona:json` byte serialization own their native output
 buffers in a per-invocation stack record. They publish a cleanup-chain entry
-before any user callback. An ordinary cleanup entry is `[next, object]` and
-clears the object's cycle guard; a JSON owner entry is `[next, null, builder, stack...]`
+before any user callback. An ordinary cleanup entry is `[next, object, flags mask]` and
+applies its saved mask to the object's flags; a JSON owner entry is `[next, null, builder, stack...]`
 and releases native buffers and traversal blocks. `rt.throw` processes entries only as far as the
 selected handler's saved boundary. A nested callback that catches its own
 exception therefore keeps the outer serializer's storage and guards intact.
@@ -195,9 +195,12 @@ call depth stays bounded for direct traversal, while overflow storage grows
 with maximum active frame and key storage. The recursive generic subtree still
 consumes native stack and can hit `rt.stackLimit`.
 
-Only active ancestors in the current invocation are cycles. The object guard
-is cleared on pop according to its saved mask. On a mark collision the runtime
-checks the current generic cleanup records and iterative parent chain, so a
+Only active ancestors in the current JSON invocation are cycles. JSON traversal
+uses `ObjectFlags.stringifying`, and `Array.prototype.join` uses the independent
+`ObjectFlags.joining` guard. A callback can join an active JSON array or stringify
+an array during join. Each operation clears only its owned flag through its
+saved mask on normal completion or exception. On a JSON mark collision the runtime
+checks the current generic JSON cleanup records and iterative parent chain, so a
 reentrant serializer can borrow an outer invocation's mark without clearing it.
 Repeated siblings remain valid. Normal completion unlinks each frame root and
 disposes overflow blocks, including omitted roots. On exception, the selected
@@ -692,7 +695,7 @@ PC, gcRoots, pointer на rooted exception Value и cleanup snapshot. Полно
 rt.throw копирует Value в catch frame, снимает runtime cleanup records до
 snapshot, удаляет выбранный handler, восстанавливает roots/registers/RSP и
 переходит в catch. В этой передаче нет callbacks или GC. Array.join регистрирует
-cleanup record для stringifying guard; nested catch сохраняет внешний guard.
+cleanup record для joining guard; nested catch сохраняет внешний guard.
 Return/break/continue снимают покидаемые handlers, catch captures получают
 свежие cells. Это не OS exception handler; rt.fail остаётся fatal.
 Ошибки языковых операций вызывают rt.throwTypeError/ReferenceError/RangeError.

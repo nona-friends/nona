@@ -65,7 +65,7 @@ export function emitExceptions(b: RuntimeBuilder): void {
         a.jmp(next);
         a.label(object);
         a.load("rax", { base: "r8", disp: O.flags });
-        // Object records keep an outer stringify's mark on reentrant calls.
+        // The saved mask clears only the guard owned by this operation.
         a.load("rdx", { base: "r10", disp: 16 });
         a.and("rax", "rdx");
         a.store({ base: "r8", disp: O.flags }, "rax");

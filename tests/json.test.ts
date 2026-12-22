@@ -379,6 +379,77 @@ test("nested stringify owns its ancestors across success and throw", () => {
     assert.equal(run.stdout, runOracle(source).stdout);
 });
 
+const joinGuardSource = String.raw`
+for (const gap of [0, 1]) {
+    const trace = [], stop = new Error('callback');
+    let mode = 'normal';
+    const parent = ['x'.repeat(5000), {
+        toJSON(k) {
+            trace.push('toJSON:' + k);
+            try {
+                const text = parent.join('|');
+                trace.push('joined:' + text.length + ':' + text.slice(-7));
+            } catch (e) {
+                trace.push('join throw:' + (e === stop));
+                if (mode === 'escape') throw e;
+            }
+            parent[2] = 4;
+            if (mode === 'cycle' || mode === 'caught') return parent;
+            return 'done';
+        },
+        toString() {
+            trace.push('toString');
+            if (mode === 'caught' || mode === 'escape') throw stop;
+            trace.push('recursive join:' + parent.join());
+            return 'item';
+        }
+    }, 3];
+    for (const scenario of ['normal', 'cycle', 'caught', 'escape', 'normal']) {
+        mode = scenario;
+        try {
+            const text = JSON.stringify(parent, null, gap);
+            console.log(scenario, text.length, text.slice(-16));
+        } catch (e) { console.log(scenario, e.name, e === stop); }
+        mode = 'normal';
+        const text = parent.join('|');
+        console.log('reuse', text.length, text.slice(-7), trace.join(';'));
+        trace.length = 0;
+    }
+
+    const active = [1, {
+        toString() {
+            active[1] = 2;
+            trace.push(JSON.stringify(active, null, gap));
+            trace.push('join after stringify:' + active.join());
+            active[1] = {toJSON() { throw stop; }};
+            try { JSON.stringify(active, null, gap); }
+            catch (e) { trace.push('callback throw:' + (e === stop)); }
+            active[1] = active;
+            try { JSON.stringify(active, null, gap); }
+            catch (e) { trace.push('cycle:' + e.name); }
+            trace.push('join after throws:' + active.join());
+            active[1] = 3;
+            return 'done';
+        }
+    }, 4];
+    console.log(active.join('|'), trace.join(';'));
+    console.log(active.join('|'), JSON.stringify(active, null, gap));
+    active[1] = active;
+    console.log('real join cycle', active.join('|'));
+    try { JSON.stringify(active, null, gap); }
+    catch (e) { console.log(e.name); }
+    active[1] = 3;
+    console.log(active.join('|'), JSON.stringify(active, null, gap));
+}
+`;
+for (const growth of ["contiguous", "segmented"])
+    test(`JSON and array join own independent cycle guards (${growth}) under GC stress`, () =>
+        withJsonBuffers(growth, "adaptive", () => {
+            const run = runOnHost(joinGuardSource, { gcStress: true });
+            assert.equal(run.status, 0, run.stderr);
+            assert.equal(run.stdout, runOracle(joinGuardSource).stdout);
+        }));
+
 // Build expected text independently of the host engine's nesting limit.
 const deepSource = String.raw`
 let arrays=1, objects=1;

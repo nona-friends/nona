@@ -58,6 +58,7 @@ export function jsonCycleMask(a: Assembler): void {
 export function emitJsonStack(b: RuntimeBuilder): void {
     b.fn("rt.jsonCheckAncestor", 40, (a) => {
         const generic = a.unique("generic"),
+            next = a.unique("next"),
             owner = a.unique("owner"),
             frame = a.unique("frame"),
             borrowed = a.unique("borrowed");
@@ -66,8 +67,14 @@ export function emitJsonStack(b: RuntimeBuilder): void {
         a.load("rax", { base: "r10", disp: 8 });
         a.test("rax", "rax");
         a.jcc("e", owner);
+        // Join has its own guard and cleanup mask. Only JSON records are ancestors.
+        a.load("rax", { base: "r10", disp: 16 });
+        a.cmp("rax", ~ObjectFlags.joining);
+        a.jcc("e", next);
+        a.load("rax", { base: "r10", disp: 8 });
         a.cmp("rax", "rdx");
         failIf(a, "e", "rt.throwJsonCircular");
+        a.label(next);
         a.load("r10", { base: "r10" });
         a.jmp(generic);
         a.label(owner);

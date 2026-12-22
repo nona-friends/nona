@@ -217,17 +217,17 @@ export function emitObjectCoercion(b: RuntimeBuilder): void {
             // stringify a as the separator, not mistake it for a recursive element.
             a.load("r10", slot(56));
             a.load("rax", { base: "r10", disp: O.flags });
-            a.and("rax", ObjectFlags.stringifying);
+            a.and("rax", ObjectFlags.joining);
             a.test("rax", "rax");
             a.jcc("ne", finish);
             a.load("rax", { base: "r10", disp: O.flags });
-            a.or("rax", ObjectFlags.stringifying);
+            a.or("rax", ObjectFlags.joining);
             a.store({ base: "r10", disp: O.flags }, "rax");
             a.load("rax", { rip: "rt.cleanupHead" });
             // Object cleanup records are [next, object, flags mask].
             a.store(slot(192), "rax");
             a.store(slot(200), "r10");
-            a.mov("rax", ~ObjectFlags.stringifying);
+            a.mov("rax", ~ObjectFlags.joining);
             a.store(slot(208), "rax");
             a.lea("rax", slot(192));
             a.store({ rip: "rt.cleanupHead" }, "rax");
@@ -279,7 +279,7 @@ export function emitObjectCoercion(b: RuntimeBuilder): void {
             a.store({ rip: "rt.cleanupHead" }, "rax");
             a.load("r10", slot(56));
             a.load("rax", { base: "r10", disp: O.flags });
-            a.and("rax", ~ObjectFlags.stringifying);
+            a.and("rax", ~ObjectFlags.joining);
             a.store({ base: "r10", disp: O.flags }, "rax");
             a.label(finish);
             a.load("rcx", slot(40));
