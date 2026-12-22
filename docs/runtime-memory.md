@@ -199,7 +199,10 @@ Only active ancestors in the current JSON invocation are cycles. JSON traversal
 uses `ObjectFlags.stringifying`, and `Array.prototype.join` uses the independent
 `ObjectFlags.joining` guard. A callback can join an active JSON array or stringify
 an array during join. Each operation clears only its owned flag through its
-saved mask on normal completion or exception. On a JSON mark collision the runtime
+saved mask on normal completion or exception. The join cleanup record also
+owns its contiguous builder. If an element throws during coercion, `rt.throw`
+frees that buffer before resuming the handler, leaving any suspended JSON
+builder intact. On a JSON mark collision the runtime
 checks the current generic JSON cleanup records and iterative parent chain, so a
 reentrant serializer can borrow an outer invocation's mark without clearing it.
 Repeated siblings remain valid. Normal completion unlinks each frame root and

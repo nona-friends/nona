@@ -7,7 +7,10 @@ import { compileToIR } from "../src/compiler.js";
 import { generate } from "../src/backend/x64/codegen.js";
 import { linkHost } from "./helpers/program.js";
 import { runOnHost } from "./helpers/host.js";
+import { memoryDiagnosticFields as fields } from "../src/runtime/memory-diagnostics.js";
 import {
+    configureDiagnostics,
+    diagnostics,
     jsonBufferStrategies,
     jsonRollbackSource,
     withJsonBuffers,
@@ -380,16 +383,26 @@ test("nested stringify owns its ancestors across success and throw", () => {
 });
 
 const joinGuardSource = String.raw`
+const snapshot = globalThis.__nonaMemoryDiagnostic;
+const words = new Uint32Array(${fields.length * 2});
+function builderCurrent() {
+    if (!snapshot) return 0;
+    snapshot(words, 0);
+    const i = ${fields.indexOf("builderCurrent") * 2};
+    return words[i] + words[i + 1] * 4294967296;
+}
 for (const gap of [0, 1]) {
     const trace = [], stop = new Error('callback');
     let mode = 'normal';
     const parent = ['x'.repeat(5000), {
         toJSON(k) {
             trace.push('toJSON:' + k);
+            const suspended = builderCurrent();
             try {
                 const text = parent.join('|');
                 trace.push('joined:' + text.length + ':' + text.slice(-7));
             } catch (e) {
+                if (builderCurrent() !== suspended) throw new Error('join changed suspended storage');
                 trace.push('join throw:' + (e === stop));
                 if (mode === 'escape') throw e;
             }
@@ -406,10 +419,12 @@ for (const gap of [0, 1]) {
     }, 3];
     for (const scenario of ['normal', 'cycle', 'caught', 'escape', 'normal']) {
         mode = scenario;
+        const before = builderCurrent();
         try {
             const text = JSON.stringify(parent, null, gap);
             console.log(scenario, text.length, text.slice(-16));
         } catch (e) { console.log(scenario, e.name, e === stop); }
+        if (builderCurrent() !== before) throw new Error('builder leak: ' + scenario);
         mode = 'normal';
         const text = parent.join('|');
         console.log('reuse', text.length, text.slice(-7), trace.join(';'));
@@ -445,9 +460,22 @@ for (const gap of [0, 1]) {
 for (const growth of ["contiguous", "segmented"])
     test(`JSON and array join own independent cycle guards (${growth}) under GC stress`, () =>
         withJsonBuffers(growth, "adaptive", () => {
-            const run = runOnHost(joinGuardSource, { gcStress: true });
-            assert.equal(run.status, 0, run.stderr);
-            assert.equal(run.stdout, runOracle(joinGuardSource).stdout);
+            const previous = process.env.NONA_MEMORY_DIAGNOSTICS;
+            configureDiagnostics();
+            try {
+                const requireSnapshot = diagnostics
+                    ? "if (!globalThis.__nonaMemoryDiagnostic) throw new Error('missing diagnostics');"
+                    : "";
+                const run = runOnHost(requireSnapshot + joinGuardSource, {
+                    gcStress: true,
+                });
+                assert.equal(run.status, 0, run.stderr);
+                assert.equal(run.stdout, runOracle(joinGuardSource).stdout);
+            } finally {
+                if (previous === undefined)
+                    delete process.env.NONA_MEMORY_DIAGNOSTICS;
+                else process.env.NONA_MEMORY_DIAGNOSTICS = previous;
+            }
         }));
 
 // Build expected text independently of the host engine's nesting limit.

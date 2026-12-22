@@ -11,7 +11,11 @@ import {
     validateDiagnosticFields,
 } from "./lib/json-memory.mjs";
 import { median, validatePair } from "./lib/json-memory-report.mjs";
-import { validateCandidateDepths } from "./lib/json-traversal.mjs";
+import {
+    decodeTraversalCounters,
+    storageReleased,
+    validateCandidateDepths,
+} from "./lib/json-traversal.mjs";
 
 const source = readFileSync(
     new URL("real/json-big.mjs", import.meta.url),
@@ -61,6 +65,28 @@ test("memory probes decode each compiler's own diagnostic layout", () => {
         () => validateDiagnosticFields([...before, "peakNative"]),
         /Duplicate/,
     );
+});
+
+test("traversal diagnostics require complete uint32 words and released storage", () => {
+    const [before, after] = smoke.identity.variants.map((v) => v.fields);
+    const words = Array(128).fill("0");
+    const decode = (values, fields = after) =>
+        decodeTraversalCounters("diagnostic " + values.join(","), fields);
+    const baseline = decode(words, before);
+    assert.ok(storageReleased(baseline, "before"));
+    assert.ok(!storageReleased(baseline, "after"));
+    assert.ok(storageReleased(decode(words), "after"));
+    assert.ok(!storageReleased(undefined, "after"));
+    assert.equal(decode(words.slice(0, 2)), undefined);
+    assert.equal(decode(words.slice(1)), undefined);
+    assert.equal(decode([...words, "0"]), undefined);
+    for (const bad of ["", " ", "NaN", "Infinity", "-1", "1.5", "4294967296"])
+        assert.equal(decode(words.with(0, bad)), undefined);
+    for (const field of ["builderCurrent", "jsonStackCurrent"]) {
+        const counters = decode(words.with(after.indexOf(field) * 2 + 1, "1"));
+        assert.equal(counters[field], 2 ** 32);
+        assert.ok(!storageReleased(counters, "after"));
+    }
 });
 
 test("a candidate crash beyond 10,000 fails even with successful storage", () => {

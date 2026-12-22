@@ -14,8 +14,11 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 import { sha256 } from "./lib/json-memory.mjs";
 import {
+    decodeTraversalCounters,
     depthCheckpoints,
     depthKinds,
+    diagnosticWordCount,
+    storageReleased,
     validateCandidateDepths,
 } from "./lib/json-traversal.mjs";
 
@@ -121,7 +124,7 @@ for (const [name, cwd] of [
                 .href
         )
     ).memoryDiagnosticFields;
-    if (fields.length > 64)
+    if (fields.length * 2 > diagnosticWordCount)
         throw new Error("Diagnostic ABI exceeds fixture storage");
     variants.push({
         name,
@@ -293,15 +296,7 @@ function measure(variant, mode, workload, run, expected) {
     const output =
         timingIndex < 0 ? "" : lines.slice(timingIndex + 1).join("\n");
     const diagnosticLine = lines.find((line) => line.startsWith("diagnostic "));
-    const words = diagnosticLine?.slice(11).split(",").map(Number);
-    const counters =
-        words &&
-        Object.fromEntries(
-            variant.fields.map((field, i) => [
-                field,
-                words[i * 2] + words[i * 2 + 1] * 4294967296,
-            ]),
-        );
+    const counters = decodeTraversalCounters(diagnosticLine, variant.fields);
     const expectedCalls = ["fallback", "generic"].includes(kind)
         ? iterations
         : 0;
@@ -323,10 +318,7 @@ function measure(variant, mode, workload, run, expected) {
         (expected !== undefined && output !== expected)
     )
         classification = "mismatch";
-    else if (
-        mode === "diagnostic" &&
-        (!counters || counters.builderCurrent || counters.jsonStackCurrent)
-    )
+    else if (mode === "diagnostic" && !storageReleased(counters, variant.name))
         classification = "diagnostic-mismatch";
     else classification = "success";
     const row = persist({

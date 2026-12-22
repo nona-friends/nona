@@ -3,6 +3,8 @@ import { RuntimeBuilder, slot, failIf } from "./abi.js";
 import { ObjectLayout as O, ObjectFlags } from "./object-layout.js";
 import { stringLiteral } from "./value.js";
 import { FunctionKind } from "./functions.js";
+import { joinBuilderOffset } from "./exception-layout.js";
+import { BuilderLayout } from "./string-builder.js";
 
 /** Ordinary coercion and array string conversion with precise roots for reentry. */
 export function emitObjectCoercion(b: RuntimeBuilder): void {
@@ -142,7 +144,9 @@ export function emitObjectCoercion(b: RuntimeBuilder): void {
     }
     // R8 separator Value*. This helper is leaf-only until coercion/getter
     // callbacks acquire roots for its receiver, accumulator and item temporaries.
-    // The pieces go to a string builder (string-builder.ts) at slot 216.
+    // The cleanup record owns the builder until rt.builderFinish releases it.
+    const cleanup = 192;
+    const joinBuilder = cleanup + joinBuilderOffset;
     rootedFn(
         b,
         "rt.arrayJoinBody",
@@ -156,8 +160,8 @@ export function emitObjectCoercion(b: RuntimeBuilder): void {
         (a) => {
             a.store(slot(184), "r8");
             a.mov("rax", 0);
-            for (const offset of [216, 224, 232, 240])
-                a.store(slot(offset), "rax");
+            for (let offset = 0; offset < BuilderLayout.size; offset += 8)
+                a.store(slot(joinBuilder + offset), "rax");
             a.store(slot(40), "rcx");
             a.store(slot(48), "rdx");
             a.load("r10", { base: "rdx", disp: 8 });
@@ -224,12 +228,12 @@ export function emitObjectCoercion(b: RuntimeBuilder): void {
             a.or("rax", ObjectFlags.joining);
             a.store({ base: "r10", disp: O.flags }, "rax");
             a.load("rax", { rip: "rt.cleanupHead" });
-            // Object cleanup records are [next, object, flags mask].
-            a.store(slot(192), "rax");
-            a.store(slot(200), "r10");
+            // The joining mask tells rt.throw to free the trailing builder.
+            a.store(slot(cleanup), "rax");
+            a.store(slot(cleanup + 8), "r10");
             a.mov("rax", ~ObjectFlags.joining);
-            a.store(slot(208), "rax");
-            a.lea("rax", slot(192));
+            a.store(slot(cleanup + 16), "rax");
+            a.lea("rax", slot(cleanup));
             a.store({ rip: "rt.cleanupHead" }, "rax");
             a.mov("rax", 0);
             a.store(slot(72), "rax");
@@ -241,7 +245,7 @@ export function emitObjectCoercion(b: RuntimeBuilder): void {
             a.jcc("ae", clear);
             a.test("rax", "rax");
             a.jcc("e", item);
-            a.lea("rcx", slot(216));
+            a.lea("rcx", slot(joinBuilder));
             a.load("rdx", slot(168));
             a.call("rt.builderAppend");
             a.label(item);
@@ -263,7 +267,7 @@ export function emitObjectCoercion(b: RuntimeBuilder): void {
             a.lea("rcx", slot(144));
             a.lea("rdx", slot(128));
             a.call("rt.toString");
-            a.lea("rcx", slot(216));
+            a.lea("rcx", slot(joinBuilder));
             a.load("rdx", slot(152));
             a.call("rt.builderAppend");
             a.label(next);
@@ -272,10 +276,10 @@ export function emitObjectCoercion(b: RuntimeBuilder): void {
             a.store(slot(72), "rax");
             a.jmp(loop);
             a.label(clear);
-            a.lea("rcx", slot(216));
+            a.lea("rcx", slot(joinBuilder));
             a.lea("rdx", slot(80));
             a.call("rt.builderFinish");
-            a.load("rax", slot(192));
+            a.load("rax", slot(cleanup));
             a.store({ rip: "rt.cleanupHead" }, "rax");
             a.load("r10", slot(56));
             a.load("rax", { base: "r10", disp: O.flags });
