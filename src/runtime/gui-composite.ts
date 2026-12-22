@@ -1,3 +1,4 @@
+import type { Assembler } from "../backend/machine/context.js";
 import { GuiControl as C } from "./gui-input-records.js";
 import { RuntimeBuilder, slot } from "./abi.js";
 import { renderCall as call } from "./gui-render-api.js";
@@ -119,6 +120,28 @@ export function buttonContent(b: RuntimeBuilder) {
         }
         a.load("rax", slot(112));
     });
+}
+
+export function prepareButtonContent(
+    a: Assembler,
+    control: number,
+    record: number,
+    packet: number,
+    failed: string,
+) {
+    const noContent = a.unique("noContent");
+    a.load("r10", slot(control));
+    a.load("rax", { base: "r10", disp: C.kind });
+    a.cmp("rax", 10);
+    a.jcc("ne", noContent);
+    a.load("rcx", slot(record));
+    a.load("rdx", slot(packet));
+    a.call("gui.input.buttonContent");
+    a.cmp("rax", -1);
+    a.jcc("e", failed);
+    a.load("r10", slot(control));
+    a.store({ base: "r10", disp: C.content }, "rax");
+    a.label(noContent);
 }
 
 export const GuiChooser = {

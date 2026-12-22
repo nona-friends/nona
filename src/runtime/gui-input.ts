@@ -18,7 +18,7 @@ import {
     guiAccessibility,
     guiAccessibilityCalls,
 } from "./gui-accessibility.js";
-import { buttonContent } from "./gui-composite.js";
+import { buttonContent, prepareButtonContent } from "./gui-composite.js";
 import { guiScrolling } from "./gui-scroll.js";
 import { guiSecret, guiSecretCalls } from "./gui-secret.js";
 import { inspectControl } from "./gui-input-inspect.js";
@@ -1377,19 +1377,7 @@ function controlsTransaction(b: RuntimeBuilder) {
         a.call("gui.appearance.prepare");
         a.test("rax", "rax");
         a.jcc("ne", failed);
-        const noContent = a.unique("noContent");
-        a.load("r10", slot(112));
-        a.load("rax", f(C.kind));
-        a.cmp("rax", 10);
-        a.jcc("ne", noContent);
-        a.load("rcx", slot(72));
-        a.load("rdx", slot(56));
-        a.call("gui.input.buttonContent");
-        a.cmp("rax", -1);
-        a.jcc("e", failed);
-        a.load("r10", slot(112));
-        a.store(f(C.content), "rax");
-        a.label(noContent);
+        prepareButtonContent(a, 112, 72, 56, failed);
         prepareSelectionControl(a, 112, 72, 56, failed);
         a.load("r10", slot(112));
         a.load("rax", slot(80));
