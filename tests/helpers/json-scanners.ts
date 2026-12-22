@@ -1,3 +1,7 @@
+import { test } from "node:test";
+import { baseImages } from "../../src/backend/x64/base-image.js";
+import { jsonBufferStrategies, withJsonBuffers } from "./json-buffers.js";
+
 export const jsonScannerVariants = ["scalar", "swar", "simd", "auto"] as const;
 
 export function withJsonScanner<T>(
@@ -13,6 +17,20 @@ export function withJsonScanner<T>(
         if (previous === undefined) delete process.env.NONA_JSON_SCANNER;
         else process.env.NONA_JSON_SCANNER = previous;
     }
+}
+
+export function testJsonScanners(name: string, run: (source: string) => void) {
+    for (const [growth, reservation] of jsonBufferStrategies)
+        for (const scanner of jsonScannerVariants)
+            test(`${name} ${scanner} ${growth}/${reservation}`, (t) => {
+                // Retaining a full runtime image per case exhausted the
+                // macOS ARM64 runner's Node heap. The separate cache-key
+                // test still shares images across its scanner variants.
+                t.after(() => baseImages.clear());
+                withJsonBuffers(growth, reservation, () =>
+                    withJsonScanner(scanner, () => run(jsonScannerSource)),
+                );
+            });
 }
 
 // Generate the same source for both serializers and all compiler variants.
@@ -64,7 +82,7 @@ for (let lane = 0; lane < 8; lane++) {
         cases.push('a'.repeat(lane) + special + '01234567');
     }
 }
-// Cross each automatic cutoff with a pair straddling a rejected block.
+// Cross one and two vectors with a pair straddling a rejected block.
 // Follow it with enough safe text to restart the vector loop.
 for (const cutoff of [8,16]) {
     for (const delta of [-1,0,1]) {

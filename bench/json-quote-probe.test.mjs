@@ -8,7 +8,7 @@ test("native JSON writers dispatch at the target cutoff and count exceptional bl
     const dir = mkdtempSync("work/quote-test-");
     t.after(() => rmSync(dir, { recursive: true, force: true }));
     const probe = createProbe(dir, ["scalar", "swar", "simd", "auto"]);
-    const threshold = process.arch === "arm64" ? 16 : 8;
+    const threshold = 8;
     assert.equal(probe.threshold, threshold);
     const diagnostic = (input) => {
         // Every invocation compares both outputs and canaries with Node.
@@ -16,7 +16,7 @@ test("native JSON writers dispatch at the target cutoff and count exceptional bl
         return (scanner, form = "units") =>
             rows.find((r) => r.scanner === scanner && r.form === form).counts;
     };
-    for (const n of [threshold - 1, threshold, threshold + 1]) {
+    for (const n of [7, 8, 9, 15, 16, 17]) {
         const scan = diagnostic("a".repeat(n));
         for (const form of ["units", "bytes"]) {
             const auto = scan("auto", form);
@@ -37,8 +37,25 @@ test("native JSON writers dispatch at the target cutoff and count exceptional bl
     assert.equal(high("swar").swarHits, 13);
     assert.equal(high("simd").vectorHits, 0);
     assert.equal(high("simd", "bytes").vectorHits, 9);
-    if (process.arch === "x64")
-        assert.equal(high("auto", "bytes").vectorHits, 2);
+    assert.equal(
+        high("auto", "bytes").vectorHits,
+        process.arch === "x64" ? 2 : 9,
+    );
+    const dense = diagnostic('"'.repeat(16));
+    // The pair starts in the last lane of the rejected block. Resume
+    // after both units with exactly one safe vector left.
+    const restart = diagnostic('a"aaaaa😀' + "b".repeat(8));
+    for (const form of ["units", "bytes"]) {
+        const auto = dense("auto", form);
+        assert.equal(auto.vectorHits, process.arch === "x64" ? 2 : 9);
+        assert.equal(auto.scalar, 16);
+        assert.equal(auto.tailCalls, 3);
+        const resumed = restart("auto", form);
+        assert.equal(resumed.setups, 1);
+        assert.equal(resumed.vectorHits, process.arch === "x64" ? 1 : 2);
+        assert.equal(resumed.vectorBlocks, resumed.vectorHits + 1);
+        assert.equal(resumed.tailCalls, 0);
+    }
     const special = diagnostic("龍龍龍\ud800");
     assert.equal(special("swar").conservative, 0);
     assert.equal(special("swar").swarHits, 1);

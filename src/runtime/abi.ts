@@ -64,11 +64,13 @@ export function jsonScannerOptions() {
             return { swar: true, simdMinUnits: 8 };
         case undefined: {
             const arch = getTarget(currentNativeTarget() ?? "")?.arch;
-            // Windows x64 writer measurements in docs/simd.md. Keep the
-            // provisional NEON cutoff until native ARM64 evidence is available.
-            return arch === "arm64"
-                ? { swar: true, simdMinUnits: 16 }
-                : { swar: true, simdMinUnits: 8, finishBlock: true };
+            // Both native writers cross over at one vector (docs/simd.md).
+            // Only x64 measured a benefit from finishing rejected blocks.
+            return {
+                swar: true,
+                simdMinUnits: 8,
+                finishBlock: arch !== "arm64",
+            };
         }
         default:
             throw new Error("Invalid JSON scanner experiment option");

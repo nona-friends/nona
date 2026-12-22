@@ -6,11 +6,7 @@ import {
     jsonBufferStrategies,
     withJsonBuffers,
 } from "./helpers/json-buffers.js";
-import {
-    jsonScannerSource,
-    jsonScannerVariants,
-    withJsonScanner,
-} from "./helpers/json-scanners.js";
+import { testJsonScanners } from "./helpers/json-scanners.js";
 
 // nona:json stringifyToBuffer (#155) against Buffer.from(JSON.stringify(...))
 // in Node.js: the same program prints the bytes as hex on both sides.
@@ -37,14 +33,7 @@ function expectSameAsNode(body: string, gcStress = true) {
     assert.equal(native.stdout, expected);
 }
 
-for (const [growth, reservation] of jsonBufferStrategies)
-    for (const scanner of jsonScannerVariants)
-        test(`JSON byte quote scanner ${scanner} ${growth}/${reservation}`, () =>
-            withJsonBuffers(growth, reservation, () =>
-                withJsonScanner(scanner, () =>
-                    expectSameAsNode(jsonScannerSource),
-                ),
-            ));
+testJsonScanners("JSON byte quote scanner", expectSameAsNode);
 
 for (const [growth, reservation] of jsonBufferStrategies)
     test(`JSON byte buffers ${growth}/${reservation} preserve UTF-8 and cross-segment rollback`, () =>

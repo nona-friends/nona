@@ -12,8 +12,8 @@ import {
     withJsonBuffers,
 } from "./helpers/json-buffers.js";
 import {
-    jsonScannerSource,
     jsonScannerVariants,
+    testJsonScanners,
     withJsonScanner,
 } from "./helpers/json-scanners.js";
 
@@ -35,20 +35,14 @@ test("JSON quote scanner variants use separate runtime base images", () => {
     }
 });
 
-for (const [growth, reservation] of jsonBufferStrategies)
-    for (const scanner of jsonScannerVariants)
-        test(`JSON quote scanner ${scanner} ${growth}/${reservation}`, () =>
-            withJsonBuffers(growth, reservation, () =>
-                withJsonScanner(scanner, () => {
-                    const source =
-                        "const run=(...args)=>console.log(JSON.stringify(...args));\n" +
-                        jsonScannerSource;
-                    const run = runOnHost(source, { gcStress: true });
-                    assert.equal(run.error, undefined);
-                    assert.equal(run.status, 0, run.stderr);
-                    assert.equal(run.stdout, runOracle(source).stdout);
-                }),
-            ));
+testJsonScanners("JSON quote scanner", (cases) => {
+    const source =
+        "const run=(...args)=>console.log(JSON.stringify(...args));\n" + cases;
+    const run = runOnHost(source, { gcStress: true });
+    assert.equal(run.error, undefined);
+    assert.equal(run.status, 0, run.stderr);
+    assert.equal(run.stdout, runOracle(source).stdout);
+});
 
 const bufferBoundarySource = String.raw`
 function hash(s){let h=0;for(let i=0;i<s.length;i++)h=(Math.imul(h,31)+s.charCodeAt(i))|0;return h}
