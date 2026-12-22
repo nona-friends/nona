@@ -2,13 +2,61 @@
 
 ## Status and decision
 
-Performance acceptance is **pending hosted evidence**. The production policy
-remains first-use admission from step 1. The small Windows smoke below establishes
-counter behavior, output equivalence and bounded retention; it cannot select a
-policy or establish a speedup. No hosted run of the resumed candidate is available:
-the branch and workflow are unpublished, and this implementation task explicitly
-prohibits pushing or opening a PR. Publication belongs to the harness after review.
-Do not mark #732 accepted from these results.
+Keep **first-use admission** for this candidate. Repeated long keys showed the
+clearest benefit in both encodings. Delaying admission until reuse lowered
+retained memory on unique streams but did not resolve the short UTF-8 regression.
+The review still needs to assess that cost and the final PR checks.
+
+[Hosted run 51118019500](https://github.com/nona-friends/nona/actions/runs/51118019500)
+compared `81478097b9b35d86ddb81e0cf407bffdafaa6826` with
+`9446dc5ebfe888dfe67a9a26fe319f6454679c32` on Linux x64.
+The [comparison archive](https://github.com/nona-friends/nona/actions/runs/51118019500/artifacts/17577198442)
+has SHA-256 `1e474029d800b99879b754344c4ef96e4a3a0b7786d92670eb2a9e301c0487b4`.
+All 78 JSON regression tests passed with GC stress on each of
+[Windows](https://github.com/nona-friends/nona/actions/runs/51118019500/artifacts/17580639673)
+and [Linux](https://github.com/nona-friends/nona/actions/runs/51118019500/artifacts/17577719249).
+The wider PR checks are separate.
+
+The [complete measurements](../bench/json-plan-evidence/81478097.csv) include
+17 fixtures, two encodings and four configurations. Each row lists median
+milliseconds per call, coefficient of variation, fractional noise threshold,
+median process peak RSS and executable size in bytes, percentage time change
+against baseline, the slowdown flag, peak retained plan bytes and diagnostic
+counts. Empty baseline counters were unavailable. The audit checked the 24
+binary hashes, all 136 native outputs against Node, and 1,496 timing and RSS
+receipts against the summary. Diagnostics ran in separate processes.
+
+| Fixture                      | Encoding | Baseline ms | Disabled ms | First ms | Reuse ms |
+| ---------------------------- | -------- | ----------: | ----------: | -------: | -------: |
+| 1,000 objects with long keys | UTF-16   |      15.619 |      15.631 |    7.765 |    7.598 |
+| 1,000 objects with long keys | UTF-8    |      16.045 |      15.960 |    6.186 |    6.219 |
+| 100,000 events               | UTF-16   |      66.370 |      66.080 |   64.747 |   65.816 |
+| 100,000 events               | UTF-8    |      46.892 |      47.708 |   45.620 |   45.945 |
+| 1,000 unique shapes          | UTF-8    |     0.08095 |     0.08139 |  0.08365 |  0.08383 |
+
+First-use admission cut long-key time by 50.3% and 61.4% respectively, with
+one extra native allocation. For 1,000, 10,000 and 100,000 events, the first
+object took one shape walk and six quotes. Every subsequent object hit.
+The 100,000-event time reductions of 2.4% and 2.7% fall inside the measured
+noise bands. At that size first-use added one native allocation, left managed
+counts unchanged and increased each timing executable by 155,648 bytes versus
+baseline. The disabled variant had the same binary size as first-use.
+
+At 63 and 64 properties, first-use hit 999 times per 1,000 objects. At 65
+it hit zero times and made 1,000 walks and 65,000 quotes in each encoding.
+The disabled variant also ran faster than baseline at 65, so that difference
+cannot establish a cache benefit.
+
+For 1,000 through 100,000 unique shapes the first-use peak stayed at 576 bytes
+for UTF-16 and 512 bytes for UTF-8. Reuse held 112 bytes in both. All candidate
+runs released the builder and plan storage. The 1,000-shape UTF-8 case exceeded
+the 3% noise threshold with first-use (+3.3%, about 2.7 µs extra per call).
+It made four extra native allocations for plans with no hits. Reuse avoided
+those allocations but still took 3.6% longer. The effect did not consistently
+exceed the threshold at larger sizes. Recheck short unique streams on an
+independent runner before treating the regression as resolved.
+
+## Implementation history
 
 The comparison baseline is the unchanged commit
 `9446dc5ebfe888dfe67a9a26fe319f6454679c32`. Step 1 is
@@ -22,20 +70,6 @@ fixture/tool hashes, Node version, CPU/OS and GitHub run/attempt in `identity.js
 The workflow checks out both revisions on the **same hosted Ubuntu x64 runner**,
 builds them sequentially, and uses the candidate's fixture source for both.
 It does not implement or adopt the independent #731 benchmark project.
-
-On 2026-12-20 GitHub readback confirmed the issue is open, its resumed `blocked`
-claim and `enhancement`, `complex`, `nona-agent`, `nona-agent:wip` labels are intact,
-and its milestone is **v0.40.0**. The owner's [checkpoint/resume instruction](https://github.com/nona-friends/nona/issues/732#issuecomment-7892126619),
-[current harness claim](https://github.com/nona-friends/nona/issues/732#issuecomment-7892144605)
-and [milestone correction](https://github.com/nona-friends/nona/issues/732#issuecomment-7892206214)
-identify this retained work. The local harness process record matches the claim's
-PID 37820, and recent issue/coordinator logs report #732 in implementation;
-direct host-process enumeration is unavailable inside this sandbox. No claim or
-worker-state labels were changed. The Development timeline contains no linked PR,
-and no PR exists for `nona/issue-732`; no merged PR resolves the issue. PR label
-readback, hosted run identities and policy selection therefore remain pending
-the harness's authorized publication. This integration work does not push,
-open a PR, merge, prepare a release or start dependent work.
 
 The retained integration registers `json-plans` in the builtins suite, formats the
 interrupted authored files, and protects only the exact historical smoke directory from
@@ -128,14 +162,8 @@ Proxy, dictionary mode, nested conversions and reentry remains in place.
 
 ## Hosted protocol and raw artifacts
 
-After approved review, the harness must ensure the PR has exactly the
-`enhancement` type label, `complex`, `full-ci`, `gc-stress` and milestone
-**v0.40.0**, and read them back **before the relevant CI-triggering push**.
-Preserve unrelated labels and the issue's resumed `blocked`, `nona-agent` and
-`nona-agent:wip` state. No PR exists at this step's readback, so PR metadata cannot
-yet be verified. The comparison job's PR gate requires all four PR labels,
-rejects conflicting type labels and requires v0.40.0. Manual dispatch retains
-its existing published-ref behavior. Do not merge or prepare releases.
+[PR #794](https://github.com/nona-friends/nona/pull/794) targets v0.40.0 with
+`enhancement`, `complex`, `full-ci` and `gc-stress`.
 
 The [JSON plan workflow](../.github/workflows/json-plans.yml) runs on #732 PR
 updates, or manual dispatch at a published candidate ref:
@@ -188,16 +216,6 @@ The separate `json-plans-regressions-<OS>-<SHA>-<attempt>` artifacts retain full
 JSON GC-stress results on Windows and Linux. Full `check` and relevant native
 platform validation remain the existing PR workflows enabled by the required
 labels. All three kinds of hosted evidence must name the final candidate SHA.
-
-**Hosted run URL, artifact URL, full JSON GC-stress, full check, platform results:
-pending.** GitHub readback found no runs for `nona/issue-732`, no published branch
-ref (HTTP 404), and no registered `json-plan-admission` workflow. The workflow
-cannot be dispatched for unpublished local files. After the authorized harness
-publication, run the existing workflow at the published candidate against the
-unchanged baseline above. Append exact candidate/source SHAs, run/artifact URLs,
-complete comparisons, before/after measurements and the admission decision here.
-Obtain successful Windows/Linux JSON GC-stress and required full/platform CI at
-the resulting implementation SHA. Do not substitute a baseline-only or smoke run.
 
 ## Milestone follow-up verification (2026-12-20)
 
@@ -295,20 +313,8 @@ bytes for disabled / first / reuse. Both encodings returned current cache bytes
 to zero and all 18 full-output comparisons matched Node. Total native allocations
 still grow with unrelated serializer/output storage: the cache subset plateaus.
 
-## Acceptance and policy selection still required
+## Remaining validation
 
-1. Run the full hosted comparison at the final candidate SHA and record raw
-   artifact URLs. Inspect both encodings and the property-count boundary.
-2. Require repeated-shape improvement against the unchanged starting commit,
-   and compare against disabled caching to isolate the cache's contribution.
-   Compare reuse against first for long keys, unique prefixes and polymorphism.
-3. Investigate unrelated/generic regressions outside noise. The report flags a
-   median slowdown exceeding `max(3%, 2 * max(before CV, after CV))` as an
-   investigation aid, not a statistical proof. Large variability requires more
-   hosted samples; absence of a flag is not acceptance. Examine allocation/RSS
-   costs as well as time and binary size.
-4. Select/tune the admission policy from those measurements, rerun affected
-   hosted comparisons/tests, and update these guarantees if the budget changes.
-   Do not claim measurable improvement from counter reductions alone.
-5. Record successful full JSON GC-stress, full check and relevant platform runs
-   at the resulting SHA before reporting issue acceptance.
+Review the short unique-shape result above and require full CI and the
+applicable platform checks on the final revision. If runtime or benchmark
+code changes, repeat the hosted comparison and JSON stress tests.
