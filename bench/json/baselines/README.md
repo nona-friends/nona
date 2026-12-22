@@ -1,8 +1,10 @@
 # JSON benchmark baselines
 
-The initial extended baseline for [#731](https://github.com/nona-friends/nona/issues/731)
-is pending a successful GitHub-hosted Linux x64 measurement with Node.js, Bun
-and a native Nona compiler built from the measured commit.
+The [initial extended baseline](linux-x64-b4b4f7d11439f5a7b8159d1606b9935966f5c114.json)
+for [#731](https://github.com/nona-friends/nona/issues/731) comes from
+[run 51128210712](https://github.com/nona-friends/nona/actions/runs/51128210712).
+Its original JSON file has SHA-256
+`b598a4492aee20fbdc644d39f430f8d0b20e3ada1715e904ffb6e6f8d1d1ff32`.
 
 Use the [benchmark protocol](../../README.md#json-performance-and-memory-suite-731-opt-in)
 and its [hosted workflow](../../../.github/workflows/json-benchmark.yml).

@@ -337,11 +337,28 @@ node: v26.9.0; nona: 117b305; generator: wrk; server on CPU 0, client on CPU 1; 
 
 The [JSON benchmark protocol](bench/README.md#json-performance-and-memory-suite-731-opt-in)
 defines isolated operations, cross-runtime verification, fresh-process samples
-and allocation diagnostics. The initial extended Node.js, Bun and Nona baseline
-is awaiting a successful [hosted workflow](.github/workflows/json-benchmark.yml)
-run. The [baseline directory](bench/json/baselines/README.md) records the
-required evidence. Focused measurements will be recorded here alongside the
-release tables when that evidence is available.
+and allocation diagnostics. The [extended run](https://github.com/nona-friends/nona/actions/runs/51128210712)
+on December 22, 2026 used a GitHub-hosted Ubuntu 24.04.5 x64 runner with
+four logical CPUs on an AMD EPYC 7763, 15.6 GiB RAM and Linux 7.0.0-1020-azure.
+Nona 0.39.0 was built from [b4b4f7d1](https://github.com/nona-friends/nona/commit/b4b4f7d11439f5a7b8159d1606b9935966f5c114).
+Each of five fresh processes per case measured a cold operation, warmed up twice
+and measured five more iterations. Selected warm medians in milliseconds follow.
+
+| Operation                                  | Node.js 26.9.0 | Bun 1.4.5 | Nona 0.39.0 |
+| ------------------------------------------ | -------------: | --------: | ----------: |
+| Stringify 1,000 homogeneous narrow objects |         0.0638 |    0.0968 |       0.155 |
+| Parse 10,000 objects with repeated keys    |           2.20 |     0.695 |        1.56 |
+
+For the first case, Nona took 2.43 times as long as Node.js. Its separate
+diagnostic pass recorded 65,144 growth-copy bytes, 51,114 final-copy bytes
+and 98,304 bytes of peak growth capacity. On the second case Nona finished
+ahead of Node.js and behind Bun. These comparisons apply to the two cases shown.
+
+The [original report](bench/json/baselines/linux-x64-b4b4f7d11439f5a7b8159d1606b9935966f5c114.json)
+was verified with `node bench/json/verify.mjs report` at the measured commit
+using the [raw artifact](https://github.com/nona-friends/nona/actions/runs/51128210712/artifacts/17583616910).
+Rebuilding the summary and rendering its Markdown reproduced the saved output.
+The report digest is `91dc67e28c789c9dabd5277bc6ed9f6dcd804a88fdeeb26250319d0f18e36bae`.
 
 ## Current release (v0.38.0) against Node.js, Deno and Bun
 
