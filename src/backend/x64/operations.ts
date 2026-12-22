@@ -102,6 +102,7 @@ import {
     ClosureFlags as CF,
     callSiteDescriptor,
     callSiteStub,
+    unrolledArguments,
     closureStub,
     writeSiteEntry,
 } from "../../runtime/call-sites.js";
@@ -197,6 +198,7 @@ export interface EmitContext {
     };
     sourceName?: string;
     scripts?: string[];
+    gcProfileSite?: number;
     globalProperties: NonNullable<ModuleIR["globalProperties"]>;
     /** Symbols whose per-realm addresses realmFunction reads. */
     realmCodeTables: Set<string>;
@@ -274,6 +276,8 @@ export function emitFunction(context: EmitContext, fn: FunctionIR): void {
         newTargetBase = thisBase + 16,
         superReceiverBase = newTargetBase + 16,
         argsBase = superReceiverBase + 16;
+    if (context.gcProfileSite !== undefined)
+        a.allocationProfileSite = () => context.gcProfileSite!;
     let argumentsObjectCount = 0;
     for (const block of fn.blocks)
         for (const op of block.operations) {
@@ -2248,16 +2252,10 @@ export function emitFunction(context: EmitContext, fn: FunctionIR): void {
                     break;
                 }
                 case "invoke": {
-                    // A general call is one static descriptor (call-sites.ts) and a
-                    // stub that copies the arguments into this frame's argument area
-                    // and calls rt.invoke with the callee, receiver and new.target it
-                    // names.
                     const callSite = (
                         op: Extract<Operation, { kind: "invoke" }>,
                     ) => {
-                        // rt.invoke and rt.prepareTailCall take no new.target; a construct
-                        // site ends with its new.target entry (SiteNone: the callee).
-                        // Only an invoke site names the message of a callee that is not callable.
+                        // Only constructors carry new.target. Only invokes carry call errors.
                         const construct = !!op.construct && !op.tail;
                         const message =
                             op.notCallableMessage !== undefined &&
@@ -2266,6 +2264,21 @@ export function emitFunction(context: EmitContext, fn: FunctionIR): void {
                                 ? op.notCallableMessage
                                 : undefined;
                         const callee = value(op.callee);
+                        const bareSlot =
+                            op.receiver === undefined &&
+                            !("rip" in callee) &&
+                            (!op.arguments.length ||
+                                !fn.id.startsWith("js.regexpVm."));
+
+                        if (
+                            bareSlot &&
+                            !op.tail &&
+                            !construct &&
+                            op.arguments.length <= unrolledArguments
+                        )
+                            op.arguments.forEach((n, i) =>
+                                copy(stack(argsBase + 16 * i), value(n)),
+                            );
                         const { bytes, fixups } = callSiteDescriptor(
                             argsBase - frameBias,
                             callee,
@@ -2301,7 +2314,7 @@ export function emitFunction(context: EmitContext, fn: FunctionIR): void {
                                       ? "construct"
                                       : "invoke",
                                 op.arguments.length,
-                                op.receiver === undefined && !("rip" in callee),
+                                bareSlot,
                             ),
                         );
                     };

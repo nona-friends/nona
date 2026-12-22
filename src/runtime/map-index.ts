@@ -217,7 +217,8 @@ export function emitMapIndex(b: RuntimeBuilder): void {
         a.add("r8", T.entries);
         a.load("rcx", { rip: "rt.heap" });
         a.mov("rdx", 8);
-        a.callImport("HeapAlloc");
+        if (b.gcProfile) a.call("rt.gcProfileTableAlloc.map");
+        else a.callImport("HeapAlloc");
         a.test("rax", "rax");
         failIf(a, "e");
         a.load("r10", slot(48));
@@ -254,7 +255,8 @@ export function emitMapIndex(b: RuntimeBuilder): void {
         a.jcc("e", noOld);
         a.load("rcx", { rip: "rt.heap" });
         a.mov("rdx", 0);
-        a.callImport("HeapFree");
+        if (b.gcProfile) a.call("rt.gcProfileTableFree.map");
+        else a.callImport("HeapFree");
         a.label(noOld);
         a.load("rcx", slot(40));
         a.load("rax", slot(56));
@@ -336,7 +338,8 @@ export function emitMapIndex(b: RuntimeBuilder): void {
         a.store({ base: "rcx", disp: MapLayout.index }, "r10");
         a.load("rcx", { rip: "rt.heap" });
         a.mov("rdx", 0);
-        a.callImport("HeapFree");
+        if (b.gcProfile) a.call("rt.gcProfileTableFree.map");
+        else a.callImport("HeapFree");
         a.label(done);
     });
     // RCX collection, RDX key Value* -> RAX live entry or zero, through the table.

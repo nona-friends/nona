@@ -1,5 +1,9 @@
 # الأداء: Nona مقارنةً بـ Node.js وDeno وBun
 
+::: info GC profiling (#722)
+The [hosted GC comparison protocol and dated evidence record](https://github.com/40oleg/nona/blob/main/docs/gc-profile-bench-2026-12-16.md) (English) describes paired diagnostics off/on overhead and a prechange disabled-size baseline. Hosted measurements and the collector-design conclusion are recorded.
+:::
+
 ::: info ترجمة
 هذه الصفحة ترجمة للصفحة الإنجليزية [Performance](/guide/performance) المولَّدة من [`PERFORMANCE.md`](https://github.com/40oleg/nona/blob/main/PERFORMANCE.md). النسخة الإنجليزية هي المرجع المعتمد وقد تكون أحدث. يعيد الأمر `node bench/run.mjs` إنتاج القياسات.
 :::
@@ -11,7 +15,7 @@
 :::
 
 ::: warning
-نتائج v0.38.0 بتاريخ 2026-12-15 وإصدارات Node.js وDeno وBun ومعرّف الالتزام المقاس وبصمات الملفات المحفوظة موجودة في [الصفحة الإنجليزية](/guide/performance). حُفظت أدناه الترجمة التاريخية لقياسات v0.7.0؛ أرقامها لا تصف الإصدار الحالي.
+نتائج v0.39.0 بتاريخ 2026-12-21 وإصدارات Node.js وDeno وBun ومعرّف الالتزام المقاس وبصمات الملفات المحفوظة موجودة في [الصفحة الإنجليزية](/guide/performance). حُفظت أدناه الترجمة التاريخية لقياسات v0.7.0؛ أرقامها لا تصف الإصدار الحالي.
 :::
 
 قيس بتاريخ 2026-10-01 على Nona ‏`v0.7.0` (الإيداع `b31c4d6`). السكربتات موجودة في [`bench/`](https://github.com/40oleg/nona/blob/main/bench/)؛ ويعيد `node bench/run.mjs` إنتاج كل الجداول أدناه.

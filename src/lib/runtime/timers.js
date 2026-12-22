@@ -10,6 +10,9 @@ __nonaPromiseDrainJobs = (function (fullDrain) {
             : fullDrain;
     var hostNow = __nonaHostNow,
         hostWait = __nonaHostWait;
+    // Internal receive deadlines share the scheduler clock, independent of
+    // application changes to the public performance object.
+    __nonaRegexpVm.receiveNow = hostNow;
     delete globalThis.__nonaHostNow;
     delete globalThis.__nonaHostWait;
     var defineProperty = Object.defineProperty,
@@ -272,6 +275,9 @@ __nonaPromiseDrainJobs = (function (fullDrain) {
     }
     __nonaRegexpVm.scheduleUnreferencedTimeout = function (callback, delay) {
         return schedule(callback, delay, [], false, true);
+    };
+    __nonaRegexpVm.scheduleUnreferencedInterval = function (callback, delay) {
+        return schedule(callback, delay, [], true, true);
     };
     function queueMicrotask(callback) {
         if (typeof callback !== "function")
