@@ -452,8 +452,65 @@ therefore budgets for property-dependent packing in both modes and charges
 data per layout. These observations do not bound other programs or targets.
 One eight-iteration escaped/omitted smoke run counted 8,470 / 8,480 / 8,470
 allocations in generic / retained / elided order, with no net saving over
-generic in that sample. Hosted distributions, compiler-time impact and
-sustained throughput remain unmeasured here.
+generic in that sample.
+
+### Hosted template results (2026-12-22 UTC)
+
+[Run 51116113785](https://github.com/nona-friends/nona/actions/runs/51116113785)
+used an AMD EPYC 9V45 on Linux x64 with Node.js 26.9.0. It compared the
+baseline above with `2a6d9aa7ebcb4121d7d4c9b5a5f605793aa7b4e2`.
+All 17 focused tests passed, including Node comparisons for both template
+modes with and without GC stress. The [artifact](https://github.com/nona-friends/nona/actions/runs/51116113785/artifacts/17570958322)
+contains the inputs, allocation receipts, 396 timed samples and summary.
+Every output hash matched the expected output.
+
+Four values in a cell mean **baseline / generic / retained / elided**.
+Timings are medians of nine rounds. Allocation counts cover a separate
+process with 200,000 iterations per case or 500 for each HTTP case.
+
+| Case            |                          Operations/s |                        Compile ms |                       Allocations |
+| --------------- | ------------------------------------: | --------------------------------: | --------------------------------: |
+| width-1         | 4991522 / 4449597 / 5396212 / 5680947 |      124.7 / 96.8 / 103.4 / 101.7 | 407300 / 407300 / 407300 / 207300 |
+| width-4         | 3590596 / 3247203 / 4546526 / 4738036 |       115.0 / 99.9 / 99.9 / 102.9 | 407300 / 407300 / 407300 / 207300 |
+| width-8         | 2640734 / 2630765 / 3873561 / 3986500 |        111.4 / 97.9 / 97.9 / 98.5 | 407300 / 407300 / 407300 / 207300 |
+| width-16        | 1882924 / 1824340 / 2956028 / 2931007 |      107.7 / 101.4 / 98.6 / 101.6 | 407300 / 407300 / 407300 / 207300 |
+| width-17        | 1796836 / 1753763 / 1716049 / 1666284 |     114.1 / 100.0 / 102.2 / 104.0 | 407300 / 407300 / 407300 / 407300 |
+| reused          | 3193638 / 2923225 / 4350313 / 4595349 |        107.2 / 99.2 / 95.9 / 98.7 | 407300 / 407300 / 407300 / 207300 |
+| unique          | 3090542 / 2990567 / 4434764 / 4576048 |       115.4 / 97.5 / 92.9 / 100.8 | 407300 / 407300 / 407300 / 207300 |
+| escaped-omitted | 2954647 / 2879825 / 4446883 / 4646044 |        109.8 / 93.1 / 94.0 / 97.4 | 407300 / 407300 / 407300 / 207300 |
+| guard-miss      | 3841233 / 3516702 / 3476975 / 3498306 |       105.7 / 90.5 / 96.8 / 102.5 | 607306 / 607306 / 607306 / 607306 |
+| http-string     |             5007 / 5153 / 4941 / 5197 | 1356.8 / 1272.3 / 1253.1 / 1234.6 | 227242 / 227365 / 227350 / 226865 |
+| http-utf8       |             5340 / 5114 / 5009 / 5061 | 1220.3 / 1316.1 / 1252.3 / 1272.6 | 229258 / 229366 / 229366 / 229366 |
+
+Text changes per accepted site compare retained / elided with generic on the
+same revision. Both template modes share each layout within an image and
+link 1,011 additional helper bytes when at least one site qualifies. Text
+changes include surrounding generated code and can be negative. Image sizes
+include alignment. All sizes below are bytes.
+
+| Case            | Sites | Templates | Data | Text change/site |                            Image size |
+| --------------- | ----: | --------: | ---: | ---------------: | ------------------------------------: |
+| width-1         |     2 |         1 |   32 |        175 / 199 | 5083136 / 5087232 / 5091328 / 5091328 |
+| width-4         |     2 |         1 |  104 |        175 / 289 | 5083136 / 5087232 / 5091328 / 5091328 |
+| width-8         |     2 |         1 |  200 |      175 / 443.5 | 5083136 / 5087232 / 5091328 / 5091328 |
+| width-16        |     2 |         1 |  392 |      179.5 / 730 | 5087232 / 5091328 / 5095424 / 5095424 |
+| width-17        |     0 |         0 |    0 |              n/a | 5087232 / 5091328 / 5091328 / 5091328 |
+| reused          |     4 |         1 |  112 |        109 / 173 | 5083136 / 5087232 / 5091328 / 5091328 |
+| unique          |     4 |         4 |  448 |        109 / 173 | 5083136 / 5091328 / 5095424 / 5095424 |
+| escaped-omitted |     2 |         1 |  200 |        178 / 430 | 5087232 / 5087232 / 5091328 / 5091328 |
+| guard-miss      |     2 |         1 |   68 |        175 / 232 | 5083136 / 5087232 / 5091328 / 5091328 |
+| http-string     |     1 |         1 |  130 |         -113 / 2 | 9482240 / 9580544 / 9580544 / 9580544 |
+| http-utf8       |     0 |         0 |    0 |              n/a | 9482240 / 9580544 / 9580544 / 9580544 |
+
+For four sites sharing one layout, retaining the literal raised throughput
+from 2.92 to 4.35 million operations/s without changing allocations. Eliding
+the literal removed one allocation per iteration and reached 4.60 million.
+At width 16 the elided mode was slightly slower than retained despite the
+allocation reduction. Width 17 did not qualify, and the guard miss saved no
+allocations. For the HTTP response, elision measured 5,197 operations/s
+versus 5,153 generic and 5,061 on the same revision's direct UTF-8 control.
+Both HTTP cases returned the same bytes. These small differences on one
+host do not establish a sustained HTTP throughput advantage.
 
 ## JSON memory attribution (#718, opt-in)
 
