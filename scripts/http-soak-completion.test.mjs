@@ -19,6 +19,7 @@ import {
     newHistogram,
     record,
     quantile,
+    postWarmupSummary,
     evaluateRun,
 } from "./http-soak-support.mjs";
 
@@ -594,6 +595,7 @@ function loadGenerator() {
             },
             receipt: {},
             config: readConfig({}, false),
+            seed: null,
             SLOW_ABORT_BYTES: 32768,
             port: 1234,
             PATHS: { text: "/text" },
@@ -762,6 +764,7 @@ async function runDriver(mode) {
                 newHistogram,
                 record,
                 quantile,
+                postWarmupSummary,
                 evaluateRun,
                 process: proc,
                 performance: { now: () => now },

@@ -2039,6 +2039,9 @@ the observation rejects more than 4096 nodes. Start/end window identity,
 ancestry, visibility and daemon PID validation remain live and independent.
 
 The 800 ms per-RPC cap and absolute eight-second observation budget remain.
+A desktop startup snapshot may retry a transient missing RPC reply within
+that same observation budget, preserving the incomplete receipt and collecting
+a fresh, complete tree. Other snapshot failures retain their existing checks.
 A GLib timeout source also bounds a missing callback. Failures cancel outstanding
 calls and write incomplete tree/query/error receipts. After collection stops,
 production cleanup dispatches cancellation callbacks on the driver's existing

@@ -10,12 +10,45 @@
   [capabilities and pending Windows/macOS support](docs/gui.md#control-appearance-and-backend-support)
   ([#786](https://github.com/nona-friends/nona/issues/786)).
 
+- Enforce HTTP server header and complete-request reception deadlines with
+  Node 26 defaults, independent disabling, keep-alive/pipeline resets and
+  `ERR_HTTP_REQUEST_TIMEOUT`/408 handling. Retire completed receptions and
+  cancel the unreferenced server checker on close
+  ([#726](https://github.com/nona-friends/nona/issues/726)).
+
+## v0.39.0 — 2026-12-22
+
+- Extend fixed frame entry to functions with five through eight parameters
+  and reduce compiler allocations while assigning stack slots and loading
+  cached runtime images. Reduce cache misses when inherited property reads
+  cycle through more prototypes than fit in the cache
+  ([#800](https://github.com/nona-friends/nona/issues/800)).
+
+- Read only complete newline-terminated JSON records from the GTK clipboard
+  test peer while it appends large UTF-8 payloads; verify split characters and
+  malformed complete records. Allow bounded observation time for forced-GC
+  resize receipts and asynchronous GTK file-filter list refreshes. Retry
+  transient Windows executable locks during Test262 image cleanup
+  ([#722](https://github.com/nona-friends/nona/issues/722)).
+
+- Allow 90 minutes for the hosted x64 self-hosting bootstrap, including full
+  native CLI verification and packaging, while keeping the verification steps
+  and their own limits ([#722](https://github.com/nona-friends/nona/issues/722)).
+
+- Run independent Linux and Windows Promise correctness jobs concurrently on
+  hosted runners and use four isolated workers for complete Test262 groups
+  while retaining serial focused tests and the existing GC-stress coverage.
+  Allow four hours for each hosted correctness job
+  ([#722](https://github.com/nona-friends/nona/issues/722)).
+
 - Stabilize the fetch memory CI witness across allocator startup growth without
   changing its growth limit or retain-all control. Synchronize GTK file-filter
-  navigation with popup visibility and verify the selected label. Allow bounded
-  observation of forced-GC resize and file-filter refresh; read complete UTF-8
-  clipboard records and retry transient Windows Test262 executable locks
+  navigation with popup visibility and verify the selected label
   ([#714](https://github.com/nona-friends/nona/issues/714)).
+
+- Retry a transient startup accessibility snapshot RPC timeout within the
+  existing observation budget, preserving incomplete receipts and requiring a
+  fresh complete tree ([#714](https://github.com/nona-friends/nona/issues/714)).
 
 - Fuse eligible dense Number `map` → `filter` → `reduce` pipelines after a
   bounded callback-effect proof and inert intrinsic/storage guards. Keep the
@@ -43,10 +76,26 @@
   add native rooting, evaluation-order and unwind regressions on both x64 hosts
   ([#716](https://github.com/nona-friends/nona/issues/716), step 2).
 
-- Add focused call-cost benchmarks, serial hosted measurement jobs and bounded
+- Add focused call-cost benchmarks, paired hosted measurement jobs and bounded
   source-site lookup/guard traces, preserving the existing acceptance workloads.
-  Record the published baseline and pending focused attribution evidence
+  Record the published baseline and paired Linux and Windows results
   ([#716](https://github.com/nona-friends/nona/issues/716), step 1).
+
+- Add a hosted three-arm GC profiling benchmark for GC churn, json-big and
+  sustained HTTP, with controlled exit/drain, paired overhead/size reports,
+  retained raw evidence and focused evidence/cleanup tests. Document the
+  reproducible protocol, hosted comparisons and collector-design limits
+  ([#722](https://github.com/nona-friends/nona/issues/722), step 3).
+
+- Attribute GC profiles to final allocation kinds and bounded function/site IDs;
+  report survival by epoch, inclusive allocation latency and delayed sweep cost,
+  occupied/surviving bytes, mapping caches, side tables, generator stacks and
+  ordinary/shared backing ownership ([#722](https://github.com/nona-friends/nona/issues/722), step 2).
+
+- Add opt-in `--gc-profile <path>` collection diagnostics, bounded native event
+  capture, separate collector phases and delayed chunk sweeping, and an offline
+  JSON pause/byte reporter. Compose with coverage and preserve exit status on
+  output failures ([#722](https://github.com/nona-friends/nona/issues/722), step 1).
 
 - Map proven ASCII casing directly, reuse unchanged inputs and bulk-copy unchanged
   prefixes while retaining the Unicode fallback. Correct replacement callback
