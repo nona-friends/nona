@@ -1,4 +1,4 @@
-import { RuntimeBuilder, slot } from "../../runtime/abi.js";
+import { RuntimeBuilder, slot, appendExitHook } from "../../runtime/abi.js";
 import type { Assembler } from "./assembler.js";
 import type { ModuleIR } from "../../ir/model.js";
 import type { NamedFragment, NativeProgram } from "../machine/model.js";
@@ -345,9 +345,6 @@ export function addExitFile(
     for (const name of imports)
         if (!program.imports.some((i) => i.symbol === name))
             program.imports.push({ dll: "KERNEL32.dll", name, symbol: name });
-    const hook = program.fragments.find((f) => f.name === "rt.exitHook")!;
-    hook.fixups = [
-        { offset: 0, kind: "va64", target: name + ".write", addend: 0 },
-    ];
+    appendExitHook(program, name + ".write");
     return program;
 }

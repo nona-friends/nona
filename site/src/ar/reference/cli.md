@@ -3,10 +3,10 @@
 ## الصيغة العامة
 
 ```text
-Nona 0.38.0 — JavaScript subset to native executables
-Usage: nona build <input.js|package directory> -o <output> [--target win32-x64|linux-x64|linux-arm64|win32-arm64|darwin-x64|darwin-arm64|freebsd-x64|openbsd-x64] [--module]
+Nona 0.39.0 — JavaScript subset to native executables
+Usage: nona build <input.js|package directory> -o <output> [--target win32-x64|linux-x64|darwin-x64|darwin-arm64|linux-arm64|win32-arm64|freebsd-x64|openbsd-x64] [--module]
        [--conditions name]... [--full-runtime] [--link part,...] [--print-link]
-       [--call-stats] [--coverage dir] [--profile dir [--profile-cache] [--profile-epochs]] [--print-asm]
+       [--call-stats] [--coverage dir] [--profile dir [--profile-cache] [--profile-epochs]] [--gc-profile path] [--print-asm]
        [--subsystem console|windows] [--icon app.ico] [--manifest app.manifest]
        [--version-info version.json]
        (.mjs inputs are compiled as modules)
@@ -21,6 +21,7 @@ Usage: nona build <input.js|package directory> -o <output> [--target win32-x64|l
 | -------------------- | ----------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `-o`                 | مسار                                            | ملف الناتج. إلزامي. تُنشأ المجلدات الناقصة.                                                                                                                                                                                          |
 | `--target`           | [Native platforms](/reference/native-platforms) | PE32+, ELF64 or Mach-O64; default: host OS and CPU.                                                                                                                                                                                  |
+| `--gc-profile`       | path                                            | Native GC events; [format and reporter](/reference/cli#gc-profiling) (English).                                                                                                                                                      |
 | `--module`           | —                                               | ترجمة المدخل كوحدة ES. المدخلات المنتهية بـ `.mjs` وحدات تلقائيًا.                                                                                                                                                                   |
 | `--conditions`, `-C` | اسم                                             | إضافة شرط `exports`/`imports` من package.json يُجرَّب قبل شروط Nona نفسها (`nona` و`node` و`import` أو `require` و`default`)؛ وتعمل الصيغة `--conditions=name` أيضًا. يمكن تكراره. راجع [حزم npm](/reference/npm#resolution).        |
 | `--profile`          | `dir`                                           | يحفظ عدّادات البرنامج المحسّن في مجلد موجود مع إبقاء تضمين الدوال مفعّلًا. لا يمكن جمعه مع `--coverage` أو `--call-stats`.                                                                                                           |

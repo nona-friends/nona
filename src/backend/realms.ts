@@ -82,6 +82,7 @@ const sharedData = new Set([
 ]);
 const isShared = (name: string): boolean =>
     sharedData.has(name) ||
+    name.startsWith("rt.gcProfile") ||
     /^rt\.Symbol\.[A-Za-z]+\.value$/.test(name) ||
     name.startsWith("realm.") ||
     name.startsWith("host.") ||

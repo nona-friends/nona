@@ -3,10 +3,10 @@
 ## সারসংক্ষেপ
 
 ```text
-Nona 0.38.0 — JavaScript subset to native executables
-Usage: nona build <input.js|package directory> -o <output> [--target win32-x64|linux-x64|linux-arm64|win32-arm64|darwin-x64|darwin-arm64|freebsd-x64|openbsd-x64] [--module]
+Nona 0.39.0 — JavaScript subset to native executables
+Usage: nona build <input.js|package directory> -o <output> [--target win32-x64|linux-x64|darwin-x64|darwin-arm64|linux-arm64|win32-arm64|freebsd-x64|openbsd-x64] [--module]
        [--conditions name]... [--full-runtime] [--link part,...] [--print-link]
-       [--call-stats] [--coverage dir] [--profile dir [--profile-cache] [--profile-epochs]] [--print-asm]
+       [--call-stats] [--coverage dir] [--profile dir [--profile-cache] [--profile-epochs]] [--gc-profile path] [--print-asm]
        [--subsystem console|windows] [--icon app.ico] [--manifest app.manifest]
        [--version-info version.json]
        (.mjs inputs are compiled as modules)
@@ -21,6 +21,7 @@ Usage: nona build <input.js|package directory> -o <output> [--target win32-x64|l
 | -------------------- | ----------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `-o`                 | পাথ                                             | আউটপুট ফাইল। আবশ্যক। অনুপস্থিত ডিরেক্টরি তৈরি করা হয়।                                                                                                                                                                                                                           |
 | `--target`           | [Native platforms](/reference/native-platforms) | PE32+, ELF64 or Mach-O64; default: host OS and CPU.                                                                                                                                                                                                                              |
+| `--gc-profile`       | path                                            | Native GC events; [format and reporter](/reference/cli#gc-profiling) (English).                                                                                                                                                                                                  |
 | `--module`           | —                                               | ইনপুটকে ES মডিউল হিসেবে কম্পাইল করে। `.mjs`-এ শেষ হওয়া ইনপুট স্বয়ংক্রিয়ভাবে মডিউল।                                                                                                                                                                                            |
 | `--conditions`, `-C` | নাম                                             | package.json-এর একটি `exports`/`imports` কন্ডিশন যোগ করে, যা Nona-র নিজস্ব কন্ডিশনের (`nona`, `node`, `import` বা `require`, `default`) আগে চেষ্টা করা হয়; `--conditions=name`-ও চলে। একাধিকবার দেওয়া যায়। দেখুন [npm প্যাকেজ](/reference/npm#resolution)।                    |
 | `--profile`          | `dir`                                           | ফাংশন ইনলাইনিং চালু রেখে অপ্টিমাইজ করা প্রোগ্রামের কাউন্টার বিদ্যমান ডিরেক্টরিতে লেখে। `--coverage` বা `--call-stats` এর সঙ্গে ব্যবহার করা যায় না।                                                                                                                              |

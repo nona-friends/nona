@@ -29,6 +29,7 @@ Compila um texto-fonte e retorna `CompileResult`. Não grava arquivos.
 | ----------------------------------- | ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------ |
 | `fileName`                          | `string`                 | Nome usado nos diagnósticos; para módulos, também o caminho em relação ao qual as importações relativas são resolvidas. Obrigatória. |
 | `target`                            | `Target`                 | OS and CPU from the [native platform matrix](/reference/native-platforms). Required.                                                 |
+| `gcProfile`                         | `string`                 | Native GC event path; [contract](/reference/cli#gc-profiling) (English).                                                             |
 | `module`                            | `boolean`                | Compilar como módulo ES.                                                                                                             |
 | `subsystem`                         | `'console' \| 'windows'` | Subsistema PE (apenas `win32-x64`).                                                                                                  |
 | `icon`                              | `Uint8Array`             | Conteúdo de um arquivo `.ico` (apenas `win32-x64`).                                                                                  |

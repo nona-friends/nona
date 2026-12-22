@@ -3,10 +3,10 @@
 ## सारांश
 
 ```text
-Nona 0.38.0 — JavaScript subset to native executables
-Usage: nona build <input.js|package directory> -o <output> [--target win32-x64|linux-x64|linux-arm64|win32-arm64|darwin-x64|darwin-arm64|freebsd-x64|openbsd-x64] [--module]
+Nona 0.39.0 — JavaScript subset to native executables
+Usage: nona build <input.js|package directory> -o <output> [--target win32-x64|linux-x64|darwin-x64|darwin-arm64|linux-arm64|win32-arm64|freebsd-x64|openbsd-x64] [--module]
        [--conditions name]... [--full-runtime] [--link part,...] [--print-link]
-       [--call-stats] [--coverage dir] [--profile dir [--profile-cache] [--profile-epochs]] [--print-asm]
+       [--call-stats] [--coverage dir] [--profile dir [--profile-cache] [--profile-epochs]] [--gc-profile path] [--print-asm]
        [--subsystem console|windows] [--icon app.ico] [--manifest app.manifest]
        [--version-info version.json]
        (.mjs inputs are compiled as modules)
@@ -21,6 +21,7 @@ Usage: nona build <input.js|package directory> -o <output> [--target win32-x64|l
 | -------------------- | ----------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `-o`                 | पाथ                                             | आउटपुट फ़ाइल। ज़रूरी। ग़ायब डायरेक्टरी बना दी जाती हैं।                                                                                                                                                                                                                 |
 | `--target`           | [Native platforms](/reference/native-platforms) | PE32+, ELF64 or Mach-O64; default: host OS and CPU.                                                                                                                                                                                                                     |
+| `--gc-profile`       | path                                            | Native GC events; [format and reporter](/reference/cli#gc-profiling) (English).                                                                                                                                                                                         |
 | `--module`           | —                                               | इनपुट को ES मॉड्यूल के रूप में कंपाइल करें। `.mjs` पर ख़त्म होने वाले इनपुट अपने आप मॉड्यूल होते हैं।                                                                                                                                                                   |
 | `--conditions`, `-C` | नाम                                             | package.json की एक `exports`/`imports` कंडीशन जोड़ें, जिसे Nona की अपनी कंडीशनों (`nona`, `node`, `import` या `require`, `default`) से पहले आज़माया जाता है; `--conditions=name` भी काम करता है। कई बार दिया जा सकता है। देखें [npm पैकेज](/reference/npm#resolution)।  |
 | `--profile`          | `dir`                                           | फ़ंक्शन इनलाइनिंग चालू रखते हुए अनुकूलित प्रोग्राम के काउंटर मौजूदा डायरेक्टरी में लिखता है। `--coverage` या `--call-stats` के साथ उपयोग नहीं कर सकते।                                                                                                                  |

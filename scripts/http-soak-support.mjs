@@ -45,6 +45,38 @@ function quantile(histogram, q) {
     return null;
 }
 
+export function postWarmupSummary(samples, histograms, warmupMinutes) {
+    const measured = samples.flatMap((s, i) =>
+        s.phase === "load" &&
+        s.intervalStart >= warmupMinutes * 60 &&
+        s.observation === "complete"
+            ? [{ s, h: histograms[i] }]
+            : [],
+    );
+    const histogram = merge(measured.map(({ h }) => h));
+    const seconds = measured.reduce(
+        (n, { s }) => n + s.intervalEnd - s.intervalStart,
+        0,
+    );
+    const requests = measured.reduce((n, { s }) => n + s.requests, 0);
+    const failed = measured.reduce((n, { s }) => n + s.failed, 0);
+    // Deliberate slow aborts count as successful requests in the original soak,
+    // but (unlike complete responses) deliberately do not enter its histogram.
+    return {
+        seconds,
+        requests,
+        failed,
+        successfulRequests: requests - failed,
+        histogramSamples: histogram.n,
+        successfulRps: seconds > 0 ? (requests - failed) / seconds : null,
+        latencyMs: {
+            p50: quantile(histogram, 0.5),
+            p95: quantile(histogram, 0.95),
+            p99: quantile(histogram, 0.99),
+        },
+    };
+}
+
 function median(values) {
     const v = values.filter((x) => x !== null && x !== undefined);
     if (v.length === 0) return null;
