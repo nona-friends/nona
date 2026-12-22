@@ -139,17 +139,17 @@ calling conventions, executable formats and release tooling.
 
 ## Releases
 
-- Finish the current release before starting issue implementation, PR maintenance
-  or release preparation for any later milestone. For Nona this applies from
-  v0.34.0 onward. The `nona-agent` queue label does not bypass this gate; preserve
-  already-created future PRs while they wait.
+- Prioritize current release blockers. Later milestones may be implemented,
+  tested, reviewed and maintained on separate branches and pull requests.
+  From v0.34.0 onward, never merge later changes into `main` or publish a later
+  release until every preceding release is complete. The `nona-agent` label
+  does not bypass this gate.
 - A release is complete only after its non-draft GitHub release is published,
   the release workflow succeeds on the exact tag commit, all eight native archives
   and `SHA256SUMS` are uploaded and nonempty, every milestone issue is closed and
   the milestone is closed. A merged release PR or tag alone is insufficient.
-  Missing, running, failed, cancelled or unavailable evidence blocks later work.
-  Never enable work-ahead or disable release completion to continue later work
-  without a new owner instruction. Prioritize the current release's CI repair.
+  Missing, running, failed, cancelled or unavailable evidence blocks later
+  merges and publication. Keep release completion checks enabled.
 - A release bumps the version in `package.json`, moves the `## Unreleased`
   entries of `CHANGELOG.md` under the new version and tags `vX.Y.Z`.
 - The final release PR head, containing only release metadata and documentation,
@@ -171,7 +171,9 @@ calling conventions, executable formats and release tooling.
   and mark the section it replaces _superseded_. Keep the old sections.
   Full release measurements run on GitHub-hosted runners; retain raw benchmark
   artifacts and record the measured source commit. On the owner's PC use at most
-  three workers and targeted tests with concurrency 1; never run full/long suites.
+  seven workers total. All workers, descendants and targeted tests share
+  Windows affinity mask 3 and BelowNormal priority. Keep test concurrency at 1,
+  full and long suites hosted, and unrelated issue adoption disabled.
 - Update the figures quoted elsewhere to the new measurement: `README.md`,
   `README.ru.md` and the site's performance pages under `site/src/` (the
   translated pages at least link the new numbers).
