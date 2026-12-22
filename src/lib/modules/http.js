@@ -15,6 +15,8 @@ import {
     rememberHeaders,
     jsonBytes,
     registerHttpJson,
+    receiveInterval,
+    receiveNow,
 } from "nona:internal/native";
 const bufferPrototype = Buffer.prototype;
 
@@ -2031,6 +2033,80 @@ if (registerHttpJson !== undefined) {
 }
 
 // ---- Server --------------------------------------------------------------------------
+function receiveTimeoutOption(options, name, fallback) {
+    const value = options[name];
+    if (value === undefined) return fallback;
+    if (typeof value !== "number")
+        throw invalidArgType(name, "of type number", value);
+    if (!Number.isSafeInteger(value) || value < 0)
+        throw codedError(
+            "ERR_OUT_OF_RANGE",
+            'The "' +
+                name +
+                '" argument must be a non-negative safe integer. Received ' +
+                value,
+            RangeError,
+        );
+    return value;
+}
+function receiveTimeout(value) {
+    // The Node 26 parser consumes uint32 milliseconds, including properties
+    // assigned after listening. The constructor separately validates integers.
+    return Number.isFinite(value) && value >= 0 ? value >>> 0 : 0;
+}
+function receiveExpired(connection, now, headers, request) {
+    const start = connection.receiveStart;
+    return (
+        start >= 0 &&
+        ((!connection.headersComplete &&
+            headers > 0 &&
+            now - start > headers) ||
+            (request > 0 && now - start > request))
+    );
+}
+function checkReceiveDeadlines(server) {
+    let headers = receiveTimeout(server.headersTimeout),
+        request = receiveTimeout(server.requestTimeout);
+    // Match ConnectionsList::Expired, including runtime property changes.
+    if (request > 0 && headers > request) {
+        const swap = headers;
+        headers = request;
+        request = swap;
+    }
+    if (headers === 0 && request === 0) return;
+    const now = receiveNow(),
+        expired = [];
+    for (
+        let connection = server._receiveHead;
+        connection !== null;
+        connection = connection.receiveNext
+    ) {
+        if (receiveExpired(connection, now, headers, request))
+            expired.push(connection, connection.receiveSerial);
+    }
+    // No application callbacks during enumeration. A preceding clientError
+    // listener can synchronously finish, destroy or reuse another connection.
+    for (let i = 0; i < expired.length; i += 2) {
+        const connection = expired[i];
+        if (server._receiveTimer === null) break;
+        if (
+            !connection.stopped &&
+            !connection.socket.destroyed &&
+            connection.receiveSerial === expired[i + 1] &&
+            receiveExpired(connection, now, headers, request)
+        )
+            connection.fail(
+                codedError("ERR_HTTP_REQUEST_TIMEOUT", "Request timeout"),
+            );
+    }
+}
+function receiveChecker(state) {
+    // Cancelled numeric timers may remain in the scheduler's lazy heap until
+    // its next compaction. Detach the server without waiting for that sweep.
+    return () => {
+        if (state.server !== null) checkReceiveDeadlines(state.server);
+    };
+}
 export class Server extends net.Server {
     constructor(options, requestListener) {
         if (typeof options === "function") {
@@ -2055,14 +2131,45 @@ export class Server extends net.Server {
         this.timeout = 0;
         this.maxHeadersCount = null;
         this.maxRequestsPerSocket = 0;
-        this.headersTimeout =
-            options.headersTimeout === undefined
-                ? 60000
-                : options.headersTimeout;
-        this.requestTimeout =
-            options.requestTimeout === undefined
-                ? 300000
-                : options.requestTimeout;
+        this.requestTimeout = receiveTimeoutOption(
+            options,
+            "requestTimeout",
+            300000,
+        );
+        this.headersTimeout = receiveTimeoutOption(
+            options,
+            "headersTimeout",
+            Math.min(60000, this.requestTimeout),
+        );
+        if (
+            this.requestTimeout > 0 &&
+            this.headersTimeout > this.requestTimeout
+        )
+            throw codedError(
+                "ERR_OUT_OF_RANGE",
+                'The "headersTimeout" argument must be <= requestTimeout. Received ' +
+                    this.headersTimeout,
+                RangeError,
+            );
+        this.connectionsCheckingInterval = receiveTimeoutOption(
+            options,
+            "connectionsCheckingInterval",
+            30000,
+        );
+        this._receiveHead = null;
+        this._receiveCount = 0;
+        this._receiveTimer = null;
+        this._receiveChecker = null;
+        this.on("listening", () => {
+            if (!this.listening) return;
+            this._stopReceiveChecker();
+            const state = { server: this };
+            this._receiveChecker = state;
+            this._receiveTimer = receiveInterval(
+                receiveChecker(state),
+                this.connectionsCheckingInterval,
+            );
+        });
         this.keepAliveTimeout =
             options.keepAliveTimeout === undefined
                 ? 5000
@@ -2080,8 +2187,15 @@ export class Server extends net.Server {
         return this;
     }
     close(callback) {
+        this._stopReceiveChecker();
         this.closeIdleConnections();
         return super.close(callback);
+    }
+    _stopReceiveChecker() {
+        if (this._receiveChecker !== null) this._receiveChecker.server = null;
+        this._receiveChecker = null;
+        if (this._receiveTimer !== null) clearInterval(this._receiveTimer);
+        this._receiveTimer = null;
     }
     closeAllConnections() {
         for (const socket of this._connections.values()) socket.destroy();
@@ -2112,6 +2226,8 @@ export function createServer(options, requestListener) {
 const badRequest = "HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n";
 const fieldsTooLarge =
     "HTTP/1.1 431 Request Header Fields Too Large\r\nConnection: close\r\n\r\n";
+const requestTimedOut =
+    "HTTP/1.1 408 Request Timeout\r\nConnection: close\r\n\r\n";
 /**
  * A request's body is complete: req.push(null), done here for the stock
  * push (its property reads are shared by every kind of stream).
@@ -2143,6 +2259,15 @@ class ServerConnection {
         this.decoder = null;
         this.keepAliveSet = false;
         this.stopped = false;
+        this.clientErrorReported = false;
+        this.receiveStart = -1;
+        this.receiveSerial = 0;
+        this.receiveExpired = false;
+        this.receivePrevious = null;
+        this.receiveNext = null;
+        this.receivedData = false;
+        this.headersComplete = false;
+        this.startReceive();
         socket._consumer = this;
         socket._httpConnection = this;
         socket._httpMessage = null;
@@ -2151,12 +2276,43 @@ class ServerConnection {
         socket.on("timeout", onServerSocketTimeout);
         if (server.timeout) socket.setTimeout(server.timeout);
     }
+    startReceive() {
+        if (this.receiveStart >= 0 || this.receiveExpired) return;
+        this.receiveStart = receiveNow();
+        this.receiveSerial++;
+        this.headersComplete = false;
+        const server = this.server,
+            first = server._receiveHead;
+        this.receiveNext = first;
+        if (first !== null) first.receivePrevious = this;
+        server._receiveHead = this;
+        server._receiveCount++;
+    }
+    clearReceive() {
+        this.receiveExpired = false;
+        if (this.receiveStart < 0) return;
+        const previous = this.receivePrevious,
+            next = this.receiveNext;
+        if (previous !== null) previous.receiveNext = next;
+        else this.server._receiveHead = next;
+        if (next !== null) next.receivePrevious = previous;
+        this.receivePrevious = this.receiveNext = null;
+        this.receiveStart = -1;
+        this.server._receiveCount--;
+    }
     /**
      * bytes[0, n) were read. With arena (node:net's read arena) large body
      * chunks are views of bytes instead of copies; the result is then how
      * many bytes from the start the views cover (see keepRead in node:net).
      */
     onData(bytes, n, arena) {
+        if (this.stopped || this.socket.destroyed) return -1;
+        if (!this.receivedData && n > 0) {
+            this.receivedData = true;
+            this.receiveExpired = false;
+            if (this.receiveStart < 0) this.startReceive();
+            else this.receiveStart = receiveNow();
+        }
         let data = bytes,
             end = n,
             start = 0;
@@ -2177,7 +2333,7 @@ class ServerConnection {
             end = total;
             this.pendingLength = 0;
         }
-        while (start < end && !this.stopped) {
+        while (start < end && !this.stopped && !this.socket.destroyed) {
             if (this.body !== null) {
                 const next =
                     this.decoder !== null
@@ -2190,6 +2346,7 @@ class ServerConnection {
                 start = next;
                 continue;
             }
+            this.startReceive();
             const result = parseHead(data, start, end, OUT);
             if (result === 0) {
                 if (
@@ -2231,6 +2388,7 @@ class ServerConnection {
     }
     /** A complete head in data[start, headEnd): creates the request and its response. Returns false to stop reading. */
     request(data, start, headEnd, end) {
+        this.headersComplete = true;
         const server = this.server,
             socket = this.socket;
         const hash = OUT[9],
@@ -2320,6 +2478,7 @@ class ServerConnection {
             if (hasListener(server, event)) {
                 // The rest of the input belongs to the new protocol.
                 this.stopped = true;
+                this.clearReceive();
                 req.upgrade = true;
                 socket._consumer = null;
                 socket.removeListener("error", onServerSocketError);
@@ -2353,6 +2512,7 @@ class ServerConnection {
             this.decoder = null;
             this.bodyRemaining = length;
         } else {
+            this.clearReceive();
             completeRequest(req);
         }
         if (major === 1 && minor === 1) {
@@ -2415,6 +2575,7 @@ class ServerConnection {
         }
     }
     fixedBody(data, start, end) {
+        const req = this.body;
         const n =
             this.bodyRemaining < end - start ? this.bodyRemaining : end - start;
         let chunk;
@@ -2423,16 +2584,19 @@ class ServerConnection {
             readShared = start + n;
         } else chunk = sliceBytes(data, start, start + n, bufferPrototype);
         this.bodyRemaining -= n;
+        // Framing completion precedes data callbacks, which can reenter the
+        // loop or close the socket. Response finish does not establish this.
+        if (this.bodyRemaining === 0) this.clearReceive();
         this.deliver(chunk);
-        if (this.bodyRemaining === 0) {
-            const req = this.body;
+        if (this.bodyRemaining === 0 && this.body === req) {
             this.body = null;
             completeRequest(req);
         }
         return start + n;
     }
     chunkedBody(data, start, end) {
-        const decoder = this.decoder;
+        const decoder = this.decoder,
+            req = this.body;
         decoder.shared = readShared;
         const result = decoder.feed(data, start, end);
         readShared = decoder.shared;
@@ -2441,10 +2605,12 @@ class ServerConnection {
             return -1;
         }
         if (result === -1) return -1;
-        const req = this.body;
-        req.rawTrailers = this.decoder.trailers;
+        if (this.stopped || this.socket.destroyed || this.body !== req)
+            return -1;
+        req.rawTrailers = decoder.trailers;
         this.body = null;
         this.decoder = null;
+        this.clearReceive();
         completeRequest(req);
         return result;
     }
@@ -2454,6 +2620,7 @@ class ServerConnection {
             this.fail(parseError("HPE_INVALID_EOF_STATE"));
             return;
         }
+        this.clearReceive();
         const server = this.server,
             socket = this.socket;
         if (!server.httpAllowHalfOpen) {
@@ -2465,21 +2632,34 @@ class ServerConnection {
         else if (socket.writable) socket.end();
     }
     fail(error) {
+        if (this.stopped) return;
+        if (this.socket.destroyed) {
+            this.clearReceive();
+            return;
+        }
         this.stopped = true;
+        this.clearReceive();
         const socket = this.socket;
+        const timeout = error.code === "ERR_HTTP_REQUEST_TIMEOUT";
+        if (timeout) this.receiveExpired = true;
+        // Parser recovery must not allow destroy(error) to report this again.
+        this.clientErrorReported = true;
         if (!this.server.emit("clientError", error, socket)) {
             if (
                 socket.writable &&
-                socket.bytesWritten === 0 &&
-                error.code.startsWith("HPE_")
+                (!socket._httpMessage || !socket._httpMessage._headerSent) &&
+                (error.code.startsWith("HPE_") ||
+                    error.code === "ERR_HTTP_REQUEST_TIMEOUT")
             )
                 socket.write(
-                    error.code === "HPE_HEADER_OVERFLOW"
-                        ? fieldsTooLarge
-                        : badRequest,
+                    error.code === "ERR_HTTP_REQUEST_TIMEOUT"
+                        ? requestTimedOut
+                        : error.code === "HPE_HEADER_OVERFLOW"
+                          ? fieldsTooLarge
+                          : badRequest,
                 );
-            socket.destroy();
-        }
+            socket.destroy(error);
+        } else if (timeout && !socket.destroyed) this.stopped = false;
     }
     /** The response has handed all its bytes to the socket. */
     finished(res) {
@@ -2514,12 +2694,21 @@ class ServerConnection {
 }
 function onServerSocketError(error) {
     const connection = this._httpConnection;
+    connection.clearReceive();
     if (connection.stopped) return;
     connection.stopped = true;
+    if (connection.clientErrorReported) return;
+    connection.clientErrorReported = true;
     if (!connection.server.emit("clientError", error, this)) this.destroy();
 }
 function onServerSocketClose() {
     const connection = this._httpConnection;
+    connection.stopped = true;
+    connection.clearReceive();
+    connection.body = null;
+    connection.decoder = null;
+    connection.pending = null;
+    connection.pendingLength = 0;
     while (connection.incoming.length > 0) {
         const req = connection.incoming.shift();
         if (!req.complete) req.destroy(codedError("ECONNRESET", "aborted"));

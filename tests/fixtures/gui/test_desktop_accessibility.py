@@ -2910,6 +2910,53 @@ class WireDriver(unittest.TestCase):
             self.assertEqual(self.bus.finished, len(self.bus.started))
             self.assertEqual(self.bus.context.depth, 0)
 
+    def test_initial_snapshot_retries_one_transient_getall_timeout(self):
+        self.delay = 0
+        frame = self.lookup("Owned frame", "frame")
+        self.bus.ignore_limits = True
+        delayed = False
+
+        def latency(path, method):
+            nonlocal delayed
+            if path == "/entry" and method == "GetAll" and not delayed:
+                delayed = True
+                return 0.95
+            return 0.001
+
+        self.bus.latency = latency
+        with tempfile.TemporaryDirectory() as directory, patch.object(
+            access.time, "sleep", side_effect=lambda seconds: setattr(self, "now", self.now + seconds)
+        ):
+            path = Path(directory) / "accessibility.json"
+            result = access.write_initial_snapshot(path, frame, 1, pid=42)
+            failed = json.loads(path.with_name("accessibility-before-retry.json").read_text())
+            self.assertFalse(failed["complete"])
+            self.assertIn("snapshot RPC timed out", failed["errors"][0])
+            self.assertTrue(result["complete"])
+            self.assertEqual([node["reference"][1] for node in result["tree"]], ["/frame", "/box", "/entry", "/button"])
+            self.assertEqual(json.loads(path.read_text()), json.loads(json.dumps(result)))
+        self.assertTrue(delayed)
+        self.assertLess(self.now, 8)
+        self.assertTrue(all(timeout <= 800 for _, _, _, timeout in self.bus.started))
+        self.assertEqual(self.bus.active, 0)
+
+    def test_initial_snapshot_persistent_timeout_cannot_extend_outer_deadline(self):
+        self.delay = 0
+        frame = self.lookup("Owned frame", "frame")
+        self.bus.ignore_limits = True
+        self.bus.latency = lambda path, method: 0.95
+        before = self.now
+        with tempfile.TemporaryDirectory() as directory, patch.object(
+            access.time, "sleep", side_effect=lambda seconds: setattr(self, "now", self.now + seconds)
+        ):
+            path = Path(directory) / "accessibility.json"
+            with access.budget(1.8), self.assertRaises(RuntimeError):
+                access.write_initial_snapshot(path, frame, 1, pid=42)
+            self.assertFalse(json.loads(path.read_text())["complete"])
+            self.assertTrue(path.with_name("accessibility-before-retry.json").exists())
+        self.assertLessEqual(self.now - before, 1.900001)
+        self.assertTrue(all(timeout <= 800 for _, _, _, timeout in self.bus.started))
+
     def test_unknown_wire_role_fails_instead_of_substituting_a_gtk_role_string(self):
         self.delay = 0
         node = access.wire_node(self.ref("/entry"), self.app, self.app)

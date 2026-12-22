@@ -1,0 +1,108 @@
+name: GC profile evidence
+
+on:
+    workflow_dispatch:
+    pull_request:
+        types: [opened, synchronize, reopened, labeled]
+        paths:
+            - "scripts/gc-profile*"
+            - "scripts/http-soak*"
+            - "bench/http/soak-server.mjs"
+            - "tests/gc-profile*"
+            - "src/runtime/gc*"
+            - ".github/workflows/gc-profile.yml"
+
+permissions:
+    contents: read
+
+concurrency:
+    group: gc-profile-${{ github.event.pull_request.number || github.ref }}
+    cancel-in-progress: true
+
+env:
+    NODE_VERSION: "26.9.0"
+
+jobs:
+    # Full/long validation and measurements stay on GitHub-hosted runners.
+    validation:
+        if: github.event_name != 'pull_request' || ((github.event.action != 'labeled' || github.event.label.name == 'full-ci' || github.event.label.name == 'gc-stress') && contains(github.event.pull_request.labels.*.name, 'full-ci') && contains(github.event.pull_request.labels.*.name, 'gc-stress'))
+        runs-on: windows-latest
+        timeout-minutes: 120
+        steps:
+            - uses: actions/checkout@v4
+              with:
+                  ref: ${{ github.event.pull_request.head.sha || github.sha }}
+                  persist-credentials: false
+            - uses: actions/setup-node@v4
+              with:
+                  node-version: ${{ env.NODE_VERSION }}
+                  cache: npm
+            - name: Require hosted execution
+              shell: bash
+              run: test '${{ runner.environment }}' = github-hosted
+            - run: npm ci
+            - run: npm run build
+            # The standard PR validation runs the full check and platform matrix.
+            - run: node --test --test-concurrency=1 dist/tests/gc-profile.test.js dist/tests/gc-profile-bench.test.js
+              env:
+                  NONA_GC_STRESS_SCOPE: all
+            - run: npm run format:check
+            - run: npm run check:doc-links
+    native:
+        needs: validation
+        # PR full-ci already invokes this workflow. A second call with the same
+        # native-platforms concurrency group would cancel that validation.
+        if: github.event_name != 'pull_request'
+        uses: ./.github/workflows/native-platforms.yml
+    measure:
+        # The measured process and the correctness gates run independently.
+        if: github.event_name != 'pull_request' || ((github.event.action != 'labeled' || github.event.label.name == 'full-ci' || github.event.label.name == 'gc-stress') && contains(github.event.pull_request.labels.*.name, 'full-ci') && contains(github.event.pull_request.labels.*.name, 'gc-stress'))
+        runs-on: ubuntu-24.04
+        timeout-minutes: 300
+        steps:
+            - uses: actions/checkout@v4
+              with:
+                  ref: ${{ github.event.pull_request.head.sha || github.sha }}
+                  fetch-depth: 0
+                  persist-credentials: false
+            - uses: actions/checkout@v4
+              with:
+                  ref: 1723aaec6aeee6afc36de716789e64e094172291
+                  path: work/gc-baseline
+                  persist-credentials: false
+            - uses: actions/setup-node@v4
+              with:
+                  node-version: ${{ env.NODE_VERSION }}
+                  cache: npm
+            - name: Require hosted execution
+              run: test '${{ runner.environment }}' = github-hosted
+            - run: npm ci
+            - run: npm run build
+            - run: node --test --test-concurrency=1 dist/tests/gc-profile-bench.test.js scripts/http-soak.test.mjs scripts/http-soak-completion.test.mjs
+            - run: node --test --test-concurrency=1 --test-name-pattern='zero collections|disabled emission|all realms share allocation|POSIX clock shim' dist/tests/gc-profile.test.js
+            - run: npm ci
+              working-directory: work/gc-baseline
+            - run: npm run build
+              working-directory: work/gc-baseline
+            - name: Interleave three arms on this runner
+              env:
+                  GC_PROFILE_SOURCE_COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
+                  RUNNER_ENVIRONMENT: ${{ runner.environment }}
+                  RUNNER_OS: ${{ runner.os }}
+                  RUNNER_ARCH: ${{ runner.arch }}
+              run: node scripts/gc-profile-bench.mjs
+            - name: Publish dated report in run summary
+              if: always()
+              run: |
+                  if test -f work/gc-profile/report.md; then
+                    cat work/gc-profile/report.md >> "$GITHUB_STEP_SUMMARY"
+                  else
+                    echo 'GC profile evidence incomplete; inspect raw failure receipts.' >> "$GITHUB_STEP_SUMMARY"
+                  fi
+            - uses: actions/upload-artifact@v4
+              if: always()
+              with:
+                  name: gc-profile-${{ github.event.pull_request.head.sha || github.sha }}
+                  path: work/gc-profile/
+                  if-no-files-found: error
+                  retention-days: 90

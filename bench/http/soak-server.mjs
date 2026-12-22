@@ -116,6 +116,15 @@ const server = http.createServer((req, res) => {
             error.res = res;
             throw error;
         });
+    } else if (
+        url === "/__benchmark_exit" &&
+        req.method === "POST" &&
+        process.env.NONA_SOAK_CONTROLLED_EXIT === "1"
+    ) {
+        res.end("benchmark exit");
+        // No more load is sent. Allow the response to flush, then invoke the
+        // ordinary exit hook outside the measured HTTP intervals (#722).
+        setTimeout(() => process.exit(0), 50);
     } else if (url === "/__stats") {
         res.setHeader("Content-Type", "application/json");
         res.end(stats());

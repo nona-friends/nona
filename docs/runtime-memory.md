@@ -149,6 +149,9 @@ exact reservation is checked for escape-heavy output as well as ASCII. In a
 diagnostic build the byte-output tests also require zero outstanding builder
 capacity after each repeated callback/cycle/BigInt failure and omitted root.
 
+The opt-in collection/allocation timing, survival and storage-ownership contract is documented in
+[GC profiling](gc-profiling.md) (English).
+
 ## Аллокации и обход графа
 
 Header перед payload: next, payload bytes, kind, marked, greyNext (40 байт).
@@ -324,8 +327,8 @@ slots, которые начинаются с undefined) проверяет ли
 root frame и возвращается в функцию. Undefined получают только параметры и
 locations, живые на входе в функцию (переменная, читаемая до присваивания);
 остальные записываются раньше, чем их перечислит stack map. Функция с кадром
-меньше страницы, у которой это только параметры (не больше четырёх),
-использует `rt.enterFrame0`…`rt.enterFrame4`: они копируют параметры без
+меньше страницы, у которой это только параметры (не больше восьми),
+использует `rt.enterFrame0`…`rt.enterFrame8`: они копируют параметры без
 цикла, если caller передал их все.
 Safepoint в начале блока — проверка одного байта `rt.gcNeeded`: аллокатор
 поднимает флаг, когда managed bytes (liveBytes + generator stacks) достигают
