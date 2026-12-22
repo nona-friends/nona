@@ -349,3 +349,27 @@ console.log(out.join(','));`;
         assert.equal(run.stdout, expected, `gcStress=${gcStress}`);
     }
 });
+test("inherited reads retain hits when prototypes cycle past capacity (#800)", () => {
+    const source = `
+class Base { value() { return 1; } }
+class A extends Base {}
+class B extends Base {}
+class C extends Base {}
+class D extends Base {}
+class E extends Base {}
+const objects = [new A(),new B(),new C(),new D(),new E()];
+function read(o) { return o.value; }
+let hits=0;
+const expected=Base.prototype.value;
+for (let i=0;i<1000;i++) if(read(objects[i%5])===expected) hits++;
+console.log(hits);
+Base.prototype.value=function(){return 2;};
+console.log(read(objects[0])(),read(objects[3])());
+Object.defineProperty(Base.prototype,"value",{get(){return this===objects[0]?3:4;}});
+console.log(read(objects[0]),read(objects[4]));
+`;
+    const run = diagnostic("adaptive", source, { gcStress: false });
+    assert.equal(run.stdout, runOracle(source).stdout);
+    const misses = count(run.report, "prototypeMiss");
+    assert.ok(misses > 0 && misses < 750, "prototype misses: " + misses);
+});
