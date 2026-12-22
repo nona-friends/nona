@@ -240,12 +240,28 @@ cross-compiled Linux x64 ELF had four `PT_LOAD` segments and no `PT_INTERP`
 or `PT_DYNAMIC` segment. This checks the file's dependencies without running
 the Linux program.
 
-Hosted Linux measurements are pending. The [Intl workflow](../.github/workflows/intl-locales.yml)
-runs the same benchmark on Ubuntu x64, checks for an ELF interpreter or
-shared library dependencies with `readelf` and saves `cost.json` and
-`test262.json` in the commit-specific artifact. Linux samples include the
-GNU time wrapper and peak RSS in MiB (median of per-process peaks).
-Windows has no GNU time measurement and reports RSS as `null`.
+The [hosted Ubuntu x64 run](https://github.com/nona-friends/nona/actions/runs/51119036509)
+on 2026-12-22 UTC measured compiler
+`f2d7c4bce16ae703d7fb6abcc178adbb07d1c861` with Node.js 26.9.0 on an
+AMD EPYC 7763 runner (4 logical CPUs, 15.6 GiB RAM). The
+[raw results](https://github.com/nona-friends/nona/actions/runs/51119036509/artifacts/17580475141)
+include all 84 measured processes in `cost.json` and the eight selected
+Test262 outcomes in `test262.json`. All eight passed with zero skips on
+Linux using the same Test262 revision as the Windows run below.
+
+| Build             | Executable bytes | Median startup (ms) | Median peak RSS (MiB) |
+| ----------------- | ---------------: | ------------------: | --------------------: |
+| No Intl           |        1,290,240 |                 2.7 |                  1.15 |
+| Default Intl      |        2,347,008 |                 3.2 |                  2.29 |
+| Intl with `en`    |        2,613,248 |                 3.4 |                  2.57 |
+| Intl with `en,ru` |        2,654,208 |                 3.4 |                  2.52 |
+
+English added 266,240 bytes over default Intl. Russian added 40,960 bytes
+over English alone. All four Linux images passed the [benchmark's](../bench/intl-locales.mjs)
+`readelf` checks for absence of an interpreter and shared library dependencies.
+Linux samples include the GNU time wrapper. RSS is the median of the
+per-process peaks. The small RSS difference between the two opt-in builds
+does not establish a memory saving. Windows reports RSS as `null`.
 
 ## Focused Test262 and CLDR checks
 
