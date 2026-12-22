@@ -109,7 +109,17 @@ function workload(spec, row, config) {
             probes.map((p) => p.pass),
             diagnosticPasses(rt),
         );
-    for (const probe of probes) assert.deepEqual(probe.verification, check);
+    for (const probe of probes) {
+        assert.deepEqual(probe.verification, check);
+        // A missing native hook otherwise looks like an all-null event pass.
+        // The ABI always reports managed allocations, including measured zero.
+        if (rt === "nona" && probe.pass === "events")
+            assert.ok(
+                Number.isSafeInteger(probe.events?.managedAllocations) &&
+                    probe.events.managedAllocations >= 0,
+                "Missing native JSON diagnostic counters for " + phase,
+            );
+    }
     const rss = probes.find((p) => p.pass === "rss");
     return {
         ...key,

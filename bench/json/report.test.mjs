@@ -91,7 +91,10 @@ function evidence(time = 10) {
                 row.diagnostics.push({
                     pass: "events",
                     verification: expected,
-                    events: decodeEvents(["builderCopied"], [0, 0]),
+                    events: decodeEvents(
+                        ["builderCopied", "managedAllocations"],
+                        [0, 0, 0, 0],
+                    ),
                 });
             if (rt === "node")
                 row.diagnostics.push({
@@ -194,6 +197,8 @@ test("missing, failed, duplicate and mismatched evidence cannot support comparis
         (d) => find(d, "write").processes.fill(find(d, "write").processes[0]),
         (d) => (find(d, "read").verification.outputSha256 = "wrong"),
         (d) => find(d, "direct").diagnostics.pop(),
+        (d) =>
+            (find(d, "direct").diagnostics[1].events = decodeEvents([], null)),
         (d) => find(d, "read", "node").diagnostics.pop(),
     ]) {
         const data = evidence();
