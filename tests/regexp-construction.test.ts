@@ -5,6 +5,9 @@ import { compileToIR } from "../src/compiler.js";
 import { generate } from "../src/backend/x64/codegen.js";
 import { linkHost } from "./helpers/program.js";
 import { runNative } from "./helpers/native.js";
+import { runOnHost } from "./helpers/host.js";
+import { runOracle } from "./helpers/oracle.js";
+import { regexpVmDiagnosticSource } from "../src/runtime/regexp-vm-source.js";
 
 test("RegExp literal and constructor allocate native objects", () =>
     expectProgram(
@@ -460,6 +463,103 @@ test("RegExp literal alternatives preserve earliest position and branch order", 
 `,
         "1 12\ncd 2\nal 1\ntrue true\n",
     ));
+
+test("RegExp test preserves lastIndex and reentrant builtin execution (#714)", () => {
+    const source = String.raw`
+const exec = RegExp.prototype.exec;
+for (const re of [/x/g,/a(\d+)z/g,/(?<word>a+)(?:z)?/dgy,/(a)\1/gi,/x/]) {
+  for (const text of ["xx", "a12z", "aaaz", "?", ""]) {
+    re.lastIndex = 0;
+    console.log(re.test(text), re.lastIndex, re.test(text), re.lastIndex);
+    re.lastIndex = 0;
+    const m=exec.call(re,text,true,true,true,true,true,true);
+    console.log(m===re, m && JSON.stringify([m[0],m[1],m.index,m.indices,m.groups]),re.lastIndex);
+  }
+}
+for (const re of [/x/g, /ab+/y, /a(\d+)z/g]) {
+  Object.defineProperty(re,"lastIndex",{writable:false});
+  for (const text of ["x", "abb", "a12z", ""]) {
+    try { console.log(re.test(text)); } catch(e) { console.log(e.name); }
+  }
+}
+let nested=0;
+const outer=/(?<a>a+)/dg;
+outer.lastIndex={valueOf(){
+  nested++;
+  const inside=exec.call(/(?<v>b+)/d,"bb",true);
+  console.log(inside[0],inside.groups.v,inside.indices[0][1],/x/.test("x"));
+  return 1;
+}};
+console.log(outer.test("aaa"),outer.lastIndex,nested);
+const plain=/x/;
+plain.lastIndex={valueOf(){nested++; return 9;}};
+console.log(plain.test("x"),nested);
+const bad=/a+/g;
+bad.lastIndex={valueOf(){throw new RangeError("index");}};
+try { bad.test("aa"); } catch(e) { console.log(e.name); }
+console.log(JSON.stringify(/(a+)/.exec("aa")));
+`;
+    const run = runOnHost(source, { gcStress: true });
+    assert.equal(run.status, 0, run.stderr);
+    assert.equal(run.stdout, runOracle(source).stdout);
+});
+
+test("RegExp test resolves exec once after coercion and preserves proxies (#714)", () => {
+    const source = String.raw`
+const builtin=RegExp.prototype.exec;
+const log=[];
+const re=/[a-z]+/g;
+const subject={toString(){
+  log.push("string");
+  Object.defineProperty(re,"exec",{configurable:true,get(){log.push("get");return builtin;}});
+  return "ab";
+}};
+console.log(re.test(subject),log.join(","),re.lastIndex);
+Object.defineProperty(re,"exec",{configurable:true,get(){
+  log.push("custom");
+  return function(text){
+    log.push(this===re,typeof text,text,arguments.length);
+    return new Proxy({}, { get(){throw new Error("unexpected result read");} });
+  };
+}});
+console.log(re.test(17),log.join(","),re.lastIndex);
+Object.defineProperty(re,"exec",{get(){throw new RangeError("exec");}});
+try { re.test("abc"); } catch(e) {console.log(e.name);}
+try { re.test({toString(){throw new SyntaxError("input");}}); } catch(e) {console.log(e.name);}
+const proxy=new Proxy(/a+/, {get(o,k){ if(k==="exec")return builtin;return o[k];}});
+try { RegExp.prototype.test.call(proxy,"a"); } catch(e) {console.log(e.name);}
+const other=new Proxy({}, {get(o,k){
+  if(k==="exec")return function(x){console.log(this===other,x);return null;};
+}});
+console.log(RegExp.prototype.test.call(other,19));
+const bound=/a/;
+bound.exec=builtin.bind(/b/);
+console.log(bound.test("b"),bound.test("a"));
+`;
+    const run = runOnHost(source, { gcStress: true });
+    assert.equal(run.status, 0, run.stderr);
+    assert.equal(run.stdout, runOracle(source).stdout);
+});
+
+test("RegExp test omits public captures and indices only in private mode (#714)", () => {
+    const vm = (0, eval)(regexpVmDiagnosticSource);
+    const re = { lastIndex: 0 },
+        pattern = "(?<x>a+)";
+    vm.diagnostics.reset();
+    assert.equal(vm.exec(re, "aa", 0, false, pattern, "dg", true), re);
+    assert.equal(re.lastIndex, 2);
+    assert.equal(vm.exec(re, "aa", 2, false, pattern, "dg", true), null);
+    assert.equal(re.lastIndex, 0);
+    const counts = vm.diagnostics.snapshot().counts;
+    assert.equal(counts.publicResults, 0);
+    assert.equal(counts.substrings, 0);
+    assert.equal(counts.indexPairs, 0);
+    assert.deepEqual(
+        vm.exec(re, "aa", 0, false, pattern, "dg", false),
+        /(?<x>a+)/dg.exec("aa"),
+    );
+    assert.equal(vm.diagnostics.snapshot().counts.publicResults, 1);
+});
 
 test("RegExp test invokes an overridden exec method", () =>
     expectProgram(

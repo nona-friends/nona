@@ -77,6 +77,8 @@ const unlisted = new Set([
     "listInstructions",
 ]);
 export class Assembler {
+    /** Diagnostic-only producer ID; absent in ordinary builds. */
+    allocationProfileSite?: () => number;
     private bytes: number[] = [];
     private listing: ListingEntry[] | undefined;
     private fixups: Fixup[] = [];
@@ -483,6 +485,14 @@ export class Assembler {
         this.jmp(s);
     }
     protected countCall(s: string): void {
+        if (
+            this.allocationProfileSite &&
+            (s === "rt.alloc" || s === "rt.allocRaw")
+        ) {
+            // R10 is volatile and is not an allocator argument.
+            this.mov("r10", this.allocationProfileSite());
+            this.store({ rip: "rt.gcProfileSite" }, "r10");
+        }
         const counter = callCounter?.(s);
         // inc qword [rip+counter]: no register changes.
         if (counter !== undefined) this.incrementMemory({ rip: counter });

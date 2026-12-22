@@ -285,8 +285,9 @@ allocation intervals, contribution names and unwind records before mutation.
 Fragment reuse currently applies only to `win32-x64` and `linux-x64`.
 Other targets report `unsupported-target`: their instruction relocations,
 syscall registration and loader metadata need their own replay validation.
-Shape statistics, call counters, coverage and assembly listings report `instrumentation`, since
-they have observable emission hooks or listing state. Directly installed
+Shape statistics, call counters, coverage, GC profiling and assembly listings
+report `instrumentation`, since they have emission hooks, function-site IDs or
+listing state. Directly installed
 assembler hooks also bypass both image and fragment reuse, even without CLI
 instrumentation options. Agent programs and images
 containing agents report `agent-program`, since merged worker images require

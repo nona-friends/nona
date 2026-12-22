@@ -3,11 +3,11 @@
 ## Synopsis
 
 ```text
-Nona 0.38.0 — JavaScript subset to native executables
+Nona 0.39.0 — JavaScript subset to native executables
 Usage: nona build <input.js|package directory> -o <output> [--target win32-x64|linux-x64|linux-arm64|win32-arm64|darwin-x64|darwin-arm64|freebsd-x64|openbsd-x64] [--module]
        [--conditions name]... [--full-runtime] [--link part,...] [--print-link]
        [--cache-stats] [--cache-cleanup]
-       [--call-stats] [--coverage dir] [--print-asm]
+       [--call-stats] [--coverage dir] [--gc-profile path] [--print-asm]
        [--subsystem console|windows] [--icon app.ico] [--manifest app.manifest]
        [--version-info version.json]
        (.mjs inputs are compiled as modules)
@@ -22,6 +22,7 @@ L’exécutable `nona` publié accepte ces arguments. Depuis un clone du dépôt
 | -------------------- | ----------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `-o`                 | chemin                                          | Fichier de sortie. Obligatoire. Les répertoires manquants sont créés.                                                                                                                                                                                                                                                          |
 | `--target`           | [Native platforms](/reference/native-platforms) | PE32+, ELF64 or Mach-O64; default: host OS and CPU.                                                                                                                                                                                                                                                                            |
+| `--gc-profile`       | path                                            | Native GC events; [format and reporter](/reference/cli#gc-profiling) (English).                                                                                                                                                                                                                                                |
 | `--module`           | —                                               | Compile l’entrée comme un module ES. Les entrées se terminant par `.mjs` sont automatiquement des modules.                                                                                                                                                                                                                     |
 | `--conditions`, `-C` | nom                                             | Ajoute une condition `exports`/`imports` de package.json, essayée avant celles de Nona (`nona`, `node`, `import` ou `require`, `default`) ; `--conditions=name` fonctionne aussi. Peut être répétée. Voir [paquets npm](/reference/npm#resolution).                                                                            |
 | `--print-asm`        | —                                               | Affiche sur stdout l’assembleur x86-64 généré pour les fonctions du programme lui-même (ni le runtime ni ses préludes) : l’étiquette de chaque fonction, puis une ligne par instruction avec son décalage, ses octets encodés et son texte en syntaxe Intel. Avec cette option, `-o` peut être omis. Cibles x86-64 uniquement. |

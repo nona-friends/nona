@@ -220,6 +220,32 @@ test("emission explicitly bypasses instrumentation, agents and targets without a
         }
     }));
 
+test("GC profiling bypasses application fragment reuse and preserves unprofiled hits", () =>
+    fixture((root) => {
+        const cache = cacheAt(root);
+        const options = {
+            fileName: join(root, "app.js"),
+            emissionCache: cache,
+        };
+        const plain = image(source, options);
+        const before = cache.store.statistics()["emitted-fragments"];
+        const gcProfile = join(root, "profile.bin");
+        const profiled = image(source, { ...options, gcProfile });
+        assert.deepEqual(
+            profiled,
+            image(source, { fileName: options.fileName, gcProfile }),
+        );
+        const after = cache.store.statistics()["emitted-fragments"];
+        assert.equal(after.hits, before.hits);
+        assert.equal(after.misses, before.misses);
+        assert.ok(after.reasons.instrumentation);
+        assert.notDeepEqual(profiled, plain);
+        assert.deepEqual(image(source, options), plain);
+        assert.ok(
+            cache.store.statistics()["emitted-fragments"].hits > after.hits,
+        );
+    }));
+
 interface Report {
     kind: string;
     version: number;

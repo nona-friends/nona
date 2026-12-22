@@ -3,11 +3,11 @@
 ## Synopsis
 
 ```text
-Nona 0.38.0 — JavaScript subset to native executables
+Nona 0.39.0 — JavaScript subset to native executables
 Usage: nona build <input.js|package directory> -o <output> [--target win32-x64|linux-x64|linux-arm64|win32-arm64|darwin-x64|darwin-arm64|freebsd-x64|openbsd-x64] [--module]
        [--conditions name]... [--full-runtime] [--link part,...] [--print-link]
        [--cache-stats] [--cache-cleanup]
-       [--call-stats] [--coverage dir] [--print-asm]
+       [--call-stats] [--coverage dir] [--gc-profile path] [--print-asm]
        [--subsystem console|windows] [--icon app.ico] [--manifest app.manifest]
        [--version-info version.json]
        (.mjs inputs are compiled as modules)
@@ -22,6 +22,7 @@ The released `nona` executable takes these arguments. From a clone of the reposi
 | -------------------- | ----------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `-o`                 | path                                            | Output file. Required unless `--print-asm` or `--print-link` is given. Missing directories are created.                                                                                                                                                                                                                                                                                                                                                                                                                    |
 | `--target`           | [Native platforms](/reference/native-platforms) | PE32+, ELF64 or Mach-O64; default: host OS and CPU.                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| `--gc-profile`       | path                                            | Native GC events; [format and reporter](/reference/cli#gc-profiling) (English).                                                                                                                                                                                                                                                                                                                                                                                                                                            |
 | `--module`           | —                                               | Compile the input as an ES module. Inputs ending in `.mjs` are modules automatically.                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 | `--conditions`, `-C` | name                                            | Add a package.json `exports`/`imports` condition, tried before Nona's own (`nona`, `node`, `import` or `require`, `default`); `--conditions=name` works too. May be repeated. See [npm packages](/reference/npm#resolution).                                                                                                                                                                                                                                                                                               |
 | `--full-runtime`     | —                                               | Link the whole runtime. By default the RegExp engine, its Unicode property tables and the Unicode normalization tables are linked only when the program can reach them; see [Linked runtime parts](/guide/compatibility#linked-runtime-parts).                                                                                                                                                                                                                                                                             |
@@ -123,3 +124,14 @@ clears application entries without deleting runtime images.
 The Node CLI reuses application stages separately from runtime images. The independent 10/100/256/1,000-module protocol checks deterministic executable bytes, Node output, stage reuse and invalidation. Local smoke measurements are available; complete hosted acceptance remains pending.
 
 [Protocol and evidence (English)](https://github.com/nona-friends/nona/blob/main/bench/README.md#incremental-compiler-matrix-740) · [Local measurements](https://github.com/nona-friends/nona/blob/main/bench/compiler/baselines/2026-12-20-incremental.md).
+
+## GC profiling
+
+`--gc-profile path` embeds an output path for bounded native GC events, written
+once at program exit. The parent directory must exist. Analyze the file with
+`node scripts/gc-profile-report.mjs path`; it reports collection phases,
+per-collection bytes, pause percentiles, allocation kinds/sites and survival,
+storage ownership, and inclusive allocation latency with delayed sweep cost.
+Zero collections produce null pause statistics. Overflow and incomplete output
+are explicit. See the [versioned GC profiling contract](https://github.com/40oleg/nona/blob/main/docs/gc-profiling.md)
+for timing boundaries, byte definitions, sample/drop limits and exit behavior.

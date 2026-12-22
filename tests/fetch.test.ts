@@ -279,8 +279,13 @@ console.log(JSON.stringify({total, retained, backingBytes, rssKiB}));
             result.ok ? "" : JSON.stringify(result.diagnostics),
         );
         const mib = 1024 * 1024;
-        const smallBytes = 2 * mib + 37;
-        const largeBytes = 24 * mib + 37;
+        // Put the smaller response beyond the allocator's initial growth phase
+        // (the minimum GC threshold alone is 8 MiB). Comparing 2 MiB with
+        // 24 MiB conflated that fixed overhead with retained response bytes.
+        // Keep the same 22 MiB delta, 8 MiB limit and retain-all control; both
+        // sizes remain below the fixture server's 32 MiB cap.
+        const smallBytes = 8 * mib + 37;
+        const largeBytes = 30 * mib + 37;
         const samples: Record<
             string,
             { rssKiB: number; backingBytes: number }[]

@@ -886,7 +886,14 @@ def drive(args):
                 assert [e for e in events() if e["type"] == "input"][-1]["text"] == "gateway🐈x"
                 click("Scroll log"); observe(lambda: seen("scroll", offset=104), "scroll offset 104")
                 resize_after = events()[-1]["seq"] if getattr(args, "service_diagnostic", False) else None
-                key("ctrl", "r"); observe(lambda: seen("resize", width=820, height=700), "resize to 820x700", after_seq=resize_after)
+                key("ctrl", "r")
+                # At scale 2, forced GC can finish the resize surface before
+                # publishing the scene's resize event. Keep the overall
+                # canonical application deadline and allow this one witness
+                # a little more time to arrive.
+                resize_seconds = 12 if selected["mode"] == "forced-canonical" else 8
+                observe(lambda: seen("resize", width=820, height=700), "resize to 820x700",
+                        seconds=resize_seconds, after_seq=resize_after)
                 screenshot("services")
                 before_settings = events()[-1]["seq"]
                 key("ctrl", "s")

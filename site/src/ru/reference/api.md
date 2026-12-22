@@ -29,6 +29,7 @@ writeFileSync("app", result.image, { mode: 0o755 });
 | ----------------------------------- | ------------------------ | ------------------------------------------------------------------------------------------------------------------- |
 | `fileName`                          | `string`                 | Имя для диагностики; для модулей — также путь, относительно которого разрешаются относительные импорты. Обязателен. |
 | `target`                            | `Target`                 | ОС и CPU из [матрицы платформ](/reference/native-platforms). Обязательно.                                           |
+| `gcProfile`                         | `string`                 | Native GC event path; [contract](/reference/cli#gc-profiling) (English).                                            |
 | `module`                            | `boolean`                | Компилировать как ES-модуль.                                                                                        |
 | `subsystem`                         | `'console' \| 'windows'` | Подсистема PE (только `win32-x64`).                                                                                 |
 | `icon`                              | `Uint8Array`             | Содержимое файла `.ico` (только `win32-x64`).                                                                       |
