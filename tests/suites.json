@@ -65,7 +65,8 @@
                 "source-budget",
                 "top-level-await",
                 "bench-report",
-                "compiler-benchmark"
+                "compiler-benchmark",
+                "gc-profile-bench"
             ]
         },
         "performance-regression": {
@@ -160,6 +161,7 @@
                 "unboxed-numbers",
                 "parse-number-fast",
                 "gc",
+                "gc-profile",
                 "generators",
                 "promise",
                 "atomics"
@@ -360,6 +362,7 @@
                 "harness",
                 "has-cache",
                 "http",
+                "http-timeouts",
                 "http-backpressure",
                 "http-backpressure-source",
                 "http-keepalive",
@@ -481,6 +484,7 @@
                 "subsystem",
                 "super-properties",
                 "suites",
+                "string-profile",
                 "templates",
                 "this",
                 "timers",

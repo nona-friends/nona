@@ -3,7 +3,8 @@
 Full suites and long validation run on GitHub-hosted runners. This applies to
 pull requests, pushes to `main` and manual runs, even when hosted jobs queue
 and the owner's self-hosted runner is idle. The owner's PC is reserved for at
-most three agents running small targeted checks with concurrency 1
+most seven agents sharing Windows affinity mask 3 and BelowNormal priority,
+running small targeted checks with concurrency 1
 ([#620](https://github.com/40oleg/nona/issues/620)).
 
 Hosted jobs that restrict execution to the Nona repository verify
@@ -53,10 +54,23 @@ before writing the canonical group report. A failing case stays a failure.
 Reflect, ArrayBuffer, SharedArrayBuffer and JSON share setup, run in separate
 processes even after an earlier failure, and retain individual reports.
 
+The dedicated Promise validation runs its independent Linux and Windows
+correctness jobs concurrently on separate hosted runners. Focused tests
+run serially, while the complete Promise and Promise.any Test262 groups use
+four isolated workers, as in the regular hosted Windows Test262 validation.
+Each correctness job has a four-hour outer timeout for slow hosted runners.
+The opt-in paired performance comparison
+continues to run both revisions sequentially on one machine.
+
 The macOS and Windows ARM64 loaders retain platform probes and the isolated
 Windows oracle. Each platform runs its portable builtins inventory in two
 independent jobs, weighted by the full-stress profile. Other targets keep
 their existing loader suites.
+
+The Linux and Windows x64 self-hosting bootstrap jobs have a 90-minute hosted
+job budget for the sequential compiler generations, native regressions, full
+CLI cache and output checks, and packaging. Individual verification limits
+and acceptance checks remain in force.
 
 ## Pull request admission
 

@@ -81,10 +81,6 @@
             "bytes": 100185,
             "line": 110
         },
-        "runtime/string-builtins.ts": {
-            "bytes": 72682,
-            "line": 79
-        },
         "runtime/typed-array.ts": {
             "bytes": 77305,
             "line": 98
