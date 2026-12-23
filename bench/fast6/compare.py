@@ -377,6 +377,11 @@ def trace_script(points, counts=None):
     if not isinstance(points, dict) or not points:
         raise ValueError("missing native breakpoints")
     lines = ["set startup-with-shell off", "set disable-randomization off"]
+    if counts:
+        # Keep the breakpoints installed between hits. Evaluate counters
+        # in GDB only, without a stop/command-list/continue cycle per hit.
+        lines.extend(["set language c", "set breakpoint always-inserted on",
+                      "set breakpoint condition-evaluation host"])
     totals = []
     for pc, event in points.items():
         if not re.fullmatch(r"[1-9][0-9]*", pc) or not re.fullmatch(r"[A-Za-z0-9.]+", event):
@@ -388,16 +393,15 @@ def trace_script(points, counts=None):
             lines.extend([f"# {event}", f"set {var} = 0"])
             if event.endswith(".decision"):
                 lines.append(f"set {miss} = 0")
-            lines.extend([f"break *{hex(int(pc))}", "commands", "silent"])
+            lines.append(f"break *{hex(int(pc))}")
             if event.endswith(".decision"):
                 # evidence.mjs verifies the Boolean test and both targets.
-                lines.extend([f"set {var} = {var} + ($r10 != 0)",
-                              f"set {miss} = {miss} + ($r10 == 0)"])
+                lines.append(f"condition $bpnum (({var} += ($r10 != 0)), "
+                             f"({miss} += ($r10 == 0)), 0)")
                 totals.append(f'printf "NONA_COUNT={pc}:%ld:%ld\\n", (long){var}, (long){miss}')
             else:
-                lines.append(f"set {var} = {var} + 1")
+                lines.append(f"condition $bpnum (({var} += 1), 0)")
                 totals.append(f'printf "NONA_COUNT={pc}:%ld\\n", (long){var}')
-            lines.extend(["continue", "end"])
             continue
         stop = "break" if counts is None else "tbreak"
         lines.extend([f"# {event}", f"{stop} *{hex(int(pc))}", "commands", "silent",

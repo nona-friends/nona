@@ -74,6 +74,53 @@ def fixture(name="sieve", rust=2000000, cpp=2000000, nona=3000000):
 
 
 class Gate(unittest.TestCase):
+    def test_counter_script_is_independent_of_expected_totals(self):
+        points = {"100": "demo.decision", "200": "demo.register", "300": "demo.entry"}
+        script = compare.trace_script(points, {"demo.decision": [0, 0], "demo.register": 0})
+        self.assertEqual(script, compare.trace_script(
+            points, {"demo.decision": [100, 42], "demo.register": 142}))
+        self.assertEqual(script.count("condition $bpnum "), 2)
+        self.assertIn("tbreak *0x12c", script)
+
+    @unittest.skipUnless(compare.sys.platform == "linux" and
+                         compare.platform.machine() == "x86_64", "Linux x64 GDB fixture")
+    def test_native_counter_conditions_observe_every_hit(self):
+        with tempfile.TemporaryDirectory() as folder:
+            out = Path(folder)
+            binary = out / "probe"
+            source = """
+.text
+.global _start, decision, iteration, done
+_start:
+    mov $257, %ecx
+    xor %r10d, %r10d
+decision:
+    test %r10, %r10
+iteration:
+    xor $1, %r10d
+    dec %ecx
+    jnz decision
+done:
+    xor %edi, %edi
+    mov $60, %eax
+    syscall
+"""
+            subprocess.run(["as", "-o", str(out / "probe.o"), "-"],
+                           input=source, text=True, check=True)
+            subprocess.run(["ld", "-o", str(binary), str(out / "probe.o")], check=True)
+            symbols = subprocess.check_output(["nm", str(binary)], text=True)
+            pcs = {name: str(int(pc, 16)) for pc, _, name in
+                   (line.split() for line in symbols.splitlines())}
+            points = {pcs["decision"]: "demo.decision", pcs["iteration"]: "demo.register",
+                      pcs["done"]: "demo.entry"}
+            script = compare.trace_script(points, {"demo.decision": [0, 0], "demo.register": 0})
+            (out / "probe.gdb.txt").write_text(script)
+            run = subprocess.run(compare.trace_command(out), text=True, capture_output=True,
+                                 timeout=compare.TIMEOUT, check=True)
+            self.assertEqual([line for line in run.stdout.splitlines() if line.startswith("NONA_")],
+                             [f"NONA_PC={pcs['done']}", f"NONA_COUNT={pcs['decision']}:128:129",
+                              f"NONA_COUNT={pcs['iteration']}:257"])
+
     def test_research_kernels_survive_native_loop_versioning(self):
         with tempfile.TemporaryDirectory(dir=compare.ROOT) as folder:
             cpp = Path(folder) / "first.cpp"
