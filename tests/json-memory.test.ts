@@ -207,7 +207,7 @@ diagnosticTest(
                 '[{"a":1},{"b":2},{"a":3},{"b":4}]',
                 JSON.stringify([
                     ...Array.from({ length: 19 }, (_, i) => ({
-                        ["k" + (2 * (i % 4))]: i,
+                        ["k" + 2 * (i % 4)]: i,
                     })),
                     ...Array.from({ length: 4 }, () => ({ k8: 1 })),
                 ]),
