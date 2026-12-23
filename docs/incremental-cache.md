@@ -269,7 +269,10 @@ Keys contain the complete optimized function (including source/capture/storage
 facts), compiler build, target, runtime ABI, effective optimization flags,
 assumptions and profile identity. Codegen adds the actual runtime-base selection,
 GC-stress policy, effective pinned-local threshold, register-loop switch, global property bindings, script names
-and source name. Reuse additionally requires an identical incoming fragment
+and source name. The compiler hashes the runtime-base key, global bindings,
+script list and source name once per generated image. Each function key stores
+that digest to avoid repeating project-sized tables in every cache entry.
+Reuse additionally requires an identical incoming fragment
 count and ordered literal/source/realm allocation tables. This conservative
 precondition prevents stale descriptor and literal IDs. A changed allocation
 prefix can invalidate later functions even when their optimized bodies did not

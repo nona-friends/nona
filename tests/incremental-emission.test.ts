@@ -100,6 +100,30 @@ test("application fragments restore labels, literals, sources, caches, GC maps a
         }
     }));
 
+test("fragment keys bound shared context size and partition source names", () =>
+    fixture((root) => {
+        const cache = cacheAt(root);
+        const longName = "/" + "context".repeat(1024) + ".js";
+        const build = (fileName: string) =>
+            image(source, { emissionCache: cache, fileName });
+        const stats = () => cache.store.statistics()["emitted-fragments"];
+        const first = build(longName);
+        assert.deepEqual(build(longName), first);
+        const warm = stats();
+        assert.ok(warm.hits > 1);
+        const before = warm.bytesRead.cache;
+        const changed = build("/other.js");
+        assert.equal(stats().hits, warm.hits);
+        assert.deepEqual(changed, image(source, { fileName: "/other.js" }));
+        const start = stats().bytesRead.cache;
+        assert.deepEqual(build("/other.js"), changed);
+        const short = stats().bytesRead.cache - start;
+        assert.ok(
+            before <= short + 1024,
+            `fragment reads grew from ${short} to ${before}`,
+        );
+    }));
+
 test("effective machine, ABI and profile identities partition fragments without reparsing", () =>
     fixture((root) => {
         const cache = cacheAt(root);
