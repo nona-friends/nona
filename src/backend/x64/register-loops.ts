@@ -118,6 +118,8 @@ export function planRegisterLoops(
             call.target === "rt.typedLoopGuard" &&
             call.dest === t.condition
         )
+            // Only direct guard-to-header edges permit packing. A dynamic
+            // subtraction preheader admits ordered same-view dependencies.
             guarded.set(t.yes, call.arguments[1]!);
         if (block.exceptionTarget !== undefined)
             handlerTargets.add(block.exceptionTarget);

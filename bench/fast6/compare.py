@@ -135,6 +135,8 @@ SCALAR = {
     "commonSubstring": {"commonSubstring.13": [0, 2 * 2750]},
     "coinChange": {"coinChange.16": [2, 0]},
     "rodCut": {"rodCut.10": [2 * 4000, 0], "rodCut.19": [2, 0]},
+    # One scalar guard per width, in both the word and byte input runs.
+    "endGame": {"endGame.24": [2 * (3800 - 1), 0]},
     "prim": {"prim.31": [2 * 1024, 0], "prim.26": [2 * 1024, 0]},
     "bellmanFord": {"bellmanFord.24": [2, 0]},
 }

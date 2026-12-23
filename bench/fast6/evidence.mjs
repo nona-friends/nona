@@ -201,7 +201,14 @@ if (mode === "--probe") {
         for (const block of guards(f)) {
             const edge = block.terminator;
             assert.equal(edge.kind, "branch");
-            const header = f.blocks.find((b) => b.id === edge.yes);
+            let header = f.blocks.find((b) => b.id === edge.yes);
+            if (header.terminator.kind === "jump") {
+                assert.equal(header.operations.length, 1);
+                assert.equal(header.operations[0].kind, "binary");
+                assert.equal(header.operations[0].operator, "-");
+                const target = header.terminator.target;
+                header = f.blocks.find((b) => b.id === target);
+            }
             assert.equal(header.terminator.kind, "branch");
             const body = f.id + ".block." + header.terminator.yes;
             const entry = f.id + ".block." + edge.yes;
@@ -210,7 +217,7 @@ if (mode === "--probe") {
             // separate integer-view and bound checks. Require a register
             // copy and distinguish its first iteration from the boxed copy.
             event(body + ".r", edge.yes + ".register");
-            if (entry + ".generic" in symbols)
+            if (f.id + ".block." + header.id + ".generic" in symbols)
                 event(body + ".generic", edge.yes + ".boxed");
             const kinds = outcomes.get(edge.yes);
             if (!kinds) {

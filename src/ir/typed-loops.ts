@@ -218,6 +218,7 @@ interface Plan {
     delta: number;
     inclusive: boolean;
     boundOffset: number;
+    subtractSlot?: number;
     accesses: Access[];
     sites: Map<Operation, number>;
     extended: boolean;
@@ -441,21 +442,35 @@ function analyzeLoop(
     let boundSlot = testedBound,
         boundOffset = 0;
     const boundOp = defs.get(boundSlot)?.[0];
+    let subtractSlot: number | undefined;
     if (
         boundOp?.kind === "binary" &&
         (boundOp.operator === "-" || boundOp.operator === "+")
     ) {
         const amount = literal(boundOp.right);
         if (
-            amount === undefined ||
-            !Number.isInteger(amount) ||
-            Math.abs(amount) > 2 ** 30 ||
             defs.get(boundSlot)!.length !== 1 ||
             live(boundSlot) ||
             !ops.slice(0, at).includes(boundOp)
         )
             return;
-        boundOffset = boundOp.operator === "+" ? amount : -amount;
+        if (amount === undefined) {
+            // Only read an invariant slot. The guard must never perform
+            // ToNumeric or evaluate a property before the original header.
+            if (
+                operator !== "<" ||
+                boundOp.operator !== "-" ||
+                ops.length !== 2 ||
+                ops[0] !== boundOp ||
+                defs.has(boundOp.left) ||
+                defs.has(boundOp.right)
+            )
+                return;
+            subtractSlot = boundOp.right;
+        } else {
+            if (!Number.isInteger(amount) || Math.abs(amount) > 2 ** 30) return;
+            boundOffset = boundOp.operator === "+" ? amount : -amount;
+        }
         boundSlot = boundOp.left;
     }
     // A value the loop does not change, as seen from a slot.
@@ -705,6 +720,7 @@ function analyzeLoop(
         lengthBound,
         bound,
         boundOffset,
+        ...(subtractSlot !== undefined ? { subtractSlot } : {}),
         delta,
         inclusive: heapPath || operator === "<=" || operator === ">=",
         accesses,
@@ -845,6 +861,7 @@ function version(fn: FunctionIR, plan: Plan): FunctionIR {
         kind: "constant",
         dest: header,
         value:
+            (plan.subtractSlot !== undefined ? 262144 : 0) +
             (plan.accesses.filter((x) => x.write).length > 1 ? 131072 : 0) +
             (wide ? 65536 : 0) +
             16 * plan.receivers.length +
@@ -863,7 +880,10 @@ function version(fn: FunctionIR, plan: Plan): FunctionIR {
     ];
     if (plan.extended) {
         const constant = (constant: number) => materialize({ constant });
-        args.push(constant(Math.abs(plan.delta)), constant(plan.boundOffset));
+        args.push(
+            constant(Math.abs(plan.delta)),
+            plan.subtractSlot ?? constant(plan.boundOffset),
+        );
         for (const x of plan.accesses) {
             const receiver = plan.receivers.findIndex(
                 (r) => sourceKey(r) === x.receiver,
@@ -892,13 +912,27 @@ function version(fn: FunctionIR, plan: Plan): FunctionIR {
         target: "rt.typedLoopGuard",
         arguments: args,
     });
+    // Only the successful guard proves both inputs are invariant
+    // primitive Numbers. Leave repeated coercions in the fallback.
+    let fastEntry = blockMap.get(plan.header)!;
+    if (plan.subtractSlot !== undefined) {
+        const head = clones.find((block) => block.id === fastEntry)!;
+        const [difference, ...rest] = head.operations;
+        head.operations = rest;
+        clones.unshift({
+            id: nextBlock++,
+            operations: [difference!],
+            terminator: { kind: "jump", target: fastEntry },
+        });
+        fastEntry = clones[0]!.id;
+    }
     const guardBlock: BlockIR = {
         id: guard,
         operations,
         terminator: {
             kind: "branch",
             condition: passed,
-            yes: blockMap.get(plan.header)!,
+            yes: fastEntry,
             no: plan.header,
         },
     };
@@ -956,6 +990,14 @@ export function versionTypedLoops(fn: FunctionIR): FunctionIR {
         )
             continue;
         tried.add(t.yes);
+        const entry = fn.blocks.find((b) => b.id === t.yes);
+        if (
+            entry?.terminator.kind === "jump" &&
+            entry.operations.length === 1 &&
+            entry.operations[0]?.kind === "binary" &&
+            entry.operations[0].operator === "-"
+        )
+            tried.add(entry.terminator.target);
         tried.add(t.no);
         existing++;
     }

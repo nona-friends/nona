@@ -24,6 +24,66 @@ function expectOracle(source: string, gcStress = true): void {
     assert.equal(native.stdout, runOracle(source).stdout);
 }
 
+test("782: guard invariant subtraction checks the actual adjusted endpoint", () => {
+    const result = runTypedBoundsFixture(`
+        const a = new Uint8Array(8);
+        function fits(n, width) {
+            return probeRanges(262144 + 272, 0, n, a, 1, width, a, 1, 0, 0, 0, 0);
+        }
+        console.log(fits(10, 2), fits(10, 1), fits(7, -1), fits(8, -1));
+        console.log(fits(10, 2.5), fits(10, "2"), fits(10, NaN), fits(10, Infinity));
+        console.log(fits(2 ** 34, 2 ** 34 - 8), fits(2 ** 35, 2 ** 35 - 8));
+        function adjacent(src, dst, flags) {
+            return probeRanges(flags + 544, 0, 8, src, dst, 1, 1,
+                src, 1, 1, 0, 0, 0, dst, 1, 0, 0, 0, 1);
+        }
+        console.log(adjacent(a,a,262144), adjacent(a,a.subarray(0),262144),
+            adjacent(a,a,262144 + 131072));
+    `);
+    assert.equal(result.status, 0, result.stderr.toString());
+    assert.equal(
+        result.stdout.toString(),
+        "true false true false\nfalse false false false\ntrue false\ntrue false false\n",
+    );
+});
+
+test("782: guard invariant differences keep same-view updates in scalar order", () => {
+    const source = `
+        function update(a, n, width) {
+            for (let j = 0; j < n - width; j++) a[j + 1] = a[j] + 1;
+        }
+        const a = new Int32Array(66);
+        update(a, 66, 1);
+        console.log(a[1], a[32], a[65]);
+    `;
+    assert.equal(versioned(source), 1);
+    expectOracle(source);
+});
+
+test("782: guard invariant differences without moving fallback coercions", () => {
+    const loop = `
+        function sum(a, n, width) {
+            let s = 0;
+            for (let j = 0; j < n - width; j++) s += a[j] + a[j + 1];
+            return s;
+        }
+    `;
+    assert.equal(versioned(loop), 1);
+    assert.equal(versioned(loop.replace("s +=", "s += width++ +")), 0);
+    expectOracle(
+        loop +
+            `
+        const a = new Int32Array([1, 2, 3, 4, 5]);
+        let calls = 0;
+        const width = { valueOf() { return ++calls; } };
+        for (const w of [1, 2, 0, -1, 2.5, NaN, "2", width, 2 ** 35])
+            console.log(sum(a, 5, w));
+        console.log(calls);
+        try { sum(a, 5, 1n); } catch (e) { console.log(e.name); }
+    `,
+    );
+});
+
 /** The number of versioned loops of the program's own functions. */
 function versioned(source: string): number {
     const ir = compileToIR(source, "/app.js");

@@ -342,7 +342,7 @@ class Gate(unittest.TestCase):
             build = {}
             compare.build_native(compare.ROOT / "third/suite.js", out / "third-js", build)
             sites = build["emission"]["breakpoints"]
-            for site in ("insertion.10", "insertion.18", "palSubsequence.13"):
+            for site in ("insertion.10", "insertion.18", "palSubsequence.13", "endGame.24"):
                 for kind in ("register", "fallback", "decision"):
                     self.assertIn(f"{site}.{kind}", sites.values())
             if compare.sys.platform == "linux" and compare.platform.machine() == "x86_64":

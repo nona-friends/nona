@@ -26,9 +26,12 @@ import { typedArrayLengthGetter } from "./property-cache.js";
  * Bit 3 selects a heap path. Bits 4..7 count receivers. Bits 8..15 count
  * access records. Bit 16 adds a second invariant, sign and optional dynamic
  * stride to each six-Value record. Bit 17 requires independent outputs.
+ * Bit 18 subtracts a checked invariant in place of adding a literal.
+ * Its separate preheader excludes packed dispatch and preserves ordered
+ * same-view accesses for narrow, single-output descriptors.
  * Zero records keeps the direct ascending i < bound test (fractional
  * Number bounds allowed). Otherwise emitRanges checks each affine range
- * and rejects possible cross-iteration write dependencies.
+ * and rejects unsafe cross-iteration write dependencies.
  *
  * All receivers require fixed attached nonshared storage and the intrinsic
  * length accessor. Primitive arguments rule out conversion hooks.
@@ -243,8 +246,27 @@ function emitRanges(a: Assembler, fail: string, primitives: string) {
     a.store(remaining, "rax");
     integral();
     a.load("r8", slot(80));
+    const fixedOffset = a.unique("fixedOffset"),
+        adjusted = a.unique("adjustedBound");
+    a.load("r10", slot(64));
+    a.and("r10", 262144);
+    a.test("r10", "r10");
+    a.jcc("e", fixedOffset);
+    // Dynamic subtrahend. Both operands are integral Numbers within
+    // ±2^34, so signed subtraction is exact and fits the range proof.
+    a.mov("rcx", "rax");
+    a.load("r10", { base: "r8", disp: 16 });
+    a.cmp("r10", 3);
+    a.jcc("ne", fail);
+    a.movsd("xmm0", { base: "r8", disp: 24 });
+    integral();
+    a.sub("rcx", "rax");
+    a.mov("rax", "rcx");
+    a.jmp(adjusted);
+    a.label(fixedOffset);
     literal(1, "r10");
     a.add("rax", "r10");
+    a.label(adjusted);
     a.mov("rcx", "rax");
     a.load("rax", first);
     bounded();
@@ -426,6 +448,23 @@ function emitRanges(a: Assembler, fail: string, primitives: string) {
     a.and("rax", 131072 + 8);
     a.test("rax", "rax");
     a.jcc("ne", fail);
+    // Bit 18 selects a scalar-only loop with a subtraction preheader.
+    // An ordered recurrence may read and write the same view at different
+    // indices. Keep the normal alias proof for distinct views. The narrow
+    // argument records occupy 96 bytes per 48-byte scratch record.
+    const compareSpans = a.unique("compareSpans");
+    a.load("rax", slot(64));
+    a.and("rax", 262144 + 65536);
+    a.cmp("rax", 262144);
+    a.jcc("ne", compareSpans);
+    a.mov("rax", "r11");
+    a.sub("rax", "r9");
+    a.add("rax", "rax");
+    a.add("rax", "r8");
+    a.load("rax", { base: "rax", disp: 8 });
+    a.cmpMemory("rax", { base: "r8", disp: 8 });
+    a.jcc("e", next);
+    a.label(compareSpans);
     for (const disp of [8, 24, 32]) {
         a.load("rax", { base: "r11", disp });
         a.load("r10", { base: "r9", disp });
