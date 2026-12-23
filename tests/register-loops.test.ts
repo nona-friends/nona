@@ -37,6 +37,22 @@ function registerCopy(source: string, fn = "js.fn.0"): string {
     return end >= 0 ? rest.slice(0, end) : rest;
 }
 
+test("782: numeric default argument joins feed the floating add without a GPR round trip", () => {
+    for (const args of ["i & 7", "i & 7, 2"]) {
+        const source = `
+function target(p) { "use strict"; return 1 + (p === undefined ? 0 : p); }
+let check = 0;
+for (let i = 0; i < 1000; i++) check += target(${args});
+console.log(check, target(), target(-1));`;
+        const body = registerCopy(source, "js.main");
+        assert.match(body, /callbench\.guard\.hit/);
+        assert.doesNotMatch(body, /mov r13, r12[\s\S]*mov r12, r13/);
+        const native = runOnHost(source, { gcStress: true });
+        assert.equal(native.status, 0, native.stderr);
+        assert.equal(native.stdout, runOracle(source).stdout);
+    }
+});
+
 test("782: word loads, exact products and low-word stores stay in GPRs", () => {
     for (const factor of [3, 11]) {
         const name = "words" + factor;

@@ -4,7 +4,11 @@ import {
     type InductionVariableIR,
     type Operation,
 } from "../../ir/model.js";
-import { isLive, type BlockLiveness } from "../../ir/liveness.js";
+import {
+    isLive,
+    operationUses,
+    type BlockLiveness,
+} from "../../ir/liveness.js";
 import { destinations } from "../../ir/locations.js";
 import type { Reg, Xmm } from "./assembler.js";
 import { canEmitAvx2 } from "../machine/context.js";
@@ -336,11 +340,49 @@ function planLoop(
     };
     const temporaries: number[] = [];
     for (const [slot, { kind }] of integers) kinds.set(slot, kind);
+    // A constant/copy join feeding only floating arithmetic gains nothing
+    // from a GPR on both incoming edges. Keep the range proof intact.
+    const preferDouble = new Set<number>();
+    let soleUse: Map<number, Operation | null> | undefined;
+    for (const u of unboxed) {
+        if (!u.integerRange || u.liveIn) continue;
+        const writes = defs.get(u.slot);
+        if (writes?.length !== 2) continue;
+        const copy = writes.find((op) => op.kind === "copy");
+        if (!copy || !writes.some((op) => op.kind === "constant")) continue;
+        if (!soleUse) {
+            soleUse = new Map();
+            for (const block of loopBlocks)
+                for (const op of block.operations)
+                    for (const slot of operationUses(op))
+                        soleUse.set(slot, soleUse.has(slot) ? null : op);
+        }
+        const use = soleUse.get(u.slot);
+        if (
+            use?.kind !== "binary" ||
+            !use.numeric ||
+            use.int32 ||
+            use.uint32 ||
+            !["+", "-", "*", "/"].includes(use.operator) ||
+            eligible.get(use.dest)?.integerRange
+        )
+            continue;
+        preferDouble.add(u.slot);
+        const source = defs.get(copy.source);
+        if (
+            soleUse.get(copy.source) === copy &&
+            source?.length === 1 &&
+            source[0]?.kind === "copy" &&
+            !eligible.get(copy.source)?.liveIn
+        )
+            preferDouble.add(copy.source);
+    }
     // (int53 temporaries in a second pass, after the int32 ones they add to.)
     for (const pass of [0, 1])
         for (const u of unboxed) {
             if (
                 kinds.has(u.slot) ||
+                preferDouble.has(u.slot) ||
                 !candidate(u.slot) ||
                 bounds.has(u.slot) ||
                 (!u.integerRange && (u.liveIn || isLive(liveIn, u.slot, floor)))
