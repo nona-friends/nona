@@ -582,8 +582,15 @@ if (!isMainThread) {
                 !group ||
                 !path.slice(group.length + 1).includes("/")),
     );
-    const { paths, shard } = process.env.TEST262_TYPEDARRAY_PART
-        ? partition(selected, Number(process.env.TEST262_TYPEDARRAY_PART))
+    const promisePart = process.env.TEST262_PROMISE_PART;
+    if (
+        promisePart &&
+        (group !== "built-ins/Promise" || process.env.TEST262_TYPEDARRAY_PART)
+    )
+        throw Error("Promise sharding requires the main Promise group only");
+    const part = promisePart || process.env.TEST262_TYPEDARRAY_PART;
+    const { paths, shard } = part
+        ? partition(selected, Number(part))
         : { paths: selected };
     if (progressPath) {
         mkdirSync(dirname(progressPath), { recursive: true });

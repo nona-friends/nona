@@ -342,14 +342,14 @@ declare no runtime data.
 
 The required expectations are fixed for both targets:
 
-| Tier | Exact packages and probe scope                                                | Expected                                        |
-| ---- | ----------------------------------------------------------------------------- | ----------------------------------------------- |
-| 1    | lodash 4.18.1 (CJS), lodash-es 4.18.1 (ESM)                                   | Pass                                            |
-| 1    | dayjs 1.11.19, semver 7.7.3, minimist 1.2.8, eventemitter3 5.0.1, zod 3.25.76 | Pass                                            |
-| 1    | is-odd 3.0.1 with nested is-number 6.0.0 alongside root is-number 7.0.0       | Pass                                            |
-| 1    | nona-dual 1.0.0 (local fixture with distinct `import` and `require` exports)  | Pass                                            |
-| 2    | uuid 11.1.1, @vue/reactivity 3.5.22, vue 3.5.22                               | Pass                                            |
-| 2    | axios 1.15.2, express 5.2.1, rxjs 7.8.2                                       | Pass                                            |
+| Tier | Exact packages and probe scope                                                | Expected                            |
+| ---- | ----------------------------------------------------------------------------- | ----------------------------------- |
+| 1    | lodash 4.18.1 (CJS), lodash-es 4.18.1 (ESM)                                   | Pass                                |
+| 1    | dayjs 1.11.19, semver 7.7.3, minimist 1.2.8, eventemitter3 5.0.1, zod 3.25.76 | Pass                                |
+| 1    | is-odd 3.0.1 with nested is-number 6.0.0 alongside root is-number 7.0.0       | Pass                                |
+| 1    | nona-dual 1.0.0 (local fixture with distinct `import` and `require` exports)  | Pass                                |
+| 2    | uuid 11.1.1, @vue/reactivity 3.5.22, vue 3.5.22                               | Pass                                |
+| 2    | axios 1.15.2, express 5.2.1, rxjs 7.8.2                                       | Pass                                |
 | 2    | fastify 5.8.3 (load and route registration)                                   | Unsupported runtime code generation |
 
 Pass means a successful compile and native run with exit status, stdout and
