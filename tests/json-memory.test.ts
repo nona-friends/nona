@@ -205,6 +205,12 @@ diagnosticTest(
                 String.raw`[{"a":1,"b":2,"c":3},{"a":4,"\u0062":5,"c":6}]`,
                 '[{"a":{"k":1},"b":2},{"a":{"k":3},"b":4}]',
                 '[{"a":1},{"b":2},{"a":3},{"b":4}]',
+                JSON.stringify([
+                    ...Array.from({ length: 19 }, (_, i) => ({
+                        ["k" + (2 * (i % 4))]: i,
+                    })),
+                    ...Array.from({ length: 4 }, () => ({ k8: 1 })),
+                ]),
             ];
             const source = `
             const snap = globalThis.__nonaMemoryDiagnostic;
@@ -230,6 +236,7 @@ diagnosticTest(
                 "1 1 1",
                 "2 3 0",
                 "2 2 0",
+                "5 3 2",
             ]);
         } finally {
             if (previous === undefined)

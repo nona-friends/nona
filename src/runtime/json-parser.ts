@@ -18,15 +18,19 @@ export const largeJsonInputUnits = minimumGcThreshold / 2;
 const depthOffset = jsonKeyCacheBytes + jsonValueCacheBytes;
 const plansOffset = depthOffset + 8;
 const maxKeys = 16;
-const planBytes = 8 * (maxKeys + 1);
+const missOffset = 8 * (maxKeys + 1);
+const planBytes = missOffset + 8;
+const skipRows = 16;
 const levelBytes = 2 * planBytes;
 export const jsonPlanBytes = 4 * levelBytes;
 
 export function initJsonPlans(a: Assembler, cache: number): void {
     a.mov("rax", 0);
     a.store(slot(cache + depthOffset), "rax");
-    for (let i = 0; i < jsonPlanBytes; i += planBytes)
+    for (let i = 0; i < jsonPlanBytes; i += planBytes) {
         a.store(slot(cache + plansOffset + i), "rax");
+        a.store(slot(cache + plansOffset + i + missOffset), "rax");
+    }
 }
 
 // Object-only locals in rt.jsonParseAt. The cursor points at the next
@@ -68,6 +72,21 @@ function beginObject(a: Assembler, diagnostics: boolean): void {
     a.jcc("e", selected);
     a.add("r9", planBytes);
     a.label(selected);
+    // 0 and 1 count consecutive first-key misses. Higher values skip
+    // both prediction and learning for this bucket until the next probe.
+    const probe = a.unique("probePlan");
+    a.load("rax", { base: "r9", disp: missOffset });
+    a.cmp("rax", 2);
+    a.jcc("b", probe);
+    a.sub("rax", 1);
+    a.cmp("rax", 1);
+    const cooling = a.unique("cooling");
+    a.jcc("ne", cooling);
+    a.mov("rax", 0);
+    a.label(cooling);
+    a.store({ base: "r9", disp: missOffset }, "rax");
+    a.jmp(done);
+    a.label(probe);
     a.store(plan, "r9");
     a.load("rax", { base: "r9" });
     a.test("rax", "rax");
@@ -133,6 +152,28 @@ function predictKey(a: Assembler, diagnostics: boolean): void {
     a.jmp(ready);
     a.label(mismatch);
     if (diagnostics) countJsonParse(a, "sequenceMismatches");
+    a.load("rax", members);
+    a.test("rax", "rax");
+    const fallback = a.unique("fallbackKey");
+    const firstMiss = a.unique("firstMiss");
+    a.jcc("e", firstMiss);
+    a.load("r9", plan);
+    a.mov("rax", 0);
+    a.store({ base: "r9", disp: missOffset }, "rax");
+    a.jmp(fallback);
+    a.label(firstMiss);
+    a.load("r9", plan);
+    a.load("rax", { base: "r9", disp: missOffset });
+    a.add("rax", 1);
+    a.store({ base: "r9", disp: missOffset }, "rax");
+    a.cmp("rax", 2);
+    a.jcc("b", fallback);
+    a.mov("rax", skipRows + 1);
+    a.store({ base: "r9", disp: missOffset }, "rax");
+    a.mov("rax", 0);
+    a.store({ base: "r9" }, "rax");
+    a.store(plan, "rax");
+    a.label(fallback);
     a.mov("rax", 0);
     a.store(cursor, "rax");
     a.label(ordinary);
@@ -156,6 +197,9 @@ function finishObject(a: Assembler, diagnostics: boolean): void {
     a.load("rax", cursor);
     a.test("rax", "rax");
     a.jcc("e", learn);
+    a.load("r9", plan);
+    a.mov("rdx", 0);
+    a.store({ base: "r9", disp: missOffset }, "rdx");
     a.load("rax", { base: "rax" });
     a.test("rax", "rax");
     a.jcc("e", done); // Exact match, keep the existing vector.
