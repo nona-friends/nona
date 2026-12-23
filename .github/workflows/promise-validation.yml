@@ -7,7 +7,7 @@ on:
                 type: boolean
                 default: false
     pull_request:
-        types: [opened, synchronize, reopened, ready_for_review]
+        types: [opened, synchronize, reopened]
         paths:
             - "src/runtime/promise*"
             - "src/runtime/async*"
@@ -29,6 +29,7 @@ on:
             - "scripts/test262-filtered.mjs"
             - "scripts/test262-host.mjs"
             - "scripts/semantic-replay/cleanup.mjs"
+            - "scripts/ci-test262.mjs"
             - "bench/promise.mjs"
             - "bench/promise-compare.mjs"
             - "tests/promise-compare.test.mjs"
@@ -36,27 +37,28 @@ on:
             - ".github/workflows/promise-validation.yml"
 permissions:
     contents: read
+env:
+    TEST262_REF: 7ab7fafa0003f73fc85c1b95d88094d33f7eb8bd
 concurrency:
     group: promise-validation-${{ github.event.pull_request.number || github.ref }}
-    cancel-in-progress: false
+    cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
     promises:
         if: ${{ github.event_name != 'workflow_dispatch' || !inputs.compare_candidate }}
         strategy:
             fail-fast: false
-            # Each OS validates independently on its own hosted VM.
-            max-parallel: 2
+            # Each OS and each part gets its own hosted VM.
             matrix:
                 os: [ubuntu-24.04, windows-latest]
+                # Part 0 covers focused cases, behavior and Promise.any.
+                part: [0, 1, 2, 3]
         runs-on: ${{ matrix.os }}
         # Retain the entire GC-stress suite when a hosted runner is slow.
         timeout-minutes: 240
         env:
             # Explicitly defeat any inherited opt-out as well as shard policy.
             NONA_GC_STRESS: "on"
-            TEST262_REF: 7ab7fafa0003f73fc85c1b95d88094d33f7eb8bd
-            # The complete Test262 groups use isolated workers on hosted VMs,
-            # matching the regular hosted Windows Promise validation.
+            # Match the regular hosted Windows Promise validation per VM.
             TEST262_JOBS: "4"
             TEST262_RUN_ASYNC: "1"
             TEST262_GC_STRESS: "1"
@@ -71,26 +73,6 @@ jobs:
                   cache: npm
             - run: npm ci
             - run: npm run build
-            - name: Record source and platform
-              shell: bash
-              run: |
-                  mkdir -p work/promise-validation
-                  git rev-parse HEAD > work/promise-validation/source.txt
-                  node -p 'JSON.stringify({versions:process.versions,platform:process.platform,arch:process.arch})' > work/promise-validation/runtime.json
-            - name: Focused Promise, async, context and finalization tests
-              shell: bash
-              run: |
-                  set -o pipefail
-                  node --test --test-concurrency=1 --test-skip-pattern='200 000|100 000|long chains' dist/tests/promise.test.js dist/tests/promise-reactions.test.js dist/tests/async.test.js dist/tests/async-hooks-source.test.js dist/tests/process-portable.test.js dist/tests/timers.test.js dist/tests/finalization-registry.test.js dist/tests/call-stats.test.js dist/tests/call-stats-conditional.test.js tests/promise-compare.test.mjs 2>&1 | tee work/promise-validation/focused.txt
-            - name: Hosted behavior comparison
-              shell: bash
-              run: |
-                  set -o pipefail
-                  if [ "$RUNNER_OS" = Windows ]; then
-                    npm run compare 2>&1 | tee work/promise-validation/compare.txt
-                  else
-                    npm run compare:linux 2>&1 | tee work/promise-validation/compare.txt
-                  fi
             - uses: actions/checkout@v4
               with:
                   repository: tc39/test262
@@ -99,18 +81,78 @@ jobs:
                   sparse-checkout: |
                       harness
                       test/built-ins/Promise
+            - name: Record source and platform
+              if: matrix.part == 0
+              shell: bash
+              run: |
+                  mkdir -p work/promise-validation
+                  git -C work/test262 -c core.quotePath=false ls-tree -r --name-only HEAD test/built-ins/Promise > work/promise-validation/paths.txt
+                  git rev-parse HEAD > work/promise-validation/source.txt
+                  node -p 'JSON.stringify({versions:process.versions,platform:process.platform,arch:process.arch})' > work/promise-validation/runtime.json
+            - name: Focused Promise, async, context and finalization tests
+              if: matrix.part == 0
+              shell: bash
+              run: |
+                  set -o pipefail
+                  node --test --test-concurrency=1 --test-skip-pattern='200 000|100 000|long chains' dist/tests/promise.test.js dist/tests/promise-reactions.test.js dist/tests/async.test.js dist/tests/async-hooks-source.test.js dist/tests/process-portable.test.js dist/tests/timers.test.js dist/tests/finalization-registry.test.js dist/tests/call-stats.test.js dist/tests/call-stats-conditional.test.js tests/promise-compare.test.mjs 2>&1 | tee work/promise-validation/focused.txt
+            - name: Hosted behavior comparison
+              if: matrix.part == 0
+              shell: bash
+              run: |
+                  set -o pipefail
+                  if [ "$RUNNER_OS" = Windows ]; then
+                    npm run compare 2>&1 | tee work/promise-validation/compare.txt
+                  else
+                    npm run compare:linux 2>&1 | tee work/promise-validation/compare.txt
+                  fi
             - name: Promise Test262 with existing check.yml exclusions
+              if: matrix.part != 0
               run: node scripts/test262-smoke.mjs built-ins/Promise
               env:
+                  TEST262_PROMISE_PART: ${{ matrix.part }}
                   # Preserve the normal gate's exclusions verbatim. any is tested below.
                   TEST262_EXCLUDE_PATH_FILTERS: "built-ins/Promise/any/,built-ins/Promise/allKeyed/,built-ins/Promise/allSettledKeyed/,built-ins/Promise/try/,built-ins/Promise/withResolvers/,ctx-non-ctor.js,proto-from-ctor-realm.js"
-                  TEST262_REPORT: work/promise-validation/test262-promise.json
+                  TEST262_REPORT: work/promise-validation/promise-${{ matrix.part }}.json
             - name: Promise.any Test262 separately under GC stress
-              if: ${{ !cancelled() }}
+              if: ${{ !cancelled() && matrix.part == 0 }}
               run: node scripts/test262-smoke.mjs built-ins/Promise/any
               env:
                   TEST262_EXCLUDE_PATH_FILTERS: "ctx-non-ctor.js,proto-from-ctor-realm.js"
                   TEST262_REPORT: work/promise-validation/test262-any.json
+            - uses: actions/upload-artifact@v4
+              if: always()
+              with:
+                  name: partial-promise-${{ matrix.os }}-${{ matrix.part }}
+                  path: work/promise-validation/
+                  if-no-files-found: error
+                  retention-days: 7
+    promise-report:
+        needs: promises
+        if: ${{ !cancelled() && needs.promises.result != 'skipped' }}
+        runs-on: ubuntu-24.04
+        strategy:
+            fail-fast: false
+            matrix:
+                os: [ubuntu-24.04, windows-latest]
+        steps:
+            - uses: actions/checkout@v4
+            - uses: actions/setup-node@v4
+              with:
+                  node-version: "26.9.0"
+            - uses: actions/download-artifact@v4
+              with:
+                  pattern: partial-promise-${{ matrix.os }}-*
+                  path: work/promise-validation
+                  merge-multiple: true
+            - name: Reassemble and verify both Test262 inventories
+              run: node scripts/ci-test262.mjs --promise ${{ matrix.os }}
+            - name: Require focused results and platform evidence
+              if: ${{ !cancelled() }}
+              run: |
+                  test -s work/promise-validation/source.txt
+                  test -s work/promise-validation/runtime.json
+                  test -s work/promise-validation/focused.txt
+                  test -s work/promise-validation/compare.txt
             - uses: actions/upload-artifact@v4
               if: always()
               with:

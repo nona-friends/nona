@@ -1,4 +1,4 @@
-import { partition } from "./ci-test262.mjs";
+import { partitionFiltered } from "./ci-test262.mjs";
 import { removeOwnedImage } from "./semantic-replay/cleanup.mjs";
 import { spawnSync } from "node:child_process";
 import {
@@ -417,9 +417,7 @@ if (!isMainThread) {
                 !group ||
                 !path.slice(group.length + 1).includes("/")),
     );
-    const { paths, shard } = process.env.TEST262_TYPEDARRAY_PART
-        ? partition(selected, Number(process.env.TEST262_TYPEDARRAY_PART))
-        : { paths: selected };
+    const { paths, shard } = partitionFiltered(selected, group, process.env);
     if (progressPath) {
         mkdirSync(dirname(progressPath), { recursive: true });
         writeFileSync(
