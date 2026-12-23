@@ -243,6 +243,18 @@ jobs:
                       test/intl402/String/prototype
                       test/intl402/Date/prototype
             - run: node scripts/test262-smoke.mjs
+    linux-http-agent:
+        runs-on: ubuntu-latest
+        steps:
+            - uses: actions/checkout@v4
+            - uses: actions/setup-node@v4
+              with:
+                  node-version: ${{ env.NODE_VERSION }}
+                  cache: npm
+            - run: npm ci
+            - run: npm run build
+            - name: Focused HTTP Agent regressions
+              run: node --test --test-concurrency=1 dist/tests/http-agent-source.test.js dist/tests/http-agent.test.js
     linux-native:
         runs-on: ubuntu-latest
         steps:
@@ -287,8 +299,6 @@ jobs:
               run: node --test --test-concurrency=1 dist/tests/crypto-x509.test.js dist/tests/x509.test.js dist/tests/tls-crypto.test.js
             - name: Existing TLS and HTTPS suites, including live peer pinning
               run: node --test --test-concurrency=1 dist/tests/tls.test.js dist/tests/tls-handshake.test.js dist/tests/https.test.js dist/tests/https-pinning.test.js
-            - name: Focused HTTP Agent regressions
-              run: node --test --test-concurrency=1 dist/tests/http-agent-source.test.js dist/tests/http-agent.test.js
             - name: Fetch source and native acceptance regressions
               env:
                   RUNNER_ENVIRONMENT: ${{ runner.environment }}

@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Run independent hosted OS checks concurrently, split Promise Test262, native
+  builtins and Linux HTTP Agent tests, and cancel superseded PR validation work
+  ([#807](https://github.com/nona-friends/nona/issues/807)).
+
 - Preserve shared identity of named and numbered RegExp match index pairs with
   `d`, including specialized digit captures and duplicate names in disjoint
   alternatives. Keep pairs independent across captures and matches
