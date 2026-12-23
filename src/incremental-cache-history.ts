@@ -62,6 +62,7 @@ export function buildStageCache(
         current: Receipt[] = [];
     const occurrences = new Map<string, number>();
     let evidenceBytesRead = 0;
+    let previousText: string | undefined;
     let currentBytes = 128,
         full = false;
     if (enabled) {
@@ -78,7 +79,8 @@ export function buildStageCache(
                     n += read;
                 } while (read && n < buffer.length);
                 evidenceBytesRead = n;
-                const data = JSON.parse(buffer.toString("utf8", 0, n));
+                const text = buffer.toString("utf8", 0, n);
+                const data = JSON.parse(text);
                 if (
                     n === stat.size &&
                     data.magic === "NONABUILD" &&
@@ -92,6 +94,7 @@ export function buildStageCache(
                         stageDescriptor(receipt.request);
                         previous.set(receipt.id, receipt.request);
                     }
+                    previousText = text;
                 }
             }
         } catch {
@@ -133,17 +136,20 @@ export function buildStageCache(
         evidenceBytesRead,
         flushHistory() {
             if (!enabled) return;
-            const temporary = join(
-                dirname(dirname(path)),
-                key + "." + randomUUID() + ".tmp",
-            );
+            let temporary: string | undefined;
             try {
                 const data = JSON.stringify({
                     magic: "NONABUILD",
                     version: 1,
                     requests: current,
                 });
-                if (Buffer.byteLength(data) > maxBytes) return;
+                // Leave unchanged evidence alone, including any newer concurrent publication.
+                if (data === previousText || Buffer.byteLength(data) > maxBytes)
+                    return;
+                temporary = join(
+                    dirname(dirname(path)),
+                    key + "." + randomUUID() + ".tmp",
+                );
                 mkdirSync(temporary, { recursive: true });
                 writeFileSync(join(temporary, "entry.json"), data, {
                     flag: "wx",
@@ -151,18 +157,21 @@ export function buildStageCache(
                 });
                 mkdirSync(dirname(path), { recursive: true });
                 renameSync(join(temporary, "entry.json"), path);
+                previousText = data;
             } catch {
                 /* Evidence loss affects explanation only, including concurrent builds. */
             } finally {
-                try {
-                    unlinkSync(join(temporary, "entry.json"));
-                } catch {
-                    /* best effort */
-                }
-                try {
-                    rmdirSync(temporary);
-                } catch {
-                    /* best effort */
+                if (temporary !== undefined) {
+                    try {
+                        unlinkSync(join(temporary, "entry.json"));
+                    } catch {
+                        /* best effort */
+                    }
+                    try {
+                        rmdirSync(temporary);
+                    } catch {
+                        /* best effort */
+                    }
                 }
             }
         },

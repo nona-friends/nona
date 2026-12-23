@@ -5,6 +5,9 @@ import {
     mkdirSync,
     mkdtempSync,
     readdirSync,
+    readFileSync,
+    statSync,
+    utimesSync,
     rmSync,
     writeFileSync,
 } from "node:fs";
@@ -115,6 +118,38 @@ test("previous parsing and resolution receipts distinguish source and ordered-co
             lookup(root, resolution).stats.reasons["resolution-changed"],
             1,
         );
+    }));
+
+test("identical builds leave history untouched while changed or broken history is replaced", () =>
+    fixture((root) => {
+        function build(version: string) {
+            const store = buildStageCache("app", { directory: root });
+            const request = {
+                ...optimized(),
+                compiler: { ...compiler, version },
+            };
+            store.get(
+                request,
+                (v: unknown): v is number => typeof v === "number",
+            );
+            store.flushHistory();
+        }
+        build("one");
+        const dir = join(root, "parsing");
+        const path = join(dir, readdirSync(dir)[0]!, "entry.json");
+        utimesSync(path, 1600000000, 1600000000);
+        const prior = statSync(path).mtimeMs;
+        build("one");
+        assert.equal(statSync(path).mtimeMs, prior);
+        build("two");
+        const content = readFileSync(path, "utf8");
+        assert.equal(
+            JSON.parse(content).requests[0].request.compiler.version,
+            "two",
+        );
+        writeFileSync(path, "bad");
+        build("two");
+        assert.equal(readFileSync(path, "utf8"), content);
     }));
 
 test("diagnostic history is bounded, cleanup-managed, optional and never required for a hit", () =>
