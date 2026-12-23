@@ -97,7 +97,9 @@ export function prepareWorkloads(directory, { profile: name, acorn }) {
     writeFileSync(join(directory, "acorn.mjs"), parser);
     for (const workload of definitions) {
         const extension = workload.imports ? ".mjs" : ".cjs";
-        workload.entry = join(directory, workload.id + extension);
+        // acorn.mjs is the pinned parser and the source being parsed.
+        const entry = workload.id === "acorn" ? "acorn-driver" : workload.id;
+        workload.entry = join(directory, entry + extension);
         workload.repeatedEntry = join(
             directory,
             workload.id + "-repeated" + extension,

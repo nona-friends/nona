@@ -11,6 +11,34 @@ import {
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
+test(
+    "Acorn driver preserves the pinned parser and runs the Node oracle",
+    {
+        skip: !process.env.NONA_REGRESSION_ACORN,
+    },
+    async (t) => {
+        const { prepareWorkloads, pinnedAcornSha256 } = await import(
+            pathToFileURL(resolve("bench/regression/workloads.mjs")).href
+        );
+        const cwd = join(scratch(t), "inputs");
+        const workload = prepareWorkloads(cwd, {
+            profile: "full",
+            acorn: process.env.NONA_REGRESSION_ACORN,
+        }).find((item: { id: string }) => item.id === "acorn");
+        assert.equal(
+            workload.inputHashes[join(cwd, "acorn.mjs")],
+            pinnedAcornSha256,
+        );
+        assert.equal(Object.keys(workload.inputHashes).length, 3);
+        const run = spawnSync(process.execPath, [workload.entry], {
+            cwd,
+            encoding: "utf8",
+        });
+        assert.equal(run.status, 0, run.stderr);
+        assert.ok(JSON.parse(run.stdout).check > 0);
+    },
+);
+
 const load = () =>
     import(pathToFileURL(resolve("bench/regression/hosted.mjs")).href);
 const base = "1".repeat(40),

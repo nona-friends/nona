@@ -157,6 +157,8 @@ jobs:
                   git diff --exit-code > "$evidence/calibration-source.diff"
             - name: Serial reporting and synthetic receipt tests
               id: tests
+              env:
+                  NONA_REGRESSION_ACORN: work/performance-regression/vendor/package/dist/acorn.mjs
               timeout-minutes: 3
               run: node --test --test-concurrency=1 tests/performance-regression-hosted.test.ts tests/performance-regression-comparison.test.ts > work/performance-regression/preparation/tests.txt 2>&1
             - name: Compare base and candidate sequentially on this runner
