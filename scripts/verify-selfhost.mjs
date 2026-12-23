@@ -77,22 +77,19 @@ function buildArgs(input, output) {
 }
 function checkBuiltinShadowing(image) {
     const root = join(directory, "builtin-shadowing");
-    const shadow = join(root, "node_modules", "diagnostics_channel");
+    const shadow = join(root, "node_modules", "inspector");
     mkdirSync(shadow, { recursive: true });
     writeFileSync(join(shadow, "index.js"), "module.exports = 42;");
     writeFileSync(
         join(root, "package.json"),
-        JSON.stringify({ imports: { "#diag": "diagnostics_channel" } }),
+        JSON.stringify({ imports: { "#inspect": "inspector" } }),
     );
     const input = join(root, "app.mjs");
-    for (const name of ["diagnostics_channel", "#diag"]) {
+    for (const name of ["inspector", "#inspect"]) {
         writeFileSync(input, `import "${name}";`);
         const result = invoke(image, buildArgs(input, join(root, "app")));
         assert.notEqual(result.status, 0, name);
-        assert.match(
-            result.stderr,
-            /Unsupported builtin 'diagnostics_channel'/,
-        );
+        assert.match(result.stderr, /Unsupported builtin 'inspector'/);
     }
 }
 function checkOutputProtection(image) {

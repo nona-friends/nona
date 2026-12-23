@@ -350,19 +350,25 @@ The required expectations are fixed for both targets:
 | 1    | nona-dual 1.0.0 (local fixture with distinct `import` and `require` exports)  | Pass                                            |
 | 2    | uuid 11.1.1, @vue/reactivity 3.5.22, vue 3.5.22                               | Pass                                            |
 | 2    | axios 1.15.2, express 5.2.1, rxjs 7.8.2                                       | Pass                                            |
-| 2    | fastify 5.8.3 (load and route registration)                                   | Unsupported: missing `node:diagnostics_channel` |
+| 2    | fastify 5.8.3 (load and route registration)                                   | Unsupported runtime code generation |
 
 Pass means a successful compile and native run with exit status, stdout and
 stderr matching a successful, nonempty oracle. Fastify is an explicit known
 limitation observed on Windows x64 during fixture development. The same
-missing-builtin error is expected on Linux x64 because the builtin is absent
-from the shared runtime. Hosted evidence is needed for that expectation. It
-must compile successfully, then reproduce the specific missing-module error
+route registration failure is expected on Linux x64. The pinned find-my-way
+9.10.2 calls `new Function` in `compilePrefixMatch`. Hosted confirmation is pending.
+Fastify must compile successfully, then reproduce the exact AOT EvalError
 at runtime with exit 1 and empty stdout. A different error, oracle failure,
 timeout, missing row, regression or unexpected pass fails the job. Both tiers
 are always attempted. The Fastify compatibility follow-up
 [#806](https://github.com/nona-friends/nona/issues/806) waits outside the
 runnable harness queue for the initial hosted evidence and merged runner.
+
+The `node:diagnostics_channel` provider supports named channels, subscribers,
+bound stores, tracing phase channels and synchronous tracing. Promise and
+callback tracing wrappers and automatic runtime instrumentation remain outside
+this implementation. The channel registry retains names for the process lifetime.
+
 The [resolver and interop tests](../tests/npm.test.ts)
 and [resource tests](../tests/npm-resources.test.ts) complement the real-package
 probes with negative cases and initialization semantics.

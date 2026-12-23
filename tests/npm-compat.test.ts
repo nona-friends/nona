@@ -153,7 +153,7 @@ test("oracle comparison rejects mismatches, timeouts and empty successes", async
 test("only the specific Fastify runtime failure satisfies the known limitation", async () => {
     const { outcome, passed } = await runner();
     const stderr =
-        "Error: Cannot find module 'node:diagnostics_channel'\nRequire stack:\n";
+        "EvalError: Nona compiles ahead of time: eval and Function need source text known at compile time\n";
     const failure = "exit 1: " + stderr.trim();
     const row = {
         name: "fastify",
@@ -191,6 +191,13 @@ test("only the specific Fastify runtime failure satisfies the known limitation",
         assert.equal(outcome(fixed, target), "passed");
         for (const changed of [
             fixed,
+            {
+                ...row,
+                run: {
+                    ...row.run,
+                    stderr: "Error: Cannot find module 'node:diagnostics_channel'\n",
+                },
+            },
             { ...row, run: { ...row.run, failure: "ETIMEDOUT" } },
             { ...row, run: { ...row.run, stderr: "another failure" } },
             { ...row, run: { ...row.run, stdout: "unexpected output" } },
@@ -283,6 +290,6 @@ test("versioned reports retain failed setup, expected rows and missing evidence"
         human,
         /node_modules\/is-odd\/node_modules\/is-number@6\.0\.0/,
     );
-    assert.match(human, /node:diagnostics_channel/);
+    assert.match(human, /find-my-way 9\.10\.2/);
     assert.match(human, /\| rxjs \|.*\| missing \|/);
 });

@@ -1505,13 +1505,13 @@ test("the resolver reserves bare builtins without a host inventory", () => {
     const resolver = new NodeResolver(
         virtualFs({
             "/app/package.json": JSON.stringify({
-                imports: { "#diag": "diagnostics_channel" },
+                imports: { "#inspect": "inspector" },
             }),
-            "/app/node_modules/diagnostics_channel/index.js": "",
+            "/app/node_modules/inspector/index.js": "",
             "/app/node_modules/test/index.js": "",
         }),
     );
-    for (const id of ["diagnostics_channel", "#diag"]) {
+    for (const id of ["inspector", "#inspect"]) {
         for (const kind of ["import", "require"] as const) {
             const result = resolver.resolveRequest(id, "/app/main.js", kind);
             assert.equal(result.failure, "unsupported-builtin");
@@ -1545,11 +1545,11 @@ test("imports aliases cannot load packages shadowing supported or unsupported bu
     try {
         writeTree(directory, {
             "package.json": JSON.stringify({
-                imports: { "#path": "path", "#diag": "diagnostics_channel" },
+                imports: { "#path": "path", "#inspect": "inspector" },
             }),
             "node_modules/path/index.js": "throw Error('shadowed path');",
-            "node_modules/diagnostics_channel/index.js":
-                "throw Error('shadowed diagnostics_channel');",
+            "node_modules/inspector/index.js":
+                "throw Error('shadowed inspector');",
         });
         const fileName = join(directory, "app.mjs");
         const entry = modulePath(fileName);
@@ -1561,15 +1561,12 @@ test("imports aliases cannot load packages shadowing supported or unsupported bu
         assert.equal(rejected.failure, "invalid-url-scheme");
         assert.match(rejected.reason!, /node:path/);
         for (const kind of ["import", "require"] as const) {
-            const result = resolver.resolveRequest("#diag", entry, kind);
+            const result = resolver.resolveRequest("#inspect", entry, kind);
             assert.equal(result.path, undefined);
             assert.equal(result.failure, "unsupported-builtin");
-            assert.match(
-                result.reason!,
-                /Unsupported builtin 'diagnostics_channel'/,
-            );
+            assert.match(result.reason!, /Unsupported builtin 'inspector'/);
         }
-        for (const name of ["diagnostics_channel", "#diag"]) {
+        for (const name of ["inspector", "#inspect"]) {
             const result = compile(`import "${name}";`, {
                 fileName,
                 module: true,
@@ -1585,6 +1582,37 @@ test("imports aliases cannot load packages shadowing supported or unsupported bu
         removeTemporaryDirectory(directory);
     }
 });
+
+test("diagnostics channels share subscriptions and trace synchronous results", () =>
+    agree(
+        {
+            "node_modules/diagnostics_channel/index.js":
+                "throw Error('shadowed');",
+            "main.cjs": `
+const dc = require("node:diagnostics_channel");
+const ch = require("diagnostics_channel").channel("sample");
+function receive(data, name) { console.log(name, data); }
+dc.subscribe("sample", receive);
+console.log(ch.hasSubscribers, ch === dc.channel("sample"));
+ch.publish(42);
+console.log(ch.unsubscribe(receive), dc.hasSubscribers("sample"));
+const {AsyncLocalStorage} = require("node:async_hooks");
+const store = new AsyncLocalStorage();
+ch.bindStore(store, x => x + 1);
+console.log(ch.runStores(5, function(x) {return store.getStore() + this.n + x;}, {n: 2}, 1));
+console.log(ch.unbindStore(store), store.getStore());
+const trace = dc.tracingChannel("op");
+const handlers = {start: ctx => console.log(ctx.id), end: ctx => console.log(ctx.result)};
+trace.subscribe(handlers);
+console.log(trace.traceSync(n => n + 1, {id: "call"}, null, 7));
+trace.unsubscribe(handlers);
+console.log(trace.hasSubscribers);
+trace.error.subscribe(ctx => console.log("error", ctx.error.message));
+try {trace.traceSync(() => {throw Error("test");});} catch (err) {console.log(err.message);}
+`,
+        },
+        "main.cjs",
+    ));
 
 test("virtual workspace links preserve canonical Windows paths for nested lookup", () => {
     const resolver = new NodeResolver(

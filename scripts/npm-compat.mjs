@@ -51,7 +51,8 @@ export const probes = [
 const json = (path) => JSON.parse(readFileSync(path, "utf8"));
 const pins = json(join(fixture, "package-lock.json")).packages;
 const schemaVersion = 1;
-const fastifyFailure = "Error: Cannot find module 'node:diagnostics_channel'";
+const fastifyFailure =
+    "EvalError: Nona compiles ahead of time: eval and Function need source text known at compile time";
 const packagePaths = {
     "vue-reactivity": ["node_modules/@vue/reactivity"],
     conditions: ["node_modules/nona-dual"],
@@ -73,10 +74,11 @@ function expectedPackages(name) {
 
 function expectation(name) {
     return name === "fastify" &&
-        pins["node_modules/fastify"].version === "5.8.3"
+        pins["node_modules/fastify"].version === "5.8.3" &&
+        pins["node_modules/find-my-way"].version === "9.10.2"
         ? {
               outcome: "unsupported",
-              reason: "Fastify 5.8.3 requires the unimplemented node:diagnostics_channel builtin",
+              reason: "Fastify 5.8.3 uses find-my-way 9.10.2 to generate route matchers with new Function",
           }
         : { outcome: "passed" };
 }
@@ -276,7 +278,7 @@ export function outcome(row, target) {
         row.match === false &&
         row.run?.status === 1 &&
         row.run.stdout === "" &&
-        row.run.stderr?.startsWith(fastifyFailure + "\n") &&
+        row.run.stderr === fastifyFailure + "\n" &&
         row.run.failure === "exit 1: " + row.run.stderr.trim() &&
         row.failure === "run: " + row.run.failure
     )
