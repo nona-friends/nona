@@ -76,6 +76,14 @@ test("application fragments restore labels, literals, sources, caches, GC maps a
             assert.deepEqual(warm, cold);
             assert.deepEqual(warm, image(source, { target, gcStress: true }));
             assert.deepEqual(events, ["miss", "memory"]);
+            const replay = image(source, {
+                ...options,
+                frontendCache: { ...cache, freshReader: cache.store.get },
+            });
+            assert.deepEqual(replay, cold);
+            assert.ok(
+                cache.store.statistics()["emitted-fragments"].hits > after.hits,
+            );
             if (
                 (process.platform === "win32" && target === "win32-x64") ||
                 (process.platform === "linux" && target === "linux-x64")
