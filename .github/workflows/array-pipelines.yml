@@ -15,11 +15,10 @@ permissions:
     contents: read
 concurrency:
     group: array-pipelines-${{ github.event.pull_request.number || github.ref }}
-    cancel-in-progress: false
+    cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
     native:
         strategy:
-            max-parallel: 1
             fail-fast: false
             matrix:
                 os: [ubuntu-24.04, windows-latest]
