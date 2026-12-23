@@ -12,7 +12,7 @@ import { linkPe } from "../dist/src/backend/pe/writer.js";
 import { linkLinux } from "../dist/src/backend/linux/index.js";
 import { requireHostTarget } from "../dist/src/target.js";
 import { RuntimeBuilder } from "../dist/src/runtime/abi.js";
-import * as propertyCache from "../dist/src/runtime/property-cache.js";
+import * as cacheLayout from "../dist/src/runtime/read-cache-layout.js";
 import { textSize } from "./calls/image-size.mjs";
 import { prependFunctionBuiltin } from "../dist/src/runtime/function-builtin.js";
 import {
@@ -27,7 +27,7 @@ const smoke = args.includes("--smoke");
 const diagnostics = args.includes("--diagnostics");
 // The hosted comparison copies this driver to the pre-transition compiler.
 const baseline = args.includes("--baseline");
-if (baseline !== (propertyCache.fieldCacheEvents === undefined))
+if (baseline !== (cacheLayout.fieldCacheEvents === undefined))
     throw new Error(
         "--baseline requires the pre-transition compiler and vice versa",
     );
@@ -179,7 +179,7 @@ function build(source, fileName) {
 // in these fixtures execute exactly once per public field per construction.
 function transitionCounts(fixture, stderr) {
     const counts = Object.fromEntries(
-        propertyCache.fieldCacheEvents.map((e) => [e, 0]),
+        cacheLayout.fieldCacheEvents.map((e) => [e, 0]),
     );
     for (const line of stderr.split(/\r?\n/)) {
         const match = /^\s*(\d+)\s+ic fc\.\d+ .* (\w+)$/.exec(line);
