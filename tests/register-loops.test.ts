@@ -44,7 +44,18 @@ function target(p) { "use strict"; return 1 + (p === undefined ? 0 : p); }
 let check = 0;
 for (let i = 0; i < 1000; i++) check += target(${args});
 console.log(check, target(), target(-1));`;
-        const body = registerCopy(source, "js.main");
+        // Keep the benchmark's global bindings and timing calls: removing
+        // them changes register allocation and can hide the regression.
+        const benchmark = `function target(p0) { "use strict"; return 1 + (p0 === undefined ? 0 : p0); }
+function other(p0) { "use strict"; return 1 + (p0 === undefined ? 0 : p0); }
+const callee = process.env.CALL_TARGET === "other" ? other : target;
+const iterations = 1000000;
+let check = 0;
+const start = performance.now();
+for (let i = 0; i < iterations; i++) check += target(${args});
+const elapsedMs = performance.now() - start;
+console.log(JSON.stringify({ iterations, elapsedMs, check }));`;
+        const body = registerCopy(benchmark, "js.main");
         assert.match(body, /callbench\.guard\.hit/);
         assert.doesNotMatch(body, /mov r13, r12[\s\S]*mov r12, r13/);
         const native = runOnHost(source, { gcStress: true });
