@@ -36,7 +36,7 @@ jobs:
             - run: npm ci
             - run: npm run format:check
             - run: npm run build
-            - run: node --test --test-concurrency=1 tests/ci-hosted.test.mjs dist/tests/ci-changes.test.js dist/tests/run-shard.test.js dist/tests/pick-runner.test.js dist/tests/suites.test.js
+            - run: node --test --test-concurrency=1 tests/ci-hosted.test.mjs tests/ci-throughput.test.mjs dist/tests/ci-changes.test.js dist/tests/run-shard.test.js dist/tests/pick-runner.test.js dist/tests/suites.test.js
             - name: X11 input and clipboard smoke with GC stress
               if: fromJSON(steps.select.outputs.routes)['gui-desktop']
               run: |

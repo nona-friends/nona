@@ -4,6 +4,10 @@
 
 - Add sequential HTTP application benchmarks across Nona, Node.js, Bun and Deno, with complete response validation, latency distributions, resource observations, failure-preserving artifacts and hosted PostgreSQL measurements ([#728](https://github.com/nona-friends/nona/issues/728)).
 
+- Run independent hosted OS checks concurrently, split Promise Test262, native
+  builtins and Linux HTTP Agent tests, and cancel superseded PR validation work
+  ([#807](https://github.com/nona-friends/nona/issues/807)).
+
 - Enforce HTTP server header and complete-request reception deadlines with
   Node 26 defaults, independent disabling, keep-alive/pipeline resets and
   `ERR_HTTP_REQUEST_TIMEOUT`/408 handling. Retire completed receptions and
