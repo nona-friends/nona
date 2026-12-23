@@ -749,10 +749,19 @@ Unsupported patterns retain the general matcher and its Pike fallback.
 
 Retained public results must remain stable across later calls,
 collection and input/`lastIndex` coercion that reenters `exec`. Private buffer reuse
-must preserve these independently observable values. The explicit native
-GC-stress [capture oracles](../tests/regexp-exec-captures.test.ts) check these
-ownership boundaries on the host target. They do not specify named index-pair
-identity (#742), cache eviction policy (#744), or a measured performance gain.
+must preserve these independently observable values. For `d`, VM result
+materialization allocates one fresh pair for the whole match and each
+participating capture. `indices.groups[name]` references that capture's numbered
+pair, so mutations through either property are visible through the other.
+Distinct captures have independent pairs even when their bounds coincide, and
+later matches allocate fresh pairs. Unmatched named captures have an own property
+with value `undefined`. If a name is repeated in disjoint alternatives, its
+property refers to the participating capture's pair, or is `undefined` when
+neither participates. The same ownership rules apply to the scalar digit-capture
+path and matches yielded by `matchAll`.
+The native GC-stress [capture oracles](../tests/regexp-exec-captures.test.ts) and
+[indices oracles](../tests/regexp-match-indices.test.ts) check these guarantees
+on the host target (#742).
 The [ordinary-source VM checks](../tests/regexp-vm.test.ts) also compare specialized
 execution with Node and a forced general matcher, and verify that eligible public
 calls avoid VM preparation and capture-bound buffers. Hosted performance acceptance

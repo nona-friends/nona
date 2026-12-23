@@ -2237,18 +2237,17 @@
   // and a groups object (or undefined).
   function indices(result,compiled,matched){
     if(!compiled.hasIndices)return;
-    /*@@DIAGNOSTICS{*/diagnosticCounts.indexPairs++;for(var pair=1;pair<=compiled.groups;pair++)if(matched.captures===undefined||matched.captures[pair*2]!==NONE)diagnosticCounts.indexPairs++;for(var namedPair=0;namedPair<compiled.names.length;namedPair++)if(matched.captures===undefined||matched.captures[compiled.names[namedPair].index*2]!==NONE)diagnosticCounts.indexPairs++;/*}@@DIAGNOSTICS*/
     var captures=matched.captures,pairs=[],groups=undefined;
     append(pairs,[matched.start,matched.end]);
     if(captures===undefined)append(pairs,[matched.captureStart,matched.captureEnd]);
     else for(var i=1;i<=compiled.groups;i++)append(pairs,captures[i*2]===4294967295?undefined:[captures[i*2],captures[i*2+1]]);
+    /*@@DIAGNOSTICS{*/for(var pairIndex=0;pairIndex<pairs.length;pairIndex++)if(pairs[pairIndex]!==undefined)diagnosticCounts.indexPairs++;/*}@@DIAGNOSTICS*/
     if(compiled.names.length){
       groups=Object.create(null);
       for(var i=0;i<compiled.names.length;i++){
-        var at=compiled.names[i].index*2;
-        // A repeated name keeps the pair of the group that participated.
-        if(captures===undefined)groups[compiled.names[i].name]=[matched.captureStart,matched.captureEnd];
-        else if(captures[at]!==4294967295)groups[compiled.names[i].name]=[captures[at],captures[at+1]];
+        var pair=pairs[compiled.names[i].index];
+        // Share the numbered pair of the participating group, including repeated names.
+        if(pair!==undefined)groups[compiled.names[i].name]=pair;
         else if(!(compiled.names[i].name in groups))groups[compiled.names[i].name]=undefined
       }
     }
