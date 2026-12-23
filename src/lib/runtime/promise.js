@@ -1344,44 +1344,6 @@ var __nonaPromiseDrainJobs = (function () {
         record.status = 2;
     }
     __nonaRegexpVm.evaluateModule = evaluateModule;
-    // Link errors anywhere in the static graph of an imported module.
-    function linkError(index, seen, requiring) {
-        if (seen[index]) return undefined;
-        seen[index] = true;
-        var record = moduleTable[index];
-        // A require(esm) graph may contain ordinary ESM cycles, but it
-        // cannot reach back into a module already evaluating on this stack.
-        if (requiring && record.status === 1) {
-            var cycle = new Error(
-                "Cannot require() ES Module " + record.path + " in a cycle.",
-            );
-            cycle.code = "ERR_REQUIRE_CYCLE_MODULE";
-            throw cycle;
-        }
-        if (record.linkError !== undefined) {
-            // Syntax/link errors are strings. Deferred resolution failures
-            // carry [code, message] and throw before any module body runs.
-            if (typeof record.linkError === "string") return record.linkError;
-            var missing = new Error(record.linkError[1]);
-            missing.code = record.linkError[0];
-            throw missing;
-        }
-        // A require() can start a CommonJS factory before its ESM facade
-        // runs. Check that factory during linking, before any sibling body.
-        if (requiring && record.status === 0) {
-            var factoryIndex = record.resolved[record.path + "?commonjs"];
-            if (factoryIndex !== undefined) {
-                var factory = moduleTable[factoryIndex];
-                if (factory.status === 2 && !factory.failed)
-                    factory.namespace.default.checkImport();
-            }
-        }
-        for (var i = 0; i < record.requests.length; i++) {
-            var error = linkError(record.requests[i], seen, requiring);
-            if (error !== undefined) return error;
-        }
-        return undefined;
-    }
     __nonaRegexpVm.getBuiltinModule = function (id) {
         if (typeof id !== "string") {
             var error = new TypeError('The "id" argument must be a string');
@@ -1390,7 +1352,10 @@ var __nonaPromiseDrainJobs = (function () {
         }
         if (!hasOwn.call(builtinModules, id)) return undefined;
         var index = builtinModules[id],
-            failure = linkError(index, objectCreate(null));
+            failure = __nonaRegexpVm.moduleCore.linkError(
+                index,
+                objectCreate(null),
+            );
         if (failure !== undefined) throw new SyntaxError(failure);
         // Process already has a private lazy factory. Its CommonJS default does
         // not require allocating the ESM namespace's individual export getters.
@@ -1413,7 +1378,6 @@ var __nonaPromiseDrainJobs = (function () {
         builtins: builtinModules,
         evaluate: evaluateModule,
         instantiate: instantiateModule,
-        linkError: linkError,
         newPromise: newPromise,
         promiseGet: promiseGet,
         enqueue: enqueueCallback,

@@ -62,13 +62,13 @@ test("folded builtin access selects the actual process runtime and usage resets"
         false,
     );
 });
-function boundary() {
+function boundary(withRecords = true) {
     const context = createContext({ __nonaRegexpVm: {} });
     runInContext(
         'Function.prototype.__nonaMarkNativeInternal=function(){};Function.prototype.__nonaMarkPromiseInternal=function(){};Function.prototype.__nonaProxyCreateInternal=function(target,handler){return new Proxy(target,handler)};__nonaRegexpVm.isConstructor=function(value){return typeof value==="function"};__nonaRegexpVm.AggregateError=AggregateError;' +
             promisePreludeSource.replace("__NONA_FAIL_ON_UNHANDLED__", "true") +
             // Module records are a separate part since #278.
-            moduleRecordsPreludeSource,
+            (withRecords ? moduleRecordsPreludeSource : ""),
         context,
     );
     return context;
@@ -510,6 +510,31 @@ for (const target of supportedNativeTargets)
         assert.ok(supported.includes("nona:ffi"));
         assert.ok(supported.includes("node:process"));
     });
+
+test("module graph checks load only with module records", () => {
+    const context = boundary(false);
+    assert.equal(
+        runInContext('__nonaRegexpVm.getBuiltinModule("missing")', context),
+        undefined,
+    );
+    assert.equal(
+        runInContext("__nonaRegexpVm.moduleCore.linkError", context),
+        undefined,
+    );
+    runInContext(moduleRecordsPreludeSource, context);
+    runInContext(
+        '__nonaRegexpVm.registerModule(0,"a",function(){},[1],{},[],[]);' +
+            '__nonaRegexpVm.registerModule(1,"b",function(){},[0],{},[],[]);',
+        context,
+    );
+    const check =
+        "__nonaRegexpVm.moduleCore.linkError(0,Object.create(null),true)";
+    assert.equal(runInContext(check, context), undefined);
+    runInContext("__nonaRegexpVm.moduleCore.table[1].status=1", context);
+    assert.throws(() => runInContext(check, context), {
+        code: "ERR_REQUIRE_CYCLE_MODULE",
+    });
+});
 
 test("Nona-only providers without a default return their real namespace and linking errors precede evaluation", () => {
     const context = boundary();
