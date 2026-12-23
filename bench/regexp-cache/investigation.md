@@ -2,12 +2,47 @@
 
 ## Decision for [#744](https://github.com/nona-friends/nona/issues/744)
 
-Keep clear-all and the last-pair shortcut. Protection saves some compilations
-on synthetic traces, but those traces alone cannot establish a gain on the
-original fixtures. The hosted comparison, Linux and Windows GC-stress results
-and PR checks are **pending**. There is no measured conclusion yet about
-representative performance or memory. The current compiler has no eviction
-selector. The benchmark preserves the candidate independently.
+Keep clear-all and the last-pair shortcut. Neither policy recompiled a
+pattern on any of the three original fixtures. No fixture reached the
+required 5% reduction in median time or eight wins in ten rounds. The
+compiler keeps the existing policy. The benchmark preserves the candidate
+independently.
+
+## Hosted results
+
+[Run 50679604534](https://github.com/nona-friends/nona/actions/runs/50679604534)
+used driver `c7fe2531`, baseline `4fdcedcc` and candidate `305c780e`.
+The driver, experiment and VM source files were unchanged at PR revision
+`96a94841`. The run measures the pinned compilers. Check the current PR
+separately before merging.
+
+Median process time in milliseconds over ten measured rounds per runtime,
+excluding one warm-up. Wins count faster protected rounds against baseline.
+
+| Fixture  | Baseline | Protected |   Node | Wins |     Check |
+| -------- | -------: | --------: | -----: | ---: | --------: |
+| Lodash   |  2672.40 |   2629.45 | 270.00 | 7/10 |   1808687 |
+| Marked   |  1477.20 |   1490.20 |  81.25 | 6/10 |     56560 |
+| log-scan |   702.90 |    708.25 | 251.95 | 5/10 | 124766569 |
+
+Median peak RSS in MiB and additional bytes retained by the candidate.
+The two retention controls produced equal deltas on each fixture. Miss
+counts were identical across policies and neither policy cleared the cache.
+
+| Fixture  | RSS baseline | RSS protected | Cache delta | With search delta | Misses |
+| -------- | -----------: | ------------: | ----------: | ----------------: | -----: |
+| Lodash   |       146.23 |        146.38 |      +26280 |            +26280 |     47 |
+| Marked   |        39.63 |         39.57 |       +5584 |             +5584 |    116 |
+| log-scan |       193.28 |        193.29 |        +160 |              +160 |      2 |
+
+The [profile archive](https://github.com/nona-friends/nona/actions/runs/50679604534/artifacts/17387538352)
+has SHA-256 `05c5ce83a56c4316f337578bce9b83ac667bd27bc7103c0ab23bacb37eeb2759`.
+All 2475 timing checksums matched across three original fixtures and 72
+synthetic cases. The 150 counter and 378 memory records completed without
+timeouts or failed exits. The profile passed 11 tests.
+[Linux](https://github.com/nona-friends/nona/actions/runs/50679604534/job/156381932004)
+and [Windows](https://github.com/nona-friends/nona/actions/runs/50679604534/job/156381932249)
+each passed the four focused tests and 155 regression tests without skips.
 
 ## Criteria fixed before the hosted comparison
 
