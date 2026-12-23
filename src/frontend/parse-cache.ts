@@ -11,6 +11,8 @@ import type {
 /** Supplied by the embedding host; independent of runtime-base caching. */
 export interface FrontendCache {
     store: StageCache;
+    /** Only this exact reader returns an independently decoded graph on every hit. */
+    freshReader?: StageCache["get"];
     compiler: CompilerFingerprint;
     /** Stable content hash, supplied by the host (sourceContentHash on Node). */
     hash(source: string): string;

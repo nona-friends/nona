@@ -18,6 +18,7 @@ import type { FrontendCache } from "../src/frontend/parse-cache.js";
 import { cloneFrontendValue } from "../src/frontend/parse-cache.js";
 import type { FunctionIR, ModuleIR } from "../src/ir/model.js";
 import { validFunctionIR } from "../src/ir/validate-cache.js";
+import { cachedOptimization } from "../src/ir/stage-cache.js";
 import { requireHostTarget } from "../src/target.js";
 
 const compiler = { version: "test", build: "incremental-ir-test" };
@@ -292,6 +293,37 @@ test("condition changes refresh optimized consumers and retain unrelated stage r
         assert.ok(
             dev.stats.lowering.hits > 0 && dev.stats.optimization.hits > 0,
         );
+    }));
+
+test("fresh disk IR hits transfer ownership only for the designated reader", () =>
+    fixture((_root, cache) => {
+        const fn = compileToIR("console.log(42)").functions[0]!;
+        let decoded: unknown;
+        const store: StageCache = {
+            ...cache.store,
+            get(request, validate) {
+                const found = cache.store.get(request, validate);
+                if (found.status === "hit") decoded = found.value;
+                return found;
+            },
+        };
+        const run = (reader: StageCache) =>
+            cachedOptimization(
+                { ...cache, store: reader, freshReader: store.get },
+                { target: requireHostTarget(), runtimeABI: "test" },
+                fn,
+                [],
+                () => fn,
+            );
+        run(store);
+        const hit = run(store);
+        assert.equal(hit, decoded);
+        hit.blocks.length = 0;
+        assert.deepEqual(run(store), fn);
+        const wrapper: StageCache = { ...store, get: store.get.bind(store) };
+        const copied = run(wrapper);
+        assert.notEqual(copied, decoded);
+        assert.deepEqual(copied, fn);
     }));
 
 test("IR payload validation rejects malformed graphs and never shares mutable cache data", () =>

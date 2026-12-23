@@ -269,6 +269,7 @@ export function main(args: string[]): number {
         const frontendCache = stages.supported
             ? {
                   store: stages,
+                  freshReader: stages.get,
                   compiler: {
                       version: nonaVersion,
                       // An empty build cannot form a persistent key.
