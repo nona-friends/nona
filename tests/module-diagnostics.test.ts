@@ -145,6 +145,7 @@ test("nested resolution failures keep package identity and the original specifie
                 "invalid-config",
                 /Invalid package configuration.*bad\/package.json/,
             ],
+            ["nona:win32", "unavailable-builtin", /Unsupported builtin/],
             [
                 "nona:win32/settings",
                 "unavailable-builtin",
@@ -164,9 +165,11 @@ test("nested resolution failures keep package identity and the original specifie
             const d = result.diagnostics[0]!;
             assert.equal(
                 d.code,
-                failure === "unavailable-builtin"
-                    ? "E_HOST_MODULE"
-                    : "E_MODULE",
+                id === "nona:win32"
+                    ? "E_FFI_TARGET"
+                    : failure === "unavailable-builtin"
+                      ? "E_HOST_MODULE"
+                      : "E_MODULE",
                 d.message,
             );
             assert.equal(d.file, nested);

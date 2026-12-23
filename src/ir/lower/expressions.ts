@@ -114,10 +114,9 @@ export abstract class ExpressionLowerer extends ControlLowerer {
                         ? this.moduleIndex
                         : -1),
             );
-        return this.preludeCall(
-            e.requireSync ? "requireModule" : "dynamicImport",
-            [specifier, referrer],
-        );
+        const args = [specifier, referrer];
+        if (e.requireSync) args.push(this.constant(true));
+        return this.preludeCall("dynamicImport", args);
     }
     protected lowerRegExpLiteral(e: A.RegExpLiteral): number {
         const dest = this.slot(),

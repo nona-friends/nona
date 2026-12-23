@@ -1003,9 +1003,12 @@ export function loadModuleGraph(
         const reason = resolutionMessage(result);
         const diagnostic: Diagnostic = {
             code:
-                result.failure === "unavailable-builtin"
-                    ? "E_HOST_MODULE"
-                    : "E_MODULE",
+                result.failure === "unavailable-builtin" &&
+                specifier === "nona:win32"
+                    ? "E_FFI_TARGET"
+                    : result.failure === "unavailable-builtin"
+                      ? "E_HOST_MODULE"
+                      : "E_MODULE",
             file: path,
             span: span ?? staticImporter!.ast.span,
             message:

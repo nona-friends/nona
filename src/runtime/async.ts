@@ -19,7 +19,6 @@ export const preludeHelpers = [
     "createNamespace",
     "registerModule",
     "evaluateModule",
-    "requireModule",
     "dynamicImport",
     "registerScript",
     "staticMethodKey",

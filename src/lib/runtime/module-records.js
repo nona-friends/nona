@@ -231,18 +231,6 @@
         }
         return "/" + parts.join("/");
     }
-    // Generated getters only. The require table rejects graphs with top-level
-    // await before reaching here. Share evaluation and the namespace with import().
-    __nonaRegexpVm.requireModule = function (specifier, referrer) {
-        var index = moduleTable[referrer].resolved[specifier],
-            record = moduleTable[index];
-        if (record.status !== 2) {
-            var failure = graphLinkError(index, objectCreate(null), true);
-            if (failure !== undefined) throw new SyntaxError(failure);
-        }
-        evaluateModule(index);
-        return record.namespace;
-    };
     // Replaced by the asynchronous module evaluation (top-level-await.js).
     core.evaluateImport = function (target, promise) {
         try {
@@ -253,7 +241,21 @@
         }
         resolvePromise(promise, moduleTable[target].namespace);
     };
-    __nonaRegexpVm.dynamicImport = function (specifier, referrer) {
+    __nonaRegexpVm.dynamicImport = function (specifier, referrer, requireSync) {
+        // Use one entry point so ESM-only programs do not allocate a second
+        // function at startup. Only generated require getters pass this flag.
+        if (requireSync) {
+            // The require table rejects graphs with top-level await before
+            // reaching here. Share evaluation and the namespace with import().
+            var index = moduleTable[referrer].resolved[specifier],
+                record = moduleTable[index];
+            if (record.status !== 2) {
+                var failure = graphLinkError(index, objectCreate(null), true);
+                if (failure !== undefined) throw new SyntaxError(failure);
+            }
+            evaluateModule(index);
+            return record.namespace;
+        }
         var promise = newPromise();
         try {
             if (typeof specifier === "symbol")
