@@ -189,9 +189,13 @@ export function emitTypedElementGet(
     );
     a.cmp("r9", 9);
     a.jcc("ne", other);
-    a.shl("rax", 3);
-    a.add("r11", "rax");
-    a.movsd("xmm0", { base: "r11" });
+    function indexed(scale: 1 | 4 | 8): Mem {
+        if (a.scaledIndex) return { base: "r11", raxScale: scale };
+        if (scale !== 1) a.shl("rax", scale === 8 ? 3 : 2);
+        a.add("r11", "rax");
+        return { base: "r11" };
+    }
+    a.movsd("xmm0", indexed(8));
     a.label(number);
     if (target) a.movsd(target, "xmm0");
     else {
@@ -206,22 +210,17 @@ export function emitTypedElementGet(
         const word = a.unique("elementWord");
         a.cmp("r9", 8);
         a.jcc("ne", word);
-        a.shl("rax", 2);
-        a.add("r11", "rax");
-        a.cvtss2sd("xmm0", { base: "r11" });
+        a.cvtss2sd("xmm0", indexed(4));
         a.jmp(number);
         a.label(word);
         a.cmp("r9", 7);
         a.jcc("ne", uint8);
-        a.shl("rax", 2);
-        a.add("r11", "rax");
-        a.loadSigned32("rax", { base: "r11" });
+        a.loadSigned32("rax", indexed(4));
         a.jmp(integer);
         a.label(uint8);
         a.cmp("r9", 1);
         a.jcc("ne", slow);
-        a.add("r11", "rax");
-        a.load("rax", { base: "r11" }, 8);
+        a.load("rax", indexed(1), 8);
         a.label(integer);
         a.cvtsi2sd("xmm0", "rax");
         a.jmp(number);

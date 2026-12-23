@@ -32,6 +32,7 @@ export const arm64Registers: Readonly<Record<Reg, number>> = Object.freeze({
 });
 
 export class Arm64Assembler extends Assembler {
+    override readonly scaledIndex = false;
     private instructionFixups: Fixup[] = [];
     private nativeCalls: { offset: number; number: number }[] = [];
     constructor(

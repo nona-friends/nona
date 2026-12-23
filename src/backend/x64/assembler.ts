@@ -76,6 +76,7 @@ const unlisted = new Set([
     "listInstructions",
 ]);
 export class Assembler {
+    readonly scaledIndex: boolean = true;
     /** Diagnostic-only producer ID; absent in ordinary builds. */
     allocationProfileSite?: () => number;
     private bytes: number[] = [];
@@ -224,8 +225,14 @@ export class Assembler {
             checkedRel32(d);
             const mod =
                 d === 0 && (b & 7) !== 5 ? 0 : d >= -128 && d <= 127 ? 1 : 2;
-            tail = [(mod << 6) | ((r & 7) << 3) | (b & 7)];
-            if ((b & 7) === 4) tail.push(0x24);
+            const scale = rm.raxScale;
+            tail = [(mod << 6) | ((r & 7) << 3) | (scale ? 4 : b & 7)];
+            if (scale) {
+                // SIB index 000 selects RAX. REX.B extends the base.
+                const shift =
+                    scale === 8 ? 3 : scale === 4 ? 2 : scale === 2 ? 1 : 0;
+                tail.push((shift << 6) | (b & 7));
+            } else if ((b & 7) === 4) tail.push(0x24);
             if (mod === 1) tail.push(...little(d, 1));
             if (mod === 2) tail.push(...little(d, 4));
         }

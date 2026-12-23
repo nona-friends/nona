@@ -48,7 +48,8 @@ export const packedOpcodes = {
     vdivpd: [1, 0x5e],
 } as const;
 export type Mem =
-    { base: Reg; disp?: number } | { rip: string; addend?: number };
+    | { base: Reg; disp?: number; raxScale?: 1 | 2 | 4 | 8 }
+    | { rip: string; addend?: number };
 export type Condition =
     | "e"
     | "ne"
