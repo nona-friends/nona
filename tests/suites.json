@@ -85,6 +85,7 @@
             "description": "Native targets, object formats and arm64 emission (Linux regression job).",
             "files": [
                 "x64",
+                "scaled-index",
                 "base-cache",
                 "native-targets",
                 "machine-context",
