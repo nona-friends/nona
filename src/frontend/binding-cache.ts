@@ -174,7 +174,10 @@ export function reuseModuleBinding(
             b.kind === "globalProperty" ? { ...b } : { ...b, index: -1 },
         ]),
     );
-    if (!cache) return { local: analyze(externals), identity: "" };
+    if (!cache || cache.store.enabled === false) {
+        cache?.store.bypass?.("binding", "disabled");
+        return { local: analyze(externals), identity: "" };
+    }
     const syntax = cache.hash(
         encodeStageValue({
             ast: record.ast,
@@ -217,6 +220,7 @@ export function bindingMetadata(
     locals: string[],
     cache: FrontendCache,
 ): void {
+    if (cache.store.enabled === false) return;
     const sources = modules.map((m) => cache.hash(m.record.ast.source ?? ""));
     const own = modules.map((m, index): DependencyManifest["entries"] => [
         { kind: "source", identity: m.record.path, hash: sources[index]! },

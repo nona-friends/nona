@@ -123,7 +123,9 @@ export function lower(
         id: string,
         run: (allocation: typeof templateCaches) => FunctionIR,
     ) => {
-        if (options.cache && !contexts.has(owner))
+        if (options.cache?.store.enabled === false)
+            options.cache.store.bypass?.("lowering", "disabled");
+        else if (options.cache && !contexts.has(owner))
             contexts.set(owner, loweringContext(bound, owner, options.cache));
         return cachedLowering(
             options.cache,

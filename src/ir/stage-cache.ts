@@ -250,6 +250,10 @@ export function cachedOptimization<T extends FunctionIR | ModuleIR>(
     produce: () => T,
 ): T {
     if (!cache || !identity) return produce();
+    if (cache.store.enabled === false) {
+        cache.store.bypass?.("optimization", "disabled");
+        return produce();
+    }
     const request: StageRequest<"optimization"> = {
         stage: "optimization",
         compiler: cache.compiler,

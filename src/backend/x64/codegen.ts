@@ -616,6 +616,11 @@ function generateImage(
             emit();
             return;
         }
+        if (cache.store.enabled === false) {
+            cache.store.bypass?.("emitted-fragments", "disabled");
+            emit();
+            return;
+        }
         if (emissionContext === undefined)
             emissionContext = cache.hash(
                 encodeStageValue({

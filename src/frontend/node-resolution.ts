@@ -186,7 +186,11 @@ export class NodeResolver {
         let cached = this.packages.get(path);
         if (cached === undefined) {
             const text = this.fs.read(path);
-            if (this.cache && this.fs.cacheIdentity)
+            if (
+                this.cache &&
+                this.cache.store.enabled !== false &&
+                this.fs.cacheIdentity
+            )
                 this.packageHashes.set(
                     path,
                     text === undefined ? null : this.cache.hash(text),
@@ -247,7 +251,9 @@ export class NodeResolver {
         referrer: string,
         kind: ResolutionKind,
     ): string | undefined {
-        if (this.cache && this.fs.cacheIdentity) {
+        if (this.cache?.store.enabled === false && this.fs.cacheIdentity)
+            this.cache.store.bypass?.("resolution", "disabled");
+        else if (this.cache && this.fs.cacheIdentity) {
             const request = {
                 stage: "resolution" as const,
                 compiler: this.cache.compiler,

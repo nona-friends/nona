@@ -138,6 +138,7 @@ export function fileStageCache(
     }
 
     return {
+        enabled,
         entryPath,
         bypass(stage, reason) {
             const stats = statistics[stage];

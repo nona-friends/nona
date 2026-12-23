@@ -115,6 +115,8 @@ export type CacheLookup<T> =
     | { status: "miss" | "bypass"; key: string; reason: InvalidationReason };
 
 export interface StageCache {
+    /** Explicitly disabled stores can skip constructing stage keys altogether. */
+    readonly enabled?: boolean;
     /** Optional diagnostics for configurations whose side effects cannot be replayed. */
     bypass?(stage: CacheStage, reason: InvalidationReason): void;
     get<T>(
