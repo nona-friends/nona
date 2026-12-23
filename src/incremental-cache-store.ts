@@ -87,13 +87,10 @@ export function fileStageCache(
             },
         ]),
     ) as Record<CacheStage, StageStatistics>;
+    const pathForKey = (stage: CacheStage, key: string) =>
+        join(directory, stage, key + ".entry", "entry.json");
     const entryPath = (request: StageRequest) =>
-        join(
-            directory,
-            request.stage,
-            stageCacheKey(request) + ".entry",
-            "entry.json",
-        );
+        pathForKey(request.stage, stageCacheKey(request));
     let cleanupOffset = 0;
 
     function readEntry(
@@ -154,6 +151,7 @@ export function fileStageCache(
         ): CacheLookup<T> {
             const descriptor = stageDescriptor(request),
                 key = sourceContentHash(descriptor),
+                path = pathForKey(request.stage, key),
                 stats = statistics[request.stage];
             const miss = (reason: InvalidationReason): CacheLookup<T> => {
                 if (
@@ -167,8 +165,8 @@ export function fileStageCache(
                     // A concurrent cleanup/republication may turn this into an extra
                     // miss, but can never expose a partial or mismatched payload.
                     try {
-                        unlinkSync(entryPath(request));
-                        rmdirSync(dirname(entryPath(request)));
+                        unlinkSync(path);
+                        rmdirSync(dirname(path));
                     } catch {
                         /* best effort */
                     }
@@ -187,7 +185,7 @@ export function fileStageCache(
                 };
             };
             if (!enabled) return miss("disabled");
-            const read = readEntry(entryPath(request), stats);
+            const read = readEntry(path, stats);
             if ("reason" in read) return miss(read.reason);
             try {
                 const entry = JSON.parse(read.data);
@@ -228,12 +226,11 @@ export function fileStageCache(
         },
         set(request, value) {
             if (!enabled) return false;
-            const target = dirname(entryPath(request)),
+            const descriptor = stageDescriptor(request),
+                key = sourceContentHash(descriptor),
+                target = dirname(pathForKey(request.stage, key)),
                 parent = join(directory, request.stage),
-                temporary = join(
-                    parent,
-                    stageCacheKey(request) + "." + randomUUID() + ".tmp",
-                );
+                temporary = join(parent, key + "." + randomUUID() + ".tmp");
             let fd: number | undefined;
             try {
                 const payload = encodeStageValue(value);
@@ -241,7 +238,7 @@ export function fileStageCache(
                     magic: "NONASTAGE",
                     storage: storageSchema,
                     schema: stageSchemas[request.stage],
-                    descriptor: stageDescriptor(request),
+                    descriptor,
                     digest: sourceContentHash(payload),
                     payload,
                 });
