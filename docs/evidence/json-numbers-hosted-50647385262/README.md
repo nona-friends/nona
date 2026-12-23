@@ -133,10 +133,15 @@ this documentation/evidence commit. This diagnostic run does not replace the
 PR's required CI/platform/GC-stress checks.
 
 Local integration validation passed `npm run format:check`,
-`npm run check:doc-links` (2,425 links in 340 documents), `git diff --check`,
+`npm run check:doc-links` (2,425 links in 340 documents),
 archive SHA-256/CRC and receipt-hash verification, raw-row/report recomputation,
-and native/Node receipt output comparisons. These checks ran sequentially;
-native differential suites and repeated measurements remained hosted.
+and native/Node receipt output comparisons. These checks ran sequentially.
+Native differential suites and repeated measurements ran on hosted runners.
+
+`git diff --check 7504ec7a...059b375f` reported 16 trailing-whitespace
+lines in this directory's `job-log.txt` and one in
+`docs/evidence/json-numbers-smoke/source.patch`. Excluding only those two
+raw files, the check passed. Both files retain their original bytes.
 
 The existing harness claim is preserved. The issue readback showed
 `enhancement`, `blocked`, `nona-agent`, `nona-agent:wip`, and milestone `v0.43.0`;
