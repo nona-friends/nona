@@ -462,6 +462,30 @@ class Gate(unittest.TestCase):
                     with self.assertRaisesRegex(ValueError, "unexpected native dispatch"):
                         compare.suite_trace(out, row, build, replay=True)
 
+    def test_fft_trace_timeout_preserves_partial_evidence_without_passing(self):
+        self.assertEqual(compare.trace_timeout(1300002), 900)
+        self.assertEqual(compare.trace_timeout(163844), 300)
+        self.assertEqual(compare.trace_timeout(10000), compare.TIMEOUT)
+        with tempfile.TemporaryDirectory(dir=compare.ROOT) as folder:
+            out = Path(folder)
+            row = fixture("fft")
+            build = {"emission": {"breakpoints": SUITE_POINTS}}
+            error = subprocess.TimeoutExpired(["gdb", "x" * 300], 2700,
+                                              output=b"partial", stderr=b"interrupted")
+            with patch("compare.subprocess.run", side_effect=error) as run:
+                with self.assertRaises(subprocess.TimeoutExpired):
+                    compare.suite_trace(out, row, build)
+            self.assertEqual(run.call_args.kwargs["timeout"], 2700)
+            trace = row["trace"]
+            self.assertEqual(trace["expected_stops"], 3670019)
+            self.assertEqual(trace["stdout"], "partial")
+            self.assertEqual(trace["stderr"], "interrupted")
+            self.assertTrue(trace["timed_out"])
+            self.assertNotIn("verified", trace)
+            self.assertIn("2700 seconds", compare.diagnostic(error)[:240])
+            with self.assertRaisesRegex(ValueError, "invalid suite trace"):
+                compare.suite_trace(out, row, build, replay=True)
+
     def test_packed_scalar_iterations_are_exact_even_with_a_completed_prefix(self):
         with tempfile.TemporaryDirectory(dir=compare.ROOT) as folder, \
                 patch("compare.subprocess.run", side_effect=compile_stub):

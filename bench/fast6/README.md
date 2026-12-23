@@ -127,9 +127,13 @@ Separate rejection addresses distinguish
 outer guard, register entry, endpoint or CPU, layout and stride failures
 from the scalar remainder after a successful prefix. A single hit suffices
 to reject a forbidden path or confirm a non-packed body or record operation.
-The debugger gets five minutes above 10,000 expected stops and fifteen
-minutes above 500,000. Timed samples keep their original timeout and run
-without GDB.
+The debugger gets five minutes above 10,000 expected stops, fifteen minutes
+above 500,000 and 45 minutes above 1,500,000. Timed samples keep their
+30-second timeout and run without GDB. The entire comparison still has 90 minutes.
+The [hosted run on ab06b949](https://github.com/nona-friends/nona/actions/runs/51148357247)
+recorded 49 verified dispatch traces. FFT timed out after 900 seconds with
+3,670,019 expected stops. None of the 50 measured rows met both 1.5× limits.
+A complete trace alone cannot correct that performance failure.
 Each row retains the command, required events, expected counts, output and
 exit code in `trace`. Replay checks them against the suite map,
 `<algorithm>.gdb.txt` and [`compare.py`](compare.py).

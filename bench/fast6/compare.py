@@ -409,6 +409,14 @@ def trace_command(out, name="probe", argv=None):
             *(argv or [str(out / "probe"), str(PROBE)])]
 
 
+def trace_timeout(stops):
+    # The largest trace has 3,670,019 stops. Keep the 90-minute outer
+    # comparison deadline and leave the timed sample budget untouched.
+    if stops > 1500000:
+        return 2700
+    return 900 if stops > 500000 else 300 if stops > 10000 else TIMEOUT
+
+
 def suite_trace(out, row, build, *, replay=False):
     name, group = row["name"], row["group"]
     required = required_events(name)
@@ -431,12 +439,21 @@ def suite_trace(out, row, build, *, replay=False):
         script.write_text(trace_script(points, counts))
         # Only the untimed debugger runs have this larger stop budget.
         stops = sum(value if isinstance(value, int) else sum(value) for value in counts.values())
-        timeout = 900 if stops > 500000 else 300 if stops > 10000 else TIMEOUT
-        proc = subprocess.run(cmd, capture_output=True, timeout=timeout)
+        timeout = trace_timeout(stops)
+        trace.update(expected_stops=stops, timeout_seconds=timeout)
+        started = time.perf_counter_ns()
+        try:
+            proc = subprocess.run(cmd, capture_output=True, timeout=timeout)
+        except subprocess.TimeoutExpired as exc:
+            trace.update(timed_out=True, stdout=(exc.stdout or b"").decode(errors="replace"),
+                         stderr=(exc.stderr or b"").decode(errors="replace"))
+            raise
+        finally:
+            trace["elapsed_ns"] = time.perf_counter_ns() - started
         trace.update(returncode=proc.returncode, stdout=proc.stdout.decode(errors="replace"),
                      stderr=proc.stderr.decode(errors="replace"))
     trace = row.get("trace")
-    if (not trace or (replay and trace.get("verified") is not True)
+    if (not trace or trace.get("timed_out") or (replay and trace.get("verified") is not True)
             or trace.get("command") != cmd or trace.get("policy") != policy
             or trace.get("required") != required or not required or trace.get("counts") != counts
             or type(trace.get("returncode")) is not int or trace["returncode"] != 0
@@ -531,7 +548,11 @@ def compile_group(group, out, builds, builder=build_native):
 
 
 def diagnostic(exc):
-    parts = [str(exc)]
+    # Keep the actual failure visible before the summary truncates long argv.
+    parts = []
+    if isinstance(exc, subprocess.TimeoutExpired):
+        parts.append(f"Timed out after {exc.timeout} seconds")
+    parts.append(str(exc))
     for attr in ("stdout", "stderr"):
         data = getattr(exc, attr, None)
         if data:
