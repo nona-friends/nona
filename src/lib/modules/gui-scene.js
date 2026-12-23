@@ -423,29 +423,30 @@ export function editAccessibleScenePacket(candidate, previous, element, props) {
 // Lower the validated appearance snapshot at the GTK packet boundary. Each
 // state has the same selector specificity on each target, so source order
 // resolves simultaneous states per property without enumerating combinations.
-const gtkAppearanceNames = {
-    background: "background-color",
-    color: "color",
-    borderColor: "border-color",
-    radius: "border-radius",
-    borderWidth: "border-width",
-    fontSize: "font-size",
-    fontWeight: "font-weight",
-    fontFamily: "font-family",
-    fontStyle: "font-style",
-    minWidth: "min-width",
-    minHeight: "min-height",
-    padding: "padding",
-};
-const gtkAppearanceStates = {
-    normal: "",
-    checked: ":checked",
-    focus: ":focus-within",
-    hover: ":hover",
-    pressed: ":active",
-    disabled: ":disabled",
-};
+let gtkAppearanceNames, gtkAppearanceStates;
 function controlAppearanceCss(kind, appearance) {
+    gtkAppearanceNames ??= {
+        background: "background-color",
+        color: "color",
+        borderColor: "border-color",
+        radius: "border-radius",
+        borderWidth: "border-width",
+        fontSize: "font-size",
+        fontWeight: "font-weight",
+        fontFamily: "font-family",
+        fontStyle: "font-style",
+        minWidth: "min-width",
+        minHeight: "min-height",
+        padding: "padding",
+    };
+    gtkAppearanceStates ??= {
+        normal: "",
+        checked: ":checked",
+        focus: ":focus-within",
+        hover: ":hover",
+        pressed: ":active",
+        disabled: ":disabled",
+    };
     let css = "";
     const root =
         kind === "toggle"
@@ -455,7 +456,8 @@ function controlAppearanceCss(kind, appearance) {
               : kind === "password"
                 ? "entry"
                 : kind;
-    for (const stateName of appearanceStates) {
+    const states = appearanceStates();
+    for (const stateName of states) {
         const style =
             stateName === "normal"
                 ? { ...appearance, ...appearance.normal }
@@ -466,7 +468,7 @@ function controlAppearanceCss(kind, appearance) {
             fill = "",
             edge = "";
         for (const key of Object.keys(style)) {
-            if (appearanceStates.includes(key)) continue;
+            if (states.includes(key)) continue;
             let value = style[key];
             if (key === "fontFamily") value = '"' + value + '"';
             else if (key === "padding") value = value.join("px ") + "px";

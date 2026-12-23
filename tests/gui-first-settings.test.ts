@@ -180,6 +180,28 @@ editAccessibleScenePacket = ({packet, scene}) =>
     );
 });
 
+test(
+    "GUI native padding snapshots and appearance capabilities stay immutable",
+    { skip: !canRunGuiProbe },
+    () => {
+        const source =
+            guiWrapper +
+            `
+const btn = new Element("button", {padding: 8, appearance: {padding: [1,2,3,4]}});
+const arrays = [new Element("row").properties.padding, btn.properties.padding, btn.properties.appearance.padding, capabilities.controlAppearanceStates, capabilities.controlAppearanceFields];
+for (const a of arrays) {
+    const value = a[0];
+    try { a[0] = 999; } catch {}
+    if (a[0] !== value || !Object.isFrozen(a)) throw Error("mutable GUI array");
+}
+console.log(arrays[0][0], arrays[1][0], arrays[2][0], arrays[3][0], arrays[4][0], Object.isFrozen(capabilities));
+`;
+        const r = runGuiProbe(guiControlProbe(source, false));
+        assert.equal(r.status, 0, r.stderr);
+        assert.equal(r.stdout.trim(), "0 8 1 normal background true");
+    },
+);
+
 test("GUI first-visit leaf sizing rules preserve signed zero, constraints and detached invalidation", () => {
     const context: any = {
         TextEncoder,

@@ -5,6 +5,7 @@ import {
     selectionPayload,
     appearanceStates,
     appearanceFields,
+    freezeProperties,
     setWindowRoot,
     disposeWindowElements,
     state,
@@ -37,11 +38,15 @@ import {
     createVirtualTable,
 } from "nona:internal/gui-virtual";
 export { Element, VirtualList, createVirtualLog, createVirtualTable };
-export const capabilities = Object.freeze({
+export const capabilities = freezeProperties({
     sceneStacking: true,
     controlAppearance: true,
-    controlAppearanceStates: appearanceStates,
-    controlAppearanceFields: appearanceFields,
+    get controlAppearanceStates() {
+        return appearanceStates();
+    },
+    get controlAppearanceFields() {
+        return appearanceFields();
+    },
 });
 export function measureText(text, options = {}) {
     return measureGuiText(text, options, measureTextProperties);
@@ -961,15 +966,30 @@ export class Window {
                             : null;
                     continue;
                 }
-                const { x, y, width, height } =
-                    bounds.visible ||
-                    sceneClip(
-                        bounds.clip,
-                        bounds.x,
-                        bounds.y,
-                        bounds.width,
-                        bounds.height,
-                    );
+                // Native stacking only needs scalars. Avoid a temporary clip
+                // rectangle per control on every geometry publication.
+                const visible = bounds.visible,
+                    clip = bounds.clip,
+                    x = visible ? visible.x : Math.max(bounds.x, clip.x),
+                    y = visible ? visible.y : Math.max(bounds.y, clip.y),
+                    width = visible
+                        ? visible.width
+                        : Math.max(
+                              0,
+                              Math.min(
+                                  bounds.x + bounds.width,
+                                  clip.x + clip.width,
+                              ) - x,
+                          ),
+                    height = visible
+                        ? visible.height
+                        : Math.max(
+                              0,
+                              Math.min(
+                                  bounds.y + bounds.height,
+                                  clip.y + clip.height,
+                              ) - y,
+                          );
                 const allocation = result.layered
                     ? deviceBounds(bounds, 1)
                     : bounds;

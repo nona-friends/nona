@@ -63,7 +63,6 @@ export function scrollGeometry(frame, props, children, xs, ys) {
 // states must never move the scene hit box under the pointer or keyboard.
 function controlMinimum(p, axis) {
     const a = p.appearance;
-    if (!a) return 0;
     const normal = a.normal || a,
         padding = normal.padding || a.padding,
         border = normal.borderWidth ?? a.borderWidth ?? 0;
@@ -78,7 +77,6 @@ function controlMinimum(p, axis) {
 }
 function stretchMinimum(p, axis) {
     const min = axis === 0 ? p.minWidth : p.minHeight;
-    if (!p.appearance) return min;
     const padding =
         axis === 0 ? p.padding[3] + p.padding[1] : p.padding[0] + p.padding[2];
     return clamp(
@@ -159,10 +157,9 @@ function extent(s, axis, available, availableWidth) {
         }
         if (along) value += Math.max(0, s.children.length - 1) * p.gap;
     }
-    if (p.appearance) value = Math.max(value, controlMinimum(p, axis));
-    value += before + after;
     return clamp(
-        value,
+        (p.appearance ? Math.max(value, controlMinimum(p, axis)) : value) +
+            (before + after),
         p[axis === 0 ? "minWidth" : "minHeight"],
         p[axis === 0 ? "maxWidth" : "maxHeight"],
     );
@@ -198,7 +195,11 @@ function textTreeHeight(s, width, available) {
                 : !row &&
                     p.align === "stretch" &&
                     (q.width === undefined || q.width === "auto")
-                  ? clamp(cw, stretchMinimum(q, 0), q.maxWidth)
+                  ? clamp(
+                        cw,
+                        q.appearance ? stretchMinimum(q, 0) : q.minWidth,
+                        q.maxWidth,
+                    )
                   : extent(c, 0, cw);
         widths.push(w);
         if (row && q.width === "fill") fills++;
@@ -260,7 +261,7 @@ function measureRule(s, children, axis, lines) {
         if (axis === 1)
             return clamp(
                 Math.max(
-                    controlMinimum(p, axis),
+                    p.appearance ? controlMinimum(p, axis) : -Infinity,
                     s.kind === "list" ? 180 : s.kind === "textview" ? 120 : 36,
                 ) +
                     (before + after),
@@ -280,7 +281,7 @@ function measureRule(s, children, axis, lines) {
             before + after,
             min,
             max,
-            controlMinimum(p, axis),
+            p.appearance ? controlMinimum(p, axis) : -Infinity,
         );
     }
     if (s.kind === "text")
@@ -407,7 +408,14 @@ function placementRule(s, children, axis, initial, available) {
             !along &&
             p.align === "stretch" &&
             (q[name] === undefined || q[name] === "auto")
-                ? fillMeasureRule(stretchMinimum(q, axis), q[maxName])
+                ? fillMeasureRule(
+                      q.appearance
+                          ? stretchMinimum(q, axis)
+                          : axis === 0
+                            ? q.minWidth
+                            : q.minHeight,
+                      q[maxName],
+                  )
                 : axis === 0
                   ? c.width
                   : c.height;
@@ -616,9 +624,6 @@ function plannedScene(root, width, height, retained, previous) {
         mismatch = {},
         attachments = certified && retained.attachments ? new Map() : null;
     let count = 0;
-    const skip = (op, index) => {
-        if (previous[160 + index * 32] !== op) throw mismatch;
-    };
     const move = (op, index, x, y, w, h) => {
         if (!certified && previous[160 + index * 32] !== op) throw mismatch;
         const at = 1 + index * 16;
@@ -682,7 +687,7 @@ function plannedScene(root, width, height, retained, previous) {
                 );
             }
         }
-        if (!certified) skip(1, count);
+        if (!certified && previous[160 + count * 32] !== 1) throw mismatch;
         count++;
         for (let i = 0; i < node.rects.length; i++)
             move(node.rects[i], count++, x, y, w, h);
@@ -692,7 +697,7 @@ function plannedScene(root, width, height, retained, previous) {
             kind !== "image" &&
             kind !== "drawing"
         ) {
-            if (!certified) skip(2, count);
+            if (!certified && previous[160 + count * 32] !== 2) throw mismatch;
             return count + 1;
         }
         const padding = p.padding,
@@ -798,7 +803,7 @@ function plannedScene(root, width, height, retained, previous) {
                 move(4, count++, r[0], r[1], r[2], r[3]);
             }
         }
-        if (!certified) skip(2, count);
+        if (!certified && previous[160 + count * 32] !== 2) throw mismatch;
         return count + 1;
     };
     try {
@@ -1374,7 +1379,13 @@ export function scene(
                             : !row &&
                                 p.align === "stretch" &&
                                 (q.width === undefined || q.width === "auto")
-                              ? clamp(cw, stretchMinimum(q, 0), q.maxWidth)
+                              ? clamp(
+                                    cw,
+                                    q.appearance
+                                        ? stretchMinimum(q, 0)
+                                        : q.minWidth,
+                                    q.maxWidth,
+                                )
                               : extent(childState, 0, cw),
                     sh =
                         column && q.height === "fill"
@@ -1382,7 +1393,13 @@ export function scene(
                             : !column &&
                                 p.align === "stretch" &&
                                 (q.height === undefined || q.height === "auto")
-                              ? clamp(ch, stretchMinimum(q, 1), q.maxHeight)
+                              ? clamp(
+                                    ch,
+                                    q.appearance
+                                        ? stretchMinimum(q, 1)
+                                        : q.minHeight,
+                                    q.maxHeight,
+                                )
                               : extent(childState, 1, ch, sw);
                 // One flat scratch array retains each validated state and size;
                 // later passes need neither a WeakMap lookup nor a pair per child.

@@ -1,8 +1,8 @@
 // Private retained state: public snapshots cannot bypass validation/ownership.
 const elementState = new WeakMap();
-// These bags are created here as ordinary own data properties. Publishing one
-// needs neither public descriptor objects nor the general proxy freeze walk.
-const freezeProperties =
+// Only for locally constructed snapshots, including dense padding literals.
+// Never pass a caller's object or proxy to this native freeze primitive.
+export const freezeProperties =
     typeof __nonaGuiFreeze === "function" ? __nonaGuiFreeze : Object.freeze;
 let nextElementId = 1;
 const kinds = [
@@ -160,7 +160,7 @@ const defaultProperties = freezeProperties({
     maxWidth: 1048576,
     maxHeight: 1048576,
     gap: 0,
-    padding: Object.freeze([0, 0, 0, 0]),
+    padding: freezeProperties([0, 0, 0, 0]),
     align: "start",
     justify: "start",
     clip: false,
@@ -263,13 +263,13 @@ function color(value) {
 function guiPadding(value) {
     if (typeof value === "number") {
         const padding = finite(value);
-        return Object.freeze([padding, padding, padding, padding]);
+        return freezeProperties([padding, padding, padding, padding]);
     }
     if (!Array.isArray(value) || value.length !== 4)
         throw new TypeError(
             "GUI padding is a number or [top,right,bottom,left]",
         );
-    return Object.freeze([
+    return freezeProperties([
         finite(value[0]),
         finite(value[1]),
         finite(value[2]),
@@ -277,28 +277,33 @@ function guiPadding(value) {
     ]);
 }
 // Low to high priority. Each override only replaces the fields it supplies.
-export const appearanceStates = Object.freeze([
-    "normal",
-    "checked",
-    "focus",
-    "hover",
-    "pressed",
-    "disabled",
-]);
-export const appearanceFields = Object.freeze([
-    "background",
-    "color",
-    "borderColor",
-    "radius",
-    "borderWidth",
-    "fontSize",
-    "fontWeight",
-    "fontFamily",
-    "fontStyle",
-    "padding",
-    "minWidth",
-    "minHeight",
-]);
+let cachedAppearanceStates, cachedAppearanceFields;
+export function appearanceStates() {
+    return (cachedAppearanceStates ??= Object.freeze([
+        "normal",
+        "checked",
+        "focus",
+        "hover",
+        "pressed",
+        "disabled",
+    ]));
+}
+export function appearanceFields() {
+    return (cachedAppearanceFields ??= Object.freeze([
+        "background",
+        "color",
+        "borderColor",
+        "radius",
+        "borderWidth",
+        "fontSize",
+        "fontWeight",
+        "fontFamily",
+        "fontStyle",
+        "padding",
+        "minWidth",
+        "minHeight",
+    ]));
+}
 function nativeAppearance(value, override = false) {
     if (!override && value === null) return null;
     if (!value || typeof value !== "object" || Array.isArray(value))
@@ -306,9 +311,9 @@ function nativeAppearance(value, override = false) {
     const out = {};
     for (const key of Object.keys(value)) {
         const item = value[key];
-        if (!override && appearanceStates.includes(key))
+        if (!override && appearanceStates().includes(key))
             out[key] = nativeAppearance(item, true);
-        else if (!appearanceFields.includes(key))
+        else if (!appearanceFields().includes(key))
             throw new TypeError("Unknown GUI appearance property: " + key);
         else if (["background", "color", "borderColor"].includes(key))
             out[key] = color(item);
@@ -523,18 +528,24 @@ function properties(kind, input, previous, keys) {
     for (const key of keys || Object.keys(input)) {
         const value = input[key];
         if (numeric[key] === true) {
-            if ((key === "fontSize" || key === "lineHeight") && kind !== "text")
-                throw new TypeError("Font properties require a text element");
-            if (
-                (key === "width" || key === "height") &&
-                (value === "auto" || value === "fill")
-            )
-                out[key] = value;
-            else
+            if (key === "width" || key === "height") {
+                out[key] =
+                    value === "auto" || value === "fill"
+                        ? value
+                        : finite(value);
+            } else {
+                if (
+                    (key === "fontSize" || key === "lineHeight") &&
+                    kind !== "text"
+                )
+                    throw new TypeError(
+                        "Font properties require a text element",
+                    );
                 out[key] = finite(
                     value,
                     key === "x" || key === "y" ? -1048576 : 0,
                 );
+            }
         } else if (strings[key] === true) {
             if (
                 (key === "text" && kind !== "text" && !controlRoles[kind]) ||
@@ -576,10 +587,6 @@ function properties(kind, input, previous, keys) {
                     "GUI selected state must be boolean or null",
                 );
             out.selected = value;
-        } else if (key === "appearance") {
-            if (!controlRoles[kind])
-                throw new TypeError("GUI appearance requires a native control");
-            out.appearance = nativeAppearance(value);
         } else if (key === "checked" || key === "enabled") {
             if (
                 !controlRoles[kind] ||
@@ -690,6 +697,10 @@ function properties(kind, input, previous, keys) {
             )
                 throw new TypeError("Invalid GUI selectedId");
             out.selectedId = value;
+        } else if (key === "appearance") {
+            if (!controlRoles[kind])
+                throw new TypeError("GUI appearance requires a native control");
+            out.appearance = nativeAppearance(value);
         } else throw new TypeError("Unknown GUI property: " + key);
     }
     if (
@@ -699,36 +710,42 @@ function properties(kind, input, previous, keys) {
         out.lineHeight <= 0
     )
         throw new RangeError("Inconsistent GUI sizing constraints");
-    if (out.dragCapture && !out.pointerEvents)
-        throw new TypeError("GUI drag capture requires pointerEvents");
-    if (out.selected !== null && out.role !== "option")
-        throw new TypeError("GUI selected state requires the option role");
-    if (
-        out.accessibleName &&
-        !controlRoles[kind] &&
-        kind !== "text" &&
-        !out.role
-    )
-        throw new TypeError(
-            "GUI accessibleName requires a supported scene role",
-        );
-    if (
-        (kind === "entry" || kind === "password") &&
-        Array.from(out.text).length > 1024
-    )
-        throw new RangeError("GUI entry text exceeds 1024 Unicode characters");
+    if (out.dragCapture || out.selected !== null || out.accessibleName) {
+        if (out.dragCapture && !out.pointerEvents)
+            throw new TypeError("GUI drag capture requires pointerEvents");
+        if (out.selected !== null && out.role !== "option")
+            throw new TypeError("GUI selected state requires the option role");
+        if (
+            out.accessibleName &&
+            !controlRoles[kind] &&
+            kind !== "text" &&
+            !out.role
+        )
+            throw new TypeError(
+                "GUI accessibleName requires a supported scene role",
+            );
+    }
     if (kind === "text") {
         if (out.wrap !== "none" && out.ellipsis !== "none")
             throw new TypeError("GUI wrap and ellipsis cannot be combined");
         if (out.spans !== emptyGuiArray) validateSpans(out.text, out.spans);
-    } else if (
-        (kind === "dropdown" || kind === "list") &&
-        out.selectedId !== null &&
-        selectionOrdinal(out) === 0
-    ) {
-        if ((keys || Object.keys(input)).includes("selectedId"))
-            throw new RangeError("Unknown GUI selectedId");
-        out.selectedId = null;
+    } else if (controlRoles[kind]) {
+        if (
+            (kind === "entry" || kind === "password") &&
+            Array.from(out.text).length > 1024
+        )
+            throw new RangeError(
+                "GUI entry text exceeds 1024 Unicode characters",
+            );
+        if (
+            (kind === "dropdown" || kind === "list") &&
+            out.selectedId !== null &&
+            selectionOrdinal(out) === 0
+        ) {
+            if ((keys || Object.keys(input)).includes("selectedId"))
+                throw new RangeError("Unknown GUI selectedId");
+            out.selectedId = null;
+        }
     }
     // Constructor state and updated text stay private until the properties
     // getter publishes them. Avoid walking every field of unobserved snapshots.
@@ -886,7 +903,11 @@ function setLayoutFeatures(s, features) {
 // Invalidate the edited subtree and its private ancestor certificates. The
 // immutable sizing rules stay usable when their exact inputs still match.
 export function invalidateLayout(s) {
-    if (s.kind === "text" || controlRoles[s.kind]) {
+    if (
+        s.kind === "text" ||
+        s.props.appearance ||
+        (s.layoutFeatures & styledControlsLayout && controlRoles[s.kind])
+    ) {
         const features = ownLayoutFeatures(s.kind, s.props);
         if (s.layoutFeatures !== features) setLayoutFeatures(s, features);
     }
@@ -1018,7 +1039,13 @@ export class Element {
             bounds: null,
             viewport: null,
             layout: null,
-            layoutFeatures: ownLayoutFeatures(kind, normalized),
+            layoutFeatures:
+                kind === "text" && textLayoutOptions(normalized)
+                    ? advancedTextLayout
+                    : (kind === "dropdown" || kind === "list"
+                          ? selectionControlsLayout
+                          : 0) |
+                      (normalized.appearance ? styledControlsLayout : 0),
             version: 0,
             listeners: null,
             epoch: 0,
