@@ -54,18 +54,25 @@ before writing the canonical group report. A failing case stays a failure.
 Reflect, ArrayBuffer, SharedArrayBuffer and JSON share setup, run in separate
 processes even after an earlier failure, and retain individual reports.
 
-The dedicated Promise validation runs its independent Linux and Windows
-correctness jobs concurrently on separate hosted runners. Focused tests
-run serially, while the complete Promise and Promise.any Test262 groups use
-four isolated workers, as in the regular hosted Windows Test262 validation.
-Each correctness job has a four-hour outer timeout for slow hosted runners.
-The opt-in paired performance comparison
-continues to run both revisions sequentially on one machine.
+The Linux, macOS and Windows ARM64 loaders retain platform probes and the
+isolated Windows oracle. Each platform runs its portable builtins inventory
+in two independent jobs, weighted by the full-stress profile. Linux and macOS
+x64 each run builtins in a separate job on the same runner type as the loader.
+The Linux x64 HTTP Agent tests have a dedicated hosted
+job and still run serially within it.
 
-The macOS and Windows ARM64 loaders retain platform probes and the isolated
-Windows oracle. Each platform runs its portable builtins inventory in two
-independent jobs, weighted by the full-stress profile. Other targets keep
-their existing loader suites.
+The Promise, call, array pipeline and own-read workflows can run their Linux
+and Windows rows concurrently. Each comparison still measures both versions
+on one machine in its original order. The Promise correctness workflow uses
+four Test262 workers per VM and a four-hour timeout per correctness job.
+Each OS runs serial focused checks, behavior comparison and Promise.any in one
+job and the other filtered Promise cases in three parallel jobs.
+A final job per OS checks the shard metadata, ordered path digest and counts,
+then writes the combined report even when a focused check fails. It verifies
+both Promise reports against the pinned Test262 Git tree and the required
+platform and GC-stress settings. A new PR revision supersedes older runs of
+these workflows for the same PR. Manual measurements use separate concurrency
+groups.
 
 The Linux and Windows x64 self-hosting bootstrap jobs have a 90-minute hosted
 job budget for the sequential compiler generations, native regressions, full
