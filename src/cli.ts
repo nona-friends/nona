@@ -271,7 +271,9 @@ export function main(args: string[]): number {
                   store: stages,
                   compiler: {
                       version: nonaVersion,
-                      build: compilerFingerprint(),
+                      // An empty build cannot form a persistent key.
+                      build:
+                          stages.enabled === false ? "" : compilerFingerprint(),
                   },
                   hash: sourceContentHash,
               }
