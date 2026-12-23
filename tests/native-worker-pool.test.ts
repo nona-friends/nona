@@ -184,6 +184,60 @@ console.log(callbacks, stats().cancelled, stats().running, stats().pending, stat
 );
 
 test(
+    "cancelling shutdown preserves ready success and failure while cancelling running and queued jobs",
+    { skip: !nativeSupported },
+    () => {
+        for (const stress of [false, true]) {
+            assert.equal(
+                runPool(
+                    `
+configure(2, 6);
+const handles = [], calls = new Uint8Array(6);
+let delivered = 0, closing;
+function add(i) {
+    const input = new Uint8Array([i, 255 - i]);
+    handles.push(submit(i === 1 ? 2 : 1, input, (error, output) => {
+        check(++calls[i] === 1, 'duplicate callback');
+        const old = handles[i];
+        check(state(old) === 0 && !cancel(old) && !release(old), 'stale handle');
+        if (i === 0) check(!error && output[0] === 255 && output[1] === 0, 'ready bytes');
+        else if (i === 1) check(error.code === 'ERR_NATIVE_POOL_OPERATION', 'ready error');
+        else check(error.code === 'ERR_NATIVE_POOL_CANCELLED', 'expected cancellation');
+        check(shutdown(false) === closing, 'reentrant shutdown changed the promise');
+        delivered++;
+    }, i >= 2));
+    input.fill(17);
+}
+// Keep JS in this turn so already published results cannot be dispatched yet.
+function waitFor(i, expected) {
+    const until = Date.now() + 5000;
+    while (state(handles[i]) !== expected) check(Date.now() < until, 'worker state timeout');
+}
+add(0); add(1);
+waitFor(0, 3); waitFor(1, 3);
+add(2); add(3);
+waitFor(2, 2); waitFor(3, 2);
+add(4); add(5);
+const before = stats();
+check(before.queued === 2 && before.running === 2 && before.ready === 2, 'mixed state');
+check(before.payloadBytes === 12 && !cancel(handles[0]) && !cancel(handles[1]), 'publication lost');
+closing = shutdown(true);
+check(closing === shutdown(false), 'first decision lost');
+await closing;
+const after = stats();
+check(after.submitted === 6 && after.completed === 6, 'incomplete shutdown');
+check(!after.pending && !after.queued && !after.running && !after.ready, 'remaining jobs');
+console.log(delivered, after.failed, after.cancelled, after.threads, after.payloadBytes);
+`,
+                    stress,
+                ),
+                "6 1 4 0 0\n",
+            );
+        }
+    },
+);
+
+test(
     "graceful shutdown delivers queued work and normal exit accepts beforeExit work",
     { skip: !nativeSupported },
     () => {
