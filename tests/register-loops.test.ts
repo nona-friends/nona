@@ -314,6 +314,39 @@ console.log(a.join());
     assert.equal(run.stdout, runOracle(source).stdout);
 });
 
+test("782: ordered sums preserve cancellation, scalar tails and live broadcasts under register pressure", () => {
+    const source = `
+function up(a,n){let s=7;for(let i=0;i<n;i++)s+=a[i]*3;return s}
+function down(a,n){let s=7;for(let i=n-1;i>=0;i--)s+=a[i]*3;return s}
+function full(a,n){let s=3;for(let i=0;i<n;i++)s+=a[i]+1+2+3+4+5;return s}
+function deep(a,n){let s=3;for(let i=0;i<n;i++)s+=a[i]+(a[i]+(a[i]+(a[i]+(a[i]+a[i]))));return s}
+for(const C of [Float64Array,Int32Array,Uint32Array,Array]){
+ const a=C.from([1e20,1,-1e20,2,3,4,5,6,7,8,9,-0,Infinity,-Infinity,NaN]);
+ for(const n of [0,3,4,5,8,9,11,12,13,14,15,16])
+    console.log(up(a,n),down(a,n),full(a,n),deep(a,n));
+}
+`;
+    const result = compile(source, {
+        fileName: "/sums.js",
+        target: "linux-x64",
+        printAsm: true,
+    });
+    assert.ok(result.ok);
+    const code = result.assembly!;
+    assert.match(code, /vpbroadcastq [\s\S]*vaddsd [\s\S]*jge .*\$packed\$/);
+    // Both the deep expression and the five broadcasts can consume all
+    // six volatile registers. Reuse the dead result only after its spill.
+    assert.match(
+        code,
+        /vmovdqu \[.*\], ymm0\n.*vmovsd xmm0, \[.*\]\n.*vaddsd xmm0, xmm0, /,
+    );
+    const oracle = runOracle(source);
+    assert.equal(oracle.status, 0, oracle.stderr);
+    const run = runOnHost(source, { gcStress: true });
+    assert.equal(run.status, 0, run.stderr);
+    assert.equal(run.stdout, oracle.stdout);
+});
+
 test("782: packed chunks and scalar tails agree with Node under GC stress, including AVX2 disabled", () => {
     assert.equal(runOracle(packedProbe).stdout, packedProbeOutput);
     const source =

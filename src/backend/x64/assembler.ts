@@ -2,7 +2,7 @@ import {
     checkedRel32,
     little,
     regCode,
-    vex256,
+    vexPrefix,
     packedOpcodes,
     type Ymm,
     type Reg,
@@ -208,7 +208,12 @@ export class Assembler {
         w = true,
         prefix: number[] = [],
         forceRex = false,
-        vex?: { map: number; left?: Ymm; prefix?: number },
+        vex?: {
+            map: number;
+            left?: Xmm | Ymm;
+            prefix?: number;
+            width?: 128 | 256;
+        },
     ): void {
         let b = 0;
         let tail: number[] = [];
@@ -240,12 +245,13 @@ export class Assembler {
         const rex = 0x40 | (w ? 8 : 0) | ((r >> 3) << 2) | (b >> 3);
         if (vex)
             this.emit(
-                vex256(
+                vexPrefix(
                     vex.map,
                     r,
                     b,
                     vex.left ? regCode(vex.left) : 0,
                     vex.prefix,
+                    vex.width,
                 ),
             );
         else if (rex !== 0x40 || forceRex) this.emit([rex]);
@@ -599,6 +605,24 @@ export class Assembler {
     }
     vzeroupper(): void {
         this.emit([0xc5, 0xf8, 0x77]);
+    }
+    vmovsd(dst: Xmm, src: Mem): void;
+    vmovsd(dst: Mem, src: Xmm): void;
+    vmovsd(dst: Xmm | Mem, src: Xmm | Mem): void {
+        const vex = { map: 1, prefix: 3, width: 128 } as const;
+        if (typeof dst === "string" && typeof src !== "string")
+            this.instruction([0x10], regCode(dst), src, false, [], false, vex);
+        else if (typeof src === "string" && typeof dst !== "string")
+            this.instruction([0x11], regCode(src), dst, false, [], false, vex);
+        else throw Error("Expected one scalar register and one memory operand");
+    }
+    vaddsd(dst: Xmm, left: Xmm, right: Mem): void {
+        this.instruction([0x58], regCode(dst), right, false, [], false, {
+            map: 1,
+            prefix: 3,
+            width: 128,
+            left,
+        });
     }
     vcvtdq2pd(dst: Ymm, src: Mem): void {
         this.instruction([0xe6], regCode(dst), src, false, [], false, {

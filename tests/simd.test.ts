@@ -189,6 +189,10 @@ test("782: x64 VEX prefixes, addressing, operand order and state transitions", (
     a.vcmppd("ymm4", "ymm3", "ymm2", 17);
     a.vpblendvb("ymm0", "ymm1", "ymm2", "ymm4");
     a.vmovdqu({ base: "rcx" }, "ymm0");
+    a.vmovsd("xmm5", { base: "rbp", disp: -16 });
+    a.vaddsd("xmm5", "xmm5", { base: "rsp", disp: 24 });
+    a.vaddsd("xmm9", "xmm11", { base: "r12" });
+    a.vmovsd({ base: "rbp", disp: -16 }, "xmm5");
     a.vzeroupper();
     assert.equal(
         Buffer.from(a.finish().bytes).toString("hex"),
@@ -199,6 +203,10 @@ test("782: x64 VEX prefixes, addressing, operand order and state transitions", (
             "c4e165c2e211" +
             "c4e3754cc240" +
             "c4e17e7f01" +
+            "c4e17b106df0" +
+            "c4e153586c2418" +
+            "c44123580c24" +
+            "c4e17b116df0" +
             "c5f877",
     );
 });

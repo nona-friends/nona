@@ -42,7 +42,11 @@ Selections preserve the chosen bits, including signed zero.
 An additional widening path reads four signed Int32 values using
 `vcvtdq2pd` for double arithmetic, Float64 stores or ordered sums.
 Multi-output loops stage all results before storing. Reductions use
-scalar additions in source order after computing contributions in parallel.
+VEX-encoded scalar additions in source order after computing contributions
+in parallel. When a volatile register is free beyond all expression temporaries
+and hoisted constants, the sum stays there across complete chunks. It returns
+to the frame before the scalar tail. Under register pressure each chunk saves
+its contributions before reusing the low result register for the sum.
 Word kernels also support arithmetic right shift by a constant.
 
 Only complete chunks run. A descending chunk begins in memory at the lowest

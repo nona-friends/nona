@@ -4,7 +4,8 @@
 
 - Vectorize independent typed array loops, stencil and butterfly tiles,
   widening loads and ordered sums on AVX2-capable x64 systems
-  with checked scalar fallback. Share guarded layouts for pushed records
+  with checked scalar fallback. Keep ordered sums in a spare register
+  across packed chunks. Share guarded layouts for pushed records
   ([#782](https://github.com/nona-friends/nona/issues/782)).
 
 - Stream eligible numeric and record-building array maps into reductions,

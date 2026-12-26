@@ -19,18 +19,19 @@ export type Xmm =
     `xmm${0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15}`;
 /** Only volatile vector registers are available to packed JS loops. */
 export type Ymm = `ymm${0 | 1 | 2 | 3 | 4 | 5}`;
-/** Three-byte VEX. No indexed operands, W=0, 66 prefix except for VMOVDQU. */
-export function vex256(
+/** Three-byte VEX with W=0 and no extended index. Scalar instructions require L=0. */
+export function vexPrefix(
     map: number,
     reg: number,
     base: number,
     left = 0,
     prefix = 1,
+    width: 128 | 256 = 256,
 ): number[] {
     return [
         0xc4,
         (0xe0 ^ ((reg & 8) << 4) ^ ((base & 8) << 2)) | map,
-        ((15 ^ left) << 3) | 4 | prefix,
+        ((15 ^ left) << 3) | (width === 256 ? 4 : 0) | prefix,
     ];
 }
 export const packedOpcodes = {

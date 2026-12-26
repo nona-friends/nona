@@ -302,10 +302,23 @@ test("782: production push layouts, field reads and numerical tiles reach native
     assert.equal(layout("items"), layout("searchItem"));
     assert.notEqual(layout("edges"), layout("records"));
     for (const name of ["multiply", "multiplyReal", "total"]) {
-        assert.match(
-            code(name),
-            /vcvtdq2pd [\s\S]*vmulpd [\s\S]*(?:addsd .*\n.*){4}/,
-        );
+        const strips = code(name).split("vzeroupper").slice(0, -1);
+        assert.equal(strips.length, 2);
+        for (const [i, strip] of strips.entries()) {
+            const body = strip.slice(strip.indexOf("$packed$"));
+            assert.match(body, i ? /vcvtdq2pd / : /vmovdqu ymm/);
+            assert.match(body, /vmulpd [\s\S]*vmovdqu \[.*\], ymm0/);
+            assert.equal(
+                (body.match(/\bvaddsd xmm2, xmm2, /g) ?? []).length,
+                4,
+            );
+            assert.doesNotMatch(body, /\b(?:movsd|addsd)\b/);
+            assert.match(
+                strip,
+                /vmovsd xmm2, \[.*\][\s\S]*\$packed\$[\s\S]*jle .*\$packed\$[\s\S]*vmovsd \[.*\], xmm2/,
+            );
+            assert.equal((strip.match(/\bvmovsd /g) ?? []).length, 2);
+        }
     }
     assert.match(code("widen"), /vcvtdq2pd [\s\S]*vdivpd/);
     assert.match(code("convolution"), /vpmulld [\s\S]*vpsravd/);

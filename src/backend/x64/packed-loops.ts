@@ -349,9 +349,10 @@ function schedule(
     scratchAt: (offset: number) => Mem,
     payload: (slot: number) => Mem,
     hoist = true,
-): { ops: Emit[]; setup: Emit[] } | undefined {
+): { ops: Emit[]; setup: Emit[]; finish: Emit[] } | undefined {
     const ops: Emit[] = [];
     const setup: Emit[] = [];
+    const finish: Emit[] = [];
     const address = (a: Assembler, op: Access): Mem => {
         const stream = k.addresses.get(op)!;
         if (!stream.base) a.load("rax", scratchAt(stream.spill));
@@ -484,14 +485,25 @@ function schedule(
         const { slot, result } = k.reduction;
         if (word) return;
         if (!pack(result, 0)) return retry();
-        // Never reassociate a Number sum. Materialize the four contributions
-        // in the outgoing argument area and add in JS iteration order.
+        // The first register above the high-water mark is free for the
+        // whole strip if no hoisted broadcast reserved it. Under pressure,
+        // reuse XMM0 only after spilling the four contributions. Use VEX
+        // throughout so live YMM constants survive across chunks.
+        const spare = registers[scratch];
+        const sum: Xmm = spare ? (`xmm${spare.slice(3)}` as Xmm) : "xmm0";
+        const load: Emit = (a) => a.vmovsd(sum, payload(slot));
+        const store: Emit = (a) => a.vmovsd(payload(slot), sum);
+        if (spare) {
+            setup.push(load);
+            finish.push(store);
+        }
         ops.push((a) => {
             a.vmovdqu(scratchAt(0), "ymm0");
-            a.movsd("xmm0", payload(slot));
+            if (!spare) load(a);
+            // Preserve Number rounding and the exact JS iteration order.
             for (let i = 0; i < 4; i++)
-                a.addsd("xmm0", scratchAt(8 * (k.descending ? 3 - i : i)));
-            a.storesd(payload(slot), "xmm0");
+                a.vaddsd(sum, sum, scratchAt(8 * (k.descending ? 3 - i : i)));
+            if (!spare) store(a);
         });
     } else {
         // Snapshot all lanes before the first write. Multi-output guards
@@ -507,7 +519,7 @@ function schedule(
                 a.vmovdqu(address(a, store), "ymm0");
             });
     }
-    return { ops, setup };
+    return { ops, setup, finish };
 }
 
 /** Memoize at this site. CPUID overwrites nonvolatile RBX, saved in
@@ -626,7 +638,10 @@ export function emitPackedPrefix(
     if (k.adjustment) a.add("r9", k.adjustment);
     const dir = descending ? -1 : 1;
     dispatch(a, fragments, rejected);
-    for (const [i, { ops, setup, word, convert }] of variants.entries()) {
+    for (const [
+        i,
+        { ops, setup, finish, word, convert },
+    ] of variants.entries()) {
         const miss =
             i === variants.length - 1 ? layout : a.unique("nextVariant");
         const lanes = word ? 8 : 4;
@@ -691,6 +706,7 @@ export function emitPackedPrefix(
         a.add("r8", dir * lanes);
         a.cmp("r8", "r9");
         a.jcc(descending ? "ge" : "le", next);
+        for (const emit of finish) emit(a);
         // Zero-byte completion sites for the optional native symbol map.
         a.label(
             outcome(
