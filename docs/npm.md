@@ -75,10 +75,13 @@ when a broader pattern would expose it. A nested condition with no matching
 keys lets the next condition run. A matching `null` or empty array stops it.
 
 An array can skip an invalid target such as `"../outside.js"`, a `null`
-entry or an unmatched condition. **Selection precedes file lookup.** For
-example, `["./missing.js", "./ok.js"]` fails when the first file is absent.
-The same rule applies to a missing package selected by `"imports"`. Local
-targets name exact files, without extension or directory probing.
+entry or an unmatched condition. An `"imports"` array can also skip an
+invalid `"exports"` target in another package.
+
+**Selection precedes file lookup.** For example, `["./missing.js", "./ok.js"]`
+fails when the first file is absent. The same rule applies to a missing
+package selected by `"imports"`. Local targets name exact files, without
+extension or directory probing.
 
 An unresolved ES import reachable from the entry through static imports or
 re-exports produces a compile error (`E_MODULE`) naming the importing file.
@@ -103,8 +106,10 @@ dependency uses top-level `await`.
 
 `require.resolve()` looks up the file name without reading its contents or
 inspecting its dependencies. It can return the path of an existing `.node`
-file even though loading the addon is unsupported. The CLI protects resolved
-files from being overwritten by the executable.
+file even though loading the addon is unsupported. If the host finds a file
+but cannot read its contents, `require.resolve()` still returns the filename
+and `require()` throws `ERR_MODULE_NOT_FOUND` when called. The CLI protects
+resolved files from being overwritten by the executable.
 
 Computed requests can use targets already compiled into the program.
 For example, a literal `require("pkg")` in a file makes that name available
@@ -183,7 +188,8 @@ kind, selected target or reason for failure, and package name and version
 when available. The trace goes to stderr. Static import errors also show
 the first import chain from the entry without requiring a flag. Source
 errors keep their original diagnostic codes and positions, including in
-wrapped CommonJS files.
+wrapped CommonJS files. An expression cut off at the end of a CommonJS
+file points to the end of the original source.
 
 `--dependency-report` prints one JSON object to stdout. It runs the same
 compilation, with an optional `-o` for the executable. It can accompany a
@@ -289,6 +295,10 @@ program's CommonJS files and the modules that other files of the program
 require with a literal string. Any other id, including one computed at run
 time, throws `MODULE_NOT_FOUND`, as `require(variable)` does. A relative or
 non-absolute `filename` throws a `TypeError`.
+
+Calling `createRequire(import.meta.url).resolve("./dep.cjs")` leaves that
+file available to a computed require if the program already imports it.
+Resolving a filename alone does not compile the file.
 
 ## Built-in modules
 

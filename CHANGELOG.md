@@ -17,9 +17,11 @@
   ([#777](https://github.com/nona-friends/nona/issues/777)).
 
 - Evaluate synchronous ES modules when `require()` runs, preserving side-effect
-  order and shared instances. Guarded loads can handle missing plugin peers
-  and syntax errors in ES modules, CommonJS and JSON files. Resolve plugin
-  filenames, including native addon paths, without loading their dependencies.
+  order and shared instances. Guarded loads can handle missing plugin peers,
+  unreadable files and syntax errors in ES modules, CommonJS and JSON files.
+  Locate incomplete CommonJS expressions at the original end of file.
+  Resolve plugin filenames, including native addon paths, without loading
+  their dependencies or hiding compiled modules from `createRequire()`.
   Protect resolved files from being overwritten by the build.
   Report Node's error codes for rejected builtin URLs, immediate mixed
   module cycles, missing dynamic imports, blocked exports,
@@ -27,8 +29,9 @@
   ([#777](https://github.com/nona-friends/nona/issues/777)).
 
 - Match Node.js package target selection for nested conditions, `module-sync`,
-  wildcard exclusions and fallback arrays. A missing file no longer selects
-  a later fallback. Reject array-index condition keys and prevent packages
+  wildcard exclusions and fallback arrays. An `imports` array can skip an invalid
+  export in another package. A missing file still stops the search.
+  Reject array-index condition keys and prevent packages
   from shadowing builtin aliases
   ([#777](https://github.com/nona-friends/nona/issues/777)).
 

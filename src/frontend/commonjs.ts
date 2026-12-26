@@ -457,7 +457,14 @@ const nativeDirname = (path: string): string => {
 
 /** Only errors from validating the file contents become SyntaxError on require.
  * Keep the original diagnostic code for entry points and static imports. */
-class WrapperSyntaxError extends CompileError {}
+class WrapperSyntaxError extends CompileError {
+    constructor(
+        readonly source: string,
+        diagnostics: Diagnostic[],
+    ) {
+        super(diagnostics);
+    }
+}
 
 function fail(message: string, path: string, resolution?: Resolution): never {
     throw new CompileError([
@@ -900,7 +907,7 @@ export class NodeModuleHost implements ModuleHost {
                 JSON.parse(body);
             } catch (error) {
                 if (!(error instanceof SyntaxError)) throw error;
-                throw new WrapperSyntaxError([
+                throw new WrapperSyntaxError(text, [
                     {
                         code: "E_MODULE",
                         message: `Invalid JSON in ${path}: ${error.message}`,
@@ -923,13 +930,18 @@ export class NodeModuleHost implements ModuleHost {
             if (!json) bind(program);
         } catch (error) {
             if (!(error instanceof CompileError)) throw error;
+            // An incomplete expression can point at the wrapper's closing
+            // brace. Both ends of that diagnostic belong at the file's EOF.
+            const offset = (value: number) =>
+                Math.min(text.length, Math.max(0, value - prefix.length));
             throw new WrapperSyntaxError(
+                text,
                 error.diagnostics.map((d) => ({
                     ...d,
                     file: path,
                     span: {
-                        start: Math.max(0, d.span.start - prefix.length),
-                        end: Math.max(0, d.span.end - prefix.length),
+                        start: offset(d.span.start),
+                        end: offset(d.span.end),
                     },
                 })),
             );
@@ -948,7 +960,7 @@ export class NodeModuleHost implements ModuleHost {
         } catch (error) {
             if (!(error instanceof WrapperSyntaxError)) throw error;
             const d = error.diagnostics[0]!;
-            const where = position(this.text(path)!, d.span.start);
+            const where = position(error.source, d.span.start);
             return `${nativePath(path)}:${where.line}:${where.column}: ${d.message}`;
         }
         return undefined;

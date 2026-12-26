@@ -47,6 +47,8 @@ console.log(createRequire(import.meta.url).resolve('pkg'));
 console.log(req.resolve('pkg/assigned'));
 try { createRequire(import.meta.url).resolve('pkg/private'); }
 catch (error) { console.log(error.code); }
+const id = 'pkg';
+try { req(id); } catch (error) { console.log(error.code); }
 `;
     const { entry, inline, assigned } = fixture(t, source);
     const reads = new Set<string>(),
@@ -65,7 +67,7 @@ catch (error) { console.log(error.code); }
     assert.equal(native.status, 0, native.stderr.toString());
     assert.equal(
         native.stdout.toString(),
-        `${inline}\n${assigned}\nERR_PACKAGE_PATH_NOT_EXPORTED\n`,
+        `${inline}\n${assigned}\nERR_PACKAGE_PATH_NOT_EXPORTED\nMODULE_NOT_FOUND\n`,
     );
 });
 

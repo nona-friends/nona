@@ -101,7 +101,7 @@ function requiredNamespace(namespace) {
     return object;
 }
 
-function makeRequire(record, module) {
+function makeRequire(record, module, getProgramModules) {
     const require = function require(id) {
         if (typeof id !== "string") throw invalidArgument("id", id);
         if (id === "") {
@@ -111,11 +111,18 @@ function makeRequire(record, module) {
             error.code = "ERR_INVALID_ARG_VALUE";
             throw error;
         }
-        const entry = record.table.get(id);
+        let entry = record.table.get(id);
         if (entry !== undefined && entry[2] === 4)
             throw notFound(id, module, entry[0], entry[3]);
         if (entry !== undefined && entry[2] === 3)
             throw asyncModule(entry[0], module);
+        // A resolve-only entry fixes the filename. For createRequire, a
+        // different module may have already compiled that exact target.
+        if (getProgramModules && entry !== undefined && entry[1] === undefined)
+            entry =
+                entry[2] === 2
+                    ? getProgramModules().bySpecifier.get(id)
+                    : getProgramModules().byName.get(entry[0]);
         if (entry === undefined || entry[1] === undefined)
             throw notFound(id, module);
         const target = entry[1]();
@@ -338,5 +345,9 @@ export function createRequire(filename) {
         paths: [],
         parent: null,
     };
-    return makeRequire({ filename: path, dirname: directory, table }, module);
+    return makeRequire(
+        { filename: path, dirname: directory, table },
+        module,
+        programModules,
+    );
 }

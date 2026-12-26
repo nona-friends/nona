@@ -875,7 +875,8 @@ function checkModuleNames(ast: A.Program, path: string): void {
 
 export interface RequestSites {
     static: Map<string, Span>;
-    dynamic: Map<string, Span>;
+    /** Null marks a generated require getter with no source import() span. */
+    dynamic: Map<string, Span | null>;
     computed: Span[];
 }
 
@@ -919,8 +920,11 @@ export function moduleRequests(
                   : undefined;
         if (specifier !== undefined) {
             dynamics.push(specifier);
-            if (sites && !requireSync && !sites.dynamic.has(specifier))
-                sites.dynamic.set(specifier, argument.span);
+            if (sites && !sites.dynamic.get(specifier))
+                sites.dynamic.set(
+                    specifier,
+                    requireSync ? null : argument.span,
+                );
         } else {
             computed = true;
             sites?.computed.push(argument.span);
@@ -979,7 +983,7 @@ export function loadModuleGraph(
     const loadRequest = (
         specifier: string,
         path: string,
-        span: Span | undefined,
+        span: Span | null | undefined,
         deferred: boolean,
         staticImporter?: ModuleRecord,
     ): ModuleRecord | undefined => {
@@ -998,8 +1002,9 @@ export function loadModuleGraph(
                 byPath.get(resolved) ?? load(resolved, undefined, deferred);
             if (target) return target;
         }
-        // Computed candidates and planned builtins have no literal request.
-        if (!staticImporter && !span) return undefined;
+        // Only computed candidates and planned builtins can be omitted.
+        // A generated require getter needs a record even when the read failed.
+        if (!staticImporter && span === undefined) return undefined;
         const reason = resolutionMessage(result);
         const diagnostic: Diagnostic = {
             code:
@@ -1010,12 +1015,14 @@ export function loadModuleGraph(
                       ? "E_HOST_MODULE"
                       : "E_MODULE",
             file: path,
-            span: span ?? staticImporter!.ast.span,
+            span: span ?? staticImporter?.ast.span ?? { start: 0, end: 0 },
             message:
                 resolved === undefined
                     ? `Cannot resolve module '${specifier}'` +
                       (reason ? ": " + reason : "")
-                    : `Cannot read module '${specifier}' (${resolved})`,
+                    : span === null
+                      ? `Cannot read module '${specifier}'`
+                      : `Cannot read module '${specifier}' (${resolved})`,
             resolution: result,
         };
         if (!deferred) throw new CompileError([diagnostic]);
@@ -1023,8 +1030,8 @@ export function loadModuleGraph(
             failures.set(staticImporter, diagnostic);
             return undefined;
         }
-        // A failed literal import() has no file identity. Keep the error on
-        // its own lazy edge so another referrer's resolution stays independent.
+        // Keep each failed lazy request on its own edge so another
+        // referrer's resolution stays independent.
         return failedRecord(
             `nona:internal/unresolved/${records.length}`,
             diagnostic,

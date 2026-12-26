@@ -657,13 +657,48 @@ export class NodeResolver {
         result: Resolution,
         imports: boolean,
     ): string | undefined {
-        // Select before looking up a file or package. A missing target never
-        // reopens the search for a later condition or array element.
-        const selected = this.selectTarget(target, kind, imports);
-        if (selected == null) return undefined;
-        if (typeof selected !== "string") {
+        // An imports target can be invalid through another package's exports.
+        // Keep that failure for the array, but retry from the original scope.
+        const scope = { ...result };
+        const selected = this.selectTarget(target, kind, (value) => {
+            const path = this.resolveTargetValue(
+                packageDirectory,
+                value,
+                match,
+                kind,
+                result,
+                imports,
+            );
+            if (path !== undefined) return { path };
+            if (result.failure !== "invalid-target") return result;
+            const invalid = { ...result };
+            Object.assign(result, scope);
+            return invalid;
+        });
+        if (selected?.failure === "invalid-target")
+            Object.assign(result, selected);
+        return selected?.path;
+    }
+
+    private resolveTargetValue(
+        packageDirectory: string,
+        selected: unknown,
+        match: string | undefined,
+        kind: ResolutionKind,
+        result: Resolution,
+        imports: boolean,
+    ): string | undefined {
+        if (
+            typeof selected !== "string" ||
+            (selected.startsWith("./")
+                ? invalidSegments(selected.slice(2))
+                : !imports ||
+                  selected.startsWith("../") ||
+                  selected.startsWith("/") ||
+                  /^[a-z][a-z\d+.-]*:/i.test(selected))
+        ) {
             result.failure = "invalid-target";
-            result.reason = `Invalid package ${imports ? "imports" : "exports"} target ${JSON.stringify(selected.invalid)}`;
+            result.reason = `Invalid package ${imports ? "imports" : "exports"} target ${JSON.stringify(selected)}`;
             return undefined;
         }
         const name =
@@ -725,34 +760,22 @@ export class NodeResolver {
     private selectTarget(
         target: unknown,
         kind: ResolutionKind,
-        imports: boolean,
-    ): string | { invalid: unknown } | null | undefined {
-        if (typeof target === "string") {
-            if (target.startsWith("./"))
-                return invalidSegments(target.slice(2))
-                    ? { invalid: target }
-                    : target;
-            if (
-                !imports ||
-                target.startsWith("../") ||
-                target.startsWith("/") ||
-                /^[a-z][a-z\d+.-]*:/i.test(target)
-            )
-                return { invalid: target };
-            return target;
-        }
+        resolve: (value: unknown) => Resolution,
+    ): Resolution | null | undefined {
         if (Array.isArray(target)) {
-            let fallback: { invalid: unknown } | null | undefined =
-                target.length ? undefined : null;
+            let fallback: Resolution | null | undefined = target.length
+                ? undefined
+                : null;
             for (const item of target) {
-                const found = this.selectTarget(item, kind, imports);
-                if (typeof found === "string") return found;
+                const found = this.selectTarget(item, kind, resolve);
+                // Missing files and packages are terminal, even in an array.
+                if (found && found.failure !== "invalid-target") return found;
                 if (found !== undefined) fallback = found;
             }
             return fallback;
         }
         if (target === null) return null;
-        if (typeof target !== "object") return { invalid: target };
+        if (typeof target !== "object") return resolve(target);
         // Array-index keys would be enumerated before the declared conditions.
         const entries = Object.entries(target);
         for (const [key] of entries) {
@@ -764,7 +787,7 @@ export class NodeResolver {
         const conditions = [...this.extraConditions, ...nodeConditions, kind];
         for (const [condition, value] of entries) {
             if (!conditions.includes(condition)) continue;
-            const found = this.selectTarget(value, kind, imports);
+            const found = this.selectTarget(value, kind, resolve);
             if (found !== undefined) return found;
         }
         return undefined;
