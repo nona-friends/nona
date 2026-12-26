@@ -1,26 +1,46 @@
 // One bounded subprocess per case. Never execute the resulting program here:
 // compilation and native execution have separate deadlines and evidence.
-import { readFileSync, writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync, writeSync } from "node:fs";
 import { resolve, relative, dirname, join } from "node:path";
 import { compile, fileModuleHost } from "../dist/src/compiler.js";
 import { agentSources, agentHarness, realmHarness } from "./test262-host.mjs";
 import { lex } from "../dist/src/frontend/lexer.js";
 import { parse } from "../dist/src/frontend/parser.js";
-import { prepareSource, sha256 } from "./test262-audit-helpers.mjs";
+import {
+    inputFailureStatus,
+    prepareSource,
+    sha256,
+} from "./test262-audit-helpers.mjs";
 
-const request = JSON.parse(readFileSync(process.argv[2], "utf8"));
+function verifiedInput(load) {
+    try {
+        return load();
+    } catch (error) {
+        // A thrown module-host error can become an E_INTERNAL diagnostic.
+        // Stop this isolated adapter before the compiler can classify it.
+        writeSync(2, String(error?.stack || error) + "\n");
+        process.exit(inputFailureStatus);
+    }
+}
+
+const request = verifiedInput(() =>
+    JSON.parse(readFileSync(process.argv[2], "utf8")),
+);
 const { row, snapshot, filesPath, filesHash, options, token, image, result } =
     request;
-const fileManifest = readFileSync(filesPath);
-if (sha256(fileManifest) !== filesHash)
-    throw Error("Changed audit input manifest");
-const files = JSON.parse(fileManifest.toString("utf8"));
-const read = (path) => {
-    const bytes = readFileSync(join(snapshot, path));
-    if (sha256(bytes) !== files[path])
-        throw Error(`Changed audit input ${path}`);
-    return bytes;
-};
+const files = verifiedInput(() => {
+    const fileManifest = readFileSync(filesPath);
+    if (sha256(fileManifest) !== filesHash)
+        throw Error("Changed audit input manifest");
+    return JSON.parse(fileManifest.toString("utf8"));
+});
+const read = (path) =>
+    verifiedInput(() => {
+        const bytes = readFileSync(join(snapshot, path));
+        if (sha256(bytes) !== files[path])
+            throw Error(`Changed audit input ${path}`);
+        return bytes;
+    });
 const source = read("test/" + row.path);
 const text = source.toString("utf8");
 const fileName = resolve(snapshot, "test", row.path);

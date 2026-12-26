@@ -162,6 +162,7 @@ test("all five outcomes reconcile by variant with Intl separate and later featur
         crash: 1,
     });
     assert.equal(summary.coverage.accounted, manifest.cases.length);
+    assert.equal(summary.coverage.fullSelection, false);
     assert.equal(summary.categories.intl402.crash, 1);
     assert.equal(summary.categories.Atomics.timeout, 1);
     assert.deepEqual(summary.supportedLaterFeatures.counts, {
@@ -438,6 +439,25 @@ test("different shards must partition cases and share all execution provenance",
         () => reports.loadAudit(directory),
         /Duplicate case across shards/,
     );
+});
+
+test("a journal start cannot borrow a result after a valid snapshot", (t) => {
+    const directory = temporary(t),
+        { manifest, events } = fixture();
+    const path = join(directory, "t262-supported-contract.json.progress");
+    store(directory, manifest, events.slice(0, -2));
+    const prefix = readFileSync(path, "utf8");
+    const start = events.at(-2);
+    for (const result of [events[1].result, events.at(-1).result, null]) {
+        const record = JSON.stringify({ ...start, result });
+        writeFileSync(path, prefix + record + "\n");
+        assert.throws(() => reports.loadAudit(directory), /Attempt start/);
+    }
+    const started = prefix + JSON.stringify(start) + "\n";
+    writeFileSync(path, started);
+    assert.equal(reports.loadAudit(directory).complete, false);
+    writeFileSync(path, started + JSON.stringify(events.at(-1)) + "\n");
+    assert.equal(reports.loadAudit(directory).complete, true);
 });
 
 test("journal evidence overrides a stale complete snapshot and mismatches are rejected", (t) => {

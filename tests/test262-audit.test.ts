@@ -112,6 +112,62 @@ test("production audit compiler and native children use the recorded isolated en
     assert.equal(child.status, 0, child.stdout + child.stderr);
 });
 
+test("a changed manifest leaves the runner incomplete without a compiler crash", () => {
+    const child = spawnSync(
+        process.execPath,
+        [
+            "--experimental-test-module-mocks",
+            "tests/fixtures/test262-audit-isolation.mjs",
+            "inputs",
+        ],
+        { encoding: "utf8", windowsHide: true, timeout: 30000 },
+    );
+    assert.equal(child.status, 0, child.stdout + child.stderr);
+});
+
+test("unplanned audits require a scope that excludes runnable cases", () => {
+    const paths = ["language/a.js", "intl402/b.js", "language/excluded.js"];
+    const read = (path: string) =>
+        Buffer.from(
+            path.endsWith("excluded.js")
+                ? "/*---\nfeatures: [Temporal]\n---*/"
+                : "/*---\nflags: [raw]\n---*/",
+        );
+    for (const filters of [
+        {},
+        { directOnly: true },
+        { excludeFeatures: ["Temporal"] },
+        { excludePathFilters: ["missing"] },
+    ])
+        assert.throws(
+            () => runner.auditSelection(filters, {}),
+            /approved frozen selection/,
+        );
+    for (const filters of [
+        { pathFilter: ".js" },
+        { fileList: paths.slice(0, 2) },
+    ])
+        assert.throws(
+            () => audit.selectCases(paths, read, filters, undefined, true),
+            /exclude at least one runnable/,
+        );
+    for (const filters of [
+        { group: "language" },
+        { pathFilter: "a.js" },
+        { fileList: ["language/a.js"] },
+    ]) {
+        assert.equal(runner.auditSelection(filters, {}), undefined);
+        const rows = audit.selectCases(paths, read, filters, undefined, true);
+        assert.deepEqual(
+            rows.filter((r: any) => !r.reasons.length).map((r: any) => r.id),
+            ["language/a.js#raw"],
+        );
+        assert.throws(() =>
+            runner.auditSelection(filters, { TEST262_SHARD: "0" }),
+        );
+    }
+});
+
 test("frontmatter handles YAML block/flow lists, comments and reordered negatives", () => {
     const m = metadata(
         `description: >\n  flags: [raw] is prose\nfeatures:\n  - 'regexp-match-indices' # supported\nincludes: [\"assert.js\",\n  propertyHelper.js]\nnegative: {type: SyntaxError, phase: parse}\nflags:\n  - onlyStrict`,
@@ -709,8 +765,15 @@ test("isolated compiler rejects a changed input manifest before compiling", () =
             ],
             { timeout: 10000 },
         );
-        assert.notEqual(run.status, 0);
+        assert.equal(run.status, audit.inputFailureStatus);
         assert.match(run.stderr, /Changed audit input manifest/);
+        const outcome = audit.compileOutcome(undefined, run);
+        assert.equal(outcome.outcome, null);
+        assert.equal(outcome.infrastructure, run.stderr);
+        assert.equal(
+            audit.compileOutcome(undefined, { ...run, status: 1 }).outcome,
+            "crash",
+        );
     } finally {
         rmSync(dir, {
             recursive: true,

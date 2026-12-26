@@ -8,12 +8,14 @@ import {
     chmodSync,
 } from "node:fs";
 import { join, resolve, dirname } from "node:path";
+import { isDeepStrictEqual as equal } from "node:util";
 import { fileURLToPath } from "node:url";
 import { supportedContract } from "./test262-audit-config.mjs";
 import {
     validatePlan,
     digest,
     hostedExecution,
+    verifyHosted,
 } from "./test262-audit-plan.mjs";
 import { spawnSync } from "node:child_process";
 import {
@@ -152,6 +154,54 @@ export function auditSettings(env = process.env) {
     };
 }
 
+export function auditSelection(filters, env = process.env) {
+    if (!env.TEST262_SELECTION) {
+        if (env.TEST262_SHARD !== undefined || env.TEST262_SELECTION_SHA256)
+            throw Error("Shard requires frozen selection");
+        if (!filters.group && !filters.pathFilter && !filters.fileList)
+            throw Error(
+                "Full audit requires an approved frozen selection on GitHub-hosted runners. Scope validation by group, path or file list.",
+            );
+        return;
+    }
+    verifyHosted(env);
+    if (
+        env.GITHUB_ACTIONS !== "true" ||
+        env.GITHUB_REPOSITORY !== "nona-friends/nona" ||
+        env.GITHUB_EVENT_NAME !== "workflow_dispatch" ||
+        env.GITHUB_ACTOR !== "40oleg" ||
+        env.GITHUB_TRIGGERING_ACTOR !== "40oleg" ||
+        !env.GITHUB_WORKFLOW_REF?.startsWith(
+            "nona-friends/nona/.github/workflows/test262-audit.yml@",
+        )
+    )
+        throw Error("Owner dispatch of the hosted audit workflow required");
+    // The launcher supplies a checksum for transport. Approval comes from the
+    // original dispatch inputs, independently of the child process arguments.
+    const { inputs } = JSON.parse(readFileSync(env.GITHUB_EVENT_PATH, "utf8"));
+    const bytes = readFileSync(resolve(env.TEST262_SELECTION));
+    const plan = validatePlan(JSON.parse(bytes));
+    if (
+        inputs?.mode !== "execute-candidate" ||
+        inputs.compiler_sha !== plan.compiler ||
+        inputs.test262_sha !== plan.test262 ||
+        env.GITHUB_SHA !== plan.tooling ||
+        inputs.selection_sha256 !== digest(bytes) ||
+        env.TEST262_SELECTION_SHA256 !== inputs.selection_sha256 ||
+        !equal(filters, plan.filters)
+    )
+        throw Error("Frozen selection does not match candidate approval");
+    const index = Number(env.TEST262_SHARD);
+    if (
+        !Number.isInteger(index) ||
+        String(index) !== env.TEST262_SHARD ||
+        index < 0 ||
+        index >= plan.shards
+    )
+        throw Error("Invalid audit shard index");
+    return { plan, index, execution: hostedExecution(env) };
+}
+
 export function runAudit() {
     if (
         process.arch !== "x64" ||
@@ -159,6 +209,7 @@ export function runAudit() {
     )
         throw Error("Audit requires native Windows x64 or Linux x64");
     const filters = auditSettings();
+    const hosted = auditSelection(filters);
     if (
         Object.entries(process.env).some(
             ([key, value]) => key.toUpperCase() === "NODE_OPTIONS" && value,
@@ -228,16 +279,13 @@ export function runAudit() {
     if (toolingRun.status !== 0)
         throw Error("Cannot identify audit tooling revision");
     const toolingRevision = toolingRun.stdout.trim();
-    let hosted;
-    if (process.env.TEST262_SELECTION) {
-        const bytes = readFileSync(resolve(process.env.TEST262_SELECTION));
-        const plan = validatePlan(JSON.parse(bytes));
+    if (hosted) {
+        const { plan } = hosted;
         if (
             plan.compiler !== build.revision ||
-            plan.tooling !== toolingRevision ||
-            digest(bytes) !== process.env.TEST262_SELECTION_SHA256
+            plan.tooling !== toolingRevision
         )
-            throw Error("Frozen selection compiler/tooling/checksum mismatch");
+            throw Error("Frozen selection compiler/tooling mismatch");
         if (
             plan.execution.node !== process.version ||
             Object.entries(plan.execution).some(
@@ -245,13 +293,7 @@ export function runAudit() {
             )
         )
             throw Error("Frozen selection execution settings mismatch");
-        hosted = {
-            plan,
-            index: Number(process.env.TEST262_SHARD),
-            execution: hostedExecution(),
-        };
-    } else if (process.env.TEST262_SHARD)
-        throw Error("Shard requires frozen selection");
+    }
     const base = {
         config: supportedContract,
         compiler: build,
@@ -280,6 +322,7 @@ export function runAudit() {
     const {
         header,
         filesPath,
+        filesHash,
         cases,
         results,
         snapshot,
@@ -318,7 +361,6 @@ export function runAudit() {
         ),
         "package.json": join(compilerRoot, "package.json"),
     });
-    const filesHash = sha256(readFileSync(filesPath));
     const manifest = { header, provenance, cases };
     const reruns = process.env.TEST262_RERUN_IDS
         ? readFileSync(resolve(process.env.TEST262_RERUN_IDS), "utf8")

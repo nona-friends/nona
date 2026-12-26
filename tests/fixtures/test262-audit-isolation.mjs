@@ -63,6 +63,7 @@ try {
     });
     const files = {
         "test/language/environment.js": `/*---\nflags: [raw]\n---*/\n${nativeSource}`,
+        "test/language/unselected.js": "/*---\nflags: [raw]\n---*/\n",
     };
     mock.module("../../scripts/test262-audit-helpers.mjs", {
         namedExports: {
@@ -102,34 +103,65 @@ try {
                 assert.equal(result.status, 0, result.stderr);
                 assert.deepEqual(JSON.parse(result.stdout), expected);
                 launches.push(options.outputDirectory);
-                if (mode === "runner" && args.length) {
+                if ((mode === "runner" || mode === "inputs") && args.length) {
                     const request = JSON.parse(readFileSync(args[1], "utf8"));
                     assert.equal(request.options.gcStress, true);
+                    if (mode === "inputs")
+                        writeFileSync(request.filesPath, "{}");
                 }
                 return helpers.boundedProcess(command, args, options);
             },
         },
     });
-    if (mode === "runner") {
+    if (mode === "runner" || mode === "inputs") {
         process.argv = process.argv.slice(0, 2);
         process.env.TEST262_GC_STRESS = "1";
         process.env.TEST262_REPORT = join(root, "report.json");
         const { runAudit } =
             await import("../../scripts/test262-audit-runner.mjs");
+        if (mode === "runner") {
+            assert.throws(runAudit, /approved frozen selection/);
+            process.env.TEST262_PATH_FILTER = ".js";
+            assert.throws(runAudit, /exclude at least one runnable/);
+            delete process.env.TEST262_PATH_FILTER;
+            assert.equal(launches.length, 0);
+        }
+        process.argv.push("language/environment.js");
         runAudit();
         const report = JSON.parse(
             readFileSync(process.env.TEST262_REPORT, "utf8"),
         );
-        assert.equal(
-            report.counts.pass,
-            1,
-            JSON.stringify({
-                results: report.results,
-                infrastructure: report.infrastructure,
-            }),
-        );
-        assert.equal(report.complete, true);
-        assert.equal(launches.length, 2);
+        assert.equal(report.counts.skip, 1);
+        if (mode === "inputs") {
+            assert.equal(process.exitCode, 1);
+            process.exitCode = 0;
+            assert.equal(launches.length, 1);
+            assert.equal(report.complete, false);
+            assert.equal(report.counts.crash, 0);
+            assert.equal(report.infrastructure.length, 1);
+            assert.match(
+                report.infrastructure[0].reason,
+                /Changed audit input manifest/,
+            );
+            const failed = report.attempts[0].result;
+            assert.equal(failed.outcome, null);
+            assert.equal(failed.phase, "compile");
+            assert.equal(
+                failed.compilerProcess.status,
+                helpers.inputFailureStatus,
+            );
+        } else {
+            assert.equal(
+                report.counts.pass,
+                1,
+                JSON.stringify({
+                    results: report.results,
+                    infrastructure: report.infrastructure,
+                }),
+            );
+            assert.equal(report.complete, true);
+            assert.equal(launches.length, 2);
+        }
         const manifest = JSON.parse(
             readFileSync(
                 process.env.TEST262_REPORT + ".inputs/manifest.json",
@@ -179,6 +211,7 @@ try {
             node_options: "--require=untrusted.cjs",
             test262_gc_stress: "1",
             test262_path_filter: "unrecorded-selection",
+            NONA_RUNNER_ENVIRONMENT: "fixture-runner",
             GITHUB_RUN_ID: "123",
             GITHUB_RUN_ATTEMPT: "1",
         });
@@ -219,6 +252,10 @@ try {
                     });
                     assert.equal(child.status, 0, child.stderr);
                     assert.deepEqual(JSON.parse(child.stdout), expected);
+                    assert.equal(
+                        options.env.NONA_RUNNER_ENVIRONMENT,
+                        "fixture-runner",
+                    );
                     assert.deepEqual(
                         Object.keys(options.env)
                             .filter((k) => /^TEST262_/i.test(k))

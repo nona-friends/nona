@@ -9,6 +9,13 @@ import {
 } from "node:fs";
 import { join, resolve, relative } from "node:path";
 import { isDeepStrictEqual as equal } from "node:util";
+import {
+    digest,
+    frozenPlan,
+    planBytes,
+    shardCount,
+    verifyShardProvenance,
+} from "./test262-audit-plan.mjs";
 
 const hash = (value) =>
     createHash("sha256").update(JSON.stringify(value)).digest("hex");
@@ -112,6 +119,11 @@ export function reconcile(manifest, events) {
             "Invalid attempt identity",
         );
         if (event.event === "start") {
+            ensure(
+                !Object.hasOwn(event, "result") &&
+                    !Object.hasOwn(event, "finished"),
+                "Attempt start cannot contain a result or finish time",
+            );
             ensure(
                 !attempts.has(event.attempt) &&
                     event.sequence ===
@@ -280,6 +292,46 @@ export function validateRetainedReport(manifest, report, journalText) {
     return journal;
 }
 
+function verifySelection(shards, caseCount, { execution, provenance }) {
+    if (!Object.hasOwn(provenance, "selection")) {
+        ensure(!execution.startsWith("github:"), "Missing frozen selection");
+        return false;
+    }
+    ensure(
+        execution.startsWith("github:") &&
+            ["linux", "win32"].includes(provenance.platform) &&
+            provenance.selection?.shards === shardCount &&
+            shards.length === shardCount,
+        "Incomplete or incompatible frozen shard inventory",
+    );
+    // Reverse the round-robin partition using the unique shard IDs, independent
+    // of registration order. A matching audit-set.json alone proves nothing
+    // about cases omitted from both the set and the retained reports.
+    const cases = new Array(caseCount);
+    for (const { id, manifest } of shards) {
+        const index = Number(id);
+        ensure(
+            Number.isInteger(index) &&
+                String(index) === id &&
+                index >= 0 &&
+                index < shardCount,
+            "Invalid frozen shard index",
+        );
+        for (const [offset, row] of manifest.cases.entries()) {
+            const position = offset * shardCount + index;
+            ensure(position < caseCount, "Missing frozen selection cases");
+            cases[position] = row;
+        }
+    }
+    const plan = frozenPlan(
+        provenance.compiler.revision,
+        provenance.toolingRevision,
+        cases,
+    );
+    verifyShardProvenance(provenance, plan, digest(planBytes(plan)));
+    return true;
+}
+
 export function loadAudit(directory) {
     const root = resolve(directory),
         set = read(join(root, "audit-set.json"));
@@ -350,7 +402,13 @@ export function loadAudit(directory) {
             equal([...caseIds].sort(), [...set.cases].sort()),
         "Audit set has missing/duplicate cases",
     );
-    return { set, shards, complete: shards.every((s) => s.state.complete) };
+    const fullSelection = verifySelection(shards, caseIds.size, common);
+    return {
+        set,
+        shards,
+        fullSelection,
+        complete: shards.every((s) => s.state.complete),
+    };
 }
 
 const dispositions = [
@@ -469,22 +527,11 @@ export function summarize(audit, annotations = { schema: 1, entries: [] }) {
                 revision: shard.manifest.provenance.test262.revision,
             });
         }
-    const fullSelection = audit.shards.every((s) => {
-        const f = s.manifest.provenance.filters;
-        return (
-            !f.group &&
-            !f.pathFilter &&
-            !f.directOnly &&
-            !f.fileList &&
-            !f.excludePathFilters?.length &&
-            !f.excludeFeatures?.length
-        );
-    });
     return {
         schema: 1,
         complete: audit.complete,
         coverage: {
-            fullSelection,
+            fullSelection: audit.fullSelection === true,
             expected: audit.set.cases.length,
             accounted: Object.values(total).reduce((a, b) => a + b, 0),
         },

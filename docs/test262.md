@@ -4,8 +4,9 @@
 
 Issue #739 step 1 adds an explicit `TEST262_MODE=supported-contract` mode to
 `scripts/test262-smoke.mjs`. Default smoke/filtered CI behavior is unchanged.
-The shell and PowerShell audit wrappers select the supported-contract mode and
-use one sequential immutable inventory, including Intl and root-level tests.
+The shell and PowerShell audit wrappers use this mode for scoped validation.
+Supply a group, `TEST262_PATH_FILTER` or `TEST262_FILE_LIST` that leaves at least
+one otherwise runnable case outside the scope. Exclusions alone do not qualify.
 This adapter has focused execution tests, not current conformance measurements.
 The gated hosted handoff below is implemented; candidate execution remains deferred.
 
@@ -104,8 +105,9 @@ new execution even with the same frozen selection. Aggregation rejects mixed
 executions. Neither execution IDs nor attempt IDs affect comparison fingerprints.
 Schema-2 evidence without an execution ID is also legacy evidence: retain it
 separately rather than inventing an identity or reusing its classifications.
-Each attempt's finish retains the case metadata and all diagnostics. Requests, compiler
-results and raw process output live under `.inputs/attempts/<attempt-id>/`.
+Only a validated finish supplies a result with case metadata and diagnostics.
+A start carrying a result is invalid even after a valid snapshot. Requests,
+compiler results and raw output live under `.inputs/attempts/<attempt-id>/`.
 An interrupted start stays in the journal; ordinary resumption starts another
 attempt for each missing or infrastructure-failed case. To repeat completed
 cases, set `TEST262_RERUN_IDS` to a UTF-8 file with one exact `path#variant` per
@@ -117,17 +119,23 @@ An unfinished attempt or infrastructure failure cannot fall back to an older
 pass. All earlier attempts remain available. Only that final attempt contributes
 one of pass, fail, skip, timeout or crash. Infrastructure failures (for example,
 failure to spawn or a malformed adapter result) have `outcome: null`, outside
-those five totals. Missing cases and unresolved infrastructure failures make
-`complete` false and cause execution and summary commands to exit unsuccessfully.
+those five totals. The compiler adapter reserves exit status 66 for failed input
+checks, including manifest, source, harness and fixture reads. The runner records
+these as infrastructure failures. Missing cases and unresolved infrastructure
+failures set `complete` to false and cause both execution and summary commands
+to exit unsuccessfully.
 Conformance failures, timeouts and crashes also make execution exit unsuccessfully.
 A torn JSONL tail is rejected; retain the original and explicitly repair a copy
 before resuming. No repair or truncated-record removal is automatic.
 
 `audit-set.json` is the explicit shard and case inventory. The local wrappers
 produce one shard; the hosted workflow partitions a frozen inventory into 32.
-The summary requires every registered shard and exact union
-of case IDs, rejecting duplicates, extra reports, missing shards, inconsistent
-counts and incompatible compiler/source/harness/host/selection metadata.
+For hosted reports the standalone summary reverses the round-robin partition
+using all 32 numbered shards and checks the reconstructed plan against its
+frozen SHA-256. Only this verified inventory qualifies for `coverage.fullSelection`.
+The summary also checks the exact union of registered case IDs, rejecting
+duplicates, extra reports, missing shards, inconsistent counts and incompatible
+compiler/source/harness/host/selection metadata.
 It needs no live Test262 checkout. `summary.json` includes disjoint outcome totals,
 separate `intl402`, all exclusion settings, current and superseded infrastructure
 attempts, and a non-additive supported-later-feature tag view. `complete` describes
@@ -211,14 +219,16 @@ It has three deliberately distinct modes:
 | Dispatch `freeze-selection`         | Enumerate original pinned Test262 Git blobs without compiling or executing cases                                                                         | Reviewable complete selection and SHA-256; no conformance result                                     |
 | Dispatch `execute-candidate`        | Verify the reviewed selection checksum, build the exact compiler separately from tooling, run both platform inventories, reconcile coverage              | Complete accounting only when every variant has a final outcome; defects still require investigation |
 
-The last two modes admit dispatches only from the owner in `nona-friends/nona`.
+The last two modes require the owner in `nona-friends/nona` as both the original
+dispatcher and the actor triggering each attempt, including reruns of single jobs.
 They require an exact 40-character compiler SHA and the configured Test262 SHA,
 not a branch, package version or revision marker. Select a tooling ref that
 resolves to the same exact tooling commit in both dispatches. `selection.json`
 contains that tooling SHA, the distinct compiler SHA, Test262 SHA, full effective
 configuration/exclusions, empty optional path filters and every source/mode
 variant including excluded variants. `selection.sha256` hashes its exact UTF-8
-bytes. Execution regenerates the selection and rejects checksum drift. A tooling,
+bytes. Each shard runner verifies the hosted environment and matches the plan
+to the `execute-candidate` dispatch inputs and workflow commit. A tooling,
 contract or candidate change requires another freeze/review, not an override.
 
 The driver passes the candidate build through `TEST262_COMPILER_ROOT`; it does
@@ -488,8 +498,8 @@ exclusions and every path/file/shard filter in an immutable run manifest. Both
 platforms must use the same compiler and selection. Freeze test sources and
 harness bytes too; any adaptation gets its own hash and explanation.
 
-**The commands below explain the underlying accountable adapter; prefer the
-gated workflow above for candidate execution.** They are not candidate approval.
+**Use the gated workflow above for full candidate execution.** The commands
+below illustrate scoped validation and recovery only.
 Freezing the candidate and hosted validation remain prerequisites. Full/long execution belongs on
 hosted runners; do not run it on the owner's shared PC. These examples use one
 worker and no unit-suite option. Use a fresh hosted checkout for the candidate;
@@ -542,12 +552,15 @@ release audit. Preserve the dependency lockfile and installation/build logs.
 Start with no inherited `TEST262_*`, `JOBS` or `TAG` variables. The following
 reset is intentional on the dedicated hosted worker. Use a new output directory
 for each compiler/selection/platform; the two platforms' directories stay apart.
-The wrapper rebuilds the compiler. Linux:
+The wrapper rebuilds the compiler. Prepare `scoped-paths.txt` with a small list
+of paths relative to Test262's `test/`, one per line. Keep it fixed on resume.
+On Linux, use the following commands.
 
 ```bash
 for name in ${!TEST262_@}; do unset "$name"; done
 unset JOBS TAG
 export JOBS=1
+export TEST262_FILE_LIST=scoped-paths.txt
 bash scripts/test262-audit.sh work/audit-linux-x64
 # Resume the same frozen run after verifying its manifest and completed reports:
 cp -a work/audit-linux-x64 work/audit-linux-x64-attempt1
@@ -564,6 +577,7 @@ Windows:
 ```powershell
 Get-ChildItem Env:TEST262_* | Remove-Item
 Remove-Item Env:JOBS, Env:TAG -ErrorAction SilentlyContinue
+$env:TEST262_FILE_LIST = 'scoped-paths.txt'
 powershell -NoProfile -File scripts/test262-audit.ps1 -Out work/audit-win32-x64
 # Resume the same frozen run after verifying its manifest and completed reports:
 Copy-Item -LiteralPath work/audit-win32-x64 -Destination work/audit-win32-x64-attempt1 -Recurse
@@ -578,8 +592,8 @@ node scripts/test262-summary.mjs work/audit-win32-x64 --compare work/equivalent-
 ```
 
 The wrappers enumerate all configured roots recursively in one inventory and
-always use concurrency 1. Async cases are enabled. With the reset above, path
-filters/file lists are unset, and direct-only, full-runtime linking and GC stress
+always use concurrency 1. Only listed paths can execute in these examples.
+Async cases are enabled. Direct-only, full-runtime linking and GC stress
 are off. Default compile/runtime timeouts are 60000/30000 ms. Atomics and Intl
 have separate summary categories. Summarization writes `summary.json` atomically;
 classification and comparison output do not rewrite raw attempts.

@@ -28,11 +28,14 @@ import {
     verifyShardArtifacts,
 } from "../scripts/test262-audit-hosted.mjs";
 import { identity } from "../scripts/test262-audit-helpers.mjs";
+import { auditSelection } from "../scripts/test262-audit-runner.mjs";
 import {
     atomicJSON,
     attemptStart,
     attemptFinish,
+    loadAudit,
     makeReport,
+    summarize,
 } from "../scripts/test262-audit-reports.mjs";
 import {
     witnessCases,
@@ -109,6 +112,7 @@ function store(
         incompatible = false,
         missing = false,
         staleExecution = false,
+        omitLast = false,
     } = {},
 ) {
     const files = Object.fromEntries(
@@ -118,6 +122,7 @@ function store(
         for (let index = 0; index < plan.shards; index++) {
             if (missing && platform === "win32" && index === 31) continue;
             const cases = partitionCases(plan.cases, plan, index);
+            if (omitLast && index === plan.shards - 1) cases.pop();
             const provenance = {
                 compiler: {
                     revision: compiler,
@@ -259,6 +264,70 @@ test("hosted gates require full pins, frozen checksum and identical partitions",
     ])
         assert.throws(() => verifyHosted(e, p, a));
 });
+test("full audit admission binds the hosted shard to the owner's dispatch inputs", (t) => {
+    const root = temporary(t),
+        plan = fixture();
+    const path = join(root, "selection.json");
+    atomicJSON(path, plan);
+    const inputs = {
+        mode: "execute-candidate",
+        compiler_sha: compiler,
+        test262_sha: plan.test262,
+        selection_sha256: digest(readFileSync(path)),
+    };
+    const env = {
+        NONA_RUNNER_ENVIRONMENT: "github-hosted",
+        RUNNER_ARCH: "X64",
+        GITHUB_ACTIONS: "true",
+        GITHUB_EVENT_NAME: "workflow_dispatch",
+        GITHUB_EVENT_PATH: join(root, "event.json"),
+        GITHUB_REPOSITORY: "nona-friends/nona",
+        GITHUB_WORKFLOW_REF:
+            "nona-friends/nona/.github/workflows/test262-audit.yml@refs/heads/fixture",
+        GITHUB_ACTOR: "40oleg",
+        GITHUB_TRIGGERING_ACTOR: "40oleg",
+        GITHUB_SHA: tooling,
+        GITHUB_RUN_ID: "123",
+        GITHUB_RUN_ATTEMPT: "2",
+        TEST262_SELECTION: path,
+        TEST262_SELECTION_SHA256: inputs.selection_sha256,
+        TEST262_SHARD: "0",
+    };
+    atomicJSON(env.GITHUB_EVENT_PATH, { inputs });
+    assert.deepEqual(auditSelection(emptyFilters, env), {
+        plan,
+        index: 0,
+        execution,
+    });
+    for (const change of [
+        { NONA_RUNNER_ENVIRONMENT: "self-hosted" },
+        { GITHUB_EVENT_NAME: "pull_request" },
+        { GITHUB_REPOSITORY: "other/nona" },
+        { GITHUB_WORKFLOW_REF: "other" },
+        { GITHUB_ACTOR: "other" },
+        { GITHUB_TRIGGERING_ACTOR: "other" },
+        { GITHUB_SHA: compiler },
+        { TEST262_SELECTION_SHA256: "0".repeat(64) },
+        { TEST262_SHARD: undefined },
+        { TEST262_SHARD: "" },
+        { TEST262_SHARD: "32" },
+    ])
+        assert.throws(() =>
+            auditSelection(emptyFilters, { ...env, ...change }),
+        );
+    assert.throws(() =>
+        auditSelection({ ...emptyFilters, group: "language" }, env),
+    );
+    for (const change of [
+        { mode: "freeze-selection" },
+        { compiler_sha: tooling },
+        { test262_sha: compiler },
+        { selection_sha256: "0".repeat(64) },
+    ]) {
+        atomicJSON(env.GITHUB_EVENT_PATH, { inputs: { ...inputs, ...change } });
+        assert.throws(() => auditSelection(emptyFilters, env), /approval/);
+    }
+});
 test("both complete platform inventories reconcile, with Intl outside core counts", (t) => {
     const root = temporary(t),
         plan = fixture();
@@ -267,8 +336,42 @@ test("both complete platform inventories reconcile, with Intl outside core count
     assert.equal(report.complete, true);
     assert.equal(report.execution, execution);
     assert.equal(report.casesPerPlatform, 64);
+    assert.equal(report.platforms.linux.coverage.fullSelection, true);
     const intl = JSON.parse(readFileSync(join(root, "linux/intl402.json")));
     assert.equal(intl.counts.pass, 32);
+    const directory = join(root, "linux");
+    const setPath = join(directory, "audit-set.json");
+    const set = JSON.parse(readFileSync(setPath));
+    set.shards.reverse();
+    atomicJSON(setPath, set);
+    const recovered = summarize(loadAudit(directory));
+    assert.equal(recovered.complete, true);
+    assert.equal(recovered.coverage.fullSelection, true);
+    assert.equal(recovered.coverage.accounted, plan.cases.length);
+});
+test("standalone summary rejects one registered shard of a frozen selection", (t) => {
+    const root = temporary(t),
+        plan = fixture();
+    store(root, plan);
+    const directory = join(root, "linux/shard-0");
+    atomicJSON(join(directory, "audit-set.json"), {
+        schema: 1,
+        shards: [{ id: "0", report: "t262-0.json" }],
+        cases: partitionCases(plan.cases, plan, 0).map((row) => row.id),
+    });
+    assert.throws(() => loadAudit(directory), /frozen shard inventory/);
+});
+test("standalone summary verifies the frozen case union even with all shards registered", (t) => {
+    const root = temporary(t),
+        plan = fixture();
+    store(root, plan, { omitLast: true });
+    assert.throws(() => reconcileHosted(root, plan, execution), /Incomplete/);
+    const directory = join(root, "linux");
+    const path = join(directory, "audit-set.json");
+    const set = JSON.parse(readFileSync(path));
+    set.cases.pop();
+    atomicJSON(path, set);
+    assert.throws(() => loadAudit(directory), /provenance\/selection/);
 });
 for (const condition of [
     "cancelled",
@@ -370,6 +473,16 @@ test("artifact recovery rejects expired/missing artifacts and never mixes run at
             ),
         /Missing\/invalid raw/,
     );
+});
+test("candidate jobs require the owner for both dispatch and reruns", () => {
+    const { jobs } = parse(
+        readFileSync(".github/workflows/test262-audit.yml", "utf8"),
+    );
+    const gated = ["freeze", "execute-linux", "execute-win32", "reconcile"];
+    for (const id of gated) {
+        assert.match(jobs[id].if, /github\.actor == '40oleg'/);
+        assert.match(jobs[id].if, /github\.triggering_actor == '40oleg'/);
+    }
 });
 test("workflow keeps PR validation bounded and execution explicit on literal hosted runners", () => {
     const workflow = parse(

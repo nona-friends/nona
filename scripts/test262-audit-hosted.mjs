@@ -16,9 +16,11 @@ import {
     digest,
     exactSHA,
     emptyFilters,
-    executionSettings,
+    frozenPlan,
+    planBytes,
     shardCount,
     validatePlan,
+    verifyShardProvenance,
     verifyHosted,
     hostedExecution,
 } from "./test262-audit-plan.mjs";
@@ -84,7 +86,7 @@ export function reconcileHosted(root, plan, execution = hostedExecution()) {
     validatePlan(plan);
     const summaries = {};
     const problems = [];
-    const planHash = digest(JSON.stringify(plan, null, 2) + "\n");
+    const planHash = digest(planBytes(plan));
     const addCounts = (into, from) => {
         for (const [key, value] of Object.entries(from))
             into[key] = (into[key] ?? 0) + value;
@@ -101,7 +103,7 @@ export function reconcileHosted(root, plan, execution = hostedExecution()) {
             format: "hosted-shard-summary",
             complete: true,
             coverage: {
-                fullSelection: true,
+                fullSelection: false,
                 expected: plan.cases.length,
                 accounted: 0,
             },
@@ -174,22 +176,10 @@ export function reconcileHosted(root, plan, execution = hostedExecution()) {
                     readFileSync(source + ".progress", "utf8"),
                 );
                 const provenance = manifest.provenance;
+                verifyShardProvenance(provenance, plan, planHash);
                 if (
                     !equal(expected, manifest.cases) ||
-                    provenance.compiler.revision !== plan.compiler ||
-                    provenance.toolingRevision !== plan.tooling ||
                     provenance.platform !== platform ||
-                    provenance.arch !== "x64" ||
-                    provenance.test262.revision !== plan.test262 ||
-                    !equal(provenance.config, plan.config) ||
-                    !equal(provenance.filters, plan.filters) ||
-                    provenance.node.version !== plan.execution.node ||
-                    Object.entries(plan.execution).some(
-                        ([key, value]) =>
-                            key !== "node" &&
-                            provenance.settings[key] !== value,
-                    ) ||
-                    provenance.selection?.hash !== planHash ||
                     manifest.header.execution !== execution
                 )
                     throw Error(
@@ -208,7 +198,6 @@ export function reconcileHosted(root, plan, execution = hostedExecution()) {
                     complete: state.complete,
                 });
                 summary.complete &&= part.complete;
-                summary.coverage.fullSelection &&= part.coverage.fullSelection;
                 summary.coverage.accounted += part.coverage.accounted;
                 summary.missing += part.missing;
                 addCounts(summary.counts, part.counts);
@@ -274,6 +263,8 @@ export function reconcileHosted(root, plan, execution = hostedExecution()) {
             summary.complete = false;
             summary.errors.push({ error: "Unregistered shard report" });
         }
+        summary.coverage.fullSelection =
+            summary.provenance.length === plan.shards && !summary.errors.length;
         atomicJSON(join(directory, "summary.json"), summary);
         const core = Object.fromEntries(
             Object.keys(summary.counts).map((key) => [
@@ -370,18 +361,8 @@ async function main() {
             (path) => readFileSync(join(snapshot, "test", path)),
             emptyFilters,
         );
-        const plan = validatePlan({
-            schema: 1,
-            compiler: compilerSHA,
-            tooling,
-            test262: source.revision,
-            config: supportedContract,
-            filters: emptyFilters,
-            execution: executionSettings,
-            shards: shardCount,
-            cases,
-        });
-        const bytes = JSON.stringify(plan, null, 2) + "\n";
+        const plan = frozenPlan(compilerSHA, tooling, cases);
+        const bytes = planBytes(plan);
         writeFileSync(join(out, "selection.json"), bytes);
         writeFileSync(join(out, "selection.sha256"), digest(bytes) + "\n");
         if (process.env.AUDIT_EXECUTE === "true")
@@ -434,6 +415,7 @@ async function main() {
             stdio: "inherit",
             env: {
                 ...env,
+                NONA_RUNNER_ENVIRONMENT: process.env.NONA_RUNNER_ENVIRONMENT,
                 TEST262_MODE: "supported-contract",
                 TEST262_ROOT: resolve(corpusPath),
                 TEST262_COMPILER_ROOT: compiler,

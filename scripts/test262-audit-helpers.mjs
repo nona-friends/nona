@@ -88,16 +88,23 @@ export function variants({ flags = [] }) {
     return ["sloppy", "strict"];
 }
 
-export function selectCases(paths, read, filters, config = supportedContract) {
-    return [...paths].sort().flatMap((path) => {
+export function selectCases(
+    paths,
+    read,
+    filters,
+    config = supportedContract,
+    requireScope = false,
+) {
+    let narrowed = false;
+    const cases = [...paths].sort().flatMap((path) => {
         if (!path.endsWith(".js") || path.includes("_FIXTURE")) return [];
         const bytes = read(path),
             metadata = parseMetadata(bytes),
             reasons = [];
         const add = (kind, value, reason) =>
             reasons.push({ kind, value, reason });
-        if (!config.roots.some((r) => path.startsWith(r + "/")))
-            add("path", path, "Outside configured audit roots");
+        const inRoot = config.roots.some((r) => path.startsWith(r + "/"));
+        if (!inRoot) add("path", path, "Outside configured audit roots");
         if (
             filters.group &&
             path !== filters.group &&
@@ -112,6 +119,7 @@ export function selectCases(paths, read, filters, config = supportedContract) {
             );
         if (filters.fileList && !filters.fileList.includes(path))
             add("path", "file-list", "Not in explicit file list");
+        const outsideScope = inRoot && reasons.length > 0;
         for (const value of filters.excludePathFilters ?? [])
             if (path.includes(value))
                 add("path", value, "Explicit path exclusion");
@@ -121,6 +129,7 @@ export function selectCases(paths, read, filters, config = supportedContract) {
             path.slice(filters.group.length + 1).includes("/")
         )
             add("path", "direct-only", "Below requested category root");
+        let filterReasons = reasons.length;
         for (const { path: prefix, reason } of config.unsupportedPaths)
             if (path.startsWith(prefix)) add("path", prefix, reason);
         for (const feature of metadata.features) {
@@ -132,8 +141,10 @@ export function selectCases(paths, read, filters, config = supportedContract) {
                 );
             if (config.hostFeatures[feature])
                 add("host", feature, config.hostFeatures[feature]);
-            if (filters.excludeFeatures?.includes(feature))
+            if (filters.excludeFeatures?.includes(feature)) {
+                filterReasons++;
                 add("feature", feature, "Explicit feature exclusion");
+            }
         }
         if (metadata.flags.includes("CanBlockIsFalse"))
             add("host", "CanBlockIsFalse", "Main agent can block");
@@ -164,6 +175,9 @@ export function selectCases(paths, read, filters, config = supportedContract) {
                 "raw-host",
                 "Compiler cannot inject host bindings separately from a raw script",
             );
+        // A path matching every runnable case is still a full execution.
+        // Skipping only already unsupported cases cannot establish scope.
+        if (outsideScope && reasons.length === filterReasons) narrowed = true;
         const category = path.startsWith("built-ins/Atomics/")
             ? "Atomics"
             : path.split("/")[0];
@@ -178,6 +192,9 @@ export function selectCases(paths, read, filters, config = supportedContract) {
             reasons: [...reasons],
         }));
     });
+    if (requireScope && !narrowed)
+        throw Error("Scope must exclude at least one runnable audit case");
+    return cases;
 }
 
 export function prepareSource(bytes, variant, harness, ownStrict = false) {
@@ -238,10 +255,20 @@ export function boundedProcess(command, args, options) {
     };
 }
 
+// Reserved by the one-shot compiler adapter for failed frozen input reads.
+export const inputFailureStatus = 66;
+
 // E_BIND and E_MODULE currently conflate early errors, linker restrictions and
 // unsupported operations. They cannot by themselves attest phase + error type.
 export function compileOutcome(negative, compiled) {
     if (compiled.timedOut) return { outcome: "timeout", phase: "compile" };
+    if (compiled.status === inputFailureStatus)
+        return {
+            outcome: null,
+            phase: "compile",
+            infrastructure:
+                compiled.stderr || "Audit input verification failed",
+        };
     if (compiled.errorCode === "ENOBUFS")
         return {
             outcome: "skip",
@@ -602,6 +629,8 @@ export function prepareEvidence(
         (path) => readFileSync(join(snapshot, "test", path)),
         filters,
         base.config,
+        !hosted &&
+            Boolean(filters.group || filters.pathFilter || filters.fileList),
     );
     if (hosted) cases = partitionCases(cases, hosted.plan, hosted.index);
     const provenance = {
@@ -639,7 +668,8 @@ export function prepareEvidence(
     const results = new Map(journal.results.map((row) => [row.id, row]));
     const filesPath = join(directory, "files.json");
     // No retained input or progress evidence is replaced before validation.
-    writeFileSync(filesPath, JSON.stringify(files) + "\n");
+    const filesBytes = JSON.stringify(files) + "\n";
+    writeFileSync(filesPath, filesBytes);
     if (!previous) atomicJSON(manifestPath, manifest);
     mkdirSync(dirname(progress), { recursive: true });
     if (!existsSync(progress))
@@ -647,6 +677,7 @@ export function prepareEvidence(
     return {
         header,
         filesPath,
+        filesHash: sha256(filesBytes),
         cases,
         results,
         provenance,

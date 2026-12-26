@@ -56,6 +56,40 @@ export function validatePlan(plan) {
         throw Error("Incompatible frozen audit selection");
     return plan;
 }
+// Keep the exact field order and bytes shared by freeze and offline recovery.
+export function frozenPlan(compiler, tooling, cases) {
+    return validatePlan({
+        schema: 1,
+        compiler,
+        tooling,
+        test262: supportedContract.revision,
+        config: supportedContract,
+        filters: emptyFilters,
+        execution: executionSettings,
+        shards: shardCount,
+        cases,
+    });
+}
+export const planBytes = (plan) => JSON.stringify(plan, null, 2) + "\n";
+
+export function verifyShardProvenance(provenance, plan, planHash) {
+    if (
+        provenance.compiler.revision !== plan.compiler ||
+        provenance.toolingRevision !== plan.tooling ||
+        provenance.arch !== "x64" ||
+        provenance.test262.revision !== plan.test262 ||
+        !equal(provenance.config, plan.config) ||
+        !equal(provenance.filters, plan.filters) ||
+        provenance.node?.version !== plan.execution.node ||
+        Object.entries(plan.execution).some(
+            ([key, value]) =>
+                key !== "node" && provenance.settings[key] !== value,
+        ) ||
+        provenance.selection?.shards !== plan.shards ||
+        provenance.selection?.hash !== planHash
+    )
+        throw Error("Incompatible hosted shard provenance/selection");
+}
 export function partitionCases(cases, plan, index) {
     validatePlan(plan);
     if (!equal(cases, plan.cases))
