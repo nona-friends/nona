@@ -25,6 +25,8 @@
         "ropes",
         "string-replace-all",
         "register-loops",
+        "profile",
+        "profile-reader",
         "unboxed-numbers"
     ]
 }

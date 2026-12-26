@@ -4,9 +4,9 @@
 
 ```text
 Nona 0.39.0 — JavaScript subset to native executables
-Usage: nona build <input.js|package directory> -o <output> [--target win32-x64|linux-x64|linux-arm64|win32-arm64|darwin-x64|darwin-arm64|freebsd-x64|openbsd-x64] [--module]
+Usage: nona build <input.js|package directory> -o <output> [--target win32-x64|linux-x64|darwin-x64|darwin-arm64|linux-arm64|win32-arm64|freebsd-x64|openbsd-x64] [--module]
        [--conditions name]... [--full-runtime] [--link part,...] [--print-link]
-       [--call-stats] [--coverage dir] [--gc-profile path] [--print-asm]
+       [--call-stats] [--coverage dir] [--profile dir [--profile-cache] [--profile-epochs]] [--gc-profile path] [--print-asm]
        [--subsystem console|windows] [--icon app.ico] [--manifest app.manifest]
        [--version-info version.json]
        (.mjs inputs are compiled as modules)
@@ -27,6 +27,7 @@ O executável `nona` publicado aceita estes argumentos. Em um clone do repositó
 | `--full-runtime`     | —                                                  | Liga o runtime inteiro. Por padrão, o motor de RegExp, suas tabelas de propriedades Unicode e as tabelas de normalização Unicode só são ligados quando o programa pode alcançá-los; veja [Partes do runtime ligadas](/pt/guide/compatibility#linked-runtime-parts).                                                                                                                                                                                                                                                                                                                          |
 | `--call-stats`       | —                                                  | Conta cada chamada feita pelo programa e pelo seu runtime, por destino, e imprime as contagens no stderr quando o programa termina ou falha, da mais frequente para a menos frequente (`count  target` por linha). As chamadas a declarações de função conhecidas em tempo de compilação são contadas sob o rótulo de código (`js.fn.N`); as demais chamadas JavaScript passam por `rt.invoke` e são contadas ali. O executável fica maior e mais lento; use-o para descobrir em quais funções do runtime um programa gasta suas chamadas. `process.exit()` pula o relatório.                |
 | `--coverage`         | diretório                                          | Conta as chamadas de cada função do programa e, quando ele termina ou um erro de execução o encerra, grava-as em `<directory>/coverage-<pid>-<n>-0.json` no formato produzido por `NODE_V8_COVERAGE`, de modo que `c8 report --temp-directory <directory>` as transforme em um relatório. A cobertura é por função (como o modo best-effort do V8): o intervalo de código de cada função com sua contagem de chamadas. O diretório precisa existir. Os nomes de métodos podem estar vazios, e o código de strings `eval` em tempo de compilação é relatado com deslocamentos nessas strings. |
+| `--profile`          | `dir`                                              | Grava os contadores do programa otimizado em um diretório existente e mantém a expansão em linha. Incompatível com `--coverage` e `--call-stats`.                                                                                                                                                                                                                                                                                                                                                                                                                                            |
 | `--print-asm`        | —                                                  | Imprime no stdout o assembly x86-64 gerado para as funções do próprio programa (não o runtime nem seus prelúdios): o rótulo de cada função e uma linha por instrução com seu deslocamento, seus bytes codificados e seu texto em sintaxe Intel. Com esta opção, `-o` pode ser omitido. Apenas alvos x86-64.                                                                                                                                                                                                                                                                                  |
 | `--link`             | partes, separadas por vírgulas                     | Liga também estas partes opcionais (por exemplo `--link proxy,regexp`), para um programa que só as alcança por nomes construídos em tempo de execução. Mais barato que `--full-runtime`; `--print-link` mostra os nomes das partes.                                                                                                                                                                                                                                                                                                                                                          |
 | `--print-link`       | —                                                  | Imprime as partes opcionais do runtime ligadas e o motivo de cada uma: o nome no código-fonte que a selecionou, `--link` ou a parte que precisa dela. Então `-o` pode ser omitido.                                                                                                                                                                                                                                                                                                                                                                                                           |
@@ -38,6 +39,16 @@ O executável `nona` publicado aceita estes argumentos. Em um clone do repositó
 | `--version`          | —                                                  | Exibe a versão do compilador.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
 
 Cada opção, exceto `--conditions`, pode aparecer uma única vez. Veja [Executáveis do Windows](/pt/reference/windows-executables) para os formatos dos recursos.
+
+## Perfis de código otimizado
+
+Adicione `--profile-cache` para registrar eventos de cache ou `--profile-epochs` para os ciclos do coletor de lixo. Após executar o programa, substitua o nome do exemplo pelo do arquivo gerado.
+
+```sh
+node scripts/profile-report.mjs profiles/profile-123-456.bin --top 10
+```
+
+O código de saída 2 indica contagens parciais.
 
 ## Entrada e saída
 

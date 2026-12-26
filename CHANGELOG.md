@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- Add `--profile dir` to collect bounded, build-specific counts of function
+  entries, call targets, guarded paths and loop backedges with inlining enabled.
+  [Rank sites](docs/optimized-profiles.md) with `scripts/profile-report.mjs`
+  and optionally correlate cache events and GC epochs. Hosted Linux and Windows
+  validation compares matched ordinary/profiled real-world workloads and retains
+  checked site rankings and collection overhead
+  ([#743](https://github.com/nona-friends/nona/issues/743)).
+
 - Preserve resizable buffer metadata, fixed and tracking view graphs, shared
   wrapper identity and transfer ordering in `structuredClone`. Respect getter-driven
   property deletion and replacement, reject proxies without invoking traps, and

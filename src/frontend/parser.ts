@@ -6,22 +6,12 @@ import { skipImportAttributes } from "./import-attributes.js";
 import { containsTopLevelAwait } from "./top-level-await.js";
 import { computedMembers, recordProgramUsage } from "./link-usage.js";
 import { precedence } from "./precedence.js";
+import { recordGeneratedSource } from "./generated-source.js";
+import { reserved, strictReserved } from "./reserved-words.js";
 
-const reserved = new Set(
-    "break case catch continue debugger default delete do else finally for function if in instanceof new return switch this throw try typeof var void while with class const enum export extends import super yield null true false".split(
-        " ",
-    ),
-);
-/** Reserved only in strict mode code; the binder rejects them there. */
-export const strictReserved = new Set([
-    "implements",
-    "interface",
-    "package",
-    "private",
-    "protected",
-    "public",
-    "static",
-]);
+export { generatedSource } from "./generated-source.js";
+export { strictReserved };
+
 export function parse(
     tokens: TokenStream,
     options: { module?: boolean } = {},
@@ -31,6 +21,13 @@ export function parse(
     // What the program can reach of the optional runtime parts (#438).
     recordProgramUsage(program, computedMembers);
     return program;
+}
+
+export function parseGenerated(
+    tokens: TokenStream,
+    options: { module?: boolean } = {},
+): A.Program {
+    return recordGeneratedSource(parse(tokens, options), tokens.source);
 }
 
 class Parser {

@@ -293,7 +293,7 @@ export abstract class PatternLowerer extends CallLowerer {
                 length: 0,
             });
             this.emit({ kind: "copy", dest: index, source: zero });
-            const condition = this.block(),
+            const condition = this.loopHeader(pattern.rest.span),
                 step = this.block(),
                 body = this.block(),
                 join = this.block();

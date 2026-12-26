@@ -83,11 +83,14 @@ nona build server.mjs -o server
 ```text
 nona build <input.js|package directory> -o <output> [--target <target>] [--module]
            [--conditions name]... [--full-runtime] [--link part,...] [--print-link]
-       [--call-stats] [--coverage dir] [--gc-profile path] [--print-asm]
+       [--call-stats] [--coverage dir] [--profile dir [--profile-cache] [--profile-epochs]] [--gc-profile path] [--print-asm]
            [--subsystem console|windows] [--icon app.ico] [--manifest app.manifest]
            [--version-info version.json]
 nona --help | --version
 ```
+
+[`--profile dir`](docs/optimized-profiles.md) записывает профиль оптимизированной программы в существующий каталог. Встраивание функций сохраняется. Несовместим с `--coverage` и `--call-stats`.
+Чтобы увидеть самые частые операции, запустите `node scripts/profile-report.mjs profiles/profile-123-456.bin --top 10`, указав имя полученного файла. При сборке можно добавить `--profile-cache` для статистики кэша или `--profile-epochs` для эпох сборщика мусора.
 
 `--gc-profile path` записывает диагностику сборок мусора, видов аллокаций,
 выживаемости объектов, памяти и задержек аллокации для

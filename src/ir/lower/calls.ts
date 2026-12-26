@@ -367,22 +367,22 @@ export abstract class CallLowerer extends ClassLowerer {
             inner.arguments.some((arg) => arg.kind === "SpreadElement")
         )
             return undefined;
-        const endRef = this.reference(callee) as {
+        const readMember = (member: A.Member) => {
+            const ref = this.reference(member) as {
                 object: number;
                 key: number;
-            },
-            end = this.getReference(endRef),
-            jsonRef = this.reference(stringify) as {
-                object: number;
-                key: number;
-            },
-            fn = this.getReference(jsonRef),
+            };
+            const value = this.getReference(ref, member.span);
+            return { object: ref.object, value };
+        };
+        const { object: receiver, value: end } = readMember(callee),
+            { object: json, value: fn } = readMember(stringify),
             args = inner.arguments.map((arg) =>
                 this.expression(arg as A.Expression),
             );
         const missing = this.constant(undefined),
             fast = this.preludeCall("endJson", [
-                endRef.object,
+                receiver,
                 end,
                 fn,
                 ...[0, 1, 2].map((i) => args[i] ?? missing),
@@ -403,6 +403,14 @@ export abstract class CallLowerer extends ClassLowerer {
             condition: nullish,
             yes: slow.id,
             no: done.id,
+            ...(this.profileSpan
+                ? {
+                      profileGuard: {
+                          origin: this.origin(this.profileSpan),
+                          fallback: "yes" as const,
+                      },
+                  }
+                : {}),
         });
         this.select(done);
         this.emit({ kind: "copy", dest: result, source: fast });
@@ -410,8 +418,11 @@ export abstract class CallLowerer extends ClassLowerer {
         this.select(slow);
         const text = this.slot(),
             value = this.slot();
-        this.invokeWithArguments(text, fn, { fixed: args }, jsonRef.object);
-        this.invokeWithArguments(value, end, { fixed: [text] }, endRef.object);
+        const previous = this.profileSpan;
+        if (this.profileSpan) this.profileSpan = inner.span;
+        this.invokeWithArguments(text, fn, { fixed: args }, json);
+        this.profileSpan = previous;
+        this.invokeWithArguments(value, end, { fixed: [text] }, receiver);
         this.emit({ kind: "copy", dest: result, source: value });
         this.end({ kind: "jump", target: join.id });
         this.select(join);
@@ -437,7 +448,11 @@ export abstract class CallLowerer extends ClassLowerer {
         }
         let state: ChainState;
         if (e.base.kind === "Member")
-            state = { kind: "reference", reference: this.reference(e.base) };
+            state = {
+                kind: "reference",
+                reference: this.reference(e.base),
+                span: e.base.span,
+            };
         else if (e.base.kind === "OptionalChain") {
             const nested = this.optionalChainCallee(e.base);
             state = {
@@ -450,7 +465,7 @@ export abstract class CallLowerer extends ClassLowerer {
         } else state = { kind: "value", slot: this.expression(e.base) };
         const materialize = (): number => {
             if (state.kind === "value") return state.slot;
-            const slot = this.getReference(state.reference);
+            const slot = this.getReference(state.reference, state.span);
             state = { kind: "value", slot };
             return slot;
         };
@@ -477,6 +492,7 @@ export abstract class CallLowerer extends ClassLowerer {
                 if (link.optional) optionalCheck(object);
                 state = {
                     kind: "reference",
+                    span: link.span,
                     reference:
                         link.property.kind === "PrivateName"
                             ? {
@@ -497,7 +513,10 @@ export abstract class CallLowerer extends ClassLowerer {
                 if (link.optional) optionalCheck(callee);
                 const args = this.lowerArguments(link.arguments),
                     dest = this.slot();
+                const previous = this.profileSpan;
+                if (this.profileSpan) this.profileSpan = link.span;
                 this.invokeWithArguments(dest, callee, args, receiver);
+                this.profileSpan = previous;
                 state = { kind: "value", slot: dest };
             }
         }
@@ -523,7 +542,7 @@ export abstract class CallLowerer extends ClassLowerer {
                 }
             } else {
                 if (state.kind === "reference")
-                    this.getReference(state.reference);
+                    this.getReference(state.reference, state.span);
                 value = this.constant(true);
             }
             this.emit({ kind: "copy", dest: result, source: value });

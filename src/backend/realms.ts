@@ -93,6 +93,9 @@ const isShared = (name: string): boolean =>
 
 export const realmSymbol = (realm: number, name: string): string =>
     `R${realm}$${name}`;
+export const originalRealmSymbol = (name: string): string =>
+    name.replace(/^R\d+\$/, "");
+
 const FunctionKindByte = 2,
     objectKindOffset = 0;
 

@@ -4,9 +4,9 @@
 
 ```text
 Nona 0.39.0 — JavaScript subset to native executables
-Usage: nona build <input.js|package directory> -o <output> [--target win32-x64|linux-x64|linux-arm64|win32-arm64|darwin-x64|darwin-arm64|freebsd-x64|openbsd-x64] [--module]
+Usage: nona build <input.js|package directory> -o <output> [--target win32-x64|linux-x64|darwin-x64|darwin-arm64|linux-arm64|win32-arm64|freebsd-x64|openbsd-x64] [--module]
        [--conditions name]... [--full-runtime] [--link part,...] [--print-link]
-       [--call-stats] [--coverage dir] [--gc-profile path] [--print-asm]
+       [--call-stats] [--coverage dir] [--profile dir [--profile-cache] [--profile-epochs]] [--gc-profile path] [--print-asm]
        [--subsystem console|windows] [--icon app.ico] [--manifest app.manifest]
        [--version-info version.json]
        (.mjs inputs are compiled as modules)
@@ -24,6 +24,7 @@ Usage: nona build <input.js|package directory> -o <output> [--target win32-x64|l
 | `--gc-profile`       | path                                            | Native GC events; [format and reporter](/reference/cli#gc-profiling) (English).                                                                                                                                                      |
 | `--module`           | —                                               | ترجمة المدخل كوحدة ES. المدخلات المنتهية بـ `.mjs` وحدات تلقائيًا.                                                                                                                                                                   |
 | `--conditions`, `-C` | اسم                                             | إضافة شرط `exports`/`imports` من package.json يُجرَّب قبل شروط Nona نفسها (`nona` و`node` و`import` أو `require` و`default`)؛ وتعمل الصيغة `--conditions=name` أيضًا. يمكن تكراره. راجع [حزم npm](/reference/npm#resolution).        |
+| `--profile`          | `dir`                                           | يحفظ عدّادات البرنامج المحسّن في مجلد موجود مع إبقاء تضمين الدوال مفعّلًا. لا يمكن جمعه مع `--coverage` أو `--call-stats`.                                                                                                           |
 | `--print-asm`        | —                                               | طباعة شيفرة التجميع x86-64 المولَّدة لدوال البرنامج نفسه (دون بيئة التشغيل ومقدماتها) على stdout: وسم كل دالة، ثم سطر لكل تعليمة يضم إزاحتها وبايتاتها المرمَّزة ونصها بصياغة Intel. مع هذا الخيار يمكن حذف `-o`. لأهداف x86-64 فقط. |
 | `--link`             | أجزاء مفصولة بفواصل                             | اربط أيضًا هذه الأجزاء الاختيارية (مثل `--link proxy,regexp`) لبرنامج لا يصل إليها إلا عبر أسماء تُبنى وقت التشغيل. أرخص من `--full-runtime`؛ يعرض `--print-link` أسماء الأجزاء.                                                     |
 | `--print-link`       | —                                               | اطبع أجزاء بيئة التشغيل الاختيارية المربوطة وسبب ربط كل منها: الاسم في الشيفرة المصدرية الذي اختاره، أو `--link`، أو الجزء الذي يحتاجه. يمكن عندها حذف `-o`.                                                                         |
@@ -35,6 +36,16 @@ Usage: nona build <input.js|package directory> -o <output> [--target win32-x64|l
 | `--version`          | —                                               | طباعة إصدار المترجم.                                                                                                                                                                                                                 |
 
 يمكن أن يظهر كل خيار مرة واحدة باستثناء `--conditions`. راجع [الملفات التنفيذية لـ Windows](/ar/reference/windows-executables) لمعرفة صيغ الموارد.
+
+## تحليل أداء الشيفرة المحسّنة
+
+أضف `--profile-cache` لتسجيل أحداث ذاكرة التخزين المؤقت أو `--profile-epochs` لتسجيل دورات جمع المهملات. بعد تشغيل البرنامج، استبدل اسم الملف في المثال باسم الملف الناتج.
+
+```sh
+node scripts/profile-report.mjs profiles/profile-123-456.bin --top 10
+```
+
+يشير رمز الخروج 2 إلى أن الأعداد غير مكتملة.
 
 ## المدخلات والمخرجات
 

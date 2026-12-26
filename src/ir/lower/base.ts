@@ -5,7 +5,14 @@ import type {
     BoundProgram,
     BoundFunction,
 } from "../../frontend/bound.js";
-import type { BlockIR, Operation, Terminator } from "../model.js";
+import type { Span } from "../../source.js";
+import type {
+    BlockIR,
+    Operation,
+    ProfileOrigin,
+    ProfileSpan,
+    Terminator,
+} from "../model.js";
 import { internalError } from "../../diagnostics.js";
 import type { FfiDeclarationIR } from "../model.js";
 export type WithReference = { found: number; object: number };
@@ -23,7 +30,7 @@ export type Reference =
       };
 export type ChainState =
     | { kind: "value"; slot: number; receiver?: number }
-    | { kind: "reference"; reference: Reference };
+    | { kind: "reference"; reference: Reference; span: Span };
 export type Control = {
     stop: number;
     next?: number;
@@ -79,7 +86,11 @@ export abstract class LowererBase {
     constructor(
         protected bound: BoundProgram,
         protected fn: BoundFunction | null,
-        protected templateCaches: { next: number; ffi: FfiDeclarationIR[] },
+        protected templateCaches: {
+            next: number;
+            ffi: FfiDeclarationIR[];
+            profileLocation?: (span: Span, script: number) => ProfileSpan;
+        },
         protected moduleIndex?: number,
     ) {
         this.slots = fn?.locals.length ?? bound.mainLocals.length;
@@ -110,6 +121,20 @@ export abstract class LowererBase {
     protected select(b: BlockIR): void {
         this.current = b;
         this.terminated = false;
+    }
+    protected profileSpan?: Span;
+    protected origin(span: Span): ProfileOrigin {
+        const script = (this.fn?.module ?? this.moduleIndex ?? -1) + 1;
+        return {
+            ...this.templateCaches.profileLocation!(span, script),
+            inline: [],
+        };
+    }
+    protected loopHeader(span?: Span): BlockIR {
+        const block = this.block();
+        if (this.profileSpan)
+            block.profileLoop = this.origin(span ?? this.profileSpan);
+        return block;
     }
     protected emit(op: Operation): void {
         this.current.operations.push(op);
@@ -645,7 +670,7 @@ export abstract class LowererBase {
         return { object, key };
     }
     /** Read-modify-write references convert the key once (ToPropertyKey before GetValue). */
-    protected settledReference(ref: Reference): Reference {
+    protected settledReference(ref: Reference, span: Span): Reference {
         if ("id" in ref || ref.privateName) return ref;
         // Super references read their base (GetSuperBase) before the key is converted.
         if (ref.receiver !== undefined) {
@@ -678,14 +703,17 @@ export abstract class LowererBase {
         this.select(fail);
         // The read throws the TypeError that names the base and the key; the
         // runtime checks the base before it converts the key, so no user code runs.
-        this.emit({
-            kind: "property",
-            operation: "get",
-            dest: this.slot(),
-            object: ref.object,
-            key: ref.key,
-            ...(ref.keyName !== undefined ? { keyName: ref.keyName } : {}),
-        });
+        this.emitMemberRead(
+            {
+                kind: "property",
+                operation: "get",
+                dest: this.slot(),
+                object: ref.object,
+                key: ref.key,
+                ...(ref.keyName !== undefined ? { keyName: ref.keyName } : {}),
+            },
+            span,
+        );
         this.emit({ kind: "immutableWrite" });
         this.end({ kind: "jump", target: ok.id });
         this.select(ok);
@@ -707,7 +735,17 @@ export abstract class LowererBase {
         this.emit({ kind: "property", operation: "has", dest, object, key });
         return dest;
     }
-    protected getReference(ref: Reference): number {
+    /** A materialized member may be inside a larger call or assignment. */
+    private emitMemberRead(
+        op: Extract<Operation, { kind: "property" | "superGet" }>,
+        span?: Span,
+    ): void {
+        const previous = this.profileSpan;
+        if (previous && span) this.profileSpan = span;
+        this.emit(op);
+        this.profileSpan = previous;
+    }
+    protected getReference(ref: Reference, span?: Span): number {
         if ("id" in ref) return this.read(ref.id, false, ref.withRef);
         // Fields and methods are read natively (their name is a WeakMap from
         // object to value or method); accessors call their getter in the prelude.
@@ -734,16 +772,25 @@ export abstract class LowererBase {
                 operator: "propertyKey",
                 argument: ref.key,
             });
-            this.emit({
-                kind: "superGet",
-                dest,
-                object: ref.object,
-                key,
-                receiver: ref.receiver,
-                sourceOffset: ref.sourceOffset,
-                ...(ref.keyName !== undefined ? { keyName: ref.keyName } : {}),
-            });
-        } else this.emit({ kind: "property", operation: "get", dest, ...ref });
+            this.emitMemberRead(
+                {
+                    kind: "superGet",
+                    dest,
+                    object: ref.object,
+                    key,
+                    receiver: ref.receiver,
+                    sourceOffset: ref.sourceOffset,
+                    ...(ref.keyName !== undefined
+                        ? { keyName: ref.keyName }
+                        : {}),
+                },
+                span,
+            );
+        } else
+            this.emitMemberRead(
+                { kind: "property", operation: "get", dest, ...ref },
+                span,
+            );
         return dest;
     }
     protected putReference(ref: Reference, source: number): void {

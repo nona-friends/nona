@@ -1,3 +1,5 @@
+import { generatedSource } from "../frontend/parser.js";
+import type { Span } from "../source.js";
 import type * as A from "../frontend/ast.js";
 import type { BoundProgram } from "../frontend/bound.js";
 import type {
@@ -12,10 +14,15 @@ import { inlineDirectCalls } from "./inline.js";
 import { fuseArrayPipelines } from "./array-pipelines.js";
 import { optimizeFunction } from "./optimize.js";
 import { initializedCaptures } from "./initialization.js";
+import { planProfile, sourceDigest } from "./profile.js";
+import { requireHostTarget, type Target } from "../target.js";
 import { EntryLowerer } from "./lower/entry.js";
 export { importMetaFields } from "./lower/expressions.js";
 
 export interface LowerOptions {
+    /** Retain source provenance and plan sites on the final IR. No instrumentation. */
+    profile?: boolean;
+    profileReads?: boolean;
     /** Inline small known callees (src/ir/inline.ts); off for coverage and call statistics, which count calls. */
     inline?: boolean;
     /** Fuse proven numeric array pipelines; disabled when calls are observed. */
@@ -102,13 +109,34 @@ function localizePrivateModuleConstants(
 export function lower(
     bound: BoundProgram,
     options: LowerOptions = {},
+    target?: Target,
 ): ModuleIR {
+    const digests = options.profile
+        ? [bound.ast, ...(bound.modules ?? []).map((m) => m.record.ast)].map(
+              (ast) => sourceDigest(ast.source ?? ""),
+          )
+        : undefined;
+    const generated = new Map<string, number>();
+    function profileLocation(span: Span, script: number) {
+        const text = generatedSource(span);
+        if (text !== undefined) {
+            let index = generated.get(text);
+            if (index === undefined) {
+                index = digests!.push(sourceDigest(text)) - 1;
+                generated.set(text, index);
+            }
+            script = index;
+        }
+        return { script, start: span.start, end: span.end };
+    }
+    const FunctionLowerer = options.profile ? ProfileLowerer : Lowerer;
     const templateCaches = {
         next: bound.globals.length,
+        profileLocation: digests ? profileLocation : undefined,
         ffi: [] as FfiDeclarationIR[],
     };
     const functions = [
-        new Lowerer(
+        new FunctionLowerer(
             bound,
             null,
             templateCaches,
@@ -117,19 +145,43 @@ export function lower(
     ];
     for (const module of bound.modules ?? [])
         functions.push(
-            new Lowerer(bound, null, templateCaches, module.record.index).run(
-                module.record.ast.body,
-            ),
+            new FunctionLowerer(
+                bound,
+                null,
+                templateCaches,
+                module.record.index,
+            ).run(module.record.ast.body),
         );
     for (const module of bound.modules ?? [])
         functions.push(
-            new Lowerer(
+            new FunctionLowerer(
                 bound,
                 null,
                 templateCaches,
                 module.record.index,
             ).namespaceFunction(),
         );
+    // Namespace getters are synthesized after binding the module bodies,
+    // so their coverage records have no module index. Keep coverage intact.
+    const getterScripts =
+        digests && bound.modules ? new Map<number, number>() : undefined;
+    if (getterScripts && bound.modules) {
+        functions[0]!.profileEntry = {
+            script: 0,
+            start: 0,
+            end: bound.ast.span.end,
+        };
+        for (const [i, module] of bound.modules.entries()) {
+            for (const getter of module.getters)
+                getterScripts.set(getter.index, module.record.index + 1);
+            const entry = profileLocation(
+                module.record.ast.span,
+                module.record.index + 1,
+            );
+            functions[1 + i]!.profileEntry = entry;
+            functions[1 + bound.modules.length + i]!.profileEntry = entry;
+        }
+    }
     // Source ranges for coverage (V8 reports the script itself as an unnamed function).
     if (!bound.modules)
         functions[0] = {
@@ -148,9 +200,14 @@ export function lower(
         };
     });
     for (const f of bound.functions) {
-        const lowered = new Lowerer(bound, f, templateCaches).run(
+        const lowered = new FunctionLowerer(bound, f, templateCaches).run(
             f.declaration.body.body,
         );
+        if (digests)
+            lowered.profileEntry = profileLocation(
+                f.declaration.span,
+                getterScripts?.get(f.index) ?? (f.module ?? -1) + 1,
+            );
         functions.push({
             ...lowered,
             source: {
@@ -232,9 +289,23 @@ export function lower(
     const inlined = options.inline
         ? inlineDirectCalls(module, { captures })
         : module;
-    return options.arrayPipelines === false
-        ? inlined
-        : fuseArrayPipelines(inlined);
+    const optimized =
+        options.arrayPipelines === false
+            ? inlined
+            : fuseArrayPipelines(inlined);
+    if (digests)
+        optimized.profile = planProfile(
+            optimized,
+            digests,
+            target ?? requireHostTarget(),
+            {
+                inline: !!options.inline,
+                arrayPipelines: options.arrayPipelines !== false,
+                module: !!bound.ast.module,
+            },
+            options.profileReads,
+        );
+    return optimized;
 }
 
 /** Expression dispatch; the final class of the lowering chain. */
@@ -301,5 +372,45 @@ class Lowerer extends EntryLowerer {
             case "Conditional":
                 return this.lowerConditional(e);
         }
+    }
+}
+
+/** Track the innermost active AST node only when collecting provenance.
+ * Lowering a nested argument or a statement must restore the caller's span. */
+class ProfileLowerer extends Lowerer {
+    protected override profileSpan =
+        this.fn?.declaration.span ??
+        this.bound.modules?.[this.moduleIndex ?? -1]?.record.ast.span ??
+        this.bound.ast.span;
+
+    protected override expression(
+        e: A.Expression,
+        inferredName?: string | number,
+    ): number {
+        const previous = this.profileSpan;
+        this.profileSpan = e.span;
+        const result = super.expression(e, inferredName);
+        this.profileSpan = previous;
+        return result;
+    }
+
+    protected override statement(s: A.Statement, labels?: string[]): void {
+        const previous = this.profileSpan;
+        this.profileSpan = s.span;
+        super.statement(s, labels);
+        this.profileSpan = previous;
+    }
+
+    protected override emit(op: Operation): void {
+        if (
+            op.kind === "invoke" ||
+            op.kind === "invokeArray" ||
+            op.kind === "newInstance" ||
+            op.kind === "constructForward" ||
+            op.kind === "property" ||
+            op.kind === "superGet"
+        )
+            op.profile = this.origin(this.profileSpan);
+        super.emit(op);
     }
 }

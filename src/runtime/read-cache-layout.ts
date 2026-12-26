@@ -7,6 +7,8 @@ export interface ReadCacheOptions {
 export const extensionEntries = 6;
 export const extensionThreshold = 3;
 export const diagnosticShapeLimit = 32;
+/** Bump when the event order or interpretation changes in profile snapshots. */
+export const readCacheEventVersion = 1;
 export const readCacheEvents = [
     "reads",
     "misses",

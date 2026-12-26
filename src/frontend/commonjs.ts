@@ -1,6 +1,6 @@
 import type * as A from "./ast.js";
 import { lex } from "./lexer.js";
-import { parse } from "./parser.js";
+import { parse, parseGenerated } from "./parser.js";
 import { lowerDynamicFunctions } from "./dynamic-functions.js";
 import { lowerLiteralEval } from "./eval-aot.js";
 import { CompileError } from "../diagnostics.js";
@@ -818,7 +818,9 @@ export class NodeModuleHost implements ModuleHost {
         const header =
             imports.join("\n") +
             `\nexport default __nona_cjs_define(${JSON.stringify(nativePath(path))}, ${JSON.stringify(nativeDirname(path))}, null, new Map([${entries.join(", ")}]));\n`;
-        const program = parse(lex(header, { module: true }), { module: true });
+        const program = parseGenerated(lex(header, { module: true }), {
+            module: true,
+        });
         // The wrapper's own Function(...) and eval(...) are compiled ahead of time
         // in its scope; their hoisted helpers move into the wrapper's body.
         const lowered = lowerLiteralEval(

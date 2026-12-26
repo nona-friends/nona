@@ -4,9 +4,9 @@
 
 ```text
 Nona 0.39.0 — JavaScript subset to native executables
-Usage: nona build <input.js|package directory> -o <output> [--target win32-x64|linux-x64|linux-arm64|win32-arm64|darwin-x64|darwin-arm64|freebsd-x64|openbsd-x64] [--module]
+Usage: nona build <input.js|package directory> -o <output> [--target win32-x64|linux-x64|darwin-x64|darwin-arm64|linux-arm64|win32-arm64|freebsd-x64|openbsd-x64] [--module]
        [--conditions name]... [--full-runtime] [--link part,...] [--print-link]
-       [--call-stats] [--coverage dir] [--gc-profile path] [--print-asm]
+       [--call-stats] [--coverage dir] [--profile dir [--profile-cache] [--profile-epochs]] [--gc-profile path] [--print-asm]
        [--subsystem console|windows] [--icon app.ico] [--manifest app.manifest]
        [--version-info version.json]
        (.mjs inputs are compiled as modules)
@@ -24,6 +24,7 @@ Usage: nona build <input.js|package directory> -o <output> [--target win32-x64|l
 | `--gc-profile`       | path                                     | Native GC events; [format and reporter](/reference/cli#gc-profiling) (English).                                                                                                                                                                                                          |
 | `--module`           | —                                        | Компилировать вход как ES-модуль. Файлы с окончанием `.mjs` — модули автоматически.                                                                                                                                                                                                      |
 | `--conditions`, `-C` | имя                                      | Добавить условие `exports`/`imports` из package.json; оно проверяется раньше собственных условий Nona (`nona`, `node`, `import` или `require`, `default`). Можно писать и `--conditions=name`. Параметр можно повторять. См. [пакеты npm](/reference/npm#resolution).                    |
+| `--profile`          | `dir`                                    | Записывает профиль оптимизированной программы в существующий каталог. Встраивание функций сохраняется. Несовместим с `--coverage` и `--call-stats`.                                                                                                                                      |
 | `--print-asm`        | —                                        | Вывести в stdout ассемблер x86-64, сгенерированный для собственных функций программы (без рантайма и прелюдий): метка функции, затем по строке на инструкцию — смещение, закодированные байты и текст в синтаксисе Intel. С этим параметром `-o` можно не указывать. Только цели x86-64. |
 | `--link`             | части через запятую                      | Также подключить эти необязательные части (например, `--link proxy,regexp`) для программы, которая обращается к ним только через имена, вычисленные во время исполнения. Дешевле, чем `--full-runtime`; имена частей показывает `--print-link`.                                          |
 | `--print-link`       | —                                        | Вывести подключённые необязательные части рантайма и причину для каждой: имя в исходном коде, которое её выбрало, `--link` или часть, которой она нужна. `-o` тогда можно не указывать.                                                                                                  |
@@ -35,6 +36,16 @@ Usage: nona build <input.js|package directory> -o <output> [--target win32-x64|l
 | `--version`          | —                                        | Вывести версию компилятора.                                                                                                                                                                                                                                                              |
 
 Каждый параметр, кроме `--conditions`, можно указать один раз. Форматы ресурсов описаны в разделе [Исполняемые файлы Windows](/ru/reference/windows-executables).
+
+## Профили оптимизированного кода
+
+Добавьте `--profile-cache` для событий кэша или `--profile-epochs` для эпох сборщика мусора. После запуска программы подставьте имя полученного файла.
+
+```sh
+node scripts/profile-report.mjs profiles/profile-123-456.bin --top 10
+```
+
+Код выхода 2 означает, что данные неполны.
 
 ## Вход и выход
 

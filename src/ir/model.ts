@@ -1,4 +1,14 @@
 export type Constant = undefined | null | boolean | number | bigint | string;
+/** Script indices and UTF-16 offsets only. Never attach AST nodes or source text. */
+export interface ProfileSpan {
+    script: number;
+    start: number;
+    end: number;
+}
+export interface ProfileOrigin extends ProfileSpan {
+    /** Call sites, innermost first, with the code identity entered at each. */
+    inline: (ProfileSpan & { target: string })[];
+}
 export type Operation =
     /** The closure of realm-local function `target` (compiled per realm) in the realm of `ctor`, when `ctor` is that realm's %Function%; otherwise undefined. */
     | {
@@ -76,6 +86,7 @@ export type Operation =
     | { kind: "superBase"; dest: number }
     | {
           kind: "superGet";
+          profile?: ProfileOrigin;
           sourceOffset?: number;
           sourceScript?: number;
           dest: number;
@@ -108,6 +119,7 @@ export type Operation =
       }
     | {
           kind: "invoke";
+          profile?: ProfileOrigin;
           dest: number;
           callee: number;
           arguments: number[];
@@ -144,6 +156,7 @@ export type Operation =
       }
     | {
           kind: "invokeArray";
+          profile?: ProfileOrigin;
           dest: number;
           callee: number;
           array: number;
@@ -154,6 +167,7 @@ export type Operation =
     /** Constructs callee with the current function's own arguments (a default derived constructor's super(...args)). */
     | {
           kind: "constructForward";
+          profile?: ProfileOrigin;
           dest: number;
           callee: number;
           receiver: number;
@@ -172,6 +186,7 @@ export type Operation =
     | { kind: "requireObject"; source: number }
     | {
           kind: "newInstance";
+          profile?: ProfileOrigin;
           dest: number;
           callee: number;
           firstArgument?: number;
@@ -223,6 +238,7 @@ export type Operation =
     | { kind: "forOfValue"; dest: number; iterable: number; index: number }
     | {
           kind: "property";
+          profile?: ProfileOrigin;
           /** Original member expression UTF-16 offset, for cache diagnostics. */ sourceOffset?: number;
           /** Script index retained when this operation is inlined into another script. */ sourceScript?: number;
           strict?: boolean;
@@ -296,10 +312,25 @@ export type Operation =
           /** The result is a uint32 Number when the operation completes (`>>>`, src/ir/representations.ts). */ uint32?: boolean;
       }
     | { kind: "call"; dest: number; target: string; arguments: number[] };
-export type Terminator =
+export type Terminator = ControlTransfer & {
+    /** Original loop crossed on the way to each threaded successor. */
+    profileEdges?: Map<number, ProfileOrigin>;
+};
+type ControlTransfer =
     | { kind: "throw"; value: number }
     | { kind: "jump"; target: number }
-    | { kind: "branch"; condition: number; yes: number; no: number }
+    | {
+          kind: "branch";
+          condition: number;
+          yes: number;
+          no: number;
+          /** Guard events are on the actual taken edge, even if the body folds away. */
+          profileGuard?: {
+              origin: ProfileOrigin;
+              inline?: string;
+              fallback?: "yes" | "no";
+          };
+      }
     /**
      * A dense switch on integer Numbers (#241): `value` an int32 Number v
      * with low <= v < low + targets.length jumps to targets[v - low]; any
@@ -416,12 +447,21 @@ export interface LoopRepresentationIR {
     escapes: UnboxedEscapeIR[];
 }
 export interface BlockIR {
+    profileLoop?: ProfileOrigin;
+    /** Fused callbacks can begin between operations, including at block end. */
+    profileCallbacks?: {
+        before: number;
+        origin: ProfileOrigin;
+        target: string;
+    }[];
     id: number;
     exceptionTarget?: number;
     operations: Operation[];
     terminator: Terminator;
 }
 export interface FunctionIR {
+    /** Synthetic entry with no corresponding coverage script. */
+    profileEntry?: ProfileSpan;
     id: string;
     name: string;
     /** Where the function starts: its module's path ("" for the program) and source offset, for profiling tools (NONA_FN_NAMES). */ origin?: {
@@ -466,6 +506,7 @@ export interface FfiDeclarationIR {
     span: { start: number; end: number };
 }
 export interface ModuleIR {
+    profile?: import("./profile.js").ProfileMap;
     /** Script paths by index: 0 is the program (named by the compiler), i+1 module record i. */ scripts?: string[];
     /** Native foreign functions declared with nona:ffi define(); index = declaration id. */ ffi?: FfiDeclarationIR[];
     globalCount: number;

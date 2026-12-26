@@ -31,7 +31,7 @@ export function compilerCryptoSource(target: Target): string {
     return (
         entropy +
         String.raw`
-import {sha256} from './backend/macho/sha256.js';
+import {sha256} from './sha256.js';
 export function createHash(algorithm){
  if(algorithm!=='sha256')throw new Error('Unsupported compiler hash: '+algorithm);
  const chunks=[];let length=0,finished=false;

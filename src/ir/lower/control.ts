@@ -163,7 +163,7 @@ export abstract class ControlLowerer extends PatternLowerer {
             arguments: [undefinedValue],
             receiver: iterator,
         });
-        const inspect = this.block(),
+        const inspect = this.loopHeader(),
             yielded = this.block(),
             dispatch = this.block(),
             again = this.block(),
@@ -394,7 +394,7 @@ export abstract class ControlLowerer extends PatternLowerer {
             key: this.constant("next"),
         });
         this.asyncIterators.add(iterator);
-        const cond = this.block(),
+        const cond = this.loopHeader(),
             bodyEntry = this.block(),
             update = this.block(),
             join = this.block(),
@@ -923,7 +923,7 @@ export abstract class ControlLowerer extends PatternLowerer {
                     iterator = this.slot(),
                     next = this.slot();
                 this.emit({ kind: "getIterator", iterator, next, object });
-                const cond = this.block(),
+                const cond = this.loopHeader(),
                     bodyEntry = this.block(),
                     update = this.block(),
                     join = this.block(),
@@ -1027,7 +1027,7 @@ export abstract class ControlLowerer extends PatternLowerer {
                     one = this.constant(1),
                     lengthKey = this.constant("length");
                 this.emit({ kind: "copy", dest: index, source: zero });
-                const cond = this.block(),
+                const cond = this.loopHeader(),
                     body = this.block(),
                     update = this.block(),
                     join = this.block();
@@ -1112,8 +1112,10 @@ export abstract class ControlLowerer extends PatternLowerer {
                     else this.expression(s.init);
                 }
                 if (s.kind === "For") this.cloneIteration(s);
-                const cond = this.block(),
-                    body = this.block(),
+                const cond =
+                        s.kind === "DoWhile" ? this.block() : this.loopHeader(),
+                    body =
+                        s.kind === "DoWhile" ? this.loopHeader() : this.block(),
                     update = this.block(),
                     join = this.block();
                 this.end({

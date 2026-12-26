@@ -1,4 +1,4 @@
-import { sha256 } from "./sha256.js";
+import { sha256 } from "../../sha256.js";
 
 const page = 4096,
     header = 88,

@@ -4,9 +4,9 @@
 
 ```text
 Nona 0.39.0 — JavaScript subset to native executables
-Usage: nona build <input.js|package directory> -o <output> [--target win32-x64|linux-x64|linux-arm64|win32-arm64|darwin-x64|darwin-arm64|freebsd-x64|openbsd-x64] [--module]
+Usage: nona build <input.js|package directory> -o <output> [--target win32-x64|linux-x64|darwin-x64|darwin-arm64|linux-arm64|win32-arm64|freebsd-x64|openbsd-x64] [--module]
        [--conditions name]... [--full-runtime] [--link part,...] [--print-link]
-       [--call-stats] [--coverage dir] [--gc-profile path] [--print-asm]
+       [--call-stats] [--coverage dir] [--profile dir [--profile-cache] [--profile-epochs]] [--gc-profile path] [--print-asm]
        [--subsystem console|windows] [--icon app.ico] [--manifest app.manifest]
        [--version-info version.json]
        (.mjs inputs are compiled as modules)
@@ -24,6 +24,7 @@ Usage: nona build <input.js|package directory> -o <output> [--target win32-x64|l
 | `--gc-profile`       | path                                            | Native GC events; [format and reporter](/reference/cli#gc-profiling) (English).                                                                                                                                                                                                  |
 | `--module`           | —                                               | ইনপুটকে ES মডিউল হিসেবে কম্পাইল করে। `.mjs`-এ শেষ হওয়া ইনপুট স্বয়ংক্রিয়ভাবে মডিউল।                                                                                                                                                                                            |
 | `--conditions`, `-C` | নাম                                             | package.json-এর একটি `exports`/`imports` কন্ডিশন যোগ করে, যা Nona-র নিজস্ব কন্ডিশনের (`nona`, `node`, `import` বা `require`, `default`) আগে চেষ্টা করা হয়; `--conditions=name`-ও চলে। একাধিকবার দেওয়া যায়। দেখুন [npm প্যাকেজ](/reference/npm#resolution)।                    |
+| `--profile`          | `dir`                                           | ফাংশন ইনলাইনিং চালু রেখে অপ্টিমাইজ করা প্রোগ্রামের কাউন্টার বিদ্যমান ডিরেক্টরিতে লেখে। `--coverage` বা `--call-stats` এর সঙ্গে ব্যবহার করা যায় না।                                                                                                                              |
 | `--print-asm`        | —                                               | প্রোগ্রামের নিজস্ব ফাংশনের (রানটাইম ও তার প্রিলিউড নয়) জন্য তৈরি x86-64 অ্যাসেম্বলি stdout-এ ছাপায়: প্রতিটি ফাংশনের লেবেল, তারপর প্রতিটি নির্দেশের জন্য একটি লাইন — অফসেট, এনকোড করা বাইট ও Intel সিনট্যাক্সে লেখা। এই অপশনের সঙ্গে `-o` বাদ দেওয়া যায়। কেবল x86-64 টার্গেট। |
 | `--link`             | অংশ, কমা দিয়ে আলাদা                            | এই ঐচ্ছিক অংশগুলোও লিঙ্ক করুন (যেমন `--link proxy,regexp`), এমন প্রোগ্রামের জন্য যা কেবল রানটাইমে তৈরি নামের মাধ্যমে এগুলোতে পৌঁছায়। `--full-runtime`-এর চেয়ে সস্তা; অংশগুলোর নাম `--print-link` দেখায়।                                                                       |
 | `--print-link`       | —                                               | লিঙ্ক করা ঐচ্ছিক রানটাইম অংশ ও প্রতিটির কারণ ছাপুন: সোর্সের যে নাম সেটি বেছে নিয়েছে, `--link`, অথবা যে অংশের এটি দরকার। তখন `-o` বাদ দেওয়া যায়।                                                                                                                               |
@@ -35,6 +36,16 @@ Usage: nona build <input.js|package directory> -o <output> [--target win32-x64|l
 | `--version`          | —                                               | কম্পাইলারের ভার্সন প্রিন্ট করে।                                                                                                                                                                                                                                                  |
 
 `--conditions` ছাড়া প্রতিটি অপশন একবারই আসতে পারে। রিসোর্সের ফরম্যাটের জন্য দেখুন [Windows এক্সিকিউটেবল](/bn/reference/windows-executables)।
+
+## অপ্টিমাইজ করা কোডের প্রোফাইল
+
+ক্যাশের ঘটনা রেকর্ড করতে `--profile-cache` বা গার্বেজ কালেকশনের চক্র রেকর্ড করতে `--profile-epochs` যোগ করুন। প্রোগ্রাম চালানোর পর উদাহরণের ফাইলের নামের জায়গায় তৈরি হওয়া ফাইলের নাম দিন।
+
+```sh
+node scripts/profile-report.mjs profiles/profile-123-456.bin --top 10
+```
+
+এক্সিট কোড 2 বোঝায় যে গণনা অসম্পূর্ণ।
 
 ## ইনপুট ও আউটপুট
 

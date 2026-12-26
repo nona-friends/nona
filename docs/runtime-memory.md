@@ -8,6 +8,17 @@
 16 байт: tag и payload. Только String/Object payload считается pointer root;
 числа с похожими битами не удерживают память. Адреса живых объектов не меняются.
 
+## Profile epoch samples
+
+[Memory initialization](../src/runtime/memory.ts) sets `rt.gcEpoch` to 1.
+The [collector](../src/runtime/gc.ts) increments it before marking.
+With `--profile-epochs`, the [counter leaf](../src/backend/x64/profile.ts)
+copies that scalar into the last observed slot for each retained pair.
+The table contains no heap references and requires no GC roots. The
+[reader](optimized-profiles.md#optional-correlations) checks the samples
+against the exit epoch. These samples identify intervals within one run.
+The reversible diagnostic traversal described below restores the epoch.
+
 ## Buffer backing-store ownership
 
 The native buffer constructors establish the ownership used by structured clone,
