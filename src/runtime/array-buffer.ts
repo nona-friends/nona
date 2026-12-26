@@ -33,8 +33,14 @@ export const arrayBufferRoots = [
     "rt.arrayBufferDetach.fn",
     "rt.arrayBufferAlignment.fn",
     "rt.arrayBufferResizable.fn",
+    "rt.arrayBufferMove.fn",
 ];
 export const arrayBufferPropertyRoots = [
+    ...builtinPropertyRoots(
+        "rt.arrayBufferMove.fn",
+        "__nonaMoveInternal",
+        "rt.ArrayBuffer",
+    ),
     "rt.arraybufferPrototype.byteLength",
     "rt.arraybufferPrototype.@@toStringTag",
     "rt.ArrayBuffer.@@species",
@@ -353,6 +359,66 @@ export function emitArrayBuffer(b: RuntimeBuilder): void {
         1,
         "rt.ArrayBuffer",
     );
+    // Private structured-clone transfer commit: both wrappers already exist.
+    // Moving a managed pointer needs no allocation or manual free. The source
+    // drops its pointer so only the destination roots the transferred storage.
+    prependFunctionBuiltin(
+        b,
+        "rt.arrayBufferMove.fn",
+        "__nonaMoveInternal",
+        2,
+        "rt.ArrayBuffer",
+    );
+    b.fn("rt.arrayBufferMove.fn.code", 40, (a) => {
+        a.cmp("rdx", 2);
+        failIf(a, "b", "rt.throwTypeError");
+        for (const [offset, reg] of [
+            [0, "r10"],
+            [16, "r11"],
+        ] as const) {
+            a.load("rax", { base: "r8", disp: offset });
+            a.cmp("rax", 5);
+            failIf(a, "ne", "rt.throwTypeError");
+            a.load(reg, { base: "r8", disp: offset + 8 });
+            a.load("rax", { base: reg, disp: O.kind });
+            a.cmp("rax", ArrayBufferKind);
+            failIf(a, "ne", "rt.throwTypeError");
+        }
+        a.cmp("r10", "r11");
+        failIf(a, "e", "rt.throwTypeError");
+        const detached = a.unique("detached"),
+            done = a.unique("done");
+        a.load("rax", { base: "r10", disp: ArrayBufferLayout.detached });
+        a.test("rax", "rax");
+        a.jcc("ne", detached);
+        for (const offset of [
+            ArrayBufferLayout.bytes,
+            ArrayBufferLayout.byteLength,
+            ArrayBufferLayout.maxByteLength,
+        ]) {
+            a.load("rax", { base: "r10", disp: offset });
+            a.store({ base: "r11", disp: offset }, "rax");
+        }
+        a.mov("rax", 0);
+        a.store({ base: "r10", disp: ArrayBufferLayout.bytes }, "rax");
+        a.store({ base: "r10", disp: ArrayBufferLayout.byteLength }, "rax");
+        a.mov("rax", 1);
+        a.store({ base: "r10", disp: ArrayBufferLayout.detached }, "rax");
+        a.jmp(done);
+        a.label(detached);
+        // Node receives an attached empty fixed buffer if a getter detached a
+        // transfer entry after list validation. Drop the placeholder's managed
+        // storage too: no bytes of an empty destination may be accessed.
+        a.mov("rax", 0);
+        a.store({ base: "r11", disp: ArrayBufferLayout.bytes }, "rax");
+        a.store({ base: "r11", disp: ArrayBufferLayout.byteLength }, "rax");
+        a.mov("rax", -1);
+        a.store({ base: "r11", disp: ArrayBufferLayout.maxByteLength }, "rax");
+        a.label(done);
+        a.mov("rax", 0);
+        a.store({ base: "rcx" }, "rax");
+        a.store({ base: "rcx", disp: 8 }, "rax");
+    });
     b.fn("rt.arrayBufferDetach.fn.code", 40, (a) => {
         a.test("rdx", "rdx");
         failIf(a, "e", "rt.throwTypeError");
@@ -364,6 +430,7 @@ export function emitArrayBuffer(b: RuntimeBuilder): void {
         a.cmp("rax", ArrayBufferKind);
         failIf(a, "ne", "rt.throwTypeError");
         a.mov("rax", 0);
+        a.store({ base: "r10", disp: ArrayBufferLayout.bytes }, "rax");
         a.store({ base: "r10", disp: ArrayBufferLayout.byteLength }, "rax");
         a.mov("rax", 1);
         a.store({ base: "r10", disp: ArrayBufferLayout.detached }, "rax");
