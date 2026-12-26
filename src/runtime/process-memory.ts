@@ -22,9 +22,11 @@ export function emitProcessMemory(b: RuntimeBuilder): void {
         a.load("rax", { rip: "rt.blocks" });
         a.store({ base: "r9", disp: 24 }, "rax");
         // Ordinary ArrayBuffer backing stores are managed raw allocations. Shared
-        // stores use OS heap allocations without GC headers and are counted above.
-        // This public snapshot reports backing capacity, including detached stores
-        // still retained by their owners. Views never add a second backing count.
+        // stores use reference-counted OS allocations without GC headers. Their
+        // creator's counter counts each reservation once, regardless of aliases,
+        // and the last owner decrements it (possibly in a different agent).
+        // This public snapshot reports owned backing capacity. Views never add a
+        // second backing count.
         // gc-profile-storage.ts additionally separates logical length, detached
         // capacity, mapping reservations and external ownership.
         const inspect = (prefix: string) => {

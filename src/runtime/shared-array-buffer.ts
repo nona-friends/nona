@@ -7,12 +7,17 @@ import {
     PropertyLayout as P,
     PropertyAttributes as A,
 } from "./object-layout.js";
-import { emitNativeFunction } from "./function-builtin.js";
+import {
+    emitNativeFunction,
+    prependFunctionBuiltin,
+    builtinPropertyRoots,
+} from "./function-builtin.js";
 import { stringLiteral } from "./value.js";
 import {
     ArrayBufferLayout,
     SharedArrayBufferKind,
     SharedLengthHeader,
+    SharedBackingStoreLayout as S,
 } from "./array-buffer-layout.js";
 import { emitBufferConstructLengths } from "./array-buffer.js";
 
@@ -20,6 +25,8 @@ export { SharedArrayBufferKind };
 export const sharedArrayBufferRoots = [
     "rt.sharedArrayBufferByteLength.fn",
     "rt.SharedArrayBuffer.species.fn",
+    "rt.sharedArrayBufferAlias.fn",
+    "rt.sharedArrayBufferSameStorage.fn",
 ];
 export const sharedArrayBufferPropertyRoots = [
     "rt.sharedarraybufferPrototype.byteLength",
@@ -29,6 +36,16 @@ export const sharedArrayBufferPropertyRoots = [
         name + ".name",
         name + ".length",
     ]),
+    ...builtinPropertyRoots(
+        "rt.sharedArrayBufferAlias.fn",
+        "__nonaAliasInternal",
+        "rt.SharedArrayBuffer",
+    ),
+    ...builtinPropertyRoots(
+        "rt.sharedArrayBufferSameStorage.fn",
+        "__nonaSameStorageInternal",
+        "rt.SharedArrayBuffer",
+    ),
 ];
 
 export function emitSharedArrayBufferPrototype(b: RuntimeBuilder): void {
@@ -51,7 +68,117 @@ export function emitSharedArrayBufferPrototype(b: RuntimeBuilder): void {
 }
 
 export function emitSharedArrayBuffer(b: RuntimeBuilder): void {
-    b.data("rt.sharedArrayBufferBytes", new Uint8Array(8), ".data");
+    // The creator's accounting record also identifies its optional profiler
+    // counters. A last owner in an unprofiled agent can release a profiled store.
+    b.bundle.fragments.push({
+        name: "rt.sharedArrayBufferBytes",
+        section: ".data",
+        alignment: 8,
+        bytes: new Uint8Array(24),
+        symbols: {},
+        fixups: b.gcProfile
+            ? [
+                  {
+                      offset: 8,
+                      kind: "va64",
+                      target: "rt.gcProfileSharedCapacity",
+                      addend: 0,
+                  },
+                  {
+                      offset: 16,
+                      kind: "va64",
+                      target: "rt.gcProfileSharedBytes",
+                      addend: 0,
+                  },
+              ]
+            : [],
+    });
+    prependFunctionBuiltin(
+        b,
+        "rt.sharedArrayBufferSameStorage.fn",
+        "__nonaSameStorageInternal",
+        2,
+        "rt.SharedArrayBuffer",
+    );
+    b.fn("rt.sharedArrayBufferSameStorage.fn.code", 40, (a) => {
+        a.cmp("rdx", 2);
+        failIf(a, "b", "rt.throwTypeError");
+        for (const [offset, reg] of [
+            [0, "r10"],
+            [16, "r11"],
+        ] as const) {
+            a.load("rax", { base: "r8", disp: offset });
+            a.cmp("rax", 5);
+            failIf(a, "ne", "rt.throwTypeError");
+            a.load(reg, { base: "r8", disp: offset + 8 });
+            a.load("rax", { base: reg, disp: O.kind });
+            a.cmp("rax", SharedArrayBufferKind);
+            failIf(a, "ne", "rt.throwTypeError");
+            a.load(reg, { base: reg, disp: ArrayBufferLayout.bytes });
+        }
+        a.mov("rax", 0);
+        const different = a.unique("different");
+        a.cmp("r10", "r11");
+        a.jcc("ne", different);
+        a.mov("rax", 1);
+        a.label(different);
+        a.mov("r10", 2);
+        a.store({ base: "rcx" }, "r10");
+        a.store({ base: "rcx", disp: 8 }, "rax");
+    });
+    prependFunctionBuiltin(
+        b,
+        "rt.sharedArrayBufferAlias.fn",
+        "__nonaAliasInternal",
+        1,
+        "rt.SharedArrayBuffer",
+    );
+    rootedFn(
+        b,
+        "rt.sharedArrayBufferAlias.fn.code",
+        72,
+        [
+            { kind: "output", register: "rcx" },
+            { kind: "range", register: "r8", count: "rdx" },
+        ],
+        (a) => {
+            a.store(slot(40), "rcx");
+            a.store(slot(48), "r8");
+            a.test("rdx", "rdx");
+            failIf(a, "e", "rt.throwTypeError");
+            a.load("rax", { base: "r8" });
+            a.cmp("rax", 5);
+            failIf(a, "ne", "rt.throwTypeError");
+            a.load("rax", { base: "r8", disp: 8 });
+            a.load("rax", { base: "rax", disp: O.kind });
+            a.cmp("rax", SharedArrayBufferKind);
+            failIf(a, "ne", "rt.throwTypeError");
+            a.mov("rcx", ArrayBufferLayout.size);
+            a.call("rt.alloc");
+            a.mov("r10", HeapKind.object);
+            a.store({ base: "rax", disp: H.kind - H.size }, "r10");
+            a.mov("r10", SharedArrayBufferKind);
+            a.store({ base: "rax", disp: O.kind }, "r10");
+            a.lea("r10", { rip: "rt.sharedarraybufferPrototype" });
+            a.store({ base: "rax", disp: O.prototype }, "r10");
+            a.load("r11", slot(48));
+            a.load("r11", { base: "r11", disp: 8 });
+            for (const offset of [
+                ArrayBufferLayout.bytes,
+                ArrayBufferLayout.byteLength,
+                ArrayBufferLayout.maxByteLength,
+            ]) {
+                a.load("r10", { base: "r11", disp: offset });
+                a.store({ base: "rax", disp: offset }, "r10");
+            }
+            a.load("rcx", slot(40));
+            a.mov("r10", 5);
+            a.store({ base: "rcx" }, "r10");
+            a.store({ base: "rcx", disp: 8 }, "rax");
+            a.load("rcx", { base: "rax", disp: ArrayBufferLayout.bytes });
+            a.call("rt.sharedBackingRetain");
+        },
+    );
     const prototype = b.bundle.fragments.find(
         (f) => f.name === "rt.sharedarraybufferPrototype",
     )!;
@@ -226,6 +353,7 @@ export function emitSharedArrayBuffer(b: RuntimeBuilder): void {
             { kind: "output", register: "rcx" },
             { kind: "range", register: "r8", count: "rdx" },
             { kind: "locals", offset: 80, count: 1 },
+            { kind: "locals", offset: 128, count: 1 },
         ],
         (a, frame) => {
             a.store(slot(40), "rcx");
@@ -236,49 +364,50 @@ export function emitSharedArrayBuffer(b: RuntimeBuilder): void {
                 frame,
                 "rt.sharedarraybufferPrototype",
             );
-            // Shared backing stores live outside the GC heap: other agents may alias
-            // them, so they are zero-initialized raw blocks that are never reclaimed.
-            // A growable buffer reserves its maximum after the shared length word.
+            // Allocate/root the wrapper first: a managed allocation failure cannot
+            // strand a raw store. HeapAlloc cannot collect or invoke user code.
+            a.mov("rcx", ArrayBufferLayout.size);
+            a.call("rt.alloc");
+            a.mov("r10", HeapKind.object);
+            a.store({ base: "rax", disp: H.kind - H.size }, "r10");
+            a.mov("r10", SharedArrayBufferKind);
+            a.store({ base: "rax", disp: O.kind }, "r10");
+            a.mov("r10", 5);
+            a.store(slot(128), "r10");
+            a.store(slot(136), "rax");
             a.load("rax", slot(72));
             a.store(slot(112), "rax");
-            a.mov("rax", 0);
-            a.store(slot(120), "rax");
             const fixed = a.unique("fixed");
             a.load("rax", slot(104));
             a.test("rax", "rax");
             a.jcc("s", fixed);
             a.store(slot(112), "rax");
-            a.mov("rax", SharedLengthHeader);
-            a.store(slot(120), "rax");
             a.label(fixed);
             a.load("r8", slot(112));
-            a.load("rax", slot(120));
-            a.add("r8", "rax");
-            a.add("r8", 8);
+            a.add("r8", S.size);
             a.load("rcx", { rip: "rt.heap" });
             a.mov("rdx", 8);
             a.callImport("HeapAlloc");
             a.test("rax", "rax");
             failIf(a, "e");
+            a.mov("r10", 1);
+            a.store({ base: "rax", disp: S.owners }, "r10");
+            a.load("r10", slot(112));
+            a.store({ base: "rax", disp: S.capacity }, "r10");
+            a.lea("r10", { rip: "rt.sharedArrayBufferBytes" });
+            a.store({ base: "rax", disp: S.accounting }, "r10");
+            a.add("rax", S.size);
             if (b.gcProfile) {
                 a.load("r10", slot(112));
                 a.atomicXadd({ rip: "rt.gcProfileSharedCapacity" }, "r10", 64);
                 a.load("r10", slot(112));
-                a.addMemory("r10", slot(120));
-                a.add("r10", 8);
+                a.add("r10", S.size);
                 a.atomicXadd({ rip: "rt.gcProfileSharedBytes" }, "r10", 64);
             }
-            a.load("r10", slot(120));
-            a.add("rax", "r10");
             a.store(slot(64), "rax");
-            const noHeader = a.unique("noHeader");
-            a.test("r10", "r10");
-            a.jcc("e", noHeader);
             a.load("r10", slot(72));
             a.store({ base: "rax", disp: -SharedLengthHeader }, "r10");
-            a.label(noHeader);
-            // Shared backing allocations outlive their GC owners and agent aliases.
-            // Count successfully allocated requested bytes independently of GC headers.
+            // Count the reserved data once, independently of wrapper count.
             a.load("r10", slot(112));
             a.atomicXadd({ rip: "rt.sharedArrayBufferBytes" }, "r10", 64);
             a.load("r8", slot(112));
@@ -294,12 +423,7 @@ export function emitSharedArrayBuffer(b: RuntimeBuilder): void {
             a.sub("r8", 1);
             a.jmp(fill);
             a.label(filled);
-            a.mov("rcx", ArrayBufferLayout.size);
-            a.call("rt.alloc");
-            a.mov("r10", HeapKind.object);
-            a.store({ base: "rax", disp: H.kind - H.size }, "r10");
-            a.mov("r10", SharedArrayBufferKind);
-            a.store({ base: "rax", disp: O.kind }, "r10");
+            a.load("rax", slot(136));
             a.mov("r10", 0);
             for (const offset of [O.properties, O.length, O.shape, O.flags])
                 a.store({ base: "rax", disp: offset }, "r10");

@@ -1248,6 +1248,9 @@ function generateImage(
         // An agent thread handles one broadcast, runs its jobs and returns.
         entry.call("rt.agentAwaitBroadcast");
         if (hasPrelude) drain();
+        // Receipt wrappers own shared backing-store references, including
+        // wrappers still reachable from this exiting agent's global roots.
+        entry.call("rt.dispose");
         entry.mov("rax", 0);
         entry.add("rsp", entryFrame);
         entry.ret();
