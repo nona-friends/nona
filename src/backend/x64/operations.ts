@@ -12,11 +12,6 @@ import {
     ProxyCallable,
 } from "../../runtime/object-layout.js";
 import {
-    maxInlineCapacity,
-    emptyLiteralCapacity,
-    LiteralSiteLayout,
-} from "../../runtime/shapes.js";
-import {
     emitLiteralStore,
     emitTypedElementGet,
     emitTypedElementSet,
@@ -25,7 +20,7 @@ import {
     type SiteEmitter,
 } from "./element-sites.js";
 import { planRegisterLoops, type RegisterLoop } from "./register-loops.js";
-import { emitNewObject } from "./literals.js";
+import { emitLiteralSites, emitNewObject } from "./literals.js";
 import { ElementsLayout } from "../../runtime/array-elements.js";
 import {
     integerRemainder,
@@ -36,6 +31,7 @@ import { emitSwitchTable } from "./switch-table.js";
 import { emitFastSite, type SiteFrame } from "./method-sites.js";
 import { emitNameCheck } from "./name-checks.js";
 import { emitGlobalRead } from "./global-reads.js";
+import { emitJsonSite } from "./json-templates.js";
 import { emitStringIndexSite } from "./string-index-site.js";
 import type { Assembler, Mem, Condition, Reg, Xmm } from "./assembler.js";
 import type { NamedFragment, UnwindFunction } from "../machine/model.js";
@@ -208,43 +204,7 @@ export function emitFunction(context: EmitContext, fn: FunctionIR): void {
         globalProperties,
         realmCodeTables,
     } = context;
-    // Object literal sites with known keys (#194), by the slot of the object
-    // they create (defined only by its newObject): {shape, count, capacity,
-    // keys...} (LiteralSiteLayout).
-    const literalSites = new Map<number, string>();
-    for (const block of fn.blocks)
-        for (const op of block.operations)
-            if (op.kind === "newObject" && op.keys && !op.array) {
-                const site = "ls." + fragments.length,
-                    L = LiteralSiteLayout,
-                    bytes = new Uint8Array(L.keys + 8 * op.keys.length),
-                    view = new DataView(bytes.buffer);
-                view.setBigUint64(L.count, BigInt(op.keys.length), true);
-                view.setBigUint64(
-                    L.capacity,
-                    BigInt(
-                        Math.min(
-                            Math.max(op.slots ?? 0, emptyLiteralCapacity),
-                            maxInlineCapacity,
-                        ),
-                    ),
-                    true,
-                );
-                fragments.push({
-                    name: site,
-                    section: ".data",
-                    alignment: 8,
-                    bytes,
-                    symbols: {},
-                    fixups: op.keys.map((key, i) => ({
-                        offset: L.keys + 8 * i,
-                        kind: "va64" as const,
-                        target: literal(key),
-                        addend: 0,
-                    })),
-                });
-                literalSites.set(op.dest, site);
-            }
+    const literalSites = emitLiteralSites(fn, fragments, literal);
     // Array literals created with their element table (#48), by the slot of
     // the array (defined only by its newObject).
     const arrayLiterals = new Set<number>();
@@ -2242,6 +2202,10 @@ export function emitFunction(context: EmitContext, fn: FunctionIR): void {
                         callSite,
                         fragments,
                     };
+                    if (op.jsonTemplate !== undefined) {
+                        emitJsonSite(frame, op, literalSites);
+                        break;
+                    }
                     if (emitStringIndexSite(frame, op)) break;
                     if (emitFastSite(frame, op)) break;
                     if (!op.direct) {

@@ -25,6 +25,8 @@ import type {
     UnwindFunction,
 } from "../machine/model.js";
 import type { ModuleIR, FunctionIR } from "../../ir/model.js";
+import { emitJsonTables } from "./json-templates.js";
+import { emitJsonTemplate } from "../../runtime/json-stringify.js";
 import { emitRuntime } from "../../runtime/index.js";
 import {
     RuntimeBuilder,
@@ -464,6 +466,15 @@ function generateImage(
             baseImages.set(baseKey, image);
             options.baseCache?.set(baseKey, image);
         }
+    }
+    // The base cache contains only generic preludes. Specialization belongs
+    // to this module's IR, even when the compiler switches modes mid-process.
+    if (module.jsonSpecialization?.sites) {
+        const helpers = new RuntimeBuilder();
+        emitJsonTemplate(helpers);
+        fragments.push(...helpers.bundle.fragments);
+        functions.push(...helpers.bundle.functions);
+        emitJsonTables(module.jsonSpecialization.templates, fragments, literal);
     }
     fragments.push({
         name: "js.globals",

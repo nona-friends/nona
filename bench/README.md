@@ -376,6 +376,142 @@ Every program prints or produces something that is compared between runtimes (th
 
 Third-party code is not kept in the repository: `real/fetch.mjs` unpacks pinned npm packages into `real/vendor/`, `awfy/fetch.mjs` makes a sparse, shallow clone of [smarr/are-we-fast-yet](https://github.com/smarr/are-we-fast-yet) at a pinned commit into `awfy/vendor/` together with its `LICENSE.md` (MIT for the SOM-derived benchmarks, Sun's terms for Richards and DeltaBlue, Apache 2.0 for Havlak). The `game/` programs were written for this repository after the problem descriptions of the [Computer Language Benchmarks Game](https://benchmarksgame-team.pages.debian.net/benchmarksgame/) and are MIT like the rest of Nona; their outputs match the game's expected outputs for the sizes it publishes (n-body 1000, fannkuch-redux 7, spectral-norm 100, binary-trees 10, k-nucleotide and regex-redux on fasta 1000). N and INPUT come from the environment because Nona's `process.argv` has no script path.
 
+## JSON literal templates (#737)
+
+After `npm run build`, use `node bench/json-templates.mjs --sizes` for a
+short x64 emission probe and `node --test --test-concurrency=1 bench/json-templates.test.mjs`
+for the fixture and report smoke tests. Full measurements run only in the
+[hosted workflow](../.github/workflows/json-templates.yml). For the #737 PR,
+the harness must apply `full-ci` and `gc-stress` before the triggering push
+and verify `complex`, the issue type and shipping milestone. The workflow
+checks the PR event snapshot against the issue. Manual dispatch also works.
+
+The workflow checks out the pre-change commit
+`4fdcedcce9a754920ad0d3e57cdf78fd38fe359e` and exact head SHA on one Linux
+x64 runner with Node 26.9.0. The same [driver](json-templates.mjs) runs
+against both builds, first the old compiler, then three modes on the head:
+
+- `generic` leaves calls to the ordinary serializer, including any runtime
+  shape optimization. Compare this mode with the old revision for changes
+  outside the template path.
+- `retained-template` shares escaped names while keeping the literal.
+- `elided-template` (default) takes the same layouts and moves proven
+  single-use allocations into fallback. Compare against retained to isolate
+  packing, allocation and fallback costs. For individual compiler builds
+  select the mode with `NONA_JSON_SPECIALIZATION`.
+
+The branch has no #731 suite. The deterministic substitutes serialize
+200,000 literals per run with an eight-input period, including width 17
+(rejected), equal-width shared and distinct layouts, escaped keys, omitted
+fields and replacement-callee misses. A loopback server sends 500 sequential
+REST responses using either a string temporary or the existing direct UTF-8
+`res.end(JSON.stringify(...))` control. The client checks status, byte count
+and body on every request. This includes client, server and transport cost.
+The control has no template sites. Both HTTP cases must print the same bytes.
+
+Before sampling, compare each counted and ordinary image with Node (first
+full period and total length for loops, first body in hex and request count
+for HTTP). Recheck stdout every run. Count completed `rt.alloc` and
+`rt.allocRaw` calls in one [separately instrumented image](../tests/helpers/object-allocation-counter.ts)
+per row, including startup and shutdown through the exit hook. Counts are
+process totals, not literal counts, live bytes or native buffer allocations.
+The ordinary warm-up precedes nine fresh-process samples with rotating mode
+order. Report median operations/second including startup and median warm
+compiler milliseconds from lowering input through host linking, excluding
+disk writes and inventory. Compiler startup and cold prelude cost are excluded.
+
+The [report](json-templates-report.mjs) validates inputs, outputs, allocation
+markers, layout agreement and sample counts. The 90-day artifact includes
+environment, revisions, sources, hashes, raw samples and `summary.json`.
+Accepted and rejected sites count marked invokes after inlining, excluding
+unmarked syntax. The old compiler lacks candidate counts. Extra code bytes
+per site are the change in summed IR function text versus head generic,
+divided by accepted sites, including cold paths and frame changes. Helper
+text is separate. Template bytes include tables and distinct referenced
+string records without linker padding, even if another user shares a record.
+Total binary bytes include runtime and alignment.
+
+### Admission measurements
+
+Local Windows x64 probe, Node 26.9.0, 2026-12-20. The size probe omits
+prelude generation and never runs its unlinked images. Each admitted width
+had two sites including the inlined copy and one 1,011-byte shared helper.
+
+| Keys | Retained extra bytes/site | Elided extra bytes/site | Elided extra listing entries/site | Table and names (bytes) |
+| ---- | ------------------------- | ----------------------- | --------------------------------- | ----------------------- |
+| 1    | 175                       | 199                     | 44                                | 32                      |
+| 4    | 175                       | 289                     | 62                                | 104                     |
+| 8    | 175                       | 443.5                   | 86                                | 200                     |
+| 16   | 179.5                     | 730                     | 134                               | 392                     |
+
+Four four-key sites used 112 bytes of data for one layout and 448 for
+four layouts. Both added 173 bytes of function text per elided site.
+Listing entries include labels and are a proxy for instructions. The
+[admission policy](../docs/architecture.md#aot-json-literal-templates-737)
+therefore budgets for property-dependent packing in both modes and charges
+data per layout. These observations do not bound other programs or targets.
+One eight-iteration escaped/omitted smoke run counted 8,470 / 8,480 / 8,470
+allocations in generic / retained / elided order, with no net saving over
+generic in that sample.
+
+### Hosted template results (2026-12-22 UTC)
+
+[Run 51116113785](https://github.com/nona-friends/nona/actions/runs/51116113785)
+used an AMD EPYC 9V45 on Linux x64 with Node.js 26.9.0. It compared the
+baseline above with `2a6d9aa7ebcb4121d7d4c9b5a5f605793aa7b4e2`.
+All 17 focused tests passed, including Node comparisons for both template
+modes with and without GC stress. The [artifact](https://github.com/nona-friends/nona/actions/runs/51116113785/artifacts/17570958322)
+contains the inputs, allocation receipts, 396 timed samples and summary.
+Every output hash matched the expected output.
+
+Four values in a cell mean **baseline / generic / retained / elided**.
+Timings are medians of nine rounds. Allocation counts cover a separate
+process with 200,000 iterations per case or 500 for each HTTP case.
+
+| Case            |                          Operations/s |                        Compile ms |                       Allocations |
+| --------------- | ------------------------------------: | --------------------------------: | --------------------------------: |
+| width-1         | 4991522 / 4449597 / 5396212 / 5680947 |      124.7 / 96.8 / 103.4 / 101.7 | 407300 / 407300 / 407300 / 207300 |
+| width-4         | 3590596 / 3247203 / 4546526 / 4738036 |       115.0 / 99.9 / 99.9 / 102.9 | 407300 / 407300 / 407300 / 207300 |
+| width-8         | 2640734 / 2630765 / 3873561 / 3986500 |        111.4 / 97.9 / 97.9 / 98.5 | 407300 / 407300 / 407300 / 207300 |
+| width-16        | 1882924 / 1824340 / 2956028 / 2931007 |      107.7 / 101.4 / 98.6 / 101.6 | 407300 / 407300 / 407300 / 207300 |
+| width-17        | 1796836 / 1753763 / 1716049 / 1666284 |     114.1 / 100.0 / 102.2 / 104.0 | 407300 / 407300 / 407300 / 407300 |
+| reused          | 3193638 / 2923225 / 4350313 / 4595349 |        107.2 / 99.2 / 95.9 / 98.7 | 407300 / 407300 / 407300 / 207300 |
+| unique          | 3090542 / 2990567 / 4434764 / 4576048 |       115.4 / 97.5 / 92.9 / 100.8 | 407300 / 407300 / 407300 / 207300 |
+| escaped-omitted | 2954647 / 2879825 / 4446883 / 4646044 |        109.8 / 93.1 / 94.0 / 97.4 | 407300 / 407300 / 407300 / 207300 |
+| guard-miss      | 3841233 / 3516702 / 3476975 / 3498306 |       105.7 / 90.5 / 96.8 / 102.5 | 607306 / 607306 / 607306 / 607306 |
+| http-string     |             5007 / 5153 / 4941 / 5197 | 1356.8 / 1272.3 / 1253.1 / 1234.6 | 227242 / 227365 / 227350 / 226865 |
+| http-utf8       |             5340 / 5114 / 5009 / 5061 | 1220.3 / 1316.1 / 1252.3 / 1272.6 | 229258 / 229366 / 229366 / 229366 |
+
+Text changes per accepted site compare retained / elided with generic on the
+same revision. Both template modes share each layout within an image and
+link 1,011 additional helper bytes when at least one site qualifies. Text
+changes include surrounding generated code and can be negative. Image sizes
+include alignment. All sizes below are bytes.
+
+| Case            | Sites | Templates | Data | Text change/site |                            Image size |
+| --------------- | ----: | --------: | ---: | ---------------: | ------------------------------------: |
+| width-1         |     2 |         1 |   32 |        175 / 199 | 5083136 / 5087232 / 5091328 / 5091328 |
+| width-4         |     2 |         1 |  104 |        175 / 289 | 5083136 / 5087232 / 5091328 / 5091328 |
+| width-8         |     2 |         1 |  200 |      175 / 443.5 | 5083136 / 5087232 / 5091328 / 5091328 |
+| width-16        |     2 |         1 |  392 |      179.5 / 730 | 5087232 / 5091328 / 5095424 / 5095424 |
+| width-17        |     0 |         0 |    0 |              n/a | 5087232 / 5091328 / 5091328 / 5091328 |
+| reused          |     4 |         1 |  112 |        109 / 173 | 5083136 / 5087232 / 5091328 / 5091328 |
+| unique          |     4 |         4 |  448 |        109 / 173 | 5083136 / 5091328 / 5095424 / 5095424 |
+| escaped-omitted |     2 |         1 |  200 |        178 / 430 | 5087232 / 5087232 / 5091328 / 5091328 |
+| guard-miss      |     2 |         1 |   68 |        175 / 232 | 5083136 / 5087232 / 5091328 / 5091328 |
+| http-string     |     1 |         1 |  130 |         -113 / 2 | 9482240 / 9580544 / 9580544 / 9580544 |
+| http-utf8       |     0 |         0 |    0 |              n/a | 9482240 / 9580544 / 9580544 / 9580544 |
+
+For four sites sharing one layout, retaining the literal raised throughput
+from 2.92 to 4.35 million operations/s without changing allocations. Eliding
+the literal removed one allocation per iteration and reached 4.60 million.
+At width 16 the elided mode was slightly slower than retained despite the
+allocation reduction. Width 17 did not qualify, and the guard miss saved no
+allocations. For the HTTP response, elision measured 5,197 operations/s
+versus 5,153 generic and 5,061 on the same revision's direct UTF-8 control.
+Both HTTP cases returned the same bytes. These small differences on one
+host do not establish a sustained HTTP throughput advantage.
+
 ## JSON memory attribution (#718, opt-in)
 
 The [focused acceptance record](../docs/issue-718-json-memory.md) identifies

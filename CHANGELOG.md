@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Share pre-escaped keys for eligible `JSON.stringify` object literals.
+  Defer proven single-use allocations to the ordinary fallback call and
+  budget generated code by site count, layout reuse and property count.
+  Add a [three-mode comparison](bench/README.md#json-literal-templates-737)
+  ([#737](https://github.com/nona-friends/nona/issues/737)).
+
 - Preserve resizable buffer metadata, fixed and tracking view graphs, shared
   wrapper identity and transfer ordering in `structuredClone`. Respect getter-driven
   property deletion and replacement, reject proxies without invoking traps, and

@@ -12,6 +12,7 @@
         "gui-desktop",
         "events",
         "gc",
+        "json-templates",
         "http-backpressure",
         "uncaught-report",
         "gc-stress-roadmap",

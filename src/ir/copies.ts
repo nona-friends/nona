@@ -56,7 +56,14 @@ function rewriteUses(op: Operation, alias: Map_): Operation {
             return {
                 ...op,
                 callee: r(op.callee),
-                arguments: op.arguments.map(r),
+                ...(op.jsonMaterialize
+                    ? {
+                          jsonMaterialize: rewriteUses(
+                              op.jsonMaterialize,
+                              alias,
+                          ) as typeof op.jsonMaterialize,
+                      }
+                    : { arguments: op.arguments.map(r) }),
                 ...(op.receiver !== undefined
                     ? { receiver: r(op.receiver) }
                     : {}),
@@ -81,6 +88,8 @@ function rewriteTerminator(t: Terminator, alias: Map_): Terminator {
 export function definitions(op: Operation): number[] {
     const out: number[] = [];
     if ("dest" in op) out.push(op.dest);
+    if (op.kind === "invoke" && op.jsonMaterialize)
+        out.push(op.jsonMaterialize.dest);
     if (op.kind === "getIterator") out.push(op.iterator, op.next);
     if (op.kind === "iteratorStep") out.push(op.done);
     if (op.kind === "yieldDelegated") out.push(op.mode);

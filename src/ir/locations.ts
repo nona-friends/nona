@@ -1,5 +1,7 @@
-import type { FunctionIR, Operation } from "./model.js";
+import type { FunctionIR } from "./model.js";
+import { definitions as destinations } from "./copies.js";
 import { liveFloor, type BlockLiveness } from "./liveness.js";
+export { destinations };
 
 /** Frame locations of a function's IR slots: slots with disjoint live ranges share one. */
 export interface SlotLocations {
@@ -7,17 +9,6 @@ export interface SlotLocations {
     readonly location: readonly number[];
     /** Number of distinct locations. */
     readonly count: number;
-}
-
-/** Slots an operation writes. */
-export function destinations(operation: Operation): number[] {
-    const dests: number[] = [];
-    if ("dest" in operation) dests.push(operation.dest);
-    if (operation.kind === "getIterator")
-        dests.push(operation.iterator, operation.next);
-    if (operation.kind === "iteratorStep") dests.push(operation.done);
-    if (operation.kind === "yieldDelegated") dests.push(operation.mode);
-    return dests;
 }
 
 /** Assign frame locations to the slots of a function.
