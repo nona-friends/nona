@@ -24,8 +24,11 @@ const source = `(function(){
 ${algorithms}
 const fn=JSON.parse(${JSON.stringify(fixture)});
 const sets=analyzeLiveness(fn);
+const boundaries=analyzeBlockLiveness(fn);
 for(const block of fn.blocks){
  const info=sets.get(block.id);
+ const boundary=boundaries.get(block.id);
+ if([...info.liveIn].join(',')!==[...boundary.liveIn].join(',')||[...info.liveOut].join(',')!==[...boundary.liveOut].join(','))throw new Error('boundary mismatch '+block.id);
  console.log(block.id,[...info.liveIn].sort((a,b)=>a-b).join(','),[...info.liveOut].sort((a,b)=>a-b).join(','));
 }
 const optimized=propagateCopies(fn);
@@ -69,7 +72,7 @@ test("self-hosted liveness agrees with Node on the RegExp VM control-flow graph"
     assert.equal(oracle.status, 0, String(oracle.error ?? oracle.stderr));
     assert.match(oracle.stdout, /copy32 true\n$/);
     // The bootstrap uses the normal collector; stressing this complete fixed
-    // point allocates millions of snapshots and exceeds the host helper timeout.
+    // point creates many work sets and exceeds the host helper timeout.
     const native = runOnHost(source, { gcStress: false });
     assert.equal(native.status, 0, String(native.error ?? native.stderr));
     const actual = native.stdout.split("\n"),

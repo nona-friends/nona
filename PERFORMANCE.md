@@ -985,6 +985,13 @@ node: v26.9.0; nona: a0def6b; generator: wrk; server on CPU 0, client on CPU 1; 
 
 ## Compiler performance investigation — 2026-11-29 public pg observation
 
+The [2026-12-20 reporting integration status](bench/compiler/baselines/2026-12-20-reporting-status.md)
+adds within-revision deterministic output checks, Linux/Windows bootstrap graph
+receipt support and native/Node compiler reporting for future hosted release
+measurements. Paired current-revision before/after timings and final-candidate
+hosted validation remain unavailable; no improvement or cold target achievement
+is claimed. The historical observations below retain their original scope.
+
 The [#670 port report](https://github.com/40oleg/nona/issues/670) says the v0.36.0
 native Linux x64 CLI exceeded a 90-second deadline on `pg`, `submodules` and
 VI Toolkit main, while the Node-hosted CLI completed. These observations have

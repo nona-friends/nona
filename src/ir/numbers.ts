@@ -5,7 +5,7 @@ import {
     type Operation,
 } from "./model.js";
 import { definitions } from "./copies.js";
-import { analyzeLiveness, isLive, liveFloor } from "./liveness.js";
+import { analyzeBlockLiveness, isLive, liveFloor } from "./liveness.js";
 
 /**
  * Number type inference (roadmap item 15, first step): a forward
@@ -159,7 +159,7 @@ export function solveForwardMust(
     ) => ReadonlySet<number>,
 ): (Set<number> | null)[] {
     const index = new Map(fn.blocks.map((block, i) => [block.id, i]));
-    const liveness = analyzeLiveness(fn),
+    const liveness = analyzeBlockLiveness(fn),
         floor = liveFloor(fn);
     const liveAt = (j: number, state: ReadonlySet<number>): Set<number> => {
         const liveIn = liveness.get(fn.blocks[j]!.id)!.liveIn,

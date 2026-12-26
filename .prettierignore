@@ -12,6 +12,10 @@ tests/fixtures/updater-load/probe.cjs
 bench/compiler/fixtures/pg-load/package.json
 bench/compiler/fixtures/pg-load/package-lock.json
 bench/compiler/fixtures/pg-load/load.cjs
+# Exact af78a57 workload bytes; adaptation happens in comparisonWorkloads.
+bench/compiler/fixtures/current/hello.js
+bench/compiler/fixtures/current/filesystem.mjs
+bench/compiler/fixtures/current/log-scan.js
 node_modules/
 package-lock.json
 site/package-lock.json

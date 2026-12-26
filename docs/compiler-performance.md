@@ -7,6 +7,333 @@ process cleanup and attempt receipts. The report and future performance conclusi
 rely on these guarantees. These tools do not change compiler optimization or runtime
 benchmark results.
 
+## Matched current-revision baselines (#738, step 1)
+
+This mode is separate from the pinned v0.36.0 protocol and its historical pg
+classifications below. Step 1 establishes matched speed measurements and separate
+phase/function diagnostics. A [production liveness allocation optimization and
+local kernel receipt](../bench/compiler/baselines/2026-12-20-liveness-optimization.md)
+now address repeated unused operation snapshots; obtaining
+hosted end-to-end reproducibility/performance receipts remains outstanding for
+[#738](https://github.com/nona-friends/nona/issues/738).
+
+Dispatch `compiler-benchmark` with `mode: comparison`, `baseline_sha` and
+`candidate_sha`. Both inputs must be full 40-character commit SHAs. Select the
+workflow revision containing the desired benchmark tools separately. For an
+initial current-revision baseline, supply the same measured SHA twice: each role
+still gets an independent build and cache namespace. The job neither merges nor
+publishes anything. No hosted measurements from this new protocol have been
+recorded yet; the performance targets remain unassessed.
+
+### Compiler identity and build receipts
+
+One Ubuntu 24.04 x64 hosted job builds both revisions serially, each in its own
+checkout with `npm ci`, `npm run build`, and its own
+`node scripts/bootstrap-selfhost.mjs linux-x64 ../native/nona --cli`. The bootstrap
+uses that revision's Node compiler, adapters and bootstrap script, rather than a
+downloaded compiler or candidate-produced baseline. These are ordinary native CLI
+builds without diagnostic patches or profiling enabled. Bootstrap sources and
+stdout/stderr remain in the artifact. This step measures stage-1 native CLIs;
+it does not establish stage-2 fixed-point reproducibility.
+
+`prepare.mjs <directory> --record-build <baseline|candidate> <sha>` rejects a
+wrong HEAD, tracked source changes or a diagnostic patch and writes a build
+receipt. The receipt binds the source tree, Node version, built distribution,
+native executable and adapted bootstrap sources, and dependency lock.
+The workflow retains the exact package/lock bytes and dependency inventory too.
+`prepare.mjs <directory> --compare <baseline-sha> <candidate-sha>` verifies the
+receipts and writes `comparison-config.json`. The runner checks those identities
+again before measurement. Node-hosted and native compilers at each revision use
+the same locked source build; the four compilers use identical input snapshots
+and `build <absolute-entry> -o <fresh-output> --target linux-x64` flags.
+
+### Workload recovery and semantic results
+
+The issue reports Linux native times at
+`af78a57e91340618533d66db665c2099e5769c44`: Hello World 4.08/0.77 s,
+filesystem application 49.15/6.48 s and log processing application 44.18/3.02 s
+with empty/retained caches. The issue body and available comments provide no
+entry paths, full flags, application/dependency snapshots, environment, binary
+hashes or raw process receipts for those observations. Finding benchmark files
+at that commit does not identify them as the measured applications.
+
+The new mode therefore uses **new repository-backed workloads**, not claimed
+reproductions. The original bytes of `bench/01_hello.js`, `bench/12_fs.mjs` and
+`bench/real/log-scan.js` at that full SHA are retained under
+[`bench/compiler/fixtures/current`](../bench/compiler/fixtures/current/provenance.json),
+with source paths and SHA-256 pins. Every compiler uses those same bytes even
+when baseline and candidate sources differ. Preparation rejects a changed pin.
+
+| Workload       | Input and deterministic validation                                                                                                      | Cold native target |
+| -------------- | --------------------------------------------------------------------------------------------------------------------------------------- | -----------------: |
+| hello          | Exact `hello` line from `01_hello.js`                                                                                                   |             <0.5 s |
+| filesystem     | 100 one-MiB writes and full read; `check: 104857600`                                                                                    |               <5 s |
+| log-processing | 200,000 generated rows; independently calculated checksum over lengths, counts and durations                                            |               <5 s |
+| commonjs       | Eight packages, conditional exports, subpaths, shared JSON, optional missing import and CommonJS cycle; `graph 8 95`                    |                  — |
+| esm            | Package type/conditional exports/subpath, shared object identity, JSON import attributes and deferred live-binding cycle; `esm 15 true` |                  — |
+
+`SCALE=1` is set explicitly for workload execution. The filesystem source has one
+declared adaptation: `/tmp/bench_io.bin` becomes `./bench_io.bin`. Each oracle and
+executable runs in its own scratch working directory outside the hashed input
+tree; its data file is removed afterwards. Compilation still runs from the
+input root. No benchmark writes to a shared global path.
+
+For timing-printing programs the validator requires exit 0, empty stderr,
+exact JSON keys, finite nonnegative timing fields and the deterministic checksum.
+The log checksum oracle counts independently without RegExp, sorting, Map or a
+large log allocation. Timings may differ; missing fields, extra output and
+incorrect checks fail. Hello and dependency graph outputs require exact text.
+The Node oracle must also pass the known semantic check before any compiler
+measurement. Raw stdout/stderr and their byte hashes are always retained.
+
+### Serial pairs, cache evidence and reports
+
+Run `node bench/compiler/run.mjs <comparison-config.json> <fresh-results>` on
+the hosted machine. The plan has three repetitions, one 300 s build budget,
+five workloads, four compilers and two cache states: **120 timed builds**.
+Compiler order alternates by repetition. Each compiler/workload/repetition has
+its own cache, first empty and then retained immediately for the next timed
+build. Caches never cross revision, compiler host, workload or repetition.
+Bootstrap, oracle and execution caches are separate. The controlled environment
+removes inherited profiling, cache-disable flags and `NODE_OPTIONS`.
+
+Every attempt records actual before/after cache inventories and population;
+`retained` alone is not proof of a hit. After each successful retained build,
+a separate bounded `strace -f -yy -s 0 -e trace=openat,read,close` probe runs the
+same binary, entry and flags with a separate output. Positive reads from that
+pair's `.bin` cache files are listed in `cacheAudit.cacheReadFiles`; EOF,
+failed reads and other cache namespaces do not count. The probe has its own raw
+trace and supervisor receipt, and checks that cache contents stayed unchanged.
+`acceptedHits: null` explicitly records that successful decoding/acceptance
+cannot be observed through syscalls alone. Never infer accepted hits or an
+optimization from populated caches. The probe is excluded from all speed and RSS
+samples; it executes an unmodified compiler but incurs tracing overhead.
+
+Compilation and executable execution have separate elapsed/peak-RSS receipts.
+The existing Linux supervisor enforces deadlines, drains/reaps descendants and
+records interruption/cleanup; the suite stops if cleanup is incomplete. Timeouts
+are censored observations, never build times. A ratio or median requires all
+three successful, semantically validated samples in that group. `comparison.json`
+and the Markdown report separate cold/retained times, baseline/candidate ratios,
+execution times, RSS and the three native cold targets. Those targets concern
+the new inputs and cannot establish progress on the unknown original applications.
+Executable hashes are checked across both hosts, cache states and repetitions
+within each measured revision, as specified below. Bootstrap equality is a
+separate hosted check.
+
+## Reproducibility and release reporting (#738, step 3)
+
+The [dated integration status](../bench/compiler/baselines/2026-12-20-reporting-status.md)
+records the available evidence and the missing before/after and hosted results.
+It does not claim a measured optimization or completed issue acceptance.
+
+`run.mjs` writes `determinism.json`, grouping uninstrumented executable hashes by
+compiler revision and workload. Every planned Node/native, empty/retained and
+repeated build must succeed, pass semantic execution validation and emit the same
+SHA-256 within its group. Missing hashes, duplicate or missing sample identities,
+timeouts and byte differences cannot establish determinism. Comparison and release
+completion fail on an invalid group; comparison medians/ratios are suppressed for
+that revision/workload. Different revisions **may emit different executables**;
+code generation changes do not require candidate bytes to match the baseline.
+Instrumented compilers have their separate diagnostic byte checks. Regression
+coverage is in [compiler-benchmark.test.ts](../tests/compiler-benchmark.test.ts).
+
+### Release report protocol
+
+On hosted Linux x64, create a clean checkout at
+`<directory>/candidate/source`, run its `npm ci` and `npm run build`, and bootstrap
+its full native CLI to `<directory>/candidate/native/nona` using that checkout's
+`scripts/bootstrap-selfhost.mjs linux-x64 <absolute-output> --cli`. Then run:
+
+```sh
+node bench/compiler/prepare.mjs <directory> --record-build candidate <full-source-sha>
+node bench/compiler/prepare.mjs <directory> --release <full-source-sha>
+node bench/report.mjs --suite compiler --compiler-config <directory>/release-config.json --out <fresh-report-directory>
+```
+
+Preparation checks source cleanliness and binds the compiler bytes, dependency
+lock and Node version with the same receipts as the matched-revision mode. The
+runner rechecks these receipts after measurement. The release plan uses the five
+pinned workloads above, both compiler hosts, three repetitions and isolated
+empty/retained cache pairs: **60 timed builds**, with a 300 s per-build deadline.
+Oracles and executable checks run separately at `SCALE=1`. These builds use no
+profiling. Retained-cache labels describe inventory reuse, not proven cache hits;
+the separate syscall probes remain specific to matched-revision comparisons.
+
+`compiler.json`/`compiler.md` join the runtime report suites without contributing
+to runtime speed ratios. `compiler-raw/release.json` retains source revision,
+compiler/input hashes, build medians, maximum compiler peak RSS across repetitions
+in KiB (the largest individual process high-water mark from `wait4`, not
+simultaneous process-tree RSS), cold/warm separation, strict cold native targets (<0.5/<5/<5 s), target
+status and measured-time/target ratios. A missed target is a valid measurement;
+incomplete or incorrect builds fail report completeness. The raw directory also
+retains every command, environment, cache inventory, executable hash and process
+receipt. Machine/tool versions and bootstrap logs are retained alongside it by
+[release-benchmark.yml](../.github/workflows/release-benchmark.yml). This workflow
+now requests the compiler suite explicitly alongside its seven runtime suites;
+standalone default suite selection remains unchanged. No release is prepared or
+published by this reporting path.
+
+### Hosted bootstrap receipts
+
+The existing [self-hosting workflow](../.github/workflows/self-hosting.yml) runs
+`bootstrap-selfhost.mjs` and `verify-selfhost.mjs --cli` on Linux and Windows x64.
+The verifier already compares stage-1/stage-2 compiler bytes and checks native
+executable regressions with Node absent from native compilers' PATH. It now also
+builds both representative dependency graphs from the benchmark fixture generators
+with Node, stage 1 and stage 2: two independent empty/retained pairs per host.
+All twelve outputs per graph must be byte-identical and execute with the expected
+stdout, empty stderr and exit zero. This covers CommonJS cycles/shared modules and
+ES module exports/live-binding cycles/JSON attributes from the pinned graph plan.
+
+Only after all CLI, regression, relocation and graph checks succeed does the
+verifier write `work/selfhost-cli/verification.json`: source revision, target,
+Node version, both stage hashes, input hashes and each graph build/execution
+receipt. The workflow requires that receipt before packaging and uploads it with
+the existing self-hosting artifacts. Platform smoke runs do not claim stage-2
+equality. Benchmark determinism is not a substitute for these bootstrap receipts.
+
+Final acceptance requires exact-candidate hosted `check`, program corpus,
+formal-verification, platform and self-hosting successes, plus the paired
+uninstrumented before/after measurement artifacts. The coordinator must attach
+`full-ci` and `gc-stress` to the issue PR before the relevant push, retaining the
+issue's type/milestone. Local unit passes and historical workflow results cannot
+supply these receipts for an unpublished candidate.
+
+The job retains raw builds, binaries, adapted sources, dependency receipts,
+workload snapshots, caches, exact commands/environments, build/execution output,
+RSS, syscall audits, incremental reports and partial completion evidence for
+90 days, including on failure or cancellation. Machine/tooling identity includes
+Node/npm/Python/strace versions, CPU affinity, governors and memory. Filesystem
+caches are not flushed, infrastructure contention is unknown, and results from
+different hosted machines must not be presented as a matched pair. A failed or
+partial job is evidence to inspect, not a completed baseline.
+
+Local validation is limited to focused serial protocol tests. Native bootstraps,
+the comparison and long measurements run only on hosted runners. Preserve the
+historical measurements and classification rules in the remainder of this
+reference when collecting new results.
+
+### Detailed diagnostic protocol (#738)
+
+Dispatch `mode: profiles` with `profile_sha` set to the same full source SHA used
+in the initial comparison. The workflow ref separately identifies the tooling.
+This source revision must include `memoryDiagnosticCounterMode = 4`. The hosted
+job builds an untouched Node/native pair, copies the emitted JavaScript, checks
+and applies `instrument.mjs --detailed`, then bootstraps a separate native
+diagnostic compiler with `NONA_MEMORY_DIAGNOSTICS=1`. No bootstrap or long run
+belongs on the shared owner machine. `--profiles` preparation verifies the clean
+source revision, untouched build hashes, patched tree, runtime hash and measured
+memory-protocol source hash before producing `profile-config.json`.
+
+Five identical workloads and isolated cold/retained caches run serially through
+untouched, diagnostic-disabled and diagnostic-enabled variants on each host:
+**60 builds** with one repetition and 300 s budgets. The 40 overhead pairs compare
+disabled/untouched and enabled/disabled for the same host, input and cache state.
+Each output must execute successfully and pass the semantic oracle; diagnostic
+executable bytes must also match its untouched/disabled peer. Complete profiles
+must contain the appropriate Node or native memory kind. Timeouts, missing
+peers, trace errors and byte mismatches invalidate diagnostic ratios. One pair
+describes instrumentation overhead; it is not evidence of a production speedup.
+Final speed claims use the separate uninstrumented three-repetition comparison.
+
+`diagnostic-patch.json` contains original/patched source, per-file hashes, the
+runtime hash, exact memory field order and source hash, and a site manifest.
+Sites identify UTF-16 offsets, lines, expressions, branch guards and loop headers
+in the measured emitted JavaScript. Missing/ambiguous hooks fail before any
+edits. Instrumentation targets synchronous lexical functions and preserves their
+returns and thrown values with `try/catch/finally`. Unprofiled callbacks own their
+returns; their returns cannot overwrite an enclosing function's result. There
+are no compiler-source edits to optimization, stack maps or exception handling.
+Disabled instrumentation takes no memory snapshots and writes no trace, while
+its extra calls/code shape remain visible in disabled/untouched overhead.
+
+`NONA_PROFILE=<absolute-jsonl-path>` opts into tracing. Begin/end records retain
+ordered parent IDs, function ID/name, script/source positions, input/output
+blocks, operations and slots, numeric flags and loop representation counts.
+Function identity groups repeated invocations without relying on object identity.
+Actual loop bodies and collection callbacks increment site counters, including
+short-circuit visits. Fixed-point/budget loop iterations are labelled `rounds`;
+the manifest retains the header so a round budget is distinguishable from a
+converged fixed point. Return, break and continue sites record executed guards;
+the scalar-replacement diagnostic additionally records its rejection details.
+A new returned IR object or a representation delta alone proves no semantic
+change, and a return site alone is not a complete explanation of eligibility.
+
+The checked manifest follows the order in [optimizeFunction](../src/ir/optimize.ts).
+Nested spans separate named reusable analyses (liveness, data-flow and eligibility)
+from preparation (locations, register-loop planning, representation stripping)
+and rewrite passes. Exclusive rewrite time still includes uninstrumented local
+work inside that pass; it is not an instruction-level count of mutations.
+Diagnostic-only scalar rejection analysis and every nested helper use the
+`diagnostic-analysis` category and `diagnostic:` phase prefix. Function rankings
+exclude their exclusive time and report it separately; extra eligibility checks
+must not inflate production analysis visits or costs. Inclusive time and cumulative allocations
+cannot be added across parents/children; exclusive values subtract completed
+children. Millisecond `Date.now` samples are clamped against backward changes;
+small spans can therefore measure zero. Metadata, shape scans, counter calls and
+memory snapshots can be charged to enclosing spans. These are attribution tools,
+not substitutes for uninstrumented measurements.
+
+In [emitFunction](../src/backend/x64/operations.ts), separately named `prepare:<offset>`
+spans expose repeated top-level literal, array, argument, definition and rope
+preparation scans before `flattenSlot`, including their actual block/operation
+visits. Liveness, location assignment and register-loop planning remain separate
+nested spans. In [inlineDirectCalls](../src/ir/inline.ts),
+`inline-preview-optimization` distinguishes allocation-elimination previews from
+`inline-final-optimization` on rewritten callers; both contain the full pass
+sequence. Inspect repeated calls and their IR sizes for a fixed cost before
+proposing batching in step 2. The references on [V8's CFG migration](https://v8.dev/blog/leaving-the-sea-of-nodes)
+and [Maglev's prepass](https://v8.dev/blog/maglev#prepass) motivate that investigation;
+they do not establish a Nona bottleneck or justify a representation change.
+
+Native snapshots use the measured revision's exported field order, imported
+from its own distribution before patching; the tooling checkout's order is
+never substituted. Mode 4 reads cumulative requested managed/native bytes,
+allocation counts, copied bytes and actual GC collections without collection,
+reset or a heap census. Net accounted/mapped gauges are kept separately. Node
+`process.memoryUsage()` supplies RSS, heap and external gauges only, with no
+cumulative allocation or collection counters. These kinds cannot be merged or
+subtracted from one another. Native requested bytes exclude the diagnostic
+prefix and allocator overhead, and are not RSS. See the
+[memory protocol](runtime-memory.md#compiler-counter-snapshots) for reset and
+sampling guarantees. Historical diagnostics without mode 4 retain host memory
+gauges instead of guessing native offsets or invoking an expensive unknown mode.
+
+Records buffer until the outermost span closes; serialization and file writes
+then occur outside measured spans. `NONA_PROFILE_LIMIT` sets a record budget
+(default 100,000): admission stops at twice the budget and pending closing
+records can bring the buffer to at most four times the budget. This is a record
+bound, not a byte bound. An explicit truncation record is written before buffered
+events, using their first timestamp to preserve ordering. A failed marker write
+cannot leave a balanced prefix that hides omissions. Truncation makes attribution
+incomplete. Fatal exits can lose buffered records;
+missing traces, open spans and a truncated final JSON record are incomplete,
+never fabricated durations. Malformed interior records, invalid nesting and
+decreasing cumulative counters fail reporting while retaining raw evidence.
+Failed scalar-rejection diagnostics also mark attribution incomplete.
+Sink/sampling failures must preserve compiler returns and exceptions.
+
+Each instrumented attempt retains `profile.jsonl`, `profile.json` and `profile.md`.
+The report ranks phases and slow functions by exclusive time, shows analysis,
+preparation and rewriting separately, and lists pass visits, input/output IR
+sizes, representation deltas, memory deltas and rejection sites. The full ordered
+spans and site manifest are necessary to interpret those tables. Raw artifacts
+include build logs and incomplete profiles even when hosted validation fails.
+Before accepting a baseline, require successful comparison semantic validation,
+all complete diagnostic pairs, peak RSS receipts and a dated evidence report
+linking both runs and raw artifacts. Missing evidence keeps the baseline pending.
+
+The coordinator must apply and read back `full-ci` and `gc-stress` on the issue PR
+**before its CI-triggering push**: this step extends native diagnostic runtime
+code and self-hosting instrumentation. The worker does not push or create a PR.
+Targeted local validation is `npm run build`, followed by
+`node --test --test-concurrency=1 dist/tests/compiler-benchmark.test.js` and
+`node --test --test-concurrency=1 --test-name-pattern='compiler counter snapshots|JSON memory snapshots|JSON memory diagnostics are absent' dist/tests/json-memory.test.js`.
+Run the entire JSON memory test file serially in hosted validation.
+These are functional diagnostics tests, including a real compiler byte-identity
+check; they do not establish native self-hosting or performance targets.
+
 ## Evidence status: 2026-11-29
 
 The VI Toolkit port reported that native v0.36.0 exceeded its 90-second probe
@@ -389,9 +716,9 @@ to `tests/suites.json` also matches the general `self-hosting` workflow's PR pat
 filters. With `full-ci`, both workflows are selected: `self-hosting` validates
 the current source, while `compiler-benchmark` separately performs the matching
 historical diagnostic bootstrap and enables the bounded long comparisons.
-No collector, GC roots or production native runtime code changes are part of this
-deliverable, so it does not independently require `gc-stress`. This implementation
-stage makes no claims, commits, pushes, labels or other GitHub changes. Full
+The historical #670 deliverable did not change collector, GC roots or production
+native runtime code and did not independently require `gc-stress`. The #738
+diagnostic extension above requires both `full-ci` and `gc-stress`. Full
 validation, native measurements and diagnostic bootstrap remain hosted.
 
 ## Targeted local validation: 2026-11-29

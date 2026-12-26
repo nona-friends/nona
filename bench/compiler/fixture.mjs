@@ -146,6 +146,168 @@ export function generateFixture(directory, size = 8) {
     };
 }
 
+// ES module cycles access live bindings only after initialization. Both package
+// branches import the same JSON module and shared dependency.
+export function generateEsmFixture(directory) {
+    if (existsSync(directory))
+        throw new Error("Fixture needs a fresh directory");
+    directory = resolve(directory);
+    const put = (name, text) => {
+        const file = join(directory, name);
+        mkdirSync(dirname(file), { recursive: true });
+        writeFileSync(file, text + "\n");
+    };
+    put("package.json", '{"private":true,"type":"module"}');
+    put("shared.mjs", "export const shared={value:7};");
+    put("data.json", '{"value":5}');
+    put(
+        "a.mjs",
+        'import {b} from "./b.mjs";export const a=1;export function cycle(){return a+b()}',
+    );
+    put("b.mjs", 'import {a} from "./a.mjs";export function b(){return a+1}');
+    put(
+        "node_modules/esm-graph/package.json",
+        '{"name":"esm-graph","version":"1.0.0","type":"module","exports":{".":{"import":"./index.js","default":"./index.js"},"./value":"./value.js"}}',
+    );
+    put(
+        "node_modules/esm-graph/index.js",
+        'import {shared} from "../../shared.mjs";import data from "../../data.json" with {type:"json"};export {shared};export const value=shared.value+data.value;',
+    );
+    put(
+        "node_modules/esm-graph/value.js",
+        'export {shared} from "../../shared.mjs";',
+    );
+    put(
+        "main.mjs",
+        'import {value,shared} from "esm-graph";import {shared as other} from "esm-graph/value";import {cycle} from "./a.mjs";console.log("esm "+(value+cycle())+" "+(shared===other));',
+    );
+    return {
+        ...hashTree(directory),
+        entry: join(directory, "main.mjs"),
+        expectedStdout: "esm 15 true\n",
+    };
+}
+
+export function comparisonWorkloads(directory) {
+    const pinned = join(
+        dirname(fileURLToPath(import.meta.url)),
+        "fixtures/current",
+    );
+    const provenance = JSON.parse(
+        readFileSync(join(pinned, "provenance.json"), "utf8"),
+    );
+    const cases = [];
+    for (const [name, file, validation, targetSeconds] of [
+        ["hello", "hello.js", { stdout: "hello\n" }, 0.5],
+        [
+            "filesystem",
+            "filesystem.mjs",
+            { timingFields: ["write100MB", "read100MB"], check: 104857600 },
+            5,
+        ],
+        [
+            "log-processing",
+            "log-scan.js",
+            {
+                timingFields: [
+                    "match",
+                    "replaceAll",
+                    "execLoop",
+                    "splitFilter",
+                    "sort",
+                    "group",
+                ],
+                check: logScanCheck(),
+            },
+            5,
+        ],
+    ]) {
+        const original = readFileSync(join(pinned, file));
+        if (
+            createHash("sha256").update(original).digest("hex") !==
+            provenance.files[file].sha256
+        )
+            throw new Error("Pinned workload bytes changed: " + file);
+        const root = join(directory, name);
+        if (existsSync(root))
+            throw new Error("Workload needs a fresh directory");
+        mkdirSync(root, { recursive: true });
+        // Never let the I/O oracle and executables touch a global /tmp file or
+        // mutate the hashed source tree. Their cwd is a separate execution area.
+        const adaptation =
+            name === "filesystem"
+                ? "Replace /tmp/bench_io.bin with ./bench_io.bin; SCALE=1"
+                : "SCALE=1; no source adaptation";
+        const entry = join(root, file);
+        writeFileSync(
+            entry,
+            original
+                .toString("utf8")
+                .replace('"/tmp/bench_io.bin"', '"./bench_io.bin"'),
+        );
+        cases.push({
+            name,
+            root,
+            entry,
+            validation,
+            targetSeconds,
+            provenance: { ...provenance, file, adaptation },
+        });
+    }
+    for (const [name, generate] of [
+        ["commonjs", (root) => generateFixture(root, 8)],
+        ["esm", generateEsmFixture],
+    ]) {
+        const root = join(directory, name);
+        const fixture = generate(root);
+        cases.push({
+            name,
+            root,
+            entry: fixture.entry,
+            validation: { stdout: fixture.expectedStdout },
+            provenance: { classification: "New original dependency graph" },
+        });
+    }
+    return cases.map((input) => ({
+        ...input,
+        cwd: input.root,
+        oracle: [process.execPath, input.entry],
+        flags: ["--target", "linux-x64"],
+        executionTimeout: 60,
+    }));
+}
+
+// Independent semantic oracle: no RegExp, sort, Map, large log or timers.
+export function logScanCheck() {
+    let seed = 1,
+        length = 0,
+        durations = 0,
+        matches = 0;
+    for (let i = 0; i < 200000; i++) {
+        seed = (seed * 69069 + 1) % 4294967296;
+        const level = ["INFO", "WARN", "ERROR", "DEBUG"][i % 4];
+        const service = ["auth", "billing", "gateway"][i % 3];
+        length +=
+            `2026-10-18T12:00:00 ${level} [${service}] request ${seed} took ${i % 997}ms`
+                .length;
+        durations += i % 997;
+        if ((i % 4 === 1 || i % 4 === 2) && i % 3 !== 1) matches++;
+    }
+    length += 199999;
+    // replacement shortens each row by four; rows are unique, twelve groups.
+    return (
+        length * 2 -
+        4 * 200000 +
+        durations +
+        matches +
+        200000 +
+        50000 +
+        66666 +
+        50000 +
+        12
+    );
+}
+
 if (
     process.argv[1] &&
     import.meta.url === pathToFileURL(resolve(process.argv[1])).href

@@ -372,6 +372,22 @@ node bench/report.mjs [--suite startup,corpus,micro,real,awfy,game,profile] [--r
 - `profile`: instruction counts and routine profiles of selected cases, Nona under QEMU (`scripts/profile-runtime.mjs`) and Node.js under callgrind (Linux x64; needs `qemu-x86_64`, `objdump` and `valgrind`).
 - `compiler` (opt-in): `node bench/report.mjs --suite compiler --compiler-config work/compiler/config.json --out work/compiler/report`. Prepare matching compilers and inputs with [the dedicated hosted workflow](../.github/workflows/compiler-benchmark.yml); the runner rejects reused result directories. This suite reports every build attempt and execution check separately, contributes no runtime ratios, and is excluded from the seven default suites.
 
+The [release benchmark workflow](../.github/workflows/release-benchmark.yml) also
+requests `compiler` explicitly, using a single-revision `--release` manifest.
+It bootstraps an uninstrumented native CLI from the same locked source as the
+Node-hosted CLI and runs 60 serial builds: five pinned workloads, both hosts,
+three empty/retained cache pairs. `compiler.md` reports build medians, maximum
+compiler peak RSS (KiB), and progress against the <0.5/<5/<5-second native cold
+targets for hello/filesystem/log-processing. These inputs are newly pinned
+workloads, not the unidentified applications from the preliminary issue timings.
+`compiler.json` and `compiler-raw/` preserve compiler/input provenance, samples,
+cache inventories, execution checks and deterministic executable hashes.
+Byte equality is required across repetitions, caches and hosts **within each
+revision**; optimized candidate bytes need not equal an older baseline.
+Incomplete or invalid deterministic groups fail report completion and suppress
+their summary timings. See the [release compiler protocol](../docs/compiler-performance.md#release-report-protocol)
+and [dated evidence status](compiler/baselines/2026-12-20-reporting-status.md).
+
 Every program prints or produces something that is compared between runtimes (the `check` value of the scripts' JSON line, the verified result of the Are-We-Fast-Yet harness, the md5 of stdout for whole programs); a mismatch or a program Nona cannot build is listed under the table, never dropped.
 
 Third-party code is not kept in the repository: `real/fetch.mjs` unpacks pinned npm packages into `real/vendor/`, `awfy/fetch.mjs` makes a sparse, shallow clone of [smarr/are-we-fast-yet](https://github.com/smarr/are-we-fast-yet) at a pinned commit into `awfy/vendor/` together with its `LICENSE.md` (MIT for the SOM-derived benchmarks, Sun's terms for Richards and DeltaBlue, Apache 2.0 for Havlak). The `game/` programs were written for this repository after the problem descriptions of the [Computer Language Benchmarks Game](https://benchmarksgame-team.pages.debian.net/benchmarksgame/) and are MIT like the rest of Nona; their outputs match the game's expected outputs for the sizes it publishes (n-body 1000, fannkuch-redux 7, spectral-norm 100, binary-trees 10, k-nucleotide and regex-redux on fasta 1000). N and INPUT come from the environment because Nona's `process.argv` has no script path.

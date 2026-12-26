@@ -44,7 +44,12 @@ export const memoryDiagnosticFields = [
     "unreachableRounded",
     "nativePrefixBytes",
     "peakPrefixBytes",
+    "nativeRequestedTotal",
+    "gcCollections",
 ] as const;
+// Consumers must import this together with the field order from the measured
+// revision. Older runtimes treat unknown modes as a full heap census.
+export const memoryDiagnosticCounterMode = 4;
 const D = "rt.memdiag.";
 const saved = ["rax", "rcx", "rdx", "r8", "r9", "r10", "r11"] as const;
 // These helpers may be inserted while any volatile integer register is live.
@@ -130,6 +135,7 @@ export function emitMemoryDiagnostics(b: RuntimeBuilder): void {
         a.store({ base: "rax", disp: 8 }, "r11");
         a.add("rax", 16);
         add(a, "nativeRequested", "r10");
+        add(a, "nativeRequestedTotal", "r10");
         a.mov("r10", 1);
         add(a, "nativeAllocations", "r10");
         a.mov("r10", 16);
@@ -251,7 +257,9 @@ export function emitMemoryDiagnostics(b: RuntimeBuilder): void {
         a.label(done);
     });
     // (Uint32Array output, mode, root). Modes: 0 snapshot; 1 reset phase
-    // counters; 2 reversible JSON graph census; 3 full collection (separate pass).
+    // counters; 2 reversible JSON graph census; 3 full collection (separate pass);
+    // 4 constant-time cumulative counters/gauges (no heap census or reset).
+    // Heap census fields in mode 4 retain their last census values.
     rootedFn(
         b,
         D + "snapshot.code",
@@ -289,6 +297,7 @@ export function emitMemoryDiagnostics(b: RuntimeBuilder): void {
             a.store(slot(48), "rax");
             a.movsd("xmm0", { base: "r8", disp: 24 });
             a.cvttsd2si("rax", "xmm0");
+            a.store(slot(104), "rax");
             const census = a.unique("census"),
                 collect = a.unique("collect"),
                 output = a.unique("output");
@@ -303,6 +312,7 @@ export function emitMemoryDiagnostics(b: RuntimeBuilder): void {
                 "managedAllocations",
                 "managedRequestedTotal",
                 "nativeAllocations",
+                "nativeRequestedTotal",
                 "builderGrowths",
                 "builderCopied",
                 "builderOldNewPeak",
@@ -403,7 +413,14 @@ export function emitMemoryDiagnostics(b: RuntimeBuilder): void {
             a.callImport("HeapFree");
             a.label(output);
             a.call(D + "event");
+            const countersOnly = a.unique("countersOnly");
+            a.load("rax", slot(104));
+            a.cmp("rax", 4);
+            a.jcc("e", countersOnly);
             a.call(D + "heap");
+            a.label(countersOnly);
+            a.load("rax", { rip: "rt.gcCount" });
+            a.store({ rip: D + "gcCollections" }, "rax");
             a.load("rcx", slot(48));
             for (const [i, name] of memoryDiagnosticFields.entries()) {
                 a.load("rax", { rip: D + name });

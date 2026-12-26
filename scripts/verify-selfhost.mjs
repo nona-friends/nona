@@ -1,6 +1,6 @@
 // Development verification only: child compilers receive an empty PATH.
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { spawnSync, execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
     chmodSync,
@@ -16,6 +16,10 @@ import {
 } from "node:fs";
 import { resolve, dirname, join } from "node:path";
 import { compileToIR, compileModuleToIR } from "../dist/src/compiler.js";
+import {
+    generateFixture,
+    generateEsmFixture,
+} from "../bench/compiler/fixture.mjs";
 
 if (process.platform === "win32" && process.env.GITHUB_ACTIONS !== "true")
     throw Error("Native Windows verification runs only in CI");
@@ -69,6 +73,82 @@ function sameImage(actual, expected, description) {
     assert.equal(actual.length, expected.length, description + " (length)");
     const hash = (bytes) => createHash("sha256").update(bytes).digest("hex");
     assert.equal(hash(actual), hash(expected), description + " (SHA-256)");
+}
+
+// Hosted x64 bootstrap validation also covers the benchmark dependency graphs.
+// Node is used explicitly for the oracle; native invocations retain empty PATH.
+function checkBenchmarkGraphs() {
+    const receipts = [];
+    for (const [name, generate] of [
+        ["commonjs", (root) => generateFixture(root, 8)],
+        ["esm", generateEsmFixture],
+    ]) {
+        const root = join(directory, "benchmark-graphs", name);
+        const fixture = generate(root);
+        const oracle = invoke(process.execPath, [fixture.entry]);
+        assert.equal(oracle.status, 0, oracle.stderr);
+        assert.equal(oracle.stdout, fixture.expectedStdout);
+        assert.equal(oracle.stderr, "");
+        let expected;
+        const builds = [];
+        for (const [host, command, prefix] of [
+            ["node", process.execPath, [resolve("dist/cli.js")]],
+            ["stage1", stage1, []],
+            ["stage2", stage2, []],
+        ]) {
+            for (let repetition = 1; repetition <= 2; repetition++) {
+                const cache = join(root, `${host}-${repetition}-cache`);
+                for (const cacheState of ["empty", "retained"]) {
+                    const output = join(
+                        root,
+                        `${host}-${repetition}-${cacheState}` +
+                            (process.platform === "win32" ? ".exe" : ""),
+                    );
+                    run(
+                        command,
+                        [...prefix, ...buildArgs(fixture.entry, output)],
+                        { NONA_CACHE: "1", NONA_CACHE_DIR: cache },
+                    );
+                    if (process.platform !== "win32") chmodSync(output, 0o755);
+                    const execution = invoke(output, []);
+                    assert.equal(execution.status, 0, execution.stderr);
+                    assert.equal(execution.stdout, fixture.expectedStdout);
+                    assert.equal(execution.stderr, "");
+                    const bytes = readFileSync(output);
+                    if (expected)
+                        sameImage(
+                            bytes,
+                            expected,
+                            `benchmark ${name}: ${host}/${repetition}/${cacheState}`,
+                        );
+                    else expected = bytes;
+                    builds.push({
+                        host,
+                        repetition,
+                        cacheState,
+                        outputSha256: createHash("sha256")
+                            .update(bytes)
+                            .digest("hex"),
+                        status: execution.status,
+                        stdout: execution.stdout,
+                        stderr: execution.stderr,
+                    });
+                }
+            }
+        }
+        receipts.push({
+            name,
+            inputSha256: fixture.sha256,
+            oracle: {
+                status: oracle.status,
+                stdout: oracle.stdout,
+                stderr: oracle.stderr,
+            },
+            builds,
+            valid: true,
+        });
+    }
+    return receipts;
 }
 function buildArgs(input, output) {
     return cliMode
@@ -449,5 +529,31 @@ if (cliMode) {
     }
     console.log(
         "Relocated native CLI compiled a module with its compiler source tree absent",
+    );
+}
+if (cliMode && !platformSmoke) {
+    const graphs = checkBenchmarkGraphs();
+    const sha = (path) =>
+        createHash("sha256").update(readFileSync(path)).digest("hex");
+    writeFileSync(
+        join(directory, "verification.json"),
+        JSON.stringify(
+            {
+                schemaVersion: 1,
+                sourceRevision: execFileSync("git", ["rev-parse", "HEAD"], {
+                    encoding: "utf8",
+                }).trim(),
+                target,
+                node: process.version,
+                stage1Sha256: sha(stage1),
+                stage2Sha256: sha(stage2),
+                byteEqual: true,
+                executableRegressions: fixtures.map(([name]) => name),
+                graphs,
+                ok: true,
+            },
+            null,
+            2,
+        ) + "\n",
     );
 }

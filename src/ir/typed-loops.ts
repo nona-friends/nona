@@ -8,7 +8,7 @@ import {
 } from "./model.js";
 import { definitions } from "./copies.js";
 import {
-    analyzeLiveness,
+    analyzeBlockLiveness,
     isLive,
     liveFloor,
     operationUses,
@@ -226,7 +226,7 @@ function analyzeLoop(
     byId: ReadonlyMap<number, BlockIR>,
     header: number,
     blocks: Set<number>,
-    liveness: () => ReturnType<typeof analyzeLiveness>,
+    liveness: () => ReturnType<typeof analyzeBlockLiveness>,
 ): Plan | undefined {
     if (header === fn.blocks[0]!.id || blocks.size > maxLoopBlocks)
         return undefined;
@@ -709,8 +709,8 @@ export function versionTypedLoops(fn: FunctionIR): FunctionIR {
     }
     for (let round = existing; round < maxLoops; round++) {
         const byId = new Map(fn.blocks.map((b) => [b.id, b]));
-        let computed: ReturnType<typeof analyzeLiveness> | undefined;
-        const liveness = () => (computed ??= analyzeLiveness(fn));
+        let computed: ReturnType<typeof analyzeBlockLiveness> | undefined;
+        const liveness = () => (computed ??= analyzeBlockLiveness(fn));
         let plan: Plan | undefined;
         for (const { header, blocks } of naturalLoops(fn, byId)) {
             if (tried.has(header)) continue;
