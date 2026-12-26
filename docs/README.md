@@ -1,5 +1,8 @@
 # Nona documentation
 
+The [assembler catalog](assembler-catalog.md) defines the 415 x86-64
+candidate IDs, their operand contracts and the rules for counting them.
+
 The [string profiling experiment](string-profiling-714.md) defines isolated
 Lodash/Marked workloads, independent diagnostic builds, a bounded ASCII casing
 candidate and the hosted evidence still required for #714's acceptance.

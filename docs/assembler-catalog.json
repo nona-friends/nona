@@ -1,0 +1,2651 @@
+{
+    "schemaVersion": 1,
+    "sourceIssue": 818,
+    "aliases": {
+        "MOVABS": "MOV",
+        "SAL": "SHL",
+        "VFMADD213PD": "VFMADD132PD",
+        "VFMADD231PD": "VFMADD132PD",
+        "VFMADD213PS": "VFMADD132PS",
+        "VFMADD231PS": "VFMADD132PS",
+        "VFMADD213SD": "VFMADD132SD",
+        "VFMADD231SD": "VFMADD132SD",
+        "VFMADD213SS": "VFMADD132SS",
+        "VFMADD231SS": "VFMADD132SS",
+        "VFMSUB213PD": "VFMSUB132PD",
+        "VFMSUB231PD": "VFMSUB132PD",
+        "VFMSUB213PS": "VFMSUB132PS",
+        "VFMSUB231PS": "VFMSUB132PS",
+        "VFMSUB213SD": "VFMSUB132SD",
+        "VFMSUB231SD": "VFMSUB132SD",
+        "VFMSUB213SS": "VFMSUB132SS",
+        "VFMSUB231SS": "VFMSUB132SS"
+    },
+    "conditions": [
+        "O",
+        "NO",
+        "B/C/NAE",
+        "AE/NB/NC",
+        "E/Z",
+        "NE/NZ",
+        "BE/NA",
+        "A/NBE",
+        "S",
+        "NS",
+        "P/PE",
+        "NP/PO",
+        "L/NGE",
+        "GE/NL",
+        "LE/NG",
+        "G/NLE"
+    ],
+    "plan": {
+        "typedApi": "encode(id, ...form)",
+        "tests": [
+            "legal-operands",
+            "rejected-operands",
+            "feature-gates",
+            "register-and-flag-effects",
+            "listing",
+            "independent-bytes"
+        ],
+        "evidence": {
+            "typedApi": null,
+            "tests": [],
+            "oracle": null
+        }
+    },
+    "flags": {
+        "preserve": "Preserve RFLAGS.",
+        "arithmetic": "Write OF SF ZF AF PF CF.",
+        "carry": "Read CF. Write OF SF ZF AF PF CF.",
+        "increment": "Write OF SF ZF AF PF. Preserve CF.",
+        "logic": "Write SF ZF PF. Clear OF CF. AF undefined.",
+        "shift": "Masked count zero preserves flags. Otherwise write CF SF ZF PF. AF undefined. OF defined only for count one.",
+        "rotate": "Masked count zero preserves flags. Otherwise write CF. OF defined only for count one.",
+        "rotateCarry": "Read CF. Masked count zero preserves flags. Otherwise write CF. OF defined only for count one.",
+        "multiply": "Write OF CF. SF ZF AF PF undefined.",
+        "divide": "OF SF ZF AF PF CF undefined.",
+        "bit": "Write CF. Preserve ZF. OF SF AF PF undefined.",
+        "scan": "Write ZF. OF SF AF PF CF undefined. Zero input leaves destination undefined.",
+        "condition": "Preserve RFLAGS. O/NO read OF, B/AE read CF, E/NE read ZF, BE/A read CF and ZF, S/NS read SF, P/NP read PF, L/GE read SF and OF, LE/G read ZF, SF and OF.",
+        "equal": "Write ZF only.",
+        "direction": "Read DF. Preserve RFLAGS.",
+        "forward": "Clear DF.",
+        "syscall": "Save RFLAGS in R11 subject to architectural RF handling. Mask flags on entry. Returned flags depend on the OS ABI.",
+        "andNot": "Write SF ZF. Clear OF CF. AF PF undefined.",
+        "population": "Set ZF for zero input. Clear OF SF AF PF CF.",
+        "count": "CF indicates zero input. ZF indicates zero result. OF SF AF PF undefined.",
+        "extract": "Write ZF. Clear OF CF. SF AF PF undefined.",
+        "isolate": "CF indicates nonzero input. Write SF ZF. Clear OF. AF PF undefined.",
+        "mask": "CF indicates zero input. Write SF. Clear OF ZF. AF PF undefined.",
+        "reset": "CF indicates zero input. Write SF ZF. Clear OF. AF PF undefined.",
+        "zeroHigh": "CF indicates an out-of-range low index byte. Write SF ZF. Clear OF. AF PF undefined.",
+        "cfChain": "Read and write only CF.",
+        "ofChain": "Read and write only OF.",
+        "compareFP": "Write ZF PF CF including unordered. Clear OF SF AF on normal completion.",
+        "testVector": "Write ZF CF. Clear OF SF AF PF."
+    },
+    "uses": {
+        "integer": {
+            "consumer": "Integer arithmetic and bitwise lowering",
+            "arm64": "Use W or X operations. Compute x86 flag results separately when live."
+        },
+        "carry": {
+            "consumer": "Multiword integer arithmetic",
+            "arm64": "Use ADCS or SBCS with inverted borrow where required, or compute carry explicitly."
+        },
+        "test": {
+            "consumer": "Comparisons and tagged-value guards",
+            "arm64": "Use CMP or TST and reconstruct any live x86-only flags."
+        },
+        "shift": {
+            "consumer": "JavaScript shift lowering after integer conversion",
+            "arm64": "Use W-register LSL, LSR or ASR for masked int32 shifts. Retain scalar lowering for live flags."
+        },
+        "rotate": {
+            "encoderOnly": "Rotate and double-shift idioms require explicit carry and count liveness.",
+            "arm64": "Keep the scalar shift and merge sequence with explicit carry."
+        },
+        "product": {
+            "consumer": "Integer products, quotients and remainders",
+            "arm64": "Use MUL and high products or guarded division. Keep a software path for wide dividends and exceptional inputs."
+        },
+        "bits": {
+            "consumer": "Bit tests, counting and integer field extraction",
+            "arm64": "Use shifts, masks and CLZ or a scalar bit loop with explicit zero handling."
+        },
+        "move": {
+            "consumer": "Register transfer, address calculation and memory access",
+            "arm64": "Use MOV, ADD, extensions or exact-width loads and stores."
+        },
+        "stack": {
+            "consumer": "Frame construction and teardown",
+            "arm64": "Use AArch64 ABI frame slots and preserve stack alignment."
+        },
+        "control": {
+            "consumer": "Calls, branches and returns",
+            "arm64": "Use BL, BLR, B, BR or RET under the target ABI."
+        },
+        "condition": {
+            "consumer": "Conditional selection and branches",
+            "arm64": "Use B.cond, CSET or CSEL after translating the predicate. Materialize unsupported flags explicitly."
+        },
+        "padding": {
+            "encoderOnly": "Padding and deliberate fault sites require an explicit layout or trap request.",
+            "arm64": "Use native padding or the target trap path."
+        },
+        "atomic": {
+            "consumer": "Shared-memory read-modify-write",
+            "arm64": "Retain the ordered exclusive retry loop and required barriers."
+        },
+        "wideAtomic": {
+            "encoderOnly": "A 16-byte compare-exchange needs alignment and a separate atomic-width contract.",
+            "arm64": "Keep outside the shared API until a matching atomic operation exists."
+        },
+        "ordering": {
+            "consumer": "Shared-memory ordering",
+            "arm64": "Keep the target memory model barriers, including DMB where required."
+        },
+        "spin": {
+            "consumer": "Contention retry hint",
+            "arm64": "Use YIELD or omit the hint."
+        },
+        "cache": {
+            "encoderOnly": "Cache hints and streaming stores need measured benefits and explicit memory guarantees.",
+            "arm64": "Omit prefetch or use ordinary ordered stores."
+        },
+        "string": {
+            "consumer": "Runtime byte copies and fills",
+            "arm64": "Use a bounded scalar load and store loop with explicit pointer updates."
+        },
+        "probe": {
+            "consumer": "x64 CPU and OS-state dispatch",
+            "arm64": "Use platform capability queries. Never execute x64 probes."
+        },
+        "clock": {
+            "encoderOnly": "Cycle counters may be restricted and cannot substitute for a portable clock.",
+            "arm64": "Use the host clock API."
+        },
+        "syscall": {
+            "consumer": "OS-specific native entry stubs",
+            "arm64": "Use the platform syscall or library bridge under its own ABI."
+        },
+        "x87": {
+            "consumer": "MachineMath transcendental functions and rounding control",
+            "arm64": "Keep the software math path. Do not introduce extended precision into ordinary arithmetic."
+        },
+        "fp": {
+            "consumer": "Scalar numeric operations and guarded floating-point loops",
+            "arm64": "Use equivalent scalar FP or NEON only with matching NaN, zero and rounding behavior. Otherwise retain scalar evaluation."
+        },
+        "convert": {
+            "consumer": "Guarded number conversions",
+            "arm64": "Range-check before conversion and reproduce exceptional results in software."
+        },
+        "lanes": {
+            "consumer": "Bounded vector loads, lane rearrangement and mask extraction",
+            "arm64": "Use NEON or a bounded scalar loop preserving lane order and mask layout."
+        },
+        "packed": {
+            "consumer": "Packed integer search and typed-array transforms",
+            "arm64": "Use NEON or process each element with matching signedness and saturation."
+        },
+        "widen": {
+            "consumer": "Narrow typed-array widening",
+            "arm64": "Use signed or unsigned NEON widening or exact-width scalar loads."
+        },
+        "transition": {
+            "consumer": "AVX to legacy SIMD transitions",
+            "arm64": "Omit this x64-only state cleanup."
+        },
+        "fused": {
+            "encoderOnly": "A single fused rounding cannot implement ordinary JavaScript multiply then add or subtract.",
+            "arm64": "Keep separate multiply and add or subtract operations for ordinary JavaScript."
+        }
+    },
+    "forms": {
+        "none": ["()"],
+        "alu": [
+            "rw:r32 r:r32/m32",
+            "rw:m32 r:r32",
+            "rw:r32 r:i32",
+            "rw:r64 r:r64/m64",
+            "rw:m64 r:r64",
+            "rw:r64 r:i32"
+        ],
+        "unary": ["rw:r32/m32", "rw:r64/m64"],
+        "compare": [
+            "r:r32 r:r32/m32",
+            "r:m32 r:r32",
+            "r:r32 r:i32",
+            "r:r64 r:r64/m64",
+            "r:m64 r:r64",
+            "r:r64 r:i32"
+        ],
+        "test": [
+            "r:r32/m32 r:r32",
+            "r:r32 r:i32",
+            "r:r64/m64 r:r64",
+            "r:r64 r:i32"
+        ],
+        "shift": ["rw:r32 r:u8", "rw:r32 r:CL", "rw:r64 r:u8", "rw:r64 r:CL"],
+        "doubleShift": [
+            "rw:r32 r:r32 r:u8",
+            "rw:r32 r:r32 r:CL",
+            "rw:r64 r:r64 r:u8",
+            "rw:r64 r:r64 r:CL"
+        ],
+        "factor": ["r:r32/m32", "r:r64/m64"],
+        "multiply": [
+            "rw:r32 r:r32/m32",
+            "w:r32 r:r32/m32 r:i32",
+            "rw:r64 r:r64/m64",
+            "w:r64 r:r64/m64 r:i32"
+        ],
+        "swapBytes": ["rw:r32", "rw:r64"],
+        "bitTest": ["r:r32 r:r32", "r:r32 r:u8", "r:r64 r:r64", "r:r64 r:u8"],
+        "bitUpdate": [
+            "rw:r32 r:r32",
+            "rw:r32 r:u8",
+            "rw:r64 r:r64",
+            "rw:r64 r:u8"
+        ],
+        "fromGpr": ["w:r32 r:r32/m32", "w:r64 r:r64/m64"],
+        "move": [
+            "w:r8 r:r8/m8",
+            "w:m8 r:r8",
+            "w:r8 r:i8",
+            "w:r16 r:r16/m16",
+            "w:m16 r:r16",
+            "w:r16 r:i16",
+            "w:r32 r:r32/m32",
+            "w:m32 r:r32",
+            "w:r32 r:i32",
+            "w:r64 r:r64/m64",
+            "w:m64 r:r64",
+            "w:r64 r:i64"
+        ],
+        "extend": [
+            "w:r32 r:r8/m8",
+            "w:r32 r:r16/m16",
+            "w:r64 r:r8/m8",
+            "w:r64 r:r16/m16"
+        ],
+        "signExtend32": ["w:r64 r:r32/m32"],
+        "address": ["w:r64 r:address"],
+        "exchange": ["rw:r32/m32 rw:r32", "rw:r64/m64 rw:r64"],
+        "push": ["r:r64", "r:i32"],
+        "pop": ["w:r64"],
+        "call": ["r:rel32", "r:r64/m64"],
+        "jump": ["r:rel8", "r:rel32", "r:r64/m64"],
+        "branchIf": ["r:cc r:rel8", "r:cc r:rel32"],
+        "setIf": ["r:cc w:r8/m8"],
+        "moveIf": ["r:cc rw:r32 r:r32/m32", "r:cc rw:r64 r:r64/m64"],
+        "compareExchange": ["lock rw:m32 r:r32", "lock rw:m64 r:r64"],
+        "wideExchange": ["lock rw:m128a"],
+        "fetchAdd": ["lock rw:m32 rw:r32", "lock rw:m64 rw:r64"],
+        "hint": ["r:address"],
+        "streamStore": ["w:m32 r:r32", "w:m64 r:r64"],
+        "repeat": ["()", "rep"],
+        "gprThirdSource": ["w:r32 r:r32 r:r32/m32", "w:r64 r:r64 r:r64/m64"],
+        "gprControl": ["w:r32 r:r32/m32 r:r32", "w:r64 r:r64/m64 r:r64"],
+        "wideProduct": ["w:r32 w:r32 r:r32/m32", "w:r64 w:r64 r:r64/m64"],
+        "rotateImmediate": ["w:r32 r:r32/m32 r:u8", "w:r64 r:r64/m64 r:u8"],
+        "carry": ["rw:r32 r:r32/m32", "rw:r64 r:r64/m64"],
+        "loadReal": ["r:m32", "r:m64", "r:STi"],
+        "storeReal": ["w:m32", "w:m64", "w:STi"],
+        "storeInteger": ["w:m16", "w:m32"],
+        "stackArithmetic": ["rw:ST0 r:STi", "rw:ST0 r:m32", "rw:ST0 r:m64"],
+        "stackPop": ["rw:STi r:ST0"],
+        "loadControl": ["r:m16"],
+        "saveControl": ["w:m16"],
+        "scalarMove32": ["rw:xmm r:xmm", "w:xmm r:m32", "w:m32 r:xmm"],
+        "aligned128": ["w:xmm r:xmm/m128a", "w:m128a r:xmm"],
+        "move128": ["w:xmm r:xmm/m128", "w:m128 r:xmm"],
+        "mask128": ["w:r32 r:xmm"],
+        "packed128": ["rw:xmm r:xmm/m128a"],
+        "scalar32": ["rw:xmm r:xmm/m32"],
+        "unary128": ["w:xmm r:xmm/m128a"],
+        "compare32": ["r:xmm r:xmm/m32"],
+        "predicate128": ["rw:xmm r:xmm/m128a r:u3"],
+        "control8": ["rw:xmm r:xmm/m128a r:u8"],
+        "integerToScalar": ["rw:xmm r:r32/m32", "rw:xmm r:r64/m64"],
+        "scalarToInteger32": ["w:r32 r:xmm/m32", "w:r64 r:xmm/m32"],
+        "scalarMove64": ["rw:xmm r:xmm", "w:xmm r:m64", "w:m64 r:xmm"],
+        "scalar64": ["rw:xmm r:xmm/m64"],
+        "compare64": ["r:xmm r:xmm/m64"],
+        "control2": ["rw:xmm r:xmm/m128a r:u2"],
+        "scalarToInteger64": ["w:r32 r:xmm/m64", "w:r64 r:xmm/m64"],
+        "low64": ["w:xmm r:xmm/m64"],
+        "transfer32": ["w:xmm r:r32/m32", "w:r32/m32 r:xmm"],
+        "transfer64": ["w:xmm r:r64/m64", "w:r64/m64 r:xmm", "w:xmm r:xmm"],
+        "insertWord": ["rw:xmm r:r32/m16 r:u3"],
+        "extractWord": ["w:r32 r:xmm r:u3"],
+        "packedShift": ["rw:xmm r:xmm/m128a", "rw:xmm r:u8"],
+        "byteShift": ["rw:xmm r:u8"],
+        "permute128": ["w:xmm r:xmm/m128a r:u8"],
+        "blendPS": ["rw:xmm r:xmm/m128a r:u4"],
+        "insertPS": ["rw:xmm r:xmm r:u8", "rw:xmm r:m32 r:u6"],
+        "extract8": ["w:r32/m8 r:xmm r:u4"],
+        "insert8": ["rw:xmm r:r32/m8 r:u4"],
+        "extract32": ["w:r32/m32 r:xmm r:u2"],
+        "insert32": ["rw:xmm r:r32/m32 r:u2"],
+        "extract64": ["w:r64/m64 r:xmm r:u1"],
+        "insert64": ["rw:xmm r:r64/m64 r:u1"],
+        "low32": ["w:xmm r:xmm/m32"],
+        "test128": ["r:xmm r:xmm/m128a"],
+        "round128": ["w:xmm r:xmm/m128a r:u4"],
+        "round64": ["rw:xmm r:xmm/m64 r:u4"],
+        "round32": ["rw:xmm r:xmm/m32 r:u4"],
+        "vMove": [
+            "w:xmm r:xmm/m128",
+            "w:m128 r:xmm",
+            "w:ymm r:ymm/m256",
+            "w:m256 r:ymm"
+        ],
+        "vAligned": [
+            "w:xmm r:xmm/m128a",
+            "w:m128a r:xmm",
+            "w:ymm r:ymm/m256a",
+            "w:m256a r:ymm"
+        ],
+        "vMask": ["w:r32 r:xmm", "w:r32 r:ymm"],
+        "vPacked": ["w:xmm r:xmm r:xmm/m128", "w:ymm r:ymm r:ymm/m256"],
+        "vScalar32": ["w:xmm r:xmm r:xmm/m32"],
+        "vScalar64": ["w:xmm r:xmm r:xmm/m64"],
+        "vUnary": ["w:xmm r:xmm/m128", "w:ymm r:ymm/m256"],
+        "vCompare": [
+            "w:xmm r:xmm r:xmm/m128 r:u5",
+            "w:ymm r:ymm r:ymm/m256 r:u5"
+        ],
+        "vBlend": [
+            "w:xmm r:xmm r:xmm/m128 r:xmm",
+            "w:ymm r:ymm r:ymm/m256 r:ymm"
+        ],
+        "broadcastSingle": ["w:xmm r:m32", "w:ymm r:m32"],
+        "broadcastDouble": ["w:ymm r:m64"],
+        "vControl": ["w:ymm r:ymm r:ymm/m256 r:u8"],
+        "vExtract": ["w:xmm/m128 r:ymm r:u1"],
+        "vInsert": ["w:ymm r:ymm r:xmm/m128 r:u1"],
+        "vShufflePS": [
+            "w:xmm r:xmm r:xmm/m128 r:u8",
+            "w:ymm r:ymm r:ymm/m256 r:u8"
+        ],
+        "vShufflePD": [
+            "w:xmm r:xmm r:xmm/m128 r:u2",
+            "w:ymm r:ymm r:ymm/m256 r:u4"
+        ],
+        "vWiden": ["w:xmm r:xmm/m64", "w:ymm r:xmm/m128"],
+        "vNarrow": ["w:xmm r:xmm/m128", "w:xmm r:ymm/m256"],
+        "broadcast8": ["w:ymm r:xmm/m8"],
+        "broadcast16": ["w:ymm r:xmm/m16"],
+        "broadcast32": ["w:ymm r:xmm/m32"],
+        "broadcast64": ["w:ymm r:xmm/m64"],
+        "binary256": ["w:ymm r:ymm r:ymm/m256"],
+        "permute256": ["w:ymm r:ymm/m256 r:u8"],
+        "mask256": ["w:r32 r:ymm"],
+        "blend256": ["w:ymm r:ymm r:ymm/m256 r:ymm"],
+        "shift256": ["w:ymm r:ymm r:xmm/m128", "w:ymm r:ymm r:u8"],
+        "widen128": ["w:ymm r:xmm/m128"],
+        "widen64": ["w:ymm r:xmm/m64"],
+        "test256": ["r:ymm r:ymm/m256"],
+        "fusedPacked": ["rw:xmm r:xmm r:xmm/m128", "rw:ymm r:ymm r:ymm/m256"],
+        "fusedDouble": ["rw:xmm r:xmm r:xmm/m64"],
+        "fusedSingle": ["rw:xmm r:xmm r:xmm/m32"]
+    },
+    "groups": [
+        {
+            "id": "scalar",
+            "owner": 823,
+            "tests": [
+                "zero-extension",
+                "carry-and-overflow",
+                "masked-counts",
+                "all-16-conditions",
+                "short-and-near-branches",
+                "REX-byte-registers"
+            ],
+            "contracts": [
+                {
+                    "ids": ["ADD", "SUB"],
+                    "form": "alu",
+                    "cpu": "x64",
+                    "os": "long-mode",
+                    "flags": "arithmetic",
+                    "implicit": [],
+                    "use": "integer"
+                },
+                {
+                    "ids": ["ADC", "SBB"],
+                    "form": "alu",
+                    "cpu": "x64",
+                    "os": "long-mode",
+                    "flags": "carry",
+                    "implicit": [],
+                    "use": "carry"
+                },
+                {
+                    "ids": ["NEG"],
+                    "form": "unary",
+                    "cpu": "x64",
+                    "os": "long-mode",
+                    "flags": "arithmetic",
+                    "implicit": [],
+                    "use": "integer"
+                },
+                {
+                    "ids": ["INC", "DEC"],
+                    "form": "unary",
+                    "cpu": "x64",
+                    "os": "long-mode",
+                    "flags": "increment",
+                    "implicit": [],
+                    "use": "integer"
+                },
+                {
+                    "ids": ["CMP"],
+                    "form": "compare",
+                    "cpu": "x64",
+                    "os": "long-mode",
+                    "flags": "arithmetic",
+                    "implicit": [],
+                    "use": "test"
+                },
+                {
+                    "ids": ["TEST"],
+                    "form": "test",
+                    "cpu": "x64",
+                    "os": "long-mode",
+                    "flags": "logic",
+                    "implicit": [],
+                    "use": "test"
+                },
+                {
+                    "ids": ["AND", "OR", "XOR"],
+                    "form": "alu",
+                    "cpu": "x64",
+                    "os": "long-mode",
+                    "flags": "logic",
+                    "implicit": [],
+                    "use": "integer"
+                },
+                {
+                    "ids": ["NOT"],
+                    "form": "unary",
+                    "cpu": "x64",
+                    "os": "long-mode",
+                    "flags": "preserve",
+                    "implicit": [],
+                    "use": "integer"
+                },
+                {
+                    "ids": ["SHL", "SHR", "SAR"],
+                    "form": "shift",
+                    "cpu": "x64",
+                    "os": "long-mode",
+                    "flags": "shift",
+                    "implicit": [],
+                    "use": "shift"
+                },
+                {
+                    "ids": ["ROL", "ROR"],
+                    "form": "shift",
+                    "cpu": "x64",
+                    "os": "long-mode",
+                    "flags": "rotate",
+                    "implicit": [],
+                    "use": "rotate"
+                },
+                {
+                    "ids": ["RCL", "RCR"],
+                    "form": "shift",
+                    "cpu": "x64",
+                    "os": "long-mode",
+                    "flags": "rotateCarry",
+                    "implicit": [],
+                    "use": "rotate"
+                },
+                {
+                    "ids": ["SHLD", "SHRD"],
+                    "form": "doubleShift",
+                    "cpu": "x64",
+                    "os": "long-mode",
+                    "flags": "shift",
+                    "implicit": [],
+                    "use": "rotate"
+                },
+                {
+                    "ids": ["MUL"],
+                    "form": "factor",
+                    "cpu": "x64",
+                    "os": "long-mode",
+                    "flags": "multiply",
+                    "implicit": ["rw:AXn", "w:DXn"],
+                    "use": "product",
+                    "detail": "Unsigned full product in DXn:AXn."
+                },
+                {
+                    "ids": ["IMUL"],
+                    "form": "multiply",
+                    "cpu": "x64",
+                    "os": "long-mode",
+                    "flags": "multiply",
+                    "implicit": [],
+                    "use": "product",
+                    "detail": "Signed low product. No implicit accumulator in these forms."
+                },
+                {
+                    "ids": ["DIV", "IDIV"],
+                    "form": "factor",
+                    "cpu": "x64",
+                    "os": "long-mode",
+                    "flags": "divide",
+                    "implicit": ["rw:AXn", "rw:DXn"],
+                    "use": "product",
+                    "detail": "Divide DXn:AXn by source. Quotient in AXn and remainder in DXn. Guard zero and quotient overflow."
+                },
+                {
+                    "ids": ["CQO"],
+                    "form": "none",
+                    "cpu": "x64",
+                    "os": "long-mode",
+                    "flags": "preserve",
+                    "implicit": ["r:RAX", "w:RDX"],
+                    "use": "product"
+                },
+                {
+                    "ids": ["BSWAP"],
+                    "form": "swapBytes",
+                    "cpu": "x64",
+                    "os": "long-mode",
+                    "flags": "preserve",
+                    "implicit": [],
+                    "use": "integer"
+                },
+                {
+                    "ids": ["BT"],
+                    "form": "bitTest",
+                    "cpu": "x64",
+                    "os": "long-mode",
+                    "flags": "bit",
+                    "implicit": [],
+                    "use": "bits"
+                },
+                {
+                    "ids": ["BTS", "BTR", "BTC"],
+                    "form": "bitUpdate",
+                    "cpu": "x64",
+                    "os": "long-mode",
+                    "flags": "bit",
+                    "implicit": [],
+                    "use": "bits"
+                },
+                {
+                    "ids": ["BSF", "BSR"],
+                    "form": "fromGpr",
+                    "cpu": "x64",
+                    "os": "long-mode",
+                    "flags": "scan",
+                    "implicit": [],
+                    "use": "bits"
+                },
+                {
+                    "ids": ["MOV"],
+                    "form": "move",
+                    "cpu": "x64",
+                    "os": "long-mode",
+                    "flags": "preserve",
+                    "implicit": [],
+                    "use": "move",
+                    "detail": "Includes the imm64 MOVABS spelling."
+                },
+                {
+                    "ids": ["MOVZX", "MOVSX"],
+                    "form": "extend",
+                    "cpu": "x64",
+                    "os": "long-mode",
+                    "flags": "preserve",
+                    "implicit": [],
+                    "use": "move"
+                },
+                {
+                    "ids": ["MOVSXD"],
+                    "form": "signExtend32",
+                    "cpu": "x64",
+                    "os": "long-mode",
+                    "flags": "preserve",
+                    "implicit": [],
+                    "use": "move"
+                },
+                {
+                    "ids": ["LEA"],
+                    "form": "address",
+                    "cpu": "x64",
+                    "os": "long-mode",
+                    "flags": "preserve",
+                    "implicit": [],
+                    "use": "move"
+                },
+                {
+                    "ids": ["XCHG"],
+                    "form": "exchange",
+                    "cpu": "x64",
+                    "os": "long-mode",
+                    "flags": "preserve",
+                    "implicit": [],
+                    "use": "move",
+                    "detail": "Memory exchange has implicit locking."
+                },
+                {
+                    "ids": ["PUSH"],
+                    "form": "push",
+                    "cpu": "x64",
+                    "os": "long-mode",
+                    "flags": "preserve",
+                    "implicit": ["rw:RSP", "w:stack64"],
+                    "use": "stack"
+                },
+                {
+                    "ids": ["POP"],
+                    "form": "pop",
+                    "cpu": "x64",
+                    "os": "long-mode",
+                    "flags": "preserve",
+                    "implicit": ["rw:RSP", "r:stack64"],
+                    "use": "stack"
+                },
+                {
+                    "ids": ["CALL"],
+                    "form": "call",
+                    "cpu": "x64",
+                    "os": "long-mode",
+                    "flags": "preserve",
+                    "implicit": ["rw:RIP", "rw:RSP", "w:stack64"],
+                    "use": "control"
+                },
+                {
+                    "ids": ["RET"],
+                    "form": "none",
+                    "cpu": "x64",
+                    "os": "long-mode",
+                    "flags": "preserve",
+                    "implicit": ["w:RIP", "rw:RSP", "r:stack64"],
+                    "use": "control"
+                },
+                {
+                    "ids": ["JMP"],
+                    "form": "jump",
+                    "cpu": "x64",
+                    "os": "long-mode",
+                    "flags": "preserve",
+                    "implicit": ["rw:RIP"],
+                    "use": "control"
+                },
+                {
+                    "ids": ["Jcc"],
+                    "form": "branchIf",
+                    "cpu": "x64",
+                    "os": "long-mode",
+                    "flags": "condition",
+                    "implicit": ["rw:RIP"],
+                    "use": "condition"
+                },
+                {
+                    "ids": ["SETcc"],
+                    "form": "setIf",
+                    "cpu": "x64",
+                    "os": "long-mode",
+                    "flags": "condition",
+                    "implicit": [],
+                    "use": "condition"
+                },
+                {
+                    "ids": ["CMOVcc"],
+                    "form": "moveIf",
+                    "cpu": "x64",
+                    "os": "long-mode",
+                    "flags": "condition",
+                    "implicit": [],
+                    "use": "condition",
+                    "detail": "Source read is unconditional. A 32-bit destination clears the upper half even on a false condition."
+                },
+                {
+                    "ids": ["NOP"],
+                    "form": "none",
+                    "cpu": "x64",
+                    "os": "long-mode",
+                    "flags": "preserve",
+                    "implicit": [],
+                    "use": "padding"
+                },
+                {
+                    "ids": ["UD2"],
+                    "form": "none",
+                    "cpu": "x64",
+                    "os": "long-mode",
+                    "flags": "preserve",
+                    "implicit": [],
+                    "use": "padding",
+                    "detail": "Raises #UD with no normal successor."
+                }
+            ]
+        },
+        {
+            "id": "system",
+            "owner": 824,
+            "tests": [
+                "alignment",
+                "lock-legality",
+                "ordering",
+                "zero-and-one-repeat",
+                "probe-clobbers",
+                "masked-features"
+            ],
+            "contracts": [
+                {
+                    "ids": ["CMPXCHG"],
+                    "form": "compareExchange",
+                    "cpu": "x64",
+                    "os": "long-mode",
+                    "flags": "arithmetic",
+                    "implicit": ["rw:AXn"],
+                    "use": "atomic",
+                    "detail": "Naturally aligned locked update. Load actual value into AXn on mismatch."
+                },
+                {
+                    "ids": ["CMPXCHG16B"],
+                    "form": "wideExchange",
+                    "cpu": "CX16",
+                    "os": "long-mode",
+                    "flags": "equal",
+                    "implicit": ["rw:RAX", "rw:RDX", "r:RBX", "r:RCX"],
+                    "use": "wideAtomic",
+                    "detail": "Compare RDX:RAX with aligned memory. Store RCX:RBX on success or load RDX:RAX on failure."
+                },
+                {
+                    "ids": ["XADD"],
+                    "form": "fetchAdd",
+                    "cpu": "x64",
+                    "os": "long-mode",
+                    "flags": "arithmetic",
+                    "implicit": [],
+                    "use": "atomic",
+                    "detail": "Naturally aligned locked update. Source register receives the old memory value."
+                },
+                {
+                    "ids": ["MFENCE"],
+                    "form": "none",
+                    "cpu": "SSE2",
+                    "os": "long-mode",
+                    "flags": "preserve",
+                    "implicit": [],
+                    "use": "ordering",
+                    "detail": "Order earlier loads and stores before later loads and stores."
+                },
+                {
+                    "ids": ["SFENCE"],
+                    "form": "none",
+                    "cpu": "SSE",
+                    "os": "long-mode",
+                    "flags": "preserve",
+                    "implicit": [],
+                    "use": "ordering",
+                    "detail": "Order earlier stores before later stores."
+                },
+                {
+                    "ids": ["LFENCE"],
+                    "form": "none",
+                    "cpu": "SSE2",
+                    "os": "long-mode",
+                    "flags": "preserve",
+                    "implicit": [],
+                    "use": "ordering",
+                    "detail": "Order earlier loads before later loads."
+                },
+                {
+                    "ids": ["PAUSE"],
+                    "form": "none",
+                    "cpu": "x64",
+                    "os": "long-mode",
+                    "flags": "preserve",
+                    "implicit": [],
+                    "use": "spin"
+                },
+                {
+                    "ids": [
+                        "PREFETCHNTA",
+                        "PREFETCHT0",
+                        "PREFETCHT1",
+                        "PREFETCHT2"
+                    ],
+                    "form": "hint",
+                    "cpu": "SSE",
+                    "os": "long-mode",
+                    "flags": "preserve",
+                    "implicit": [],
+                    "use": "cache",
+                    "detail": "Memory hint only. No ordering guarantee."
+                },
+                {
+                    "ids": ["MOVNTI"],
+                    "form": "streamStore",
+                    "cpu": "SSE2",
+                    "os": "long-mode",
+                    "flags": "preserve",
+                    "implicit": [],
+                    "use": "cache",
+                    "detail": "Non-temporal store. Order with SFENCE before publishing."
+                },
+                {
+                    "ids": ["MOVSB"],
+                    "form": "repeat",
+                    "cpu": "x64",
+                    "os": "long-mode",
+                    "flags": "direction",
+                    "implicit": [
+                        "rw:RSI",
+                        "rw:RDI",
+                        "r:[RSI]8",
+                        "w:[RDI]8",
+                        "rep:rw:RCX"
+                    ],
+                    "use": "string",
+                    "detail": "Advance by one byte or retreat with DF set. REP also reads and updates RCX."
+                },
+                {
+                    "ids": ["STOSQ"],
+                    "form": "repeat",
+                    "cpu": "x64",
+                    "os": "long-mode",
+                    "flags": "direction",
+                    "implicit": ["r:RAX", "rw:RDI", "w:[RDI]64", "rep:rw:RCX"],
+                    "use": "string",
+                    "detail": "Advance by eight bytes or retreat with DF set. REP also reads and updates RCX."
+                },
+                {
+                    "ids": ["CLD"],
+                    "form": "none",
+                    "cpu": "x64",
+                    "os": "long-mode",
+                    "flags": "forward",
+                    "implicit": [],
+                    "use": "string"
+                },
+                {
+                    "ids": ["CPUID"],
+                    "form": "none",
+                    "cpu": "CPUID",
+                    "os": "user-CPUID",
+                    "flags": "preserve",
+                    "implicit": ["rw:EAX", "rw:ECX", "w:EBX", "w:EDX"],
+                    "use": "probe",
+                    "detail": "Validate supported leaf and subleaf."
+                },
+                {
+                    "ids": ["XGETBV"],
+                    "form": "none",
+                    "cpu": "XSAVE",
+                    "os": "OSXSAVE",
+                    "flags": "preserve",
+                    "implicit": ["r:ECX", "r:XCR0", "w:EAX", "w:EDX"],
+                    "use": "probe",
+                    "detail": "Require OSXSAVE before execution. Only ECX = 0 is admitted."
+                },
+                {
+                    "ids": ["RDTSC"],
+                    "form": "none",
+                    "cpu": "TSC",
+                    "os": "user-TSC",
+                    "flags": "preserve",
+                    "implicit": ["r:TSC", "w:EAX", "w:EDX"],
+                    "use": "clock",
+                    "detail": "No serialization guarantee."
+                },
+                {
+                    "ids": ["RDTSCP"],
+                    "form": "none",
+                    "cpu": "RDTSCP",
+                    "os": "user-TSC",
+                    "flags": "preserve",
+                    "implicit": [
+                        "r:TSC",
+                        "r:TSC_AUX",
+                        "w:EAX",
+                        "w:EDX",
+                        "w:ECX"
+                    ],
+                    "use": "clock",
+                    "detail": "Waits for prior loads but does not fully serialize stores or subsequent instructions."
+                },
+                {
+                    "ids": ["SYSCALL"],
+                    "form": "none",
+                    "cpu": "SYSCALL",
+                    "os": "syscall-ABI",
+                    "flags": "syscall",
+                    "implicit": ["rw:RIP", "w:RCX", "w:R11", "rw:CS", "rw:SS"],
+                    "use": "syscall",
+                    "detail": "Require EFER.SCE and the target OS syscall ABI. Argument, result and additional clobber registers belong to the OS bridge."
+                }
+            ]
+        },
+        {
+            "id": "bits",
+            "owner": 827,
+            "tests": [
+                "zero-input",
+                "count-overlap",
+                "masked-shifts",
+                "live-flags",
+                "masked-features"
+            ],
+            "contracts": [
+                {
+                    "ids": ["ANDN"],
+                    "form": "gprThirdSource",
+                    "cpu": "BMI1",
+                    "os": "long-mode",
+                    "flags": "andNot",
+                    "implicit": [],
+                    "use": "bits"
+                },
+                {
+                    "ids": ["POPCNT"],
+                    "form": "fromGpr",
+                    "cpu": "POPCNT",
+                    "os": "long-mode",
+                    "flags": "population",
+                    "implicit": [],
+                    "use": "bits"
+                },
+                {
+                    "ids": ["LZCNT"],
+                    "form": "fromGpr",
+                    "cpu": "LZCNT",
+                    "os": "long-mode",
+                    "flags": "count",
+                    "implicit": [],
+                    "use": "bits"
+                },
+                {
+                    "ids": ["TZCNT"],
+                    "form": "fromGpr",
+                    "cpu": "BMI1",
+                    "os": "long-mode",
+                    "flags": "count",
+                    "implicit": [],
+                    "use": "bits"
+                },
+                {
+                    "ids": ["BEXTR"],
+                    "form": "gprControl",
+                    "cpu": "BMI1",
+                    "os": "long-mode",
+                    "flags": "extract",
+                    "implicit": [],
+                    "use": "bits"
+                },
+                {
+                    "ids": ["BLSI"],
+                    "form": "fromGpr",
+                    "cpu": "BMI1",
+                    "os": "long-mode",
+                    "flags": "isolate",
+                    "implicit": [],
+                    "use": "bits"
+                },
+                {
+                    "ids": ["BLSMSK"],
+                    "form": "fromGpr",
+                    "cpu": "BMI1",
+                    "os": "long-mode",
+                    "flags": "mask",
+                    "implicit": [],
+                    "use": "bits"
+                },
+                {
+                    "ids": ["BLSR"],
+                    "form": "fromGpr",
+                    "cpu": "BMI1",
+                    "os": "long-mode",
+                    "flags": "reset",
+                    "implicit": [],
+                    "use": "bits"
+                },
+                {
+                    "ids": ["BZHI"],
+                    "form": "gprControl",
+                    "cpu": "BMI2",
+                    "os": "long-mode",
+                    "flags": "zeroHigh",
+                    "implicit": [],
+                    "use": "bits"
+                },
+                {
+                    "ids": ["MULX"],
+                    "form": "wideProduct",
+                    "cpu": "BMI2",
+                    "os": "long-mode",
+                    "flags": "preserve",
+                    "implicit": ["r:DXn"],
+                    "use": "product",
+                    "detail": "Write high then low product halves in Intel operand order."
+                },
+                {
+                    "ids": ["PDEP", "PEXT"],
+                    "form": "gprThirdSource",
+                    "cpu": "BMI2",
+                    "os": "long-mode",
+                    "flags": "preserve",
+                    "implicit": [],
+                    "use": "bits"
+                },
+                {
+                    "ids": ["RORX"],
+                    "form": "rotateImmediate",
+                    "cpu": "BMI2",
+                    "os": "long-mode",
+                    "flags": "preserve",
+                    "implicit": [],
+                    "use": "rotate"
+                },
+                {
+                    "ids": ["SARX", "SHLX", "SHRX"],
+                    "form": "gprControl",
+                    "cpu": "BMI2",
+                    "os": "long-mode",
+                    "flags": "preserve",
+                    "implicit": [],
+                    "use": "shift"
+                },
+                {
+                    "ids": ["ADCX"],
+                    "form": "carry",
+                    "cpu": "ADX",
+                    "os": "long-mode",
+                    "flags": "cfChain",
+                    "implicit": [],
+                    "use": "carry"
+                },
+                {
+                    "ids": ["ADOX"],
+                    "form": "carry",
+                    "cpu": "ADX",
+                    "os": "long-mode",
+                    "flags": "ofChain",
+                    "implicit": [],
+                    "use": "carry"
+                }
+            ]
+        },
+        {
+            "id": "x87",
+            "owner": 828,
+            "tests": [
+                "stack-depth",
+                "pop-direction",
+                "range-reduction",
+                "rounding-mode",
+                "restore-control-word"
+            ],
+            "contracts": [
+                {
+                    "ids": ["FLD"],
+                    "form": "loadReal",
+                    "cpu": "x87",
+                    "os": "x87-state",
+                    "flags": "preserve",
+                    "implicit": ["rw:TOP", "w:newST0", "r:FCW", "rw:FSW"],
+                    "use": "x87",
+                    "detail": "Push one real value."
+                },
+                {
+                    "ids": ["FSTP"],
+                    "form": "storeReal",
+                    "cpu": "x87",
+                    "os": "x87-state",
+                    "flags": "preserve",
+                    "implicit": ["r:ST0", "rw:TOP", "r:FCW", "rw:FSW"],
+                    "use": "x87",
+                    "detail": "Store then pop once."
+                },
+                {
+                    "ids": ["FIST"],
+                    "form": "storeInteger",
+                    "cpu": "x87",
+                    "os": "x87-state",
+                    "flags": "preserve",
+                    "implicit": ["r:ST0", "r:FCW", "rw:FSW"],
+                    "use": "x87",
+                    "detail": "Round according to FCW and store signed integer without popping."
+                },
+                {
+                    "ids": ["FLD1", "FLDZ", "FLDL2E", "FLDLN2", "FLDLG2"],
+                    "form": "none",
+                    "cpu": "x87",
+                    "os": "x87-state",
+                    "flags": "preserve",
+                    "implicit": ["rw:TOP", "w:newST0", "r:FCW", "rw:FSW"],
+                    "use": "x87",
+                    "detail": "Push one constant."
+                },
+                {
+                    "ids": ["FADD", "FMUL"],
+                    "form": "stackArithmetic",
+                    "cpu": "x87",
+                    "os": "x87-state",
+                    "flags": "preserve",
+                    "implicit": ["r:FCW", "rw:FSW"],
+                    "use": "x87",
+                    "detail": "ST0 is fixed, including for memory forms. No pop."
+                },
+                {
+                    "ids": ["FSUBP"],
+                    "form": "stackPop",
+                    "cpu": "x87",
+                    "os": "x87-state",
+                    "flags": "preserve",
+                    "implicit": ["rw:TOP", "r:FCW", "rw:FSW"],
+                    "use": "x87",
+                    "detail": "Store STi - ST0 in STi then pop once."
+                },
+                {
+                    "ids": ["FMULP"],
+                    "form": "stackPop",
+                    "cpu": "x87",
+                    "os": "x87-state",
+                    "flags": "preserve",
+                    "implicit": ["rw:TOP", "r:FCW", "rw:FSW"],
+                    "use": "x87",
+                    "detail": "Store STi * ST0 in STi then pop once."
+                },
+                {
+                    "ids": ["FDIVRP"],
+                    "form": "stackPop",
+                    "cpu": "x87",
+                    "os": "x87-state",
+                    "flags": "preserve",
+                    "implicit": ["rw:TOP", "r:FCW", "rw:FSW"],
+                    "use": "x87",
+                    "detail": "Store ST0 / STi in STi then pop once."
+                },
+                {
+                    "ids": ["FABS", "FCHS", "FRNDINT"],
+                    "form": "none",
+                    "cpu": "x87",
+                    "os": "x87-state",
+                    "flags": "preserve",
+                    "implicit": ["rw:ST0", "r:FCW", "rw:FSW"],
+                    "use": "x87",
+                    "detail": "Replace ST0 without popping. FRNDINT uses FCW rounding."
+                },
+                {
+                    "ids": ["F2XM1"],
+                    "form": "none",
+                    "cpu": "x87",
+                    "os": "x87-state",
+                    "flags": "preserve",
+                    "implicit": ["rw:ST0", "r:FCW", "rw:FSW"],
+                    "use": "x87",
+                    "detail": "Require ST0 in [-1, 1]. No pop."
+                },
+                {
+                    "ids": ["FYL2X", "FYL2XP1", "FPATAN"],
+                    "form": "none",
+                    "cpu": "x87",
+                    "os": "x87-state",
+                    "flags": "preserve",
+                    "implicit": [
+                        "r:ST0",
+                        "rw:ST1",
+                        "rw:TOP",
+                        "r:FCW",
+                        "rw:FSW"
+                    ],
+                    "use": "x87",
+                    "detail": "Write ST1 then pop once. Respect the instruction domain before evaluation."
+                },
+                {
+                    "ids": ["FSIN", "FCOS"],
+                    "form": "none",
+                    "cpu": "x87",
+                    "os": "x87-state",
+                    "flags": "preserve",
+                    "implicit": ["rw:ST0", "r:FCW", "rw:FSW"],
+                    "use": "x87",
+                    "detail": "Reduce argument first. Out of range sets C2 and leaves ST0 unchanged."
+                },
+                {
+                    "ids": ["FPTAN"],
+                    "form": "none",
+                    "cpu": "x87",
+                    "os": "x87-state",
+                    "flags": "preserve",
+                    "implicit": [
+                        "rw:ST0",
+                        "rw:TOP",
+                        "w:newST0",
+                        "r:FCW",
+                        "rw:FSW"
+                    ],
+                    "use": "x87",
+                    "detail": "On success replace ST0 with tangent and push 1. Out of range sets C2 without pushing."
+                },
+                {
+                    "ids": ["FLDCW"],
+                    "form": "loadControl",
+                    "cpu": "x87",
+                    "os": "x87-state",
+                    "flags": "preserve",
+                    "implicit": ["w:FCW"],
+                    "use": "x87",
+                    "detail": "Restore the saved control word after temporary changes."
+                },
+                {
+                    "ids": ["FNSTCW"],
+                    "form": "saveControl",
+                    "cpu": "x87",
+                    "os": "x87-state",
+                    "flags": "preserve",
+                    "implicit": ["r:FCW"],
+                    "use": "x87",
+                    "detail": "Store control word without waiting for pending exceptions."
+                }
+            ]
+        },
+        {
+            "id": "sse-fp",
+            "owner": 829,
+            "tests": [
+                "alignment",
+                "upper-lanes",
+                "unordered-comparisons",
+                "signed-zero",
+                "rounding-vs-truncation",
+                "indefinite-integer"
+            ],
+            "contracts": [
+                {
+                    "ids": ["MOVSS"],
+                    "form": "scalarMove32",
+                    "cpu": "SSE",
+                    "os": "XMM-state",
+                    "flags": "preserve",
+                    "implicit": [],
+                    "use": "lanes",
+                    "detail": "Scalar FP move of 32 bits. Register copy merges the low lane. Load clears remaining XMM bits."
+                },
+                {
+                    "ids": ["MOVAPS"],
+                    "form": "aligned128",
+                    "cpu": "SSE",
+                    "os": "XMM-state",
+                    "flags": "preserve",
+                    "implicit": [],
+                    "use": "lanes"
+                },
+                {
+                    "ids": ["MOVUPS"],
+                    "form": "move128",
+                    "cpu": "SSE",
+                    "os": "XMM-state",
+                    "flags": "preserve",
+                    "implicit": [],
+                    "use": "lanes"
+                },
+                {
+                    "ids": ["MOVMSKPS"],
+                    "form": "mask128",
+                    "cpu": "SSE",
+                    "os": "XMM-state",
+                    "flags": "preserve",
+                    "implicit": [],
+                    "use": "lanes"
+                },
+                {
+                    "ids": [
+                        "ADDPS",
+                        "SUBPS",
+                        "MULPS",
+                        "DIVPS",
+                        "MAXPS",
+                        "MINPS"
+                    ],
+                    "form": "packed128",
+                    "cpu": "SSE",
+                    "os": "XMM-state",
+                    "flags": "preserve",
+                    "implicit": ["rw:MXCSR"],
+                    "use": "fp"
+                },
+                {
+                    "ids": ["ADDSS", "SUBSS", "MULSS", "DIVSS"],
+                    "form": "scalar32",
+                    "cpu": "SSE",
+                    "os": "XMM-state",
+                    "flags": "preserve",
+                    "implicit": ["rw:MXCSR"],
+                    "use": "fp",
+                    "detail": "Replace low lane and preserve other XMM bits."
+                },
+                {
+                    "ids": ["SQRTPS"],
+                    "form": "unary128",
+                    "cpu": "SSE",
+                    "os": "XMM-state",
+                    "flags": "preserve",
+                    "implicit": ["rw:MXCSR"],
+                    "use": "fp"
+                },
+                {
+                    "ids": ["UCOMISS"],
+                    "form": "compare32",
+                    "cpu": "SSE",
+                    "os": "XMM-state",
+                    "flags": "compareFP",
+                    "implicit": ["rw:MXCSR"],
+                    "use": "fp"
+                },
+                {
+                    "ids": ["CMPPS"],
+                    "form": "predicate128",
+                    "cpu": "SSE",
+                    "os": "XMM-state",
+                    "flags": "preserve",
+                    "implicit": ["rw:MXCSR"],
+                    "use": "fp"
+                },
+                {
+                    "ids": ["ANDPS", "ANDNPS", "ORPS", "XORPS", "UNPCKLPS"],
+                    "form": "packed128",
+                    "cpu": "SSE",
+                    "os": "XMM-state",
+                    "flags": "preserve",
+                    "implicit": [],
+                    "use": "lanes"
+                },
+                {
+                    "ids": ["SHUFPS"],
+                    "form": "control8",
+                    "cpu": "SSE",
+                    "os": "XMM-state",
+                    "flags": "preserve",
+                    "implicit": [],
+                    "use": "lanes"
+                },
+                {
+                    "ids": ["CVTSS2SD"],
+                    "form": "scalar32",
+                    "cpu": "SSE2",
+                    "os": "XMM-state",
+                    "flags": "preserve",
+                    "implicit": ["rw:MXCSR"],
+                    "use": "convert",
+                    "detail": "Merge converted low lane into XMM."
+                },
+                {
+                    "ids": ["CVTSI2SS"],
+                    "form": "integerToScalar",
+                    "cpu": "SSE",
+                    "os": "XMM-state",
+                    "flags": "preserve",
+                    "implicit": ["rw:MXCSR"],
+                    "use": "convert",
+                    "detail": "Convert signed integer and merge low FP lane."
+                },
+                {
+                    "ids": ["CVTSS2SI", "CVTTSS2SI"],
+                    "form": "scalarToInteger32",
+                    "cpu": "SSE",
+                    "os": "XMM-state",
+                    "flags": "preserve",
+                    "implicit": ["rw:MXCSR"],
+                    "use": "convert",
+                    "detail": "CVTT truncates. CVT uses MXCSR rounding. Masked invalid returns the signed minimum."
+                },
+                {
+                    "ids": ["MOVSD"],
+                    "form": "scalarMove64",
+                    "cpu": "SSE2",
+                    "os": "XMM-state",
+                    "flags": "preserve",
+                    "implicit": [],
+                    "use": "lanes",
+                    "detail": "Scalar FP move of 64 bits. Register copy merges the low lane. Load clears remaining XMM bits."
+                },
+                {
+                    "ids": ["MOVAPD"],
+                    "form": "aligned128",
+                    "cpu": "SSE2",
+                    "os": "XMM-state",
+                    "flags": "preserve",
+                    "implicit": [],
+                    "use": "lanes"
+                },
+                {
+                    "ids": ["MOVUPD"],
+                    "form": "move128",
+                    "cpu": "SSE2",
+                    "os": "XMM-state",
+                    "flags": "preserve",
+                    "implicit": [],
+                    "use": "lanes"
+                },
+                {
+                    "ids": ["MOVMSKPD"],
+                    "form": "mask128",
+                    "cpu": "SSE2",
+                    "os": "XMM-state",
+                    "flags": "preserve",
+                    "implicit": [],
+                    "use": "lanes"
+                },
+                {
+                    "ids": [
+                        "ADDPD",
+                        "SUBPD",
+                        "MULPD",
+                        "DIVPD",
+                        "MAXPD",
+                        "MINPD"
+                    ],
+                    "form": "packed128",
+                    "cpu": "SSE2",
+                    "os": "XMM-state",
+                    "flags": "preserve",
+                    "implicit": ["rw:MXCSR"],
+                    "use": "fp"
+                },
+                {
+                    "ids": ["ADDSD", "SUBSD", "MULSD", "DIVSD", "SQRTSD"],
+                    "form": "scalar64",
+                    "cpu": "SSE2",
+                    "os": "XMM-state",
+                    "flags": "preserve",
+                    "implicit": ["rw:MXCSR"],
+                    "use": "fp",
+                    "detail": "Replace low lane and preserve other XMM bits."
+                },
+                {
+                    "ids": ["SQRTPD"],
+                    "form": "unary128",
+                    "cpu": "SSE2",
+                    "os": "XMM-state",
+                    "flags": "preserve",
+                    "implicit": ["rw:MXCSR"],
+                    "use": "fp"
+                },
+                {
+                    "ids": ["UCOMISD"],
+                    "form": "compare64",
+                    "cpu": "SSE2",
+                    "os": "XMM-state",
+                    "flags": "compareFP",
+                    "implicit": ["rw:MXCSR"],
+                    "use": "fp"
+                },
+                {
+                    "ids": ["CMPPD"],
+                    "form": "predicate128",
+                    "cpu": "SSE2",
+                    "os": "XMM-state",
+                    "flags": "preserve",
+                    "implicit": ["rw:MXCSR"],
+                    "use": "fp"
+                },
+                {
+                    "ids": ["ANDPD", "ANDNPD", "ORPD", "XORPD", "UNPCKLPD"],
+                    "form": "packed128",
+                    "cpu": "SSE2",
+                    "os": "XMM-state",
+                    "flags": "preserve",
+                    "implicit": [],
+                    "use": "lanes"
+                },
+                {
+                    "ids": ["SHUFPD"],
+                    "form": "control2",
+                    "cpu": "SSE2",
+                    "os": "XMM-state",
+                    "flags": "preserve",
+                    "implicit": [],
+                    "use": "lanes"
+                },
+                {
+                    "ids": ["CVTSD2SS"],
+                    "form": "scalar64",
+                    "cpu": "SSE2",
+                    "os": "XMM-state",
+                    "flags": "preserve",
+                    "implicit": ["rw:MXCSR"],
+                    "use": "convert",
+                    "detail": "Merge converted low lane into XMM."
+                },
+                {
+                    "ids": ["CVTSI2SD"],
+                    "form": "integerToScalar",
+                    "cpu": "SSE2",
+                    "os": "XMM-state",
+                    "flags": "preserve",
+                    "implicit": ["rw:MXCSR"],
+                    "use": "convert",
+                    "detail": "Convert signed integer and merge low FP lane."
+                },
+                {
+                    "ids": ["CVTSD2SI", "CVTTSD2SI"],
+                    "form": "scalarToInteger64",
+                    "cpu": "SSE2",
+                    "os": "XMM-state",
+                    "flags": "preserve",
+                    "implicit": ["rw:MXCSR"],
+                    "use": "convert",
+                    "detail": "CVTT truncates. CVT uses MXCSR rounding. Masked invalid returns the signed minimum."
+                },
+                {
+                    "ids": ["CVTDQ2PS"],
+                    "form": "unary128",
+                    "cpu": "SSE2",
+                    "os": "XMM-state",
+                    "flags": "preserve",
+                    "implicit": ["rw:MXCSR"],
+                    "use": "convert"
+                },
+                {
+                    "ids": ["CVTPS2DQ", "CVTTPS2DQ"],
+                    "form": "unary128",
+                    "cpu": "SSE2",
+                    "os": "XMM-state",
+                    "flags": "preserve",
+                    "implicit": ["rw:MXCSR"],
+                    "use": "convert",
+                    "detail": "CVTT truncates. CVT uses MXCSR rounding. Masked invalid lanes return INT32_MIN."
+                },
+                {
+                    "ids": ["CVTDQ2PD"],
+                    "form": "low64",
+                    "cpu": "SSE2",
+                    "os": "XMM-state",
+                    "flags": "preserve",
+                    "implicit": [],
+                    "use": "convert",
+                    "detail": "Two exact signed dword conversions."
+                },
+                {
+                    "ids": ["CVTPS2PD"],
+                    "form": "low64",
+                    "cpu": "SSE2",
+                    "os": "XMM-state",
+                    "flags": "preserve",
+                    "implicit": ["rw:MXCSR"],
+                    "use": "convert"
+                },
+                {
+                    "ids": ["CVTPD2DQ", "CVTTPD2DQ"],
+                    "form": "unary128",
+                    "cpu": "SSE2",
+                    "os": "XMM-state",
+                    "flags": "preserve",
+                    "implicit": ["rw:MXCSR"],
+                    "use": "convert",
+                    "detail": "CVTT truncates. CVT uses MXCSR rounding. Masked invalid lanes return INT32_MIN. Clear upper 64 bits of XMM."
+                },
+                {
+                    "ids": ["CVTPD2PS"],
+                    "form": "unary128",
+                    "cpu": "SSE2",
+                    "os": "XMM-state",
+                    "flags": "preserve",
+                    "implicit": ["rw:MXCSR"],
+                    "use": "convert",
+                    "detail": "Clear upper 64 bits of XMM."
+                }
+            ]
+        },
+        {
+            "id": "sse2-integer",
+            "owner": 830,
+            "tests": [
+                "signed-and-unsigned-saturation",
+                "wraparound",
+                "lane-order",
+                "mask-bits",
+                "alignment",
+                "shift-counts"
+            ],
+            "contracts": [
+                {
+                    "ids": ["MOVD"],
+                    "form": "transfer32",
+                    "cpu": "SSE2",
+                    "os": "XMM-state",
+                    "flags": "preserve",
+                    "implicit": [],
+                    "use": "lanes",
+                    "detail": "Zero remaining XMM bits on vector writes."
+                },
+                {
+                    "ids": ["MOVQ"],
+                    "form": "transfer64",
+                    "cpu": "SSE2",
+                    "os": "XMM-state",
+                    "flags": "preserve",
+                    "implicit": [],
+                    "use": "lanes",
+                    "detail": "Zero remaining XMM bits on vector writes."
+                },
+                {
+                    "ids": ["MOVDQA"],
+                    "form": "aligned128",
+                    "cpu": "SSE2",
+                    "os": "XMM-state",
+                    "flags": "preserve",
+                    "implicit": [],
+                    "use": "lanes"
+                },
+                {
+                    "ids": ["MOVDQU"],
+                    "form": "move128",
+                    "cpu": "SSE2",
+                    "os": "XMM-state",
+                    "flags": "preserve",
+                    "implicit": [],
+                    "use": "lanes"
+                },
+                {
+                    "ids": ["PMOVMSKB"],
+                    "form": "mask128",
+                    "cpu": "SSE2",
+                    "os": "XMM-state",
+                    "flags": "preserve",
+                    "implicit": [],
+                    "use": "lanes",
+                    "detail": "One sign bit per byte, low byte first."
+                },
+                {
+                    "ids": ["PINSRW"],
+                    "form": "insertWord",
+                    "cpu": "SSE2",
+                    "os": "XMM-state",
+                    "flags": "preserve",
+                    "implicit": [],
+                    "use": "lanes"
+                },
+                {
+                    "ids": ["PEXTRW"],
+                    "form": "extractWord",
+                    "cpu": "SSE2",
+                    "os": "XMM-state",
+                    "flags": "preserve",
+                    "implicit": [],
+                    "use": "lanes"
+                },
+                {
+                    "ids": [
+                        "PADDB",
+                        "PADDW",
+                        "PADDD",
+                        "PADDQ",
+                        "PSUBB",
+                        "PSUBW",
+                        "PSUBD",
+                        "PSUBQ",
+                        "PMULLW"
+                    ],
+                    "form": "packed128",
+                    "cpu": "SSE2",
+                    "os": "XMM-state",
+                    "flags": "preserve",
+                    "implicit": [],
+                    "use": "packed",
+                    "detail": "Keep the low bits of each lane."
+                },
+                {
+                    "ids": [
+                        "PADDSB",
+                        "PADDSW",
+                        "PADDUSB",
+                        "PADDUSW",
+                        "PSUBSB",
+                        "PSUBSW",
+                        "PSUBUSB",
+                        "PSUBUSW"
+                    ],
+                    "form": "packed128",
+                    "cpu": "SSE2",
+                    "os": "XMM-state",
+                    "flags": "preserve",
+                    "implicit": [],
+                    "use": "packed",
+                    "detail": "Saturate signed lanes or unsigned lanes for the US forms."
+                },
+                {
+                    "ids": [
+                        "PMAXUB",
+                        "PMINUB",
+                        "PCMPEQB",
+                        "PCMPEQW",
+                        "PCMPEQD",
+                        "PCMPGTB",
+                        "PCMPGTW",
+                        "PCMPGTD",
+                        "PAND",
+                        "PANDN",
+                        "POR",
+                        "PXOR"
+                    ],
+                    "form": "packed128",
+                    "cpu": "SSE2",
+                    "os": "XMM-state",
+                    "flags": "preserve",
+                    "implicit": [],
+                    "use": "packed"
+                },
+                {
+                    "ids": [
+                        "PSLLW",
+                        "PSLLD",
+                        "PSLLQ",
+                        "PSRLW",
+                        "PSRLD",
+                        "PSRLQ",
+                        "PSRAW",
+                        "PSRAD"
+                    ],
+                    "form": "packedShift",
+                    "cpu": "SSE2",
+                    "os": "XMM-state",
+                    "flags": "preserve",
+                    "implicit": [],
+                    "use": "packed",
+                    "detail": "One count for all lanes from the low 64 bits or immediate."
+                },
+                {
+                    "ids": ["PSLLDQ", "PSRLDQ"],
+                    "form": "byteShift",
+                    "cpu": "SSE2",
+                    "os": "XMM-state",
+                    "flags": "preserve",
+                    "implicit": [],
+                    "use": "lanes"
+                },
+                {
+                    "ids": ["PSHUFD", "PSHUFLW", "PSHUFHW"],
+                    "form": "permute128",
+                    "cpu": "SSE2",
+                    "os": "XMM-state",
+                    "flags": "preserve",
+                    "implicit": [],
+                    "use": "lanes"
+                },
+                {
+                    "ids": [
+                        "PACKSSWB",
+                        "PACKSSDW",
+                        "PACKUSWB",
+                        "PUNPCKHBW",
+                        "PUNPCKHWD",
+                        "PUNPCKHDQ",
+                        "PUNPCKHQDQ",
+                        "PUNPCKLBW",
+                        "PUNPCKLWD",
+                        "PUNPCKLDQ",
+                        "PUNPCKLQDQ"
+                    ],
+                    "form": "packed128",
+                    "cpu": "SSE2",
+                    "os": "XMM-state",
+                    "flags": "preserve",
+                    "implicit": [],
+                    "use": "lanes",
+                    "detail": "PACK saturates to signed (SS) or unsigned (US) destination lanes. Unpack interleaves by lane."
+                }
+            ]
+        },
+        {
+            "id": "sse3-4",
+            "owner": 833,
+            "tests": [
+                "feature-masking",
+                "implicit-mask",
+                "selector-bounds",
+                "short-memory-reads",
+                "signed-widening",
+                "rounding-control"
+            ],
+            "contracts": [
+                {
+                    "ids": ["MOVDDUP"],
+                    "form": "low64",
+                    "cpu": "SSE3",
+                    "os": "XMM-state",
+                    "flags": "preserve",
+                    "implicit": [],
+                    "use": "lanes"
+                },
+                {
+                    "ids": ["MOVSLDUP", "MOVSHDUP"],
+                    "form": "unary128",
+                    "cpu": "SSE3",
+                    "os": "XMM-state",
+                    "flags": "preserve",
+                    "implicit": [],
+                    "use": "lanes"
+                },
+                {
+                    "ids": ["PABSB", "PABSW", "PABSD"],
+                    "form": "unary128",
+                    "cpu": "SSSE3",
+                    "os": "XMM-state",
+                    "flags": "preserve",
+                    "implicit": [],
+                    "use": "packed"
+                },
+                {
+                    "ids": ["PALIGNR"],
+                    "form": "control8",
+                    "cpu": "SSSE3",
+                    "os": "XMM-state",
+                    "flags": "preserve",
+                    "implicit": [],
+                    "use": "lanes"
+                },
+                {
+                    "ids": ["PMADDUBSW", "PSHUFB"],
+                    "form": "packed128",
+                    "cpu": "SSSE3",
+                    "os": "XMM-state",
+                    "flags": "preserve",
+                    "implicit": [],
+                    "use": "packed"
+                },
+                {
+                    "ids": ["BLENDPS"],
+                    "form": "blendPS",
+                    "cpu": "SSE4.1",
+                    "os": "XMM-state",
+                    "flags": "preserve",
+                    "implicit": [],
+                    "use": "lanes"
+                },
+                {
+                    "ids": ["BLENDPD"],
+                    "form": "control2",
+                    "cpu": "SSE4.1",
+                    "os": "XMM-state",
+                    "flags": "preserve",
+                    "implicit": [],
+                    "use": "lanes"
+                },
+                {
+                    "ids": ["BLENDVPS", "BLENDVPD", "PBLENDVB"],
+                    "form": "packed128",
+                    "cpu": "SSE4.1",
+                    "os": "XMM-state",
+                    "flags": "preserve",
+                    "implicit": ["r:XMM0"],
+                    "use": "lanes",
+                    "detail": "Select by the sign bit in each mask lane."
+                },
+                {
+                    "ids": ["INSERTPS"],
+                    "form": "insertPS",
+                    "cpu": "SSE4.1",
+                    "os": "XMM-state",
+                    "flags": "preserve",
+                    "implicit": [],
+                    "use": "lanes",
+                    "detail": "For memory sources use source lane zero."
+                },
+                {
+                    "ids": [
+                        "PACKUSDW",
+                        "PCMPEQQ",
+                        "PMAXSB",
+                        "PMAXSD",
+                        "PMAXUW",
+                        "PMAXUD",
+                        "PMINSB",
+                        "PMINSD",
+                        "PMINUW",
+                        "PMINUD",
+                        "PMULDQ",
+                        "PMULLD"
+                    ],
+                    "form": "packed128",
+                    "cpu": "SSE4.1",
+                    "os": "XMM-state",
+                    "flags": "preserve",
+                    "implicit": [],
+                    "use": "packed"
+                },
+                {
+                    "ids": ["PBLENDW"],
+                    "form": "control8",
+                    "cpu": "SSE4.1",
+                    "os": "XMM-state",
+                    "flags": "preserve",
+                    "implicit": [],
+                    "use": "lanes"
+                },
+                {
+                    "ids": ["PEXTRB"],
+                    "form": "extract8",
+                    "cpu": "SSE4.1",
+                    "os": "XMM-state",
+                    "flags": "preserve",
+                    "implicit": [],
+                    "use": "lanes"
+                },
+                {
+                    "ids": ["PINSRB"],
+                    "form": "insert8",
+                    "cpu": "SSE4.1",
+                    "os": "XMM-state",
+                    "flags": "preserve",
+                    "implicit": [],
+                    "use": "lanes"
+                },
+                {
+                    "ids": ["PEXTRD", "EXTRACTPS"],
+                    "form": "extract32",
+                    "cpu": "SSE4.1",
+                    "os": "XMM-state",
+                    "flags": "preserve",
+                    "implicit": [],
+                    "use": "lanes"
+                },
+                {
+                    "ids": ["PINSRD"],
+                    "form": "insert32",
+                    "cpu": "SSE4.1",
+                    "os": "XMM-state",
+                    "flags": "preserve",
+                    "implicit": [],
+                    "use": "lanes"
+                },
+                {
+                    "ids": ["PEXTRQ"],
+                    "form": "extract64",
+                    "cpu": "SSE4.1",
+                    "os": "XMM-state",
+                    "flags": "preserve",
+                    "implicit": [],
+                    "use": "lanes"
+                },
+                {
+                    "ids": ["PINSRQ"],
+                    "form": "insert64",
+                    "cpu": "SSE4.1",
+                    "os": "XMM-state",
+                    "flags": "preserve",
+                    "implicit": [],
+                    "use": "lanes"
+                },
+                {
+                    "ids": [
+                        "PMOVSXBW",
+                        "PMOVSXWD",
+                        "PMOVSXDQ",
+                        "PMOVZXBW",
+                        "PMOVZXWD",
+                        "PMOVZXDQ"
+                    ],
+                    "form": "low64",
+                    "cpu": "SSE4.1",
+                    "os": "XMM-state",
+                    "flags": "preserve",
+                    "implicit": [],
+                    "use": "widen"
+                },
+                {
+                    "ids": ["PMOVSXBD", "PMOVZXBD", "PMOVZXWQ"],
+                    "form": "low32",
+                    "cpu": "SSE4.1",
+                    "os": "XMM-state",
+                    "flags": "preserve",
+                    "implicit": [],
+                    "use": "widen"
+                },
+                {
+                    "ids": ["PTEST"],
+                    "form": "test128",
+                    "cpu": "SSE4.1",
+                    "os": "XMM-state",
+                    "flags": "testVector",
+                    "implicit": [],
+                    "use": "test"
+                },
+                {
+                    "ids": ["ROUNDPD", "ROUNDPS"],
+                    "form": "round128",
+                    "cpu": "SSE4.1",
+                    "os": "XMM-state",
+                    "flags": "preserve",
+                    "implicit": ["rw:MXCSR"],
+                    "use": "fp"
+                },
+                {
+                    "ids": ["ROUNDSD"],
+                    "form": "round64",
+                    "cpu": "SSE4.1",
+                    "os": "XMM-state",
+                    "flags": "preserve",
+                    "implicit": ["rw:MXCSR"],
+                    "use": "fp",
+                    "detail": "Preserve other XMM lanes."
+                },
+                {
+                    "ids": ["ROUNDSS"],
+                    "form": "round32",
+                    "cpu": "SSE4.1",
+                    "os": "XMM-state",
+                    "flags": "preserve",
+                    "implicit": ["rw:MXCSR"],
+                    "use": "fp",
+                    "detail": "Preserve other XMM lanes."
+                },
+                {
+                    "ids": ["PCMPGTQ"],
+                    "form": "packed128",
+                    "cpu": "SSE4.2",
+                    "os": "XMM-state",
+                    "flags": "preserve",
+                    "implicit": [],
+                    "use": "packed"
+                }
+            ]
+        },
+        {
+            "id": "avx",
+            "owner": 834,
+            "tests": [
+                "XCR0-masking",
+                "upper-lane-clearing",
+                "non-destructive-sources",
+                "VEX-fields",
+                "scalar-length",
+                "alignment"
+            ],
+            "contracts": [
+                {
+                    "ids": ["VMOVUPS", "VMOVUPD", "VMOVDQU"],
+                    "form": "vMove",
+                    "cpu": "AVX",
+                    "os": "OSXSAVE+XCR0.XMM+YMM",
+                    "flags": "preserve",
+                    "implicit": [],
+                    "use": "lanes"
+                },
+                {
+                    "ids": ["VMOVDQA"],
+                    "form": "vAligned",
+                    "cpu": "AVX",
+                    "os": "OSXSAVE+XCR0.XMM+YMM",
+                    "flags": "preserve",
+                    "implicit": [],
+                    "use": "lanes"
+                },
+                {
+                    "ids": ["VMOVMSKPS", "VMOVMSKPD"],
+                    "form": "vMask",
+                    "cpu": "AVX",
+                    "os": "OSXSAVE+XCR0.XMM+YMM",
+                    "flags": "preserve",
+                    "implicit": [],
+                    "use": "lanes"
+                },
+                {
+                    "ids": ["VMOVD"],
+                    "form": "transfer32",
+                    "cpu": "AVX",
+                    "os": "OSXSAVE+XCR0.XMM+YMM",
+                    "flags": "preserve",
+                    "implicit": [],
+                    "use": "lanes",
+                    "detail": "Zero bits above the transferred element on vector writes."
+                },
+                {
+                    "ids": ["VMOVQ"],
+                    "form": "transfer64",
+                    "cpu": "AVX",
+                    "os": "OSXSAVE+XCR0.XMM+YMM",
+                    "flags": "preserve",
+                    "implicit": [],
+                    "use": "lanes",
+                    "detail": "Zero bits above the transferred element on vector writes."
+                },
+                {
+                    "ids": [
+                        "VADDPS",
+                        "VADDPD",
+                        "VSUBPS",
+                        "VSUBPD",
+                        "VMULPS",
+                        "VMULPD",
+                        "VDIVPS",
+                        "VDIVPD",
+                        "VMINPD",
+                        "VMINPS",
+                        "VMAXPD",
+                        "VMAXPS"
+                    ],
+                    "form": "vPacked",
+                    "cpu": "AVX",
+                    "os": "OSXSAVE+XCR0.XMM+YMM",
+                    "flags": "preserve",
+                    "implicit": ["rw:MXCSR"],
+                    "use": "fp"
+                },
+                {
+                    "ids": ["VADDSS", "VSUBSS", "VMULSS", "VDIVSS"],
+                    "form": "vScalar32",
+                    "cpu": "AVX",
+                    "os": "OSXSAVE+XCR0.XMM+YMM",
+                    "flags": "preserve",
+                    "implicit": ["rw:MXCSR"],
+                    "use": "fp",
+                    "detail": "Copy untouched XMM lanes from the first source."
+                },
+                {
+                    "ids": ["VADDSD", "VSUBSD", "VMULSD", "VDIVSD"],
+                    "form": "vScalar64",
+                    "cpu": "AVX",
+                    "os": "OSXSAVE+XCR0.XMM+YMM",
+                    "flags": "preserve",
+                    "implicit": ["rw:MXCSR"],
+                    "use": "fp",
+                    "detail": "Copy untouched XMM lanes from the first source."
+                },
+                {
+                    "ids": ["VSQRTPS", "VSQRTPD"],
+                    "form": "vUnary",
+                    "cpu": "AVX",
+                    "os": "OSXSAVE+XCR0.XMM+YMM",
+                    "flags": "preserve",
+                    "implicit": ["rw:MXCSR"],
+                    "use": "fp"
+                },
+                {
+                    "ids": ["VCMPPS", "VCMPPD"],
+                    "form": "vCompare",
+                    "cpu": "AVX",
+                    "os": "OSXSAVE+XCR0.XMM+YMM",
+                    "flags": "preserve",
+                    "implicit": ["rw:MXCSR"],
+                    "use": "fp"
+                },
+                {
+                    "ids": [
+                        "VANDPS",
+                        "VANDPD",
+                        "VANDNPS",
+                        "VANDNPD",
+                        "VORPS",
+                        "VORPD",
+                        "VXORPS",
+                        "VXORPD",
+                        "VUNPCKLPD",
+                        "VUNPCKLPS"
+                    ],
+                    "form": "vPacked",
+                    "cpu": "AVX",
+                    "os": "OSXSAVE+XCR0.XMM+YMM",
+                    "flags": "preserve",
+                    "implicit": [],
+                    "use": "lanes"
+                },
+                {
+                    "ids": ["VBLENDVPS", "VBLENDVPD"],
+                    "form": "vBlend",
+                    "cpu": "AVX",
+                    "os": "OSXSAVE+XCR0.XMM+YMM",
+                    "flags": "preserve",
+                    "implicit": [],
+                    "use": "lanes"
+                },
+                {
+                    "ids": ["VBROADCASTSS"],
+                    "form": "broadcastSingle",
+                    "cpu": "AVX",
+                    "os": "OSXSAVE+XCR0.XMM+YMM",
+                    "flags": "preserve",
+                    "implicit": [],
+                    "use": "lanes"
+                },
+                {
+                    "ids": ["VBROADCASTSD"],
+                    "form": "broadcastDouble",
+                    "cpu": "AVX",
+                    "os": "OSXSAVE+XCR0.XMM+YMM",
+                    "flags": "preserve",
+                    "implicit": [],
+                    "use": "lanes"
+                },
+                {
+                    "ids": ["VPERM2F128"],
+                    "form": "vControl",
+                    "cpu": "AVX",
+                    "os": "OSXSAVE+XCR0.XMM+YMM",
+                    "flags": "preserve",
+                    "implicit": [],
+                    "use": "lanes",
+                    "detail": "Select 128-bit halves across both inputs."
+                },
+                {
+                    "ids": ["VEXTRACTF128"],
+                    "form": "vExtract",
+                    "cpu": "AVX",
+                    "os": "OSXSAVE+XCR0.XMM+YMM",
+                    "flags": "preserve",
+                    "implicit": [],
+                    "use": "lanes"
+                },
+                {
+                    "ids": ["VINSERTF128"],
+                    "form": "vInsert",
+                    "cpu": "AVX",
+                    "os": "OSXSAVE+XCR0.XMM+YMM",
+                    "flags": "preserve",
+                    "implicit": [],
+                    "use": "lanes"
+                },
+                {
+                    "ids": ["VSHUFPS"],
+                    "form": "vShufflePS",
+                    "cpu": "AVX",
+                    "os": "OSXSAVE+XCR0.XMM+YMM",
+                    "flags": "preserve",
+                    "implicit": [],
+                    "use": "lanes"
+                },
+                {
+                    "ids": ["VSHUFPD"],
+                    "form": "vShufflePD",
+                    "cpu": "AVX",
+                    "os": "OSXSAVE+XCR0.XMM+YMM",
+                    "flags": "preserve",
+                    "implicit": [],
+                    "use": "lanes"
+                },
+                {
+                    "ids": ["VCVTDQ2PD"],
+                    "form": "vWiden",
+                    "cpu": "AVX",
+                    "os": "OSXSAVE+XCR0.XMM+YMM",
+                    "flags": "preserve",
+                    "implicit": [],
+                    "use": "convert"
+                },
+                {
+                    "ids": ["VCVTPS2PD"],
+                    "form": "vWiden",
+                    "cpu": "AVX",
+                    "os": "OSXSAVE+XCR0.XMM+YMM",
+                    "flags": "preserve",
+                    "implicit": ["rw:MXCSR"],
+                    "use": "convert"
+                },
+                {
+                    "ids": ["VCVTDQ2PS"],
+                    "form": "vUnary",
+                    "cpu": "AVX",
+                    "os": "OSXSAVE+XCR0.XMM+YMM",
+                    "flags": "preserve",
+                    "implicit": ["rw:MXCSR"],
+                    "use": "convert"
+                },
+                {
+                    "ids": ["VCVTTPD2DQ", "VCVTPD2PS"],
+                    "form": "vNarrow",
+                    "cpu": "AVX",
+                    "os": "OSXSAVE+XCR0.XMM+YMM",
+                    "flags": "preserve",
+                    "implicit": ["rw:MXCSR"],
+                    "use": "convert",
+                    "detail": "Clear unused result bits. CVTT truncates with INT32_MIN on masked invalid."
+                },
+                {
+                    "ids": ["VCVTTPS2DQ"],
+                    "form": "vUnary",
+                    "cpu": "AVX",
+                    "os": "OSXSAVE+XCR0.XMM+YMM",
+                    "flags": "preserve",
+                    "implicit": ["rw:MXCSR"],
+                    "use": "convert",
+                    "detail": "Truncate with INT32_MIN on masked invalid."
+                },
+                {
+                    "ids": ["VZEROUPPER"],
+                    "form": "none",
+                    "cpu": "AVX",
+                    "os": "OSXSAVE+XCR0.XMM+YMM",
+                    "flags": "preserve",
+                    "implicit": ["w:YMM0-15.hi128"],
+                    "use": "transition",
+                    "detail": "Clear bits above bit 127 of vector registers 0 through 15."
+                }
+            ]
+        },
+        {
+            "id": "avx2",
+            "owner": 837,
+            "tests": [
+                "XCR0-masking",
+                "AVX-only-host",
+                "cross-lane-indices",
+                "lane-local-shuffles",
+                "per-lane-shifts",
+                "short-memory-reads"
+            ],
+            "contracts": [
+                {
+                    "ids": ["VPBROADCASTB"],
+                    "form": "broadcast8",
+                    "cpu": "AVX+AVX2",
+                    "os": "OSXSAVE+XCR0.XMM+YMM",
+                    "flags": "preserve",
+                    "implicit": [],
+                    "use": "lanes"
+                },
+                {
+                    "ids": ["VPBROADCASTW"],
+                    "form": "broadcast16",
+                    "cpu": "AVX+AVX2",
+                    "os": "OSXSAVE+XCR0.XMM+YMM",
+                    "flags": "preserve",
+                    "implicit": [],
+                    "use": "lanes"
+                },
+                {
+                    "ids": ["VPBROADCASTD"],
+                    "form": "broadcast32",
+                    "cpu": "AVX+AVX2",
+                    "os": "OSXSAVE+XCR0.XMM+YMM",
+                    "flags": "preserve",
+                    "implicit": [],
+                    "use": "lanes"
+                },
+                {
+                    "ids": ["VPBROADCASTQ"],
+                    "form": "broadcast64",
+                    "cpu": "AVX+AVX2",
+                    "os": "OSXSAVE+XCR0.XMM+YMM",
+                    "flags": "preserve",
+                    "implicit": [],
+                    "use": "lanes"
+                },
+                {
+                    "ids": ["VINSERTI128"],
+                    "form": "vInsert",
+                    "cpu": "AVX+AVX2",
+                    "os": "OSXSAVE+XCR0.XMM+YMM",
+                    "flags": "preserve",
+                    "implicit": [],
+                    "use": "lanes"
+                },
+                {
+                    "ids": ["VEXTRACTI128"],
+                    "form": "vExtract",
+                    "cpu": "AVX+AVX2",
+                    "os": "OSXSAVE+XCR0.XMM+YMM",
+                    "flags": "preserve",
+                    "implicit": [],
+                    "use": "lanes"
+                },
+                {
+                    "ids": ["VPERM2I128"],
+                    "form": "vControl",
+                    "cpu": "AVX+AVX2",
+                    "os": "OSXSAVE+XCR0.XMM+YMM",
+                    "flags": "preserve",
+                    "implicit": [],
+                    "use": "lanes",
+                    "detail": "Select 128-bit halves across both inputs."
+                },
+                {
+                    "ids": ["VPERMD", "VPERMPS"],
+                    "form": "binary256",
+                    "cpu": "AVX+AVX2",
+                    "os": "OSXSAVE+XCR0.XMM+YMM",
+                    "flags": "preserve",
+                    "implicit": [],
+                    "use": "lanes",
+                    "detail": "Permute across 128-bit halves using indices in the first source."
+                },
+                {
+                    "ids": ["VPERMQ", "VPERMPD"],
+                    "form": "permute256",
+                    "cpu": "AVX+AVX2",
+                    "os": "OSXSAVE+XCR0.XMM+YMM",
+                    "flags": "preserve",
+                    "implicit": [],
+                    "use": "lanes",
+                    "detail": "Permute across 128-bit halves."
+                },
+                {
+                    "ids": [
+                        "VPADDB",
+                        "VPADDW",
+                        "VPADDD",
+                        "VPADDQ",
+                        "VPSUBB",
+                        "VPSUBW",
+                        "VPSUBD",
+                        "VPSUBQ",
+                        "VPMULLD",
+                        "VPMULLW",
+                        "VPAND",
+                        "VPANDN",
+                        "VPOR",
+                        "VPXOR",
+                        "VPCMPEQB",
+                        "VPCMPEQW",
+                        "VPCMPEQD",
+                        "VPCMPEQQ",
+                        "VPCMPGTB",
+                        "VPCMPGTW",
+                        "VPCMPGTD",
+                        "VPCMPGTQ",
+                        "VPMINUB",
+                        "VPMAXUB",
+                        "VPMINSD",
+                        "VPMAXSD"
+                    ],
+                    "form": "binary256",
+                    "cpu": "AVX+AVX2",
+                    "os": "OSXSAVE+XCR0.XMM+YMM",
+                    "flags": "preserve",
+                    "implicit": [],
+                    "use": "packed"
+                },
+                {
+                    "ids": ["VPMOVMSKB"],
+                    "form": "mask256",
+                    "cpu": "AVX+AVX2",
+                    "os": "OSXSAVE+XCR0.XMM+YMM",
+                    "flags": "preserve",
+                    "implicit": [],
+                    "use": "lanes",
+                    "detail": "One sign bit per byte across both halves, low byte first."
+                },
+                {
+                    "ids": ["VPBLENDVB"],
+                    "form": "blend256",
+                    "cpu": "AVX+AVX2",
+                    "os": "OSXSAVE+XCR0.XMM+YMM",
+                    "flags": "preserve",
+                    "implicit": [],
+                    "use": "lanes"
+                },
+                {
+                    "ids": ["VPBLENDW", "VPBLENDD", "VPALIGNR"],
+                    "form": "vControl",
+                    "cpu": "AVX+AVX2",
+                    "os": "OSXSAVE+XCR0.XMM+YMM",
+                    "flags": "preserve",
+                    "implicit": [],
+                    "use": "lanes",
+                    "detail": "VPALIGNR works per 128-bit half. VPBLENDW reuses the control byte for both halves."
+                },
+                {
+                    "ids": ["VPSHUFB"],
+                    "form": "binary256",
+                    "cpu": "AVX+AVX2",
+                    "os": "OSXSAVE+XCR0.XMM+YMM",
+                    "flags": "preserve",
+                    "implicit": [],
+                    "use": "lanes",
+                    "detail": "Shuffle within each 128-bit half."
+                },
+                {
+                    "ids": ["VPSHUFD"],
+                    "form": "permute256",
+                    "cpu": "AVX+AVX2",
+                    "os": "OSXSAVE+XCR0.XMM+YMM",
+                    "flags": "preserve",
+                    "implicit": [],
+                    "use": "lanes",
+                    "detail": "Shuffle within each 128-bit half."
+                },
+                {
+                    "ids": ["VPSLLD", "VPSLLQ", "VPSRLD", "VPSRLQ", "VPSRAD"],
+                    "form": "shift256",
+                    "cpu": "AVX+AVX2",
+                    "os": "OSXSAVE+XCR0.XMM+YMM",
+                    "flags": "preserve",
+                    "implicit": [],
+                    "use": "packed",
+                    "detail": "One count for all lanes from the low 64 bits or immediate."
+                },
+                {
+                    "ids": [
+                        "VPSLLVD",
+                        "VPSLLVQ",
+                        "VPSRLVD",
+                        "VPSRLVQ",
+                        "VPSRAVD"
+                    ],
+                    "form": "binary256",
+                    "cpu": "AVX+AVX2",
+                    "os": "OSXSAVE+XCR0.XMM+YMM",
+                    "flags": "preserve",
+                    "implicit": [],
+                    "use": "packed",
+                    "detail": "One shift count per element."
+                },
+                {
+                    "ids": ["VPACKUSWB", "VPACKUSDW"],
+                    "form": "binary256",
+                    "cpu": "AVX+AVX2",
+                    "os": "OSXSAVE+XCR0.XMM+YMM",
+                    "flags": "preserve",
+                    "implicit": [],
+                    "use": "lanes",
+                    "detail": "Saturate to unsigned lanes and pack within each 128-bit half."
+                },
+                {
+                    "ids": ["VPMOVZXBW", "VPMOVZXWD", "VPMOVSXBW", "VPMOVSXWD"],
+                    "form": "widen128",
+                    "cpu": "AVX+AVX2",
+                    "os": "OSXSAVE+XCR0.XMM+YMM",
+                    "flags": "preserve",
+                    "implicit": [],
+                    "use": "widen"
+                },
+                {
+                    "ids": ["VPMOVZXBD", "VPMOVSXBD"],
+                    "form": "widen64",
+                    "cpu": "AVX+AVX2",
+                    "os": "OSXSAVE+XCR0.XMM+YMM",
+                    "flags": "preserve",
+                    "implicit": [],
+                    "use": "widen"
+                },
+                {
+                    "ids": ["VPTEST"],
+                    "form": "test256",
+                    "cpu": "AVX",
+                    "os": "OSXSAVE+XCR0.XMM+YMM",
+                    "flags": "testVector",
+                    "implicit": [],
+                    "use": "test",
+                    "detail": "The YMM test requires only AVX despite its roadmap group."
+                }
+            ]
+        },
+        {
+            "id": "fma3",
+            "owner": 838,
+            "tests": [
+                "independent-FMA-bit",
+                "XCR0-masking",
+                "operand-order",
+                "single-rounding",
+                "no-JS-contraction"
+            ],
+            "contracts": [
+                {
+                    "ids": ["VFMADD132PD", "VFMADD132PS"],
+                    "form": "fusedPacked",
+                    "cpu": "AVX+FMA",
+                    "os": "OSXSAVE+XCR0.XMM+YMM",
+                    "flags": "preserve",
+                    "implicit": ["rw:MXCSR"],
+                    "use": "fused",
+                    "detail": "Round (old destination * operand 3) + operand 2 once."
+                },
+                {
+                    "ids": ["VFMADD132SD"],
+                    "form": "fusedDouble",
+                    "cpu": "AVX+FMA",
+                    "os": "OSXSAVE+XCR0.XMM+YMM",
+                    "flags": "preserve",
+                    "implicit": ["rw:MXCSR"],
+                    "use": "fused",
+                    "detail": "Round (old destination * operand 3) + operand 2 once. Preserve other destination XMM lanes."
+                },
+                {
+                    "ids": ["VFMADD132SS"],
+                    "form": "fusedSingle",
+                    "cpu": "AVX+FMA",
+                    "os": "OSXSAVE+XCR0.XMM+YMM",
+                    "flags": "preserve",
+                    "implicit": ["rw:MXCSR"],
+                    "use": "fused",
+                    "detail": "Round (old destination * operand 3) + operand 2 once. Preserve other destination XMM lanes."
+                },
+                {
+                    "ids": ["VFMSUB132PD", "VFMSUB132PS"],
+                    "form": "fusedPacked",
+                    "cpu": "AVX+FMA",
+                    "os": "OSXSAVE+XCR0.XMM+YMM",
+                    "flags": "preserve",
+                    "implicit": ["rw:MXCSR"],
+                    "use": "fused",
+                    "detail": "Round (old destination * operand 3) - operand 2 once."
+                },
+                {
+                    "ids": ["VFMSUB132SD"],
+                    "form": "fusedDouble",
+                    "cpu": "AVX+FMA",
+                    "os": "OSXSAVE+XCR0.XMM+YMM",
+                    "flags": "preserve",
+                    "implicit": ["rw:MXCSR"],
+                    "use": "fused",
+                    "detail": "Round (old destination * operand 3) - operand 2 once. Preserve other destination XMM lanes."
+                },
+                {
+                    "ids": ["VFMSUB132SS"],
+                    "form": "fusedSingle",
+                    "cpu": "AVX+FMA",
+                    "os": "OSXSAVE+XCR0.XMM+YMM",
+                    "flags": "preserve",
+                    "implicit": ["rw:MXCSR"],
+                    "use": "fused",
+                    "detail": "Round (old destination * operand 3) - operand 2 once. Preserve other destination XMM lanes."
+                }
+            ]
+        }
+    ]
+}
