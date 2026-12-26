@@ -118,8 +118,7 @@ console.log(JSON.stringify(all));`;
 test("capture diagnostics preserve groups, indices, lastIndex and retained results under GC stress", () => {
     const source = diagnosticChecks(regexpVmDiagnosticSource);
     const expected = diagnosticChecks("{exec:(re,s)=>re.exec(s)}");
-    // Node oracle and the ordinary VM independently agree on values. Pair
-    // identity is intentionally left to #742, outside this profiling step.
+    // Node oracle and the ordinary VM independently agree on values.
     const capture = (program: string) => {
         let output = "";
         const execute = new Function("console", program);
@@ -195,6 +194,37 @@ test("ordinary digit capture exec skips VM preparation and intermediate bounds",
     assert.equal(counts.captureBuffersSaved, 1);
     assert.equal(counts.captureCopies, 0);
     assert.equal(counts.captureBounds, 0);
+    assert.equal(counts.indexPairs, 2);
+});
+
+test("index pair diagnostics count only allocated numbered pairs", () => {
+    const vm = new Function(`return ${regexpVmDiagnosticSource}`)();
+    const cases: [string, string, string, number][] = [
+        ["(?<outer>(?<inner>a))(?<missing>b)?", "d", "a", 3],
+        ["(?<name>a)|(?<name>b)|c", "d", "a", 2],
+        ["(?<name>a)|(?<name>b)|c", "d", "b", 2],
+        ["(?<name>a)|(?<name>b)|c", "d", "c", 1],
+        ["(?<name>a)", "", "a", 0],
+        [String.raw`took (?<duration>\d+)ms`, "d", "took 12ms", 2],
+        [String.raw`took (?<duration>\d+)ms`, "", "took 12ms", 0],
+    ];
+    for (const [pattern, flags, subject, count] of cases) {
+        vm.diagnostics.reset();
+        const result = vm.exec(
+            { lastIndex: 0 },
+            subject,
+            0,
+            false,
+            pattern,
+            flags,
+        );
+        assert.ok(result);
+        assert.equal(
+            vm.diagnostics.snapshot().counts.indexPairs,
+            count,
+            pattern,
+        );
+    }
 });
 
 test("digit capture search makes one scan per rejected digit run", () => {

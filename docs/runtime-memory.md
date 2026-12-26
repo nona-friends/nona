@@ -8,6 +8,52 @@
 16 байт: tag и payload. Только String/Object payload считается pointer root;
 числа с похожими битами не удерживают память. Адреса живых объектов не меняются.
 
+## Buffer backing-store ownership
+
+The native buffer constructors establish the ownership used by structured clone,
+views, the collector and `process.memoryUsage()`. An ordinary `ArrayBuffer` owns
+managed raw storage. GC traces its data pointer and every typed-array/DataView
+buffer edge; transferring moves the pointer and metadata to the destination and
+clears the source pointer. Detachment drops that pointer too. These managed
+allocations are reclaimed by GC, never manually passed to `HeapFree`.
+
+Every fixed or growable `SharedArrayBuffer` has one unmanaged backing-store
+record with an atomic owner count, reserved capacity, shared current length and
+the address of its creator's allocation counter. The constructor allocates and
+roots the managed wrapper before allocating the record, so a managed allocation
+failure cannot leak a raw store. Clone and the existing Test262 agent receipt
+path retain one reference per wrapper before publishing it. Views root their
+wrapper and do not independently retain the record. Repeated graph references
+reuse one cloned wrapper; different clones have distinct wrappers over the same
+record. Shared bytes are never treated as managed allocation headers.
+`SharedArrayBuffer.slice()` compares storage identity, so a species constructor
+returning a cloned wrapper over the source store is rejected before copying.
+
+Wrapper destruction releases exactly one reference. GC sweeps the buffer size
+class at collection, and runtime teardown also releases surviving wrappers.
+The final owner decrements the creator's reserved-byte counter once and frees
+the record and data once. Thus growable storage is counted at reserved capacity,
+independent of its current length and wrapper/view aliases; zero-capacity stores
+still own a record. This counter contributes to `external` and `arrayBuffers`;
+it is allocation accounting, not the sum of wrapper lengths. Existing Test262
+agents can share a record across runtime heaps in the same executable, whose
+counter addresses remain valid for that executable's lifetime. This does not
+define a worker messaging or cross-process ownership protocol.
+
+[Structured clone oracle fixtures](../tests/helpers/structured-clone.ts) check
+graph identity, isolation/sharing, resize/grow and transfer ordering. The
+[native lifetime probes](../tests/gc.test.ts) retain only a cloned wrapper or
+view across collections, drop aliases in either order and check final accounting
+under ordinary and stress GC, with source-selected and full runtime linking.
+[Process probes](../tests/process-static.test.ts) check the snapshot and native
+retain/release wiring.
+
+The [allocation-failure probe](../tests/gc.test.ts) rejects only the constructor's
+raw backing-store allocation. Before the fatal failure path exits, it verifies
+that accounting remains zero and that collection and teardown tolerate the
+partially initialized wrapper. The record is counted and attached only after
+allocation succeeds; a failed allocation establishes no backing-store ownership.
+
 ## Returning empty chunks to the operating system
 
 After marking a collection entered with at least 32 MiB of accounted managed
@@ -767,10 +813,19 @@ Unsupported patterns retain the general matcher and its Pike fallback.
 
 Retained public results must remain stable across later calls,
 collection and input/`lastIndex` coercion that reenters `exec`. Private buffer reuse
-must preserve these independently observable values. The explicit native
-GC-stress [capture oracles](../tests/regexp-exec-captures.test.ts) check these
-ownership boundaries on the host target. They do not specify named index-pair
-identity (#742), cache eviction policy (#744), or a measured performance gain.
+must preserve these independently observable values. For `d`, VM result
+materialization allocates one fresh pair for the whole match and each
+participating capture. `indices.groups[name]` references that capture's numbered
+pair, so mutations through either property are visible through the other.
+Distinct captures have independent pairs even when their bounds coincide, and
+later matches allocate fresh pairs. Unmatched named captures have an own property
+with value `undefined`. If a name is repeated in disjoint alternatives, its
+property refers to the participating capture's pair, or is `undefined` when
+neither participates. The same ownership rules apply to the scalar digit-capture
+path and matches yielded by `matchAll`.
+The native GC-stress [capture oracles](../tests/regexp-exec-captures.test.ts) and
+[indices oracles](../tests/regexp-match-indices.test.ts) check these guarantees
+on the host target (#742).
 The [ordinary-source VM checks](../tests/regexp-vm.test.ts) also compare specialized
 execution with Node and a forced general matcher, and verify that eligible public
 calls avoid VM preparation and capture-bound buffers. Hosted performance acceptance

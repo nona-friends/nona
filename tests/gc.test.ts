@@ -30,8 +30,11 @@ import {
 } from "../src/runtime/object-layout.js";
 import { CellTag } from "../src/runtime/environment-layout.js";
 import { prependFunctionBuiltin } from "../src/runtime/function-builtin.js";
-import { compileModuleToIR } from "../src/compiler.js";
+import { compileModuleToIR, compileToIR } from "../src/compiler.js";
 import { resolve } from "node:path";
+import { rootedFn } from "../src/runtime/root-scope.js";
+import { slot } from "../src/runtime/abi.js";
+import { fullRuntimeLink } from "../src/link.js";
 
 function native(body: (a: Assembler) => void, failPageRelease = false): void {
     const r = emitRuntime(),
@@ -102,6 +105,227 @@ function equal(a: Assembler, symbol: string, value: number): void {
     a.cmp("rax", value);
     a.jcc("ne", "test.fail");
 }
+
+for (const fullRuntime of [false, true])
+    for (const gcStress of [false, true])
+        test(`shared clone backing ownership survives only a wrapper/view, fullRuntime=${fullRuntime}, gcStress=${gcStress} (#729)`, () => {
+            const source = `
+var baseline = cloneCollect();
+var freedBefore = cloneFreeCount();
+function onlyView() {
+    var source = new SharedArrayBuffer(8, { maxByteLength: 16 });
+    var alias = structuredClone(source);
+    var view = new Uint8Array(alias, 2);
+    view[0] = 42;
+    return view;
+}
+var kept = onlyView();
+console.log(cloneCollect() - baseline, kept[0], kept.length);
+kept.buffer.grow(12);
+console.log(cloneCollect() - baseline, kept[0], kept.length);
+kept = null;
+console.log(cloneCollect() - baseline, cloneCollect() - baseline);
+for (var first of [true, false]) {
+    var source = new SharedArrayBuffer(8);
+    var alias = structuredClone(source);
+    console.log(cloneCollect() - baseline);
+    if (first) source = null; else alias = null;
+    console.log(cloneCollect() - baseline);
+    if (first) alias = null; else source = null;
+    console.log(cloneCollect() - baseline, cloneCollect() - baseline);
+}
+function onlyWrapper() {
+    var source = new SharedArrayBuffer(0, { maxByteLength: 8 });
+    return structuredClone(source);
+}
+var wrapper = onlyWrapper();
+console.log(cloneCollect() - baseline);
+wrapper.grow(8); new Uint8Array(wrapper)[7] = 99;
+console.log(cloneCollect() - baseline, new Uint8Array(wrapper)[7]);
+wrapper = null;
+console.log(cloneCollect() - baseline);
+function onlyDataView() {
+    var source = new SharedArrayBuffer(8, { maxByteLength: 16 });
+    var alias = structuredClone(structuredClone(source));
+    var view = new DataView(alias, 2);
+    view.setUint8(0, 37);
+    return view;
+}
+var data = onlyDataView();
+console.log(cloneCollect() - baseline, data.getUint8(0));
+data.buffer.grow(12);
+console.log(data.byteLength);
+data = null;
+console.log(cloneCollect() - baseline);
+var empty = structuredClone(new SharedArrayBuffer(0));
+cloneCollect(); empty = null; cloneCollect(); cloneCollect();
+console.log(cloneFreeCount() - freedBefore);
+`;
+            const { result: ir, usage } = collectSourceUsage(() =>
+                compileToIR(source),
+            );
+            const program = generate(ir, {
+                gcStress,
+                link: fullRuntime ? fullRuntimeLink : usage,
+            });
+            const b = new RuntimeBuilder();
+            b.bundle = program;
+            // Count actual raw frees through the production last-owner path.
+            // Only that helper is redirected; GC's managed frees are untouched.
+            const release = program.fragments.find(
+                (item) => item.name === "rt.sharedBackingRelease",
+            )!;
+            for (const fixup of release.fixups)
+                if (fixup.target === "HeapFree")
+                    fixup.target = "test.freeSharedBacking.address";
+            program.fragments.push({
+                name: "test.freeSharedBacking.address",
+                section: ".rdata",
+                alignment: 8,
+                bytes: new Uint8Array(8),
+                symbols: {},
+                fixups: [
+                    {
+                        offset: 0,
+                        kind: "va64",
+                        target: "test.freeSharedBacking",
+                        addend: 0,
+                    },
+                ],
+            });
+            b.data("test.sharedFreeCount", new Uint8Array(8), ".data");
+            // Tail-call the real import without adapting its ABI a second time.
+            // In particular Windows ARM64 arrives with native argument registers
+            // and X30, whereas the other targets use the logical runtime ABI.
+            const free = createAssembler("test.freeSharedBacking");
+            free.load("r10", { rip: "test.sharedFreeCount" });
+            free.add("r10", 1);
+            free.store({ rip: "test.sharedFreeCount" }, "r10");
+            free.load("r11", { rip: "HeapFree" });
+            free.jumpRegister("r11");
+            program.fragments.push({
+                ...free.finish(),
+                name: "test.freeSharedBacking",
+                section: ".text",
+            });
+            prependFunctionBuiltin(
+                b,
+                "test.cloneFreeCount",
+                "cloneFreeCount",
+                0,
+                "rt.globalObject",
+            );
+            b.fn("test.cloneFreeCount.code", 40, (a) => {
+                a.load("rax", { rip: "test.sharedFreeCount" });
+                a.cvtsi2sd("xmm0", "rax");
+                a.mov("rax", 3);
+                a.store({ base: "rcx" }, "rax");
+                a.storesd({ base: "rcx", disp: 8 }, "xmm0");
+            });
+            // This private native probe is allocation-free except for collection.
+            // It reads the same reservation counter as process.memoryUsage().
+            prependFunctionBuiltin(
+                b,
+                "test.cloneCollect",
+                "cloneCollect",
+                0,
+                "rt.globalObject",
+            );
+            rootedFn(
+                b,
+                "test.cloneCollect.code",
+                56,
+                [{ kind: "output", register: "rcx" }],
+                (a) => {
+                    a.store(slot(40), "rcx");
+                    a.call("rt.collect");
+                    a.load("rcx", slot(40));
+                    a.load("rax", { rip: "rt.sharedArrayBufferBytes" });
+                    a.cvtsi2sd("xmm0", "rax");
+                    a.mov("rax", 3);
+                    a.store({ base: "rcx" }, "rax");
+                    a.storesd({ base: "rcx", disp: 8 }, "xmm0");
+                },
+            );
+            const run = runNative(linkHost(program));
+            assert.equal(run.error, undefined);
+            assert.equal(run.status, 0, run.stderr.toString());
+            assert.equal(
+                run.stdout.toString(),
+                "16 42 6\n16 42 10\n0 0\n8\n8\n0 0\n8\n8\n0 0\n8\n8 99\n0\n16 37\n10\n0\n6\n",
+            );
+        });
+
+test("shared backing allocation failure leaves no storage or accounting to release (#729)", () => {
+    const { result: ir, usage } = collectSourceUsage(() =>
+        compileToIR(
+            'new SharedArrayBuffer(8, { maxByteLength: 16 }); throw new Error("allocation unexpectedly succeeded");',
+        ),
+    );
+    const program = generate(ir, { gcStress: true, link: usage });
+    const b = new RuntimeBuilder();
+    b.bundle = program;
+    const construct = program.fragments.find(
+        (item) => item.name === "rt.SharedArrayBuffer.construct",
+    )!;
+    // Fail only the raw backing-store allocation, leaving managed allocation
+    // and collection operational. Keep the production fatal-failure branch.
+    for (const fixup of construct.fixups) {
+        if (fixup.target === "HeapAlloc")
+            fixup.target = "test.rejectSharedBacking.address";
+        if (fixup.target === "rt.fail")
+            fixup.target = "test.inspectSharedFailure";
+    }
+    program.fragments.push({
+        name: "test.rejectSharedBacking.address",
+        section: ".rdata",
+        alignment: 8,
+        bytes: new Uint8Array(8),
+        symbols: {},
+        fixups: [
+            {
+                offset: 0,
+                kind: "va64",
+                target: "test.rejectSharedBacking",
+                addend: 0,
+            },
+        ],
+    });
+    const reject = createAssembler("test.rejectSharedBacking");
+    reject.mov("rax", 0);
+    if (
+        currentNativeTarget() === "win32-arm64" &&
+        reject instanceof Arm64Assembler
+    )
+        reject.nativeWord(0xd65f03c0); // ret x30, matching the native import call
+    else reject.ret();
+    program.fragments.push({
+        ...reject.finish(),
+        name: "test.rejectSharedBacking",
+        section: ".text",
+    });
+    b.fn("test.inspectSharedFailure", 40, (a) => {
+        const failed = a.unique("failed");
+        for (const cleanup of [
+            undefined,
+            "rt.collect",
+            "rt.dispose",
+        ] as const) {
+            if (cleanup) a.call(cleanup);
+            a.load("rax", { rip: "rt.sharedArrayBufferBytes" });
+            a.test("rax", "rax");
+            a.jcc("ne", failed);
+        }
+        a.mov("rcx", 0);
+        a.callImport("ExitProcess");
+        a.label(failed);
+        a.mov("rcx", 42);
+        a.callImport("ExitProcess");
+    });
+    const run = runNative(linkHost(program));
+    assert.equal(run.error, undefined);
+    assert.equal(run.status, 0, run.stderr.toString());
+});
 
 // Query a saved payload pointer (possibly interior), checking the actual header
 // or a miss. The expected header comes from the allocator's returned payload.
@@ -432,8 +656,11 @@ for (const bytes of [64, 9 << 20])
             a.mov("rcx", bytes);
             a.call("rt.alloc");
             a.store({ base: "rsp", disp: 40 }, "rax");
-            a.mov("rcx", B.size);
+            // Pad this synthetic owner into a lazy size class. The normal
+            // buffer class is swept eagerly for shared backing ownership.
+            a.mov("rcx", B.size + 16);
             a.call("rt.alloc");
+            a.store({ base: "rsp", disp: 48 }, "rax");
             a.mov("r10", HeapKind.object);
             a.store({ base: "rax", disp: H.kind - H.size }, "r10");
             a.mov("r10", ArrayBufferKind);
@@ -460,6 +687,10 @@ for (const bytes of [64, 9 << 20])
             a.call("rt.collect");
             // Large backing stores are already unmapped; the dead owner cell
             // still has its old kind and pointer until its class is swept.
+            a.load("rax", { base: "rsp", disp: 48 });
+            a.load("r10", { base: "rax", disp: H.kind - H.size });
+            a.cmp("r10", HeapKind.object);
+            a.jcc("ne", "test.fail");
             snapshot(0);
         }));
 test("large linked graphs are traced without recursive collector stack growth", () => {

@@ -59,6 +59,7 @@ export const dataViewRoots = [
     "rt.dataViewBuffer.fn",
     "rt.dataViewByteOffset.fn",
     "rt.dataViewByteLength.fn",
+    "rt.dataViewTracking.fn",
     ...dataMethods.map(
         (name) =>
             "rt.dataView" +
@@ -68,6 +69,11 @@ export const dataViewRoots = [
     ),
 ];
 export const dataViewPropertyRoots = [
+    ...builtinPropertyRoots(
+        "rt.dataViewTracking.fn",
+        "__nonaTrackingInternal",
+        "rt.DataView",
+    ),
     "rt.dataviewPrototype.@@toStringTag",
     ...["buffer", "byteOffset", "byteLength"].map(
         (name) => "rt.dataviewPrototype." + name,
@@ -107,6 +113,29 @@ export function emitDataViewPrototype(b: RuntimeBuilder): void {
 }
 
 export function emitDataView(b: RuntimeBuilder, float16 = true): void {
+    prependFunctionBuiltin(
+        b,
+        "rt.dataViewTracking.fn",
+        "__nonaTrackingInternal",
+        1,
+        "rt.DataView",
+    );
+    b.fn("rt.dataViewTracking.fn.code", 40, (a) => {
+        a.test("rdx", "rdx");
+        failIf(a, "e", "rt.throwTypeError");
+        a.load("rax", { base: "r8" });
+        a.cmp("rax", 5);
+        failIf(a, "ne", "rt.throwTypeError");
+        a.load("r10", { base: "r8", disp: 8 });
+        a.load("rax", { base: "r10", disp: O.kind });
+        a.cmp("rax", DataViewKind);
+        failIf(a, "ne", "rt.throwTypeError");
+        a.load("rax", { base: "r10", disp: DataViewLayout.fixedByteLength });
+        a.shr("rax", 63);
+        a.mov("r10", 2);
+        a.store({ base: "rcx" }, "r10");
+        a.store({ base: "rcx", disp: 8 }, "rax");
+    });
     const prototype = b.bundle.fragments.find(
         (f) => f.name === "rt.dataviewPrototype",
     )!;
