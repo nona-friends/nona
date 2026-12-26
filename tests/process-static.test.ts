@@ -114,6 +114,56 @@ test("native process heap snapshot reads actual allocator state without calls", 
     );
 });
 
+test("shared backing-store accounting is released by the final native owner (#729)", () => {
+    const runtime = emitRuntime();
+    const release = runtime.fragments.find(
+        (item) => item.name === "rt.sharedBackingRelease",
+    )!;
+    assert.ok(release.fixups.some((item) => item.target === "HeapFree"));
+    assert.ok(!release.fixups.some((item) => item.target === "rt.alloc"));
+    // Release uses the creator's counter address stored in the ownership record,
+    // rather than decrementing the runtime of an arbitrary alias's last owner.
+    assert.ok(
+        !release.fixups.some(
+            (item) => item.target === "rt.sharedArrayBufferBytes",
+        ),
+    );
+    const destroy = runtime.fragments.find(
+        (item) => item.name === "rt.gcFreeBlock",
+    )!;
+    assert.equal(
+        destroy.fixups.filter(
+            (item) => item.target === "rt.sharedBackingRelease",
+        ).length,
+        1,
+    );
+    const alias = runtime.fragments.find(
+        (item) => item.name === "rt.sharedArrayBufferAlias.fn.code",
+    )!;
+    assert.equal(
+        alias.fixups.filter((item) => item.target === "rt.sharedBackingRetain")
+            .length,
+        1,
+    );
+});
+
+test("Test262 agent exit disposes retained shared wrapper ownership (#729)", () => {
+    const { result: ir, usage } = collectSourceUsage(() => compileToIR(""));
+    const program = generate(ir, { agent: true, link: usage });
+    const entry = program.fragments.find((item) => item.name === "entry")!;
+    const awaitIndex = entry.fixups.findIndex(
+        (item) => item.target === "rt.agentAwaitBroadcast",
+    );
+    const disposeIndex = entry.fixups.findIndex(
+        (item) => item.target === "rt.dispose",
+    );
+    assert.ok(awaitIndex >= 0);
+    assert.ok(
+        disposeIndex > awaitIndex,
+        "agent must release wrappers before returning",
+    );
+});
+
 test("trimmed process programs link the original RegExp engine for internal OS text parsing", () => {
     const { usage } = collectSourceUsage(() =>
         compileToIR(
