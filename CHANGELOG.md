@@ -14,9 +14,22 @@
   smoke measurements are recorded, with full hosted acceptance still pending
   ([#740](https://github.com/nona-friends/nona/issues/740)).
 
+- Preserve resizable buffer metadata, fixed and tracking view graphs, shared
+  wrapper identity and transfer ordering in `structuredClone`. Respect getter-driven
+  property deletion and replacement, reject proxies without invoking traps, and
+  clone intrinsic RegExp source and flags without calling overridden getters.
+  Reclaim shared backing stores and their allocation accounting after the final wrapper owner
+  is released; reject shared-storage aliases returned by slice species
+  ([#729](https://github.com/nona-friends/nona/issues/729)).
+
 - Run independent hosted OS checks concurrently, split Promise Test262, native
   builtins and Linux HTTP Agent tests, and cancel superseded PR validation work
   ([#807](https://github.com/nona-friends/nona/issues/807)).
+
+- Preserve shared identity of named and numbered RegExp match index pairs with
+  `d`, including specialized digit captures and duplicate names in disjoint
+  alternatives. Keep pairs independent across captures and matches
+  ([#742](https://github.com/nona-friends/nona/issues/742)).
 
 - Enforce HTTP server header and complete-request reception deadlines with
   Node 26 defaults, independent disabling, keep-alive/pipeline resets and

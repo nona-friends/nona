@@ -82,6 +82,28 @@ jobs:
               env:
                   NONA_WIN32_GUI_TESTS: "1"
                   NONA_GC_STRESS_SCOPE: all
+    regexp-indices:
+        # Named/numbered index-pair identity (#742) on both native x64 targets.
+        runs-on: ${{ matrix.os }}
+        strategy:
+            fail-fast: false
+            max-parallel: 1
+            matrix:
+                os: [ubuntu-latest, windows-latest]
+                gc-stress: ["off", "on"]
+        timeout-minutes: 120
+        env:
+            NONA_GC_STRESS: ${{ matrix.gc-stress }}
+        steps:
+            - uses: actions/checkout@v4
+            - uses: actions/setup-node@v4
+              with:
+                  node-version: ${{ env.NODE_VERSION }}
+                  cache: npm
+            - run: npm ci
+            - run: npm run build
+            - name: Check RegExp match indices and capture ownership
+              run: node --test --test-concurrency=1 dist/tests/regexp-match-indices.test.js dist/tests/regexp-duplicate-names.test.js dist/tests/regexp-exec-captures.test.js dist/tests/regexp-match-all.test.js dist/tests/regexp-vm.test.js
     dns:
         # DNS runs explicitly on both native x64 adapters (#665), including a
         # host-process deadline for synchronous negative hostname resolution.
