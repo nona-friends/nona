@@ -454,6 +454,11 @@ in the timed run. A byte or parse checksum mismatch stops replay immediately.
 Node checks the sequence of receipts or parsed-value checksums and hashes the final
 byte output. Cleanup removes the file even if replay fails. Replay uses
 private worker copies so the timed sources and their baseline hash stay intact.
+The report records the verification protocol and operation count in
+`info.replay`. Each supported fixture phase must verify one cold call plus
+every warm-up and warmed iteration. Offline comparisons identify older reports
+without this metadata in `legacyReplay`. Their timing and RSS can still be
+compared, but their replay coverage is unknown.
 
 A parse process reads the staged text before timing and does no prior stringify
 or parse. Each timing process prepares the fixture or input before the first

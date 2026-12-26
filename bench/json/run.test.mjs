@@ -200,6 +200,7 @@ test("Node smoke retains separate verification, fresh samples, HTTP bodies and o
             ],
         );
         assert.equal(row.verification.sequence, records[0].sequence);
+        assert.equal(row.verification.repetitions, 4);
         if (row.phase === "parse")
             assert.equal(
                 row.verification.valueChecksum,

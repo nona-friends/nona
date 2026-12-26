@@ -5,7 +5,8 @@
 - Add an opt-in deterministic JSON benchmark suite for Nona, Node.js and Bun,
   with isolated cold and warmed timings, process RSS and separate phase
   diagnostics. Verify every iteration in an untimed replay and account for
-  floating-point rounding at regression thresholds. Add the hosted baseline
+  floating-point rounding at regression thresholds. Record replay coverage
+  and flag comparisons with legacy reports. Add the hosted baseline
   workflow and document its measurement protocol
   ([#731](https://github.com/nona-friends/nona/issues/731)).
 

@@ -10,6 +10,9 @@ export function render(report) {
     const lines = [
         "# JSON benchmark (" + schema + ")",
         `Validation passed. ${info.date} · compiler commit \`${versions.commit}\` · ${info.target}`,
+        info.replay
+            ? `Verification uses ${info.replay.protocol} with ${info.replay.repetitions} operations per supported fixture phase and runtime.`
+            : "Legacy report with unknown replay coverage.",
         `${machine.platform} · ${machine.cpu} · ${machine.cpus} logical CPUs · ${machine.memoryGB} GiB · governor ${machine.governor ?? "unavailable"}`,
         `${runtimesUsed.join(", ")}. Measured ${runtimes.join(", ")} in ${info.mode} mode. Each run starts a fresh process and measures one cold operation before warmup. Diagnostics ${info.diagnostics ? "on" : "off"}.`,
         `\`--runs ${info.runs} --warmups ${info.warmups} --iterations ${info.iterations}\` (discard warmups, retain warmed iterations).`,
@@ -131,6 +134,11 @@ export function render(report) {
     );
     if (comparison)
         lines.push(
+            ...(comparison.legacyReplay?.length
+                ? [
+                      `Legacy reports with unknown replay coverage include ${comparison.legacyReplay.join(", ")}. Compare timing and RSS only.`,
+                  ]
+                : []),
             `Baseline commit \`${comparison.baselineCommit}\`, report \`${comparison.baseline}\`.`,
             mdTable(
                 [

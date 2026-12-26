@@ -74,6 +74,15 @@ export function evidenceDigest(report) {
     return sha256(JSON.stringify(fields.map((key) => report[key])));
 }
 
+// Timing sources are stable across replay changes. Missing coverage on a
+// saved report is unknown, even if its timings match a newer protocol.
+export function replayCoverage({ warmups, iterations }) {
+    return {
+        protocol: "full-replay-v1",
+        repetitions: 1 + warmups + iterations,
+    };
+}
+
 export function validateReport(report) {
     assert.equal(report.schema, schema, "Incompatible JSON report schema");
     assert.ok(
@@ -85,10 +94,16 @@ export function validateReport(report) {
             report.digest === evidenceDigest(report),
         "Invalid or incomplete JSON evidence",
     );
+    if (Object.hasOwn(report.info, "replay"))
+        assert.deepEqual(
+            report.info.replay,
+            replayCoverage(report.info),
+            "Invalid JSON replay coverage",
+        );
 }
 
 function configuration({ info, fixtures }) {
-    const { versions, date, ...settings } = info;
+    const { versions, date, replay, ...settings } = info;
     // Nona is the compiler under test. Node also provides the fixture oracle
     // and compiler host, including in runs without Node timing rows.
     return {
@@ -165,6 +180,11 @@ export function compareReports(baseline, current, repeat) {
         baseline: baseline.digest,
         baselineCommit: baseline.info.versions.commit,
         confirmation: repeat?.digest ?? null,
+        legacyReplay: reports.flatMap((report, index) =>
+            report.info.replay
+                ? []
+                : [["baseline", "current", "confirmation"][index]],
+        ),
         changes,
     };
 }

@@ -418,6 +418,7 @@ export async function runSelected(values) {
                     const check = child(true);
                     row.verification = {
                         sequence: check.sequence,
+                        repetitions: count,
                         ...verifyReplay(
                             expected,
                             phase,

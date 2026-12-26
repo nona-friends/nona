@@ -17,6 +17,7 @@ import {
     compareReports,
     distribution,
     evidenceDigest,
+    replayCoverage,
     ratio,
     rules,
     schema,
@@ -85,7 +86,12 @@ function workload(spec, row, config) {
         assert.ok(row.unsupported && !processes.length);
         return { ...key, unsupported: row.unsupported };
     }
-    const { sequence, ...actual } = verification;
+    const { sequence, repetitions, ...actual } = verification;
+    assert.equal(
+        repetitions,
+        replayCoverage(config).repetitions,
+        "Incomplete JSON replay",
+    );
     const check =
         phase === "parse"
             ? { valueChecksum: expected.valueChecksum }
@@ -262,6 +268,7 @@ export function summarizeRun(data, raw) {
         machine,
         target,
         sourceHash: sourceHash(config.mode),
+        replay: replayCoverage(config),
         os: platform(),
         release: release(),
         arch: arch(),

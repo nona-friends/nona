@@ -13,6 +13,7 @@ import {
     assess,
     compareReports,
     distribution,
+    evidenceDigest,
     validateReport,
 } from "./compare.mjs";
 import { summarizeRun } from "./report.mjs";
@@ -78,7 +79,11 @@ function evidence(time = 10) {
                 row.unsupported = "nona:json only";
                 continue;
             }
-            row.verification = { sequence: ++sequence, ...expected };
+            row.verification = {
+                sequence: ++sequence,
+                repetitions: 5,
+                ...expected,
+            };
             const t = rt === "nona" ? time : rt === "bun" ? 5 : 20;
             row.processes = processes(rt, {
                 coldMs: 500,
@@ -149,6 +154,38 @@ test("verification changes preserve the hosted baseline's measured source hash",
     assert.equal(report("candidate").info.sourceHash, baseline.info.sourceHash);
 });
 
+test("replay coverage distinguishes legacy reports without changing the timing baseline", () => {
+    const candidate = report("candidate");
+    assert.deepEqual(candidate.info.replay, {
+        protocol: "full-replay-v1",
+        repetitions: 5,
+    });
+    const old = report("old");
+    delete old.info.replay;
+    old.digest = evidenceDigest(old);
+    const first = report("first");
+    delete first.info.replay;
+    first.digest = evidenceDigest(first);
+    const comparison = compareReports(old, candidate, first);
+    assert.deepEqual(comparison.legacyReplay, ["baseline", "confirmation"]);
+    assert.match(
+        render({ ...candidate, comparison }),
+        /Legacy reports.*baseline, confirmation/,
+    );
+    assert.match(render(candidate), /full-replay-v1.*5 operations/);
+    assert.deepEqual(compareReports(candidate, report("new")).legacyReplay, []);
+    for (const replay of [
+        null,
+        { protocol: "other", repetitions: 5 },
+        { protocol: "full-replay-v1", repetitions: 1 },
+    ]) {
+        const damaged = report("bad");
+        damaged.info.replay = replay;
+        damaged.digest = evidenceDigest(damaged);
+        assert.throws(() => validateReport(damaged), /replay/);
+    }
+});
+
 test("summarize per-process medians, retain separate cold, memory and equivalent byte paths", () => {
     const data = evidence();
     const row = find(data, "stringify");
@@ -212,6 +249,8 @@ test("missing, failed, duplicate and mismatched evidence cannot support comparis
         (d) => find(d, "write").processes[0].warmMs.pop(),
         (d) => find(d, "write").processes.fill(find(d, "write").processes[0]),
         (d) => (find(d, "read").verification.outputSha256 = "wrong"),
+        (d) => delete find(d, "write").verification.repetitions,
+        (d) => (find(d, "stringify").verification.repetitions = 1),
         (d) => find(d, "direct").diagnostics.pop(),
         (d) =>
             (find(d, "direct").diagnostics[1].events = decodeEvents([], null)),
@@ -401,8 +440,10 @@ test("compare like fixtures, machines, runtimes and sampling configurations only
         (d) => (d.target = "different"),
         (d) => {
             d.config.warmups = 0;
-            for (const row of d.results)
+            for (const row of d.results) {
+                if (row.verification) row.verification.repetitions = 4;
                 for (const p of row.processes) p.warmupMs = [];
+            }
         },
         (d) => (d.config.cases = [{ ...spec, seed: 99 }]),
     ]) {
