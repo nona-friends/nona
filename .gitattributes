@@ -3,6 +3,8 @@
 *.png binary
 *.jpg binary
 *.zip binary
+# Preserve original #739 API, artifact and historical source bytes.
+docs/evidence/test262/739/raw/** -text
 # Exact inputs from the public #669 comparison, including their line endings.
 tests/fixtures/updater-load/package*.json -text
 tests/fixtures/updater-load/probe.cjs -text whitespace=trailing-space,space-before-tab,cr-at-eol

@@ -2,8 +2,39 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { builtinShards } from "../scripts/native-builtins.mjs";
-import { combine, partition, verifyPromise } from "../scripts/ci-test262.mjs";
+import {
+    combine,
+    partition,
+    partitionFiltered,
+    verifyPromise,
+} from "../scripts/ci-test262.mjs";
 import { loadSuites, suiteTests, testNames } from "../scripts/run-suite.mjs";
+
+test("filtered Promise lanes partition after selection and keep Promise.any separate", () => {
+    const files = ["a", "b", "c", "d", "e", "f"];
+    const group = "built-ins/Promise";
+    const promise = { TEST262_PROMISE_PART: "2" };
+    const typed = { TEST262_TYPEDARRAY_PART: "1" };
+    assert.deepEqual(partitionFiltered(files, group, promise).paths, [
+        "b",
+        "e",
+    ]);
+    assert.deepEqual(
+        partitionFiltered(files, "built-ins/TypedArray", typed).paths,
+        ["a", "d"],
+    );
+    assert.deepEqual(partitionFiltered(files, group + "/any", {}), {
+        paths: files,
+    });
+    assert.throws(
+        () => partitionFiltered(files, group + "/any", promise),
+        /main Promise/,
+    );
+    assert.throws(
+        () => partitionFiltered(files, group, { ...promise, ...typed }),
+        /main Promise/,
+    );
+});
 
 function workflow(name) {
     return readFileSync(

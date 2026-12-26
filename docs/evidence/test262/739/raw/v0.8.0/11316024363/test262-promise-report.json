@@ -1,0 +1,4262 @@
+{
+  "date": "2026-10-04T22:01:12.966Z",
+  "revision": "7ab7fafa0003f73fc85c1b95d88094d33f7eb8bd",
+  "target": "win32-x64",
+  "group": "built-ins/Promise",
+  "pathFilter": "",
+  "excludePathFilters": [
+    "built-ins/Promise/any/",
+    "built-ins/Promise/allKeyed/",
+    "built-ins/Promise/allSettledKeyed/",
+    "built-ins/Promise/try/",
+    "built-ins/Promise/withResolvers/",
+    "ctx-non-ctor.js",
+    "proto-from-ctor-realm.js"
+  ],
+  "excludeFeatures": [],
+  "directOnly": false,
+  "runAsync": true,
+  "runtimeTimeout": 120000,
+  "jobs": 4,
+  "counts": {
+    "pass": 522,
+    "fail": 0,
+    "skip": 0
+  },
+  "results": [
+    {
+      "path": "built-ins/Promise/Symbol.species/length.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Promise/Symbol.species/prop-desc.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Promise/Symbol.species/return-value.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Promise/Symbol.species/symbol-species-name.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Promise/Symbol.species/symbol-species.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Promise/all/S25.4.4.1_A1.1_T1.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Promise/all/S25.4.4.1_A2.1_T1.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Promise/all/S25.4.4.1_A2.2_T1.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/all/S25.4.4.1_A2.3_T1.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/all/S25.4.4.1_A2.3_T2.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/all/S25.4.4.1_A2.3_T3.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/all/S25.4.4.1_A3.1_T1.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/all/S25.4.4.1_A3.1_T2.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/all/S25.4.4.1_A3.1_T3.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/all/S25.4.4.1_A4.1_T1.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Promise/all/S25.4.4.1_A5.1_T1.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/all/S25.4.4.1_A7.1_T1.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/all/S25.4.4.1_A7.2_T1.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/all/S25.4.4.1_A8.1_T1.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/all/S25.4.4.1_A8.2_T1.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/all/S25.4.4.1_A8.2_T2.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/all/call-resolve-element-after-return.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Promise/all/call-resolve-element-items.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Promise/all/call-resolve-element.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Promise/all/capability-executor-called-twice.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Promise/all/capability-executor-not-callable.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Promise/all/capability-resolve-throws-no-close.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Promise/all/capability-resolve-throws-reject.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/all/ctx-ctor-throws.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Promise/all/ctx-ctor.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Promise/all/ctx-non-object.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Promise/all/does-not-invoke-array-setters.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/all/invoke-resolve-error-close.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Promise/all/invoke-resolve-error-reject.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/all/invoke-resolve-get-error-reject.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/all/invoke-resolve-get-error.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/all/invoke-resolve-get-once-multiple-calls.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Promise/all/invoke-resolve-get-once-no-calls.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Promise/all/invoke-resolve-on-promises-every-iteration-of-custom.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/all/invoke-resolve-on-promises-every-iteration-of-promise.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/all/invoke-resolve-on-values-every-iteration-of-promise.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/all/invoke-resolve-return.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Promise/all/invoke-resolve.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Promise/all/invoke-then-error-close.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Promise/all/invoke-then-error-reject.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/all/invoke-then-get-error-close.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Promise/all/invoke-then-get-error-reject.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/all/invoke-then.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Promise/all/iter-arg-is-false-reject.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/all/iter-arg-is-null-reject.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/all/iter-arg-is-number-reject.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/all/iter-arg-is-string-resolve.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/all/iter-arg-is-symbol-reject.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/all/iter-arg-is-true-reject.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/all/iter-arg-is-undefined-reject.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/all/iter-assigned-false-reject.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/all/iter-assigned-null-reject.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/all/iter-assigned-number-reject.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/all/iter-assigned-string-reject.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/all/iter-assigned-symbol-reject.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/all/iter-assigned-true-reject.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/all/iter-assigned-undefined-reject.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/all/iter-next-val-err-no-close.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Promise/all/iter-next-val-err-reject.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/all/iter-returns-false-reject.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/all/iter-returns-null-reject.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/all/iter-returns-number-reject.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/all/iter-returns-string-reject.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/all/iter-returns-symbol-reject.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/all/iter-returns-true-reject.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/all/iter-returns-undefined-reject.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/all/iter-step-err-no-close.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Promise/all/iter-step-err-reject.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/all/length.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Promise/all/name.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Promise/all/new-resolve-function.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Promise/all/not-a-constructor.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Promise/all/prop-desc.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Promise/all/reject-deferred.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/all/reject-ignored-deferred.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/all/reject-ignored-immed.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/all/reject-immed.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/all/resolve-before-loop-exit-from-same.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Promise/all/resolve-before-loop-exit.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Promise/all/resolve-element-function-extensible.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Promise/all/resolve-element-function-length.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Promise/all/resolve-element-function-name.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Promise/all/resolve-element-function-nonconstructor.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Promise/all/resolve-element-function-property-order.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Promise/all/resolve-element-function-prototype.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Promise/all/resolve-from-same-thenable.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Promise/all/resolve-ignores-late-rejection-deferred.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/all/resolve-ignores-late-rejection.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/all/resolve-non-callable.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/all/resolve-non-thenable.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/all/resolve-not-callable-reject-with-typeerror.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/all/resolve-poisoned-then.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/all/resolve-thenable.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/all/resolve-throws-iterator-return-is-not-callable.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Promise/all/resolve-throws-iterator-return-null-or-undefined.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Promise/all/same-reject-function.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Promise/all/species-get-error.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Promise/allSettled/call-resolve-element-after-return.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Promise/allSettled/call-resolve-element-items.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Promise/allSettled/call-resolve-element.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Promise/allSettled/capability-executor-called-twice.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Promise/allSettled/capability-executor-not-callable.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Promise/allSettled/capability-resolve-throws-no-close.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Promise/allSettled/capability-resolve-throws-reject.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/allSettled/ctx-ctor-throws.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Promise/allSettled/ctx-ctor.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Promise/allSettled/ctx-non-object.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Promise/allSettled/does-not-invoke-array-setters.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/allSettled/invoke-resolve-error-close.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Promise/allSettled/invoke-resolve-error-reject.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/allSettled/invoke-resolve-get-error-reject.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/allSettled/invoke-resolve-get-error.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/allSettled/invoke-resolve-get-once-multiple-calls.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Promise/allSettled/invoke-resolve-get-once-no-calls.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Promise/allSettled/invoke-resolve-on-promises-every-iteration-of-custom.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/allSettled/invoke-resolve-on-promises-every-iteration-of-promise.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/allSettled/invoke-resolve-on-values-every-iteration-of-promise.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/allSettled/invoke-resolve-return.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Promise/allSettled/invoke-resolve.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Promise/allSettled/invoke-then-error-close.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Promise/allSettled/invoke-then-error-reject.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/allSettled/invoke-then-get-error-close.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Promise/allSettled/invoke-then-get-error-reject.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/allSettled/invoke-then.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Promise/allSettled/is-function.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Promise/allSettled/iter-arg-is-false-reject.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/allSettled/iter-arg-is-null-reject.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/allSettled/iter-arg-is-number-reject.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/allSettled/iter-arg-is-poisoned.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/allSettled/iter-arg-is-string-resolve.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/allSettled/iter-arg-is-symbol-reject.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/allSettled/iter-arg-is-true-reject.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/allSettled/iter-arg-is-undefined-reject.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/allSettled/iter-assigned-false-reject.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/allSettled/iter-assigned-null-reject.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/allSettled/iter-assigned-number-reject.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/allSettled/iter-assigned-string-reject.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/allSettled/iter-assigned-symbol-reject.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/allSettled/iter-assigned-true-reject.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/allSettled/iter-assigned-undefined-reject.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/allSettled/iter-next-err-reject.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/allSettled/iter-next-val-err-no-close.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Promise/allSettled/iter-next-val-err-reject.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/allSettled/iter-returns-false-reject.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/allSettled/iter-returns-null-reject.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/allSettled/iter-returns-number-reject.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/allSettled/iter-returns-string-reject.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/allSettled/iter-returns-symbol-reject.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/allSettled/iter-returns-true-reject.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/allSettled/iter-returns-undefined-reject.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/allSettled/iter-step-err-no-close.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Promise/allSettled/iter-step-err-reject.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/allSettled/length.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Promise/allSettled/name.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Promise/allSettled/new-reject-function.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Promise/allSettled/new-resolve-function.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Promise/allSettled/not-a-constructor.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Promise/allSettled/prop-desc.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Promise/allSettled/reject-deferred.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/allSettled/reject-element-function-extensible.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Promise/allSettled/reject-element-function-length.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Promise/allSettled/reject-element-function-multiple-calls.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Promise/allSettled/reject-element-function-name.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Promise/allSettled/reject-element-function-nonconstructor.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Promise/allSettled/reject-element-function-property-order.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Promise/allSettled/reject-element-function-prototype.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Promise/allSettled/reject-ignored-deferred.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/allSettled/reject-ignored-immed.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/allSettled/reject-immed.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/allSettled/resolve-before-loop-exit-from-same.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Promise/allSettled/resolve-before-loop-exit.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Promise/allSettled/resolve-element-function-extensible.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Promise/allSettled/resolve-element-function-length.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Promise/allSettled/resolve-element-function-name.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Promise/allSettled/resolve-element-function-nonconstructor.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Promise/allSettled/resolve-element-function-property-order.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Promise/allSettled/resolve-element-function-prototype.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Promise/allSettled/resolve-from-same-thenable.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Promise/allSettled/resolve-ignores-late-rejection-deferred.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/allSettled/resolve-ignores-late-rejection.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/allSettled/resolve-non-callable.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/allSettled/resolve-non-thenable.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/allSettled/resolve-not-callable-reject-with-typeerror.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/allSettled/resolve-poisoned-then.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/allSettled/resolve-thenable.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/allSettled/resolve-throws-iterator-return-is-not-callable.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Promise/allSettled/resolve-throws-iterator-return-null-or-undefined.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Promise/allSettled/resolved-all-fulfilled.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/allSettled/resolved-all-mixed.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/allSettled/resolved-all-rejected.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/allSettled/resolved-immed.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/allSettled/resolved-sequence-extra-ticks.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/allSettled/resolved-sequence-mixed.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/allSettled/resolved-sequence-with-rejections.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/allSettled/resolved-sequence.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/allSettled/resolved-then-catch-finally.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/allSettled/resolves-empty-array.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/allSettled/resolves-to-array.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/allSettled/returns-promise.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Promise/allSettled/species-get-error.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Promise/constructor.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Promise/create-resolving-functions-reject.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/create-resolving-functions-resolve.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/exception-after-resolve-in-executor.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/exception-after-resolve-in-thenable-job.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/exec-args.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Promise/executor-call-context-sloppy.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Promise/executor-call-context-strict.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Promise/executor-function-extensible.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Promise/executor-function-length.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Promise/executor-function-name.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Promise/executor-function-not-a-constructor.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Promise/executor-function-property-order.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Promise/executor-function-prototype.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Promise/executor-not-callable.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Promise/get-prototype-abrupt-executor-not-callable.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Promise/get-prototype-abrupt.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Promise/is-a-constructor.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Promise/length.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Promise/name.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Promise/promise.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Promise/property-order.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Promise/prototype/S25.4.4.2_A1.1_T1.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Promise/prototype/S25.4.5_A3.1_T1.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Promise/prototype/Symbol.toStringTag.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Promise/prototype/catch/S25.4.5.1_A1.1_T1.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Promise/prototype/catch/S25.4.5.1_A2.1_T1.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Promise/prototype/catch/S25.4.5.1_A3.1_T1.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/prototype/catch/S25.4.5.1_A3.1_T2.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/prototype/catch/invokes-then.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Promise/prototype/catch/length.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Promise/prototype/catch/name.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Promise/prototype/catch/not-a-constructor.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Promise/prototype/catch/prop-desc.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Promise/prototype/catch/this-value-non-object.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Promise/prototype/catch/this-value-obj-coercible.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Promise/prototype/catch/this-value-then-not-callable.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Promise/prototype/catch/this-value-then-poisoned.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Promise/prototype/catch/this-value-then-throws.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Promise/prototype/finally/invokes-then-with-function.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Promise/prototype/finally/invokes-then-with-non-function.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Promise/prototype/finally/is-a-function.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Promise/prototype/finally/is-a-method.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Promise/prototype/finally/length.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Promise/prototype/finally/name.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Promise/prototype/finally/not-a-constructor.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Promise/prototype/finally/prop-desc.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Promise/prototype/finally/rejected-observable-then-calls-PromiseResolve.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/prototype/finally/rejected-observable-then-calls-argument.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/prototype/finally/rejected-observable-then-calls.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/prototype/finally/rejection-reason-no-fulfill.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/prototype/finally/rejection-reason-override-with-throw.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/prototype/finally/resolution-value-no-override.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/prototype/finally/resolved-observable-then-calls-PromiseResolve.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/prototype/finally/resolved-observable-then-calls-argument.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/prototype/finally/resolved-observable-then-calls.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/prototype/finally/species-constructor-throws.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Promise/prototype/finally/species-constructor.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/prototype/finally/subclass-reject-count.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/prototype/finally/subclass-resolve-count.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/prototype/finally/subclass-species-constructor-reject-count.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Promise/prototype/finally/subclass-species-constructor-resolve-count.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Promise/prototype/finally/this-value-non-object.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Promise/prototype/finally/this-value-proxy.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Promise/prototype/finally/this-value-then-not-callable.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Promise/prototype/finally/this-value-then-poisoned.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Promise/prototype/finally/this-value-then-throws.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Promise/prototype/finally/this-value-thenable.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Promise/prototype/no-promise-state.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Promise/prototype/prop-desc.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Promise/prototype/proto.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Promise/prototype/then/S25.4.4_A1.1_T1.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/prototype/then/S25.4.4_A2.1_T1.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/prototype/then/S25.4.4_A2.1_T2.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/prototype/then/S25.4.4_A2.1_T3.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/prototype/then/S25.4.5.3_A1.1_T1.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Promise/prototype/then/S25.4.5.3_A1.1_T2.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Promise/prototype/then/S25.4.5.3_A2.1_T1.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Promise/prototype/then/S25.4.5.3_A2.1_T2.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Promise/prototype/then/S25.4.5.3_A4.1_T1.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/prototype/then/S25.4.5.3_A4.1_T2.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/prototype/then/S25.4.5.3_A4.2_T1.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/prototype/then/S25.4.5.3_A4.2_T2.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/prototype/then/S25.4.5.3_A5.1_T1.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/prototype/then/S25.4.5.3_A5.2_T1.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/prototype/then/S25.4.5.3_A5.3_T1.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/prototype/then/capability-executor-called-twice.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Promise/prototype/then/capability-executor-not-callable.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Promise/prototype/then/context-check-on-entry.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Promise/prototype/then/ctor-access-count.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/prototype/then/ctor-custom.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Promise/prototype/then/ctor-null.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Promise/prototype/then/ctor-poisoned.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Promise/prototype/then/ctor-throws.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Promise/prototype/then/ctor-undef.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Promise/prototype/then/deferred-is-resolved-value.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/prototype/then/length.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Promise/prototype/then/name.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Promise/prototype/then/not-a-constructor.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Promise/prototype/then/prfm-fulfilled.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/prototype/then/prfm-pending-fulfulled.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/prototype/then/prfm-pending-rejected.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/prototype/then/prfm-rejected.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/prototype/then/prop-desc.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Promise/prototype/then/reject-pending-fulfilled.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/prototype/then/reject-pending-rejected.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/prototype/then/reject-settled-fulfilled.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/prototype/then/reject-settled-rejected.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/prototype/then/resolve-pending-fulfilled-non-obj.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/prototype/then/resolve-pending-fulfilled-non-thenable.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/prototype/then/resolve-pending-fulfilled-poisoned-then.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/prototype/then/resolve-pending-fulfilled-prms-cstm-then.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/prototype/then/resolve-pending-fulfilled-self.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/prototype/then/resolve-pending-fulfilled-thenable.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/prototype/then/resolve-pending-rejected-non-obj.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/prototype/then/resolve-pending-rejected-non-thenable.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/prototype/then/resolve-pending-rejected-poisoned-then.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/prototype/then/resolve-pending-rejected-prms-cstm-then.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/prototype/then/resolve-pending-rejected-self.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/prototype/then/resolve-pending-rejected-thenable.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/prototype/then/resolve-settled-fulfilled-non-obj.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/prototype/then/resolve-settled-fulfilled-non-thenable.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/prototype/then/resolve-settled-fulfilled-poisoned-then.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/prototype/then/resolve-settled-fulfilled-prms-cstm-then.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/prototype/then/resolve-settled-fulfilled-self.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/prototype/then/resolve-settled-fulfilled-thenable.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/prototype/then/resolve-settled-rejected-non-obj.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/prototype/then/resolve-settled-rejected-non-thenable.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/prototype/then/resolve-settled-rejected-poisoned-then.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/prototype/then/resolve-settled-rejected-prms-cstm-then.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/prototype/then/resolve-settled-rejected-self.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/prototype/then/resolve-settled-rejected-thenable.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/prototype/then/rxn-handler-fulfilled-invoke-nonstrict.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/prototype/then/rxn-handler-fulfilled-invoke-strict.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/prototype/then/rxn-handler-fulfilled-next-abrupt.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/prototype/then/rxn-handler-fulfilled-next.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/prototype/then/rxn-handler-fulfilled-return-abrupt.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/prototype/then/rxn-handler-fulfilled-return-normal.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/prototype/then/rxn-handler-identity.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/prototype/then/rxn-handler-rejected-invoke-nonstrict.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/prototype/then/rxn-handler-rejected-invoke-strict.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/prototype/then/rxn-handler-rejected-next-abrupt.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/prototype/then/rxn-handler-rejected-next.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/prototype/then/rxn-handler-rejected-return-abrupt.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/prototype/then/rxn-handler-rejected-return-normal.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/prototype/then/rxn-handler-thrower.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/race/S25.4.4.3_A1.1_T1.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Promise/race/S25.4.4.3_A2.1_T1.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Promise/race/S25.4.4.3_A2.2_T1.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/race/S25.4.4.3_A2.2_T2.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/race/S25.4.4.3_A2.2_T3.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/race/S25.4.4.3_A3.1_T1.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Promise/race/S25.4.4.3_A3.1_T2.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Promise/race/S25.4.4.3_A4.1_T1.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/race/S25.4.4.3_A4.1_T2.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/race/S25.4.4.3_A5.1_T1.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/race/S25.4.4.3_A6.1_T1.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/race/S25.4.4.3_A6.2_T1.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/race/S25.4.4.3_A7.1_T1.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/race/S25.4.4.3_A7.1_T2.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/race/S25.4.4.3_A7.1_T3.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/race/S25.4.4.3_A7.2_T1.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/race/S25.4.4.3_A7.3_T1.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/race/S25.4.4.3_A7.3_T2.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/race/capability-executor-called-twice.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Promise/race/capability-executor-not-callable.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Promise/race/ctx-ctor-throws.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Promise/race/ctx-ctor.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Promise/race/ctx-non-object.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Promise/race/invoke-resolve-error-close.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Promise/race/invoke-resolve-error-reject.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/race/invoke-resolve-get-error-reject.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/race/invoke-resolve-get-error.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/race/invoke-resolve-get-once-multiple-calls.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Promise/race/invoke-resolve-get-once-no-calls.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Promise/race/invoke-resolve-on-promises-every-iteration-of-custom.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/race/invoke-resolve-on-promises-every-iteration-of-promise.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/race/invoke-resolve-on-values-every-iteration-of-promise.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/race/invoke-resolve-return.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Promise/race/invoke-resolve.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Promise/race/invoke-then-error-close.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Promise/race/invoke-then-error-reject.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/race/invoke-then-get-error-close.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Promise/race/invoke-then-get-error-reject.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/race/invoke-then.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Promise/race/iter-arg-is-false-reject.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/race/iter-arg-is-null-reject.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/race/iter-arg-is-number-reject.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/race/iter-arg-is-string-resolve.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/race/iter-arg-is-symbol-reject.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/race/iter-arg-is-true-reject.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/race/iter-arg-is-undefined-reject.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/race/iter-assigned-false-reject.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/race/iter-assigned-null-reject.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/race/iter-assigned-number-reject.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/race/iter-assigned-string-reject.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/race/iter-assigned-symbol-reject.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/race/iter-assigned-true-reject.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/race/iter-assigned-undefined-reject.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/race/iter-next-val-err-no-close.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Promise/race/iter-next-val-err-reject.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/race/iter-returns-false-reject.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/race/iter-returns-null-reject.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/race/iter-returns-number-reject.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/race/iter-returns-string-reject.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/race/iter-returns-symbol-reject.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/race/iter-returns-true-reject.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/race/iter-returns-undefined-reject.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/race/iter-step-err-no-close.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Promise/race/iter-step-err-reject.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/race/length.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Promise/race/name.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Promise/race/not-a-constructor.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Promise/race/prop-desc.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Promise/race/reject-deferred.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/race/reject-from-same-thenable.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Promise/race/reject-ignored-deferred.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/race/reject-ignored-immed.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/race/reject-immed.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/race/resolve-from-same-thenable.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Promise/race/resolve-ignores-late-rejection-deferred.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/race/resolve-ignores-late-rejection.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/race/resolve-non-callable.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/race/resolve-non-obj.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/race/resolve-non-thenable.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/race/resolve-poisoned-then.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/race/resolve-prms-cstm-then.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/race/resolve-self.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/race/resolve-thenable.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/race/resolve-throws-iterator-return-is-not-callable.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Promise/race/resolve-throws-iterator-return-null-or-undefined.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Promise/race/resolved-sequence-extra-ticks.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/race/resolved-sequence-mixed.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/race/resolved-sequence-with-rejections.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/race/resolved-sequence.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/race/resolved-then-catch-finally.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/race/same-reject-function.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Promise/race/same-resolve-function.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Promise/race/species-get-error.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Promise/reject-function-extensible.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Promise/reject-function-length.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Promise/reject-function-name.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Promise/reject-function-nonconstructor.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Promise/reject-function-property-order.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Promise/reject-function-prototype.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Promise/reject-ignored-via-abrupt.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/reject-ignored-via-fn-deferred.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/reject-ignored-via-fn-immed.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/reject-via-abrupt-queue.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/reject-via-abrupt.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/reject-via-fn-deferred-queue.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/reject-via-fn-deferred.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/reject-via-fn-immed-queue.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/reject-via-fn-immed.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/reject/S25.4.4.4_A1.1_T1.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Promise/reject/S25.4.4.4_A2.1_T1.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/reject/S25.4.4.4_A3.1_T1.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Promise/reject/capability-executor-called-twice.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Promise/reject/capability-executor-not-callable.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Promise/reject/capability-invocation-error.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Promise/reject/capability-invocation.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Promise/reject/ctx-ctor-throws.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Promise/reject/ctx-ctor.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Promise/reject/ctx-non-object.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Promise/reject/length.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Promise/reject/name.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Promise/reject/not-a-constructor.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Promise/reject/prop-desc.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Promise/resolve-function-extensible.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Promise/resolve-function-length.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Promise/resolve-function-name.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Promise/resolve-function-nonconstructor.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Promise/resolve-function-property-order.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Promise/resolve-function-prototype.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Promise/resolve-ignored-via-fn-deferred.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/resolve-ignored-via-fn-immed.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/resolve-non-obj-deferred.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/resolve-non-obj-immed.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/resolve-non-thenable-deferred.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/resolve-non-thenable-immed.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/resolve-poisoned-then-deferred.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/resolve-poisoned-then-immed.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/resolve-prms-cstm-then-deferred.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/resolve-prms-cstm-then-immed.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/resolve-self.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/resolve-thenable-deferred.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/resolve-thenable-immed.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/resolve/S25.4.4.5_A1.1_T1.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Promise/resolve/S25.4.4.5_A2.1_T1.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Promise/resolve/S25.4.4.5_A2.2_T1.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/resolve/S25.4.4.5_A2.3_T1.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/resolve/S25.4.4.5_A3.1_T1.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/resolve/S25.4.4.5_A4.1_T1.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/resolve/S25.Promise_resolve_foreign_thenable_1.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/resolve/S25.Promise_resolve_foreign_thenable_2.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/resolve/arg-non-thenable.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/resolve/arg-poisoned-then.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/resolve/arg-uniq-ctor.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Promise/resolve/capability-executor-called-twice.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Promise/resolve/capability-executor-not-callable.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Promise/resolve/capability-invocation-error.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Promise/resolve/context-non-object-with-promise.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Promise/resolve/ctx-ctor-throws.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Promise/resolve/ctx-ctor.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Promise/resolve/ctx-non-object.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Promise/resolve/length.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Promise/resolve/name.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Promise/resolve/not-a-constructor.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Promise/resolve/prop-desc.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Promise/resolve/resolve-from-promise-capability.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Promise/resolve/resolve-non-obj.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/resolve/resolve-non-thenable.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/resolve/resolve-poisoned-then.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/resolve/resolve-prms-cstm-then.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Promise/resolve/resolve-self.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/resolve/resolve-thenable.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": "",
+      "completions": 1,
+      "stdout": "Test262:AsyncTestComplete\n"
+    },
+    {
+      "path": "built-ins/Promise/undefined-newtarget.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    }
+  ]
+}

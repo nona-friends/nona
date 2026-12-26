@@ -1,0 +1,444 @@
+{
+  "date": "2026-10-04T22:01:08.201Z",
+  "revision": "7ab7fafa0003f73fc85c1b95d88094d33f7eb8bd",
+  "target": "win32-x64",
+  "group": "built-ins/SharedArrayBuffer",
+  "pathFilter": "",
+  "excludePathFilters": [
+    "/prototype/grow/",
+    "/prototype/growable/",
+    "/prototype/maxByteLength/",
+    "options-maxbytelength-",
+    "options-non-object.js",
+    "proto-from-ctor-realm.js"
+  ],
+  "excludeFeatures": [
+    "growable-sharedarraybuffer",
+    "resizable-arraybuffer",
+    "immutable-arraybuffer"
+  ],
+  "directOnly": false,
+  "runAsync": false,
+  "runtimeTimeout": 120000,
+  "jobs": 4,
+  "counts": {
+    "pass": 59,
+    "fail": 0,
+    "skip": 0
+  },
+  "results": [
+    {
+      "path": "built-ins/SharedArrayBuffer/allocation-limit.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/SharedArrayBuffer/data-allocation-after-object-creation.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/SharedArrayBuffer/init-zero.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/SharedArrayBuffer/is-a-constructor.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/SharedArrayBuffer/length-is-absent.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/SharedArrayBuffer/length-is-too-large-throws.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/SharedArrayBuffer/length.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/SharedArrayBuffer/negative-length-throws.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/SharedArrayBuffer/newtarget-prototype-is-not-object.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/SharedArrayBuffer/prototype-from-newtarget.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/SharedArrayBuffer/prototype/Symbol.toStringTag.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/SharedArrayBuffer/prototype/byteLength/invoked-as-accessor.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/SharedArrayBuffer/prototype/byteLength/invoked-as-func.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/SharedArrayBuffer/prototype/byteLength/length.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/SharedArrayBuffer/prototype/byteLength/name.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/SharedArrayBuffer/prototype/byteLength/prop-desc.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/SharedArrayBuffer/prototype/byteLength/return-bytelength.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/SharedArrayBuffer/prototype/byteLength/this-has-no-typedarrayname-internal.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/SharedArrayBuffer/prototype/byteLength/this-is-arraybuffer.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/SharedArrayBuffer/prototype/byteLength/this-is-not-object.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/SharedArrayBuffer/prototype/constructor.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/SharedArrayBuffer/prototype/prop-desc.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/SharedArrayBuffer/prototype/slice/context-is-not-arraybuffer-object.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/SharedArrayBuffer/prototype/slice/context-is-not-object.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/SharedArrayBuffer/prototype/slice/descriptor.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/SharedArrayBuffer/prototype/slice/end-default-if-absent.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/SharedArrayBuffer/prototype/slice/end-default-if-undefined.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/SharedArrayBuffer/prototype/slice/end-exceeds-length.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/SharedArrayBuffer/prototype/slice/extensible.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/SharedArrayBuffer/prototype/slice/length.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/SharedArrayBuffer/prototype/slice/name.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/SharedArrayBuffer/prototype/slice/negative-end.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/SharedArrayBuffer/prototype/slice/negative-start.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/SharedArrayBuffer/prototype/slice/nonconstructor.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/SharedArrayBuffer/prototype/slice/not-a-constructor.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/SharedArrayBuffer/prototype/slice/number-conversion.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/SharedArrayBuffer/prototype/slice/species-constructor-is-not-object.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/SharedArrayBuffer/prototype/slice/species-constructor-is-undefined.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/SharedArrayBuffer/prototype/slice/species-is-not-constructor.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/SharedArrayBuffer/prototype/slice/species-is-not-object.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/SharedArrayBuffer/prototype/slice/species-is-null.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/SharedArrayBuffer/prototype/slice/species-is-undefined.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/SharedArrayBuffer/prototype/slice/species-returns-larger-arraybuffer.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/SharedArrayBuffer/prototype/slice/species-returns-not-arraybuffer.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/SharedArrayBuffer/prototype/slice/species-returns-same-arraybuffer.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/SharedArrayBuffer/prototype/slice/species-returns-smaller-arraybuffer.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/SharedArrayBuffer/prototype/slice/species.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/SharedArrayBuffer/prototype/slice/start-default-if-absent.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/SharedArrayBuffer/prototype/slice/start-default-if-undefined.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/SharedArrayBuffer/prototype/slice/start-exceeds-end.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/SharedArrayBuffer/prototype/slice/start-exceeds-length.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/SharedArrayBuffer/prototype/slice/this-is-arraybuffer.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/SharedArrayBuffer/prototype/slice/tointeger-conversion-end.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/SharedArrayBuffer/prototype/slice/tointeger-conversion-start.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/SharedArrayBuffer/return-abrupt-from-length-symbol.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/SharedArrayBuffer/return-abrupt-from-length.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/SharedArrayBuffer/toindex-length.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/SharedArrayBuffer/undefined-newtarget-throws.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/SharedArrayBuffer/zero-length.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    }
+  ]
+}

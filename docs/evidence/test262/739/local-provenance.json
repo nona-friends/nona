@@ -1,0 +1,73 @@
+{
+    "recordedAt": "2026-12-20T14:41:44.877Z",
+    "commit": "efde1bc0bc163b0a9415a40b385638f5e59c4cc4",
+    "branch": "nona/issue-739",
+    "packageVersion": "0.38.0",
+    "dedicatedAuditWorkflowPresent": false,
+    "workflowPaths": [
+        ".github/workflows/abort-timeout-investigation.yml",
+        ".github/workflows/array-pipelines.yml",
+        ".github/workflows/call-benchmark.yml",
+        ".github/workflows/cancel-closed.yml",
+        ".github/workflows/check.yml",
+        ".github/workflows/ci-metrics.yml",
+        ".github/workflows/compiler-benchmark.yml",
+        ".github/workflows/formal-verification.yml",
+        ".github/workflows/gui-bridge.yml",
+        ".github/workflows/gui-desktop.yml",
+        ".github/workflows/http-agent-retained-control.yml",
+        ".github/workflows/http-keepalive.yml",
+        ".github/workflows/http-soak-control.yml",
+        ".github/workflows/http-soak.yml",
+        ".github/workflows/issue646-gc-witness.yml",
+        ".github/workflows/issue646-profile.yml",
+        ".github/workflows/json-memory.yml",
+        ".github/workflows/native-gc-diagnosis.yml",
+        ".github/workflows/native-platforms.yml",
+        ".github/workflows/numeric-loop-validation.yml",
+        ".github/workflows/object-allocation-investigation.yml",
+        ".github/workflows/own-read-cache.yml",
+        ".github/workflows/pages.yml",
+        ".github/workflows/pr-suites.yml",
+        ".github/workflows/pr.yml",
+        ".github/workflows/process-environment-startup.yml",
+        ".github/workflows/program-corpus.yml",
+        ".github/workflows/promise-validation.yml",
+        ".github/workflows/regexp-capture-profile.yml",
+        ".github/workflows/release-benchmark.yml",
+        ".github/workflows/release.yml",
+        ".github/workflows/self-hosting.yml",
+        ".github/workflows/semantic-replay.yml"
+    ],
+    "auditToolBlobs": [
+        {
+            "path": "scripts/test262-audit.sh",
+            "blob": "9f37dff4192b7ac05cea0837c1074be2e45bd677"
+        },
+        {
+            "path": "scripts/test262-audit.ps1",
+            "blob": "575141f3039ef5254835dc1d7db4fdd496d17b68"
+        },
+        {
+            "path": "scripts/test262-summary.mjs",
+            "blob": "c79b19e8e0f1cd8e9f6556423d59197c793c4006"
+        },
+        {
+            "path": "scripts/test262-smoke.mjs",
+            "blob": "4086ae2390f8b9b2240f835f5b62811ac132d748"
+        }
+    ],
+    "recentAuditToolHistory": [
+        "770c677174723c28bfd04390463c7b1f4b1d30ff nona: #721 Establish Promise allocation baselines and scheduling regressions",
+        "0e77a279cee8e1f3a6f9c26750b815b66098dd9f Reduce hosted CI queue time and balance platform tests (#711)",
+        "453418c167b9b34cd5ff7c0f748674e79222e1cc [nona] ES2025: Float16Array, Math.f16round and DataView float16 (#356)",
+        "0c94704edfb70a67937020ebdae9cf1e409d865d [nona] ES2025: Iterator helpers (#361)",
+        "9258b68659a5529681586357c5e7d91f185644ea [nona] ES2026: Array.fromAsync (#357)",
+        "f620d6eaec75fea0093acf1e7e3910d96508913e [nona] ES2024: ArrayBuffer resize and transfer (#355)",
+        "5a2e494f293b84e7b1f00dd6c701787973680f5b Add RegExp.escape (#318) (#340)",
+        "60842aa661226cb0c45a6b85cca9e09510d590c7 [nona] ES2025: duplicate named capture groups (#341)"
+    ],
+    "issue739SubjectMatches": "",
+    "historicalTagCommit": "156192eb98a4c80851cdb89633f900c53b77c641",
+    "inspectedHeadIsApprovedCandidate": false
+}

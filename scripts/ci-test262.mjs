@@ -25,6 +25,17 @@ export function partition(paths, part, total = 3) {
     };
 }
 
+export function partitionFiltered(paths, group, env) {
+    const promisePart = env.TEST262_PROMISE_PART;
+    if (
+        promisePart &&
+        (group !== "built-ins/Promise" || env.TEST262_TYPEDARRAY_PART)
+    )
+        throw Error("Promise sharding requires the main Promise group only");
+    const part = promisePart || env.TEST262_TYPEDARRAY_PART;
+    return part ? partition(paths, Number(part)) : { paths };
+}
+
 export function combine(reports, group = "built-ins/TypedArray") {
     const [{ shard: first, ...base }] = reports;
     const { part, total, size, sha256 } = first;
