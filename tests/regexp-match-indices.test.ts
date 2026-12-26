@@ -66,6 +66,63 @@ console.log(JSON.stringify(u.indices), JSON.stringify(/(.)(.)/d.exec('\\u{1F600}
 console.log(JSON.stringify(/(?<w>x)|(?<v>y)/d.exec('y').indices.groups));
 `));
 
+test("named index pairs share identity with only their own numbered capture", () =>
+    expectOracle(String.raw`
+const m = /(?<outer>(?<inner>a))(?<missing>b)?/d.exec('a');
+const p = m.indices, g = p.groups;
+console.log(p[1] === g.outer, p[2] === g.inner, p[1] !== p[2], p[0] !== p[1]);
+p[1][0] = 7;
+console.log(g.outer[0], g.inner[0], p[0][0]);
+g.inner[1] = 9;
+console.log(p[2][1], p[1][1], p[0][1]);
+console.log(3 in p, p[3], Object.hasOwn(g, 'missing'), g.missing);
+
+const digit = /took (?<duration>\d+)ms/d.exec('took 12ms');
+console.log(digit.indices[1] === digit.indices.groups.duration);
+digit.indices[1][0] = 8;
+digit.indices.groups.duration[1] = 10;
+console.log(digit.indices.groups.duration[0], digit.indices[1][1]);
+for (const noIndices of [/(?<outer>a)/.exec('a'), /took (?<duration>\d+)ms/.exec('took 12ms')])
+  console.log('indices' in noIndices, noIndices.indices, JSON.stringify(noIndices.groups));
+`));
+
+test("named index pairs select the participating duplicate name", () =>
+    expectOracle(`
+const re = /(?<word>a)|(?<word>b)|c/d;
+for (const subject of ['a', 'b', 'c']) {
+  const p = re.exec(subject).indices, g = p.groups;
+  console.log(subject, JSON.stringify(p), Object.hasOwn(g, 'word'), g.word === p[1], g.word === p[2]);
+  if (g.word !== undefined) {
+    g.word[0] = 7;
+    console.log(JSON.stringify(p));
+    const selected = subject === 'a' ? p[1] : p[2];
+    selected[1] = 9;
+    console.log(g.word[1]);
+  } else console.log(g.word, p[1], p[2]);
+}
+`));
+
+test("named index pairs remain independent across global exec and matchAll results", () =>
+    expectOracle(String.raw`
+function check(first, next) {
+  const a = first.indices;
+  a[1][0] = 7;
+  a.groups.word[1] = 9;
+  const b = next().indices;
+  console.log(a[1] === a.groups.word, b[1] === b.groups.word);
+  console.log(a !== b, a.groups !== b.groups, a[0] !== b[0], a[1] !== b[1]);
+  console.log(a.groups.word[0], a[1][1], b[1].join('-'));
+  b.groups.word[0] = 11;
+  b[1][1] = 13;
+  console.log(b[1][0], b.groups.word[1], a[1].join('-'));
+}
+const re = /(?<word>a)/dg;
+check(re.exec('aa'), () => re.exec('aa'));
+const iter = 'aa'.matchAll(/(?<word>a)/dg);
+check(iter.next().value, () => iter.next().value);
+console.log(iter.next().done);
+`));
+
 test("a repeated d flag in a literal is a syntax error", () => {
     assert.throws(
         () => compileToIR("/a/dd;"),
