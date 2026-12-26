@@ -7,6 +7,11 @@ import { ObjectLayout as O } from "./object-layout.js";
  * resized. A growable SharedArrayBuffer keeps its current length in the 8 bytes
  * at `bytes - 16`, which every agent's object aliases; `byteLength` is this
  * agent's last observation of it and never exceeds it.
+ * Every shared store (fixed or growable) has a SharedBackingStoreLayout header
+ * immediately before `bytes`. Each wrapper owns one atomic reference. Views
+ * root their wrapper; they do not own a second backing-store reference. The
+ * last wrapper releases the raw OS allocation and its creator's byte counter.
+ * Ordinary ArrayBuffer bytes remain managed GC allocations, never HeapFree'd.
  */
 export const ArrayBufferKind = 11;
 export const SharedArrayBufferKind = 14;
@@ -18,8 +23,16 @@ export const ArrayBufferLayout = {
     maxByteLength: O.size + 24,
     size: O.size + 32,
 } as const;
-/** Bytes between a growable SharedArrayBuffer's shared length word and its data. */
-export const SharedLengthHeader = 16;
+export const SharedBackingStoreLayout = {
+    owners: 0,
+    capacity: 8,
+    byteLength: 16,
+    accounting: 24,
+    size: 32,
+} as const;
+/** Bytes between a SharedArrayBuffer's shared length word and its data. */
+export const SharedLengthHeader =
+    SharedBackingStoreLayout.size - SharedBackingStoreLayout.byteLength;
 /**
  * Typed arrays (typed-array.ts): an ordinary object followed by the view fields.
  * `fixedByteLength` is the byte length the view was created with, or -1 for a
