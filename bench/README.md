@@ -405,6 +405,22 @@ measurements in the `json-layouts` artifact and writes the comparison to the
 job summary. The report checks the runner, tooling and fixture identities
 before pairing the measurements.
 
+The workflow also compares production against the PR's exact base commit.
+This separates the branch changes from unrelated changes since step 1.
+Build the clean PR base in `work/layout-base` with the same Node version,
+`npm ci` and `npm run build`. Append `--layout-base "$LAYOUT_BASE_SHA"`
+to the candidate measurement and pass the same full SHA as the third
+argument to the report. The base compiles the candidate's uninstrumented
+program with a separate cache. It does not need the step 1 parser counters.
+
+Each fixture starts with the base, then the candidate. The order reverses
+for each successive pair of cold processes. Both builds must match Node
+and pass separate untimed round trips. The report reuses the candidate's
+production samples, checks them against `base-pairs.json` and shows both
+the ratio of throughput medians and the median of the ten paired ratios.
+`base-binary.json` records both commits and the program and base binary
+hashes. A local `--smoke` run uses one pair per layout for correctness only.
+
 ### Layout comparison on Linux x64 (2026-12-22 UTC)
 
 [Run 51115932381](https://github.com/nona-friends/nona/actions/runs/51115932381)

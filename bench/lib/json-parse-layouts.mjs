@@ -1,3 +1,4 @@
+import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import {
     appendFileSync,
@@ -117,6 +118,7 @@ function execute(cwd, name, cmd, args, env, verify) {
     const data = JSON.parse(result.stdout);
     if (
         data.verify !== verify ||
+        !Number.isFinite(data.elapsedMs) ||
         !(data.elapsedMs > 0) ||
         !Number.isFinite(data.check)
     )
@@ -129,12 +131,61 @@ function execute(cwd, name, cmd, args, env, verify) {
     };
 }
 
+export function layoutOrder(mode, run, paired) {
+    if (!paired || mode !== "production") return [mode];
+    return run % 2 ? [mode, "base"] : ["base", mode];
+}
+
+export function compareLayoutPairs(pairs, fixture, runs, smoke) {
+    assert.equal(pairs.length, runs, "Missing PR base samples");
+    for (const [i, pair] of pairs.entries()) {
+        assert.equal(pair.run, i);
+        assert.equal(pair.first, layoutOrder("production", i, true)[0]);
+        for (const row of [pair.base, pair.production]) {
+            assert.equal(row.verify, false);
+            assert.equal(row.counters, null);
+            for (const key of ["check", "bytes", "records"])
+                assert.equal(row[key], fixture[key]);
+            assert.ok(Number.isFinite(row.elapsedMs) && row.elapsedMs > 0);
+            assert.equal(
+                row.bytesPerSecond,
+                (row.bytes * 1000) / row.elapsedMs,
+            );
+            assert.ok(
+                Number.isFinite(row.bytesPerSecond) && row.bytesPerSecond > 0,
+            );
+            if (!smoke || row.peakRss !== null)
+                assert.ok(Number.isFinite(row.peakRss) && row.peakRss > 0);
+        }
+    }
+    function stats(mode) {
+        const rates = pairs.map((p) => p[mode].bytesPerSecond);
+        const rss = pairs.map((p) => p[mode].peakRss);
+        return {
+            medianBytesPerSecond: median(rates),
+            medianPeakRss: rss.every((x) => x === null) ? null : median(rss),
+            min: Math.min(...rates),
+            max: Math.max(...rates),
+        };
+    }
+    return {
+        base: stats("base"),
+        production: stats("production"),
+        medianRatio: median(
+            pairs.map(
+                (p) => p.production.bytesPerSecond / p.base.bytesPerSecond,
+            ),
+        ),
+    };
+}
+
 export function measureLayouts({
     out,
     smoke,
     runs,
     save,
     build,
+    layoutBase,
     productionEnv,
     memoryDiagnosticFields,
     jsonParseDiagnosticFields,
@@ -143,13 +194,11 @@ export function measureLayouts({
         binaries = {},
         summary = [],
         samples = [];
+    const suffix = process.platform === "win32" ? ".exe" : ".bin";
     for (const mode of ["production", "diagnostic"]) {
         const diagnostic = mode === "diagnostic";
         const input = join(out, mode + ".mjs");
-        const binary = join(
-            out,
-            mode + (process.platform === "win32" ? ".exe" : ".bin"),
-        );
+        const binary = join(out, mode + suffix);
         const source = program(
             diagnostic,
             memoryDiagnosticFields,
@@ -164,6 +213,18 @@ export function measureLayouts({
         };
     }
     save("binaries.json", binaries);
+    const baseBinary = join(out, "base" + suffix);
+    const pairs = {};
+    if (layoutBase) {
+        const input = join(out, "production.mjs");
+        layoutBase.build(input, baseBinary);
+        save("base-binary.json", {
+            commit: layoutBase.commit,
+            candidate: layoutBase.candidate,
+            sourceSha256: sha256(readFileSync(input)),
+            binarySha256: sha256(readFileSync(baseBinary)),
+        });
+    }
     for (const [layout, variants] of [
         ["homogeneous", 1],
         ["alternating", 2],
@@ -192,24 +253,35 @@ export function measureLayouts({
             save("fixtures.json", fixtures);
             for (const [mode, { binary }] of Object.entries(binaries)) {
                 const rows = [];
+                const paired = !!layoutBase && mode === "production";
+                if (paired) pairs[id] = [];
                 for (let i = 0; i <= runs; i++) {
                     const verify = i === runs;
-                    const data = execute(
-                        cwd,
-                        mode + "-" + (verify ? "verify" : i),
-                        binary,
-                        [],
-                        productionEnv,
-                        verify,
-                    );
-                    if (
-                        data.check !== oracle.check ||
-                        data.records !== oracle.records ||
-                        data.bytes !== oracle.bytes
-                    )
-                        throw new Error(
-                            "Parse result differs from Node for " + id,
+                    const order = layoutOrder(mode, i, paired);
+                    const results = {};
+                    for (const name of order) {
+                        const row = execute(
+                            cwd,
+                            name + "-" + (verify ? "verify" : i),
+                            name === "base" ? baseBinary : binary,
+                            [],
+                            productionEnv,
+                            verify,
                         );
+                        if (
+                            row.check !== oracle.check ||
+                            row.records !== oracle.records ||
+                            row.bytes !== oracle.bytes
+                        )
+                            throw new Error(
+                                "Parse result differs from Node for " +
+                                    id +
+                                    " " +
+                                    name,
+                            );
+                        results[name] = row;
+                    }
+                    const data = results[mode];
                     if (
                         mode === "diagnostic" &&
                         (!(data.counters.managedAllocations > 0) ||
@@ -220,6 +292,10 @@ export function measureLayouts({
                     )
                         throw new Error("Invalid diagnostic counters");
                     if (verify) continue;
+                    if (paired) {
+                        pairs[id].push({ run: i, first: order[0], ...results });
+                        save("base-pairs.json", pairs);
+                    }
                     rows.push(data);
                     samples.push({ id, mode, run: i, ...data });
                     save("samples.json", samples);

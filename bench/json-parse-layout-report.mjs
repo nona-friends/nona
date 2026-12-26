@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { validateRunIdentity } from "./lib/json-memory-report.mjs";
+import { compareLayoutPairs } from "./lib/json-parse-layouts.mjs";
 
 function load(directory) {
     const read = (name) =>
@@ -95,5 +96,63 @@ for (const mode of ["production", "diagnostic"]) {
             }
         }
         console.log(cells.join(" | "));
+    }
+}
+
+const expectedBase = process.argv[4];
+if (expectedBase !== undefined) {
+    const read = (file) =>
+        JSON.parse(readFileSync(join(process.argv[3], file + ".json"), "utf8"));
+    const base = read("base-binary");
+    const candidate = read("binaries").production;
+    const pairs = read("base-pairs");
+    const production = read("samples").filter((s) => s.mode === "production");
+    assert.match(expectedBase, /^[0-9a-f]{40}$/);
+    assert.equal(base.commit, expectedBase);
+    assert.notEqual(base.commit, after.identity.commit);
+    assert.equal(base.candidate, after.identity.commit);
+    assert.equal(base.sourceSha256, candidate.sourceSha256);
+    assert.deepEqual(Object.keys(pairs), Object.keys(after.fixtures));
+    const { runs, smoke } = after.identity;
+    assert.equal(production.length, Object.keys(pairs).length * runs);
+    console.log(
+        "\n### Production against the PR base" +
+            (smoke ? " (smoke only)" : "") +
+            "\n",
+    );
+    console.log(
+        `${samples} per build. PR base ${base.commit} → candidate ${revision(after)}. The first build alternates between pairs. The last column takes the median of the individual throughput ratios.\n`,
+    );
+    console.log(
+        "Layout and target bytes | MB/s | Peak RSS (MiB) | Min–max MB/s | Paired ratio",
+    );
+    console.log("--- | --- | --- | --- | ---");
+    const range = (x) =>
+        (x.min / 1e6).toFixed(2) + "–" + (x.max / 1e6).toFixed(2);
+    for (const [id, rows] of Object.entries(pairs)) {
+        const {
+            base: a,
+            production: b,
+            medianRatio,
+        } = compareLayoutPairs(rows, after.fixtures[id], runs, smoke);
+        assert.deepEqual(
+            production.filter((s) => s.id === id),
+            rows.map(({ run, production }) => ({
+                id,
+                mode: "production",
+                run,
+                ...production,
+            })),
+            "Candidate samples differ between reports",
+        );
+        console.log(
+            [
+                id,
+                pair(a.medianBytesPerSecond, b.medianBytesPerSecond, 1e6),
+                pair(a.medianPeakRss, b.medianPeakRss, 2 ** 20),
+                range(a) + " → " + range(b),
+                medianRatio.toFixed(3) + "×",
+            ].join(" | "),
+        );
     }
 }

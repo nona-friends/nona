@@ -5,6 +5,7 @@ import {
     writeFileSync,
     mkdirSync,
     existsSync,
+    realpathSync,
     statSync,
 } from "node:fs";
 import { resolve, relative, isAbsolute, join } from "node:path";
@@ -22,6 +23,18 @@ const smoke = args.includes("--smoke");
 const layouts = args.includes("--parse-layouts");
 const destination = args.indexOf("--out");
 const compilerAt = args.indexOf("--compiler-root");
+const baseAt = args.indexOf("--layout-base");
+const baseSha = baseAt < 0 ? null : args[baseAt + 1];
+if (
+    baseAt >= 0 &&
+    (!layouts ||
+        compilerAt >= 0 ||
+        args.lastIndexOf("--layout-base") !== baseAt ||
+        !/^[0-9a-f]{40}$/.test(baseSha))
+)
+    throw new Error(
+        "--layout-base requires --parse-layouts, a full base SHA and the candidate compiler",
+    );
 const compilerRoot =
     compilerAt < 0 ? root : resolve(root, args[compilerAt + 1] ?? "");
 const compilerRelative = relative(root, compilerRoot);
@@ -33,7 +46,7 @@ if (
     throw new Error("Compiler must be inside this checkout");
 if (destination < 0 || !args[destination + 1])
     throw new Error(
-        "Usage: node bench/json-memory.mjs [--smoke] [--parse-layouts] [--compiler-root work/before] --out work/json-memory-UNIQUE",
+        "Usage: node bench/json-memory.mjs [--smoke] [--parse-layouts [--layout-base SHA]] [--compiler-root work/before] --out work/json-memory-UNIQUE",
     );
 if (
     args.some(
@@ -43,8 +56,10 @@ if (
                 "--out",
                 "--compiler-root",
                 "--parse-layouts",
+                "--layout-base",
             ].includes(arg) &&
             i !== destination + 1 &&
+            !(baseAt >= 0 && i === baseAt + 1) &&
             !(compilerAt >= 0 && i === compilerAt + 1),
     )
 )
@@ -201,11 +216,11 @@ writeFileSync(
     readFileSync(join(root, "bench/README.md")),
 );
 const extension = process.platform === "win32" ? ".exe" : "";
-function build(input, binary, diagnostic) {
+function build(input, binary, diagnostic, compiler = compilerRoot) {
     const result = spawnSync(
         process.execPath,
         [
-            join(compilerRoot, "dist/cli.js"),
+            join(compiler, "dist/cli.js"),
             "build",
             input,
             "--module",
@@ -215,7 +230,7 @@ function build(input, binary, diagnostic) {
             binary,
         ],
         {
-            cwd: compilerRoot,
+            cwd: compiler,
             env: {
                 ...productionEnv,
                 NONA_MEMORY_DIAGNOSTICS: diagnostic ? "1" : "0",
@@ -223,7 +238,11 @@ function build(input, binary, diagnostic) {
                 NONA_CACHE_DIR: join(
                     out,
                     "cache",
-                    diagnostic ? "diagnostic" : "production",
+                    compiler !== compilerRoot
+                        ? "base"
+                        : diagnostic
+                          ? "diagnostic"
+                          : "production",
                 ),
             },
             encoding: "utf8",
@@ -258,12 +277,39 @@ function metrics(stdout) {
 }
 if (layouts) {
     const { measureLayouts } = await import("./lib/json-parse-layouts.mjs");
+    let layoutBase;
+    if (baseSha) {
+        // The PR base need not expose the diagnostic ABI. It compiles
+        // exactly the same uninstrumented program as the candidate.
+        const baseRoot = realpathSync(join(root, "work/layout-base"));
+        const baseGit = (...args) => git("-C", baseRoot, ...args);
+        const candidate = git("rev-parse", "HEAD");
+        if (
+            relative(realpathSync(root), baseRoot) !==
+                join("work", "layout-base") ||
+            realpathSync(baseGit("rev-parse", "--show-toplevel")) !==
+                baseRoot ||
+            baseGit("rev-parse", "HEAD") !== baseSha ||
+            candidate === baseSha ||
+            baseGit("status", "--porcelain") ||
+            (!smoke && git("status", "--porcelain"))
+        )
+            throw new Error(
+                "Expected clean, distinct candidate and exact PR base checkouts",
+            );
+        layoutBase = {
+            commit: baseSha,
+            candidate,
+            build: (input, binary) => build(input, binary, false, baseRoot),
+        };
+    }
     measureLayouts({
         out,
         smoke,
         runs,
         save,
         build,
+        layoutBase,
         productionEnv,
         memoryDiagnosticFields,
         jsonParseDiagnosticFields,

@@ -5,7 +5,64 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { diagnosticSource, sampleProcess, sha256 } from "./lib/json-memory.mjs";
 import { median, validatePair } from "./lib/json-memory-report.mjs";
-import { writeFixture } from "./lib/json-parse-layouts.mjs";
+import {
+    compareLayoutPairs,
+    layoutOrder,
+    writeFixture,
+} from "./lib/json-parse-layouts.mjs";
+
+test("only production alternates with the PR base, with a separate verification", () => {
+    assert.deepEqual(layoutOrder("production", 0, false), ["production"]);
+    assert.deepEqual(layoutOrder("diagnostic", 1, true), ["diagnostic"]);
+    assert.deepEqual(layoutOrder("production", 0, true), [
+        "base",
+        "production",
+    ]);
+    assert.deepEqual(layoutOrder("production", 1, true), [
+        "production",
+        "base",
+    ]);
+});
+
+test("PR base comparison rejects incomplete, misordered or non-equivalent pairs", () => {
+    const fixture = { records: 5, bytes: 531, check: 567 };
+    const sample = (elapsedMs) => ({
+        ...fixture,
+        elapsedMs,
+        peakRss: 4096,
+        counters: null,
+        verify: false,
+        bytesPerSecond: (fixture.bytes * 1000) / elapsedMs,
+    });
+    const pairs = [
+        { run: 0, first: "base", base: sample(2), production: sample(1) },
+        { run: 1, first: "production", base: sample(8), production: sample(2) },
+    ];
+    const compare = (rows) => compareLayoutPairs(rows, fixture, 2, false);
+    const result = compare(pairs);
+    assert.equal(result.medianRatio, 3);
+    assert.equal(result.base.medianPeakRss, 4096);
+    assert.equal(result.production.medianBytesPerSecond, 398250);
+    assert.throws(() => compare(pairs.slice(1)));
+    assert.throws(() => compare(pairs.toReversed()));
+    assert.throws(() => compare([pairs[0], { ...pairs[1], first: "base" }]));
+    for (const field of [
+        { check: 0 },
+        { records: 4 },
+        { bytes: 530 },
+        { verify: true },
+        { peakRss: null },
+        { counters: {} },
+        { bytesPerSecond: 0 },
+        { elapsedMs: Infinity },
+    ]) {
+        for (const mode of ["base", "production"]) {
+            const rows = structuredClone(pairs);
+            Object.assign(rows[0][mode], field);
+            assert.throws(() => compare(rows));
+        }
+    }
+});
 
 test("parse layouts vary key sequences at constant size and values", () => {
     const directory = mkdtempSync(join(tmpdir(), "nona-layouts-"));
