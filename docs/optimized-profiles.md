@@ -21,8 +21,9 @@ name on either platform. The CLI resolves the directory at build time.
 Add `--profile-cache` and/or `--profile-epochs` to the build for optional
 diagnostics. Each requires `--profile dir`. Profiling supports one agent.
 It cannot be combined with `--coverage` or `--call-stats`, which still
-disable inlining and array pipeline fusion. Without profiling the native
-program contains no profile map, counters or profile writer.
+disable inlining and array pipeline fusion. Without profiling the compiler
+skips indexing generated source spans and the native program contains no
+profile map, counters or profile writer.
 
 The native exit hook attempts a write on normal completion, runtime error
 or `process.exit()`. The program keeps its exit code and output. A missing
@@ -126,7 +127,10 @@ The ID does not authenticate the file or identify an individual execution.
 - `inline` counts selected guard successes and fused callbacks with the
   mapped target. Inlined code retains the original source and caller chain.
 - `call` counts attempts before dispatch, including throws. `expected` is
-  a prediction. Bound functions resolve to underlying code. Closures can
+  a prediction. At guarded `f.call` and `f.apply` sites, a builtin identity
+  match counts `f` once, even if argument handling takes the slow path.
+  A failed identity check counts the method actually loaded.
+  Bound functions resolve to underlying code. Closures can
   share a target. Function indices identify entries. Realm-local copies
   of a function share its original target ID. High-bit IDs are
   opaque builtin or prelude targets valid only in the same linked image.
@@ -140,6 +144,7 @@ The ID does not authenticate the file or identify an individual execution.
   point to the rest target. Latches retain their own loop
   spans and inline frames when optimization rotates a short-circuit test
   into multiple latches or gives nested loops a shared destination.
+  Skipping an inner loop preserves the outer latch's origin.
   Both `fallback` and `backedge` use target `0xffffffff`,
   also used by calls with unresolved or non-callable targets.
 - `read` identifies cache diagnostics only. It never occupies a counter slot.
@@ -228,9 +233,12 @@ The [evidence validator](../scripts/verify-optimized-profile.mjs) checks host an
 source identity, input digests, complete pairs, checksums, measurements, off-mode
 payload absence and every snapshot against the independently planned build ID.
 It uses the profile reader to reject malformed counters or incomplete files.
-Every repetition must retain a counter from the pinned library source.
-For Lodash the validator hashes the CommonJS wrapper containing the library
-body and requires a counter from that wrapper.
+Each snapshot must show one main entry, one entry into the workload module
+and a call or inline event from the pinned library source (the hashed
+CommonJS wrapper for Lodash). The validator sums backedges at the measured
+loop in the entry source. It requires 50,000 string-processing iterations
+for Lodash, five renders for Marked and ten parses for Acorn. Lodash's
+separate 50,000-iteration input setup cannot satisfy this check.
 Bounded counter loss is retained explicitly and rankings with loss describe
 only retained events. Optional diagnostics are disabled for the timing comparison.
 

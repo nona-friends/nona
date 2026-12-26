@@ -196,6 +196,38 @@ test("inlined spread backedges count elements separately for each caller", (t) =
     );
 });
 
+test("skipping an empty inner loop counts only returns to the outer header", (t) => {
+    const outer = "while(n--){while(x)x--}";
+    const source = "function f(n,x){" + outer + "} f(3,0)";
+    const rows = check(temporary(t), source, true).filter(
+        (r) => r.kind === "backedge",
+    );
+    assert.deepEqual(
+        rows.map(({ text, site, count }) => [
+            text,
+            site.inline.map((frame) => source.slice(frame.start, frame.end)),
+            count,
+        ]),
+        [[outer, ["f(3,0)"], 3]],
+    );
+});
+
+test("labeled continues keep the outer origin when headers collapse", (t) => {
+    const inner = "while(n--){if(n)continue outer;console.log(n)}";
+    const outer = "for(;;){" + inner + "break}";
+    const source = "let n=3; outer:" + outer;
+    const rows = check(temporary(t), source, true).filter(
+        (r) => r.kind === "backedge",
+    );
+    assert.deepEqual(
+        rows.map((r) => [r.text, r.count]).sort(),
+        [
+            [outer, 2],
+            [inner, 1],
+        ].sort(),
+    );
+});
+
 test("threaded nested loops count the correct latches in original and inlined code", (t) => {
     const inner = "while(n<0)n++;";
     const outer = "do {" + inner + " n--}while(n>0);";
@@ -456,6 +488,39 @@ test("rebinding selects only the missed guard's fallback and records the replace
             ["call", 2, 2],
         ],
     );
+});
+
+test("guarded call and apply count each receiver or overridden method once", (t) => {
+    const source = `
+        function a(){return 1}
+        function b(){return 2}
+        function replacement(){return 3}
+        const list = {length: 0};
+        for (const f of [a, b, {call: replacement, apply: replacement}]) {
+            console.log(f.call(null), f.call(null, 1),
+                        f.apply(null, []), f.apply(null, list));
+        }
+    `;
+    const rows = check(temporary(t), source, true);
+    // Include the hasOwnProperty guard, an elided literal and a slow list.
+    for (const text of [
+        "f.call(null)",
+        "f.call(null, 1)",
+        "f.apply(null, [])",
+        "f.apply(null, list)",
+    ]) {
+        const calls = rows.filter((r) => r.kind === "call" && r.text === text);
+        assert.equal(new Set(calls.map((r) => r.site.id)).size, 1, text);
+        assert.deepEqual(
+            calls.map((r) => [r.target, r.count]),
+            [
+                [1, 1],
+                [2, 1],
+                [3, 1],
+            ],
+            text,
+        );
+    }
 });
 
 test("one dynamic site distinguishes rebound, bound and builtin code targets", (t) => {

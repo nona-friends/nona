@@ -228,6 +228,7 @@ export function compileModuleToIR(
     const script = inPhase("dynamic-functions", () =>
         lowerDynamicFunctions(
             inPhase("parse", () => parse(lex(scriptPrelude))),
+            lowering.profile,
         ),
     );
     const entry = modulePath(fileName),
@@ -236,6 +237,7 @@ export function compileModuleToIR(
         prunedModuleGraph(
             loadModuleGraph(entry, source, host, scriptRequests, {
                 deferBuiltinUsage: true,
+                profile: lowering.profile,
             }),
             scriptRequests.map((specifier) => host.resolve(specifier, entry)),
         ),
@@ -303,7 +305,10 @@ export function compileToIR(
     const parsed = inPhase("parse", () => parse(lex(source)));
     const script = inPhase("eval", () =>
         lowerLiteralEval(
-            inPhase("dynamic-functions", () => lowerDynamicFunctions(parsed)),
+            inPhase("dynamic-functions", () =>
+                lowerDynamicFunctions(parsed, lowering.profile),
+            ),
+            lowering.profile,
         ),
     );
     const requests =
@@ -336,6 +341,7 @@ export function compileToIR(
             prunedModuleGraph(
                 loadModuleGraph(path, null, host, dynamic, {
                     deferBuiltinUsage: true,
+                    profile: lowering.profile,
                 }),
                 dynamic.map((specifier) => host.resolve(specifier, path)),
             ),

@@ -1534,10 +1534,20 @@ export function emitFunction(context: EmitContext, fn: FunctionIR): void {
                 writeBack(operationUses(op).filter((n) => n !== key));
                 reloads = destinations(op).filter(held);
             }
-            // Read the callee only after any register-resident operands
-            // have been written back, before dispatch selects a fast path.
+            // Read operands after register write-back. A call/apply guard
+            // selects the receiver or the overridden method as the target.
             const call = points?.calls.get(index);
-            if (call && "callee" in op)
+            const profileDispatch =
+                call &&
+                op.kind === "invoke" &&
+                (op.callApply || op.hasOwn === "call") &&
+                !op.direct &&
+                !op.construct &&
+                op.receiver !== undefined
+                    ? (slot: number) =>
+                          emitProfileEvent(a, originalCall, call, value(slot))
+                    : undefined;
+            if (call && !profileDispatch && "callee" in op)
                 emitProfileEvent(a, originalCall, call, value(op.callee));
             switch (op.kind) {
                 case "globalObject":
@@ -2221,7 +2231,7 @@ export function emitFunction(context: EmitContext, fn: FunctionIR): void {
                         fragments,
                     };
                     if (emitStringIndexSite(frame, op)) break;
-                    if (emitFastSite(frame, op)) break;
+                    if (emitFastSite(frame, op, profileDispatch)) break;
                     if (!op.direct) {
                         callSite(op);
                         break;

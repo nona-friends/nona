@@ -8,9 +8,13 @@ import {
     modulePath,
     nodeModuleHost,
 } from "../src/compiler.js";
+import { bind } from "../src/frontend/binder.js";
 import { withBuiltinModules } from "../src/frontend/builtin-modules.js";
-import { generatedSource } from "../src/frontend/parser.js";
+import { lowerDynamicFunctions } from "../src/frontend/dynamic-functions.js";
+import { lowerLiteralEval } from "../src/frontend/eval-aot.js";
+import { lex } from "../src/frontend/lexer.js";
 import { resolveRelative } from "../src/frontend/modules.js";
+import { generatedSource, parse } from "../src/frontend/parser.js";
 import type { LowerOptions } from "../src/ir/lower.js";
 import type { ModuleIR, ProfileSpan } from "../src/ir/model.js";
 import type { ProfileMap } from "../src/ir/profile.js";
@@ -118,6 +122,30 @@ test("threaded typed loop guards retain their loop spans in the callee and both 
     );
 });
 
+test("only profiling indexes generated Function and eval spans", () => {
+    const dynamic = "function anonymous(x\n) {\nreturn x\n}";
+    const evaluated = "function g(){return 2}";
+    const source = `Function("x","return x"); eval("${evaluated}")`;
+    for (const enabled of [false, true, false]) {
+        const program = lowerLiteralEval(
+            lowerDynamicFunctions(parse(lex(source)), enabled),
+            enabled,
+        );
+        const functions = bind(program).functions.map((f) => f.declaration);
+        for (const [text, wrapper] of [
+            [dynamic, `(${dynamic})`],
+            [evaluated, `(function(){\n${evaluated}\n})`],
+        ] as const) {
+            const fn = functions.find((f) => f.sourceText === text);
+            assert.ok(fn, text);
+            assert.equal(
+                generatedSource(fn.span),
+                enabled ? wrapper : undefined,
+            );
+        }
+    }
+});
+
 test("literal eval and Function retain the source of every site and inline frame", () => {
     for (const [source, generated] of [
         ['eval("g(1)")', "(function(){\ng(1)\n})"],
@@ -163,7 +191,9 @@ test("CommonJS factory header and wrapped body use separate sources", () => {
     );
     const host = nodeModuleHost(target, { fileName, source });
     const path = modulePath(fileName);
-    const factory = host.program(path + "?commonjs")!;
+    const ordinary = host.program(path + "?commonjs")!;
+    assert.equal(generatedSource(ordinary.span), undefined);
+    const factory = host.program(path + "?commonjs", true)!;
     const header = generatedSource(factory.span)!;
     assert.match(header, /__nona_cjs_define/);
     const text = checkSpans(map, [
@@ -178,6 +208,25 @@ test("CommonJS factory header and wrapped body use separate sources", () => {
         map.sites.some((s) => s.script === 4 && text[s.id] === "new Map([])"),
     );
     assert.doesNotMatch(JSON.stringify(map), /private.cjs|__nona_cjs_define/);
+});
+
+test("a reused CommonJS host profiles generated code after an ordinary build", () => {
+    const fileName = "generated.cjs";
+    const source = 'module.exports=Function("return g(1)")()';
+    const host = nodeModuleHost("linux-x64", { fileName, source });
+    const map = compare((profile) =>
+        compileToIR(source, fileName, host, "linux-x64", { profile }),
+    );
+    const generated = "(function anonymous(\n) {\nreturn g(1)\n})";
+    const script = map.digests.indexOf(digest(generated));
+    assert.ok(
+        map.sites.some(
+            (s) =>
+                s.script === script &&
+                s.kind === "call" &&
+                slice(generated)(s) === "g(1)",
+        ),
+    );
 });
 
 test("rotated inline loops keep their spans and caller frames with merged or shared tests", () => {

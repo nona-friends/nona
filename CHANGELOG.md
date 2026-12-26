@@ -5,9 +5,11 @@
 - Add `--profile dir` to collect bounded, build-specific counts of function
   entries, call targets, guarded paths and loop backedges with inlining enabled.
   [Rank sites](docs/optimized-profiles.md) with `scripts/profile-report.mjs`
-  and optionally correlate cache events and GC epochs. Hosted Linux and Windows
-  validation compares matched ordinary/profiled real-world workloads and retains
-  checked site rankings and collection overhead
+  and optionally correlate cache events and GC epochs. Attribute guarded
+  `call` and `apply` to the dispatched function and nested loop returns to
+  their own loop. Only profiled builds index generated source spans. Hosted
+  Linux and Windows validation checks workload entries and loop counts and
+  retains site rankings and collection overhead from paired builds
   ([#743](https://github.com/nona-friends/nona/issues/743)).
 
 - Preserve resizable buffer metadata, fixed and tracking view graphs, shared

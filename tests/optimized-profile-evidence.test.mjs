@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { compileModuleToIR } from "../dist/src/compiler.js";
 import { resolveRelative } from "../dist/src/frontend/modules.js";
@@ -11,8 +12,32 @@ import {
     repetitions,
     settings,
     validateEvidence,
+    workloadLoopStart,
     workloads,
 } from "../scripts/verify-optimized-profile.mjs";
+
+test("pin measured loops even when input setup has the same trip count", () => {
+    for (const name of Object.keys(workloads)) {
+        const source = readFileSync(
+            new URL(`../bench/real/${name}.mjs`, import.meta.url),
+            "utf8",
+        );
+        const loop = workloadLoopStart(name, source);
+        assert.equal(
+            loop,
+            source.lastIndexOf(
+                `for (let i = 0; i < S(${workloads[name].iterations}); i++)`,
+            ),
+        );
+        const setup = source.slice(0, loop);
+        if (name === "lodash") assert.match(setup, /i < S\(50000\)/);
+        assert.throws(() => workloadLoopStart(name, setup), /Missing/);
+        assert.throws(
+            () => workloadLoopStart(name, source + source),
+            /Ambiguous/,
+        );
+    }
+});
 
 function fixture() {
     const host = {
@@ -27,10 +52,12 @@ function fixture() {
     const evidence = { version: 1, host, settings, workloads: {} };
     const expected = { host: structuredClone(host), inputs: {} };
     const snapshots = new Map();
-    for (const [name, { version, library, phases }] of Object.entries(
-        workloads,
-    )) {
-        const source = `import "./${library}";`;
+    for (const [name, workload] of Object.entries(workloads)) {
+        const { version, library, phases, iterations } = workload;
+        const source = `import "./${library}";
+            for (let i = 0; i < S(${iterations}); i++) work();
+            for (let j = 0; j < 2; j++) other();`;
+        const loopStart = source.indexOf("for (let i");
         const body = `console.log('${name}')`;
         const wrapped = name === "lodash";
         const text = wrapped ? `(function(exports){${body}})` : body;
@@ -51,12 +78,24 @@ function fixture() {
         bytes.writeUInt32LE(raw.length, 8);
         bytes.writeUInt32LE(capacity, 12);
         raw.copy(bytes, 16);
-        const site = map.sites.find((s) => s.script === 2 && s.kind === "call");
-        bytes.writeUInt32LE(0xffffffff, raw.length + 32);
-        bytes.writeUInt32LE(site.id + 1, raw.length + 36);
-        bytes.writeBigUInt64LE(1n, raw.length + 40);
+        let bucket = raw.length + 32;
+        function counter(site, count = 1n) {
+            const target = site.kind === "entry" ? site.owner : 0xffffffff;
+            bytes.writeUInt32LE(target, bucket);
+            bytes.writeUInt32LE(site.id + 1, bucket + 4);
+            bytes.writeBigUInt64LE(count, bucket + 8);
+            bucket += 16;
+        }
+        counter(map.sites.find((s) => s.script === 2 && s.kind === "call"));
+        for (const owner of [0, 1, 2])
+            counter(
+                map.sites.find((s) => s.kind === "entry" && s.owner === owner),
+            );
+        for (const site of map.sites.filter((s) => s.kind === "backedge"))
+            counter(site, site.start === loopStart ? BigInt(iterations) : 2n);
         const input = {
             version,
+            loopStart,
             ...(wrapped ? { wrapperSha256: hash(text) } : {}),
             files: {
                 [`${name}.mjs`]: hash(source),
@@ -131,7 +170,21 @@ function fixture() {
             },
             expected,
         );
-    return { evidence, snapshots, validate };
+    // Fixture buckets are contiguous. Keep the file and digest valid while
+    // simulating a writer that silently omitted or miscounted events.
+    function editCounts(name, update) {
+        const bytes = snapshots.get(profileName(name, 1));
+        let bucket = bytes.readUInt32LE(8) + 32;
+        for (const { site, count } of decodeProfile(bytes).rows) {
+            const next = update(site, count);
+            if (next) bytes.writeBigUInt64LE(next, bucket + 8);
+            else bytes.fill(0, bucket, bucket + 16);
+            bucket += 16;
+        }
+        evidence.workloads[name].samples[1].profiled.run.profileSha256 =
+            hash(bytes);
+    }
+    return { evidence, snapshots, validate, editCounts };
 }
 
 test("paired evidence ignores phase timings and reports separate medians and site counts", () => {
@@ -145,8 +198,13 @@ test("paired evidence ignores phase timings and reports separate medians and sit
             100,
         );
         assert.equal(report.rankings[name].length, repetitions);
-        assert.equal(report.rankings[name][0].recorded, 1n);
-        assert.equal(report.rankings[name][0].sites[0].targets[0].count, 1n);
+        const iterations = BigInt(workloads[name].iterations);
+        // Three entries, one library call and two unrelated loop iterations.
+        assert.equal(report.rankings[name][0].recorded, iterations + 6n);
+        assert.equal(
+            report.rankings[name][0].sites[0].targets[0].count,
+            iterations,
+        );
         assert.equal(report.rankings[name][0].librarySites[0].site.script, 2);
     }
 });
@@ -154,6 +212,7 @@ test("paired evidence ignores phase timings and reports separate medians and sit
 test("valid counter saturation records loss without treating a complete write as truncated", () => {
     const { evidence, snapshots, validate } = fixture();
     const bytes = snapshots.get(profileName("lodash", 0));
+    const otherCounts = decodeProfile(bytes).recorded - 1n;
     const start = 16 + bytes.readUInt32LE(8);
     bytes.writeBigUInt64LE(5n, start);
     bytes.writeBigUInt64LE(1n, start + 8);
@@ -163,22 +222,41 @@ test("valid counter saturation records loss without treating a complete write as
     const ranking = validate().rankings.lodash[0];
     assert.equal(ranking.complete, false);
     assert.equal(ranking.dropped, 5n);
-    assert.equal(ranking.recorded, 0xffffffffffffffffn);
+    assert.equal(ranking.recorded, 0xffffffffffffffffn + otherCounts);
 });
 
-test("reject entry-only counters even when the library is in the map", () => {
+test("reject a lone library entry and missing main or module entries", () => {
+    for (const owner of [undefined, 0, 1]) {
+        const { editCounts, validate } = fixture();
+        editCounts("acorn", (site, count) => {
+            if (owner === undefined)
+                return site.kind === "entry" && site.owner === 2 ? count : 0n;
+            return site.kind === "entry" && site.owner === owner ? 0n : count;
+        });
+        assert.throws(validate, owner === 1 ? /module entry/ : /main entry/);
+    }
+});
+
+test("reject library initialization alone even with valid workload loops", () => {
     for (const name of Object.keys(workloads)) {
-        const { evidence, snapshots, validate } = fixture();
-        const bytes = snapshots.get(profileName(name, 1));
-        const entry = decodeProfile(bytes).map.sites.find(
-            (s) => s.script === 1 && s.kind === "entry",
+        const { editCounts, validate } = fixture();
+        editCounts(name, (site, count) =>
+            site.script === 2 && site.kind !== "entry" ? 0n : count,
         );
-        const bucket = bytes.readUInt32LE(8) + 32;
-        bytes.writeUInt32LE(entry.owner, bucket);
-        bytes.writeUInt32LE(entry.id + 1, bucket + 4);
-        evidence.workloads[name].samples[1].profiled.run.profileSha256 =
-            hash(bytes);
-        assert.throws(validate, /observed library site/);
+        assert.throws(validate, /observed library call or inline/);
+    }
+});
+
+test("reject missing or miscounted workload backedges even with another hot loop", () => {
+    for (const name of Object.keys(workloads)) {
+        const { editCounts, validate } = fixture();
+        const expected = BigInt(workloads[name].iterations);
+        editCounts(name, (site, count) => {
+            if (site.kind !== "backedge") return count;
+            if (count !== expected) return expected;
+            return name === "acorn" ? 9n : 0n;
+        });
+        assert.throws(validate, /workload loop count/);
     }
 });
 

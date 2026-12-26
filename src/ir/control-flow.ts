@@ -90,6 +90,7 @@ export function simplifyControlFlow(fn: FunctionIR): FunctionIR {
     const byId = new Map(blocks.map((block) => [block.id, block]));
     let edges: Map<number, ProfileOrigin> | undefined;
     let bypassed: Set<number> | undefined;
+    let originalLoops: Map<number, Set<number>> | undefined;
     // Where an edge from `from` to `target` really leads (bounded: cycles of empty blocks stop).
     const follow = (
         target: number,
@@ -107,8 +108,8 @@ export function simplifyControlFlow(fn: FunctionIR): FunctionIR {
             return facts.find((f) => (alias.get(f.slot) ?? f.slot) === root)
                 ?.truthy;
         };
-        // Distinct latches can now land on the same header. Retain the first
-        // loop crossed by this transfer, including previously threaded edges.
+        // Carry previously identified latches. Crossing a header alone can
+        // just skip a zero-trip inner loop on the way to an outer latch.
         let loop = from.terminator.profileEdges?.get(target);
         for (let steps = 0; steps < 16; steps++) {
             const next = byId.get(target);
@@ -122,8 +123,21 @@ export function simplifyControlFlow(fn: FunctionIR): FunctionIR {
                 if (truthy === undefined) break;
                 target = truthy ? t.yes : t.no;
             } else break;
-            if (next.profileLoop) (bypassed ??= new Set()).add(next.id);
-            loop ??= next.profileLoop ?? t.profileEdges?.get(target);
+            if (next.profileLoop) {
+                (bypassed ??= new Set()).add(next.id);
+                // A labeled continue can bypass its outer header and land
+                // back inside a nested loop. Only a transfer from within
+                // the original loop is a return to that header.
+                originalLoops ??= new Map(
+                    naturalLoops(fn, byId).map(({ header, blocks }) => [
+                        header,
+                        blocks,
+                    ]),
+                );
+                if (originalLoops.get(next.id)?.has(from.id))
+                    loop ??= next.profileLoop;
+            }
+            loop ??= t.profileEdges?.get(target);
         }
         if (loop) (edges ??= new Map()).set(target, loop);
         return target;
@@ -167,10 +181,11 @@ export function simplifyControlFlow(fn: FunctionIR): FunctionIR {
     // of a short-circuit test can now be a latch, even if the old header
     // folded to a jump and disappeared. Match the new returning edges to
     // their innermost original loop before mergeBlocks absorbs the tests.
-    if (bypassed) {
+    // Returns to a surviving header already get its origin in planProfile.
+    if (bypassed && originalLoops) {
         const threaded = new Map(blocks.map((b) => [b.id, b]));
         const returns = backedges({ ...fn, blocks }, threaded);
-        for (const { header, blocks: members } of naturalLoops(fn, byId)) {
+        for (const [header, members] of originalLoops) {
             for (const id of members) {
                 const targets = returns.get(id);
                 if (!targets) continue;
@@ -185,6 +200,7 @@ export function simplifyControlFlow(fn: FunctionIR): FunctionIR {
                     if (to === header || !members.has(to)) continue;
                     const block = threaded.get(id)!;
                     const t = block.terminator;
+                    if (t.profileEdges?.has(to)) continue;
                     const profileEdges = new Map(t.profileEdges);
                     profileEdges.set(to, byId.get(header)!.profileLoop!);
                     threaded.set(id, {

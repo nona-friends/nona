@@ -1,13 +1,12 @@
 import type { Span } from "../source.js";
 import type * as A from "./ast.js";
 
-// These subtrees are spliced into another program. Keep their own coordinates
-// separate from the enclosing program's source, without changing AST shape,
-// coverage ranges or Function.prototype.toString.
-const generatedSources = new WeakMap<Span, string>();
+// Only profiled builds index subtrees spliced into another program. Preserve
+// their coordinates without changing coverage or Function.prototype.toString.
+let generatedSources: WeakMap<Span, string> | undefined;
 
 export function generatedSource(span: Span) {
-    return generatedSources.get(span);
+    return generatedSources?.get(span);
 }
 
 export function recordGeneratedSource(
@@ -15,6 +14,7 @@ export function recordGeneratedSource(
     source: string | undefined,
 ): A.Program {
     if (source === undefined) return program;
+    generatedSources ??= new WeakMap();
     const pending: object[] = [program];
     while (pending.length) {
         const node = pending.pop()!;

@@ -43,7 +43,7 @@ export interface ModuleHost {
     /** Private providers for lazy globals, excluded from public builtin lookup. */
     builtinGlobalCandidates?(): string[];
     /** A module the host builds as an AST rather than text (a CommonJS factory, src/frontend/commonjs.ts). */
-    program?(path: string): A.Program | undefined;
+    program?(path: string, profile?: boolean): A.Program | undefined;
 }
 
 function fail(message: string, path: string, node?: A.Node): never {
@@ -891,7 +891,7 @@ export function loadModuleGraph(
     entrySource: string | null,
     host: ModuleHost,
     scriptRequests: string[] = [],
-    options: { deferBuiltinUsage?: boolean } = {},
+    options: { deferBuiltinUsage?: boolean; profile?: boolean } = {},
 ): ModuleRecord[] {
     const records: ModuleRecord[] = [],
         byPath = new Map<string, ModuleRecord>();
@@ -905,11 +905,13 @@ export function loadModuleGraph(
         let deferredUsage: ModuleRecord["deferredUsage"];
         try {
             const read = () =>
-                host.program?.(path) ??
+                host.program?.(path, options.profile) ??
                 lowerLiteralEval(
                     lowerDynamicFunctions(
                         parse(lex(source, { module: true }), { module: true }),
+                        options.profile,
                     ),
+                    options.profile,
                 );
             if (builtinAliases && options.deferBuiltinUsage) {
                 const collected = collectSourceUsage(read, { detached: true });

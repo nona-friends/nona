@@ -116,10 +116,11 @@ export function lower(
               (ast) => sourceDigest(ast.source ?? ""),
           )
         : undefined;
-    const generated = new Map<string, number>();
+    let generated: Map<string, number> | undefined;
     function profileLocation(span: Span, script: number) {
         const text = generatedSource(span);
         if (text !== undefined) {
+            generated ??= new Map();
             let index = generated.get(text);
             if (index === undefined) {
                 index = digests!.push(sourceDigest(text)) - 1;

@@ -1,7 +1,7 @@
 import type * as A from "./ast.js";
 import type { Span } from "../source.js";
 import { lex } from "./lexer.js";
-import { parseGenerated as parse } from "./parser.js";
+import { parse as parseProgram, parseGenerated } from "./parser.js";
 import { attachSourceText } from "./generated-source.js";
 import { bind } from "./binder.js";
 import { boundNames, collectDeclarations } from "./declarations.js";
@@ -182,6 +182,7 @@ function parseEval(
     source: string,
     ctx: Context,
     indirect: boolean,
+    profile: boolean,
 ):
     | {
           body: A.Statement[];
@@ -251,10 +252,11 @@ function parseEval(
     const text = prefix + source + suffix;
     try {
         // Function(...) with literal sources inside eval code: compiled like the program's.
-        const lowered = lowerDynamicFunctions({
-            ...parse(lex(text)),
-            source: text,
-        });
+        const parse = profile ? parseGenerated : parseProgram;
+        const lowered = lowerDynamicFunctions(
+            { ...parse(lex(text)), source: text },
+            profile,
+        );
         const factories = lowered.body.slice(0, -1),
             program = { ...lowered, body: lowered.body.slice(-1) };
         if (
@@ -742,8 +744,12 @@ function annexBCopies(
     return list(statements);
 }
 
-export function lowerLiteralEval(program: A.Program): A.Program {
+export function lowerLiteralEval(
+    program: A.Program,
+    profile = false,
+): A.Program {
     if (!program.source || !/\beval\b/.test(program.source)) return program;
+    const parse = profile ? parseGenerated : parseProgram;
     let counter = 0,
         factoryCounter = 0;
     // Variables assigned the eval function (`var e = eval`): calls through them are indirect eval.
@@ -861,7 +867,7 @@ export function lowerLiteralEval(program: A.Program): A.Program {
         // Eval code nested in another realm's eval code belongs to that realm too.
         foreign ||= inForeign;
         const globalInfo = foreign ? foreignGlobalInfo : programGlobalInfo;
-        const parsed = parseEval(source, ctx, indirect);
+        const parsed = parseEval(source, ctx, indirect, profile);
         if ("error" in parsed) return throwSyntax(parsed.error, span);
         attachSourceText(parsed.body, parsed.text);
         if (parsed.factories.length) {

@@ -12,16 +12,19 @@ export const workloads = {
         version: "4.17.21",
         library: "vendor/lodash/lodash.js",
         commonjs: true,
+        iterations: 50000,
         phases: ["collections", "functional", "strings", "deep"],
     },
     marked: {
         version: "12.0.2",
         library: "vendor/marked/lib/marked.esm.js",
+        iterations: 5,
         phases: ["first", "render5"],
     },
     acorn: {
         version: "8.18.0",
         library: "vendor/acorn/dist/acorn.mjs",
+        iterations: 10,
         phases: ["first", "parse10"],
     },
 };
@@ -57,9 +60,34 @@ export const sourceLabels = (name) => {
         ...(workload.commonjs ? [librarySource(workload)] : []),
     ];
 };
+export function workloadLoopStart(name, source) {
+    const { iterations } = workloads[name];
+    const header = `for (let i = 0; i < S(${iterations}); i++)`;
+    // Lodash also builds the input array in a loop with this exact header.
+    // Require the measured operation, even if both loops ran 50,000 times.
+    const body = {
+        lodash: /^\s*\{\s*const u = users\[i\];\s*strings \+= _\.camelCase\(/,
+        marked: /^\s*html = marked\.parse\(doc\);/,
+        acorn: /^\s*parse\(source, options\);/,
+    }[name];
+    let start = -1;
+    for (
+        let pos = source.indexOf(header);
+        pos >= 0;
+        pos = source.indexOf(header, pos + header.length)
+    ) {
+        if (!body.test(source.slice(pos + header.length))) continue;
+        assert.equal(start, -1, `Ambiguous ${name} workload loop`);
+        start = pos;
+    }
+    assert.ok(start >= 0, `Missing ${name} workload loop`);
+    return start;
+}
 export function inputReceipt(name, cwd) {
     const { version, library, commonjs } = workloads[name];
     const packageFile = `vendor/${name}/package.json`;
+    const entry = readFileSync(join(cwd, `${name}.mjs`));
+    const loopStart = workloadLoopStart(name, entry.toString("utf8"));
     assert.equal(
         JSON.parse(readFileSync(join(cwd, packageFile), "utf8")).version,
         version,
@@ -73,13 +101,13 @@ export function inputReceipt(name, cwd) {
         : undefined;
     return {
         version,
+        loopStart,
         ...(commonjs ? { wrapperSha256: hash(wrapper) } : {}),
-        files: Object.fromEntries(
-            [`${name}.mjs`, library, packageFile].map((file) => [
-                file,
-                hash(readFileSync(join(cwd, file))),
-            ]),
-        ),
+        files: {
+            [`${name}.mjs`]: hash(entry),
+            [library]: hash(readFileSync(join(cwd, library))),
+            [packageFile]: hash(readFileSync(join(cwd, packageFile))),
+        },
     };
 }
 
@@ -184,8 +212,9 @@ export function validateEvidence(evidence, readSnapshot, expected) {
                 ),
             "Invalid source labels",
         );
+        const entry = plan.sources.indexOf(`${name}.mjs`);
         assert.equal(
-            plan.digests[plan.sources.indexOf(`${name}.mjs`)],
+            plan.digests[entry],
             input.files[`${name}.mjs`],
             "Profile does not map the pinned entry source",
         );
@@ -274,10 +303,43 @@ export function validateEvidence(evidence, readSnapshot, expected) {
             );
             assert.equal(profile.reads, undefined);
             assert.equal(profile.finalEpoch, undefined);
+            // The module graph starts in js.main (owner zero). Module body
+            // owners follow in script order, before namespace factories.
+            for (const owner of [0, entry]) {
+                const row = profile.rows.find(
+                    ({ site }) =>
+                        site.kind === "entry" &&
+                        site.owner === owner &&
+                        site.script === owner,
+                );
+                assert.equal(
+                    row?.count,
+                    1n,
+                    `${name} run ${i} requires one ${owner ? "module" : "main"} entry`,
+                );
+            }
             const rows = profile.rows.filter((r) => r.site.script === script);
             assert.ok(
-                rows.length,
-                `${name} run ${i} has no observed library site`,
+                rows.some(
+                    ({ site }) =>
+                        site.kind === "call" || site.kind === "inline",
+                ),
+                `${name} run ${i} has no observed library call or inline site`,
+            );
+            let iterations = 0n;
+            for (const { site, count } of profile.rows)
+                if (
+                    site.kind === "backedge" &&
+                    site.owner === entry &&
+                    site.script === entry &&
+                    site.start === input.loopStart &&
+                    !site.inline.length
+                )
+                    iterations += count;
+            assert.equal(
+                iterations,
+                BigInt(workload.iterations),
+                `${name} run ${i} has an unexpected workload loop count`,
             );
             ranked.push({
                 iteration: i,

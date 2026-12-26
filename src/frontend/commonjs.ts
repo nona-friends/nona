@@ -483,6 +483,13 @@ export interface NodeHostOptions {
     conditions?: readonly string[];
 }
 
+interface CommonJsWrapper {
+    program: A.Program;
+    prefix: number;
+    /** Set once lowering has spliced generated subtrees into this wrapper. */
+    generatedProfile?: boolean;
+}
+
 /**
  * A module host that resolves like Node.js and compiles CommonJS files and
  * JSON (see the comment at the top of this file).
@@ -535,13 +542,16 @@ export class NodeModuleHost implements ModuleHost {
     }
 
     /** The AST of a synthesized record: a factory or require table record. Facades and ES modules are parsed from text. */
-    program(path: string): A.Program | undefined {
+    program(path: string, profile = false): A.Program | undefined {
         if (path.endsWith(requireSuffix))
             return this.requireTableProgram(
                 path.slice(0, -requireSuffix.length),
             );
         if (!path.endsWith(factorySuffix)) return undefined;
-        return this.factoryProgram(path.slice(0, -factorySuffix.length));
+        return this.factoryProgram(
+            path.slice(0, -factorySuffix.length),
+            profile,
+        );
     }
 
     private moduleRequires = new Map<
@@ -594,12 +604,9 @@ export class NodeModuleHost implements ModuleHost {
         return analysis;
     }
 
-    private wrapperCache = new Map<
-        string,
-        { program: A.Program; prefix: number }
-    >();
+    private wrapperCache = new Map<string, CommonJsWrapper>();
     /** The file inside Node's module wrapper, parsed as sloppy script code. */
-    private wrapper(path: string): { program: A.Program; prefix: number } {
+    private wrapper(path: string): CommonJsWrapper {
         let cached = this.wrapperCache.get(path);
         if (cached) return cached;
         const text = this.text(path);
@@ -808,7 +815,7 @@ export class NodeModuleHost implements ModuleHost {
         return parse(lex(source, { module: true }), { module: true });
     }
 
-    private factoryProgram(path: string): A.Program {
+    private factoryProgram(path: string, profile: boolean): A.Program {
         const wrapper = this.wrapper(path),
             analysis = this.analysis(path);
         const { imports, entries } = this.requireTable(path, analysis);
@@ -818,14 +825,24 @@ export class NodeModuleHost implements ModuleHost {
         const header =
             imports.join("\n") +
             `\nexport default __nona_cjs_define(${JSON.stringify(nativePath(path))}, ${JSON.stringify(nativeDirname(path))}, null, new Map([${entries.join(", ")}]));\n`;
-        const program = parseGenerated(lex(header, { module: true }), {
+        const parseHeader = profile ? parseGenerated : parse;
+        const program = parseHeader(lex(header, { module: true }), {
             module: true,
         });
         // The wrapper's own Function(...) and eval(...) are compiled ahead of time
         // in its scope; their hoisted helpers move into the wrapper's body.
+        // These rewrites replace the literal calls in place. Replay them from
+        // the cached text if a reused host switches source collection modes.
+        if (
+            wrapper.generatedProfile !== undefined &&
+            wrapper.generatedProfile !== profile
+        )
+            wrapper.program = parse(lex(wrapper.program.source!));
         const lowered = lowerLiteralEval(
-            lowerDynamicFunctions(wrapper.program),
+            lowerDynamicFunctions(wrapper.program, profile),
+            profile,
         );
+        if (lowered !== wrapper.program) wrapper.generatedProfile = profile;
         const statement = lowered.body.find(
             (s) =>
                 s.kind === "ExpressionStatement" &&
