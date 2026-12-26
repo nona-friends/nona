@@ -40,7 +40,10 @@ jobs:
                     POSTGRES_USER: nona
                     POSTGRES_PASSWORD: nona-test-only
                     POSTGRES_DB: nona
-                ports: ["5432:5432"]
+                    # Disposable local benchmark only. The native pg client
+                    # cannot run SCRAM with its current Web Crypto support.
+                    POSTGRES_HOST_AUTH_METHOD: password
+                ports: ["127.0.0.1:5432:5432"]
                 options: >-
                     --health-cmd "pg_isready -U nona -d nona"
                     --health-interval 5s --health-timeout 5s --health-retries 10
@@ -52,9 +55,13 @@ jobs:
               with:
                   ref: ${{ github.event.pull_request.head.sha || github.sha }}
             - name: Record source identity and measurement protocol
+              env:
+                  POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
               run: |
                   mkdir -p work/release-benchmark
                   git rev-parse HEAD > work/release-benchmark/source-sha.txt
+                  docker port "$POSTGRES_CONTAINER" 5432/tcp | tee work/release-benchmark/postgres-binding.txt
+                  test "$(cat work/release-benchmark/postgres-binding.txt)" = "127.0.0.1:5432"
                   git show -s --format=fuller HEAD > work/release-benchmark/source.txt
                   cp bench/README.md work/release-benchmark/protocol.md
                   sha256sum bench/report.mjs bench/real/fetch.mjs bench/awfy/fetch.mjs package-lock.json > work/release-benchmark/source-sha256.txt

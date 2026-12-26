@@ -875,6 +875,20 @@ sample before the full matrix. Its report and logs are retained separately under
 the five measured repeats. A preflight failure prevents the full matrix, fails
 validation and still uploads the regression/preflight evidence.
 
+The [preflight on c1f18a88](https://github.com/nona-friends/nona/actions/runs/51940373119/job/160601404209)
+reached the native HTTP server but returned HTTP 500 during the first
+query. The driver tried to use an unavailable `importKey` method. The
+[retained report](https://github.com/nona-friends/nona/actions/runs/51940373119/artifacts/17920185633)
+contains no successful database sample.
+
+For this disposable service only, all four clients use the same PostgreSQL
+`password` authentication method with the public test credential. The
+[password travels in clear text](https://www.postgresql.org/docs/17/auth-password.html)
+on this non-TLS connection. The job publishes the service on IPv4 loopback
+and records the actual port binding before running the clients. Never use
+real credentials or a remote database for this setup. The benchmark tests
+query execution and response bytes. SCRAM and TLS compatibility are out of scope.
+
 Timer drift reads include an overdue interval even before its callback executes,
 then reset both the maximum and time boundary. A stall belongs to the interval
 being read, rather than leaking into the next measurement. This coarse metric
@@ -887,6 +901,7 @@ npm run build
 npm ci --ignore-scripts --prefix tests/fixtures/postgres
 # Use a disposable PostgreSQL 17.6 instance on 127.0.0.1:5432:
 # database/user nona, password nona-test-only, SSL disabled.
+# Initialize the disposable image with POSTGRES_HOST_AUTH_METHOD=password.
 APP_POSTGRES=1 APP_OUT=work/http-application-release node bench/http/application-run.mjs
 ```
 
