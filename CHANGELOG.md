@@ -17,8 +17,10 @@
   ([#782](https://github.com/nona-friends/nona/issues/782)).
 
 - Extend native typed array loop guards to descending and strided counters,
-  affine offsets and nested row accesses. Fall back on possible cross-iteration
-  writes through overlapping views
+  affine offsets and nested row accesses. Run conditional updates that read
+  earlier results from the same view in order. Keep AVX2 dispatch for
+  disjoint compound updates and selections and check distinct views for
+  overlap
   ([#782](https://github.com/nona-friends/nona/issues/782)).
 
 - Compare [native Nona](bench/fast6/README.md) against Rust and C++ on 50

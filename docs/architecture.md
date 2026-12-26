@@ -444,11 +444,29 @@ extended guard tests both index endpoints, then scales by the element width
 and adds the view byte offset in 64 bits. It checks the exclusive byte end
 against the backing size. On the same backing buffer, intersecting byte
 intervals involving a write require identical element type, slope and low
-byte. With common counter endpoints this means identical addresses for each
+byte in the general case. With common counter endpoints this means identical addresses for each
 iteration. With multiple written descriptors even identical overlapping
 spans involving a write are rejected. Read-only overlaps are allowed. Interleaved but disjoint elements
 whose enclosing spans intersect can conservatively fall back. This test
 does not authorize reordering effects within an iteration.
+
+A conditional loop with a single write descriptor can read a different
+index of the same view in the checked scalar copy. For example, a running
+maximum can read the result of the previous iteration. The compiler sets
+bit 19 of the guard header and marks the accesses `scalarOnly` so the packed
+planner declines them even if a later pass removes the branch. This rule
+requires narrow descriptors and excludes heap walks. The guard compares
+the receiver identities before allowing the overlap. Distinct subarrays
+still need the ordinary span proof, even if they share a buffer.
+The compiler inspects the normalized loop body. A compound assignment
+reduced to a single block and a comparison that can become a packed
+selection retain the ordinary span check and AVX2 dispatch.
+
+The successful guard edge proves the starting counter is a Number.
+The analysis follows a local ToNumeric, decrement and copy back to the
+tested counter just as it does for increment. It still rejects a second
+update after the same test. The fallback keeps the original conversions
+for strings, objects and BigInts.
 
 The compiler retains the original loop for failed checks, unstable sources,
 unproved keys, mapped arguments, calls and other possible user effects.

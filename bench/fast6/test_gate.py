@@ -454,15 +454,20 @@ done:
             out = Path(folder)
             build = {"emission": {"breakpoints": SUITE_POINTS}}
             addresses = {event: pc for pc, event in SUITE_POINTS.items()}
-            for name, site, rejected in (("insertion", "insertion.10", 10396),
-                                         ("palSubsequence", "palSubsequence.13", 6398)):
+            for name, site, admitted, rejected in (
+                    ("insertion", "insertion.10", 10398, 0),
+                    ("palSubsequence", "palSubsequence.13", 6398, 2),
+                    ("commonSubstring", "commonSubstring.13", 5500, 0),
+                    ("lev", "levenshtein.25", 4096, 0),
+                    ("bag", "bag.16", 1300, 0)):
                 row = fixture(name)
                 compare.suite_trace(out, row, build)
                 raw = row["trace"]["stdout"]
                 script = (out / f"{name}.gdb.txt").read_text()
                 fallback = addresses["insertion.18.fallback"]
                 self.assertIn(f"tbreak *{hex(int(fallback))}\n", script)
-                total = f"NONA_COUNT={addresses[site + '.decision']}:2:{rejected}\n"
+                prefix = f"NONA_COUNT={addresses[site + '.decision']}:"
+                total = f"{prefix}{admitted}:{rejected}\n"
                 self.assertIn(total, raw)
                 hit = f"NONA_PC={addresses[site + '.register']}\n"
                 self.assertIn(hit, raw)
@@ -472,9 +477,9 @@ done:
                         self.assertIn(f"NONA_PC={pc}\n", raw)
                 # Leave the other guard hits intact, including the inlined digest.
                 for bad in (raw.replace(hit, ""), raw + f"NONA_PC={fallback}\n",
-                            raw.replace(total, total.replace(f":2:{rejected}", f":0:{rejected + 2}")).replace(hit, ""),
-                            raw.replace(total, total.replace(f":2:{rejected}", f":1:{rejected + 1}")),
-                            raw.replace(total, total.replace(f":{rejected}", ":0"))):
+                            raw.replace(total, f"{prefix}0:{admitted + rejected}\n").replace(hit, ""),
+                            raw.replace(total, f"{prefix}{admitted - 1}:{rejected + 1}\n"),
+                            raw.replace(total, f"{prefix}{admitted}:1\n")):
                     row["trace"]["stdout"] = bad
                     with self.assertRaisesRegex(ValueError, "unexpected native dispatch"):
                         compare.suite_trace(out, row, build, replay=True)

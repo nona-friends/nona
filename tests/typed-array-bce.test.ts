@@ -24,6 +24,101 @@ function expectOracle(source: string, gcStress = true): void {
     assert.equal(native.stdout, runOracle(source).stdout);
 }
 
+test("782: a copied decrement keeps the tested counter and the original fallback", () => {
+    const loop = `
+        function shift(a, start, distance, value) {
+            for (let i = start; i >= distance; i--) {
+                const next = a[i - distance] + value;
+                if (next > a[i]) a[i] = next;
+            }
+        }
+    `;
+    assert.equal(versioned(loop), 1);
+    assert.equal(versioned(loop.replace("i--", "i++")), 0);
+    assert.equal(versioned(loop.replace("i--", "i--, i--")), 0);
+    const fn = compileToIR(loop).functions.find((f) => f.name === "shift")!;
+    const steps = fn.blocks
+        .flatMap((b) => b.operations)
+        .filter((op) => op.kind === "unary" && op.operator === "decrement");
+    assert.equal(steps.length, 2);
+    assert.equal(
+        steps.filter((op) => op.kind === "unary" && op.numeric).length,
+        1,
+    );
+    const source =
+        loop +
+        `
+        const a = new Int32Array([97, 3, 1, 0, 0, 0, 0, 98]);
+        const v = a.subarray(1, 7);
+        let calls = 0;
+        const start = { valueOf() { calls++; return 5; } };
+        for (const i of [5, 1, 0, 6, 3.5, "5", start]) {
+            shift(v, i, 1, 2);
+            console.log(a.join(","), calls);
+        }
+        try { shift(v, 4n, 1, 1); } catch (e) { console.log(e.name); }
+    `;
+    expectOracle(source, false);
+    expectOracle(source);
+});
+
+test("782: ordered conditional writes stay scalar and keep the original view", () => {
+    const source = `
+        function carry(a, n) {
+            for (let i = 1; i < n; i++) {
+                if (a[i] < a[i - 1]) a[i] = a[i - 1] + 1;
+            }
+        }
+        const a = new Int32Array(69);
+        a[1] = 1;
+        const v = a.subarray(1, 68);
+        carry(v, v.length);
+        console.log(a[0], a[2], a[33], a[67], a[68]);
+    `;
+    const f = compileToIR(source).functions.find((f) => f.name === "carry")!;
+    const writes = f.blocks
+        .flatMap((b) => b.operations)
+        .filter((op) => op.kind === "setProperty");
+    assert.equal(writes.length, 2);
+    assert.equal(writes.filter((op) => op.typedAccess?.scalarOnly).length, 1);
+    assert.equal(writes.filter((op) => !op.unchecked).length, 1);
+    expectOracle(source);
+});
+
+for (const [kind, update, instruction] of [
+    ["compound", "a[i] += v;", /vpaddd/],
+    ["conditional", "a[i] = v >= 0 ? v : 1;", /vpcmpgtd/],
+] as const)
+    test(`782: disjoint ${kind} updates retain their guarded AVX2 path`, () => {
+        const source = `
+        function sum(a) {
+            for (let i = 0; i < 32; i++) {
+                const v = a[i + 32];
+                ${update}
+            }
+        }
+        const a = new Int32Array(64);
+        a.fill(7, 0, 32);
+        a.fill(-3, 32, 48);
+        a.fill(3, 48);
+        sum(a);
+        console.log(a[0], a[31], a[32], a[63]);
+    `;
+        const f = compileToIR(source).functions.find((f) => f.name === "sum")!;
+        const result = compile(source, {
+            fileName: "/app.js",
+            target: "linux-x64",
+            printAsm: true,
+        });
+        assert.ok(result.ok);
+        const code = result
+            .assembly!.split(f.id + ":\n")[1]!
+            .split(f.id + ".end:")[0]!;
+        assert.match(code, /call rt\.typedLoopGuard[\s\S]*vzeroupper/);
+        assert.match(code, instruction);
+        expectOracle(source);
+    });
+
 test("782: guard invariant subtraction checks the actual adjusted endpoint", () => {
     const result = runTypedBoundsFixture(`
         const a = new Uint8Array(8);
@@ -34,16 +129,19 @@ test("782: guard invariant subtraction checks the actual adjusted endpoint", () 
         console.log(fits(10, 2.5), fits(10, "2"), fits(10, NaN), fits(10, Infinity));
         console.log(fits(2 ** 34, 2 ** 34 - 8), fits(2 ** 35, 2 ** 35 - 8));
         function adjacent(src, dst, flags) {
-            return probeRanges(flags + 544, 0, 8, src, dst, 1, 1,
+            const adjustment = (flags & 262144) ? 1 : -1;
+            return probeRanges(flags + 544, 0, 8, src, dst, 1, adjustment,
                 src, 1, 1, 0, 0, 0, dst, 1, 0, 0, 0, 1);
         }
         console.log(adjacent(a,a,262144), adjacent(a,a.subarray(0),262144),
             adjacent(a,a,262144 + 131072));
+        console.log(adjacent(a,a,524288), adjacent(a,a.subarray(0),524288),
+            adjacent(a,a,524288 + 131072), adjacent(a,a,0));
     `);
     assert.equal(result.status, 0, result.stderr.toString());
     assert.equal(
         result.stdout.toString(),
-        "true false true false\nfalse false false false\ntrue false\ntrue false false\n",
+        "true false true false\nfalse false false false\ntrue false\ntrue false false\ntrue false false false\n",
     );
 });
 

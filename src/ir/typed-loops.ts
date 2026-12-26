@@ -214,6 +214,7 @@ interface Access extends AffineIndex {
 interface Plan {
     original: Set<number>;
     compound?: BlockIR;
+    hasScalarBranch: boolean;
     heapPath: boolean;
     delta: number;
     inclusive: boolean;
@@ -636,10 +637,7 @@ function analyzeLoop(
                         continue;
                     }
                     const step =
-                        matchStep(op, induction, literal) ??
-                        (snapshots.result(op) === "next"
-                            ? { delta: 1 }
-                            : undefined);
+                        matchStep(op, induction, literal) ?? snapshots.step(op);
                     if (
                         !checked ||
                         !step ||
@@ -710,10 +708,32 @@ function analyzeLoop(
     const renamed = [...inside].filter(
         (n) => n >= fn.localCount && !outside.has(n) && !live(n),
     );
+    // Inspect the normalized body. A compound update may already be a
+    // single block, and convertNumberBranches can turn a comparison
+    // diamond into a packed select. Preserve the ordinary span proof
+    // in both cases, even before numeric analysis runs.
+    const hasScalarBranch = loop.some((block) => {
+        const t = block.terminator;
+        if (block.id === header || t.kind !== "branch") return false;
+        const cmp = block.operations.at(-1);
+        if (
+            cmp?.kind !== "binary" ||
+            !["<", "<=", ">", ">="].includes(cmp.operator)
+        )
+            return true;
+        const yes = byId.get(t.yes)?.terminator;
+        const no = byId.get(t.no)?.terminator;
+        return (
+            yes?.kind !== "jump" ||
+            no?.kind !== "jump" ||
+            yes.target !== no.target
+        );
+    });
     return {
         heapPath,
         original,
         compound,
+        hasScalarBranch,
         header,
         blocks,
         induction,
@@ -799,6 +819,21 @@ function version(fn: FunctionIR, plan: Plan): FunctionIR {
         [...plan.blocks].map((id) => [id, nextBlock++] as const),
     );
     const guard = nextBlock++;
+    const wide = plan.accesses.some(
+        (x) => x.second !== undefined || x.strideSlot !== undefined,
+    );
+    const writes = plan.accesses.filter((x) => x.write);
+    // Conditional updates can consume an earlier iteration's result.
+    // Keep the checked scalar copy in source order even if a later pass
+    // removes the branch.
+    const scalarOnly =
+        plan.hasScalarBranch &&
+        !wide &&
+        !plan.heapPath &&
+        writes.length === 1 &&
+        plan.accesses.some(
+            (x) => !x.write && x.receiver === writes[0]!.receiver,
+        );
     const renameSlot = (n: number) => slotMap.get(n) ?? n;
     const cloneTarget = (id: number) => blockMap.get(id) ?? id;
     const clones: BlockIR[] = [];
@@ -828,6 +863,7 @@ function version(fn: FunctionIR, plan: Plan): FunctionIR {
                         factor,
                         offset,
                         ...(plan.heapPath ? { heapPath: true } : {}),
+                        ...(scalarOnly ? { scalarOnly: true } : {}),
                     },
                 } as Operation;
             }),
@@ -853,16 +889,14 @@ function version(fn: FunctionIR, plan: Plan): FunctionIR {
             );
             return dest;
         };
-    const wide = plan.accesses.some(
-        (x) => x.second !== undefined || x.strideSlot !== undefined,
-    );
     const header = slotCount++;
     operations.push({
         kind: "constant",
         dest: header,
         value:
+            (scalarOnly ? 524288 : 0) +
             (plan.subtractSlot !== undefined ? 262144 : 0) +
-            (plan.accesses.filter((x) => x.write).length > 1 ? 131072 : 0) +
+            (writes.length > 1 ? 131072 : 0) +
             (wide ? 65536 : 0) +
             16 * plan.receivers.length +
             (plan.lengthBound ? 1 : 0) +

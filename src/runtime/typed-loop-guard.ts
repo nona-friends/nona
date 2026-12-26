@@ -29,6 +29,7 @@ import { typedArrayLengthGetter } from "./property-cache.js";
  * Bit 18 subtracts a checked invariant in place of adding a literal.
  * Its separate preheader excludes packed dispatch and preserves ordered
  * same-view accesses for narrow, single-output descriptors.
+ * Bit 19 permits the same overlap for conditional scalar-only loops.
  * Zero records keeps the direct ascending i < bound test (fractional
  * Number bounds allowed). Otherwise emitRanges checks each affine range
  * and rejects unsafe cross-iteration write dependencies.
@@ -448,15 +449,18 @@ function emitRanges(a: Assembler, fail: string, primitives: string) {
     a.and("rax", 131072 + 8);
     a.test("rax", "rax");
     a.jcc("ne", fail);
-    // Bit 18 selects a scalar-only loop with a subtraction preheader.
+    // Bit 18 selects a subtraction preheader. Bit 19 marks the IR accesses
+    // as scalar-only. In both cases the packed planner skips this loop.
     // An ordered recurrence may read and write the same view at different
     // indices. Keep the normal alias proof for distinct views. The narrow
     // argument records occupy 96 bytes per 48-byte scratch record.
     const compareSpans = a.unique("compareSpans");
     a.load("rax", slot(64));
-    a.and("rax", 262144 + 65536);
-    a.cmp("rax", 262144);
+    a.and("rax", 65536);
     a.jcc("ne", compareSpans);
+    a.load("rax", slot(64));
+    a.and("rax", 262144 + 524288);
+    a.jcc("e", compareSpans);
     a.mov("rax", "r11");
     a.sub("rax", "r9");
     a.add("rax", "rax");

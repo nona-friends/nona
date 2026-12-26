@@ -220,7 +220,7 @@ export function solveForwardMust(
 
 /** The slots that hold a Number at the entry of each block (null: unreachable). */
 export function numberStates(fn: FunctionIR): (Set<number> | null)[] {
-    const guards = fn.blocks.map(typeofGuard);
+    const guards = fn.blocks.map(numberGuard);
     return solveForwardMust(fn, stepNumbers, (i, target, state) => {
         const guard = guards[i];
         return guard?.target !== target || state.has(guard.slot)
@@ -279,16 +279,27 @@ export function markNumericOperations(fn: FunctionIR): FunctionIR {
 }
 
 /**
- * A block that ends in a branch on `typeof x === 'number'` (or `!==`), with
- * x unchanged after the test: x is a Number on the edge where the test holds.
+ * A successful typed loop guard proves its starting counter is a Number.
+ * A branch on `typeof x === 'number'` (or `!==`) proves the same for x
+ * when x has not changed since the test.
  * (When both targets are the same block, nothing is known there.)
  */
-function typeofGuard(
+function numberGuard(
     block: BlockIR,
 ): { slot: number; target: number } | undefined {
     const t = block.terminator;
     if (t.kind !== "branch" || t.yes === t.no) return undefined;
     const ops = block.operations;
+    const last = ops.at(-1);
+    if (
+        last?.kind === "call" &&
+        last.target === "rt.typedLoopGuard" &&
+        last.dest === t.condition
+    ) {
+        const start = last.arguments[1];
+        if (start !== undefined && start !== last.dest)
+            return { slot: start, target: t.yes };
+    }
     for (let i = ops.length - 1; i >= 0; i--) {
         const op = ops[i]!;
         if (!definitions(op).includes(t.condition)) continue;

@@ -164,12 +164,14 @@ receives Float64 and must use the boxed copy in `matrix`, `floyd` and
 digests in `insertion`, `heapSort`, `shellSort` and `countingSort` receive
 Int32 and Uint8. Each of these five mixed sites must hit both copies.
 
-For example, the insertion loop at header 10 admits two single-element
-spans and rejects 10,396 overlapping spans. Its inlined digest at header
-18 must admit both calls. In `palSubsequence` only one span per input
-is admitted. The 6,398 empty or overlapping spans must fall back.
-All 5,500 `commonSubstring` spans must decline overlapping DP accesses.
-These counts make the limited optimization coverage visible.
+Conditional updates that read earlier results through the same view
+must execute in scalar order. The guard must admit all 10,398 reverse
+shifts at `insertion.10`, both inlined digest calls at `insertion.18`,
+4,096 rows at `levenshtein.25`, 1,300 at `bag.16` and 5,500 at
+`commonSubstring.13`. For `palSubsequence.13` it must admit 6,398 nonempty
+spans and reject the two empty ones. A hit in the digest alone cannot
+satisfy the checks on the algorithm itself.
+
 In rows without an eligible kernel, a function-body hit checks dispatch.
 Unexpected packed paths, missing required hits or a rejected packed guard
 fail the comparison even when the separate probe and all outputs pass.

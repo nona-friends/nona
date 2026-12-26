@@ -183,6 +183,7 @@ export function planPackedLoop(
                 !op.unchecked ||
                 !x ||
                 x.heapPath ||
+                x.scalarOnly ||
                 !index ||
                 index.slope !== 1 ||
                 index.factor !== x.factor ||

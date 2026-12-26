@@ -104,7 +104,8 @@ export function matchStep(
  * 0 < i <= INT32_MAX, so both shifts of i - 1 give a parent in [0,i).
  * ToNumeric is the identity only on the guarded Number induction. */
 export function counterSnapshots(counter: number) {
-    type Snapshot = "counter" | "one" | "previous" | "parent" | "next";
+    type Snapshot =
+        "counter" | "one" | "previous" | "parent" | "next" | "decremented";
     const slots = new Map<number, Snapshot>();
     const get = (s: number) => (s === counter ? "counter" : slots.get(s));
     function result(op: Operation): Snapshot | undefined {
@@ -113,6 +114,7 @@ export function counterSnapshots(counter: number) {
         if (op.kind === "unary" && get(op.argument) === "counter") {
             if (op.operator === "numeric") return "counter";
             if (op.operator === "increment") return "next";
+            if (op.operator === "decrement") return "decremented";
         }
         if (op.kind !== "binary" || get(op.right) !== "one") return;
         if (op.operator === "-" && get(op.left) === "counter")
@@ -129,7 +131,12 @@ export function counterSnapshots(counter: number) {
         if (value) slots.set(op.dest, value);
         else slots.delete(op.dest);
     }
-    return { get, result, record };
+    function step(op: Operation) {
+        const value = result(op);
+        if (value === "next") return { delta: 1 };
+        if (value === "decremented") return { delta: -1 };
+    }
+    return { get, result, record, step };
 }
 
 /** True only where the header's successful test still describes this slot. */

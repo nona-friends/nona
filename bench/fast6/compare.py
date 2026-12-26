@@ -100,15 +100,15 @@ SCALAR = {
     "floyd": {"mainMixed.39": [1, 0], "mainMixed.42": [1, 0],
               "floyd.14": [320**2, 0], "floydReal.14": [128**2, 0],
               "hash.5": [1, 0], "digestReal.5": [1, 0]},
-    # The current row depends on curr[j-1]. The text bound is a string length.
-    "lev": {"levenshtein.22": [1, 0], "levenshtein.25": [0, 4096],
+    # The dependency on curr[j-1] stays scalar. The text bound is a string length.
+    "lev": {"levenshtein.22": [1, 0], "levenshtein.25": [4096, 0],
             "levText.22": [0, 1], "hash.5": [2, 0]},
     "conv": {"hash.5": [1, 0], "digestReal.5": [1, 0]},
     "search": {"searchSuite.5": [1, 0], "hash.5": [3, 0]},
     "merge": {"data.5": [2, 0], "digest.5": [1, 0]},
     "kmp": {"data.5": [4, 0]},
     "lcs": {"data.5": [4, 0], "digest.5": [2, 0]},
-    "bag": {"data.5": [4, 0], "digest.5": [2, 0]},
+    "bag": {"data.5": [4, 0], "bag.16": [850 + 450, 0], "digest.5": [2, 0]},
     "union": {"data.5": [4, 0], "digest.5": [2, 0]},
     "topo": {"data.5": [2, 0], "digest.5": [2, 0]},
     "kadane": {"data.5": [2, 0], "signed.7": [2, 0], "kadane.9": [2, 0]},
@@ -116,8 +116,8 @@ SCALAR = {
     "prefix": {"data.5": [2, 0], "signed.7": [2, 0], "prefix.16": [2, 0]},
     "fenwick": {"data.5": [4, 0], "signed.7": [2, 0]},
     "rle": {"data.5": [2, 0], "rle.19": [2, 0]},
-    # Only i=1 has disjoint read/write spans. Header 18 is the inlined digest.
-    "insertion": {"main.197": [1, 0], "insertion.10": [2, 2 * (5200 - 2)],
+    # The reverse shift stays scalar. Header 18 is the inlined digest.
+    "insertion": {"main.197": [1, 0], "insertion.10": [2 * (5200 - 1), 0],
                   "insertion.18": [2, 0]},
     "heapSort": {"main.200": [1, 0], "heapSort.24": [2, 0]},
     "shellSort": {"main.203": [1, 0], "shellSort.18": [2, 0]},
@@ -130,9 +130,9 @@ SCALAR = {
     "zFunction": {"zFunction.22": [2, 0]},
     # The full symmetric span fits for centers 1 through n/2 - 1.
     "manacher": {"manacher.24": [2, 0], "manacher.30": [2 * 324999, 2 * 325001]},
-    # Empty and overlapping spans reject. Only j=n-1 alone is admitted.
-    "palSubsequence": {"palSubsequence.13": [2, 2 * (3200 - 1)]},
-    "commonSubstring": {"commonSubstring.13": [0, 2 * 2750]},
+    # One empty inner loop per input. All nonempty spans must run in order.
+    "palSubsequence": {"palSubsequence.13": [2 * (3200 - 1), 2]},
+    "commonSubstring": {"commonSubstring.13": [2 * 2750, 0]},
     "coinChange": {"coinChange.16": [2, 0]},
     "rodCut": {"rodCut.10": [2 * 4000, 0], "rodCut.19": [2, 0]},
     # One scalar guard per width, in both the word and byte input runs.

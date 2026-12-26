@@ -5,6 +5,8 @@ export type Constant = undefined | null | boolean | number | bigint | string;
  * covers the full [0,start] envelope, never a linear iteration order. */
 export interface TypedAccessIR {
     heapPath?: true;
+    /** A same-view dependence requires the original iteration order. */
+    scalarOnly?: true;
     descriptor: number;
     slope: number;
     factor: number;
