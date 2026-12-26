@@ -1,6 +1,7 @@
 import { RuntimeBuilder, slot, failIf } from "./abi.js";
 import { emitShapeGuard } from "./shapes.js";
 import { bumpEpochIfPrototype } from "./property-cache.js";
+import { FieldCacheLayout, fieldCacheEvents } from "./read-cache-layout.js";
 import { rootedFn } from "./root-scope.js";
 import {
     DescriptorLayout as D,
@@ -22,7 +23,114 @@ import { ProxyKind } from "./proxy.js";
 import { MapEntryLayout } from "./map.js";
 import { emitViewCheck } from "./view-bounds.js";
 
+// RCX receiver, RDX literal key, R8 evaluated value (all Value*), R9 site.
+// Only absence on this exact shape licenses an ordinary own definition.
+// Neither an inherited property nor the prototype chain participates.
+function emitDefineFieldCached(b: RuntimeBuilder): void {
+    const L = FieldCacheLayout;
+    rootedFn(
+        b,
+        "rt.defineFieldCached",
+        88,
+        [
+            { kind: "value", register: "rcx" },
+            { kind: "value", register: "rdx" },
+            { kind: "value", register: "r8" },
+        ],
+        (a) => {
+            const slow = a.unique("slow"),
+                install = a.unique("install"),
+                done = a.unique("done");
+            type Event = (typeof fieldCacheEvents)[number];
+            const count = (event: Event) => {
+                if (b.propertyCache.diagnostics)
+                    a.incrementMemory({
+                        base: "r9",
+                        disp: L.size + 8 * fieldCacheEvents.indexOf(event),
+                    });
+            };
+            const reasons = new Map<string, Event>();
+            const fallback = (event: Event) => {
+                if (!b.propertyCache.diagnostics) return slow;
+                const label = a.unique(event);
+                reasons.set(label, event);
+                return label;
+            };
+            a.store(slot(40), "rcx");
+            a.store(slot(48), "rdx");
+            a.store(slot(56), "r8");
+            a.store(slot(64), "r9");
+            a.load("rax", { base: "rcx" });
+            a.cmp("rax", 5);
+            a.jcc("ne", fallback("nonObject"));
+            a.load("r11", { base: "rcx", disp: 8 });
+            a.load("rax", { base: "r11", disp: O.kind });
+            a.test("rax", "rax");
+            a.jcc("ne", fallback("exotic"));
+            a.load("rax", { base: "r11", disp: O.flags });
+            a.and("rax", OF.nonExtensible);
+            a.test("rax", "rax");
+            a.jcc("ne", fallback("nonExtensible"));
+            a.load("rcx", { base: "r11", disp: O.shape });
+            a.test("rcx", "rcx");
+            a.jcc("e", fallback("dictionary"));
+            for (const offset of [0, L.entry]) {
+                const next = a.unique("next");
+                a.load("rax", { base: "r9", disp: offset + L.from });
+                a.cmp("rcx", "rax");
+                a.jcc("ne", next);
+                count("hit");
+                a.load("rdx", { base: "r9", disp: offset + L.to });
+                a.jmp(install);
+                a.label(next);
+            }
+            // No callbacks between validating absence and installing the child.
+            count("miss");
+            a.store(slot(72), "rcx");
+            a.load("rdx", { base: "rdx", disp: 8 });
+            a.call("rt.shapeLookup");
+            a.test("rax", "rax");
+            a.jcc("ns", fallback("own"));
+            a.load("rcx", slot(72));
+            a.load("rdx", slot(48));
+            a.load("rdx", { base: "rdx", disp: 8 });
+            a.call("rt.shapeTransition");
+            a.test("rax", "rax");
+            a.jcc("e", fallback("transitionLimit"));
+            a.load("r9", slot(64));
+            for (const field of [L.from, L.to]) {
+                a.load("r10", { base: "r9", disp: field });
+                a.store({ base: "r9", disp: L.entry + field }, "r10");
+            }
+            a.load("r10", slot(72));
+            a.store({ base: "r9", disp: L.from }, "r10");
+            a.store({ base: "r9", disp: L.to }, "rax");
+            a.mov("rdx", "rax");
+            a.label(install);
+            a.load("rcx", slot(40));
+            a.load("rcx", { base: "rcx", disp: 8 });
+            bumpEpochIfPrototype(a, "rcx");
+            a.load("r8", slot(56));
+            a.call("rt.shapeInstall");
+            a.jmp(done);
+            for (const [label, reason] of reasons) {
+                a.label(label);
+                a.load("r9", slot(64));
+                count(reason);
+                a.jmp(slow);
+            }
+            a.label(slow);
+            a.load("rcx", slot(40));
+            a.load("rdx", slot(48));
+            a.load("r8", slot(56));
+            a.call("rt.defineField");
+            a.label(done);
+        },
+    );
+}
+
 export function emitDefineProperty(b: RuntimeBuilder): void {
+    emitDefineFieldCached(b);
     emitDescriptorValidation(b);
     prependFunctionBuiltin(
         b,

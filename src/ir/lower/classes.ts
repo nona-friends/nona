@@ -1,4 +1,5 @@
 import type * as A from "../../frontend/ast.js";
+import { cacheableName } from "../../shape-limits.js";
 import { LowererBase } from "./base.js";
 
 /** Class definitions: constructors, methods, accessors, fields, static blocks and private names. */
@@ -382,7 +383,14 @@ export abstract class ClassLowerer extends LowererBase {
         const value = e.value
             ? this.expression(e.value, name)
             : this.constant(undefined);
-        this.emit({ kind: "defineField", object, key, source: value });
+        const keyName =
+            !e.computed &&
+            e.key.kind === "Literal" &&
+            typeof e.key.value === "string" &&
+            cacheableName(e.key.value)
+                ? e.key.value
+                : undefined;
+        this.emit({ kind: "defineField", object, key, source: value, keyName });
         return this.constant(undefined);
     }
 }

@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Cache shape transitions for eligible public instance fields while preserving
+  own-property definition semantics and initializer order
+  ([#746](https://github.com/nona-friends/nona/issues/746)).
+
 - Preserve resizable buffer metadata, fixed and tracking view graphs, shared
   wrapper identity and transfer ordering in `structuredClone`. Respect getter-driven
   property deletion and replacement, reject proxies without invoking traps, and
