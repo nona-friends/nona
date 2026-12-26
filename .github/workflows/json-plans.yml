@@ -1,0 +1,118 @@
+name: json-plan-admission
+on:
+    pull_request:
+        types: [opened, synchronize, reopened, ready_for_review]
+        paths-ignore: ["**/*.md"]
+    workflow_dispatch:
+permissions:
+    contents: read
+concurrency:
+    group: json-plans-${{ github.event.pull_request.head.ref || github.ref_name }}
+    cancel-in-progress: false
+env:
+    NODE_VERSION: "26.9.0"
+    BEFORE_SHA: 9446dc5ebfe888dfe67a9a26fe319f6454679c32
+jobs:
+    comparison:
+        if: github.event_name == 'workflow_dispatch' || contains(github.head_ref, 'issue-732')
+        runs-on: ubuntu-24.04
+        timeout-minutes: 180
+        defaults:
+            run:
+                shell: bash
+        steps:
+            - uses: actions/checkout@v4
+              with:
+                  ref: ${{ github.event.pull_request.head.sha || github.sha }}
+                  persist-credentials: false
+            - uses: actions/setup-node@v4
+              with:
+                  node-version: ${{ env.NODE_VERSION }}
+                  cache: npm
+            - name: Check admission labels and retain runner identity
+              run: |
+                  test '${{ runner.environment }}' = github-hosted
+                  test "$(uname -m)" = x86_64
+                  if [[ '${{ github.event_name }}' == pull_request ]]; then
+                    test '${{ contains(github.event.pull_request.labels.*.name, 'full-ci') }}' = true
+                    test '${{ contains(github.event.pull_request.labels.*.name, 'gc-stress') }}' = true
+                    test '${{ contains(github.event.pull_request.labels.*.name, 'enhancement') }}' = true
+                    test '${{ contains(github.event.pull_request.labels.*.name, 'complex') }}' = true
+                    test '${{ contains(github.event.pull_request.labels.*.name, 'bug') || contains(github.event.pull_request.labels.*.name, 'documentation') }}' = false
+                    test '${{ github.event.pull_request.milestone.title }}' = v0.40.0
+                  fi
+                  mkdir -p work/json-plans-evidence
+                  cp "$GITHUB_EVENT_PATH" work/json-plans-evidence/event.json
+                  cp .github/workflows/json-plans.yml work/json-plans-evidence/workflow.yml
+                  uname -a > work/json-plans-evidence/machine.txt
+                  cat /etc/os-release >> work/json-plans-evidence/machine.txt
+                  lscpu >> work/json-plans-evidence/machine.txt
+                  /usr/bin/time --version >> work/json-plans-evidence/machine.txt
+            - uses: actions/checkout@v4
+              with:
+                  ref: ${{ env.BEFORE_SHA }}
+                  path: work/json-plans-before
+                  persist-credentials: false
+            - name: Build candidate and unchanged baseline sequentially
+              run: |
+                  set -o pipefail
+                  npm ci 2>&1 | tee work/json-plans-evidence/candidate-install.log
+                  npm run build 2>&1 | tee work/json-plans-evidence/candidate-build.log
+                  node --test --test-concurrency=1 bench/json-plans.test.mjs 2>&1 | tee work/json-plans-evidence/tooling-tests.log
+                  npm ci --prefix work/json-plans-before 2>&1 | tee work/json-plans-evidence/baseline-install.log
+                  (cd work/json-plans-before && npm run build) 2>&1 | tee work/json-plans-evidence/baseline-build.log
+            - name: Compare all policies on this runner
+              run: |
+                  set -o pipefail
+                  node bench/json-plans.mjs --before-root work/json-plans-before --out work/json-plans-evidence/comparison 2>&1 | tee work/json-plans-evidence/comparison.log
+                  cat work/json-plans-evidence/comparison/report.md >> "$GITHUB_STEP_SUMMARY"
+            - uses: actions/upload-artifact@v4
+              if: always()
+              with:
+                  name: json-plans-${{ github.event.pull_request.head.sha || github.sha }}-${{ github.run_attempt }}
+                  path: work/json-plans-evidence/
+                  retention-days: 90
+                  if-no-files-found: error
+    regressions:
+        if: github.event_name == 'workflow_dispatch' || contains(github.head_ref, 'issue-732')
+        runs-on: ${{ matrix.os }}
+        timeout-minutes: 120
+        strategy:
+            max-parallel: 1
+            fail-fast: false
+            matrix:
+                os: [ubuntu-24.04, windows-latest]
+        defaults:
+            run:
+                shell: bash
+        steps:
+            - uses: actions/checkout@v4
+              with:
+                  ref: ${{ github.event.pull_request.head.sha || github.sha }}
+                  persist-credentials: false
+            - uses: actions/setup-node@v4
+              with:
+                  node-version: ${{ env.NODE_VERSION }}
+                  cache: npm
+            - run: npm ci
+            - run: npm run build
+            - name: Full JSON regressions with GC stress and admission diagnostics
+              env:
+                  NONA_MEMORY_DIAGNOSTICS: "1"
+                  NONA_GC_STRESS_SCOPE: all
+                  NONA_TEST_CONCURRENCY: "1"
+                  NONA_EXECUTION_EVIDENCE: work/json-plans-regressions/executions
+              run: |
+                  set -o pipefail
+                  mkdir -p work/json-plans-regressions
+                  node --test --test-concurrency=1 bench/json-plans.test.mjs \
+                    dist/tests/json-plans.test.js dist/tests/json-memory.test.js \
+                    dist/tests/json.test.js dist/tests/json-bytes.test.js \
+                    dist/tests/http-json-bytes.test.js 2>&1 | tee work/json-plans-regressions/tests.log
+            - uses: actions/upload-artifact@v4
+              if: always()
+              with:
+                  name: json-plans-regressions-${{ matrix.os }}-${{ github.event.pull_request.head.sha || github.sha }}-${{ github.run_attempt }}
+                  path: work/json-plans-regressions/
+                  retention-days: 90
+                  if-no-files-found: error

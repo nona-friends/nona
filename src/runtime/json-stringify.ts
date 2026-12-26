@@ -11,8 +11,15 @@ import { BoxKind, BoxLayout } from "./boxing.js";
 import { stringLiteral } from "./value.js";
 import { ShapeLayout, ShapeToJSON, emitSlotAddress } from "./shapes.js";
 import { ElementsLayout as E, HoleTag } from "./array-elements.js";
+import {
+    emitJsonKeyPlans,
+    JsonKeyPlan,
+    JsonKeyMember,
+    jsonPlanPropertyLimit,
+} from "./json-key-plans.js";
 
 export function emitJsonStringify(b: RuntimeBuilder): void {
+    emitJsonKeyPlans(b);
     const segmented = jsonBufferOptions().segmented;
     const append = (name: string) =>
         segmented ? "rt.jsonBuilder" + name : "rt.builder" + name;
@@ -415,17 +422,18 @@ export function emitJsonStringify(b: RuntimeBuilder): void {
     // (fifth argument: replacer, gap, indent, builder) and returns true, or
     // returns undefined and appends nothing when the value is omitted.
     // Plain data takes a direct path: a shaped object (shapes.ts) without
-    // elements and with at most shapedKeyLimit properties has its keys read
-    // off the shape chain into this frame (slot(shapedKeys) on) and its values
-    // read from the slots while the shape stays the same; a dense array element
+    // elements and with at most shapedKeyLimit properties reuses a local key
+    // plan, or snapshots the shape chain into this frame when admission fails.
+    // Values come from current slots while the shape stays the same; a dense array element
     // is read from the element table. Both go through the generic [[Get]] the
     // moment the object changes under them (toJSON and replacers run user code).
-    const shapedKeyLimit = 64,
-        shapedKeys = 344;
+    const shapedKeyLimit = jsonPlanPropertyLimit,
+        shapedKeys = 344,
+        activePlan = shapedKeys + 8 * shapedKeyLimit;
     rootedFn(
         b,
         "rt.jsonStringifyValue",
-        shapedKeys + 8 * shapedKeyLimit,
+        activePlan + 16,
         [
             { kind: "output", register: "rcx" },
             { kind: "value", register: "rdx" },
@@ -437,6 +445,8 @@ export function emitJsonStringify(b: RuntimeBuilder): void {
             { kind: "locals", offset: 328, count: 1 },
         ],
         (a, frame) => {
+            a.mov("rax", 0);
+            a.store(slot(activePlan), "rax");
             a.store(slot(40), "rcx");
             a.store(slot(48), "r8");
             for (const n of [0, 8]) {
@@ -720,8 +730,8 @@ export function emitJsonStringify(b: RuntimeBuilder): void {
             }
             a.jmp(keysReady);
             // Slot 192 is the member source: 1 a key list (slot 144), 2 the shape
-            // chain (keys in slot(shapedKeys), the shape in slot 288, its count in
-            // slot 216). A shaped object's keys are strings that are not indices,
+            // chain, 3 an invocation-local key plan. The shape is in slot 288,
+            // its count in slot 216. Shaped keys are strings that are not indices,
             // every one an enumerable own data property, in slot order.
             a.label(ordinaryKeys);
             {
@@ -742,6 +752,20 @@ export function emitJsonStringify(b: RuntimeBuilder): void {
                 a.jcc("a", listKeys);
                 a.store(slot(288), "rax");
                 a.store(slot(216), "rdx");
+                a.load("rcx", slot(56));
+                a.mov("rdx", "rax");
+                a.call("rt.jsonKeyPlan");
+                a.store(slot(activePlan), "rax");
+                const uncached = a.unique("uncachedKeys");
+                a.test("rax", "rax");
+                a.jcc("e", uncached);
+                a.mov("r10", 3);
+                a.store(slot(192), "r10");
+                a.jmp(filled);
+                a.label(uncached);
+                if (b.memoryDiagnostics)
+                    a.call("rt.memdiag.jsonPlanShapeWalks.inc");
+                a.load("rax", slot(288));
                 a.mov("r10", 2);
                 a.store(slot(192), "r10");
                 a.label(fill);
@@ -762,6 +786,24 @@ export function emitJsonStringify(b: RuntimeBuilder): void {
                 a.jmp(loop);
             }
             a.label(listKeys);
+            if (b.memoryDiagnostics) {
+                // Object.keys still reconstructs a shaped key list above the
+                // direct-path width limit. Count that pass too; dictionary and
+                // Proxy enumeration are outside this shape-walk metric.
+                const genericKeys = a.unique("genericKeyList");
+                a.load("r10", slot(72));
+                a.load("rax", { base: "r10", disp: O.kind });
+                a.test("rax", "rax");
+                a.jcc("ne", genericKeys);
+                a.load("rax", { base: "r10", disp: O.shape });
+                a.test("rax", "rax");
+                a.jcc("e", genericKeys);
+                a.load("rax", { base: "r10", disp: O.elements });
+                a.test("rax", "rax");
+                a.jcc("ne", genericKeys);
+                a.call("rt.memdiag.jsonPlanShapeWalks.inc");
+                a.label(genericKeys);
+            }
             a.lea("rcx", slot(144));
             a.mov("rdx", 1);
             a.lea("r8", slot(64));
@@ -889,12 +931,27 @@ export function emitJsonStringify(b: RuntimeBuilder): void {
                     listed = a.unique("listedKey");
                 a.load("rax", slot(192));
                 a.cmp("rax", 2);
-                a.jcc("ne", listed);
+                a.jcc("b", listed);
+                const snapshot = a.unique("snapshotKey"),
+                    keyLoaded = a.unique("keyLoaded");
+                a.load("r11", slot(activePlan));
+                a.test("r11", "r11");
+                a.jcc("e", snapshot);
+                a.load("rax", slot(200));
+                a.shl("rax", 5);
+                a.add("r11", "rax");
+                a.load("r10", {
+                    base: "r11",
+                    disp: JsonKeyPlan.members + JsonKeyMember.key,
+                });
+                a.jmp(keyLoaded);
+                a.label(snapshot);
                 a.load("rax", slot(200));
                 a.shl("rax", 3);
                 a.lea("r11", slot(shapedKeys));
                 a.add("r11", "rax");
                 a.load("r10", { base: "r11" });
+                a.label(keyLoaded);
                 a.store(slot(104), "r10");
                 a.mov("rax", 4);
                 a.store(slot(96), "rax");
@@ -905,6 +962,18 @@ export function emitJsonStringify(b: RuntimeBuilder): void {
                 a.jcc("ne", generic);
                 a.mov("rcx", "r10");
                 a.load("rdx", slot(200));
+                const slotReady = a.unique("slotReady");
+                a.load("r11", slot(activePlan));
+                a.test("r11", "r11");
+                a.jcc("e", slotReady);
+                a.mov("rax", "rdx");
+                a.shl("rax", 5);
+                a.add("r11", "rax");
+                a.load("rdx", {
+                    base: "r11",
+                    disp: JsonKeyPlan.members + JsonKeyMember.slot,
+                });
+                a.label(slotReady);
                 emitSlotAddress(a, "rcx", "rdx", "rax");
                 a.load("r10", { base: "rax" });
                 a.cmp("r10", CellTag);
@@ -996,10 +1065,32 @@ export function emitJsonStringify(b: RuntimeBuilder): void {
             a.load("rax", slot(208));
             a.test("rax", "rax");
             a.jcc("e", prefixed);
+            const quoteKey = a.unique("quoteKey"),
+                colonReady = a.unique("colonReady");
+            a.load("r11", slot(activePlan));
+            a.test("r11", "r11");
+            a.jcc("e", quoteKey);
+            a.load("rax", slot(200));
+            a.shl("rax", 5);
+            a.add("r11", "rax");
+            a.load("rdx", {
+                base: "r11",
+                disp: JsonKeyPlan.members + JsonKeyMember.fragment,
+            });
+            a.load("r8", {
+                base: "r11",
+                disp: JsonKeyPlan.members + JsonKeyMember.length,
+            });
+            builder();
+            a.call(append("AppendJsonFragment"));
+            a.jmp(colonReady);
+            a.label(quoteKey);
+            if (b.memoryDiagnostics) a.call("rt.memdiag.jsonPlanKeyQuotes.inc");
             builder();
             a.load("rdx", slot(104));
             a.call("rt.builderAppendQuoted");
             appendLiteral("rt.json.colon");
+            a.label(colonReady);
             a.load("r10", slot(56));
             a.load("rax", { base: "r10", disp: 24 });
             a.load("rax", { base: "rax" });

@@ -1,0 +1,92 @@
+{
+  "disabled-utf16-timing": {
+    "binary": "C:\\Users\\helgus\\Documents\\ChatGPT\\nona\\harness\\.nona\\repos\\40oleg__nona\\worktrees\\issue-732\\work\\json-plans-smoke-1\\disabled-utf16-timing\\fixture.exe",
+    "bytes": 6317568,
+    "sha256": "cad141895f4cb8a49291e220012db67b20f8965e0959d04a0f4002400b282365"
+  },
+  "disabled-utf16-verify": {
+    "binary": "C:\\Users\\helgus\\Documents\\ChatGPT\\nona\\harness\\.nona\\repos\\40oleg__nona\\worktrees\\issue-732\\work\\json-plans-smoke-1\\disabled-utf16-verify\\fixture.exe",
+    "bytes": 6311936,
+    "sha256": "7a68aab06f58ea9a368da3489d04e4c4bf13293b000b10930bc2f3b79db49d2f"
+  },
+  "disabled-utf16-diagnostic": {
+    "binary": "C:\\Users\\helgus\\Documents\\ChatGPT\\nona\\harness\\.nona\\repos\\40oleg__nona\\worktrees\\issue-732\\work\\json-plans-smoke-1\\disabled-utf16-diagnostic\\fixture.exe",
+    "bytes": 6338048,
+    "sha256": "2098e4cdd4f8b26ec53361e84f175d541a06515884e03ac5a43d40df018495c9"
+  },
+  "disabled-utf8-timing": {
+    "binary": "C:\\Users\\helgus\\Documents\\ChatGPT\\nona\\harness\\.nona\\repos\\40oleg__nona\\worktrees\\issue-732\\work\\json-plans-smoke-1\\disabled-utf8-timing\\fixture.exe",
+    "bytes": 6346240,
+    "sha256": "34847e13ab5bc715e8832cf157d988cd6fb660a51264049b2cedeb2c84916c0a"
+  },
+  "disabled-utf8-verify": {
+    "binary": "C:\\Users\\helgus\\Documents\\ChatGPT\\nona\\harness\\.nona\\repos\\40oleg__nona\\worktrees\\issue-732\\work\\json-plans-smoke-1\\disabled-utf8-verify\\fixture.exe",
+    "bytes": 6337536,
+    "sha256": "c068f71839901c4b6208cd63771180677eddd6406d4971fa986082e3abc84c9b"
+  },
+  "disabled-utf8-diagnostic": {
+    "binary": "C:\\Users\\helgus\\Documents\\ChatGPT\\nona\\harness\\.nona\\repos\\40oleg__nona\\worktrees\\issue-732\\work\\json-plans-smoke-1\\disabled-utf8-diagnostic\\fixture.exe",
+    "bytes": 6365184,
+    "sha256": "db875c398f2ff9fe6200834fbe45a604ab118766a47846d9112213aefb745c20"
+  },
+  "first-utf16-timing": {
+    "binary": "C:\\Users\\helgus\\Documents\\ChatGPT\\nona\\harness\\.nona\\repos\\40oleg__nona\\worktrees\\issue-732\\work\\json-plans-smoke-1\\first-utf16-timing\\fixture.exe",
+    "bytes": 6318080,
+    "sha256": "be3f728926f4978c754c4be95606db508360df51b2ed0d03cf085ba31d49927a"
+  },
+  "first-utf16-verify": {
+    "binary": "C:\\Users\\helgus\\Documents\\ChatGPT\\nona\\harness\\.nona\\repos\\40oleg__nona\\worktrees\\issue-732\\work\\json-plans-smoke-1\\first-utf16-verify\\fixture.exe",
+    "bytes": 6312448,
+    "sha256": "4b905b64a43650f2344d27e63f5dc8da05814d666198196691e07ce697655b8f"
+  },
+  "first-utf16-diagnostic": {
+    "binary": "C:\\Users\\helgus\\Documents\\ChatGPT\\nona\\harness\\.nona\\repos\\40oleg__nona\\worktrees\\issue-732\\work\\json-plans-smoke-1\\first-utf16-diagnostic\\fixture.exe",
+    "bytes": 6338560,
+    "sha256": "232394d949cea9ba08d1f6775cb6ac6313c8969c444d1b543561049db26bd564"
+  },
+  "first-utf8-timing": {
+    "binary": "C:\\Users\\helgus\\Documents\\ChatGPT\\nona\\harness\\.nona\\repos\\40oleg__nona\\worktrees\\issue-732\\work\\json-plans-smoke-1\\first-utf8-timing\\fixture.exe",
+    "bytes": 6346752,
+    "sha256": "38b636e207d9fc36388da61603b51b8615a4957228c1194cce43c546ca246748"
+  },
+  "first-utf8-verify": {
+    "binary": "C:\\Users\\helgus\\Documents\\ChatGPT\\nona\\harness\\.nona\\repos\\40oleg__nona\\worktrees\\issue-732\\work\\json-plans-smoke-1\\first-utf8-verify\\fixture.exe",
+    "bytes": 6338048,
+    "sha256": "f95e873db139f610697b11694162203332155aa72221f8311fe279530d4ce304"
+  },
+  "first-utf8-diagnostic": {
+    "binary": "C:\\Users\\helgus\\Documents\\ChatGPT\\nona\\harness\\.nona\\repos\\40oleg__nona\\worktrees\\issue-732\\work\\json-plans-smoke-1\\first-utf8-diagnostic\\fixture.exe",
+    "bytes": 6365696,
+    "sha256": "94bd99cbbd3911ff80b397a721b13b482c602ec5a4a73af763760d7d1ddf484a"
+  },
+  "reuse-utf16-timing": {
+    "binary": "C:\\Users\\helgus\\Documents\\ChatGPT\\nona\\harness\\.nona\\repos\\40oleg__nona\\worktrees\\issue-732\\work\\json-plans-smoke-1\\reuse-utf16-timing\\fixture.exe",
+    "bytes": 6318080,
+    "sha256": "2aea577d53941da6931945beaa6c700536460405bbd02a8b811def2d13e89d92"
+  },
+  "reuse-utf16-verify": {
+    "binary": "C:\\Users\\helgus\\Documents\\ChatGPT\\nona\\harness\\.nona\\repos\\40oleg__nona\\worktrees\\issue-732\\work\\json-plans-smoke-1\\reuse-utf16-verify\\fixture.exe",
+    "bytes": 6312448,
+    "sha256": "bc44b1dd7246fda0578fb205b2a31d1c57530a9a7b65862a89182a5b1618ea80"
+  },
+  "reuse-utf16-diagnostic": {
+    "binary": "C:\\Users\\helgus\\Documents\\ChatGPT\\nona\\harness\\.nona\\repos\\40oleg__nona\\worktrees\\issue-732\\work\\json-plans-smoke-1\\reuse-utf16-diagnostic\\fixture.exe",
+    "bytes": 6339072,
+    "sha256": "5811a20945e7c7633872da506b93c77f52f43eb129edd9f2d6c6c7227bd7c887"
+  },
+  "reuse-utf8-timing": {
+    "binary": "C:\\Users\\helgus\\Documents\\ChatGPT\\nona\\harness\\.nona\\repos\\40oleg__nona\\worktrees\\issue-732\\work\\json-plans-smoke-1\\reuse-utf8-timing\\fixture.exe",
+    "bytes": 6347264,
+    "sha256": "a38bbf89d96ee276fece3d546137a20628a901888a10fdaf8f6ab31f949e130b"
+  },
+  "reuse-utf8-verify": {
+    "binary": "C:\\Users\\helgus\\Documents\\ChatGPT\\nona\\harness\\.nona\\repos\\40oleg__nona\\worktrees\\issue-732\\work\\json-plans-smoke-1\\reuse-utf8-verify\\fixture.exe",
+    "bytes": 6338560,
+    "sha256": "23bc8e17e1e629a2e2a32516413fe1318a44af9549bbd0079d0a512e0cb70e59"
+  },
+  "reuse-utf8-diagnostic": {
+    "binary": "C:\\Users\\helgus\\Documents\\ChatGPT\\nona\\harness\\.nona\\repos\\40oleg__nona\\worktrees\\issue-732\\work\\json-plans-smoke-1\\reuse-utf8-diagnostic\\fixture.exe",
+    "bytes": 6365696,
+    "sha256": "df141962b39755bcdf8bfd7e326c1442f09a6784c571ce006299bd72573603ab"
+  }
+}

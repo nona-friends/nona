@@ -2,6 +2,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { runModulesOnHost } from "./helpers/host.js";
 import { memoryDiagnosticFields } from "../src/runtime/memory-diagnostics.js";
+import { jsonKeyPlanSource } from "./helpers/json-key-plans.js";
+import { requireHostTarget } from "../src/target.js";
 import {
     jsonBufferStrategies,
     withJsonBuffers,
@@ -26,6 +28,42 @@ function expectSameAsNode(body: string, gcStress = true) {
     assert.equal(native.status, 0, native.stderr);
     assert.equal(native.stdout, expected);
 }
+
+for (const [growth, reservation] of jsonBufferStrategies)
+    test(`JSON byte key plans ${growth}/${reservation} match Node under GC stress`, () => {
+        const previous = process.env.NONA_MEMORY_DIAGNOSTICS;
+        const target = requireHostTarget();
+        if (target === "win32-x64" || target === "linux-x64")
+            process.env.NONA_MEMORY_DIAGNOSTICS = "1";
+        else delete process.env.NONA_MEMORY_DIAGNOSTICS;
+        const current = memoryDiagnosticFields.indexOf("jsonPlanCurrent") * 2;
+        try {
+            withJsonBuffers(growth, reservation, () =>
+                expectSameAsNode(
+                    `
+                let depth=0;
+                const storage=new Uint32Array(${memoryDiagnosticFields.length * 2});
+                const snap=globalThis.__nonaMemoryDiagnostic;
+                const serialize=(v,r,s)=>{
+                    depth++;
+                    try{const b=toBytes(v,r,s);return b===undefined?undefined:b.toString()}
+                    finally{
+                        depth--;
+                        if(depth===0&&snap){snap(storage,0);if(storage[${current}]!==0||storage[${current + 1}]!==0)throw new Error('byte key plan leak')}
+                    }
+                };
+                const repeated={first:1,middle:2,last:3};
+                const gcProbe={gc:{toJSON(){if(snap)snap(storage,3);return 1}}};
+                console.log(serialize([repeated,gcProbe,repeated]));
+                ` + jsonKeyPlanSource,
+                ),
+            );
+        } finally {
+            if (previous === undefined)
+                delete process.env.NONA_MEMORY_DIAGNOSTICS;
+            else process.env.NONA_MEMORY_DIAGNOSTICS = previous;
+        }
+    });
 
 for (const [growth, reservation] of jsonBufferStrategies)
     test(`JSON byte buffers ${growth}/${reservation} preserve UTF-8 and cross-segment rollback`, () =>

@@ -62,6 +62,9 @@ The [numeric loop proof diagnosis](numeric-loop-proof-720.md) traces matrix and 
 
 The [HTTP keep-alive verification record](issue-601-verification.md) documents the queued socket completion fix, focused regressions, CI repair investigation and pending hosted validation for #601.
 
+The [JSON key-plan benchmarks](issue-732-json-plans.md) compare caching keys
+on first use with waiting for reuse and document the regression for short UTF-8 keys.
+
 The [JSON memory acceptance record](issue-718-json-memory.md) documents the
 paired hosted protocol, complete output verification, buffer experiment and
 pending scale-1 results for #718, including the workflow activation blocker.

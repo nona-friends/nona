@@ -20,6 +20,106 @@ function configureDiagnostics(): void {
 }
 
 diagnosticTest(
+    "JSON key plans reuse metadata within bounded invocation storage",
+    () => {
+        const names: readonly string[] = fields;
+        const field = (name: string) => {
+            assert.ok(names.includes(name), `missing ${name} diagnostic`);
+            return names.indexOf(name) * 2;
+        };
+        const builds = field("jsonPlanBuilds"),
+            hits = field("jsonPlanHits");
+        const current = field("jsonPlanCurrent"),
+            peak = field("jsonPlanPeak");
+        const previous = process.env.NONA_MEMORY_DIAGNOSTICS;
+        configureDiagnostics();
+        try {
+            const source = `
+        const out=new Uint32Array(${fields.length * 2}),snap=globalThis.__nonaMemoryDiagnostic;
+        const rows=[];
+        for(let i=0;i<12;i++)rows.push({first:i,middle:undefined,last:i});
+        snap(out,1);
+        JSON.stringify(rows);
+        snap(out,0);
+        console.log(out[${builds}]===1,out[${hits}]===11,out[${current}]===0,out[${peak}]>0&&out[${peak}]<=65536);
+        `;
+            const run = runOnHost(source, { gcStress: true });
+            assert.equal(run.status, 0, run.stderr);
+            assert.equal(run.stdout, "true true true true\n");
+        } finally {
+            if (previous === undefined)
+                delete process.env.NONA_MEMORY_DIAGNOSTICS;
+            else process.env.NONA_MEMORY_DIAGNOSTICS = previous;
+        }
+    },
+);
+
+for (const [growth, reservation] of jsonBufferStrategies)
+    diagnosticTest(
+        `JSON key plan bounds and cleanup ${growth}/${reservation} survive GC and reentry`,
+        () => {
+            const names: readonly string[] = fields;
+            const field = (name: string) => names.indexOf(name) * 2;
+            const previous = process.env.NONA_MEMORY_DIAGNOSTICS;
+            configureDiagnostics();
+            try {
+                withJsonBuffers(growth, reservation, () => {
+                    const source = `
+                const out=new Uint32Array(${fields.length * 2}),snap=globalThis.__nonaMemoryDiagnostic;
+                function released(){snap(out,0);if(out[${field("jsonPlanCurrent")}]!==0||out[${field("builderCurrent")}]!==0)throw new Error('JSON storage leak')}
+                const unique=[];
+                for(let i=0;i<40;i++){const o={};o['unique'+i]=i;unique.push(o)}
+                snap(out,1);JSON.stringify(unique);snap(out,0);
+                console.log(out[${field("jsonPlanBuilds")}]===4,out[${field("jsonPlanPeak")}]<=65536);
+                released();
+                const large=[];
+                for(let i=0;i<12;i++){const o={};o['x'.repeat(16000)+i]=i;large.push(o)}
+                snap(out,1);JSON.stringify(large);snap(out,0);
+                console.log(out[${field("jsonPlanBuilds")}]===2,out[${field("jsonPlanPeak")}]<=65536);
+                released();
+                const item={first:1,middle:2,last:3};
+                const probe={collect:{toJSON(){snap(out,3);return 1}}};
+                console.log(JSON.stringify([item,probe,item])==='[{"first":1,"middle":2,"last":3},{"collect":1},{"first":1,"middle":2,"last":3}]');
+                released();
+                const stop=new Error('stop');
+                const throwing={first:1,middle:{toJSON(){throw stop}},last:3};
+                const reentrant={first:{toJSON(){
+                    try{JSON.stringify([throwing,throwing])}catch(e){if(e!==stop)throw e}
+                    snap(out,0);if(out[${field("jsonPlanCurrent")}]===0)throw new Error('outer plan disposed');
+                    return 7;
+                }},middle:2,last:3};
+                console.log(JSON.stringify([reentrant,reentrant]));released();
+                for(let i=0;i<3;i++){
+                    try{JSON.stringify([throwing,throwing])}catch(e){if(e!==stop)throw e}
+                    released();
+                    const cycle={first:1,middle:2,last:3};cycle.middle=cycle;
+                    try{JSON.stringify(cycle)}catch(e){}released();
+                    JSON.stringify(undefined);released();
+                }
+                // The cache remains UTF-16 while a contiguous pretty builder
+                // starts in Latin-1 and then promotes on a cached wide key.
+                const pretty=[];pretty.length=4096;
+                pretty[0]={é:1};pretty[1]={é:2};pretty[2]={中:3};pretty[3]={中:4};
+                const text=JSON.stringify(pretty,null,1);
+                console.log(text.startsWith('[\\n {\\n  "é": 1'),text.includes('"中": 4'));
+                released();
+                `;
+                    const run = runOnHost(source, { gcStress: true });
+                    assert.equal(run.status, 0, run.stderr);
+                    assert.equal(
+                        run.stdout,
+                        'true true\ntrue true\ntrue\n[{"first":7,"middle":2,"last":3},{"first":7,"middle":2,"last":3}]\ntrue true\n',
+                    );
+                });
+            } finally {
+                if (previous === undefined)
+                    delete process.env.NONA_MEMORY_DIAGNOSTICS;
+                else process.env.NONA_MEMORY_DIAGNOSTICS = previous;
+            }
+        },
+    );
+
+diagnosticTest(
     "JSON buffer selectors produce independent runtime cache entries and measured savings",
     () => {
         const previous = process.env.NONA_MEMORY_DIAGNOSTICS;

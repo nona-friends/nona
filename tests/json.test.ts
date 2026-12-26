@@ -7,10 +7,22 @@ import { compileToIR } from "../src/compiler.js";
 import { generate } from "../src/backend/x64/codegen.js";
 import { linkHost } from "./helpers/program.js";
 import { runOnHost } from "./helpers/host.js";
+import { jsonKeyPlanSource } from "./helpers/json-key-plans.js";
 import {
     jsonBufferStrategies,
     withJsonBuffers,
 } from "./helpers/json-buffers.js";
+
+for (const [growth, reservation] of jsonBufferStrategies)
+    test(`JSON key plans ${growth}/${reservation} match Node under GC stress`, () =>
+        withJsonBuffers(growth, reservation, () => {
+            const source =
+                "const serialize=(v,r,s)=>JSON.stringify(v,r,s);\n" +
+                jsonKeyPlanSource;
+            const run = runOnHost(source, { gcStress: true });
+            assert.equal(run.status, 0, run.stderr);
+            assert.equal(run.stdout, runOracle(source).stdout);
+        }));
 
 const bufferBoundarySource = String.raw`
 function hash(s){let h=0;for(let i=0;i<s.length;i++)h=(Math.imul(h,31)+s.charCodeAt(i))|0;return h}

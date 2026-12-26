@@ -71,6 +71,18 @@ export function emitJsonBuilder(b: RuntimeBuilder): void {
     });
     if (!segmented) return;
 
+    b.fn("rt.jsonBuilderAppendJsonFragment", 72, (a) => {
+        a.store(slot(40), "rcx");
+        a.store(slot(48), "rdx");
+        a.store(slot(56), "r8");
+        a.mov("rdx", "r8");
+        a.call("rt.jsonBuilderReserve");
+        a.load("rcx", slot(40));
+        a.load("rdx", slot(48));
+        a.load("r8", slot(56));
+        a.call("rt.builderAppendJsonFragment");
+    });
+
     // A reserve guarantees one contiguous append, never copies the prefix.
     // Large appends receive a dedicated (power-of-two) segment; ordinary pieces
     // use the selected minimum. Consolidation happens only at the final copy.

@@ -25,6 +25,8 @@ bench/awfy/vendor/
 bench/results/
 # Generated #721 measurement evidence: retain the driver's exact report bytes.
 bench/promise-evidence/*.json
+# Historical #732 smoke inputs and reports: retain exact measured source bytes.
+bench/json-plan-evidence/2026-12-20-smoke/
 # Exact #726 benchmark reports and compiled fixture (hashes in the reports).
 docs/evidence/http-timeouts-726/
 # Written by scripts/snapshot-program-corpus.mjs

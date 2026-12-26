@@ -44,6 +44,15 @@ export const memoryDiagnosticFields = [
     "unreachableRounded",
     "nativePrefixBytes",
     "peakPrefixBytes",
+    "jsonPlanBuilds",
+    "jsonPlanHits",
+    "jsonPlanCurrent",
+    "jsonPlanPeak",
+    "jsonPlanMisses",
+    "jsonPlanShapeWalks",
+    "jsonPlanKeyQuotes",
+    "jsonPlanRetainedCurrent",
+    "jsonPlanRetainedPeak",
 ] as const;
 const D = "rt.memdiag.";
 const saved = ["rax", "rcx", "rdx", "r8", "r9", "r10", "r11"] as const;
@@ -112,6 +121,29 @@ export function emitMemoryDiagnostics(b: RuntimeBuilder): void {
         a.mov("r10", 1);
         add(a, "managedAllocations", "r10");
         a.call(D + "event");
+    });
+    for (const name of [
+        "jsonPlanMisses",
+        "jsonPlanShapeWalks",
+        "jsonPlanKeyQuotes",
+    ])
+        preserving(b, name + ".inc", (a) => {
+            a.load("r10", { rip: D + name });
+            a.add("r10", 1);
+            a.store({ rip: D + name }, "r10");
+        });
+    // R10 requested cache bytes, including fixed stack control/tracking. Native
+    // payloads also pass through HeapAlloc/HeapFree and are subsets of its totals.
+    preserving(b, "jsonPlanRetain", (a) => {
+        a.load("r11", { rip: D + "jsonPlanRetainedCurrent" });
+        a.add("r10", "r11");
+        a.store({ rip: D + "jsonPlanRetainedCurrent" }, "r10");
+        maximum(a, "jsonPlanRetainedPeak", "r10");
+    });
+    preserving(b, "jsonPlanRelease", (a) => {
+        a.load("r11", { rip: D + "jsonPlanRetainedCurrent" });
+        a.sub("r11", "r10");
+        a.store({ rip: D + "jsonPlanRetainedCurrent" }, "r11");
     });
     // A diagnostic-only 16-byte prefix records requested sizes. It is excluded
     // from nativeRequested; nativeAllocations * 16 is cumulative instrumentation
@@ -310,6 +342,13 @@ export function emitMemoryDiagnostics(b: RuntimeBuilder): void {
                 "finalCopied",
                 "accountedPeak",
                 "mappedPeak",
+                "jsonPlanBuilds",
+                "jsonPlanHits",
+                "jsonPlanPeak",
+                "jsonPlanMisses",
+                "jsonPlanShapeWalks",
+                "jsonPlanKeyQuotes",
+                "jsonPlanRetainedPeak",
             ])
                 a.store({ rip: D + name }, "r10");
             a.jmp(output);
