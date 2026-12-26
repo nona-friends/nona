@@ -471,6 +471,16 @@ can skip writing that slot back only if no other operand needs the frame
 value. In particular, [a store such as `a[k] = k`](../tests/register-loops.test.ts)
 must materialize the Number when its source is read from the frame.
 BigInt views take the original loop, including mixed Number/BigInt exceptions.
+
+For scalar typed accesses on x64, R11 already includes the view byte offset.
+The memory operand adds RAX scaled by the element width (1, 4 or 8 bytes).
+Integer stores compare the converted value with the overflow sentinel in
+RCX so the original index survives until the store. The same addressing
+applies to guarded 32-bit register loads and stores. ARM64 computes the
+address explicitly. The [encoding tests](../tests/scaled-index.test.ts)
+and [subarray tests](../tests/typed-array-inline.test.ts) cover the
+instruction bytes, conversion fallback and writes at nonzero offsets.
+
 Versioning skips functions over 4,000 blocks and regions over 64 blocks or 600
 operations, and stops adding guards when eight are present, counting existing guards.
 Reoptimization recognizes both guard successors and does not clone either

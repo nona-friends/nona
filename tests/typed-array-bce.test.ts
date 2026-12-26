@@ -565,7 +565,7 @@ console.log(u);
 `,
     ));
 
-test("the versioned loop body of a Float64Array sum calls no element stub", () => {
+test("782: the versioned loop body of a Float64Array sum calls no element stub", () => {
     const result = compile(
         "function f(a){let s=0; for(let i=0;i<a.length;i++) s+=a[i]*a[i]; return s}\nconsole.log(f(new Float64Array([1, 2])));\n",
         { fileName: "/app.js", target: "linux-x64", printAsm: true },
@@ -586,7 +586,7 @@ test("the versioned loop body of a Float64Array sum calls no element stub", () =
     const body = afterGuard.slice(start, end);
     assert.doesNotMatch(body, /call rt\.elementGet/);
     assert.doesNotMatch(body, /call rt\.getLengthCached/);
-    assert.match(body, /movsd xmm0, \[r11\]/, "the Float64 load");
+    assert.match(body, /movsd xmm0, \[r11\+rax\*8\]/, "the Float64 load");
     // The original loop is the fallback.
     const rest = afterGuard.slice(end);
     assert.match(rest, /call rt\.getLengthCached/);
@@ -722,7 +722,7 @@ test("782: only the guarded strided copy omits native receiver and bounds tests"
     };
     const fast = registerBody(guard.yes),
         slow = registerBody(guard.no);
-    assert.match(fast, /movsd xmm0, \[r11\]/);
+    assert.match(fast, /movsd xmm0, \[r11\+rax\*8\]/);
     assert.doesNotMatch(fast, /cmp rax, 0xd\n|cmp rax, r9\n/);
     assert.match(slow, /cmp rax, 0xd\n/);
     assert.match(slow, /cmp rax, r9\n/);

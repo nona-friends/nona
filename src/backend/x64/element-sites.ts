@@ -103,6 +103,15 @@ function typedElement(
     a.add("r11", "rcx");
 }
 
+// typedElement has already included the view's byteOffset in R11. RAX
+// remains the element index until the memory instruction on x64.
+function indexed(a: Assembler, scale: 1 | 4 | 8): Mem {
+    if (a.scaledIndex) return { base: "r11", raxScale: scale };
+    if (scale !== 1) a.shl("rax", scale === 8 ? 3 : 2);
+    a.add("r11", "rax");
+    return { base: "r11" };
+}
+
 /** The outer typed guard proved a stable Number view and the original
  * index. The register entry test further restricts it to Uint32 or Int32. */
 export function checkWordView(a: Assembler, object: Mem, slow: string) {
@@ -119,14 +128,13 @@ export function emitWordElement(
 ) {
     const { a } = s;
     typedElement(s, op.object, op.key, undefined);
-    a.shl("rax", 2);
-    a.add("r11", "rax");
+    const address = indexed(a, 4);
     if (op.kind === "setProperty") {
-        a.store({ base: "r11" }, reg, 32);
+        a.store(address, reg, 32);
         return;
     }
     const done = a.unique("wordLoaded");
-    a.load(reg, { base: "r11" }, 32);
+    a.load(reg, address, 32);
     a.cmp("r9", 6);
     a.jcc("e", done);
     a.movsxd(reg, reg);
@@ -189,13 +197,7 @@ export function emitTypedElementGet(
     );
     a.cmp("r9", 9);
     a.jcc("ne", other);
-    function indexed(scale: 1 | 4 | 8): Mem {
-        if (a.scaledIndex) return { base: "r11", raxScale: scale };
-        if (scale !== 1) a.shl("rax", scale === 8 ? 3 : 2);
-        a.add("r11", "rax");
-        return { base: "r11" };
-    }
-    a.movsd("xmm0", indexed(8));
+    a.movsd("xmm0", indexed(a, 8));
     a.label(number);
     if (target) a.movsd(target, "xmm0");
     else {
@@ -210,17 +212,17 @@ export function emitTypedElementGet(
         const word = a.unique("elementWord");
         a.cmp("r9", 8);
         a.jcc("ne", word);
-        a.cvtss2sd("xmm0", indexed(4));
+        a.cvtss2sd("xmm0", indexed(a, 4));
         a.jmp(number);
         a.label(word);
         a.cmp("r9", 7);
         a.jcc("ne", uint8);
-        a.loadSigned32("rax", indexed(4));
+        a.loadSigned32("rax", indexed(a, 4));
         a.jmp(integer);
         a.label(uint8);
         a.cmp("r9", 1);
         a.jcc("ne", slow);
-        a.load("rax", indexed(1), 8);
+        a.load("rax", indexed(a, 1), 8);
         a.label(integer);
         a.cvtsi2sd("xmm0", "rax");
         a.jmp(number);
@@ -298,45 +300,39 @@ export function emitTypedElementSet(
     a.movsd("xmm0", source ?? s.payload(op.source));
     a.cmp("r9", 9);
     a.jcc("ne", other);
-    a.shl("rax", 3);
-    a.add("r11", "rax");
-    a.storesd({ base: "r11" }, "xmm0");
+    a.storesd(indexed(a, 8), "xmm0");
     s.pushCold(() => {
         const byte = a.unique("elementByte");
         // NaN, infinities and magnitudes from 2^63 (the indefinite integer)
         // go to the stub.
         const truncate = () => {
             a.cvttsd2si("r10", "xmm0");
-            a.mov("rax", 0x8000000000000000n);
-            a.cmp("r10", "rax");
+            // RCX held the consumed view offset. Keep the index in RAX.
+            a.mov("rcx", 0x8000000000000000n);
+            a.cmp("r10", "rcx");
             a.jcc("e", slow);
         };
         a.label(other);
         const word = a.unique("elementWord");
         a.cmp("r9", 8);
         a.jcc("ne", word);
-        a.shl("rax", 2);
-        a.add("r11", "rax");
         a.cvtsd2ss("xmm0", "xmm0");
         a.movqFromXmm("r10", "xmm0");
-        a.store({ base: "r11" }, "r10", 32);
+        a.store(indexed(a, 4), "r10", 32);
         a.jmp(done);
         a.label(word);
         a.cmp("r9", 6);
         a.jcc("b", byte);
         a.cmp("r9", 7);
         a.jcc("a", slow);
-        a.shl("rax", 2);
-        a.add("r11", "rax");
         truncate();
-        a.store({ base: "r11" }, "r10", 32);
+        a.store(indexed(a, 4), "r10", 32);
         a.jmp(done);
         a.label(byte);
         a.cmp("r9", 2);
         a.jcc("a", slow);
-        a.add("r11", "rax");
         truncate();
-        a.store({ base: "r11" }, "r10", 8);
+        a.store(indexed(a, 1), "r10", 8);
         a.jmp(done);
         a.label(slow);
         s.pointer("rcx", op.object);

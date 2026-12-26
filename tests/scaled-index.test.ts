@@ -2,7 +2,21 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { Assembler } from "../src/backend/x64/assembler.js";
 
-test("x64 typed loads use RAX as the scaled index with an extended base", () => {
+test("782: scaled typed stores encode byte, word and double offsets", () => {
+    const a = new Assembler();
+    a.store({ base: "r11", raxScale: 1 }, "r10", 8);
+    a.store({ base: "r11", raxScale: 4 }, "r10", 32);
+    a.storesd({ base: "r11", raxScale: 8 }, "xmm0");
+    assert.deepEqual(
+        Array.from(a.finish().bytes),
+        [
+            0x45, 0x88, 0x14, 0x03, 0x45, 0x89, 0x14, 0x83, 0xf2, 0x41, 0x0f,
+            0x11, 0x04, 0xc3,
+        ],
+    );
+});
+
+test("782: x64 typed loads use RAX as the scaled index with an extended base", () => {
     const a = new Assembler();
     a.load("rax", { base: "r11", raxScale: 1 }, 8);
     a.loadSigned32("rax", { base: "r11", raxScale: 4 });

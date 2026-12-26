@@ -70,9 +70,9 @@ test("782: word loads, exact products and low-word stores stay in GPRs", () => {
         const body = (scale: number) =>
             `function remap${factor}(${name}){for(let lane=0;lane<6;lane++)${name}[lane]=(${name}[lane]*${scale}+9)>>>0}`;
         const fast = registerCopy(body(factor));
-        assert.match(fast, /mov r1[3-5]d, \[r11\]/);
+        assert.match(fast, /mov r1[3-5]d, \[r11\+rax\*4\]/);
         assert.match(fast, /imul r10, r11/);
-        assert.match(fast, /mov \[r11\], r1[3-5]d/);
+        assert.match(fast, /mov \[r11\+rax\*4\], r1[3-5]d/);
         assert.doesNotMatch(fast, /cvttsd2si|mulsd/);
         const wide = registerCopy(body(2 ** 27));
         assert.doesNotMatch(wide, /imul /);

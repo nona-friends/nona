@@ -17,7 +17,7 @@ npm ci
 npm run build
 (cd bench/fast6 && python3 -m unittest -v test_gate && python3 check6.py)
 node --test --test-concurrency=1 --test-name-pattern='^782:' \
-    dist/tests/{typed-array-bce,guarded-scalars,mixed-kernels,register-loops}.test.js
+    dist/tests/{typed-array-bce,typed-array-inline,scaled-index,guarded-scalars,mixed-kernels,register-loops}.test.js
 python3 bench/fast6/compare.py
 (cd bench/fast6 && python3 -c 'import compare, sys; compare.verify_report(compare.OUT, sys.argv[1])' "$(git rev-parse HEAD)")
 ```

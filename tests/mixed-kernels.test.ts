@@ -156,7 +156,7 @@ test("782: heap paths and tile broadcasts have distinct checked spans and native
         const fast = asm
             .split(f.id + ".block." + branch.yes + ":")[1]!
             .split(f.id + ".block." + branch.no + ":")[0]!;
-        assert.match(fast, /movsd xmm0, \[r11\]/);
+        assert.match(fast, /movsd xmm0, \[r11\+rax\*8\]/);
         assert.doesNotMatch(fast, /cmp rax, 0xd\n|cmp rax, r9\n/);
     }
     const walk = kernels.slice(

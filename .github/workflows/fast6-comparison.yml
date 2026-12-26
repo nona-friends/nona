@@ -64,7 +64,7 @@ jobs:
               timeout-minutes: 20
               run: |
                   node --test --test-concurrency=1 --test-name-pattern='^782:' \
-                      dist/tests/{typed-array-bce,guarded-scalars,mixed-kernels,register-loops}.test.js \
+                      dist/tests/{typed-array-bce,typed-array-inline,scaled-index,guarded-scalars,mixed-kernels,register-loops}.test.js \
                       2>&1 | tee work/fast6/production-checks.txt
             - name: Compare all 50 algorithms with native Nona
               if: ${{ !cancelled() && steps.build.outcome == 'success' }}

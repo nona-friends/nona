@@ -11,9 +11,9 @@
   check fixed views for heap rises and tiled loops, and pack eight-byte
   ASCII comparison keys ([#782](https://github.com/nona-friends/nona/issues/782)).
 
-- Keep proven scalar arithmetic and typed loads in native registers and
-  select between pure numeric alternatives without a branch. Preserve
-  generic execution for failed guards
+- Use scaled x64 addresses for typed loads and stores. Keep proven scalar
+  arithmetic in registers and select between pure numeric alternatives
+  without a branch. Preserve generic execution for failed guards
   ([#782](https://github.com/nona-friends/nona/issues/782)).
 
 - Extend native typed array loop guards to descending and strided counters,
