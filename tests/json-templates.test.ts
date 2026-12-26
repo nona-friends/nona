@@ -21,6 +21,35 @@ function withMode<T>(mode: string, body: () => T): T {
     }
 }
 
+test("template grouping ignores Array.prototype.toJSON on the compiler host", () => {
+    const program = `
+        console.log(JSON.stringify({"a,b":0}));
+        function print() { return JSON.stringify({a:1,b:1n}) }
+        try { console.log(print()) } catch (e) { console.log(e.name) }
+    `;
+    const expected = runOracle(program).stdout;
+    const prior = Object.getOwnPropertyDescriptor(Array.prototype, "toJSON");
+    for (const mode of ["retained-template", "elided-template"]) {
+        const result = withMode(mode, () => {
+            Object.defineProperty(Array.prototype, "toJSON", {
+                configurable: true,
+                value: Array.prototype.toString,
+            });
+            try {
+                const report = compileToIR(program).jsonSpecialization!;
+                return { report, ...runOnHost(program) };
+            } finally {
+                if (prior)
+                    Object.defineProperty(Array.prototype, "toJSON", prior);
+                else Reflect.deleteProperty(Array.prototype, "toJSON");
+            }
+        });
+        assert.equal(result.status, 0, result.stderr);
+        assert.equal(result.stdout, expected);
+        assert.equal(result.report.templates.length, 2);
+    }
+});
+
 test("ordered UTF-16 layouts share escaped keys and retain every argument object", () => {
     const source = String.raw`
 JSON.stringify({"a\"\n\\\ud800":1,x:2});

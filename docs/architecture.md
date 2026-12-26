@@ -245,7 +245,10 @@ insertion position. A throw stops construction before serialization.
 
 The literal must have 1–16 distinct, static string keys of at most 512 UTF-16
 units each. Empty or digit-leading names, `__proto__`, `toJSON`, computed
-keys, spread, accessors and methods are excluded. The compiler JSON-quotes
+keys, spread, accessors and methods are excluded. The compiler groups layouts
+by their ordered keys, prefixing each name with its UTF-16 length. This keeps
+the key `"a,b"` distinct from the pair `"a"`, `"b"` even when the compiler
+host defines `Array.prototype.toJSON`. The compiler JSON-quotes
 each key (including lone surrogates) and adds the colon. One immutable table
 per ordered layout points to pooled UTF-16 records. The shared native helper
 writes braces and adds a comma only between emitted fields. Undefined and

@@ -57,7 +57,11 @@ export function specializeJson(
                     literal.keys.some((key) => key.length > 512)
                 )
                     continue;
-                const id = JSON.stringify(["utf16", literal.keys]);
+                // The compiler host may define Array.prototype.toJSON.
+                // Frame each key by its UTF-16 length so delimiters inside
+                // a key cannot turn it into two different layout entries.
+                let id = "utf16";
+                for (const key of literal.keys) id += key.length + ":" + key;
                 const group = layouts.get(id);
                 if (group) group.calls.push(op);
                 else layouts.set(id, { keys: literal.keys, calls: [op] });
