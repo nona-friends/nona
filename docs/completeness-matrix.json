@@ -35,6 +35,13 @@
         "runtimeTargetsExecuted": ["win32-x64", "linux-x64"],
         "registrationAdditions": [
             {
+                "specifier": "node:diagnostics_channel",
+                "aliases": ["diagnostics_channel"],
+                "visibility": "public",
+                "issue": 777,
+                "note": "Added after the audit for npm compatibility. Supports named channels, subscribers, bound stores and synchronous tracing. Promise and callback tracing wrappers and automatic instrumentation remain unsupported."
+            },
+            {
                 "specifier": "nona:gui",
                 "aliases": [],
                 "visibility": "public",

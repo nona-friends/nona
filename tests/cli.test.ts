@@ -928,3 +928,129 @@ test("CLI --subsystem option", () => {
         rmSync(directory, { recursive: true, force: true });
     }
 });
+
+test("CLI resolution inspection follows conditions and excludes synthetic records and unsuccessful probes", () =>
+    fixture((dir) => {
+        const input = join(dir, "main.mjs"),
+            output = join(dir, "program"),
+            pkg = join(dir, "node_modules", "dep");
+        mkdirSync(pkg, { recursive: true });
+        writeFileSync(
+            input,
+            `import { createRequire } from "node:module";
+import "dep";
+const load=createRequire(import.meta.url);
+load("dep");
+try { load.resolve("absent-777"); } catch {}
+load.resolve("./only.node");
+`,
+        );
+        const addon = join(dir, "only.node");
+        writeFileSync(addon, "invalid addon");
+        const manifest = join(pkg, "package.json"),
+            esm = join(pkg, "custom.mjs"),
+            cjs = join(pkg, "index.cjs");
+        writeFileSync(
+            manifest,
+            JSON.stringify({
+                name: "dep",
+                version: "2.3.4",
+                imports: { "#path": "path" },
+                exports: {
+                    import: { custom: "./custom.mjs", default: "./wrong.mjs" },
+                    require: "./index.cjs",
+                },
+            }),
+        );
+        writeFileSync(esm, "export default 1;");
+        writeFileSync(
+            cjs,
+            `const name="node:path";
+require(name);
+require("node:path");
+try { require("./optional"); } catch {}
+import(name);
+import("unavailable-777").catch(()=>{});
+try { require("#path"); } catch {}
+`,
+        );
+        const args = ["build", input, "--target", "linux-x64", "-C", "custom"];
+        const inspection = cli([
+            ...args,
+            "--dependency-report",
+            "--trace-resolution",
+        ]);
+        assert.equal(inspection.status, 0, inspection.stderr);
+        const report = JSON.parse(inspection.stdout);
+        assert.equal(report.target, "linux-x64");
+        assert.equal(report.ok, true);
+        assert.ok(report.conditions.includes("custom"));
+        for (const file of [input, manifest, esm, cjs])
+            assert.ok(report.inputs.includes(file), file);
+        assert.ok(!report.inputs.includes(addon));
+        assert.doesNotMatch(
+            inspection.stdout + inspection.stderr,
+            /\?(commonjs|main|require)|nona:internal|wrong\.mjs/,
+        );
+        assert.match(inspection.stderr, /index\.cjs:4:15.*optional/);
+        assert.match(inspection.stderr, /dep@2\.3\.4/);
+        assert.match(
+            inspection.stderr,
+            /Import chain: .*main\.mjs -> .*index\.cjs/,
+        );
+        const requests: import("../src/diagnostics.js").ResolutionEvent[] =
+            report.requests;
+        assert.deepEqual(
+            requests
+                .filter((r) => r.specifier === "dep")
+                .map((r) => [
+                    r.kind,
+                    r.package?.version,
+                    r.path?.split("/").pop(),
+                ]),
+            [
+                ["import", "2.3.4", "custom.mjs"],
+                ["require", "2.3.4", "index.cjs"],
+            ],
+        );
+        assert.deepEqual(
+            requests.filter((r) => r.specifier === null).map((r) => r.kind),
+            ["require", "import()"],
+        );
+        assert.equal(
+            requests.find((r) => r.specifier === "absent-777")?.failure,
+            "missing-package",
+        );
+        const lookup = requests.find((r) => r.specifier === "./only.node");
+        assert.equal(lookup?.kind, "require.resolve");
+        assert.ok(lookup.path?.endsWith("/only.node"));
+        assert.equal(
+            requests.find((r) => r.specifier === "unavailable-777")?.failure,
+            "missing-package",
+        );
+        const alias = requests.find((r) => r.specifier === "#path");
+        assert.equal(alias?.failure, "invalid-url-scheme");
+        assert.match(alias.reason!, /node:path/);
+        const quiet = cli([...args, "-o", output]);
+        assert.equal(quiet.status, 0, quiet.stderr);
+        assert.equal(quiet.stderr + quiet.stdout, "");
+    }));
+
+test("CLI reports failed resolution with original location and preserves the failing exit status", () =>
+    fixture((dir) => {
+        const input = join(dir, "app.mjs");
+        writeFileSync(input, "// entry\nimport 'node:not-supported';");
+        const run = cli(["build", input, "--dependency-report"]);
+        assert.equal(run.status, 1);
+        assert.match(
+            run.stderr,
+            /app\.mjs:2:8 E_MODULE: .*Unsupported builtin/,
+        );
+        const report = JSON.parse(run.stdout);
+        assert.equal(report.ok, false);
+        assert.equal(report.requests[0].failure, "unsupported-builtin");
+        assert.equal(
+            report.diagnostics[0].span.start,
+            report.requests[0].span.start,
+        );
+    }));

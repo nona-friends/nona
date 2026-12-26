@@ -83,11 +83,16 @@ nona build server.mjs -o server
 ```text
 nona build <input.js|package directory> -o <output> [--target <target>] [--module]
            [--conditions name]... [--full-runtime] [--link part,...] [--print-link]
-       [--call-stats] [--coverage dir] [--gc-profile path] [--print-asm]
+           [--trace-resolution] [--dependency-report]
+           [--call-stats] [--coverage dir] [--gc-profile path] [--print-asm]
            [--subsystem console|windows] [--icon app.ico] [--manifest app.manifest]
            [--version-info version.json]
 nona --help | --version
 ```
+
+`--trace-resolution` выводит ход поиска модулей в stderr. `--dependency-report` выводит [отчёт о зависимостях в формате JSON](docs/npm.md#inspecting-a-build) в stdout.
+
+Статические импорты с префиксами `nona:text:` и `nona:bytes:` [встраивают отдельные файлы](docs/npm.md#embedded-resources) по относительному пути или пути внутри пакета как строки UTF-8 и двоичные буферы.
 
 `--gc-profile path` записывает диагностику сборок мусора, видов аллокаций,
 выживаемости объектов, памяти и задержек аллокации для
@@ -142,7 +147,7 @@ HTTPS-приложения могут читать сертификат реал
 | `node:os`, `node:tty`, `node:util`, `node:assert`, `node:crypto`, `node:querystring`, `node:timers/promises`, … | то, что используют npm-пакеты: `util.format`/`inspect`/`inherits`/`promisify`, `os.EOL`/`homedir`, `tty.isatty`, проверки, случайные значения (и глобальный `crypto`), хеши, HMAC и чтение сертификатов через `X509Certificate`                                                   | [вспомогательные модули](docs/host-apis.md#nodejs-support-modules)            |
 | `nona:ffi`, `nona:win32`                                                                                        | вызов любых экспортов DLL в Windows, функций разделяемых библиотек (`.so`, `.dylib`) в Linux и macOS, переносимые объявления по ОС                                                                                                                                                | [FFI](docs/ffi.md)                                                            |
 
-**npm-пакеты.** Установите пакеты через npm как обычно и соберите программу: Nona разрешает `node_modules` при компиляции так же, как Node.js (`exports`, `imports`, условия, `main`, `type` из `package.json`, символические ссылки), и компилирует в исполняемый файл модули CommonJS, ES-модули и JSON; `require`, `module.exports`, `require.cache`, циклы и взаимодействие с ES-модулями работают как в Node.js. lodash, chalk, commander, yargs, dayjs, date-fns, marked, js-yaml, semver, uuid, zod и другие проверены на совпадение с Node.js ([npm-пакеты](docs/npm.md)).
+**npm-пакеты.** Установите пакеты через npm как обычно и соберите программу напрямую. Nona разрешает `node_modules` при компиляции (`exports`, `imports`, условия, `main`, `type` из `package.json`, символические ссылки) и компилирует в исполняемый файл модули CommonJS, ES-модули и JSON. Задания CI на Linux и Windows x64 сравнивают фиксированные версии пакетов с Node.js 26.9.0 и публикуют время компиляции, размеры исполняемых файлов, результаты и известные ошибки. В разделе [npm-пакеты](docs/npm.md) приведены автоматизированная матрица, прежние ручные проверки, ограничения совместимости и оставшиеся проверки кэша.
 
 **Программы для Windows** могут быть оконными, без консоли (`--subsystem windows`), и содержать иконку, манифест и сведения о версии ([исполняемые файлы Windows](docs/windows-executables.md)).
 

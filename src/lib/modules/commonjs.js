@@ -17,7 +17,12 @@ function invalidArgument(name, value) {
     return error;
 }
 
-function notFound(id, module) {
+function notFound(id, module, reason, code) {
+    if (code === "ERR_INVALID_URL_SCHEME") {
+        const error = new TypeError(reason);
+        error.code = code;
+        return error;
+    }
     const stack = [];
     for (let current = module; current; current = current.parent)
         stack.push(current.filename);
@@ -25,9 +30,12 @@ function notFound(id, module) {
         "Cannot find module '" +
             id +
             "'\nRequire stack:\n- " +
-            stack.join("\n- "),
+            stack.join("\n- ") +
+            "\n" +
+            (reason ||
+                "No compiled target for this request. Include a literal require() in this file"),
     );
-    error.code = "MODULE_NOT_FOUND";
+    error.code = code || "MODULE_NOT_FOUND";
     error.requireStack = stack;
     return error;
 }
@@ -50,7 +58,7 @@ function asyncModule(filename, module) {
 const records = new Map();
 
 export function define(filename, dirname, factory, table) {
-    const record = { filename, dirname, factory, table };
+    const record = { filename, dirname, factory, table, checkImport };
     if (!records.has(filename)) records.set(filename, record);
     return record;
 }
@@ -104,6 +112,8 @@ function makeRequire(record, module) {
             throw error;
         }
         const entry = record.table.get(id);
+        if (entry !== undefined && entry[2] === 4)
+            throw notFound(id, module, entry[0], entry[3]);
         if (entry !== undefined && entry[2] === 3)
             throw asyncModule(entry[0], module);
         if (entry === undefined || entry[1] === undefined)
@@ -119,6 +129,10 @@ function makeRequire(record, module) {
         if (typeof id !== "string") throw invalidArgument("request", id);
         const entry = record.table.get(id);
         if (entry === undefined) throw notFound(id, module);
+        if (entry[2] === 4) {
+            if (entry[4] !== undefined) return entry[4];
+            throw notFound(id, module, entry[0], entry[3]);
+        }
         return entry[0];
     };
     require.resolve.paths = function paths(id) {
@@ -175,8 +189,22 @@ function load(record, parent, main) {
     return module.exports;
 }
 
+// The linker can check the factory record without running its facade.
+function checkImport() {
+    // Only a CommonJS require may observe a factory's partial exports.
+    const cached = cache[this.filename];
+    if (cached && cached.loaded === false) {
+        const error = new Error(
+            "Cannot import CommonJS Module " + this.filename + " in a cycle.",
+        );
+        error.code = "ERR_REQUIRE_CYCLE_MODULE";
+        throw error;
+    }
+}
+
 /** An import of a CommonJS file: its module.exports. */
 export function importDefault(record) {
+    record.checkImport();
     return load(record, null, false);
 }
 

@@ -757,7 +757,7 @@ class Parser {
             source: this.tokens.source,
         };
     }
-    private moduleSpecifier(): string {
+    private moduleSpecifier() {
         const token = this.token;
         if (token.kind !== "string")
             this.error("Expected a module specifier string");
@@ -765,7 +765,7 @@ class Parser {
         const end = skipImportAttributes(this.tokens, this.index);
         if (typeof end === "string") this.error(end);
         this.index = end;
-        return String(token.value);
+        return { source: String(token.value), specifierSpan: token.span };
     }
     /** ModuleExportName: IdentifierName or (later editions) a string literal. */
     private exportName(): string {
@@ -791,11 +791,11 @@ class Parser {
         if (this.at("import") && next !== "(" && next !== ".") {
             this.take();
             if (this.token.kind === "string") {
-                const source = this.moduleSpecifier();
+                const request = this.moduleSpecifier();
                 this.semi();
                 return {
                     kind: "Import",
-                    source,
+                    ...request,
                     specifiers: [],
                     span: this.span(start),
                 };
@@ -853,15 +853,14 @@ class Parser {
                     this.take();
                     namespace = this.exportName();
                 }
-                if (!this.at("from")) this.error("Expected 'from'");
-                this.take();
-                const source = this.moduleSpecifier();
+                if (!this.match("from")) this.error("Expected 'from'");
+                const request = this.moduleSpecifier();
                 this.semi();
                 return {
                     kind: "Export",
                     star: true,
                     ...(namespace === undefined ? {} : { namespace }),
-                    source,
+                    ...request,
                     span: this.span(start),
                 };
             }
@@ -956,11 +955,10 @@ class Parser {
                     if (!this.match(",")) break;
                 }
                 this.need("}");
-                let source: string | undefined;
-                if (this.at("from")) {
-                    this.take();
-                    source = this.moduleSpecifier();
-                } else
+                const request = this.match("from")
+                    ? this.moduleSpecifier()
+                    : undefined;
+                if (!request)
                     localTokens.forEach((token) => {
                         if (
                             token.kind !== "word" ||
@@ -975,14 +973,13 @@ class Parser {
                 this.semi();
                 return {
                     kind: "Export",
-                    specifiers:
-                        source === undefined
-                            ? specifiers
-                            : specifiers.map(({ local, exported }) => ({
-                                  local,
-                                  exported,
-                              })),
-                    ...(source === undefined ? {} : { source }),
+                    specifiers: !request
+                        ? specifiers
+                        : specifiers.map(({ local, exported }) => ({
+                              local,
+                              exported,
+                          })),
+                    ...request,
                     span: this.span(start),
                 };
             }
@@ -1007,11 +1004,15 @@ class Parser {
         start: number,
         specifiers: A.ImportSpecifier[],
     ): A.ImportDeclaration {
-        if (!this.at("from")) this.error("Expected 'from'");
-        this.take();
-        const source = this.moduleSpecifier();
+        if (!this.match("from")) this.error("Expected 'from'");
+        const request = this.moduleSpecifier();
         this.semi();
-        return { kind: "Import", source, specifiers, span: this.span(start) };
+        return {
+            kind: "Import",
+            ...request,
+            specifiers,
+            span: this.span(start),
+        };
     }
     private checkDirective(body: A.Statement[]): boolean {
         for (const s of body) {

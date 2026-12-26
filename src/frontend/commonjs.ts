@@ -1,10 +1,26 @@
 import type * as A from "./ast.js";
+import { bind } from "./binder.js";
 import { lex } from "./lexer.js";
 import { parse } from "./parser.js";
 import { lowerDynamicFunctions } from "./dynamic-functions.js";
 import { lowerLiteralEval } from "./eval-aot.js";
-import { CompileError } from "../diagnostics.js";
-import { NodeResolver, type NodeFileSystem } from "./node-resolution.js";
+import { position, type Span } from "../source.js";
+import {
+    CompileError,
+    type Diagnostic,
+    type ResolutionEvent,
+    resolutionErrorCode,
+    resolutionMessage,
+    packageLabel,
+} from "../diagnostics.js";
+import {
+    NodeResolver,
+    PackageConfigError,
+    resourceKind,
+    type Resolution,
+    type PackageIdentity,
+    type NodeFileSystem,
+} from "./node-resolution.js";
 import type { ModuleHost } from "./modules.js";
 
 /**
@@ -18,11 +34,11 @@ import type { ModuleHost } from "./modules.js";
  *   and exports what `define` of `nona:internal/commonjs` makes of it: the
  *   function, the module's file names and its `require` table. The table
  *   lists every `require('literal')` of the file, resolved now: a CommonJS
- *   dependency is the default export of its own factory record, an ES module
- *   or a builtin its namespace. Evaluating a factory record runs no code of
- *   the file, so the graph of factories (cycles included) can be linked
- *   eagerly while `require` keeps CommonJS order: a module runs when it is
- *   first required, and a cycle sees the partial `module.exports`.
+ *   dependency is the default export of its own factory record, a builtin
+ *   its namespace and an ES module a lazy graph edge evaluated by the getter.
+ *   The graph of factories (cycles included) can be linked eagerly because
+ *   evaluating a factory record runs no code of the file. A module runs
+ *   when first required and a cycle sees the partial `module.exports`.
  * - the *facade* record (`<path>`) is what an `import` of the file sees: it
  *   runs the module (once, through the same cache as `require`) and exports
  *   `module.exports` as the default export, plus the names a static scan of
@@ -32,10 +48,9 @@ import type { ModuleHost } from "./modules.js";
  * compiled in global scope: like code from `Function`, its free names are
  * globals, never the factory record's own imports.
  *
- * A `require` with a computed argument, or of a file that is not found, throws
- * MODULE_NOT_FOUND when it runs, as in Node; `try { require('optional') }`
- * keeps working. A `.json` file is a CommonJS module whose exports are the
- * parsed JSON.
+ * A `require` without a matching table entry throws MODULE_NOT_FOUND when
+ * it runs, so `try { require('optional') }` keeps working. A `.json` file is
+ * a CommonJS module whose exports are the parsed JSON.
  *
  * An ES module that calls `module.createRequire` gets a require table too:
  * the literal `require('x')` calls through the functions it makes (see
@@ -52,6 +67,11 @@ export const factorySuffix = "?commonjs";
 const requireSuffix = "?require";
 const synthesized = (path: string): boolean =>
     path.endsWith(factorySuffix) || path.endsWith(requireSuffix);
+
+const physicalPath = (path: string) =>
+    synthesized(path) || path.endsWith("?main")
+        ? path.slice(0, path.lastIndexOf("?"))
+        : path;
 
 const commonJsNames = [
     "require",
@@ -194,7 +214,18 @@ export function detectFormat(text: string): "module" | "commonjs" {
     }
 }
 
+interface RequireSite {
+    kind: "require" | "require.resolve";
+    specifier: string | null;
+    span: Span;
+}
+type RequireAnalysis = Pick<
+    CommonJsAnalysis,
+    "requires" | "resolves" | "sites"
+>;
+
 export interface CommonJsAnalysis {
+    sites: RequireSite[];
     /** Literal `require('x')` specifiers, in source order. */
     requires: string[];
     /** Literal `require.resolve('x')` specifiers. */
@@ -232,9 +263,7 @@ const requireCall = (node: A.Node | undefined): string | undefined => {
 
 /** The requires and exports of a CommonJS file. */
 export function analyzeCommonJs(program: A.Program): CommonJsAnalysis {
-    const requires: string[] = [],
-        resolves: string[] = [],
-        names: string[] = [],
+    const names: string[] = [],
         reexports: string[] = [];
     const add = (list: string[], value: string | undefined) => {
         if (value !== undefined && !list.includes(value)) list.push(value);
@@ -242,14 +271,11 @@ export function analyzeCommonJs(program: A.Program): CommonJsAnalysis {
     walk(program.body, (node) => {
         if (node.kind === "Call") {
             const call = node as A.Call;
-            add(requires, requireCall(call));
             const method = (object: string, name: string) =>
                 call.callee.kind === "Member" &&
                 call.callee.object.kind === "Identifier" &&
                 call.callee.object.name === object &&
                 stringOf(call.callee.property) === name;
-            if (method("require", "resolve"))
-                add(resolves, stringOf(call.arguments[0] as A.Node));
             // Object.defineProperty(exports, 'name', ...): TypeScript's re-exports and getters.
             if (
                 method("Object", "defineProperty") &&
@@ -293,13 +319,8 @@ export function analyzeCommonJs(program: A.Program): CommonJsAnalysis {
             }
         }
     });
-    // The literal requires through module.createRequire resolve from this file too.
-    const created = analyzeCreateRequire(program);
-    for (const specifier of created.requires) add(requires, specifier);
-    for (const specifier of created.resolves) add(resolves, specifier);
     return {
-        requires,
-        resolves,
+        ...analyzeCreateRequire(program, true),
         exportNames: names.filter((name) => name !== "default"),
         reexports,
     };
@@ -310,11 +331,13 @@ export function analyzeCommonJs(program: A.Program): CommonJsAnalysis {
  * through the functions `module.createRequire` makes: `const require =
  * createRequire(import.meta.url)` (also through `module.createRequire`, an
  * imported alias or `const { createRequire: alias } = require('module')`) and
- * `createRequire(...)('x')`.
+ * inline calls such as `createRequire(...)('x')` or
+ * `createRequire(...).resolve('x')`.
  */
 export function analyzeCreateRequire(
     program: A.Program,
-): Pick<CommonJsAnalysis, "requires" | "resolves"> {
+    commonjs = false,
+): RequireAnalysis {
     const factories = new Set(["createRequire"]);
     for (const statement of program.body)
         if (
@@ -354,6 +377,8 @@ export function analyzeCreateRequire(
         }
     });
     const names = new Set<string>();
+    if (commonjs) names.add("require");
+    const sites: RequireSite[] = [];
     walk(program.body, (node) => {
         if (node.kind === "Var")
             for (const declaration of (node as A.Var).declarations)
@@ -370,6 +395,9 @@ export function analyzeCreateRequire(
     });
     const requires: string[] = [],
         resolves: string[] = [];
+    const isRequire = (node: A.Expression): boolean =>
+        (node.kind === "Identifier" && names.has(node.name)) ||
+        makesRequire(node);
     const add = (list: string[], value: string | undefined) => {
         if (value !== undefined && !list.includes(value)) list.push(value);
     };
@@ -377,20 +405,28 @@ export function analyzeCreateRequire(
         if (node.kind !== "Call") return;
         const { callee, arguments: args } = node as A.Call;
         const specifier = stringOf(args[0] as A.Node | undefined);
-        if (
-            (callee.kind === "Identifier" && names.has(callee.name)) ||
-            makesRequire(callee)
-        )
+        if (isRequire(callee)) {
+            sites.push({
+                kind: "require",
+                specifier: specifier ?? null,
+                span: args[0]?.span ?? node.span,
+            });
             add(requires, specifier);
+        }
         if (
             callee.kind === "Member" &&
-            callee.object.kind === "Identifier" &&
-            names.has(callee.object.name) &&
+            isRequire(callee.object) &&
             stringOf(callee.property) === "resolve"
-        )
+        ) {
+            sites.push({
+                kind: "require.resolve",
+                specifier: specifier ?? null,
+                span: args[0]?.span ?? node.span,
+            });
             add(resolves, specifier);
+        }
     });
-    return { requires, resolves };
+    return { requires, resolves, sites };
 }
 
 const reserved = new Set(
@@ -419,17 +455,26 @@ const nativeDirname = (path: string): string => {
     );
 };
 
-function fail(
-    message: string,
-    path: string,
-    span: { start: number; end: number } = { start: 0, end: 0 },
-): never {
-    throw new CompileError([{ code: "E_MODULE", message, file: path, span }]);
+/** Only errors from validating the file contents become SyntaxError on require.
+ * Keep the original diagnostic code for entry points and static imports. */
+class WrapperSyntaxError extends CompileError {}
+
+function fail(message: string, path: string, resolution?: Resolution): never {
+    throw new CompileError([
+        {
+            code: "E_MODULE",
+            message,
+            file: path,
+            span: { start: 0, end: 0 },
+            resolution,
+        },
+    ]);
 }
 
 /** The real file system in canonical paths. */
 export interface NodeFs {
     readFileSync(path: string, encoding: "utf8"): string;
+    readBytes?(path: string): Uint8Array;
     statSync(
         path: string,
         options?: { throwIfNoEntry: boolean },
@@ -455,19 +500,22 @@ export function hostFileSystem(
             return undefined;
         }
     };
+    const read = <T>(path: string, load: (file: string) => T) => {
+        const file = native(path);
+        let contents: T;
+        try {
+            contents = load(file);
+        } catch {
+            return undefined;
+        }
+        // Observer failures are not missing files; keep them outside the catch.
+        onReadFile?.(file);
+        return contents;
+    };
+    const readBytes = fs.readBytes;
     return {
-        read: (path) => {
-            const file = native(path);
-            let text: string;
-            try {
-                text = fs.readFileSync(file, "utf8");
-            } catch {
-                return undefined;
-            }
-            // Observer failures are not missing files; keep them outside the catch.
-            onReadFile?.(file);
-            return text;
-        },
+        read: (path) => read(path, (file) => fs.readFileSync(file, "utf8")),
+        readBytes: readBytes ? (path) => read(path, readBytes) : undefined,
         isFile: (path) => stat(path)?.isFile() ?? false,
         isDirectory: (path) => stat(path)?.isDirectory() ?? false,
         realpath: (path) => canonical(fs.realpathSync(native(path))),
@@ -475,11 +523,14 @@ export function hostFileSystem(
 }
 
 export interface NodeHostOptions {
+    onResolution?(event: ResolutionEvent): void;
+    /** Protect physical filenames returned by require.resolve without reading them. */
+    onResolvedFile?(path: string): void;
     /** Whether a specifier names a builtin module this target provides (`fs`, `node:path`, ...). */
     isBuiltin?(specifier: string): boolean;
     /** Text of files that need not exist on disk (the entry of a compile from source). */
     overrides?: Map<string, string>;
-    /** Extra `exports` conditions, tried before Nona's own. */
+    /** Extra active package conditions. Package key order determines priority. */
     conditions?: readonly string[];
 }
 
@@ -489,33 +540,265 @@ export interface NodeHostOptions {
  */
 export class NodeModuleHost implements ModuleHost {
     readonly resolver: NodeResolver;
-    private formats = new Map<string, ModuleFormat>();
+    private formats = new Map<string, ModuleFormat | PackageConfigError>();
     private analyses = new Map<string, CommonJsAnalysis>();
+    private resources = new Map<string, string>();
     constructor(
         readonly fs: NodeFileSystem,
         readonly options: NodeHostOptions = {},
     ) {
-        this.resolver = new NodeResolver(fs, options.conditions);
+        this.resolver = new NodeResolver(
+            fs,
+            options.conditions,
+            options.isBuiltin,
+        );
+    }
+
+    // A first-discovery tree, independent of the graph's generated records.
+    private sources = new Map<string, string>();
+    private parents = new Map<string, string>();
+    private packages = new Map<string, PackageIdentity>();
+    private chain(path: string): string[] {
+        const seen = new Set<string>();
+        for (
+            let current: string | undefined = path;
+            current && !seen.has(current);
+            current = this.parents.get(current)
+        )
+            seen.add(current);
+        return [...seen].reverse();
+    }
+
+    private originalSpan(path: string, span: Span): Span {
+        const prefix = this.wrapperCache.get(path)?.prefix ?? 0;
+        return {
+            start: Math.max(0, span.start - prefix),
+            end: Math.max(0, span.end - prefix),
+        };
+    }
+
+    diagnostic(d: Diagnostic): Diagnostic {
+        const file = physicalPath(d.file);
+        if (!file.startsWith("/")) return d;
+        const chain = this.chain(file);
+        return {
+            ...d,
+            file,
+            span: d.file.endsWith(factorySuffix)
+                ? this.originalSpan(file, d.span)
+                : d.span,
+            ...(chain.length > 1 ? { importChain: chain } : {}),
+            importerPackage: this.packages.get(file),
+        };
+    }
+
+    formatResolutionError(diagnostic: Diagnostic): string {
+        const d = this.diagnostic(diagnostic);
+        let message = d.message + " imported from " + nativePath(d.file);
+        if (d.importerPackage)
+            message += "\n  Package: " + packageLabel(d.importerPackage);
+        if (d.importChain)
+            message +=
+                "\n  Import chain: " +
+                d.importChain.map(nativePath).join(" -> ");
+        return message;
+    }
+
+    /** One ordinary ES module per resource type and real file. Keep the
+     * payload in a string constant, even for large binary inputs. */
+    private resource(
+        prefix: string,
+        name: string,
+        importer: string,
+    ): Resolution {
+        const result = this.resolver.resolveRequest(name, importer, "resource");
+        if (!result.path) return result;
+        const path = result.path;
+        const id = prefix + path;
+        if (this.resources.has(id)) return result;
+        const invalid = (reason: string): Resolution => ({
+            failure: "invalid-resource",
+            package: result.package,
+            reason,
+        });
+        if (!this.fs.readBytes)
+            return invalid("Resource imports require a host with byte reads");
+        const bytes = this.fs.readBytes(path);
+        if (!bytes) return invalid(`Cannot read resource file ${path}`);
+        let value: string;
+        if (prefix === "nona:text:") {
+            let text: string;
+            try {
+                text = new TextDecoder("utf-8", {
+                    fatal: true,
+                    ignoreBOM: true,
+                }).decode(bytes);
+            } catch {
+                return invalid(`Resource file ${path} is not valid UTF-8`);
+            }
+            value = JSON.stringify(text);
+        } else {
+            const data = Buffer.from(
+                bytes.buffer,
+                bytes.byteOffset,
+                bytes.byteLength,
+            ).toString("base64");
+            value = `Buffer.from("${data}", "base64")`;
+        }
+        this.resources.set(id, `export default ${value};\n`);
+        return result;
+    }
+
+    request(
+        specifier: string | null,
+        referrer: string,
+        kind: ResolutionEvent["kind"],
+        span: Span,
+        builtin?: Resolution,
+    ): Resolution {
+        const importer = physicalPath(referrer);
+        const resourcePrefix = specifier && resourceKind(specifier);
+        if (
+            specifier !== null &&
+            !resourcePrefix &&
+            (synthesized(specifier) ||
+                specifier.startsWith("nona:internal/") ||
+                (kind === "import" && synthesized(referrer)))
+        )
+            return builtin ?? { path: this.resolve(specifier, referrer) };
+        if (referrer.endsWith(factorySuffix))
+            span = this.originalSpan(importer, span);
+        let result: Resolution;
+        if (specifier === null)
+            result = {
+                reason: "Computed specifier. Only targets compiled into this program are available",
+            };
+        else if (resourcePrefix)
+            result =
+                kind === "import"
+                    ? this.resource(
+                          resourcePrefix,
+                          specifier.slice(resourcePrefix.length),
+                          importer,
+                      )
+                    : {
+                          failure: "invalid-resource",
+                          reason: "Use a static import to embed a resource",
+                      };
+        else if (builtin || this.options.isBuiltin?.(specifier))
+            result = builtin ?? { path: specifier };
+        else if (specifier.startsWith("node:") || specifier.startsWith("nona:"))
+            result = {
+                failure: "unsupported-builtin",
+                reason: `Unsupported builtin '${specifier}' for this target`,
+            };
+        else if (
+            specifier.startsWith("/") &&
+            this.options.overrides?.has(specifier)
+        )
+            result = { path: specifier };
+        else
+            result = this.resolver.resolveRequest(
+                specifier,
+                importer,
+                kind === "import()" ? "import" : kind,
+            );
+        if (
+            !resourcePrefix &&
+            result.path?.startsWith("/") &&
+            kind !== "require.resolve"
+        )
+            this.remember(importer, result.path, result.package);
+        this.options.onResolution?.({
+            ...result,
+            importer,
+            kind,
+            specifier,
+            span,
+            position: this.location(importer, span),
+            importChain: this.chain(importer),
+            importerPackage: this.packages.get(importer),
+        });
+        // Observers see the physical file. Only the graph uses a typed key,
+        // so importing the same file as JSON or source stays independent.
+        return resourcePrefix && result.path
+            ? { ...result, path: resourcePrefix + result.path }
+            : result;
+    }
+
+    private location(path: string, span: Span) {
+        const wrapper = this.wrapperCache.get(path);
+        const source =
+            this.options.overrides?.get(path) ??
+            this.sources.get(path) ??
+            wrapper?.program.source?.slice(wrapper.prefix);
+        return source !== undefined && span.start <= source.length
+            ? position(source, span.start)
+            : undefined;
+    }
+
+    private remember(
+        importer: string,
+        path: string,
+        pkg?: PackageIdentity,
+    ): void {
+        if (
+            this.options.overrides?.has(path) ||
+            this.parents.has(path) ||
+            importer === path
+        )
+            return;
+        this.parents.set(path, importer);
+        const parent = this.packages.get(importer);
+        if (
+            !pkg &&
+            parent &&
+            path.startsWith(parent.path.slice(0, -"package.json".length))
+        )
+            pkg = parent;
+        if (pkg) this.packages.set(path, pkg);
     }
 
     private text(path: string): string | undefined {
-        return this.options.overrides?.get(path) ?? this.fs.read(path);
+        const text = this.options.overrides?.get(path) ?? this.fs.read(path);
+        if (text !== undefined && this.options.onResolution)
+            this.sources.set(path, text);
+        return text;
     }
 
-    format(path: string): ModuleFormat {
+    // Speculative re-export and await scans must leave configuration
+    // failures to the graph loader, which knows whether the edge is lazy.
+    private probeFormat(path: string): ModuleFormat | PackageConfigError {
         let format = this.formats.get(path);
         if (format === undefined) {
             const text = this.text(path);
-            format =
-                text === undefined
-                    ? "module"
-                    : moduleFormat(path, text, this.resolver);
+            try {
+                format =
+                    text === undefined
+                        ? "module"
+                        : moduleFormat(path, text, this.resolver);
+            } catch (error) {
+                if (!(error instanceof PackageConfigError)) throw error;
+                format = error;
+            }
             this.formats.set(path, format);
         }
         return format;
     }
 
+    format(path: string): ModuleFormat {
+        const format = this.probeFormat(path);
+        if (format instanceof PackageConfigError)
+            fail(format.message, path, {
+                failure: "invalid-config",
+                reason: format.message,
+            });
+        return format;
+    }
+
     resolve(specifier: string, referrer: string): string | undefined {
+        // Resource imports are leaves. Only a source request can embed one.
+        if (resourceKind(specifier)) return undefined;
         if (synthesized(specifier)) return specifier;
         const from = synthesized(referrer)
             ? referrer.slice(0, referrer.lastIndexOf("?"))
@@ -526,6 +809,8 @@ export class NodeModuleHost implements ModuleHost {
     }
 
     read(path: string): string | undefined {
+        const resource = this.resources.get(path);
+        if (resource !== undefined) return resource;
         if (synthesized(path)) return "";
         const text = this.text(path);
         if (text === undefined) return undefined;
@@ -536,6 +821,7 @@ export class NodeModuleHost implements ModuleHost {
 
     /** The AST of a synthesized record: a factory or require table record. Facades and ES modules are parsed from text. */
     program(path: string): A.Program | undefined {
+        if (this.resources.has(path)) return undefined;
         if (path.endsWith(requireSuffix))
             return this.requireTableProgram(
                 path.slice(0, -requireSuffix.length),
@@ -544,10 +830,7 @@ export class NodeModuleHost implements ModuleHost {
         return this.factoryProgram(path.slice(0, -factorySuffix.length));
     }
 
-    private moduleRequires = new Map<
-        string,
-        Pick<CommonJsAnalysis, "requires" | "resolves">
-    >();
+    private moduleRequires = new Map<string, RequireAnalysis>();
     /**
      * The text of an ES module, with an import of its require table record
      * when it requires modules through module.createRequire. The import goes
@@ -567,7 +850,12 @@ export class NodeModuleHost implements ModuleHost {
             }
             this.moduleRequires.set(path, analysis);
         }
-        if (!analysis.requires.length && !analysis.resolves.length) return text;
+        if (!analysis.requires.length && !analysis.resolves.length) {
+            for (const site of analysis.sites)
+                this.request(null, path, site.kind, site.span);
+            return text;
+        }
+        this.sources.set(path, text);
         return text + `\nimport ${JSON.stringify(path + requireSuffix)};\n`;
     }
 
@@ -583,6 +871,7 @@ export class NodeModuleHost implements ModuleHost {
             analysis =
                 this.format(path) === "json"
                     ? {
+                          sites: [],
                           requires: [],
                           resolves: [],
                           exportNames: [],
@@ -605,14 +894,20 @@ export class NodeModuleHost implements ModuleHost {
         const text = this.text(path);
         if (text === undefined) fail(`Cannot read module ${path}`, path);
         let body = text!;
-        if (this.format(path) === "json") {
+        const json = this.format(path) === "json";
+        if (json) {
             try {
                 JSON.parse(body);
             } catch (error) {
-                fail(
-                    `Invalid JSON in ${path}: ${(error as Error).message}`,
-                    path,
-                );
+                if (!(error instanceof SyntaxError)) throw error;
+                throw new WrapperSyntaxError([
+                    {
+                        code: "E_MODULE",
+                        message: `Invalid JSON in ${path}: ${error.message}`,
+                        file: path,
+                        span: { start: 0, end: 0 },
+                    },
+                ]);
             }
             body = `module.exports = JSON.parse(${JSON.stringify(body)});`;
         }
@@ -623,9 +918,12 @@ export class NodeModuleHost implements ModuleHost {
         let program: A.Program;
         try {
             program = parse(lex(source));
+            // Catch early errors such as duplicate lexical declarations
+            // before an eager factory import commits the whole graph to them.
+            if (!json) bind(program);
         } catch (error) {
             if (!(error instanceof CompileError)) throw error;
-            throw new CompileError(
+            throw new WrapperSyntaxError(
                 error.diagnostics.map((d) => ({
                     ...d,
                     file: path,
@@ -641,6 +939,21 @@ export class NodeModuleHost implements ModuleHost {
         return cached;
     }
 
+    /** Valid factories can be registered eagerly. For a malformed required
+     * file keep the error on the getter, so even require.resolve still works.
+     * Entry points and static facades parse through wrapper() directly. */
+    private requiredSyntaxError(path: string): string | undefined {
+        try {
+            this.wrapper(path);
+        } catch (error) {
+            if (!(error instanceof WrapperSyntaxError)) throw error;
+            const d = error.diagnostics[0]!;
+            const where = position(this.text(path)!, d.span.start);
+            return `${nativePath(path)}:${where.line}:${where.column}: ${d.message}`;
+        }
+        return undefined;
+    }
+
     /** Names a facade exports besides default: the file's own and those of the modules it re-exports. */
     private exportNames(path: string, seen = new Set<string>()): string[] {
         if (seen.has(path) || seen.size > 16) return [];
@@ -648,10 +961,18 @@ export class NodeModuleHost implements ModuleHost {
         const analysis = this.analysis(path),
             names = [...analysis.exportNames];
         for (const specifier of analysis.reexports) {
-            const target = this.resolver.resolve(specifier, path, "require");
+            if (this.options.isBuiltin?.(specifier)) continue;
+            const resolution = this.resolver.resolveRequest(
+                    specifier,
+                    path,
+                    "require",
+                ),
+                target = resolution.path;
             if (target === undefined) continue;
-            const format = this.format(target);
-            if (format === "commonjs")
+            this.remember(path, target, resolution.package);
+            const format = this.probeFormat(target);
+            // A re-export scan must not execute a guarded require's failure.
+            if (format === "commonjs" && !this.requiredSyntaxError(target))
                 for (const name of this.exportNames(target, seen))
                     if (!names.includes(name)) names.push(name);
         }
@@ -680,15 +1001,20 @@ export class NodeModuleHost implements ModuleHost {
     }
 
     private asyncGraphs = new Map<string, boolean>();
-    /** Whether an ES module or a module it imports has top-level await (#306). */
-    private hasTopLevelAwait(path: string): boolean {
-        let found = this.asyncGraphs.get(path);
-        if (found !== undefined) return found;
+    /** Only reject an async graph after checking its static imports. A load
+     * error takes precedence over top-level await, even in a later sibling. */
+    private rejectAsyncRequire(path: string): boolean {
+        const cached = this.asyncGraphs.get(path);
+        if (cached !== undefined) return cached;
+        let hasAwait = false;
         const seen = new Set<string>();
         const visit = (module: string): boolean => {
-            if (seen.has(module) || this.format(module) !== "module")
-                return false;
+            if (seen.has(module) || this.options.isBuiltin?.(module))
+                return true;
             seen.add(module);
+            const format = this.probeFormat(module);
+            if (format instanceof PackageConfigError) return false;
+            if (format !== "module") return true;
             const text = this.text(module);
             if (text === undefined) return false;
             let program: A.Program;
@@ -698,63 +1024,112 @@ export class NodeModuleHost implements ModuleHost {
                 // The error is reported when the module itself is compiled.
                 return false;
             }
-            if (program.topLevelAwait) return true;
+            if (program.topLevelAwait) hasAwait = true;
             for (const statement of program.body) {
                 const source =
                     statement.kind === "Import" || statement.kind === "Export"
                         ? statement.source
                         : undefined;
-                if (source === undefined || this.options.isBuiltin?.(source))
+                if (
+                    source === undefined ||
+                    this.options.isBuiltin?.(source) ||
+                    resourceKind(source)
+                )
                     continue;
-                let resolved: string | undefined;
-                try {
-                    resolved = this.resolve(source, module);
-                } catch {
-                    resolved = undefined;
-                }
-                if (resolved !== undefined && visit(resolved)) return true;
+                const resolved = this.resolve(source, module);
+                if (resolved === undefined || !visit(resolved)) return false;
             }
-            return false;
+            return true;
         };
-        found = visit(path);
-        this.asyncGraphs.set(path, found);
-        return found;
+        const reject = visit(path) && hasAwait;
+        this.asyncGraphs.set(path, reject);
+        return reject;
     }
 
     /**
      * The imports and the `require` table entries of a file. Each entry tells
      * how the required file is reached: its own factory (0), as an ES module
      * namespace (1), as a builtin (2) or as an ES module graph with
-     * top-level await (3), which require() rejects.
+     * top-level await (3), which require() rejects. A failed lookup (4)
+     * keeps its explanation and error code. An optional fifth field gives
+     * require.resolve() the filename of an unsupported addon.
      */
     private requireTable(
         path: string,
-        analysis: Pick<CommonJsAnalysis, "requires" | "resolves">,
+        analysis: RequireAnalysis,
     ): { imports: string[]; entries: string[] } {
         const imports: string[] = [],
             entries: string[] = [];
+        const sites = new Map<string, Span>();
+        for (const site of analysis.sites) {
+            const span = this.originalSpan(path, site.span);
+            if (site.specifier === null)
+                this.request(null, path, site.kind, span);
+            else if (
+                !sites.has(site.specifier) &&
+                (site.kind === "require" ||
+                    !analysis.requires.includes(site.specifier))
+            )
+                sites.set(site.specifier, span);
+        }
         const target = (
             specifier: string,
+            kind: RequireSite["kind"],
         ):
             | { path: string; kind: 0 | 1 | 2 | 3; native: string }
             | undefined => {
+            const span = sites.get(specifier)!;
+            const result = this.request(specifier, path, kind, span);
+            const resolved = result.path;
+            if (resolved === undefined) {
+                // Failed lookups remain catchable. Never import an unsupported target.
+                const where = this.location(path, span);
+                const detail = [
+                    where &&
+                        `${nativePath(path)}:${where.line}:${where.column}`,
+                    packageLabel(this.packages.get(path)),
+                    resolutionMessage(result),
+                ]
+                    .filter(Boolean)
+                    .join(": ");
+                const code = resolutionErrorCode(result.failure, "require");
+                // require and require.resolve share a table entry. A rejected
+                // addon load still has a valid filename for the latter.
+                const filename =
+                    result.addonPath && nativePath(result.addonPath);
+                if (filename) this.options.onResolvedFile?.(filename);
+                entries.push(
+                    `[${JSON.stringify(specifier)}, [${JSON.stringify(detail)}, undefined, 4, ${JSON.stringify(code)}, ${JSON.stringify(filename)}]]`,
+                );
+                return undefined;
+            }
             if (this.options.isBuiltin?.(specifier))
                 return { path: specifier, kind: 2, native: specifier };
-            let resolved: string | undefined;
-            try {
-                resolved = this.resolver.resolve(specifier, path, "require");
-            } catch {
-                resolved = undefined;
+            // A shared require/resolve entry also protects its filename if
+            // the load later fails before the file can be read.
+            if (
+                resolved.startsWith("/") &&
+                (kind === "require.resolve" ||
+                    analysis.resolves.includes(specifier))
+            )
+                this.options.onResolvedFile?.(nativePath(resolved));
+            // A resolution-only entry needs a filename and no getter.
+            if (kind === "require.resolve") {
+                return {
+                    path: resolved,
+                    kind: 0,
+                    native: nativePath(resolved),
+                };
             }
-            if (resolved === undefined) return undefined;
-            const format = this.format(resolved);
-            if (format === "module" && this.hasTopLevelAwait(resolved))
+            const format = this.probeFormat(resolved);
+            if (format === "module" && this.rejectAsyncRequire(resolved))
                 return {
                     path: resolved,
                     kind: 3,
                     native: nativePath(resolved),
                 };
-            return format === "module"
+            // Let the lazy graph report an invalid package scope on load.
+            return format === "module" || format instanceof PackageConfigError
                 ? { path: resolved, kind: 1, native: nativePath(resolved) }
                 : {
                       path: resolved + factorySuffix,
@@ -763,7 +1138,7 @@ export class NodeModuleHost implements ModuleHost {
                   };
         };
         analysis.requires.forEach((specifier, index) => {
-            const found = target(specifier);
+            const found = target(specifier, "require");
             if (!found) return;
             // An ES module graph with top-level await is not imported: its
             // require() throws ERR_REQUIRE_ASYNC_MODULE before it runs.
@@ -772,6 +1147,24 @@ export class NodeModuleHost implements ModuleHost {
                     `[${JSON.stringify(specifier)}, [${JSON.stringify(found.native)}, undefined, 3]]`,
                 );
                 return;
+            }
+            // Use the already selected require target, not the package's import
+            // condition. A static namespace import would run it before the call.
+            if (found.kind === 1) {
+                entries.push(
+                    `[${JSON.stringify(specifier)}, [${JSON.stringify(found.native)}, () => import(${JSON.stringify(found.path)}), 1]]`,
+                );
+                return;
+            }
+            if (found.kind === 0) {
+                const file = physicalPath(found.path);
+                const error = this.requiredSyntaxError(file);
+                if (error !== undefined) {
+                    entries.push(
+                        `[${JSON.stringify(specifier)}, [${JSON.stringify(found.native)}, () => { throw new SyntaxError(${JSON.stringify(error)}); }, 0]]`,
+                    );
+                    return;
+                }
             }
             const local = `__nona_cjs_d${index}`;
             imports.push(
@@ -785,7 +1178,7 @@ export class NodeModuleHost implements ModuleHost {
         });
         for (const specifier of analysis.resolves) {
             if (analysis.requires.includes(specifier)) continue;
-            const found = target(specifier);
+            const found = target(specifier, "require.resolve");
             if (found)
                 entries.push(
                     `[${JSON.stringify(specifier)}, [${JSON.stringify(found.native)}, undefined, ${found.kind}]]`,
@@ -794,9 +1187,21 @@ export class NodeModuleHost implements ModuleHost {
         return { imports, entries };
     }
 
+    // Mark the generated getters before inserting any user code. They use
+    // import()'s graph discovery but never enqueue a job or return a promise.
+    private parseTable(source: string): A.Program {
+        const program = parse(lex(source, { module: true }), { module: true });
+        walk(program.body, (node) => {
+            if (node.kind === "ImportCall")
+                (node as A.ImportCall).requireSync = true;
+        });
+        return program;
+    }
+
     /** The record that registers an ES module's createRequire table. */
     private requireTableProgram(path: string): A.Program {
         const analysis = this.moduleRequires.get(path) ?? {
+            sites: [],
             requires: [],
             resolves: [],
         };
@@ -805,7 +1210,7 @@ export class NodeModuleHost implements ModuleHost {
             `import {defineRequire as __nona_cjs_define_require} from 'nona:internal/commonjs';\n` +
             imports.join("\n") +
             `\n__nona_cjs_define_require(${JSON.stringify(nativePath(path))}, new Map([${entries.join(", ")}]));\n`;
-        return parse(lex(source, { module: true }), { module: true });
+        return this.parseTable(source);
     }
 
     private factoryProgram(path: string): A.Program {
@@ -818,7 +1223,7 @@ export class NodeModuleHost implements ModuleHost {
         const header =
             imports.join("\n") +
             `\nexport default __nona_cjs_define(${JSON.stringify(nativePath(path))}, ${JSON.stringify(nativeDirname(path))}, null, new Map([${entries.join(", ")}]));\n`;
-        const program = parse(lex(header, { module: true }), { module: true });
+        const program = this.parseTable(header);
         // The wrapper's own Function(...) and eval(...) are compiled ahead of time
         // in its scope; their hoisted helpers move into the wrapper's body.
         const lowered = lowerLiteralEval(

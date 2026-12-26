@@ -1344,18 +1344,6 @@ var __nonaPromiseDrainJobs = (function () {
         record.status = 2;
     }
     __nonaRegexpVm.evaluateModule = evaluateModule;
-    // Link errors anywhere in the static graph of an imported module.
-    function linkError(index, seen) {
-        if (seen[index]) return undefined;
-        seen[index] = true;
-        var record = moduleTable[index];
-        if (record.linkError !== undefined) return record.linkError;
-        for (var i = 0; i < record.requests.length; i++) {
-            var error = linkError(record.requests[i], seen);
-            if (error !== undefined) return error;
-        }
-        return undefined;
-    }
     __nonaRegexpVm.getBuiltinModule = function (id) {
         if (typeof id !== "string") {
             var error = new TypeError('The "id" argument must be a string');
@@ -1364,7 +1352,10 @@ var __nonaPromiseDrainJobs = (function () {
         }
         if (!hasOwn.call(builtinModules, id)) return undefined;
         var index = builtinModules[id],
-            failure = linkError(index, objectCreate(null));
+            failure = __nonaRegexpVm.moduleCore.linkError(
+                index,
+                objectCreate(null),
+            );
         if (failure !== undefined) throw new SyntaxError(failure);
         // Process already has a private lazy factory. Its CommonJS default does
         // not require allocating the ESM namespace's individual export getters.
@@ -1387,7 +1378,6 @@ var __nonaPromiseDrainJobs = (function () {
         builtins: builtinModules,
         evaluate: evaluateModule,
         instantiate: instantiateModule,
-        linkError: linkError,
         newPromise: newPromise,
         promiseGet: promiseGet,
         enqueue: enqueueCallback,

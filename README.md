@@ -83,11 +83,16 @@ Command line:
 ```text
 nona build <input.js|package directory> -o <output> [--target <target>] [--module]
            [--conditions name]... [--full-runtime] [--link part,...] [--print-link]
-       [--call-stats] [--coverage dir] [--gc-profile path] [--print-asm]
+           [--trace-resolution] [--dependency-report]
+           [--call-stats] [--coverage dir] [--gc-profile path] [--print-asm]
            [--subsystem console|windows] [--icon app.ico] [--manifest app.manifest]
            [--version-info version.json]
 nona --help | --version
 ```
+
+`--trace-resolution` writes module lookups to stderr. `--dependency-report` prints a [JSON dependency report](docs/npm.md#inspecting-a-build) to stdout.
+
+Static imports with `nona:text:` and `nona:bytes:` [embed individual resources](docs/npm.md#embedded-resources) from relative paths or package subpaths as UTF-8 strings and binary buffers.
 
 `--gc-profile path` records opt-in native collection, allocation-kind, survival,
 storage and allocation-latency diagnostics for the
@@ -141,7 +146,7 @@ the [pinning example and trust contract](docs/network.md#https-peer-pinning).
 | `node:os`, `node:tty`, `node:util`, `node:assert`, `node:crypto`, `node:querystring`, `node:timers/promises`, … | what npm packages use: `util.format`/`inspect`/`inherits`/`promisify`, `os.EOL`/`homedir`, `tty.isatty`, assertions, random values (also the global `crypto`), hashes, HMAC and `X509Certificate` inspection                                                       | [support modules](docs/host-apis.md#nodejs-support-modules)  |
 | `nona:ffi`, `nona:win32`                                                                                        | calls to any DLL export on Windows, shared library (`.so`, `.dylib`) function on Linux and macOS, portable declarations keyed by OS                                                                                                                                | [FFI](docs/ffi.md)                                           |
 
-**npm packages.** Install packages with npm as usual and build: Nona resolves `node_modules` at compile time as Node.js does (`package.json` `exports`, `imports`, conditions, `main`, `type`, symbolic links) and compiles CommonJS modules, ES modules and JSON into the executable, with `require`, `module.exports`, `require.cache`, cycles and ES module interop working as in Node.js. lodash, chalk, commander, yargs, dayjs, date-fns, marked, js-yaml, semver, uuid, zod and more are tested against Node.js ([npm packages](docs/npm.md)).
+**npm packages.** Install packages with npm as usual and build directly. Nona resolves `node_modules` at compile time (`package.json` `exports`, `imports`, conditions, `main`, `type`, symbolic links) and compiles CommonJS modules, ES modules and JSON into the executable. Hosted Linux and Windows x64 compatibility jobs compare pinned package probes against Node.js 26.9.0, then publish compile times, executable sizes, results and known failures. See [npm packages](docs/npm.md) for the automated matrix, historical manual checks, compatibility limits and pending cache acceptance.
 
 **Windows executables** can be GUI programs without a console (`--subsystem windows`) and can embed an icon, a manifest and version information ([Windows executables](docs/windows-executables.md)).
 

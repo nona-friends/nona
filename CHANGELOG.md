@@ -2,6 +2,36 @@
 
 ## Unreleased
 
+- Run pinned npm package compatibility probes on hosted Linux and Windows x64
+  against Node.js 26.9.0. Publish JSON and Markdown evidence with cold compile
+  times, executable sizes, expected limitations and regression results
+  ([#777](https://github.com/nona-friends/nona/issues/777)).
+
+- Embed individual UTF-8 files and binary buffers with static `nona:text:`
+  and `nona:bytes:` imports from relative paths or public package subpaths
+  ([#777](https://github.com/nona-friends/nona/issues/777)).
+
+- Show package versions, import chains and original source locations in module
+  diagnostics. Inspect build decisions with `--trace-resolution` or get a JSON
+  report with `--dependency-report`
+  ([#777](https://github.com/nona-friends/nona/issues/777)).
+
+- Evaluate synchronous ES modules when `require()` runs, preserving side-effect
+  order and shared instances. Guarded loads can handle missing plugin peers
+  and syntax errors in ES modules, CommonJS and JSON files. Resolve plugin
+  filenames, including native addon paths, without loading their dependencies.
+  Protect resolved files from being overwritten by the build.
+  Report Node's error codes for rejected builtin URLs, immediate mixed
+  module cycles, missing dynamic imports, blocked exports,
+  undefined package imports, invalid targets and invalid package configurations
+  ([#777](https://github.com/nona-friends/nona/issues/777)).
+
+- Match Node.js package target selection for nested conditions, `module-sync`,
+  wildcard exclusions and fallback arrays. A missing file no longer selects
+  a later fallback. Reject array-index condition keys and prevent packages
+  from shadowing builtin aliases
+  ([#777](https://github.com/nona-friends/nona/issues/777)).
+
 - Preserve resizable buffer metadata, fixed and tracking view graphs, shared
   wrapper identity and transfer ordering in `structuredClone`. Respect getter-driven
   property deletion and replacement, reject proxies without invoking traps, and

@@ -27,6 +27,8 @@
 export interface NodeFileSystem {
     /** File contents, or undefined when it is not a readable file. */
     read(path: string): string | undefined;
+    /** Undecoded contents for explicit resource imports. */
+    readBytes?(path: string): Uint8Array | undefined;
     isFile(path: string): boolean;
     isDirectory(path: string): boolean;
     /** The path with symbolic links resolved (the path itself when it has none). */
@@ -36,17 +38,127 @@ export interface NodeFileSystem {
 /** `import`/`import()` versus `require()`: they select different `exports` conditions. */
 export type ResolutionKind = "import" | "require";
 
+export const resourceKind = (specifier: string) =>
+    specifier.startsWith("nona:text:")
+        ? "nona:text:"
+        : specifier.startsWith("nona:bytes:")
+          ? "nona:bytes:"
+          : undefined;
+
+// Node 26.9.0 module.builtinModules, excluding node:-only names. Reserve
+// these bare specifiers even when the compiler itself runs under Nona,
+// whose node:module lists only the builtins it implements.
+const nodeBuiltins = new Set([
+    "_http_agent",
+    "_http_client",
+    "_http_common",
+    "_http_incoming",
+    "_http_outgoing",
+    "_http_server",
+    "_tls_common",
+    "_tls_wrap",
+    "assert",
+    "assert/strict",
+    "async_hooks",
+    "buffer",
+    "child_process",
+    "cluster",
+    "console",
+    "constants",
+    "crypto",
+    "dgram",
+    "diagnostics_channel",
+    "dns",
+    "dns/promises",
+    "domain",
+    "events",
+    "fs",
+    "fs/promises",
+    "http",
+    "http2",
+    "https",
+    "inspector",
+    "inspector/promises",
+    "module",
+    "net",
+    "os",
+    "path",
+    "path/posix",
+    "path/win32",
+    "perf_hooks",
+    "process",
+    "punycode",
+    "querystring",
+    "readline",
+    "readline/promises",
+    "repl",
+    "stream",
+    "stream/consumers",
+    "stream/promises",
+    "stream/web",
+    "string_decoder",
+    "sys",
+    "timers",
+    "timers/promises",
+    "tls",
+    "trace_events",
+    "tty",
+    "url",
+    "util",
+    "util/types",
+    "v8",
+    "vm",
+    "wasi",
+    "worker_threads",
+    "zlib",
+]);
+
 /** Conditions Nona matches in `exports`/`imports`, in addition to "import" or "require". */
-export const nodeConditions = ["nona", "node", "default"] as const;
+export const nodeConditions = [
+    "nona",
+    "node",
+    "module-sync",
+    "default",
+] as const;
 
 export interface PackageJson {
     path: string;
     name?: string;
+    version?: string;
     main?: string;
     type?: string;
     exports?: unknown;
     imports?: unknown;
     bin?: unknown;
+}
+
+export type PackageIdentity = Pick<PackageJson, "path" | "name" | "version">;
+
+export interface Resolution {
+    path?: string;
+    /** A successful filename lookup whose target cannot be loaded. */
+    addonPath?: string;
+    package?: PackageIdentity;
+    failure?:
+        | "missing-package"
+        | "missing-entry"
+        | "blocked-exports"
+        | "undefined-import"
+        | "invalid-config"
+        | "invalid-target"
+        | "invalid-specifier"
+        | "invalid-url-scheme"
+        | "unavailable-builtin"
+        | "unsupported-builtin"
+        | "invalid-resource"
+        | "native-addon";
+    reason?: string;
+}
+
+export class PackageConfigError extends Error {}
+
+function identify(pkg: PackageJson): PackageIdentity {
+    return { path: pkg.path, name: pkg.name, version: pkg.version };
 }
 
 const dirname = (path: string): string => {
@@ -102,6 +214,7 @@ export class NodeResolver {
     constructor(
         readonly fs: NodeFileSystem,
         readonly extraConditions: readonly string[] = [],
+        private readonly isBuiltin?: (specifier: string) => boolean,
     ) {}
 
     /** The package.json in this directory, if any. */
@@ -118,18 +231,22 @@ export class NodeResolver {
                         cached = { path };
                         if (typeof value.name === "string")
                             cached.name = value.name;
+                        if (typeof value.version === "string")
+                            cached.version = value.version;
                         if (typeof value.main === "string")
                             cached.main = value.main;
                         if (typeof value.type === "string")
                             cached.type = value.type;
-                        if (value.exports !== undefined)
+                        if (value.exports != null)
                             cached.exports = value.exports;
                         if (value.imports !== undefined)
                             cached.imports = value.imports;
                         if (value.bin !== undefined) cached.bin = value.bin;
                     }
                 } catch {
-                    throw new Error(`Invalid package configuration ${path}`);
+                    throw new PackageConfigError(
+                        `Invalid package configuration ${path}`,
+                    );
                 }
             }
             this.packages.set(path, cached);
@@ -150,18 +267,90 @@ export class NodeResolver {
         }
     }
 
-    private conditions(kind: ResolutionKind): string[] {
-        return [...this.extraConditions, "nona", "node", kind, "default"];
-    }
-
-    /** The file a specifier names from the referrer, or undefined. Builtin specifiers are not handled here. */
+    /** Direct builtins are handled by the host. An imports alias can also name a builtin. */
     resolve(
         specifier: string,
         referrer: string,
         kind: ResolutionKind,
     ): string | undefined {
+        return this.resolveRequest(specifier, referrer, kind).path;
+    }
+
+    /** Carry the selected manifest and the reason a lookup stopped through the same traversal. */
+    resolveRequest(
+        specifier: string,
+        referrer: string,
+        kind: ResolutionKind | "resource" | "require.resolve",
+    ): Resolution {
+        const result: Resolution = {};
+        try {
+            const found = this.lookup(
+                specifier,
+                referrer,
+                kind === "require.resolve" ? "require" : kind,
+                result,
+            );
+            if (found !== undefined) {
+                if (found.endsWith(".node") && kind !== "require.resolve")
+                    return {
+                        ...result,
+                        addonPath: found,
+                        failure: "native-addon",
+                        reason: `Native addon ${found} is unsupported. Use a JavaScript implementation`,
+                    };
+                return { path: found, package: result.package };
+            }
+        } catch (error) {
+            if (!(error instanceof PackageConfigError)) throw error;
+            return {
+                ...result,
+                failure: "invalid-config",
+                reason: error.message,
+            };
+        }
+        return result;
+    }
+
+    private lookup(
+        specifier: string,
+        referrer: string,
+        kind: ResolutionKind | "resource",
+        result: Resolution,
+    ): string | undefined {
         let found: string | undefined;
-        if (
+        result.failure = "missing-entry";
+        result.reason = "File or directory entry was not found";
+        if (kind === "resource") {
+            // No main, index or extension probing. Public package subpaths
+            // still use the ordinary import conditions and exports map.
+            const relative =
+                specifier.startsWith("./") || specifier.startsWith("../");
+            const parsed = relative
+                ? undefined
+                : parsePackageSpecifier(specifier);
+            if (
+                /[\\:*?#\0]/.test(specifier) ||
+                /(?:^|\/)\.{0,2}$/.test(specifier) ||
+                (!relative && (!parsed || parsed.subpath === "."))
+            ) {
+                result.failure = "invalid-resource";
+                result.reason =
+                    "Expected a relative file or package subpath for a resource";
+                return undefined;
+            }
+            if (relative) {
+                const path = normalizePath(join(dirname(referrer), specifier));
+                result.reason = `Resource file not found: ${path}`;
+                if (this.fs.isFile(path)) found = path;
+            } else
+                found = this.resolvePackage(
+                    specifier,
+                    referrer,
+                    "import",
+                    result,
+                    true,
+                );
+        } else if (
             specifier.startsWith("./") ||
             specifier.startsWith("../") ||
             specifier === "." ||
@@ -174,9 +363,9 @@ export class NodeResolver {
                     : normalizePath(join(dirname(referrer), specifier)),
             );
         else if (specifier.startsWith("#"))
-            found = this.resolveImports(specifier, referrer, kind);
-        else found = this.resolvePackage(specifier, referrer, kind);
-        return found === undefined ? undefined : this.real(found);
+            found = this.resolveImports(specifier, referrer, kind, result);
+        else found = this.resolvePackage(specifier, referrer, kind, result);
+        return found?.startsWith("/") ? this.real(found) : found;
     }
 
     private real(path: string): string {
@@ -212,7 +401,8 @@ export class NodeResolver {
             else bin = undefined;
         }
         if (typeof bin === "string") {
-            const found = this.loadFile(normalizePath(join(directory, bin)));
+            const path = normalizePath(join(directory, bin));
+            const found = this.loadFile(path) ?? this.extraFile(path);
             if (found) return this.real(found);
         }
         const found = this.loadDirectory(directory);
@@ -221,51 +411,90 @@ export class NodeResolver {
 
     /** LOAD_AS_FILE then LOAD_AS_DIRECTORY. */
     loadFileOrDirectory(path: string): string | undefined {
-        return this.loadFile(path) ?? this.loadDirectory(path);
+        return this.loadFile(path) ?? this.loadDirectory(path, true);
     }
 
     private loadFile(path: string): string | undefined {
-        if (this.fs.isFile(path)) return path;
-        for (const extension of [".js", ".json", ".mjs", ".cjs"])
+        return this.fs.isFile(path) ? path : this.loadWithExtension(path);
+    }
+
+    private loadWithExtension(path: string): string | undefined {
+        for (const extension of [".js", ".json", ".node"])
             if (this.fs.isFile(path + extension)) return path + extension;
         return undefined;
     }
 
-    private loadDirectory(path: string): string | undefined {
-        if (!this.fs.isDirectory(path)) return undefined;
+    private extraFile(path: string): string | undefined {
+        for (const extension of [".mjs", ".cjs"])
+            if (this.fs.isFile(path + extension)) return path + extension;
+        return undefined;
+    }
+
+    private loadDirectory(
+        path: string,
+        probeSibling = false,
+    ): string | undefined {
+        if (!this.fs.isDirectory(path))
+            return probeSibling ? this.extraFile(path) : undefined;
         const pkg = this.packageAt(path);
-        if (pkg?.main) {
-            const main = normalizePath(join(path, pkg.main));
+        const main = pkg?.main
+            ? normalizePath(join(path, pkg.main))
+            : undefined;
+        if (main !== undefined) {
             const found = this.loadFile(main) ?? this.loadIndex(main);
             if (found) return found;
         }
-        return this.loadIndex(path);
+        // A sibling x.mjs must not hide a Node-resolvable x/index.js.
+        return (
+            this.loadIndex(path) ??
+            (probeSibling ? this.extraFile(path) : undefined) ??
+            (main === undefined
+                ? undefined
+                : (this.extraFile(main) ??
+                  this.extraFile(join(main, "index")))) ??
+            this.extraFile(join(path, "index"))
+        );
     }
 
     private loadIndex(directory: string): string | undefined {
-        for (const name of ["index.js", "index.json", "index.mjs", "index.cjs"])
-            if (this.fs.isFile(join(directory, name)))
-                return join(directory, name);
-        return undefined;
+        return this.loadWithExtension(join(directory, "index"));
     }
 
     private resolvePackage(
         specifier: string,
         referrer: string,
         kind: ResolutionKind,
+        result: Resolution,
+        exactFile = false,
     ): string | undefined {
+        // The host already handled supported builtins. Neither direct
+        // requests nor imports aliases may fall through to shadow packages.
+        if (!exactFile && nodeBuiltins.has(specifier)) {
+            result.failure = "unsupported-builtin";
+            result.reason = `Unsupported builtin '${specifier}' for this target`;
+            return undefined;
+        }
+        result.package = undefined;
+        result.failure = "missing-package";
+        result.reason = `Package '${specifier}' was not found. Check the installed dependencies`;
         const parsed = parsePackageSpecifier(specifier);
         if (!parsed) return undefined;
         // Self-reference: the referrer's own package by name, through its exports.
         const scope = this.packageScope(referrer);
-        if (scope && scope.name === parsed.name && scope.exports !== undefined)
+        if (
+            scope &&
+            scope.name === parsed.name &&
+            scope.exports !== undefined
+        ) {
+            result.package = identify(scope);
             return this.resolveExports(
                 dirname(scope.path),
                 parsed.subpath,
                 scope.exports,
                 kind,
-                scope.path,
+                result,
             );
+        }
         let directory = dirname(referrer);
         for (;;) {
             if (!directory.endsWith("/node_modules")) {
@@ -275,24 +504,28 @@ export class NodeResolver {
                 );
                 if (this.fs.isDirectory(packageDirectory)) {
                     const pkg = this.packageAt(packageDirectory);
+                    if (pkg) result.package = identify(pkg);
                     if (pkg?.exports !== undefined)
                         return this.resolveExports(
                             packageDirectory,
                             parsed.subpath,
                             pkg.exports,
                             kind,
-                            pkg.path,
+                            result,
                         );
-                    return parsed.subpath === "."
-                        ? this.loadDirectory(packageDirectory)
-                        : this.loadFileOrDirectory(
-                              normalizePath(
-                                  join(
-                                      packageDirectory,
-                                      parsed.subpath.slice(2),
-                                  ),
-                              ),
-                          );
+                    result.failure = "missing-entry";
+                    result.reason =
+                        parsed.subpath === "."
+                            ? `Package entry not found (main ${JSON.stringify(pkg?.main ?? "(unset)")} or index)`
+                            : `Package subpath '${parsed.subpath}' not found`;
+                    if (parsed.subpath === ".")
+                        return this.loadDirectory(packageDirectory);
+                    const path = normalizePath(
+                        join(packageDirectory, parsed.subpath.slice(2)),
+                    );
+                    if (exactFile)
+                        return this.fs.isFile(path) ? path : undefined;
+                    return this.loadFileOrDirectory(path);
                 }
             }
             const parent = dirname(directory);
@@ -305,7 +538,10 @@ export class NodeResolver {
         specifier: string,
         referrer: string,
         kind: ResolutionKind,
+        result: Resolution,
     ): string | undefined {
+        result.failure = "undefined-import";
+        result.reason = `Package imports do not define '${specifier}' for ${kind}`;
         if (specifier === "#" || specifier.startsWith("#/")) return undefined;
         const scope = this.packageScope(referrer);
         if (
@@ -314,12 +550,13 @@ export class NodeResolver {
             typeof scope.imports !== "object"
         )
             return undefined;
+        result.package = identify(scope);
         return this.resolveMap(
             dirname(scope.path),
             specifier,
             scope.imports as Record<string, unknown>,
             kind,
-            scope.path,
+            result,
             true,
         );
     }
@@ -330,35 +567,39 @@ export class NodeResolver {
         subpath: string,
         exports: unknown,
         kind: ResolutionKind,
-        configuration: string,
+        result: Resolution,
     ): string | undefined {
+        result.failure = "blocked-exports";
+        result.reason = `Package exports do not expose '${subpath}' for ${kind}. Check the public subpaths and active conditions`;
         // A string, an array or an object of conditions is the "." export alone.
-        const conditionsOnly =
-            typeof exports === "string" ||
-            Array.isArray(exports) ||
-            (exports !== null &&
-                typeof exports === "object" &&
-                Object.keys(exports).every((key) => !key.startsWith(".")));
-        if (conditionsOnly)
-            return subpath === "."
-                ? this.resolveTarget(
-                      packageDirectory,
-                      exports,
-                      "",
-                      kind,
-                      configuration,
-                      false,
-                  )
-                : undefined;
-        if (exports === null || typeof exports !== "object") return undefined;
-        return this.resolveMap(
-            packageDirectory,
-            subpath,
-            exports as Record<string, unknown>,
-            kind,
-            configuration,
-            false,
-        );
+        if (exports && typeof exports === "object" && !Array.isArray(exports)) {
+            const keys = Object.keys(exports);
+            if (keys.some((key) => key.startsWith("."))) {
+                // A subpath map cannot also be a conditions object.
+                if (keys.some((key) => !key.startsWith(".")))
+                    throw new PackageConfigError(
+                        `Invalid package configuration ${result.package!.path}: exports cannot mix subpaths and conditions`,
+                    );
+                return this.resolveMap(
+                    packageDirectory,
+                    subpath,
+                    exports as Record<string, unknown>,
+                    kind,
+                    result,
+                    false,
+                );
+            }
+        }
+        return subpath === "."
+            ? this.resolveTarget(
+                  packageDirectory,
+                  exports,
+                  undefined,
+                  kind,
+                  result,
+                  false,
+              )
+            : undefined;
     }
 
     /** PACKAGE_IMPORTS_EXPORTS_RESOLVE: an exact key, else the longest matching `*` pattern. */
@@ -367,16 +608,16 @@ export class NodeResolver {
         key: string,
         map: Record<string, unknown>,
         kind: ResolutionKind,
-        configuration: string,
+        result: Resolution,
         imports: boolean,
     ): string | undefined {
         if (Object.hasOwn(map, key) && !key.includes("*"))
             return this.resolveTarget(
                 packageDirectory,
                 map[key],
-                "",
+                undefined,
                 kind,
-                configuration,
+                result,
                 imports,
             );
         let best: string | undefined;
@@ -387,8 +628,7 @@ export class NodeResolver {
                 trailer = candidate.slice(star + 1);
             if (
                 !key.startsWith(base) ||
-                key === base ||
-                key.length < candidate.length - 1 ||
+                key.length < candidate.length ||
                 !key.endsWith(trailer)
             )
                 continue;
@@ -403,7 +643,7 @@ export class NodeResolver {
             map[best],
             match,
             kind,
-            configuration,
+            result,
             imports,
         );
     }
@@ -412,75 +652,139 @@ export class NodeResolver {
     private resolveTarget(
         packageDirectory: string,
         target: unknown,
-        match: string,
+        match: string | undefined,
         kind: ResolutionKind,
-        configuration: string,
+        result: Resolution,
         imports: boolean,
     ): string | undefined {
-        if (typeof target === "string") {
-            if (!target.startsWith("./")) {
-                // Only `imports` may map to another package.
-                if (
-                    !imports ||
-                    target.startsWith("../") ||
-                    target.startsWith("/")
-                )
-                    return undefined;
-                return this.resolvePackage(
-                    target.split("*").join(match),
-                    configuration,
-                    kind,
-                );
-            }
-            const segments = target.slice(2).split("/");
-            if (
-                segments.some(
-                    (segment) =>
-                        segment === ".." ||
-                        segment === "." ||
-                        segment.toLowerCase() === "node_modules",
-                )
-            )
-                return undefined;
-            const resolved = normalizePath(
-                join(packageDirectory, target.split("*").join(match)),
-            );
-            // Exports name exact files (no extension probing), as in Node.
-            return this.fs.isFile(resolved) ? resolved : undefined;
-        }
-        if (Array.isArray(target)) {
-            for (const item of target) {
-                const found = this.resolveTarget(
-                    packageDirectory,
-                    item,
-                    match,
-                    kind,
-                    configuration,
-                    imports,
-                );
-                if (found !== undefined) return found;
-            }
+        // Select before looking up a file or package. A missing target never
+        // reopens the search for a later condition or array element.
+        const selected = this.selectTarget(target, kind, imports);
+        if (selected == null) return undefined;
+        if (typeof selected !== "string") {
+            result.failure = "invalid-target";
+            result.reason = `Invalid package ${imports ? "imports" : "exports"} target ${JSON.stringify(selected.invalid)}`;
             return undefined;
         }
-        if (target !== null && typeof target === "object") {
-            const conditions = this.conditions(kind);
-            for (const [condition, value] of Object.entries(
-                target as Record<string, unknown>,
-            )) {
-                if (!conditions.includes(condition)) continue;
-                const found = this.resolveTarget(
-                    packageDirectory,
-                    value,
-                    match,
-                    kind,
-                    configuration,
-                    imports,
-                );
-                if (found !== undefined) return found;
+        const name =
+            match === undefined ? selected : selected.split("*").join(match);
+        // A capture can complete an encoded traversal segment in the template.
+        if (
+            match !== undefined &&
+            (invalidSegments(match) ||
+                (name.startsWith("./") && invalidSegments(name.slice(2))))
+        ) {
+            result.failure = "invalid-specifier";
+            result.reason = `Invalid package pattern match '${match}'`;
+            return undefined;
+        }
+        if (/%2f|%5c/i.test(name)) {
+            result.failure = "invalid-specifier";
+            result.reason = `Encoded path separator in package target '${name}'`;
+            return undefined;
+        }
+        if (!name.startsWith("./")) {
+            // Only imports can select another package. Node's ESM loader can
+            // also load a bare builtin here, but require rejects its node: URL.
+            if (this.isBuiltin?.(name)) {
+                if (kind === "import") return "node:" + name;
+                result.failure = "invalid-url-scheme";
+                result.reason = `require expects a file URL but the imports target resolved to 'node:${name}'`;
+                return undefined;
             }
+            return this.resolvePackage(
+                name,
+                result.package!.path,
+                kind,
+                result,
+            );
+        }
+        // Local targets are URL paths. Decode once, leaving the filesystem
+        // path of the package itself untouched.
+        let local: string;
+        try {
+            local = decodeURIComponent(name);
+        } catch {
+            result.failure = "invalid-specifier";
+            result.reason = `Invalid percent encoding in package target '${name}'`;
+            return undefined;
+        }
+        if (local.includes("\0")) {
+            result.failure = "invalid-specifier";
+            result.reason = `Null byte in package target '${name}'`;
+            return undefined;
+        }
+        const resolved = normalizePath(join(packageDirectory, local));
+        result.failure = "missing-entry";
+        result.reason = `Selected package target '${name}' was not found`;
+        return this.fs.isFile(resolved) ? resolved : undefined;
+    }
+
+    /** Undefined skips unmatched conditions. Null blocks a target. Arrays
+     * can skip both blocked and invalid targets, retaining the last failure. */
+    private selectTarget(
+        target: unknown,
+        kind: ResolutionKind,
+        imports: boolean,
+    ): string | { invalid: unknown } | null | undefined {
+        if (typeof target === "string") {
+            if (target.startsWith("./"))
+                return invalidSegments(target.slice(2))
+                    ? { invalid: target }
+                    : target;
+            if (
+                !imports ||
+                target.startsWith("../") ||
+                target.startsWith("/") ||
+                /^[a-z][a-z\d+.-]*:/i.test(target)
+            )
+                return { invalid: target };
+            return target;
+        }
+        if (Array.isArray(target)) {
+            let fallback: { invalid: unknown } | null | undefined =
+                target.length ? undefined : null;
+            for (const item of target) {
+                const found = this.selectTarget(item, kind, imports);
+                if (typeof found === "string") return found;
+                if (found !== undefined) fallback = found;
+            }
+            return fallback;
+        }
+        if (target === null) return null;
+        if (typeof target !== "object") return { invalid: target };
+        // Array-index keys would be enumerated before the declared conditions.
+        const entries = Object.entries(target);
+        for (const [key] of entries) {
+            if (/^(0|[1-9]\d*)$/.test(key) && Number(key) < 0xffffffff)
+                throw new PackageConfigError(
+                    `Invalid package configuration: numeric condition '${key}'`,
+                );
+        }
+        const conditions = [...this.extraConditions, ...nodeConditions, kind];
+        for (const [condition, value] of entries) {
+            if (!conditions.includes(condition)) continue;
+            const found = this.selectTarget(value, kind, imports);
+            if (found !== undefined) return found;
         }
         return undefined;
     }
+}
+
+/** Check both the target template and the wildcard capture before normalization. */
+function invalidSegments(path: string): boolean {
+    return path.split(/[\\/]/).some((segment) => {
+        // Percent-encoded ASCII counts when checking reserved segments.
+        if (segment.includes("%"))
+            segment = segment.replace(/%([0-9a-f]{2})/gi, (_, hex) =>
+                String.fromCharCode(parseInt(hex, 16)),
+            );
+        return (
+            segment === ".." ||
+            segment === "." ||
+            segment.toLowerCase() === "node_modules"
+        );
+    });
 }
 
 /** PATTERN_KEY_COMPARE: a positive number when `b` is the more specific pattern. */

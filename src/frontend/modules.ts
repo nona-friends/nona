@@ -1,7 +1,14 @@
 import { lowerDynamicFunctions } from "./dynamic-functions.js";
 import { lowerLiteralEval } from "./eval-aot.js";
 import { boundNames, collectDeclarations } from "./declarations.js";
-import { CompileError } from "../diagnostics.js";
+import { resourceKind, type Resolution } from "./node-resolution.js";
+import type { Span } from "../source.js";
+import {
+    CompileError,
+    type Diagnostic,
+    resolutionMessage,
+} from "../diagnostics.js";
+import { deferModuleFailures } from "./module-failures.js";
 import type * as A from "./ast.js";
 import {
     collectSourceUsage,
@@ -17,10 +24,13 @@ export interface ModuleRecord {
     index: number;
     path: string;
     ast: A.Program;
-    /** Parse error of a module loaded for import(); reported when that import runs. */
+    /** Deferred parse, binding or resolution error, reported before evaluation. */
     loadError?: string;
-    /** Specifier text -> index of the resolved module, for static and literal dynamic requests. */
+    loadErrorCode?: string;
+    /** Static imports and re-exports used by binding and pruning. */
     requests: Map<string, number>;
+    /** Runtime lookups can reject a specifier that has a valid static binding. */
+    runtimeRequests: Map<string, number>;
     /** Modules this one imports statically, in source order (for evaluation). */
     staticRequests: number[];
     /** Exact registry names for an implemented builtin; absent for user modules. */
@@ -34,6 +44,15 @@ export interface ModuleRecord {
 /** Host hooks. Paths are canonical, '/'-separated strings chosen by the host. */
 export interface ModuleHost {
     resolve(specifier: string, referrer: string): string | undefined;
+    formatResolutionError?(diagnostic: Diagnostic): string;
+    /** Resolve an actual source request, separately from synthetic graph edges and builtin planning. */
+    request?(
+        specifier: string | null,
+        referrer: string,
+        kind: "import" | "import()",
+        span: Span,
+        builtin?: Resolution,
+    ): Resolution;
     read(path: string): string | undefined;
     /** Specifiers a computed import() in the referrer may name; these modules are compiled in. */
     candidates?(referrer: string): string[];
@@ -46,7 +65,11 @@ export interface ModuleHost {
     program?(path: string): A.Program | undefined;
 }
 
-function fail(message: string, path: string, node?: A.Node): never {
+function fail(
+    message: string,
+    path: string,
+    node?: Pick<A.Node, "span">,
+): never {
     throw new CompileError([
         {
             code: "E_MODULE",
@@ -850,7 +873,20 @@ function checkModuleNames(ast: A.Program, path: string): void {
     }
 }
 
-export function moduleRequests(ast: Pick<A.Program, "body">): {
+export interface RequestSites {
+    static: Map<string, Span>;
+    dynamic: Map<string, Span>;
+    computed: Span[];
+}
+
+export function requestSites(): RequestSites {
+    return { static: new Map(), dynamic: new Map(), computed: [] };
+}
+
+export function moduleRequests(
+    ast: Pick<A.Program, "body">,
+    sites?: RequestSites,
+): {
     static: string[];
     dynamic: string[];
     computed: boolean;
@@ -859,56 +895,158 @@ export function moduleRequests(ast: Pick<A.Program, "body">): {
         dynamics: string[] = [];
     let computed = false;
     for (const statement of ast.body) {
-        if (statement.kind === "Import") statics.push(statement.source);
-        if (statement.kind === "Export" && statement.source !== undefined)
+        if (
+            (statement.kind === "Import" || statement.kind === "Export") &&
+            statement.source !== undefined
+        ) {
             statics.push(statement.source);
+            if (sites && !sites.static.has(statement.source))
+                sites.static.set(
+                    statement.source,
+                    statement.specifierSpan ?? statement.span,
+                );
+        }
     }
     walk(ast.body, (node) => {
         if (node.kind !== "ImportCall") return;
-        const argument = (node as A.ImportCall).argument;
-        if (argument.kind === "Literal" && typeof argument.value === "string")
-            dynamics.push(argument.value);
-        else if (
-            argument.kind === "Template" &&
-            argument.expressions.length === 0
-        )
-            dynamics.push(argument.quasis[0]!);
-        else if (!(
+        const { argument, requireSync } = node as A.ImportCall;
+        const specifier =
             argument.kind === "Literal" && typeof argument.value === "string"
-        ))
+                ? argument.value
+                : argument.kind === "Template" &&
+                    argument.expressions.length === 0
+                  ? argument.quasis[0]
+                  : undefined;
+        if (specifier !== undefined) {
+            dynamics.push(specifier);
+            if (sites && !requireSync && !sites.dynamic.has(specifier))
+                sites.dynamic.set(specifier, argument.span);
+        } else {
             computed = true;
+            sites?.computed.push(argument.span);
+        }
     });
     return { static: statics, dynamic: dynamics, computed };
 }
 
 /**
  * Load the module graph reachable from the entry through static imports and
- * string-literal dynamic imports and planned builtin lookups. A missing static dependency is a compile error;
- * a missing dynamic one rejects at run time.
+ * string-literal dynamic imports and planned builtin lookups. Only the
+ * entry's static closure must resolve at compile time.
  */
 export function loadModuleGraph(
     entryPath: string,
     entrySource: string | null,
     host: ModuleHost,
     scriptRequests: string[] = [],
-    options: { deferBuiltinUsage?: boolean } = {},
+    options: {
+        deferBuiltinUsage?: boolean;
+        scriptSites?: RequestSites;
+        scriptTargets?: Map<string, string>;
+    } = {},
 ): ModuleRecord[] {
     const records: ModuleRecord[] = [],
         byPath = new Map<string, ModuleRecord>();
+    const failures = new Map<ModuleRecord, Diagnostic>();
+    const addRecord = (path: string, ast: A.Program): ModuleRecord => {
+        const record: ModuleRecord = {
+            index: records.length,
+            path,
+            ast,
+            requests: new Map(),
+            runtimeRequests: new Map(),
+            staticRequests: [],
+            dynamicRequests: [],
+        };
+        records.push(record);
+        byPath.set(path, record);
+        return record;
+    };
+    const failedRecord = (
+        path: string,
+        diagnostic: Diagnostic,
+    ): ModuleRecord => {
+        const record = addRecord(path, {
+            kind: "Program",
+            body: [],
+            module: true,
+            source: "",
+            span: { start: 0, end: 0 },
+        });
+        failures.set(record, diagnostic);
+        return record;
+    };
+    const loadRequest = (
+        specifier: string,
+        path: string,
+        span: Span | undefined,
+        deferred: boolean,
+        staticImporter?: ModuleRecord,
+    ): ModuleRecord | undefined => {
+        const result: Resolution =
+            span && host.request
+                ? host.request(
+                      specifier,
+                      path,
+                      staticImporter ? "import" : "import()",
+                      span,
+                  )
+                : { path: host.resolve(specifier, path) };
+        const resolved = result.path;
+        if (resolved !== undefined) {
+            const target =
+                byPath.get(resolved) ?? load(resolved, undefined, deferred);
+            if (target) return target;
+        }
+        // Computed candidates and planned builtins have no literal request.
+        if (!staticImporter && !span) return undefined;
+        const reason = resolutionMessage(result);
+        const diagnostic: Diagnostic = {
+            code:
+                result.failure === "unavailable-builtin" &&
+                specifier === "nona:win32"
+                    ? "E_FFI_TARGET"
+                    : result.failure === "unavailable-builtin"
+                      ? "E_HOST_MODULE"
+                      : "E_MODULE",
+            file: path,
+            span: span ?? staticImporter!.ast.span,
+            message:
+                resolved === undefined
+                    ? `Cannot resolve module '${specifier}'` +
+                      (reason ? ": " + reason : "")
+                    : `Cannot read module '${specifier}' (${resolved})`,
+            resolution: result,
+        };
+        if (!deferred) throw new CompileError([diagnostic]);
+        if (staticImporter) {
+            failures.set(staticImporter, diagnostic);
+            return undefined;
+        }
+        // A failed literal import() has no file identity. Keep the error on
+        // its own lazy edge so another referrer's resolution stays independent.
+        return failedRecord(
+            `nona:internal/unresolved/${records.length}`,
+            diagnostic,
+        );
+    };
     const load = (
         path: string,
-        source: string,
-        dynamic = false,
-    ): ModuleRecord => {
-        let ast: A.Program, loadError: string | undefined;
+        source: string | undefined,
+        deferred = false,
+    ): ModuleRecord | undefined => {
+        let ast: A.Program;
         const builtinAliases = host.builtinAliases?.(path);
         let deferredUsage: ModuleRecord["deferredUsage"];
         try {
+            // Reading a CommonJS facade parses its wrapper to discover exports.
+            const text = source ?? host.read(path);
+            if (text === undefined) return undefined;
             const read = () =>
                 host.program?.(path) ??
                 lowerLiteralEval(
                     lowerDynamicFunctions(
-                        parse(lex(source, { module: true }), { module: true }),
+                        parse(lex(text, { module: true }), { module: true }),
                     ),
                 );
             if (builtinAliases && options.deferBuiltinUsage) {
@@ -919,37 +1057,23 @@ export function loadModuleGraph(
             checkModuleNames(ast, path);
         } catch (error) {
             if (!(error instanceof CompileError)) throw error;
-            // A module first reached through import() fails when that import runs.
-            if (!dynamic)
-                throw new CompileError(
-                    error.diagnostics.map((d) => ({
-                        ...d,
-                        file: d.file || path,
-                    })),
-                );
-            ast = {
-                kind: "Program",
-                body: [],
-                module: true,
-                source: "",
-                span: { start: 0, end: 0 },
-            };
-            loadError = error.diagnostics[0]?.message ?? "Invalid module";
+            // A module in a deferred graph fails when that graph is requested.
+            const diagnostics = error.diagnostics.map((d) => ({
+                ...d,
+                file: d.file || path,
+            }));
+            if (!deferred || !diagnostics.length)
+                throw new CompileError(diagnostics);
+            return failedRecord(path, diagnostics[0]!);
         }
-        const record: ModuleRecord = {
-            index: records.length,
-            path,
-            ast,
-            requests: new Map(),
-            staticRequests: [],
-            dynamicRequests: [],
-            ...(builtinAliases ? { builtinAliases } : {}),
-            ...(deferredUsage ? { deferredUsage } : {}),
-            ...(loadError === undefined ? {} : { loadError }),
-        };
-        records.push(record);
-        byPath.set(path, record);
-        const requests = moduleRequests(ast);
+        const record = addRecord(path, ast);
+        if (builtinAliases) record.builtinAliases = builtinAliases;
+        if (deferredUsage) record.deferredUsage = deferredUsage;
+        const sites = requestSites();
+        const requests = moduleRequests(ast, sites);
+        if (!builtinAliases)
+            for (const span of sites.computed)
+                host.request?.(null, path, "import()", span);
         const dynamics = [
             ...requests.dynamic,
             ...(requests.computed ? (host.candidates?.(path) ?? []) : []),
@@ -959,26 +1083,25 @@ export function loadModuleGraph(
             ...requests.static.map((s) => [s, true] as const),
             ...dynamics.map((s) => [s, false] as const),
         ]) {
-            const resolved = host.resolve(specifier, path);
-            if (resolved === undefined) {
-                if (isStatic)
-                    fail(`Cannot resolve module '${specifier}'`, path);
+            const span = (isStatic ? sites.static : sites.dynamic).get(
+                specifier,
+            );
+            const target = loadRequest(
+                specifier,
+                path,
+                builtinAliases ? undefined : span,
+                deferred || !isStatic,
+                isStatic ? record : undefined,
+            );
+            if (!target) {
+                if (isStatic) break;
                 continue;
             }
-            let target = byPath.get(resolved);
-            if (!target) {
-                const text = host.read(resolved);
-                if (text === undefined) {
-                    if (isStatic)
-                        fail(
-                            `Cannot read module '${specifier}' (${resolved})`,
-                            path,
-                        );
-                    continue;
-                }
-                target = load(resolved, text, !isStatic);
-            }
-            record.requests.set(specifier, target.index);
+            if (isStatic) record.requests.set(specifier, target.index);
+            // Computed imports can reuse ordinary static targets. Resources
+            // are static-only, even if the same file is already embedded.
+            if (!isStatic || !resourceKind(specifier))
+                record.runtimeRequests.set(specifier, target.index);
             if (isStatic && !record.staticRequests.includes(target.index))
                 record.staticRequests.push(target.index);
             if (!isStatic && !record.dynamicRequests.includes(target.index))
@@ -989,10 +1112,11 @@ export function loadModuleGraph(
     if (entrySource !== null) load(entryPath, entrySource);
     // Supplemental targets for a classic script or module harness stay lazy.
     for (const specifier of scriptRequests) {
-        const resolved = host.resolve(specifier, entryPath);
-        if (resolved === undefined || byPath.has(resolved)) continue;
-        const text = host.read(resolved);
-        if (text !== undefined) load(resolved, text, true);
+        const span = options.scriptSites?.dynamic.get(specifier);
+        const target = loadRequest(specifier, entryPath, span, true);
+        if (target) options.scriptTargets?.set(specifier, target.path);
     }
+    if (failures.size)
+        deferModuleFailures(records, failures, entrySource !== null, host);
     return records;
 }

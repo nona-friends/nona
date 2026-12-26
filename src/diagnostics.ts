@@ -1,4 +1,8 @@
-import type { Span } from "./source.js";
+import type {
+    PackageIdentity,
+    Resolution,
+} from "./frontend/node-resolution.js";
+import type { Span, SourcePosition } from "./source.js";
 
 /**
  * Every diagnostic code the compiler reports (documented in
@@ -31,7 +35,56 @@ export type CompilerPhase =
     | "link"
     | "compile";
 
+export interface ResolutionEvent extends Resolution {
+    importer: string;
+    kind: "import" | "import()" | "require" | "require.resolve";
+    specifier: string | null;
+    span: Span;
+    position?: SourcePosition;
+    importChain: string[];
+    importerPackage?: PackageIdentity;
+}
+
+export function packageLabel(pkg?: PackageIdentity): string {
+    return pkg?.name
+        ? pkg.name + (pkg.version ? "@" + pkg.version : "")
+        : (pkg?.path ?? "");
+}
+
+export function resolutionMessage(result: Resolution): string {
+    return [packageLabel(result.package), result.reason]
+        .filter(Boolean)
+        .join(": ");
+}
+
+export function resolutionErrorCode(
+    failure: Resolution["failure"],
+    kind: "import" | "require",
+): string {
+    switch (failure) {
+        case "invalid-config":
+            return "ERR_INVALID_PACKAGE_CONFIG";
+        case "invalid-target":
+            return "ERR_INVALID_PACKAGE_TARGET";
+        case "invalid-specifier":
+            return "ERR_INVALID_MODULE_SPECIFIER";
+        case "invalid-url-scheme":
+            return "ERR_INVALID_URL_SCHEME";
+        case "blocked-exports":
+            return "ERR_PACKAGE_PATH_NOT_EXPORTED";
+        case "undefined-import":
+            return "ERR_PACKAGE_IMPORT_NOT_DEFINED";
+        default:
+            return kind === "require"
+                ? "MODULE_NOT_FOUND"
+                : "ERR_MODULE_NOT_FOUND";
+    }
+}
+
 export interface Diagnostic {
+    importChain?: string[];
+    importerPackage?: PackageIdentity;
+    resolution?: Resolution;
     code: DiagnosticCode;
     message: string;
     file: string;
