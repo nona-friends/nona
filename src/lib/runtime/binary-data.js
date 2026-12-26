@@ -13,6 +13,15 @@ __nonaRegexpVm.arrayBufferLength = Object.getOwnPropertyDescriptor(
 __nonaRegexpVm.arrayBufferCopy = ArrayBuffer.__nonaCopyInternal;
 __nonaRegexpVm.arrayBufferAlignment = ArrayBuffer.__nonaAlignmentInternal;
 __nonaRegexpVm.arrayBufferDetach = ArrayBuffer.__nonaDetachInternal;
+__nonaRegexpVm.arrayBufferMove = ArrayBuffer.__nonaMoveInternal;
+delete ArrayBuffer.__nonaMoveInternal;
+__nonaRegexpVm.sharedArrayBufferAlias = SharedArrayBuffer.__nonaAliasInternal;
+delete SharedArrayBuffer.__nonaAliasInternal;
+__nonaRegexpVm.sharedArrayBufferSameStorage =
+    SharedArrayBuffer.__nonaSameStorageInternal;
+delete SharedArrayBuffer.__nonaSameStorageInternal;
+__nonaRegexpVm.dataViewTracking = DataView.__nonaTrackingInternal;
+delete DataView.__nonaTrackingInternal;
 __nonaRegexpVm.arrayBufferResizable = ArrayBuffer.__nonaResizableInternal;
 delete ArrayBuffer.__nonaAlignmentInternal;
 delete ArrayBuffer.__nonaCopyInternal;
@@ -319,7 +328,7 @@ Object.defineProperty(SharedArrayBuffer.prototype, "slice", {
                 __nonaRegexpVm.sharedArrayBufferLength,
                 result,
             );
-            if (result === this)
+            if (__nonaRegexpVm.sharedArrayBufferSameStorage(this, result))
                 throw new __nonaRegexpVm.bufferTypeError(
                     "SharedArrayBuffer species returned source buffer",
                 );
