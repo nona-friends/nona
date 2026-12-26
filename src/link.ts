@@ -110,6 +110,7 @@ export const preludeTriggers = {
     process: ["process"],
     // Timers installs enumerable globals, which a program can list through globalThis.
     timers: [
+        "__nonaIoLoop",
         "setTimeout",
         "setInterval",
         "setImmediate",

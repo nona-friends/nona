@@ -1,6 +1,20 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { Assembler } from "../src/backend/x64/assembler.js";
+import { Assembler, setCallCounter } from "../src/backend/x64/assembler.js";
+
+test("call statistics lock shared worker counters only", () => {
+    const a = new Assembler("pool-stats");
+    setCallCounter((name) => "stats." + name);
+    try {
+        a.call("workerPool.lock");
+        a.call("rt.local");
+    } finally {
+        setCallCounter(undefined);
+    }
+    const bytes = Array.from(a.finish().bytes);
+    assert.deepEqual(bytes.slice(0, 4), [0xf0, 0x48, 0xff, 0x05]);
+    assert.deepEqual(bytes.slice(13, 16), [0x48, 0xff, 0x05]);
+});
 
 test("x64 atomic memory instructions encode width, lock and byte REX", () => {
     const a = new Assembler("atomic");

@@ -488,8 +488,13 @@ export class Assembler {
             this.store({ rip: "rt.gcProfileSite" }, "r10");
         }
         const counter = callCounter?.(s);
-        // inc qword [rip+counter]: no register changes.
-        if (counter !== undefined) this.incrementMemory({ rip: counter });
+        // Worker helpers run on multiple native threads, even before
+        // acquiring the pool lock. Keep ordinary diagnostic calls cheap.
+        if (counter !== undefined) {
+            if (s.startsWith("workerPool."))
+                this.instruction([0xff], 0, { rip: counter }, true, [0xf0]);
+            else this.incrementMemory({ rip: counter });
+        }
     }
     /** Diagnostic event in --call-stats builds only. Clobbers flags, no registers. */
     countEvent(name: string): void {

@@ -57,6 +57,7 @@ import { cloneRealms, realmSymbol } from "../realms.js";
 import { mergeAgentPrograms, agentSymbol } from "../agents.js";
 import { stringLiteral } from "../../runtime/value.js";
 import { emitFfi } from "../../runtime/ffi.js";
+import { workerPoolHelpers } from "../../runtime/worker-pool-builtin.js";
 import { prependFunctionBuiltin } from "../../runtime/function-builtin.js";
 import { win32SettingsHelpers } from "../../runtime/win32-settings.js";
 import { guiHelpers } from "../../runtime/gui-bridge.js";
@@ -559,7 +560,9 @@ function generateImage(
                                 __nonaGuiPackLines: "gui.packLines",
                                 __nonaGuiWriteRecord: "gui.writeRecord",
                             }
-                          : undefined,
+                          : path === "nona:internal/worker-pool"
+                            ? { __nonaWorkerPool: "workerPool.builtin" }
+                            : undefined,
             },
             fn,
         );
@@ -821,6 +824,23 @@ function generateImage(
         hostFfi.forEach((h, index) =>
             hostGlobal("__nonaHost_" + h.name, "hostffi." + index + ".code", 0),
         );
+    }
+    if (module.scripts?.includes("nona:internal/worker-pool")) {
+        const target = currentNativeTarget();
+        if ((target !== "linux-x64" && target !== "win32-x64") || options.agent)
+            throw new CompileError([
+                {
+                    code: "E_HOST_MODULE",
+                    message:
+                        "The native worker pool requires the main Linux or Windows x64 JavaScript thread",
+                    file: "nona:internal/worker-pool",
+                    span: { start: 0, end: 0 },
+                },
+            ]);
+        const helpers = workerPoolHelpers(target === "linux-x64").bundle;
+        fragments.push(...helpers.fragments);
+        functions.push(...helpers.functions);
+        runtime.imports.push(...helpers.imports);
     }
     if (hasPrelude && linked.includes("timers")) {
         // Event-loop primitives, captured and removed from the global object by the timer prelude.

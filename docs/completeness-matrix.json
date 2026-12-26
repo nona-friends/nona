@@ -75,6 +75,13 @@
                 "visibility": "public",
                 "issue": 649,
                 "note": "Windows settings module added after this audit; not covered by its frozen Win32 capability row."
+            },
+            {
+                "specifier": "nona:internal/worker-pool",
+                "aliases": [],
+                "visibility": "internal",
+                "issue": 723,
+                "note": "Private Linux and Windows x64 native worker provider added after the audit baseline; no public API or support on other targets is claimed."
             }
         ],
         "claim": {

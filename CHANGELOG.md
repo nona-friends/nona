@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Add a bounded native background worker pool for internal Linux x64 and
+  Windows x64 providers, with event-loop delivery, cancellation, shutdown and
+  queue statistics ([#723](https://github.com/nona-friends/nona/issues/723)).
+
 - Preserve resizable buffer metadata, fixed and tracking view graphs, shared
   wrapper identity and transfer ordering in `structuredClone`. Respect getter-driven
   property deletion and replacement, reject proxies without invoking traps, and

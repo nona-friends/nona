@@ -35,7 +35,7 @@ import { entropySource } from "../selfhost-adapters.js";
 import { httpsModuleSource } from "./https-module.js";
 import { tlsCryptoModuleSource } from "./tls-crypto-module.js";
 import { tlsModuleSource } from "./tls-module.js";
-import { modulesFetch } from "../lib/sources.generated.js";
+import { modulesWorkerPool, modulesFetch } from "../lib/sources.generated.js";
 import { x509ModuleSource, x509StoreModuleSource } from "./x509-module.js";
 import { modulesDer, modulesX509Core } from "../lib/sources.generated.js";
 import {
@@ -188,6 +188,7 @@ const sources = new Map<string, (target: Target) => string>([
     ["node:process", () => processModuleSource],
     ["node:string_decoder", () => stringDecoderModuleSource],
     ["nona:string_decoder", () => aliasOf("node:string_decoder")],
+    ["nona:internal/worker-pool", () => modulesWorkerPool],
     ["nona:internal/stream", () => networkStreamModuleSource],
     ["nona:internal/native", () => nativeModuleSource],
     ["nona:json", () => jsonModuleSource],
