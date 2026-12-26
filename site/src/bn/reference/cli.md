@@ -6,7 +6,7 @@
 Nona 0.39.0 — JavaScript subset to native executables
 Usage: nona build <input.js|package directory> -o <output> [--target win32-x64|linux-x64|linux-arm64|win32-arm64|darwin-x64|darwin-arm64|freebsd-x64|openbsd-x64] [--module]
        [--conditions name]... [--full-runtime] [--link part,...] [--print-link]
-       [--call-stats] [--coverage dir] [--gc-profile path] [--print-asm]
+       [--intl-locales=en,ru] [--call-stats] [--coverage dir] [--gc-profile path] [--print-asm]
        [--subsystem console|windows] [--icon app.ico] [--manifest app.manifest]
        [--version-info version.json]
        (.mjs inputs are compiled as modules)
@@ -26,6 +26,7 @@ Usage: nona build <input.js|package directory> -o <output> [--target win32-x64|l
 | `--conditions`, `-C` | নাম                                             | package.json-এর একটি `exports`/`imports` কন্ডিশন যোগ করে, যা Nona-র নিজস্ব কন্ডিশনের (`nona`, `node`, `import` বা `require`, `default`) আগে চেষ্টা করা হয়; `--conditions=name`-ও চলে। একাধিকবার দেওয়া যায়। দেখুন [npm প্যাকেজ](/reference/npm#resolution)।                    |
 | `--print-asm`        | —                                               | প্রোগ্রামের নিজস্ব ফাংশনের (রানটাইম ও তার প্রিলিউড নয়) জন্য তৈরি x86-64 অ্যাসেম্বলি stdout-এ ছাপায়: প্রতিটি ফাংশনের লেবেল, তারপর প্রতিটি নির্দেশের জন্য একটি লাইন — অফসেট, এনকোড করা বাইট ও Intel সিনট্যাক্সে লেখা। এই অপশনের সঙ্গে `-o` বাদ দেওয়া যায়। কেবল x86-64 টার্গেট। |
 | `--link`             | অংশ, কমা দিয়ে আলাদা                            | এই ঐচ্ছিক অংশগুলোও লিঙ্ক করুন (যেমন `--link proxy,regexp`), এমন প্রোগ্রামের জন্য যা কেবল রানটাইমে তৈরি নামের মাধ্যমে এগুলোতে পৌঁছায়। `--full-runtime`-এর চেয়ে সস্তা; অংশগুলোর নাম `--print-link` দেখায়।                                                                       |
+| `--intl-locales`     | `en`, `ru`, `en,ru`                             | শুধু Intl লিঙ্ক করা হলে নির্বাচিত CLDR টেবিল যোগ করে। ডিফল্টভাবে `--full-runtime` ব্যবহার করলেও এগুলো বাদ থাকে। `Intl.DisplayNames` ও `Intl.Locale`-এর কিছু সুবিধা চালু করে। বিদ্যমান ফরম্যাটারগুলো এখনও শুধু ইংরেজি সমর্থন করে।                                                 |
 | `--print-link`       | —                                               | লিঙ্ক করা ঐচ্ছিক রানটাইম অংশ ও প্রতিটির কারণ ছাপুন: সোর্সের যে নাম সেটি বেছে নিয়েছে, `--link`, অথবা যে অংশের এটি দরকার। তখন `-o` বাদ দেওয়া যায়।                                                                                                                               |
 | `--subsystem`        | `console` (ডিফল্ট), `windows`                   | কনসোল উইন্ডো ছাড়া Windows GUI প্রোগ্রাম। কেবল `win32-x64`। `--manifest` ছাড়া একটি GUI প্রোগ্রাম একটি ডিফল্ট ম্যানিফেস্ট পায়।                                                                                                                                                  |
 | `--icon`             | `.ico` ফাইল                                     | আইকন ফাইলের প্রতিটি ছবি যুক্ত করে। কেবল `win32-x64`।                                                                                                                                                                                                                             |

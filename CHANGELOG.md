@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Enable a subset of `Intl.DisplayNames` and `Intl.Locale` with
+  `--intl-locales=en`, `ru` or `en,ru`. The [language picker](examples/language-picker.js)
+  uses CLDR 48.2 language and region names. Script and currency names are
+  also available. Formatting stays English-only. Builds omit these tables by
+  default. See [coverage and measurements](docs/intl.md#startup-and-size)
+  ([#748](https://github.com/nona-friends/nona/issues/748)).
+
 - Preserve resizable buffer metadata, fixed and tracking view graphs, shared
   wrapper identity and transfer ordering in `structuredClone`. Respect getter-driven
   property deletion and replacement, reject proxies without invoking traps, and

@@ -31,7 +31,7 @@ const help =
     supportedNativeTargets.join("|") +
     "] [--module]\n" +
     "       [--conditions name]... [--full-runtime] [--link part,...] [--print-link]\n" +
-    "       [--call-stats] [--coverage dir] [--gc-profile path] [--print-asm]\n" +
+    "       [--intl-locales=en,ru] [--call-stats] [--coverage dir] [--gc-profile path] [--print-asm]\n" +
     "       [--subsystem console|windows] [--icon app.ico] [--manifest app.manifest]\n" +
     "       [--version-info version.json]\n       (.mjs inputs are compiled as modules)\n       nona --help | --version\n";
 function canonical(path: string): string {
@@ -83,6 +83,7 @@ export function main(args: string[]): number {
         if (!inputArg || inputArg.startsWith("-"))
             throw new Error("An input JavaScript file is required");
         let outputArg: string | undefined,
+            intlLocales: string[] | undefined,
             coverage: string | undefined,
             gcProfile: string | undefined,
             icon: string | undefined,
@@ -117,6 +118,22 @@ export function main(args: string[]): number {
                 else if (flag === "--print-link") printLink = true;
                 else fullRuntime = true;
                 i--;
+                continue;
+            }
+            if (
+                flag === "--intl-locales" ||
+                flag.startsWith("--intl-locales=")
+            ) {
+                if (intlLocales)
+                    throw new Error("Duplicate option: --intl-locales");
+                const list =
+                    flag === "--intl-locales"
+                        ? value
+                        : flag.slice("--intl-locales=".length);
+                if (!list || list.startsWith("-"))
+                    throw new Error("Missing value for --intl-locales");
+                intlLocales = list.split(",");
+                if (flag !== "--intl-locales") i--;
                 continue;
             }
             if (flag === "--link" || flag.startsWith("--link=")) {
@@ -261,6 +278,7 @@ export function main(args: string[]): number {
             onReadFile,
             ...(conditions.length ? { conditions } : {}),
             ...(fullRuntime ? { fullRuntime } : {}),
+            intlLocales,
             ...(linkParts.length ? { link: linkParts } : {}),
             ...(printLink ? { reportLink: true } : {}),
             ...(callStats ? { callStats } : {}),

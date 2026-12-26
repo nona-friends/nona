@@ -6,7 +6,7 @@
 Nona 0.39.0 — JavaScript subset to native executables
 Usage: nona build <input.js|package directory> -o <output> [--target win32-x64|linux-x64|linux-arm64|win32-arm64|darwin-x64|darwin-arm64|freebsd-x64|openbsd-x64] [--module]
        [--conditions name]... [--full-runtime] [--link part,...] [--print-link]
-       [--call-stats] [--coverage dir] [--gc-profile path] [--print-asm]
+       [--intl-locales=en,ru] [--call-stats] [--coverage dir] [--gc-profile path] [--print-asm]
        [--subsystem console|windows] [--icon app.ico] [--manifest app.manifest]
        [--version-info version.json]
        (.mjs inputs are compiled as modules)
@@ -26,6 +26,7 @@ Usage: nona build <input.js|package directory> -o <output> [--target win32-x64|l
 | `--conditions`, `-C` | 名称                                            | 添加一个 package.json 的 `exports`/`imports` 条件，它会先于 Nona 自身的条件（`nona`、`node`、`import` 或 `require`、`default`）被尝试；也可以写作 `--conditions=name`。可以重复使用。参见 [npm 包](/reference/npm#resolution)。 |
 | `--print-asm`        | —                                               | 把为程序自身函数（不含运行时及其前导代码）生成的 x86-64 汇编输出到 stdout：每个函数的标签，然后每条指令一行，包含偏移、编码字节和 Intel 语法文本。使用此选项时可以省略 `-o`。仅限 x86-64 目标。                                 |
 | `--link`             | 部件，逗号分隔                                  | 额外链接这些可选部件（例如 `--link proxy,regexp`），适用于只通过运行时构造的名称访问它们的程序。比 `--full-runtime` 开销小；部件名称见 `--print-link`。                                                                         |
+| `--intl-locales`     | `en`, `ru`, `en,ru`                             | 仅在链接 Intl 时嵌入所选的 CLDR 表。默认情况下，即使使用 `--full-runtime` 也不嵌入这些表。此选项启用 `Intl.DisplayNames` 和 `Intl.Locale` 的部分功能，现有格式化程序仍只支持英语。                                              |
 | `--print-link`       | —                                               | 打印已链接的可选运行时部件及每个部件的链接原因：源代码中选中它的名称、`--link`，或需要它的部件。此时可省略 `-o`。                                                                                                               |
 | `--subsystem`        | `console`（默认）、`windows`                    | 没有控制台窗口的 Windows 图形界面程序。仅限 `win32-x64`。没有 `--manifest` 的图形界面程序会获得默认清单。                                                                                                                       |
 | `--icon`             | `.ico` 文件                                     | 嵌入图标文件中的所有图像。仅限 `win32-x64`。                                                                                                                                                                                    |
