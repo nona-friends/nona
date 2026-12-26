@@ -45,7 +45,30 @@ export const memoryDiagnosticFields = [
     "nativePrefixBytes",
     "peakPrefixBytes",
 ] as const;
+// A second snapshot bank keeps the exact #718 field ABI across revisions.
+export const jsonParseDiagnosticFields = [
+    "keyCacheHits",
+    "keyCacheMisses",
+    "keyCacheBypasses",
+    "sequencePredictions",
+    "sequenceMatchedKeys",
+    "sequenceMismatches",
+    "ordinaryShapeTransitions",
+    "reusedShapeTransitions",
+    "forcedCollections",
+] as const;
 const D = "rt.memdiag.";
+export const collectAtArrayComma = D + "collectAtArrayComma";
+
+/** Clobbers R10 and flags. Only called from diagnostic emission sites. */
+export function countJsonParse(
+    a: Assembler,
+    field: (typeof jsonParseDiagnosticFields)[number],
+) {
+    a.load("r10", { rip: D + field });
+    a.add("r10", 1);
+    a.store({ rip: D + field }, "r10");
+}
 const saved = ["rax", "rcx", "rdx", "r8", "r9", "r10", "r11"] as const;
 // These helpers may be inserted while any volatile integer register is live.
 function preserving(
@@ -77,6 +100,8 @@ export function emitMemoryDiagnostics(b: RuntimeBuilder): void {
     emitDiagnosticHeapSnapshot(b);
     for (const name of [
         ...memoryDiagnosticFields,
+        ...jsonParseDiagnosticFields,
+        "collectAtArrayComma",
         "census",
         "saved",
         "savedCount",
@@ -251,7 +276,8 @@ export function emitMemoryDiagnostics(b: RuntimeBuilder): void {
         a.label(done);
     });
     // (Uint32Array output, mode, root). Modes: 0 snapshot; 1 reset phase
-    // counters; 2 reversible JSON graph census; 3 full collection (separate pass).
+    // counters; 2 reversible JSON graph census; 3 full collection (separate pass);
+    // 4 parser snapshot; 5 arm a one-shot collection at the next array comma.
     rootedFn(
         b,
         D + "snapshot.code",
@@ -280,7 +306,13 @@ export function emitMemoryDiagnostics(b: RuntimeBuilder): void {
             a.test("r11", "r11");
             failIf(a, "ne", "rt.throwTypeError");
             a.load("r10", { base: "rax", disp: T.byteLength });
-            a.cmp("r10", memoryDiagnosticFields.length * 8);
+            a.cmp(
+                "r10",
+                Math.max(
+                    memoryDiagnosticFields.length,
+                    jsonParseDiagnosticFields.length,
+                ) * 8,
+            );
             failIf(a, "b", "rt.throwRangeError");
             a.load("r10", { base: "rax", disp: T.byteOffset });
             a.load("rax", { base: "rax", disp: T.buffer });
@@ -289,6 +321,27 @@ export function emitMemoryDiagnostics(b: RuntimeBuilder): void {
             a.store(slot(48), "rax");
             a.movsd("xmm0", { base: "r8", disp: 24 });
             a.cvttsd2si("rax", "xmm0");
+            const writeFields = (fields: readonly string[]) => {
+                a.load("rcx", slot(48));
+                for (const [i, name] of fields.entries()) {
+                    a.load("rax", { rip: D + name });
+                    a.store({ base: "rcx", disp: i * 8 }, "rax");
+                }
+            };
+            const parser = a.unique("parser"),
+                memory = a.unique("memory"),
+                finished = a.unique("finished");
+            a.cmp("rax", 4);
+            a.jcc("e", parser);
+            a.cmp("rax", 5);
+            a.jcc("ne", memory);
+            a.mov("r10", 1);
+            a.store({ rip: collectAtArrayComma }, "r10");
+            a.jmp(finished);
+            a.label(parser);
+            writeFields(jsonParseDiagnosticFields);
+            a.jmp(finished);
+            a.label(memory);
             const census = a.unique("census"),
                 collect = a.unique("collect"),
                 output = a.unique("output");
@@ -310,6 +363,8 @@ export function emitMemoryDiagnostics(b: RuntimeBuilder): void {
                 "finalCopied",
                 "accountedPeak",
                 "mappedPeak",
+                ...jsonParseDiagnosticFields,
+                "collectAtArrayComma",
             ])
                 a.store({ rip: D + name }, "r10");
             a.jmp(output);
@@ -404,11 +459,8 @@ export function emitMemoryDiagnostics(b: RuntimeBuilder): void {
             a.label(output);
             a.call(D + "event");
             a.call(D + "heap");
-            a.load("rcx", slot(48));
-            for (const [i, name] of memoryDiagnosticFields.entries()) {
-                a.load("rax", { rip: D + name });
-                a.store({ base: "rcx", disp: i * 8 }, "rax");
-            }
+            writeFields(memoryDiagnosticFields);
+            a.label(finished);
         },
     );
 }

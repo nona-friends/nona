@@ -12,7 +12,7 @@ export function median(values) {
         : (sorted[middle - 1] + sorted[middle]) / 2;
 }
 
-export function validatePair(before, after) {
+export function validateRunIdentity(before, after) {
     assert.equal(
         before.identity.smoke,
         after.identity.smoke,
@@ -49,11 +49,8 @@ export function validatePair(before, after) {
             after.identity.commit,
             "Expected two distinct source revisions",
         );
-    for (const revision of [before, after]) {
-        const { identity, baseline, verification, small } = revision;
-        const runs = identity.smoke ? 1 : 10;
-        assert.equal(identity.runs, runs);
-        assert.equal(identity.scale, identity.smoke ? "0.0001" : "1");
+    for (const { identity } of [before, after]) {
+        assert.equal(identity.runs, identity.smoke ? 1 : 10);
         if (!identity.smoke) {
             assert.equal(identity.machine.environment, "github-hosted");
             assert.equal(identity.machine.platform, "linux");
@@ -61,6 +58,15 @@ export function validatePair(before, after) {
             assert.ok(identity.machine.runId, "Missing hosted run identity");
             assert.equal(identity.status, "", "Dirty measured compiler");
         }
+    }
+}
+
+export function validatePair(before, after) {
+    validateRunIdentity(before, after);
+    for (const revision of [before, after]) {
+        const { identity, baseline, verification, small } = revision;
+        const runs = identity.runs;
+        assert.equal(identity.scale, identity.smoke ? "0.0001" : "1");
         for (const runtime of ["node", "nona"]) {
             const rows = baseline.filter((row) => row.runtime === runtime);
             assert.deepEqual(

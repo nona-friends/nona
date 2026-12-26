@@ -618,20 +618,32 @@ export function emitShapes(b: RuntimeBuilder): void {
     // RCX shaped object header, RDX key record, R8 source Value* -> RAX 1 when
     // the key (not yet an own property) was added with that value, 0 when the
     // object is unchanged and should become a dictionary instead.
-    b.fn("rt.shapeAddProperty", 88, (a) => {
-        const fail = a.unique("fail"),
-            done = a.unique("done"),
-            inline = a.unique("inline"),
-            store = a.unique("store"),
-            grown = a.unique("grown");
+    b.fn("rt.shapeAddProperty", 56, (a) => {
+        const done = a.unique("done");
         a.store(slot(40), "rcx");
-        a.store(slot(48), "rdx");
-        a.store(slot(56), "r8");
+        a.store(slot(48), "r8");
         a.load("rcx", { base: "rcx", disp: O.shape });
         a.call("rt.shapeTransition");
         a.test("rax", "rax");
-        a.jcc("e", fail);
-        a.store(slot(64), "rax");
+        a.jcc("e", done);
+        a.load("rcx", slot(40));
+        a.mov("rdx", "rax");
+        a.load("r8", slot(48));
+        a.call("rt.shapeApplyTransition");
+        a.label(done);
+    });
+
+    // RCX rooted object header, RDX known child of its current shape, R8
+    // rooted source Value*. Initialize the slot before publishing the child.
+    // Both ordinary additions and validated JSON prefixes use this path.
+    b.fn("rt.shapeApplyTransition", 88, (a) => {
+        const inline = a.unique("inline"),
+            store = a.unique("store"),
+            grown = a.unique("grown");
+        a.store(slot(40), "rcx");
+        a.store(slot(56), "r8");
+        a.store(slot(64), "rdx");
+        a.mov("rax", "rdx");
         // RDX = the new key's slot. Out-of-line slots grow by doubling.
         a.load("rdx", { base: "rax", disp: S.count });
         a.sub("rdx", 1);
@@ -725,10 +737,6 @@ export function emitShapes(b: RuntimeBuilder): void {
         a.load("r10", slot(64));
         a.store({ base: "rcx", disp: O.shape }, "r10");
         a.mov("rax", 1);
-        a.jmp(done);
-        a.label(fail);
-        a.mov("rax", 0);
-        a.label(done);
     });
 
     // R10 a root shape one of whose objects now has RDX properties, more than

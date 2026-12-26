@@ -1,7 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { runOnHost } from "./helpers/host.js";
-import { memoryDiagnosticFields as fields } from "../src/runtime/memory-diagnostics.js";
+import {
+    memoryDiagnosticFields as fields,
+    jsonParseDiagnosticFields as parserFields,
+} from "../src/runtime/memory-diagnostics.js";
 import { runOracle } from "./helpers/oracle.js";
 import {
     jsonBufferStrategies,
@@ -110,6 +113,138 @@ for (const [growth, reservation] of jsonBufferStrategies)
         }
     });
 
+diagnosticTest(
+    "JSON.parse keeps shape keys but invalidates cache probes across a forced collection",
+    () => {
+        const previous = process.env.NONA_MEMORY_DIAGNOSTICS;
+        configureDiagnostics();
+        try {
+            const input = String.raw`[{"a":1,"b":2},{"a":3,"b":4},{"a":5,"b":6,"a":7,"\u0062":8}]`;
+            const source = `
+            const snap = globalThis.__nonaMemoryDiagnostic;
+            const out = new Uint32Array(${fields.length * 2});
+            const text = ${JSON.stringify(input)};
+            for (const force of [false, true, false]) {
+                if (snap) {
+                    snap(out, 1);
+                    if (force) snap(out, 5);
+                }
+                const rows = JSON.parse(text);
+                if (snap) {
+                    snap(out, 4);
+                    console.log("counts", ${parserFields.map((_, i) => `out[${2 * i}]`).join(",")});
+                }
+                console.log(JSON.stringify(rows), Object.keys(rows[2]).join("|"));
+            }
+        `;
+            const run = runOnHost(source, { gcStress: false });
+            assert.equal(run.status, 0, run.stderr);
+            const counts: Record<string, number>[] = [];
+            const output = run.stdout.replace(
+                /^counts (.*)\n/gm,
+                (_, row: string) => {
+                    const values = row.split(" ").map(Number);
+                    counts.push(
+                        Object.fromEntries(
+                            parserFields.map((key, i) => [key, values[i]!]),
+                        ),
+                    );
+                    return "";
+                },
+            );
+            assert.equal(output, runOracle(source).stdout);
+            // Two matched rows, then the duplicate goes through the cache
+            // and the escaped key goes directly to the decoder.
+            const normal = {
+                keyCacheHits: 1,
+                keyCacheMisses: 2,
+                keyCacheBypasses: 1,
+                sequencePredictions: 2,
+                sequenceMatchedKeys: 4,
+                sequenceMismatches: 1,
+                ordinaryShapeTransitions: 2,
+                reusedShapeTransitions: 4,
+                forcedCollections: 0,
+            };
+            assert.deepEqual(counts, [
+                normal,
+                {
+                    ...normal,
+                    keyCacheHits: 0,
+                    keyCacheMisses: 3,
+                    forcedCollections: 1,
+                },
+                normal,
+            ]);
+        } finally {
+            if (previous === undefined)
+                delete process.env.NONA_MEMORY_DIAGNOSTICS;
+            else process.env.NONA_MEMORY_DIAGNOSTICS = previous;
+        }
+    },
+);
+diagnosticTest(
+    "JSON.parse learns only complete eligible layouts and stops at the first mismatch",
+    () => {
+        const previous = process.env.NONA_MEMORY_DIAGNOSTICS;
+        configureDiagnostics();
+        try {
+            const wide = (n: number) =>
+                JSON.stringify(
+                    Object.fromEntries(
+                        Array.from({ length: n }, (_, i) => ["p" + i, i]),
+                    ),
+                );
+            const inputs = [
+                '[{"a":1,"a":2},{"a":3}]',
+                '[{"a":1,"__proto__":2},{"a":3,"__proto__":4}]',
+                `[${wide(17)},${wide(17)}]`,
+                `[${wide(16)},${wide(16)}]`,
+                '[{"a":1,"b":2,"c":3},{"a":4,"bb":5,"c":6}]',
+                '[{"a":1,"b":2,"c":3},{"a":4,"b":5}]',
+                String.raw`[{"a":1,"b":2,"c":3},{"a":4,"\u0062":5,"c":6}]`,
+                '[{"a":{"k":1},"b":2},{"a":{"k":3},"b":4}]',
+                '[{"a":1},{"b":2},{"a":3},{"b":4}]',
+                JSON.stringify([
+                    ...Array.from({ length: 19 }, (_, i) => ({
+                        ["k" + 2 * (i % 4)]: i,
+                    })),
+                    ...Array.from({ length: 4 }, () => ({ k8: 1 })),
+                ]),
+            ];
+            const source = `
+            const snap = globalThis.__nonaMemoryDiagnostic;
+            const out = new Uint32Array(${fields.length * 2});
+            for (const text of ${JSON.stringify(inputs)}) {
+                snap(out, 1);
+                JSON.parse(text);
+                snap(out, 4);
+                console.log(out[${parserFields.indexOf("sequencePredictions") * 2}],
+                    out[${parserFields.indexOf("reusedShapeTransitions") * 2}],
+                    out[${parserFields.indexOf("sequenceMismatches") * 2}]);
+            }
+        `;
+            const run = runOnHost(source, { gcStress: false });
+            assert.equal(run.status, 0, run.stderr);
+            assert.deepEqual(run.stdout.trim().split("\n"), [
+                "0 0 0",
+                "0 0 0",
+                "0 0 0",
+                "1 16 0",
+                "1 1 1",
+                "1 2 1",
+                "1 1 1",
+                "2 3 0",
+                "2 2 0",
+                "5 3 2",
+            ]);
+        } finally {
+            if (previous === undefined)
+                delete process.env.NONA_MEMORY_DIAGNOSTICS;
+            else process.env.NONA_MEMORY_DIAGNOSTICS = previous;
+        }
+    },
+);
 test("JSON memory diagnostics are absent from ordinary builds", () => {
     const previous = process.env.NONA_MEMORY_DIAGNOSTICS;
     delete process.env.NONA_MEMORY_DIAGNOSTICS;

@@ -85,6 +85,28 @@ before writing the report. The view needs enough bytes for every 64-bit field.
 A short view raises a range error and a detached or out-of-bounds view raises
 a type error. The focused tests verify writes through a nonzero view offset.
 
+For the [parser regressions](../tests/json-memory.test.ts) and layout benchmark
+(#736), mode 4 writes a separate bank of unsigned 64-bit counters at the start
+of the same size view, in `jsonParseDiagnosticFields` order. Modes 0–3 keep
+the original `memoryDiagnosticFields` order. Mode 1 resets both sets of phase
+counters and disarms the collection probe. Mode 5 requests one full collection
+at the next array comma, including in a nested array. The request persists until
+that separator or a reset. At the separator the array already owns the previous
+element and the parser's rooted frame protects the live values. The probe leaves
+cache validation to the parser. Keep it out of timing runs.
+
+Key hits and misses count actual probes of the 64-entry key cache. Escapes
+and invalid scans that go straight to the decoder count as bypasses. Short
+string values never contribute. An ordinary transition advances the object's
+shape through the normal property setter, even if the shape tree already
+contains the edge. Overwriting a property or switching to a dictionary does
+not count. A prediction starts when a nonempty object selects a populated
+layout. Each fully validated key counts as a match. The first divergent or
+extra key, or closing early, counts as one mismatch. A reused transition
+counts only after storing the parsed value. The diagnostic fields and probe
+flag are fixed-size native integers and retain no keys, objects or source text.
+Production builds omit the probe, counters and their update instructions.
+
 `liveBytes` and `heapUsed` describe allocator accounting, not graph reachability.
 Diagnostic graph totals deduplicate allocation identities, exclude globally
 owned shapes/static strings, and include inline elements in their owning cell.
@@ -108,11 +130,43 @@ storage, dead-zone checks and later access through exports and closures.
 
 ## JSON parsing and input retention
 
+Each `JSON.parse` call starts with empty layout predictions. The
+[parser](../src/runtime/json-parser.ts) reserves two vectors at each of the
+first four object depths. Arrays do not consume a level. The eight vectors
+hold up to 16 shape pointers and a null terminator each (1,088 stack bytes
+in total), plus one shared eight-byte depth offset. The low bit of the sum
+of the two UTF-16 units after the first opening quote selects a vector.
+Collisions only affect prediction accuracy. Deeper objects use ordinary
+parsing, so recursion cannot overwrite an active parent vector.
+
+At a nonempty object's closing brace, the parser can learn its layout if
+it still has a shape and the shape count equals the number of members
+read, at most 16. This excludes dictionaries and duplicate keys. The parser
+walks immutable parent links backwards to record the child shape for each
+slot. [Shapes](../src/runtime/shapes.ts) live outside the collected heap
+and `rt.gcMarkShapes` marks their keys on every collection. The vectors
+hold no separate managed pointers, values or source slices and disappear
+on return or unwind. They require no prior serialization.
+
+For each prediction, the current shape must be the child's parent. The
+parser checks the source bounds, unescaped key units and closing quote
+before advancing. At the first mismatch it resumes the ordinary key decoder
+and own-property definition path at the opening quote for the remaining
+members. The rooted parser frame protects the object and parsed value
+through recursive calls and slot growth. `rt.shapeApplyTransition` writes
+the inline or out-of-line slot before publishing its shape. Only initialized
+prefixes are visible to the collector and subsequent definitions. The
+[reviver](../src/runtime/json-reviver.ts) still runs after the complete parse.
+See the [layout and syntax regressions](../tests/json.test.ts) and
+[forced collection checks](../tests/json-memory.test.ts).
+
 Large JSON inputs use a separate 256-entry cache for unescaped string values
 of up to eight UTF-16 code units. A hit shares the immutable string record.
 Longer or escaped values go through the ordinary decoder. The parser keeps
-the value cache on its stack beside the key cache. Both caches check the
-collector's epoch before reusing a record, since a collection can reclaim
+the value cache on its stack beside the 64-entry unescaped key cache. Each
+cache holds one collection count and one unrooted pointer per entry for the
+duration of a single parse. Both caches check `rt.gcCount` and clear stale
+entries before reusing a record, since a collection can reclaim
 records held only by the cache. [JSON memory tests](../tests/json-memory.test.ts)
 cover colliding values, escaped strings and revivers under GC stress.
 

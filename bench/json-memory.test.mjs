@@ -5,6 +5,33 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { diagnosticSource, sampleProcess, sha256 } from "./lib/json-memory.mjs";
 import { median, validatePair } from "./lib/json-memory-report.mjs";
+import { writeFixture } from "./lib/json-parse-layouts.mjs";
+
+test("parse layouts vary key sequences at constant size and values", () => {
+    const directory = mkdtempSync(join(tmpdir(), "nona-layouts-"));
+    try {
+        const file = join(directory, "input.json");
+        const target = 120000;
+        for (const variants of [1, 2, 1024]) {
+            const fixture = writeFixture(file, target, variants);
+            const input = readFileSync(file);
+            assert.equal(sha256(input), fixture.sha256);
+            assert.equal(input.length, fixture.bytes);
+            assert.ok(fixture.bytes <= target && target - fixture.bytes < 106);
+            const rows = JSON.parse(input);
+            assert.equal(rows.length, fixture.records);
+            const orders = rows.map((row) => Object.keys(row).join());
+            assert.equal(new Set(orders).size, variants);
+            for (const [i, row] of rows.entries()) {
+                assert.equal(orders[i], orders[i % variants]);
+                for (let k = 0; k < 8; k++)
+                    assert.equal(row["k" + k], 1000000 + 8 * i + k);
+            }
+        }
+    } finally {
+        rmSync(directory, { recursive: true, force: true });
+    }
+});
 
 const source = readFileSync(
     new URL("real/json-big.mjs", import.meta.url),

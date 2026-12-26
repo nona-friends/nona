@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Reuse validated object shapes for repeated key sequences in `JSON.parse`.
+  Add opt-in key-cache and prediction diagnostics and a cold-process benchmark
+  for repeated object layouts
+  ([#736](https://github.com/nona-friends/nona/issues/736)).
+
 - Preserve resizable buffer metadata, fixed and tracking view graphs, shared
   wrapper identity and transfer ordering in `structuredClone`. Respect getter-driven
   property deletion and replacement, reject proxies without invoking traps, and
