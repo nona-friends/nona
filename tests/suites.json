@@ -232,6 +232,8 @@
                 "json",
                 "json-bytes",
                 "json-memory",
+                "json-number-diagnostics",
+                "json-number-patterns",
                 "structured-clone",
                 "intl",
                 "uri",

@@ -1,5 +1,66 @@
 # Benchmarks
 
+## JSON number formatting (#733)
+
+Run `node bench/json-numbers.mjs --smoke --out work/json-number-smoke` after
+`npm run build` for a small, sequential tooling check. Full measurements require
+a GitHub-hosted Linux x64 runner; omit `--smoke`. The
+[hosted workflow](../.github/workflows/json-numbers.yml) runs the same protocol
+on issue-733 PR updates and retains raw samples, generated sources, binaries,
+build logs, source identity/patch and the Markdown report for 90 days. It also
+retains independent differential and Number conversion test evidence. The
+[retained hosted comparison](../docs/evidence/json-numbers-hosted-50647385262/README.md)
+now supplies the complete archive, verified SHA-256, source/dispatch provenance,
+all measurement rows and the 17-test passing summary for clean source
+`8be709bc907f3a6ecf9eee1ffb04bd597f2b71e0` (`smoke=false`). The diagnostic
+dispatch head differs from its explicitly pinned checkout; the retained
+workflow and checkout log establish which source was measured. This supersedes
+the earlier pending-hosted statements in the local smoke record.
+
+The equivalent baseline uses the same compiler source with
+`NONA_JSON_NUMBER_OUTPUT=managed`, restoring numeric temporary-string allocation
+and copying into the builder. `direct` is the default. This isolates output
+staging from algorithm changes, preserves integer dispatch and avoids depending
+on the unfinished #731 suite. Both variants use contiguous/adaptive buffers;
+this benchmark does not claim comparative segmented-buffer performance.
+
+Integer arrays, deterministic floating-point arrays and mixed numeric objects
+run through both UTF-16 `JSON.stringify` and UTF-8 `stringifyToBuffer`. Each
+production binary runs in seven fresh processes; report the median. The
+variants use matched inputs, with consecutive samples per mode and mode order
+reversed between sinks. This is not interleaved sampling; account for temporal
+drift when interpreting the results. Separate
+diagnostic binaries run once with `NONA_MEMORY_DIAGNOSTICS=1`, reset counters
+after input construction and snapshot immediately after serialization. Report
+managed allocations, temporary numeric strings, shortest-digit selections,
+selection/emission ticks converted using the host counter frequency, emitted
+bytes, numeric temporary/builder copy bytes, growth copies and final copies.
+Selection ends before trailing-zero stripping, reversed-digit extraction and
+notation layout. Timings include timer-call overhead; treat them as upper
+bounds rather than subtracting them from uninstrumented elapsed time. The
+integer control should have zero selections and zero numeric staging copies.
+JSON handles non-finite values before the formatter; ordinary Number semantics
+remain covered separately. A zero frequency means no timed formatter call.
+
+Both variants and sinks must agree on output length and digest. The fixtures
+share their generator with the 100,000-pattern differential test. Mixed objects
+include both neighbours of notation boundaries, safe-integer/subnormal edges
+and known tie cases. Smoke results are tooling evidence only; complete hosted
+results are required before making performance or bottleneck claims. The
+[full hosted report](../docs/evidence/json-numbers-hosted-50647385262/report.md)
+records all integer, float and mixed rows for both encodings, including
+allocation, selection/emission and copy columns. Float medians changed from
+22.367 to 15.994 ms (UTF-16) and 20.494 to 11.780 ms (UTF-8); mixed objects
+changed from 60.026 to 44.945 ms and 54.926 to 34.579 ms. Direct numeric
+temporary strings/copies are zero; integer controls retain zero selections
+and numeric staging copies. These are seven-sample, single-machine production
+medians with separate one-sample diagnostic costs, not evidence that selection
+is the remaining bottleneck. The complete archive is committed beyond its
+remote expiration. Production code is unchanged by evidence integration;
+fresh hosted execution is required if it changes. The coordinator must verify
+`enhancement`, milestone `v0.40.0`, and PR `full-ci`/`gc-stress`
+before relevant CI-triggering pushes, respecting the harness claim protocol.
+
 [`regexp-capture/`](regexp-capture/README.md) provides the opt-in hosted Linux x64
 capture-cost profile for #713: pinned baseline/candidate/Node comparisons, the
 unchanged log-scan loop, isolated diagnostic phases and native allocation counts.

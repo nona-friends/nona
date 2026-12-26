@@ -44,6 +44,14 @@ export const memoryDiagnosticFields = [
     "unreachableRounded",
     "nativePrefixBytes",
     "peakPrefixBytes",
+    "numberSelections",
+    "numberSelectionTicks",
+    "numberEmissionTicks",
+    "numberEmittedBytes",
+    "numberTemporaryStrings",
+    "numberTemporaryCopied",
+    "numberBuilderCopied",
+    "numberClockFrequency",
 ] as const;
 const D = "rt.memdiag.";
 const saved = ["rax", "rcx", "rdx", "r8", "r9", "r10", "r11"] as const;
@@ -81,8 +89,51 @@ export function emitMemoryDiagnostics(b: RuntimeBuilder): void {
         "saved",
         "savedCount",
         "savedLimit",
+        "numberStart",
     ])
         b.data(D + name, new Uint8Array(8), ".data");
+    // Selection/emission are allocation-free and cannot re-enter JavaScript.
+    // Preserve all volatile integer registers; no XMM value is live at these
+    // integer-only formatter boundaries. Timings include timer-call overhead.
+    b.fn(D + "numberBegin", 104, (a) => {
+        saved.forEach((r, i) => a.store(slot(40 + i * 8), r));
+        a.lea("rcx", { rip: D + "numberStart" });
+        a.callImport("QueryPerformanceCounter");
+        saved.forEach((r, i) => a.load(r, slot(40 + i * 8)));
+    });
+    for (const phase of ["Selection", "Emission"]) {
+        b.fn(D + "number" + phase + "End", 120, (a) => {
+            saved.forEach((r, i) => a.store(slot(40 + i * 8), r));
+            a.lea("rcx", slot(96));
+            a.callImport("QueryPerformanceCounter");
+            a.load("r10", slot(96));
+            a.load("r11", { rip: D + "numberStart" });
+            a.sub("r10", "r11");
+            add(a, "number" + phase + "Ticks", "r10");
+            if (phase === "Selection") {
+                a.mov("r10", 1);
+                add(a, "numberSelections", "r10");
+            }
+            a.lea("rcx", { rip: D + "numberClockFrequency" });
+            a.callImport("QueryPerformanceFrequency");
+            saved.forEach((r, i) => a.load(r, slot(40 + i * 8)));
+        });
+    }
+    preserving(b, "numberEmitted", (a) => {
+        a.mov("r10", "r15");
+        add(a, "numberEmittedBytes", "r10");
+    });
+    preserving(b, "numberTemporary", (a) => {
+        a.mov("r10", "r13");
+        a.shl("r10", 1);
+        add(a, "numberTemporaryCopied", "r10");
+        a.mov("r10", 1);
+        add(a, "numberTemporaryStrings", "r10");
+    });
+    preserving(b, "numberBuilderCopy", (a) => {
+        // R8 = output bytes copied from a managed numeric string.
+        add(a, "numberBuilderCopied", "r8");
+    });
     preserving(b, "event", (a) => {
         a.load("r10", { rip: "rt.liveBytes" });
         a.store({ rip: D + "managedAccounted" }, "r10");
@@ -310,6 +361,14 @@ export function emitMemoryDiagnostics(b: RuntimeBuilder): void {
                 "finalCopied",
                 "accountedPeak",
                 "mappedPeak",
+                "numberSelections",
+                "numberSelectionTicks",
+                "numberEmissionTicks",
+                "numberEmittedBytes",
+                "numberTemporaryStrings",
+                "numberTemporaryCopied",
+                "numberBuilderCopied",
+                "numberClockFrequency",
             ])
                 a.store({ rip: D + name }, "r10");
             a.jmp(output);

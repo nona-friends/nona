@@ -68,6 +68,69 @@ interior-pointer lookup reject addresses in mappings that no longer belong to
 the heap. [Allocator tests](../tests/gc.test.ts) cover the live, retired and
 current-chunk cases across a collection and the next allocation.
 
+## Finite numeric output buffers
+
+`src/runtime/numeric/format.ts` establishes the internal
+`rt.formatFiniteBuffer` contract for numeric output consumers. Its native Win64
+arguments are a finite double in XMM0, a caller-owned destination in RCX, and
+an output unit width in RDX: 1 for ASCII bytes (also valid UTF-8), or 2 for
+UTF-16 code units. RAX returns the number of characters written, independent
+of width. Both positive and negative zero produce `0`. The routine writes only
+that span, without a string header or terminator. Non-finite inputs and other
+widths are outside this interface; callers must handle them first.
+
+Callers reserve `FORMAT_FINITE_CAPACITY` (25) units, or 25/50 bytes. The bound
+includes the sign: small fixed notation needs at most sign + `0.` + five
+leading zeroes + 17 significant digits (25); large fixed notation needs at
+most sign + 21 digits (22), or sign + 17 digits + decimal point (19);
+scientific notation needs at most sign + 17 digits + decimal point + `e` +
+exponent sign + three exponent digits (24). The value
+`-0.0000012345678901234567` attains the 25-unit bound. Capacity is a caller
+precondition, with no runtime bounds check.
+
+The destination stays owned by the caller and may be stack storage or reserved
+output storage. The routine neither allocates managed objects nor calls a
+collector or allocator. Its only text scratch is up to 17 reversed digit
+bytes in its native stack frame, reused for exponent digits. It preserves
+nonvolatile registers through `Native` and uses an aligned Win64 frame on all
+translated targets. It retains no destination pointer after returning.
+
+`emitShortestDigits` selects the Schubfach significand and decimal scale before
+notation layout or width-dependent emission; rounding and ties-to-even do not
+depend on the destination. Diagnostic builds time selection separately from
+digit extraction and emission, and count emitted bytes and managed numeric
+staging/copies; production builds contain none of these calls. The private
+`NONA_JSON_NUMBER_OUTPUT=managed` compiler experiment restores managed staging
+for the [paired numeric benchmark](../bench/README.md#json-number-formatting-733).
+It is included in the runtime cache identity. `rt.formatNumber` shares this finite formatter, stages UTF-16
+in its own frame, then allocates and copies an exact-length managed result.
+Its direct integer path below 2^53 is preserved. Ordinary Number conversion
+still produces `NaN`, `Infinity`, and `-Infinity` in the managed wrapper;
+JSON's non-finite-to-`null` policy belongs to JSON callers.
+
+JSON's `builderAppendNumber` preserves finite double bits across reservation in a
+native stack slot, reserves 25 contiguous units before acquiring the destination
+pointer, then adds the returned character count to the active length. UTF-16
+uses width 2; UTF-8 and Latin-1 use width 1 because numeric output is ASCII.
+The segmented wrapper reserves an entire append before calling the shared
+operation, so rollover cannot split a number. Later Latin-1 promotion widens
+these digits with the prefix. JSON retains its integer append and handles
+non-finite values as `null` before this operation. [JSON allocation
+tests](../tests/json-memory.test.ts) check that increasing floating-point element
+counts does not add managed allocations.
+
+[Native buffer tests](../tests/runtime-link-numeric.test.ts) check both widths,
+the maximum-length witness, untouched guard bytes, returned lengths,
+nonvolatile registers and an allocator trap. [Number conversion
+tests](../tests/number-to-string.test.ts) compare notation boundaries,
+subnormals, ties and general conversion behavior with Node.js.
+[JSON pattern tests](../tests/json-number-patterns.test.ts) compare 100,000
+deterministic double bit patterns plus decimal boundaries and tie cases with
+Node in both sinks and both storage strategies. Each scalar and array compares
+the sinks exactly; block lengths and digests are compared with Node to bound
+subprocess output. [Diagnostic tests](../tests/json-number-diagnostics.test.ts)
+check phase reset, temporary numeric copies and the integer control.
+
 ## Private JSON memory diagnostics
 
 The [JSON attribution protocol](../bench/README.md#json-memory-attribution-718-opt-in)

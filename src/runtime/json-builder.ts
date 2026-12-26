@@ -1,4 +1,5 @@
 import { RuntimeBuilder, slot, failIf, jsonBufferOptions } from "./abi.js";
+import { FORMAT_FINITE_CAPACITY } from "./numeric/format.js";
 import { BuilderLayout as B, ifByteBuilder } from "./string-builder.js";
 
 // The shared 32-byte builder remains the active segment. Completed segments
@@ -148,6 +149,7 @@ export function emitJsonBuilder(b: RuntimeBuilder): void {
     for (const [name, count] of [
         ["AppendUnit", 1],
         ["AppendInteger", 17],
+        ["AppendNumber", FORMAT_FINITE_CAPACITY],
         ["Append", 0],
     ] as const) {
         b.fn("rt.jsonBuilder" + name, 56, (a) => {

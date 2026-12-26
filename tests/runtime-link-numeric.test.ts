@@ -7,6 +7,162 @@ import { createHash } from "node:crypto";
 import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { compile, hostTarget, type CompileOptions } from "../src/compiler.js";
+import {
+    createAssembler,
+    withNativeTarget,
+} from "../src/backend/machine/context.js";
+import { supportedNativeTargets } from "../src/target.js";
+import {
+    emitFormat,
+    FORMAT_FINITE_CAPACITY,
+} from "../src/runtime/numeric/format.js";
+import type { RuntimeBundle } from "../src/runtime/abi.js";
+import { linkHost } from "./helpers/program.js";
+import { runNative } from "./helpers/native.js";
+
+test("finite numeric buffer emits aligned native frames on every target", () => {
+    for (const target of supportedNativeTargets)
+        withNativeTarget(target, () => {
+            const bundle: RuntimeBundle = {
+                fragments: [],
+                imports: [],
+                functions: [],
+            };
+            emitFormat(bundle);
+            const buffer = bundle.functions.find(
+                (f) => f.begin === "rt.formatFiniteBuffer",
+            )!;
+            assert.equal(buffer.stackAllocation % 16, 8, target);
+            assert.equal(buffer.savedRegisters.length, 7, target);
+            const fragment = bundle.fragments.find(
+                (f) => f.name === buffer.begin,
+            )!;
+            // No managed/runtime calls; only the shared power table is external.
+            const symbols = new Set(Object.keys(fragment.symbols));
+            for (const fixup of fragment.fixups)
+                assert.ok(
+                    symbols.has(fixup.target) ||
+                        fixup.target === "rt.formatPow10x128",
+                    `${target}: ${fixup.target}`,
+                );
+        });
+});
+
+test("finite numeric buffer writes exact ASCII and UTF-16 spans without allocating", () => {
+    const bundle: RuntimeBundle = { fragments: [], imports: [], functions: [] };
+    emitFormat(bundle);
+    const a = createAssembler("entry");
+    a.initializeStack();
+    a.sub("rsp", 104);
+    const values = [
+        0,
+        -0,
+        1,
+        -1,
+        1.25,
+        0.1,
+        1e-6,
+        1e-7,
+        1e20,
+        1e21,
+        Number.MIN_VALUE,
+        -Number.MIN_VALUE,
+        Number.MAX_VALUE,
+        2.225073858507201e-308,
+        2.2250738585072014e-308,
+        9007199254740991,
+        9007199254740992,
+        9007199254740994,
+        1000000000000000100,
+        1.0000000000000001e18,
+        -0.0000012345678901234567,
+    ];
+    const bits = new DataView(new ArrayBuffer(8));
+    // Adjacent bit patterns exercise both sides of notation and normal/subnormal
+    // boundaries on the identical input set in both output widths.
+    for (const value of [1e-6, 1e-7, 1e21, 2.2250738585072014e-308, 2 ** 53]) {
+        bits.setFloat64(0, value, true);
+        const raw = bits.getBigUint64(0, true);
+        for (const delta of [-1n, 0n, 1n]) {
+            bits.setBigUint64(0, raw + delta, true);
+            values.push(bits.getFloat64(0, true), -bits.getFloat64(0, true));
+        }
+    }
+    assert.equal(
+        Math.max(...values.map((v) => String(v).length)),
+        FORMAT_FINITE_CAPACITY,
+    );
+    for (const width of [1, 2])
+        for (const value of values) {
+            // Poison the destination and both guards before every call. No terminator
+            // or wide store may touch the byte immediately after the returned span.
+            a.lea("r10", { rip: "test.output" });
+            a.mov("rax", 0xa5);
+            for (let i = 0; i < 52; i++)
+                a.store({ base: "r10", disp: i }, "rax", 8);
+            bits.setFloat64(0, value, true);
+            const saved = [
+                "rbx",
+                "rsi",
+                "rdi",
+                "r12",
+                "r13",
+                "r14",
+                "r15",
+            ] as const;
+            for (let i = 0; i < saved.length; i++) a.mov(saved[i]!, 1000 + i);
+            a.mov("rax", bits.getBigUint64(0, true));
+            a.movqToXmm("xmm0", "rax");
+            a.lea("rcx", { rip: "test.output", addend: 1 });
+            a.mov("rdx", width);
+            a.call("rt.formatFiniteBuffer");
+            const expected = String(value);
+            a.cmp("rax", expected.length);
+            a.jcc("ne", "test.fail");
+            for (let i = 0; i < saved.length; i++) {
+                a.cmp(saved[i]!, 1000 + i);
+                a.jcc("ne", "test.fail");
+            }
+            a.lea("r10", { rip: "test.output" });
+            for (let i = 0; i < 52; i++) {
+                const offset = i - 1;
+                const byte =
+                    offset >= 0 && offset < expected.length * width
+                        ? width === 2 && offset % 2
+                            ? 0
+                            : expected.charCodeAt(Math.floor(offset / width))
+                        : 0xa5;
+                a.load("rax", { base: "r10", disp: i }, 8);
+                a.cmp("rax", byte);
+                a.jcc("ne", "test.fail");
+            }
+        }
+    a.mov("rcx", 0);
+    a.callImport("ExitProcess");
+    // Any allocation in the buffer implementation fails, even without rt.init.
+    a.label("rt.allocRaw");
+    a.label("test.fail");
+    a.mov("rcx", 42);
+    a.callImport("ExitProcess");
+    bundle.imports.push({
+        dll: "KERNEL32.dll",
+        name: "ExitProcess",
+        symbol: "ExitProcess",
+    });
+    bundle.fragments.push(
+        { ...a.finish(), name: "entry", section: ".text" },
+        {
+            name: "test.output",
+            section: ".data",
+            bytes: new Uint8Array(52),
+            fixups: [],
+            symbols: {},
+        },
+    );
+    const run = runNative(linkHost({ ...bundle, entry: "entry" }));
+    assert.equal(run.error, undefined);
+    assert.equal(run.status, 0, run.stderr.toString());
+});
 
 const supported = hostTarget === "win32-x64" || hostTarget === "linux-x64";
 const evidence = join(

@@ -1,0 +1,20 @@
+# JSON numeric direct-output comparison
+
+SMOKE ONLY: validates tooling; not performance acceptance evidence.
+
+Baseline restores managed string staging using the identical shared formatter. Production timing and instrumented counts are separate processes. Tick measurements include timer overhead and are upper bounds, not cycle-accurate attribution. Selection and emission costs use the same deterministic corpus, including notation neighbours and tie cases in mixed objects. Non-finite JSON values bypass the formatter. Integer arrays are the control.
+
+| Workload | Sink  | Mode    | Median ms | Managed allocations | Temporary numeric strings | Digit selections | Selection ms | Emission ms | Emitted bytes | Temporary copy bytes | Builder numeric copy bytes | Growth copy bytes | Final copy bytes |
+| -------- | ----- | ------- | --------: | ------------------: | ------------------------: | ---------------: | -----------: | ----------: | ------------: | -------------------: | -------------------------: | ----------------: | ---------------: |
+| integers | utf16 | managed |     0.018 |                   1 |                         0 |                0 |            0 |           0 |             0 |                    0 |                          0 |               708 |              582 |
+| integers | utf16 | direct  |     0.022 |                   1 |                         0 |                0 |            0 |           0 |             0 |                    0 |                          0 |               708 |              582 |
+| integers | utf8  | direct  |     0.043 |                   5 |                         0 |                0 |            0 |           0 |             0 |                    0 |                          0 |               354 |              291 |
+| integers | utf8  | managed |     0.026 |                   5 |                         0 |                0 |            0 |           0 |             0 |                    0 |                          0 |               354 |              291 |
+| floats   | utf16 | managed |     0.056 |                 101 |                       100 |              100 |        0.012 |       0.005 |          4520 |                 4520 |                       4520 |              7854 |             4722 |
+| floats   | utf16 | direct  |     0.035 |                   1 |                         0 |              100 |        0.015 |       0.004 |          4520 |                    0 |                          0 |              7764 |             4722 |
+| floats   | utf8  | direct  |     0.044 |                   5 |                         0 |              100 |        0.012 |       0.006 |          2260 |                    0 |                          0 |              3882 |             2361 |
+| floats   | utf8  | managed |     0.048 |                 105 |                       100 |              100 |        0.013 |       0.005 |          4520 |                 4520 |                       2260 |              3690 |             2361 |
+| mixed    | utf16 | managed |     0.064 |                 188 |                       187 |              187 |        0.014 |       0.008 |          7034 |                 7034 |                       7034 |             16000 |            11858 |
+| mixed    | utf16 | direct  |     0.052 |                   1 |                         0 |              187 |        0.015 |       0.009 |          7034 |                    0 |                          0 |             15912 |            11858 |
+| mixed    | utf8  | direct  |     0.061 |                   5 |                         0 |              187 |        0.016 |       0.009 |          3517 |                    0 |                          0 |              7956 |             5929 |
+| mixed    | utf8  | managed |     0.070 |                 192 |                       187 |              187 |        0.016 |       0.009 |          7034 |                 7034 |                       3517 |              7832 |             5929 |

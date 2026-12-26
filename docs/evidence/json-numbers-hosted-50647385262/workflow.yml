@@ -1,0 +1,46 @@
+name: json-number-formatting-evidence-preview
+on:
+    workflow_dispatch:
+permissions:
+    contents: read
+concurrency:
+    group: json-numbers-${{ github.head_ref || github.ref_name }}
+    cancel-in-progress: false
+jobs:
+    comparison:
+        if: github.event_name == 'workflow_dispatch' || contains(github.head_ref, 'issue-733')
+        runs-on: ubuntu-24.04
+        timeout-minutes: 90
+        steps:
+            - uses: actions/checkout@v4
+              with:
+                  ref: 8be709bc907f3a6ecf9eee1ffb04bd597f2b71e0
+                  persist-credentials: false
+            - uses: actions/setup-node@v4
+              with:
+                  node-version: "26.9.0"
+                  cache: npm
+            - run: npm ci
+            - run: npm run build
+            - name: Differential JSON and ordinary Number validation
+              env:
+                  NONA_TEST_CONCURRENCY: "1"
+                  NONA_EXECUTION_EVIDENCE: work/json-number-tests
+              run: |
+                  mkdir -p work
+                  set -o pipefail
+                  node --test --test-concurrency=1 dist/tests/json-number-patterns.test.js dist/tests/json-number-diagnostics.test.js dist/tests/number-to-string.test.js 2>&1 | tee work/json-number-tests.log
+            - name: Paired production timings and diagnostic attribution
+              run: node bench/json-numbers.mjs --out work/json-number-comparison
+            - name: Publish report summary
+              run: cat work/json-number-comparison/report.md >> "$GITHUB_STEP_SUMMARY"
+            - uses: actions/upload-artifact@v4
+              if: always()
+              with:
+                  name: json-numbers-8be709bc907f3a6ecf9eee1ffb04bd597f2b71e0-${{ github.run_attempt }}
+                  path: |
+                      work/json-number-comparison/
+                      work/json-number-tests/
+                      work/json-number-tests.log
+                  retention-days: 90
+                  if-no-files-found: error
