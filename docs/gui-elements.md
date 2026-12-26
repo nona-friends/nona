@@ -1125,6 +1125,9 @@ selectors into these values outside the compiler.
 The object and its nested values are copied and frozen. Each update replaces
 the complete appearance atomically with the scene. A failed update retains
 the previous appearance and `appearance: null` restores the theme.
+After a failed [virtual row update](../tests/gui-virtual.test.ts), the list
+refreshes its ancestors' layout flags so reopening the window still emits
+the committed control styles.
 See the [appearance example](../site/samples/gui-appearance.linux.mjs).
 Rounded ancestor clipping of native controls is rectangular for now.
 
@@ -1157,8 +1160,10 @@ For example, in `[entry, drawing, button]` the drawing covers the entry and the
 button covers both. The drawing passes pointer input through unless it has
 `pointerEvents: true`. Visible tracks own input above their descendants.
 Wheel targeting starts at the topmost eligible element and follows its scrolling
-ancestors. An existing drag capture still owns the gesture. Native popups keep
-their own surface.
+ancestors. A passive scroll panel takes wheel input over its body but passes
+[track clicks and thumb drags](../tests/gui-scroll.test.ts) through to the
+scrollbar underneath. An existing drag capture still owns the gesture. Native
+popups keep their own surface.
 
 Layout intersects rectangular control viewports, hit regions and accessible
 bounds with the same inherited clip. Rounded Cairo clips affect paint only.
@@ -1441,6 +1446,12 @@ controls usable, including their native entry state.
 Each window has 256 native control records for the 128 live widgets and up to
 128 staged replacements. The synthetic shortcut record has separate storage,
 so replacing an entire tree at the public limit does not exhaust staging.
+
+In the Linux x64 scene packet, words 16 and 17 hold canvas width and height.
+Native stacking uses two zeros. Scene stacking requires two positive signed
+32-bit dimensions. If only one dimension is zero, the renderer
+[rejects the packet](../tests/gui-packet.test.ts) before staging any
+recording or control.
 
 The Linux x64 scene protocol assigns opcodes 10–17 to button, entry, toggle,
 textview, password, pointer region, dropdown and list, in that order. An

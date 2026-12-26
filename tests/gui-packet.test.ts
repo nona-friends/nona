@@ -11,6 +11,7 @@ import {
     runGuiProbe,
 } from "./helpers/gui-native.js";
 import { guiControlProbe } from "./helpers/gui-controls-native.js";
+import { guiPointerProbe } from "./helpers/gui-pointer-native.js";
 
 test("GUI textview full, retained and both reflow paths agree on Unicode, flags and clips", () => {
     let generation = 0;
@@ -484,6 +485,35 @@ check(()=>{window._width=301.125;window._height=220.25;window._render(true);});
             receipts[0],
             "every owned packet byte agrees with the original reflow interpreter",
         );
+    },
+);
+
+test(
+    "GUI layered canvas dimensions must be paired before recording",
+    { skip: !canRunGuiProbe },
+    () => {
+        const source = `${guiWrapper}
+const entry=new Element('entry',{width:90,height:45});
+const upperPaint=new Element('drawing',{width:90,height:45,background:'#ff0000'});
+const root=new Element('stack',{},[entry,upperPaint]);
+const w=new Window({stacking:'scene'}).setRoot(root).open();
+const packet=w._scenePacket;
+if(!packet[16]||!packet[17]||guiStat(8)!==2||guiControlStat(248)!==entry.id)
+    throw Error('missing layer above entry');
+for(const word of [16,17]){
+    const invalid=packet.slice();
+    invalid[word]=0;
+    if(native(invalid)!==-3)throw Error('unpaired dimension at word '+word);
+    if(guiStat(8)!==2||guiStat(9)!==0)throw Error('changed committed recordings');
+}
+w.dispose();
+if(guiStat(9)!==2)throw Error('recording cleanup');
+console.log('paired');`;
+        const result = runGuiProbe(
+            guiPointerProbe(source, false, { layered: true }),
+        );
+        assert.equal(result.status, 0, result.stderr + result.stdout);
+        assert.equal(result.stdout, "paired\n");
     },
 );
 

@@ -629,18 +629,19 @@ function sceneRenderer(b: RuntimeBuilder) {
         a.load("rax", { base: "rdx", disp: 44 }, 32);
         a.cmp("rax", "r8");
         a.jcc("ne", invalid);
-        // Nonzero canvas dimensions opt into interleaved, full transactions.
-        a.load("rax", { base: "rdx", disp: 64 }, 32);
+        // Only an all-zero width/height pair selects native stacking.
+        a.load("rax", { base: "rdx", disp: 64 });
         a.store(slot(224), "rax");
         const ordinaryCanvas = a.unique("ordinaryCanvas");
         a.test("rax", "rax");
         a.jcc("e", ordinaryCanvas);
-        a.cmp("rax", 0x7fffffff);
-        a.jcc("a", invalid);
-        a.load("rax", { base: "rdx", disp: 68 }, 32);
-        a.sub("rax", 1);
-        a.cmp("rax", 0x7ffffffe);
-        a.jcc("a", invalid);
+        // Interleaved full scenes require two positive GTK dimensions.
+        for (const disp of [64, 68]) {
+            a.load("rax", { base: "rdx", disp }, 32);
+            a.sub("rax", 1);
+            a.cmp("rax", 0x7ffffffe);
+            a.jcc("a", invalid);
+        }
         a.load("rax", { base: "rdx", disp: 48 }, 32);
         a.test("rax", "rax");
         a.jcc("ne", invalid);

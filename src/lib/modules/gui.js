@@ -1310,16 +1310,24 @@ export class Window {
             y >= r[1] &&
             x < r[0] + r[2] &&
             y < r[1] + r[3];
-        let trackAxis;
+        let trackAxis,
+            bodyFocus = null;
         const hit = () => {
             if (scene.hitOrder) {
                 for (let i = scene.hitOrder.length - 1; i >= 0; i--) {
-                    const { element, region: r, axis } = scene.hitOrder[i];
+                    const target = scene.hitOrder[i],
+                        r = target.region;
                     if (
                         inside([r.x, r.y, r.width, r.height], event.x, event.y)
                     ) {
-                        trackAxis = axis;
-                        return element;
+                        // GTK picks through passive bodies. Keep the top one
+                        // for keyboard focus only if the press reaches canvas.
+                        if (target.wheelOnly && event.code === 16) {
+                            bodyFocus ||= target.element;
+                            continue;
+                        }
+                        trackAxis = target.axis;
+                        return target.element;
                     }
                 }
                 return null;
@@ -1384,8 +1392,12 @@ export class Window {
             move(hit(), dx * unit, dy * unit);
         } else if (event.code === 16) {
             this._scrollDrag = null;
-            const element = hit(),
-                b = element && frameFor(element);
+            const element = hit();
+            if (!element) {
+                this._scrollFocus = bodyFocus;
+                return;
+            }
+            const b = frameFor(element);
             this._scrollFocus = b ? element : null;
             if (!b) return;
             const v = b.viewport,

@@ -487,6 +487,51 @@ test("layered scroll tracks, wheel ownership and control clips follow nested pai
     w.dispose();
 });
 
+test("layered wheel-only bodies pass paging and thumb drags to the track underneath", () => {
+    const m = managed(),
+        panel = (width: number) =>
+            new m.Element("column", { scroll: true, width, height: 100 }, [
+                new m.Element("text", { height: 400 }),
+            ]),
+        back = panel(100),
+        front = panel(200),
+        root = new m.Element("stack", {}, [back, front]),
+        w = new m.Window({ width: 200, height: 100, stacking: "scene" })
+            .setRoot(root)
+            .open();
+    const input = (code: number, x: number, y: number) =>
+        m.deliverEvent({
+            session: w._session,
+            code,
+            x,
+            y,
+            dx: 0,
+            dy: 20,
+            value: 1,
+        });
+    // At x=95 the front body covers the back track, but its own track is at 190.
+    input(15, 95, 80);
+    assert.equal(front.viewport.scrollY, 20);
+    assert.equal(back.viewport.scrollY, 0);
+    input(16, 95, 80);
+    input(18, 0, 0);
+    assert.equal(back.viewport.scrollY, 90);
+    input(16, 95, 30);
+    input(17, 0, 15);
+    assert.equal(back.viewport.scrollY, 150);
+    input(18, 0, 25);
+    assert.equal(back.viewport.scrollY, 190);
+    assert.equal(front.viewport.scrollY, 20);
+    // A bare canvas press still selects the front panel for keyboard scrolling.
+    input(16, 50, 50);
+    m.deliverEvent({ session: w._session, code: 19, value: 65364 });
+    assert.equal(front.viewport.scrollY, 68);
+    front.update({ pointerEvents: true });
+    input(16, 95, 80);
+    assert.equal(back.viewport.scrollY, 190);
+    w.dispose();
+});
+
 test("scrollbar drags, paging and focused keyboard scrolling clamp both axes", () => {
     const m = managed(),
         child = new m.Element("text", { width: 500, height: 600 }),

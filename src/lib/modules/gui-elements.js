@@ -900,6 +900,15 @@ function setLayoutFeatures(s, features) {
         features = childLayoutFeatures(s.children);
     }
 }
+export function invalidateRestoredLayout(s) {
+    // The snapshot already restored this subtree's features. Start propagation
+    // at the first parent outside the snapshot, including its other children.
+    if (s.parent) {
+        const parent = state(s.parent);
+        setLayoutFeatures(parent, childLayoutFeatures(parent.children));
+    }
+    invalidateLayout(s);
+}
 // Invalidate the edited subtree and its private ancestor certificates. The
 // immutable sizing rules stay usable when their exact inputs still match.
 export function invalidateLayout(s) {
