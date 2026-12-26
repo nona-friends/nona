@@ -421,20 +421,25 @@ test("comparison reporting separates build and execution times and rejects parti
             /Candidate\/baseline|0\.500/,
         );
     }
+    const first = attempts[0];
+    assert.ok(first);
     for (const invalid of [0, -1, NaN, Infinity, undefined, "10"]) {
         for (const change of [
             { peakRssKiB: invalid },
-            { execution: { ...attempts[0].execution, peakRssKiB: invalid } },
+            { execution: { ...first.execution, peakRssKiB: invalid } },
             { elapsedSeconds: invalid },
             {
                 execution: {
-                    ...attempts[0].execution,
+                    ...first.execution,
                     elapsedSeconds: invalid,
                 },
             },
             { execution: undefined },
         ]) {
-            const bad = [{ ...attempts[0], ...change }, ...attempts.slice(1)];
+            const bad: unknown[] = [
+                { ...first, ...change },
+                ...attempts.slice(1),
+            ];
             assert.equal(comparisonForPublication(bad, config, receipt), null);
         }
     }
