@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Add an opt-in deterministic JSON benchmark suite for Nona, Node.js and Bun,
+  with isolated cold and warmed operation timings, correctness receipts, process
+  RSS, separate phase diagnostics and noise-aware regression reports. Add the
+  hosted baseline workflow and document its measurement protocol
+  ([#731](https://github.com/nona-friends/nona/issues/731)).
+
 - Preserve resizable buffer metadata, fixed and tracking view graphs, shared
   wrapper identity and transfer ordering in `structuredClone`. Respect getter-driven
   property deletion and replacement, reject proxies without invoking traps, and

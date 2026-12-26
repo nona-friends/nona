@@ -138,10 +138,12 @@ export async function sampleProcess(command, args, options = {}) {
     const timer = setInterval(() => {
         if (process.platform !== "linux") return;
         try {
+            const startedAt = Date.now();
             const status = readFileSync(`/proc/${child.pid}/status`, "utf8");
+            const at = Date.now();
             const match = /^VmRSS:\s+(\d+) kB/m.exec(status);
             if (match)
-                samples.push({ at: Date.now(), rss: Number(match[1]) * 1024 });
+                samples.push({ startedAt, at, rss: Number(match[1]) * 1024 });
         } catch {
             /* Process exited between poll and read. */
         }

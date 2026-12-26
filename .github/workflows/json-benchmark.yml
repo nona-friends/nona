@@ -1,0 +1,124 @@
+name: json-benchmark
+on:
+    pull_request:
+        types: [opened, synchronize, reopened, ready_for_review]
+        paths-ignore: ["**/*.md"]
+    workflow_dispatch:
+        inputs:
+            mode:
+                description: Benchmark case selection
+                type: choice
+                options: [extended, stress]
+                default: extended
+permissions:
+    contents: read
+concurrency:
+    group: json-benchmark-${{ github.event.pull_request.number || github.ref }}
+    cancel-in-progress: false
+env:
+    NODE_VERSION: "26.9.0"
+    BUN_VERSION: "1.4.5"
+    SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+    MEASUREMENT_MODE: ${{ inputs.mode || 'extended' }}
+jobs:
+    benchmark:
+        # Collect the initial baseline before merge. Ordinary PRs skip this job.
+        if: github.event_name == 'workflow_dispatch' || (github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'nona/issue-731')
+        runs-on: ubuntu-24.04
+        timeout-minutes: 240
+        defaults:
+            run:
+                shell: bash
+        steps:
+            - uses: actions/checkout@v4
+              with:
+                  ref: ${{ env.SOURCE_SHA }}
+                  persist-credentials: false
+            - name: Verify hosted runner and record source and workflow identity
+              run: |
+                  mkdir -p work/json-benchmark
+                  test "$RUNNER_ENVIRONMENT" = github-hosted
+                  test "$(uname -m)" = x86_64
+                  test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+                  test -z "$(git status --porcelain)"
+                  git rev-parse HEAD > work/json-benchmark/source-sha.txt
+                  git show -s --format=fuller HEAD > work/json-benchmark/source.txt
+                  cp "$GITHUB_EVENT_PATH" work/json-benchmark/event.json
+                  cp .github/workflows/json-benchmark.yml work/json-benchmark/workflow.yml
+                  cp bench/README.md work/json-benchmark/protocol.md
+                  sha256sum bench/json/*.mjs bench/report.mjs bench/lib/measure.mjs bench/11_json.mjs bench/real/json-big.mjs package-lock.json > work/json-benchmark/source-sha256.txt
+                  {
+                    printf 'repository=%s\nrun_id=%s\nattempt=%s\nworkflow_ref=%s\nworkflow_sha=%s\nsource_sha=%s\nmode=%s\nrunner_environment=%s\nimage_os=%s\nimage_version=%s\n' \
+                      "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "$GITHUB_WORKFLOW_REF" "$GITHUB_WORKFLOW_SHA" "$SOURCE_SHA" "$MEASUREMENT_MODE" "$RUNNER_ENVIRONMENT" "$ImageOS" "$ImageVersion"
+                    printf 'run_url=%s/%s/actions/runs/%s\n' "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID"
+                  } > work/json-benchmark/identity.txt
+            - uses: actions/setup-node@v4
+              with:
+                  node-version: ${{ env.NODE_VERSION }}
+                  cache: npm
+            - uses: oven-sh/setup-bun@v2
+              with:
+                  bun-version: ${{ env.BUN_VERSION }}
+            - name: Record machine and actual runtime versions
+              run: |
+                  {
+                    date --utc --iso-8601=seconds
+                    uname -a
+                    cat /etc/os-release
+                    lscpu
+                    free -h
+                    taskset -pc $$
+                    node --version
+                    npm --version
+                    bun --version
+                    bun --revision
+                    /usr/bin/time --version
+                  } > work/json-benchmark/machine-and-versions.txt
+            - name: Build compiler from measured source
+              run: |
+                  npm ci 2>&1 | tee work/json-benchmark/install.log
+                  npm run build 2>&1 | tee work/json-benchmark/build.log
+                  test -z "$(git status --porcelain)"
+            - name: Focused benchmark and JSON regressions
+              env:
+                  NONA_TEST_CONCURRENCY: "1"
+                  NONA_EXECUTION_EVIDENCE: work/json-benchmark/executions
+              run: |
+                  node --test --test-concurrency=1 bench/json/*.test.mjs dist/tests/bench-report.test.js \
+                    dist/tests/json.test.js dist/tests/json-bytes.test.js dist/tests/http-json-bytes.test.js \
+                    2>&1 | tee work/json-benchmark/tests.log
+            - name: Measure independent processes sequentially
+              run: |
+                  node bench/report.mjs --suite json --mode "$MEASUREMENT_MODE" --runtimes node,bun,nona \
+                    --runs 5 --warmups 2 --iterations 5 --diagnostics --out work/json-benchmark/report \
+                    > work/json-benchmark/report.stdout.md 2> work/json-benchmark/report.stderr.log
+            - name: Verify report reproducibility and full measurement coverage
+              run: |
+                  node bench/json/verify.mjs work/json-benchmark/report 2>&1 | tee work/json-benchmark/verification.log
+                  node --input-type=module 2>&1 <<'JS' | tee -a work/json-benchmark/verification.log
+                  import assert from 'node:assert/strict';
+                  import { readFileSync } from 'node:fs';
+                  import { selectCases } from './bench/json/matrix.mjs';
+                  const report = JSON.parse(readFileSync('work/json-benchmark/report/json.json', 'utf8'));
+                  assert.equal(report.info.versions.commit, process.env.SOURCE_SHA);
+                  assert.equal(report.info.mode, process.env.MEASUREMENT_MODE);
+                  assert.deepEqual(report.info.runtimes, ['node', 'bun', 'nona']);
+                  assert.equal(report.info.target, 'linux-x64');
+                  assert.equal(report.info.runs, 5);
+                  assert.equal(report.info.warmups, 2);
+                  assert.equal(report.info.iterations, 5);
+                  assert.equal(report.info.diagnostics, true);
+                  assert.deepEqual(Object.values(report.fixtures).filter(f => f.spec).map(f => f.spec), selectCases(report.info.mode));
+                  for (const row of report.results) {
+                    if (row.unsupported || row.phase === 'startup') continue;
+                    assert.equal(row.peakRssBytes?.n, 5, `Missing process RSS: ${row.id}/${row.phase}/${row.rt}`);
+                  }
+                  JS
+                  printf 'Verified %s benchmark on %s. Full tables and raw samples are in the artifact.\n' "$MEASUREMENT_MODE" "$SOURCE_SHA" >> "$GITHUB_STEP_SUMMARY"
+            - uses: actions/upload-artifact@v4
+              if: always()
+              with:
+                  name: json-benchmark-linux-${{ env.SOURCE_SHA }}-${{ github.run_attempt }}
+                  path: work/json-benchmark/
+                  retention-days: 90
+                  if-no-files-found: error
