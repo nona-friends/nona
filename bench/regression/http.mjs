@@ -573,7 +573,7 @@ export async function measureHttp(config) {
     mkdirSync(dirname(c.directory), { recursive: true });
     mkdirSync(c.directory);
     save(join(c.directory, "http-config.json"), c);
-    const { measureProcess } = await import("./run.mjs");
+    const { measureProcess } = await import("./process.mjs");
     const supervisor = await measureProcess({
         command: [
             process.execPath,

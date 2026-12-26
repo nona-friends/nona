@@ -284,7 +284,7 @@ export async function runAllocationDiagnostic(config, dependencies = {}) {
         return finish();
     }
     const measure =
-        dependencies.measure ?? (await import("./run.mjs")).measureProcess;
+        dependencies.measure ?? (await import("./process.mjs")).measureProcess;
     const start = performance.now();
     const remaining = () => {
         const n = c.timeoutSeconds - (performance.now() - start) / 1000;

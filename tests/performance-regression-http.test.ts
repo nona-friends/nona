@@ -9,6 +9,7 @@ import {
     existsSync,
 } from "node:fs";
 import { spawn } from "node:child_process";
+import { registerHooks } from "node:module";
 import { setTimeout as sleep } from "node:timers/promises";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -30,6 +31,39 @@ const smoke = {
     sampleMs: 20,
     settleMs: 30,
 };
+
+test("the first HTTP attempt can start while the CLI awaits the suite", async (t) => {
+    // The CLI's top-level await cannot settle if a helper imports it back.
+    // Reject the back edge explicitly instead of waiting for Node to exit 13.
+    const cli = pathToFileURL(resolve("bench/regression/run.mjs")).href;
+    const hook = registerHooks({
+        resolve(specifier, context, nextResolve) {
+            const result = nextResolve(specifier, context);
+            assert.notEqual(
+                result.url,
+                cli,
+                "measurement imported its waiting CLI",
+            );
+            return result;
+        },
+    });
+    t.after(() => hook.deregister());
+    const { measureHttp } = await load("http.mjs");
+    const dir = scratch(t);
+    // Reach the real process supervisor without starting a server.
+    await assert.rejects(
+        measureHttp({
+            ...smoke,
+            firstOnly: true,
+            command: [process.execPath],
+            cwd: dir,
+            env: {},
+            directory: join(dir, "first"),
+            timeoutSeconds: 0,
+        }),
+        /Invalid bounded process attempt/,
+    );
+});
 
 test("HTTP pair uses identical validated bytes and excludes first invocation and warm-up", async (t) => {
     const { prepareHttpWorkloads, measureHttp } = await load("http.mjs");

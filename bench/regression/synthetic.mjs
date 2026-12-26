@@ -5,7 +5,7 @@ import { resolve, join, dirname } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { summarizeSamples, successful } from "./protocol.mjs";
 import { renderComparisonMarkdown } from "./comparison.mjs";
-import { measureProcess } from "./run.mjs";
+import { measureProcess } from "./process.mjs";
 
 export async function runSynthetic({ out, mode, hosted = false }) {
     if (!out || !["unchanged", "slowdown", "failure"].includes(mode))
