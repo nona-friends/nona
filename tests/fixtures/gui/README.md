@@ -37,6 +37,16 @@ private native buffer keeps plaintext out of the widget's accessible editable;
 the observer checks masks before redaction and uses ordinary-entry positive
 controls. Test-only FFI getters read the live native protection flags. See the
 [contract and evidence limits](../../../docs/gui.md#native-password-entry-693).
+
+For each committed character in a fresh snapshot, the observer queues the
+one-character `GetText`, `GetCharacterAtOffset` and all 26 boundary queries
+before waiting once. It matches replies by request index and checks them in
+that order, even when they arrive out of order. Preedit at `CharacterCount`
+(including zero) uses only the 26 boundary queries. Every batch must finish
+before the next offset or any mutation. Selection reads still wait for the
+selection count and range. Missing replies and timeouts fail the probe under
+the same 300-second ordinary and 420-second GC-stress watchdogs.
+
 The small evidence-handler regressions can run without GTK or a display:
 
 ```sh

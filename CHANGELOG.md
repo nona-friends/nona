@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Batch the Linux GTK password probe's AT-SPI range, character and boundary
+  reads once per character while retaining all checks and watchdogs
+  ([#842](https://github.com/nona-friends/nona/issues/842)).
+
 - Preserve resizable buffer metadata, fixed and tracking view graphs, shared
   wrapper identity and transfer ordering in `structuredClone`. Respect getter-driven
   property deletion and replacement, reject proxies without invoking traps, and

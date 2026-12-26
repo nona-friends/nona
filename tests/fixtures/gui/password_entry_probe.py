@@ -130,7 +130,7 @@ class Observer:
         self.evidence.observe(stage + ":error", str(error))
         self.evidence.denied(stage, error.get_dbus_name())
 
-    def query(self, ref, interface, method, *args, text=False, character=False):
+    def query(self, ref, interface, method, *args, text=False):
         stage = str(ref[1]) + ":" + method
         try:
             raw = self.call(ref, PREFIX + interface, method, *args)
@@ -139,20 +139,36 @@ class Observer:
             return None
         if text:
             self.evidence.text(stage, raw[0] if isinstance(raw, tuple) else raw)
-        if character:
-            self.evidence.character(stage, raw)
         return raw
 
-    def boundaries(self, ref, offset, protected):
-        # Each snapshot is stable until every read completes. Queue one
-        # offset's read-only queries together so a GC-stress runner need not
-        # wait a full GUI dispatch cycle separately for each boundary.
-        queries = [(method, boundary) for method, count in [
+    def scalar_text_reply(self, stage, method, raw, protected):
+        # Async callbacks receive positional outputs. Preserve the synchronous
+        # scalar evidence shape, but inspect every output on a malformed reply.
+        value = raw[0] if len(raw) == 1 else raw
+        self.evidence.observe(PREFIX + "Text." + method, value)
+        kind = str if method == "GetText" else int
+        if not isinstance(value, kind) or isinstance(value, bool):
+            self.evidence.check(stage + ":scalar-reply-shape", False)
+            return None
+        if protected:
+            if method == "GetText":
+                self.evidence.text(stage, value)
+            else:
+                self.evidence.character(stage, value)
+        return value
+
+    def boundaries(self, ref, offset, protected, *, committed=False, expected_character=None):
+        # One stable offset per batch. Preedit at CharacterCount has layout
+        # boundaries but no committed character to read.
+        queries = []
+        if committed:
+            queries.extend([("GetText", (offset, offset + 1)), ("GetCharacterAtOffset", (offset,))])
+        queries.extend((method, (offset, dbus.UInt32(boundary))) for method, count in [
             ("GetStringAtOffset", 5), ("GetTextAtOffset", 7),
             ("GetTextBeforeOffset", 7), ("GetTextAfterOffset", 7),
-        ] for boundary in range(count)]
+        ] for boundary in range(count))
         responses = [None] * len(queries)
-        for index, (method, boundary) in enumerate(queries):
+        for index, (method, args) in enumerate(queries):
             def reply(*raw, index=index):
                 responses[index] = (raw, None)
 
@@ -160,7 +176,7 @@ class Observer:
                 responses[index] = (None, error)
 
             try:
-                self.call(ref, PREFIX + "Text", method, offset, dbus.UInt32(boundary),
+                self.call(ref, PREFIX + "Text", method, *args,
                           reply_handler=reply, error_handler=failure)
             except dbus.DBusException as error:
                 failure(error)
@@ -168,18 +184,24 @@ class Observer:
         wait(lambda: all(response is not None for response in responses),
              observation="AT-SPI boundary replies")
         observed = {}
-        for (method, boundary), (raw, error) in zip(queries, responses):
+        for (method, args), (raw, error) in zip(queries, responses):
             stage = str(ref[1]) + ":" + method
             if error is not None:
                 self.refused(stage, error)
-                continue
-            self.evidence.observe(PREFIX + "Text." + method, raw)
-            if protected:
-                self.evidence.text(stage, raw[0] if raw else None)
-            if len(raw) == 3 and isinstance(raw[0], str) and all(isinstance(pos, int) for pos in raw[1:]):
-                observed[method, boundary] = raw[0]
+                value = None
+            elif method in ("GetText", "GetCharacterAtOffset"):
+                value = self.scalar_text_reply(stage, method, raw, protected)
             else:
-                self.evidence.check(stage + ":boundary-reply-shape", False)
+                self.evidence.observe(PREFIX + "Text." + method, raw)
+                if protected:
+                    self.evidence.text(stage, raw[0] if raw else None)
+                if len(raw) == 3 and isinstance(raw[0], str) and all(isinstance(pos, int) for pos in raw[1:]):
+                    observed[method, args[1]] = raw[0]
+                else:
+                    self.evidence.check(stage + ":boundary-reply-shape", False)
+                continue
+            if method == "GetCharacterAtOffset" and expected_character is not None:
+                self.evidence.control("regular-character", value, expected_character)
         self.evidence.check(str(ref[1]) + ":boundary-observed", bool(observed))
         return observed
 
@@ -281,11 +303,9 @@ class Observer:
                 self.evidence.check("regular-character-count", count == len(expected))
                 self.evidence.control("regular-text", full, expected)
             for offset in range(count):
-                self.query(ref, "Text", "GetText", offset, offset + 1, text=protected)
-                char = self.query(ref, "Text", "GetCharacterAtOffset", offset, character=protected)
-                if node["name"] == "regular" and offset < len(expected):
-                    self.evidence.control("regular-character", int(char) if char is not None else None, ord(expected[offset]))
-                self.boundaries(ref, offset, protected)
+                control = node["name"] == "regular" and offset < len(expected)
+                self.boundaries(ref, offset, protected, committed=True,
+                                expected_character=ord(expected[offset]) if control else None)
             if protected and composing == "secret":
                 # GtkText's boundary layout can include preedit beyond the
                 # committed CharacterCount, even when that count is zero.
