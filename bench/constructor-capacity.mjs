@@ -21,6 +21,7 @@ import { sha256 } from "./lib/json-memory.mjs";
 import {
     cases,
     compare,
+    configureBuild,
     markdown,
     pairs,
     policies,
@@ -270,10 +271,9 @@ function measure(acorn) {
     const variants = paired ? policies : [report.constructorCapacity.policy];
     for (const mode of ["census", "cache", "production"]) {
         const census = mode === "census";
-        process.env.NONA_MEMORY_DIAGNOSTICS = census ? "1" : "0";
         const input = acorn ? application(fixture, census) : synthetic(census);
         const images = variants.map((policy) => {
-            process.env.NONA_CONSTRUCTOR_CAPACITY = policy;
+            configureBuild(process.env, mode, policy);
             const result = compile(input, {
                 fileName,
                 target,

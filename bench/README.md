@@ -416,7 +416,9 @@ after eight narrow then eight wide allocations, and in the opposite warm-up
 order. The warm-up objects fall out of scope. A checksum reads every retained
 object's payload and last optional field after timing.
 
-Three builds separate the measurements.
+Three builds separate the measurements. The driver clears `NONA_SHAPE_STATS`
+before every compilation so shape counters cannot accumulate across builds
+or affect timed binaries.
 
 - **Census.** With `NONA_MEMORY_DIAGNOSTICS=1`, mode 4 of
   `__nonaMemoryDiagnostic` collects before and after the cohort. The report

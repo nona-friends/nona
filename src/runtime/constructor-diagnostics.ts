@@ -37,6 +37,11 @@ export const constructorDiagnosticBytes =
     histogramOffset + (maxInlineCapacity + 1) * constructorHistogramStride * 8;
 
 const D = "rt.memdiag.";
+export const constructorDiagnosticData = [
+    ...constructorDiagnosticFields,
+    "constructorOutput",
+].map((name) => D + name);
+
 function add(
     a: Assembler,
     name: (typeof constructorDiagnosticFields)[number],
@@ -59,8 +64,8 @@ function cellBytes(a: Assembler) {
 }
 
 export function emitConstructorDiagnostics(b: RuntimeBuilder): void {
-    for (const name of [...constructorDiagnosticFields, "constructorOutput"])
-        b.data(D + name, new Uint8Array(8), ".data");
+    for (const name of constructorDiagnosticData)
+        b.data(name, new Uint8Array(8), ".data");
 
     // RCX object. For a list allocation RDX is the replacement (returned
     // in RAX), and O.keys still holds the previous list, if any.

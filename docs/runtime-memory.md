@@ -72,7 +72,9 @@ current-chunk cases across a collection and the next allocation.
 
 The [constructor capacity benchmark](../bench/README.md#constructor-capacity)
 uses mode 4 of the private memory hook on Windows and Linux x64. It runs a
-normal full collection. On first mark the collector counts each shaped object
+normal full collection. All realms on the same heap share the counters
+and active histogram because any realm can mark an instance first.
+On first mark the collector counts each shaped object
 with a private constructor root and charges its current value list once to
 its owner. The caller keeps the destination view rooted across this collection.
 The object and list sizes follow the allocator's chunk classes, including

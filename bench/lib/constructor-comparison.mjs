@@ -2,6 +2,15 @@ import assert from "node:assert/strict";
 
 export const pairs = 12;
 export const policies = ["current", "repeated"];
+
+export function configureBuild(env, mode, policy) {
+    // Any nonempty value enables shape counters, including "0". Their
+    // registrations persist across compilations in the driver process.
+    delete env.NONA_SHAPE_STATS;
+    env.NONA_MEMORY_DIAGNOSTICS = mode === "census" ? "1" : "0";
+    env.NONA_CONSTRUCTOR_CAPACITY = policy;
+}
+
 const outliers = ["wide-first", "wide-last", "rare"];
 export const cases = ["narrow", "wide", ...outliers, "alternating", "inherited"]
     .flatMap((scenario) =>

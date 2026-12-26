@@ -63,11 +63,16 @@ test("constructor capacity is opt-in and the shape budget can only be lowered", 
         );
 });
 
-function run(source: string, diagnostics: boolean, gcStress = false) {
+function run(
+    source: string,
+    diagnostics: boolean,
+    gcStress = false,
+    realms = 0,
+) {
     const previous = process.env.NONA_MEMORY_DIAGNOSTICS;
     process.env.NONA_MEMORY_DIAGNOSTICS = diagnostics ? "1" : "0";
     try {
-        const result = runOnHost(source, { gcStress });
+        const result = runOnHost(source, { gcStress, realms });
         assert.equal(result.status, 0, result.stderr);
         return result.stdout.trim();
     } finally {
@@ -76,7 +81,11 @@ function run(source: string, diagnostics: boolean, gcStress = false) {
     }
 }
 
-function census(body: string, bins: [number, number][], gcStress = false) {
+function census(
+    body: string,
+    bins: [number, number][],
+    { gcStress = false, extraRealm = false } = {},
+) {
     const offsets = [
         ...fields.map((_, i) => i),
         ...bins.map(
@@ -89,6 +98,7 @@ function census(body: string, bins: [number, number][], gcStress = false) {
         const snap = globalThis.__nonaMemoryDiagnostic;
         const before = new Uint32Array(${constructorDiagnosticBytes / 4});
         const after = new Uint32Array(${constructorDiagnosticBytes / 4});
+        ${extraRealm ? "const other = __nonaCreateRealm();" : ""}
         snap(before, 4);
         ${body}
         snap(after, 4);
@@ -97,6 +107,7 @@ function census(body: string, bins: [number, number][], gcStress = false) {
     `,
         true,
         gcStress,
+        extraRealm ? 1 : 0,
     );
     const values = output.split(/\r?\n/)[0]!.split(",").map(Number);
     return {
@@ -111,8 +122,9 @@ for (const stress of [false, true])
     diagnosticTest(
         `one promotion, two list replacements and a shared reference (stress=${stress})`,
         () => {
-            const result = census(
-                `
+            const result = withPolicy("current", () =>
+                census(
+                    `
             class Item {
                 constructor(wide) {
                     this.x = 1; this.y = 2;
@@ -126,12 +138,13 @@ for (const stress of [false, true])
             for(let i=0;i<6;i++) literal["f"+i] = i;
             keep.push(literal);
         `,
-                [
-                    [4, 13],
-                    [5, 2],
-                    [4, 6],
-                ],
-                stress,
+                    [
+                        [4, 13],
+                        [5, 2],
+                        [4, 6],
+                    ],
+                    { gcStress: stress },
+                ),
             );
             assert.deepEqual(result, {
                 instancesAllocated: 3,
@@ -152,6 +165,30 @@ for (const stress of [false, true])
             });
         },
     );
+
+diagnosticTest("instance retained only by another realm's prototype", () => {
+    const result = withPolicy("current", () =>
+        census(
+            `
+        function C() { this.a=1; this.b=2; this.c=3; this.d=4; this.e=5; }
+        // Return before collection so no local keeps the instance alive.
+        function install() { other.Object.prototype.hold = new C(); }
+        install();
+        const keep = [other];
+    `,
+            [[4, 5]],
+            { extraRealm: true },
+        ),
+    );
+    assert.equal(result.instancesAllocated, 1);
+    assert.equal(result.backingsAllocated, 1);
+    assert.equal(result.rootPromotions, 1);
+    assert.equal(result.liveInstances, 1);
+    assert.equal(result.objectBytes, 176);
+    assert.equal(result.backingBytes, 112);
+    assert.equal(result.unusedBackingSlots, 3);
+    assert.deepEqual(result.histogram, [1]);
+});
 
 diagnosticTest(
     "large size classes, dropped instances and dictionary conversion",
@@ -253,7 +290,7 @@ for (const stress of [false, true]) {
                         [5, 6],
                         [6, 6],
                     ],
-                    stress,
+                    { gcStress: stress },
                 ),
             );
             assert.equal(result.rootPromotions, 2);

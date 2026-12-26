@@ -1,4 +1,5 @@
 import type { NamedFragment, UnwindFunction } from "./machine/model.js";
+import { constructorDiagnosticData } from "../runtime/constructor-diagnostics.js";
 
 /**
  * Agent-wide state shared by every realm: the heap, GC and exception/generator
@@ -64,6 +65,9 @@ const sharedData = new Set([
     "rt.shapeList",
     "rt.shapeCount",
     "rt.shapeLiteralRoots",
+    // Any realm can mark an instance first in the shared GC epoch. Its
+    // hook must see the active histogram and update the same counters.
+    ...constructorDiagnosticData,
     // A tail call prepared by one realm's code is dispatched by whichever
     // realm's rt.invoke called it, and the collector marks the staging area.
     "rt.tailStaging",

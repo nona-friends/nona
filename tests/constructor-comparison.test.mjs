@@ -3,9 +3,25 @@ import assert from "node:assert/strict";
 import {
     cases,
     compare,
+    configureBuild,
     pairs,
     policies,
 } from "../bench/lib/constructor-comparison.mjs";
+
+test("constructor builds clear inherited shape counters before every compilation", () => {
+    for (const mode of ["census", "cache", "production"]) {
+        for (const policy of policies) {
+            for (const value of ["1", "0"]) {
+                const env = { NONA_SHAPE_STATS: value };
+                configureBuild(env, mode, policy);
+                assert.deepEqual(env, {
+                    NONA_MEMORY_DIAGNOSTICS: mode === "census" ? "1" : "0",
+                    NONA_CONSTRUCTOR_CAPACITY: policy,
+                });
+            }
+        }
+    }
+});
 
 // A deterministic improvement large enough to pass before introducing faults.
 function fixture() {
