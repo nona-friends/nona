@@ -1,13 +1,55 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { readFileSync } from "node:fs";
 import {
+    comparisonBase,
     cases,
     programSource,
     summarize,
     compare,
     validateDiagnostics,
 } from "./lib/json-plans.mjs";
+
+test("#732 checks out and verifies the base commit of this PR event", () => {
+    const base = "a".repeat(40);
+    const event = {
+        pull_request: { base: { sha: base }, head: { sha: "b".repeat(40) } },
+    };
+    assert.equal(comparisonBase("pull_request", event), base);
+    for (const sha of [
+        undefined,
+        null,
+        42,
+        "main",
+        base.slice(1),
+        base + "0",
+        "x".repeat(40),
+    ]) {
+        assert.throws(
+            () =>
+                comparisonBase("pull_request", {
+                    pull_request: { base: { sha } },
+                }),
+            /base SHA/,
+        );
+    }
+    assert.throws(() => comparisonBase("pull_request", {}), /base SHA/);
+    const manual = comparisonBase("workflow_dispatch");
+    assert.equal(comparisonBase(), manual);
+    const workflow = readFileSync(
+        new URL("../.github/workflows/json-plans.yml", import.meta.url),
+        "utf8",
+    );
+    assert.ok(
+        workflow.includes(
+            "BEFORE_SHA: ${{ github.event.pull_request.base.sha || '" +
+                manual +
+                "' }}",
+        ),
+    );
+    assert.ok(workflow.includes("ref: ${{ env.BEFORE_SHA }}"));
+});
 
 test("#732 includes exact event sizes, boundary widths and unique streams", () => {
     assert.deepEqual(

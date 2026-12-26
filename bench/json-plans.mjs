@@ -14,10 +14,10 @@ import { sampleProcess, sha256 } from "./lib/json-memory.mjs";
 import {
     cases,
     compare,
+    comparisonBase,
     fixtureSource,
     policies,
     programSource,
-    startingCommit,
     summarize,
     validateDiagnostics,
 } from "./lib/json-plans.mjs";
@@ -83,6 +83,13 @@ for (const key of [
     "NONA_CACHE_DIR",
 ])
     delete cleanEnv[key];
+const eventName = process.env.GITHUB_EVENT_NAME;
+const startingCommit = comparisonBase(
+    eventName,
+    eventName === "pull_request"
+        ? JSON.parse(readFileSync(process.env.GITHUB_EVENT_PATH, "utf8"))
+        : undefined,
+);
 const variants = [];
 if (option("--before-root")) {
     const before = inside(option("--before-root"));

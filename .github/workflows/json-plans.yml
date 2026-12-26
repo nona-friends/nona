@@ -11,7 +11,7 @@ concurrency:
     cancel-in-progress: false
 env:
     NODE_VERSION: "26.9.0"
-    BEFORE_SHA: 9446dc5ebfe888dfe67a9a26fe319f6454679c32
+    BEFORE_SHA: ${{ github.event.pull_request.base.sha || '565271a245af91b4de625ebf91ed5a95129221a0' }}
 jobs:
     comparison:
         if: github.event_name == 'workflow_dispatch' || contains(github.head_ref, 'issue-732')

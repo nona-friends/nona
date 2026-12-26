@@ -1,5 +1,14 @@
 // Issue #732 only: identical fixture source for every compiler and policy.
-export const startingCommit = "9446dc5ebfe888dfe67a9a26fe319f6454679c32";
+// Manual runs have no PR payload. Keep those comparisons reproducible.
+const manualBase = "565271a245af91b4de625ebf91ed5a95129221a0";
+
+export function comparisonBase(eventName, event) {
+    if (eventName !== "pull_request") return manualBase;
+    const sha = event?.pull_request?.base?.sha;
+    if (typeof sha !== "string" || !/^[0-9a-f]{40}$/.test(sha))
+        throw new Error("Missing or invalid pull request base SHA");
+    return sha;
+}
 export const policies = ["disabled", "first", "reuse"];
 export const cases = [
     ...[1000, 10000, 100000].map((count) => ({ name: "events", count })),

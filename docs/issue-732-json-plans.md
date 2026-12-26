@@ -72,7 +72,7 @@ independent runner before treating the regression as resolved.
 
 ## Implementation history
 
-The comparison baseline is the unchanged commit
+The historical comparison used the unchanged commit
 `9446dc5ebfe888dfe67a9a26fe319f6454679c32`. Step 1 is
 `1252189e` (bounded serialization-local key plans). Integration resumes the
 preserved `e2924ea61ed50c962b1b71c021d3bed6eeb166b6` implementation through
@@ -179,14 +179,21 @@ Proxy, dictionary mode, nested conversions and reentry remains in place.
 [PR #794](https://github.com/nona-friends/nona/pull/794) targets v0.40.0 with
 `enhancement`, `complex`, `full-ci` and `gc-stress`.
 
-The [JSON plan workflow](../.github/workflows/json-plans.yml) runs on #732 PR
-updates, or manual dispatch at a published candidate ref:
+The [JSON plan workflow](../.github/workflows/json-plans.yml) compares each
+PR head against the exact base SHA in the same GitHub event. The driver reads
+the event independently and rejects a missing or malformed base SHA, a
+different checkout or tracked changes in the baseline. Manual dispatch and
+local smoke runs use `565271a245af91b4de625ebf91ed5a95129221a0`.
+
+Compare the 65-property fallback in both encodings and the 1,000 unique
+shapes in UTF-8 with that base. The disabled policy still uses the candidate
+compiler. Keep the earlier measurements separate from this comparison.
 
 ```sh
 npm ci
 npm run build
 node --test --test-concurrency=1 bench/json-plans.test.mjs
-# A separate checkout INSIDE this checkout, at the exact baseline above:
+# Use a separate checkout inside this checkout at the selected base SHA.
 npm ci --prefix work/json-plans-before
 (cd work/json-plans-before && npm run build)
 node bench/json-plans.mjs --before-root work/json-plans-before --out work/json-plans-evidence/comparison
