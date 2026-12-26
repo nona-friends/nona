@@ -101,9 +101,15 @@ pushes to `nona/issue-744` by the owner. It checks out three revisions.
   The [driver](run.mjs) checks clear-all against the integrated VM after
   accounting for diagnostic removal, whitespace and the last-hit braces.
 - The exact triggering commit provides the driver, tests and single shared
-  fixture tree. The driver verifies clean checkouts, package and lockfile
-  equality, fixture bytes and library versions. It records SHA-256 hashes
-  for the inputs, Lodash 4.17.21, Marked 12.0.2 and native images.
+  fixture tree. The driver verifies clean checkouts, fixture bytes and library
+  versions. [Both compilers](packages.mjs) must have byte-identical package
+  and lock files. Only the three root release version fields may differ in
+  the driver. The manifest separates the raw driver hashes (`files`) from
+  `compilerPackages` and records Lodash 4.17.21, Marked 12.0.2 and native images.
+  [Replica verification](replica.mjs) pins the driver's post-#742 `indices`
+  and the experiment's earlier function separately (`indicesSha256`), then
+  compares both surrounding sections with the existing normalization.
+  Neither measured compiler includes the #742 identity change.
 
 One GitHub-hosted Linux x64 runner builds all images with Node 26.9.0.
 After `npm ci` and `npm run build` in each checkout, run these commands

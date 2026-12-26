@@ -76,7 +76,10 @@ After building, import `regexpVmCacheSource` from
 [`experiment.mjs`](experiment.mjs). Pass its result to `workloadSource`.
 Use `regexpVmCacheSource(policy, "counts")` for profiles and
 `regexpVmCacheSource(policy)` for elapsed time. The hosted driver checks these
-standalone sources against the pinned experiment. Only that historical
+standalone sources against the pinned experiment. Both measured compilers
+predate the named-pair identity fix in #742. The [replica check](replica.mjs)
+pins both versions of `indices`, including diagnostics, and compares the rest
+of each VM in all six policy/pass combinations. Only that historical
 compiler selects a policy for native fixtures. Each timing image contains
 one policy without counters, history or release hooks. Leave
 `NONA_MEMORY_DIAGNOSTICS` unset for timings.

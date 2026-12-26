@@ -13,6 +13,8 @@ import { measure, machine, root } from "../lib/measure.mjs";
 import { verifyCheckout } from "../regexp-capture/revisions.mjs";
 import { measurementOrder, sourcePin } from "../../scripts/string-profile.mjs";
 import { boundaryWorkloads } from "./workload.mjs";
+import { verifyPackages } from "./packages.mjs";
+import { normalize, verifyReplica } from "./replica.mjs";
 import { regexpVmCacheSource } from "./experiment.mjs";
 import { syntheticSource, retained } from "./probe.mjs";
 import {
@@ -59,11 +61,18 @@ const manifest = {
 const real = join(root, "bench/real");
 const digest = (file) =>
     createHash("sha256").update(readFileSync(file)).digest("hex");
-for (const file of [
-    "package.json",
-    "package-lock.json",
-    ...fixtures.map((f) => "bench/real/" + f),
-]) {
+const packages = (dir) => ({
+    "package.json": readFileSync(join(dir, "package.json")),
+    "package-lock.json": readFileSync(join(dir, "package-lock.json")),
+});
+const verified = verifyPackages(
+    packages(root),
+    packages(baseline),
+    packages(candidate),
+);
+Object.assign(manifest.files, verified.files);
+manifest.compilerPackages = verified.measured;
+for (const file of fixtures.map((f) => "bench/real/" + f)) {
     const hash = digest(join(root, file));
     for (const ref of [baseline, candidate])
         assert.equal(digest(join(ref, file)), hash, file);
@@ -91,24 +100,21 @@ manifest.candidateVmSha256 = createHash("sha256")
     .digest("hex");
 // The diagnostic baseline uses the instrumentable clear policy. Check it
 // against the integrated implementation before attributing costs to it.
-const normalize = (s) =>
-    s
-        .replaceAll("/*@@MEMORY{*/", "")
-        .replaceAll("/*}@@MEMORY*/", "")
-        .replace(/\s/g, "");
-assert.equal(
+assert.ok(
     normalize(original.regexpVmSource).replace(
         "returnlastCompiled;",
         "{returnlastCompiled}",
-    ),
-    normalize(experiment.regexpVmSource),
+    ) === normalize(experiment.regexpVmSource),
+    "Clear policy differs from the pinned baseline",
 );
 const policies = { baseline: "clear", candidate: "protect" };
+manifest.indicesSha256 = {};
 for (const policy of Object.values(policies))
     for (const pass of ["timing", "counts", "memory"])
-        assert.equal(
-            normalize(regexpVmCacheSource(policy, pass)),
-            normalize(experiment.regexpVmCacheSource(policy, pass)),
+        manifest.indicesSha256[policy + "." + pass] = verifyReplica(
+            regexpVmCacheSource(policy, pass),
+            experiment.regexpVmCacheSource(policy, pass),
+            pass,
         );
 
 const out = join(root, "work/regexp-cache"),
