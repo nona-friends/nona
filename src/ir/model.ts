@@ -1,4 +1,15 @@
 export type Constant = undefined | null | boolean | number | bigint | string;
+/** Index = slope * counter + factor * invariant + offset on the guarded edge.
+ * The descriptor number identifies the checked access, with no frame slots
+ * to invalidate on inlining. For a heap walk the descriptor instead
+ * covers the full [0,start] envelope, never a linear iteration order. */
+export interface TypedAccessIR {
+    heapPath?: true;
+    descriptor: number;
+    slope: number;
+    factor: number;
+    offset: number;
+}
 export type Operation =
     /** The closure of realm-local function `target` (compiled per realm) in the realm of `ctor`, when `ctor` is that realm's %Function%; otherwise undefined. */
     | {
@@ -234,6 +245,7 @@ export type Operation =
           /** The read is the callee of a method call `object.name(...)` (src/ir/calls.ts): its cache record has method entries (MethodCacheLayout). */ method?: boolean;
           /** The key is a Number (src/ir/numbers.ts): a typed array element may be read inline. */ numericKey?: boolean;
           /** In a loop versioned by src/ir/typed-loops.ts: object is a typed array over a fixed-length attached buffer and key an integer index below its length. */ unchecked?: boolean;
+          typedAccess?: TypedAccessIR;
           /** In a loop versioned by src/ir/typed-loops.ts: `object.length` of such a typed array, read from the view (the getter is the intrinsic one). */ typedLength?: boolean;
       }
     | {
@@ -248,6 +260,7 @@ export type Operation =
           /** The initial definition of element `literalElement` of the array literal `object` (a newObject with elements). */ literalElement?: number;
           /** The key is a Number (src/ir/numbers.ts): a typed array element may be written inline. */ numericKey?: boolean;
           /** As for property: the element is known to exist (src/ir/typed-loops.ts); the value is a primitive. */ unchecked?: boolean;
+          typedAccess?: TypedAccessIR;
       }
     | {
           kind: "defineAccessor";
@@ -294,6 +307,16 @@ export type Operation =
           /** Both operands are Numbers (src/ir/numbers.ts). */ numeric?: boolean;
           /** The result is an int32 Number when the operation completes (src/ir/representations.ts): `& | ^ << >>` with a Number operand, or the update of an int32 induction variable. */ int32?: boolean;
           /** The result is a uint32 Number when the operation completes (`>>>`, src/ir/representations.ts). */ uint32?: boolean;
+      }
+    | {
+          /** Ordered Number comparison and bit-preserving selection of two Numbers. */
+          kind: "selectNumber";
+          dest: number;
+          operator: "<" | "<=" | ">" | ">=";
+          left: number;
+          right: number;
+          yes: number;
+          no: number;
       }
     | { kind: "call"; dest: number; target: string; arguments: number[] };
 export type Terminator =
@@ -403,6 +426,8 @@ export interface UnboxedSlotIR {
     written: boolean;
     /** Live into the header: a Number there on every entry. */
     liveIn: boolean;
+    /** Exact integer range, excluding -0, under the loop's integer view guards. */
+    integerRange?: { min: number; max: number };
     /** An int32 induction variable proven without a check. */
     int32?: boolean;
 }
@@ -412,6 +437,8 @@ export interface LoopRepresentationIR {
     /** The loop's blocks (the header first). */
     blocks: number[];
     induction: InductionVariableIR[];
+    /** Invariant Number views to check for Uint32 or Int32 before narrowing. */
+    integerViews?: number[];
     unboxed: UnboxedSlotIR[];
     escapes: UnboxedEscapeIR[];
 }

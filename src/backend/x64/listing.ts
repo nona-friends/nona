@@ -39,7 +39,8 @@ function memory(m: Mem, size?: string): string {
         return `${prefix}[rip+${m.rip}${addend ? (addend < 0 ? "-" : "+") + number(Math.abs(addend)) : ""}]`;
     }
     const disp = m.disp ?? 0;
-    return `${prefix}[${m.base}${disp ? (disp < 0 ? "-" : "+") + number(Math.abs(disp)) : ""}]`;
+    const index = m.raxScale ? `+rax*${m.raxScale}` : "";
+    return `${prefix}[${m.base}${index}${disp ? (disp < 0 ? "-" : "+") + number(Math.abs(disp)) : ""}]`;
 }
 const sizeName: Record<number, string> = {
     8: "byte",
@@ -78,6 +79,8 @@ export function formatInstruction(
 ): string {
     const [x, y, z] = args;
     switch (name) {
+        case "packed":
+            return x + " " + args.slice(1).map(operand).join(", ");
         case "label":
             return `${x as string}:`;
         case "emit":

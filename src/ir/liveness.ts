@@ -212,6 +212,12 @@ function transfer(operation: Operation, live: Set<number>): void {
         case "unary":
             live.add(operation.argument);
             return;
+        case "selectNumber":
+            live.add(operation.yes);
+            live.add(operation.no);
+            live.add(operation.left);
+            live.add(operation.right);
+            return;
         case "binary":
             live.add(operation.left);
             live.add(operation.right);

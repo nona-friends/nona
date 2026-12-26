@@ -4,9 +4,15 @@ import {
     type InductionVariableIR,
     type Operation,
 } from "../../ir/model.js";
-import { isLive, type BlockLiveness } from "../../ir/liveness.js";
+import {
+    isLive,
+    operationUses,
+    type BlockLiveness,
+} from "../../ir/liveness.js";
 import { destinations } from "../../ir/locations.js";
 import type { Reg, Xmm } from "./assembler.js";
+import { canEmitAvx2 } from "../machine/context.js";
+import { planPackedLoop } from "./packed-loops.js";
 
 /**
  * Register-resident Numbers in loops (#424, roadmap item 15): the plan the
@@ -50,12 +56,15 @@ import type { Reg, Xmm } from "./assembler.js";
 
 export type IntegerKind = "int32" | "uint32" | "int53";
 export interface RegisterLoop {
+    packed?: ReturnType<typeof planPackedLoop>;
     header: number;
     /** The loop's blocks, in the function's order with the header first. */
     blocks: number[];
     members: ReadonlySet<number>;
     /** Integer slots: the GPR and the range of the values. */
     integers: Map<number, { reg: Reg; kind: IntegerKind }>;
+    /** Invariant views narrowed once on entry to 32-bit integer elements. */
+    integerViews: ReadonlySet<number>;
     /** Double slots. */
     doubles: Map<number, Xmm>;
     /** Read-only bound slots held as int64s from the entry (their frame slots stay current). */
@@ -101,7 +110,21 @@ export function planRegisterLoops(
     if (disabled || !loops?.length || fn.generator) return [];
     const byId = new Map(fn.blocks.map((b) => [b.id, b]));
     const handlerTargets = new Set<number>();
+    const guarded = new Map<number, number>();
+    const vectorize = canEmitAvx2();
     for (const block of fn.blocks) {
+        const call = block.operations.at(-1),
+            t = block.terminator;
+        if (
+            vectorize &&
+            t.kind === "branch" &&
+            call?.kind === "call" &&
+            call.target === "rt.typedLoopGuard" &&
+            call.dest === t.condition
+        )
+            // Only direct guard-to-header edges permit packing. A dynamic
+            // subtraction preheader admits ordered same-view dependencies.
+            guarded.set(t.yes, call.arguments[1]!);
         if (block.exceptionTarget !== undefined)
             handlerTargets.add(block.exceptionTarget);
         for (const op of block.operations) {
@@ -145,6 +168,7 @@ export function planRegisterLoops(
             loopBlocks,
             members,
             loop.induction,
+            new Set(loop.integerViews),
             loop.unboxed,
             loop.escapes,
             liveness,
@@ -152,6 +176,15 @@ export function planRegisterLoops(
             constantOf,
         );
         if (!plan) continue;
+        const counter = guarded.get(loop.header);
+        if (counter !== undefined)
+            plan.packed = planPackedLoop(
+                loopBlocks,
+                plan,
+                counter,
+                liveness.get(loop.header)!.liveIn,
+                floor,
+            );
         for (const id of members) taken.add(id);
         plans.push(plan);
     }
@@ -164,6 +197,7 @@ function planLoop(
     loopBlocks: BlockIR[],
     members: ReadonlySet<number>,
     induction: readonly InductionVariableIR[],
+    integerViews: ReadonlySet<number>,
     unboxed: NonNullable<FunctionIR["representations"]>[number]["unboxed"],
     escapes: NonNullable<FunctionIR["representations"]>[number]["escapes"],
     liveness: ReadonlyMap<number, BlockLiveness>,
@@ -273,8 +307,8 @@ function planLoop(
         )
             compares.add(compare);
     }
-    // Integer temporaries: every definition in the loop an int32 / uint32
-    // operation or an int32 slot plus or minus an int32 constant (int53).
+    // Exact intervals (including guarded loads) take precedence. The
+    // existing step-based proof also handles checked induction bounds.
     const kinds = new Map<number, IntegerKind>();
     const int32Kind = (slot: number) =>
         kinds.get(slot) === "int32" || kinds.get(slot) === "uint32";
@@ -306,18 +340,62 @@ function planLoop(
     };
     const temporaries: number[] = [];
     for (const [slot, { kind }] of integers) kinds.set(slot, kind);
+    // A constant/copy join feeding only floating arithmetic gains nothing
+    // from a GPR on both incoming edges. Keep the range proof intact.
+    const preferDouble = new Set<number>();
+    let soleUse: Map<number, Operation | null> | undefined;
+    for (const u of unboxed) {
+        if (!u.integerRange || u.liveIn) continue;
+        const writes = defs.get(u.slot);
+        if (writes?.length !== 2) continue;
+        const copy = writes.find((op) => op.kind === "copy");
+        if (!copy || !writes.some((op) => op.kind === "constant")) continue;
+        if (!soleUse) {
+            soleUse = new Map();
+            for (const block of loopBlocks)
+                for (const op of block.operations)
+                    for (const slot of operationUses(op))
+                        soleUse.set(slot, soleUse.has(slot) ? null : op);
+        }
+        const use = soleUse.get(u.slot);
+        if (
+            use?.kind !== "binary" ||
+            !use.numeric ||
+            use.int32 ||
+            use.uint32 ||
+            !["+", "-", "*", "/"].includes(use.operator) ||
+            eligible.get(use.dest)?.integerRange
+        )
+            continue;
+        preferDouble.add(u.slot);
+        const source = defs.get(copy.source);
+        if (
+            soleUse.get(copy.source) === copy &&
+            source?.length === 1 &&
+            source[0]?.kind === "copy" &&
+            !eligible.get(copy.source)?.liveIn
+        )
+            preferDouble.add(copy.source);
+    }
     // (int53 temporaries in a second pass, after the int32 ones they add to.)
     for (const pass of [0, 1])
         for (const u of unboxed) {
             if (
                 kinds.has(u.slot) ||
+                preferDouble.has(u.slot) ||
                 !candidate(u.slot) ||
                 bounds.has(u.slot) ||
-                u.liveIn ||
-                isLive(liveIn, u.slot, floor)
+                (!u.integerRange && (u.liveIn || isLive(liveIn, u.slot, floor)))
             )
                 continue;
-            const kind = temporaryKind(u.slot);
+            const r = u.integerRange;
+            const kind = !r
+                ? temporaryKind(u.slot)
+                : r.min >= -(2 ** 31) && r.max < 2 ** 31
+                  ? "int32"
+                  : r.min >= 0 && r.max < 2 ** 32
+                    ? "uint32"
+                    : "int53";
             if (!kind || (kind === "int53") !== (pass === 1)) continue;
             kinds.set(u.slot, kind);
             temporaries.push(u.slot);
@@ -335,6 +413,13 @@ function planLoop(
             e.kind === "convert" &&
             op &&
             destinations(op).some((d) => kinds.has(d))
+        )
+            continue;
+        if (
+            e.kind === "store" &&
+            op?.kind === "setProperty" &&
+            op.unchecked &&
+            op.typedAccess
         )
             continue;
         boxedReads.add(e.slot);
@@ -391,6 +476,7 @@ function planLoop(
         ],
         members,
         integers,
+        integerViews,
         doubles,
         bounds,
         checks,

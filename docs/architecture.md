@@ -167,7 +167,8 @@ A temporary defined once by a constant has no frame location: the code generator
 ### Numeric array pipelines
 
 [`src/ir/array-pipelines.ts`](../src/ir/array-pipelines.ts) owns the callback
-and ordering proof for contiguous `map` → `filter` → `reduce` chains
+and ordering proof for contiguous `map` → `reduce` chains with an optional
+intermediate `filter`
 ([#719](https://github.com/nona-friends/nona/issues/719)). It reads the optimized
 `FunctionIR` bodies across the module. The first implementation requires inline,
 capture-free plain callback definitions within one block, a literal Number
@@ -176,7 +177,8 @@ their two expected uses as the next method's lookup receiver and call receiver.
 They cannot escape through a binding, callback argument, handler or later block.
 
 Each callback is one returning block with at most 32 operations and 128 slots.
-Only constants, copies, Number `+ - * / %`, unary `+ -`, and Number comparisons
+For scalar callbacks only constants, copies, Number `+ - * / %`, unary
+`+ -`, and Number comparisons
 `< <= > >= === !==` qualify. Map and reduce return Numbers; filter returns a
 Number or Boolean. The proof tracks operand types at every operation, including
 parameter reassignment. It rejects heap/property reads, captures, unknown calls,
@@ -185,6 +187,31 @@ arguments, fourth reduce arguments, handlers and unsupported control flow.
 The resulting expressions terminate and cannot invoke coercion hooks or throw
 under the admitted inputs. No arithmetic is reassociated: NaN, signed zero and
 the left-to-right accumulator sequence retain the existing Number semantics.
+
+The mapper can also build homogeneous records
+([#782](https://github.com/nona-friends/nona/issues/782)).
+[`recordProjection`](../src/ir/scalar-replacement.ts) requires a final,
+directly returned literal with distinct static keys and fully evaluated
+own fields. The mapper proof requires Number fields. The optional filter
+and the reducer may read them by static name, including repeated projections.
+Those reads become copies from private mapper slots. The compiler skips
+the record and intermediate array allocations
+on the admitted edge. The reducer sees the compacted index after filtering
+and the original index otherwise. A missing key, dynamic read, alias
+of the record, mutation, identity test, use of the
+intermediate array or effectful callback retains ordinary evaluation.
+
+For explicit `rows.push({ key, id })` loops, [record sites](../src/backend/x64/record-sites.ts)
+share one immutable layout descriptor per ordered key sequence, including
+inlined producers. The literal allocator reserves exactly the inline fields
+and keeps a normal GC-managed object for each row. After argument evaluation,
+the emitter checks the intrinsic push function, array kind and resolved
+shape, then asks `rt.arraySetFast` to append at the current length. A miss
+uses the original call. Sorting and escaping references retain identity.
+Named reads in other functions can project a whole tagged Value at a fixed
+offset after a shape check. A same-shape mutation is visible on the next
+load. Other shapes, accessors and deleted fields use the property cache.
+This path never assumes immutable field values or elides an escaping object.
 
 No callback/type facts cross block boundaries. A callback established on only
 one branch, an intervening unknown call, a prototype write, or a species lookup
@@ -205,6 +232,8 @@ chains and custom species conservatively fall back. Scans are bounded to 256
 nodes. Checks read memory without getters, proxy traps, materialization or
 allocation. Callback code identities are validated with `isFunctionCode` and
 checked by admission; names and arities alone never authorize fusion.
+The guard takes the source, initial Number and two or three code-identity
+results. Both variants conservatively check all three method descriptors.
 
 All admission checks, including a full element-tag scan, precede the first
 callback. The fast loop clones the proven expressions into fresh slots/blocks,
@@ -309,10 +338,12 @@ without operand tag checks or the generic runtime fallback. An unproven addition
 must retain generic JavaScript behavior, including string concatenation.
 
 The [numeric loop diagnosis for #720](numeric-loop-proof-720.md) records the
-current boundary: property, global and cell loads do not establish Number
-facts. Typed-loop `unchecked` proves guarded element access, not numeric element
-kind or arithmetic annotations; mutable captured counters require cell-aware
-invalidation. The constant-bound extension below preserves this boundary.
+earlier boundary. After [typed loop versioning](#affine-typed-array-loops-782),
+the optimizer repeats Number inference. The successful guard now excludes
+BigInt views. It proves that an intrinsic length read and an in-bounds element
+load carrying both `unchecked` and `typedAccess` return Numbers. Ordinary
+properties, cells, global loads and the original loop retain their existing
+rules. A join keeps only facts true on every incoming path.
 
 ```js
 function guarded(x) {
@@ -360,25 +391,227 @@ would be incorrect. The original header and renamed copy retain their own
 definitions. This permits, for example, the unchanged `i < 4096` loops in
 `bench/17_typed_arrays.js` to use the existing guarded element path.
 
-The producer still requires stable receiver sources, the tested index at every
-access, and the existing primitive/effect whitelist. `rt.typedLoopGuard` checks
-the integer nonnegative start, Number bound, every view length, intrinsic length
-getter, and fixed, attached, non-shared ArrayBuffers. Calls, cells, other
-properties and receiver/bound writes retain fallback. Ordinary matrices, holes,
-getters, resizable buffers and potentially detaching calls acquire no new proof.
-Fractional bounds use the same ordered Number comparison; an int32 counter
-requires its separate representation proof. Lengths and byte offsets are wide
-fields, never uint32 masks.
+### Affine typed array loops (#782)
+
+The [Fast 6 research matcher](../bench/fast6/frontend.mjs) requests
+`stage: "coalesced"` from `lower()` to inspect single loop nests after
+copy propagation and move coalescing. The inliner uses this same stage
+for previews and rewritten callers. This IR omits native loop versioning,
+if-conversion, representation analysis and array pipeline fusion.
+The native compiler uses the full pipeline by default.
+
+The native optimizer shares [counter matching](../src/ir/loop-analysis.ts)
+between versioning and representation analysis. It matches IR bindings and
+back edges, including swapped comparisons, and tracks where the true edge of
+the header still describes the counter. A second update or an access after
+the update loses that proof. Each update must have the same nonzero int32
+constant step in the comparison direction for an affine walk.
+Inner loops are considered first.
+For example, in `a[row * 4 + i]` the inner guard checks the current row
+on each entry. The proof expires when that invocation ends.
+
+Within a block, copies, addition, subtraction and multiplication by constants
+can establish `slope * i + factor * invariant + offset`. Up to twelve
+descriptors can also include a second invariant with sign ±1, as in
+`row + i - width`. A separate form checks `i * stride` for an integral
+invariant stride in 1 through 2^17, keeping the product within ±2^52.
+For compound element assignments the checked clone can bypass the
+nullish-receiver branch and key conversion only for a proven fixed view
+and an integral key covered by the same guard. A zero slope is
+allowed only for reads, for example `weights[base]` alongside `data[i]`
+in a tile. The guard checks the coefficient's single-element span against
+the same byte and alias bounds as the varying accesses. The inner counter
+may start at the current base and advance through a local ToNumeric,
+increment and copy sequence. The original end test handles partial tiles.
+Interval transfer rejects unsafe integer intermediates even when later terms
+would cancel. For conditional stores, a block may inherit the index computed
+by its sole predecessor if the tested counter is unchanged. A receiver or
+index saved before a ternary can reuse the original binding only when
+neither arm nor the rest of the head changes either slot. The invariant
+must be a slot unchanged by the loop.
+The [entry guard](../src/runtime/typed-loop-guard.ts) requires integral Numbers of
+magnitude at most 2^34 for start, base bound and invariant. A literal bound
+adjustment of magnitude at most 2^30 and the strict-test adjustment leave
+the tested counter within ±2^35. The guard rounds the distance down to a
+multiple of the stride to obtain the last visited counter, also for descending
+loops. Empty ranges take the original edge. The simpler single-view
+`i < bound` path with direct keys still accepts a fractional Number bound
+up to the view length and requires a nonnegative integral start.
+
+Every receiver must have an intrinsic length getter, a supported element
+kind and a fixed view over an attached, fixed, nonshared ArrayBuffer. The
+extended guard tests both index endpoints, then scales by the element width
+and adds the view byte offset in 64 bits. It checks the exclusive byte end
+against the backing size. On the same backing buffer, intersecting byte
+intervals involving a write require identical element type, slope and low
+byte. With common counter endpoints this means identical addresses for each
+iteration. With multiple written descriptors even identical overlapping
+spans involving a write are rejected. Read-only overlaps are allowed. Interleaved but disjoint elements
+whose enclosing spans intersect can conservatively fall back. This test
+does not authorize reordering effects within an iteration.
+
+The compiler retains the original loop for failed checks, unstable sources,
+unproved keys, mapped arguments, calls and other possible user effects.
+Primitive checks cover coercions, including stores. The clone carries
+`typedAccess` descriptors and `numericKey` on proven accesses. Only the clone
+can skip element checks. The bound and the key can still require their own
+arithmetic, and the proof does not imply int32 induction. Versioning permits
+up to twelve distinct access descriptors in addition to the base budget of
+16 guard arguments. The packed planner separately limits a kernel to six
+independent address streams. Several displacements can share one stream.
+The guard allocates no collected storage and invokes no JS.
+[Native and IR regressions](../tests/typed-array-bce.test.ts) check guard
+decisions separately from Node differential execution under GC stress.
 
 The consumers in `element-sites.ts`, `register-loops.ts` and `operations.ts`
-receive the existing `unchecked` and representation facts. Their write-back,
-GC stack-map, exception and suspension contracts are unchanged. Typed elements
-can still be BigInts, so this extension creates no Number-result annotation.
+receive `unchecked` with its access descriptor and final representation facts.
+Their write-back, GC stack-map, exception and suspension contracts are unchanged.
+When an inline element access takes its index from a register, the emitter
+can skip writing that slot back only if no other operand needs the frame
+value. In particular, [a store such as `a[k] = k`](../tests/register-loops.test.ts)
+must materialize the Number when its source is read from the frame.
+BigInt views take the original loop, including mixed Number/BigInt exceptions.
+
+For scalar typed accesses on x64, R11 already includes the view byte offset.
+The memory operand adds RAX scaled by the element width (1, 4 or 8 bytes).
+Integer stores compare the converted value with the overflow sentinel in
+RCX so the original index survives until the store. The same addressing
+applies to guarded 32-bit register loads and stores. ARM64 computes the
+address explicitly. The [encoding tests](../tests/scaled-index.test.ts)
+and [subarray tests](../tests/typed-array-inline.test.ts) cover the
+instruction bytes, conversion fallback and writes at nonzero offsets.
+
 Versioning skips functions over 4,000 blocks and regions over 64 blocks or 600
 operations, and stops adding guards when eight are present, counting existing guards.
 Reoptimization recognizes both guard successors and does not clone either
 version again. See [the diagnostic report](numeric-loop-proof-720.md#implemented-extension-step-2)
 for positive/negative regressions, arithmetic statements and validation limits.
+
+### Heap paths and fixed-width string keys (#782)
+
+A separate induction proof accepts a heap rise with `i > 0` and updates
+to `(i - 1) >> 1` or `(i - 1) >>> 1`. The compiler tracks the tested slot,
+literal one, subtraction and shifted parent through copies and at most one
+unambiguous incoming edge. Only child and parent indices qualify. Bit 3
+of the guard header requires a nonnegative int32 start. Each positive child
+has a strictly smaller nonnegative parent, so checking the entire inclusive
+span from zero through the start covers every dereference. The
+`typedAccess.heapPath` descriptor denotes this envelope. It grants no
+iteration independence. Overlaps between different receiver descriptors
+with a write fail even for equal spans. The original comparisons, tie
+breaks and stores stay ordered. Sift-down and arbitrary index updates do
+not qualify for this proof.
+
+[`rt.compareStrings`](../src/runtime/strings.ts) can compare two flat
+eight-unit ASCII strings as unsigned 64-bit words. Both lengths and all
+bits above bit 6 in every unit are checked before packing. The first byte
+is most significant, so the first different unit decides the result,
+including embedded zeros. For comparisons such as `s < "abcdefgh"` the
+[native emitter](../src/backend/x64/primitive-ops.ts) can prepack the static
+operand and check the dynamic operand inline. Other lengths, non-ASCII
+units, objects and coercions keep the regular comparison paths. The
+machine implementations use baseline SSE2 and ARM64 NEON.
+
+[Mixed kernel tests](../tests/mixed-kernels.test.ts) check the optimized IR,
+assembly, guard decisions, allocation counts and Node results under GC
+stress. [Encoding tests](../tests/simd.test.ts) cover both architectures.
+
+### Guarded scalar arithmetic and selection (#782)
+
+After the view and alias guard succeeds, the register planner may add an
+entry check for invariant views read by a loop with bitwise operations.
+Each such receiver must be an Int32Array or Uint32Array. Failure enters the
+boxed Number copy before any iteration. The original generic loop handles
+a failed outer guard. An inner loop repeats admission for each enclosing
+iteration. A slow individual conversion completes at its original site,
+so an earlier store is never replayed.
+
+[`representations.ts`](../src/ir/representations.ts) bounds each word load
+between −2^31 and 2^32−1. It combines all definitions of a slot, requiring an
+independent int32 proof for a live incoming value. Each addition, subtraction
+and multiplication needs safe integer endpoints. Multiplication also rejects
+a possible zero paired with a negative operand. Constants exclude −0.
+Unknown ranges, cyclic arithmetic without a proof and unsafe intermediates
+retain binary64 arithmetic even if a later shift discards high bits.
+The shared emitter sign-extends signed loads, zero-extends unsigned loads,
+uses 64-bit arithmetic for exact intermediates and takes low bits only for
+the specified conversions and stores. Float64 and Float32 accesses can feed
+double registers directly. Other kinds retain per-site dispatch and runtime
+fallback. Calls and safepoints retain the [register write-back rules](#register-resident-numbers-424).
+
+[`if-conversion.ts`](../src/ir/if-conversion.ts) matches two single-entry
+arms of up to eight operations each with the same continuation and exception
+context. Only Number constants, copies and proven nonthrowing arithmetic
+can execute speculatively in fresh slots. Both arms must define the same
+result or end in a guarded store to the same receiver and index with the
+same strictness. In the latter case one store follows the selection.
+`selectNumber` tests an ordered comparison and selects all 64 payload bits.
+An unordered comparison chooses the false arm. This preserves signed zeros
+and prevents an unchosen NaN from contaminating the result. Calls, getters, coercions and
+other side effects keep their original branches.
+
+[IR and oracle cases](../tests/guarded-scalars.test.ts), [assembly probes](../tests/register-loops.test.ts)
+and [nested GC-stress cases](../tests/unboxed-numbers.test.ts) cover the
+production path. These scalar optimizations require no new instruction set
+or external library.
+
+### Packed loop prefixes (#782)
+
+On x64 the register planner passes the successful edge of
+`rt.typedLoopGuard` and its induction slot to
+[`packed-loops.ts`](../src/backend/x64/packed-loops.ts). The planner
+matches the header and a single unit update by binding, follows a straight
+chain of blocks back to that header and rejects handlers. It strip-mines
+the innermost loop into full vector chunks and a scalar remainder. Adjacent
+stencil taps share row pointers. A dynamic coefficient stride must be one
+for packed execution. Larger checked strides use scalar loads.
+Up to four independent outputs are staged before writing any of them.
+Alternatively a single loop-carried Number sum can consume four packed
+contributions in original iteration order, including descending traversal.
+The planner rejects other carried values and reads after a write to the
+same descriptor. It can omit affine arithmetic only when independently
+safe or used to compute a validated access key. A primitive check alone
+allows BigInt and Symbol operands that can throw before the first store.
+The [affine guard](#affine-typed-array-loops-782) establishes complete spans
+and independence before entry. Identical lane aliases are safe because
+every chunk reads all operands before its store.
+
+The prefix checks integral int32 endpoints and element kinds. It uses the
+same exact interval operations as scalar narrowing, with signed zero
+discarded only where word semantics permit it. A bounded expression tree
+may contain `selectNumber`. A failed proof, excessive register demand or
+more than six independent address streams leaves the scalar implementation in place. The
+[SIMD reference](simd.md#automatic-vectorization-of-typed-loops) lists
+supported operations and CPU dispatch checks.
+
+The frame is current at dispatch. The probe saves RBX across CPUID and
+restores it on both outcomes. Raw pointers and volatile YMM0–YMM5 live
+only in a call-free, allocation-free region. The outgoing guard argument
+area doubles as scratch for staged results and extra stream pointers.
+The prefix writes only the counter and optional sum back to live slots.
+After the final `vzeroupper` the normal register entry
+reloads it and handles the tail, exit, polls and GC stress. A failed
+feature or lane check reaches that entry without advancing the counter.
+The outer guard still selects the generic loop on unsupported data.
+
+The [native comparison verifier](../bench/fast6/evidence.mjs) checks the
+shipping CLI image against a second compilation with listings enabled.
+It matches the per-function guard calls to a separate lowering of the same
+script and checks the [probe](../bench/fast6/probe.js) for induction and
+range facts, guarded access descriptors, generic accesses, numeric selection,
+scalar integer multiplication and packed code. This evidence depends on
+deterministic Linux x64 image generation with identical filenames and
+compiler defaults. Static sites count emitted paths, including alternatives
+for different element kinds. They give no execution frequency or speed
+guarantee. On hosted AVX2 Linux the [gate](../bench/fast6/compare.py) also
+uses the ELF symbol map and listing offsets to trace the untimed probe.
+It checks the ordered packed stores and scalar iterations for each call.
+Each suite ELF also runs once per algorithm. The [gate](../bench/fast6/compare.py)
+counts prefixes and permitted rejections by function, checked loop header
+and outcome. Cold rejection jumps keep failed packed admission distinct
+from the scalar remainder after a completed prefix. One-shot breakpoints
+detect forbidden edges and confirm selected scalar and record operations.
+The [timed suites](../bench/fast6/README.md#protocol) run without a debugger.
 
 ### Inlining budgets and measured effect
 

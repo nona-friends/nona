@@ -9,6 +9,8 @@ import {
     nestedMatrix,
     constantBoundProbe,
     constantBoundProbeOutput,
+    packedProbe,
+    packedProbeOutput,
 } from "./helpers/numeric-loop-fixtures.js";
 
 // Register loops (#424, src/backend/x64/register-loops.ts): int32 counters in
@@ -34,6 +36,80 @@ function registerCopy(source: string, fn = "js.fn.0"): string {
         end = rest.search(/\.block\.\d+(\.generic)?:/);
     return end >= 0 ? rest.slice(0, end) : rest;
 }
+
+test("782: numeric default argument joins feed the floating add without a GPR round trip", () => {
+    for (const args of ["i & 7", "i & 7, 2"]) {
+        const source = `
+function target(p) { "use strict"; return 1 + (p === undefined ? 0 : p); }
+let check = 0;
+for (let i = 0; i < 1000; i++) check += target(${args});
+console.log(check, target(), target(-1));`;
+        // Keep the benchmark's global bindings and timing calls: removing
+        // them changes register allocation and can hide the regression.
+        const benchmark = `function target(p0) { "use strict"; return 1 + (p0 === undefined ? 0 : p0); }
+function other(p0) { "use strict"; return 1 + (p0 === undefined ? 0 : p0); }
+const callee = process.env.CALL_TARGET === "other" ? other : target;
+const iterations = 1000000;
+let check = 0;
+const start = performance.now();
+for (let i = 0; i < iterations; i++) check += target(${args});
+const elapsedMs = performance.now() - start;
+console.log(JSON.stringify({ iterations, elapsedMs, check }));`;
+        const body = registerCopy(benchmark, "js.main");
+        assert.match(body, /callbench\.guard\.hit/);
+        assert.doesNotMatch(body, /mov r13, r12[\s\S]*mov r12, r13/);
+        const native = runOnHost(source, { gcStress: true });
+        assert.equal(native.status, 0, native.stderr);
+        assert.equal(native.stdout, runOracle(source).stdout);
+    }
+});
+
+test("782: word loads, exact products and low-word stores stay in GPRs", () => {
+    for (const factor of [3, 11]) {
+        const name = "words" + factor;
+        const body = (scale: number) =>
+            `function remap${factor}(${name}){for(let lane=0;lane<6;lane++)${name}[lane]=(${name}[lane]*${scale}+9)>>>0}`;
+        const fast = registerCopy(body(factor));
+        assert.match(fast, /mov r1[3-5]d, \[r11\+rax\*4\]/);
+        assert.match(fast, /imul r10, r11/);
+        assert.match(fast, /mov \[r11\+rax\*4\], r1[3-5]d/);
+        assert.doesNotMatch(fast, /cvttsd2si|mulsd/);
+        const wide = registerCopy(body(2 ** 27));
+        assert.doesNotMatch(wide, /imul /);
+        assert.match(wide, /mulsd /);
+    }
+});
+
+test("782: a narrowed index also supplies the typed store value", () => {
+    const source = `
+function scatter(a) {
+    for (let i = 0; i < 4; i++) {
+        const k = i * 2;
+        a[k] = k;
+    }
+}
+for (const a of [new Int32Array(8), new Float64Array(8)]) {
+    a.fill(-1);
+    scatter(a);
+    console.log(a.join());
+}`;
+    const expected = runOracle(source).stdout;
+    for (const gcStress of [false, true]) {
+        const run = runOnHost(source, { gcStress });
+        assert.equal(run.status, 0, run.stderr);
+        assert.equal(run.stdout, expected, `gcStress=${gcStress}`);
+    }
+});
+
+test("782: nested typed arithmetic and ordered selections stay in the register copy", () => {
+    const loop = registerCopy(
+        "function project(data){for(let row=0;row<2;row++)for(let col=0;col<3;col++){let p=row*3+col;let y=data[p];if(y<=0)data[p]=y;else data[p]=y*0.5}}",
+    );
+    assert.match(loop, /mulsd xmm[2-4], /);
+    assert.match(loop, /setae al/);
+    assert.match(loop, /and r10, rax/);
+    assert.doesNotMatch(loop, /cmp rax, 0xd\n/);
+});
 
 test("an f64AddChain loop keeps its counter in a register", () => {
     const loop = registerCopy(
@@ -152,10 +228,14 @@ test("720: constant-bound guarded register loops omit receiver, bounds and index
     assert.match(loop, /cmp r12, 8\n/);
     assert.match(loop, /add r12, 1\n/);
     assert.doesNotMatch(loop, /cmp rax, 0xd\n|cmp rax, r9\n|cvttsd2si/);
+    const scalarCases = `
+        function reduceWords(data){for(let u=0;u<4;u++)data[u]=(data[u]*5+7)>>>0}
+        function clip(input){for(let p=0;p<4;p++){const v=input[p];input[p]=v>=1?v:1}}
+    `;
     // Compile the shared emitter for all targets. Execution is runOnHost below
     // and the hosted platform probes, not inferred from successful linking.
     for (const target of supportedNativeTargets) {
-        const result = compile(source, {
+        const result = compile(source + scalarCases + packedProbe, {
             fileName: "/app.js",
             target,
             printAsm: target.endsWith("x64"),
@@ -165,8 +245,25 @@ test("720: constant-bound guarded register loops omit receiver, bounds and index
             `${target}: ${JSON.stringify(result.ok ? [] : result.diagnostics)}`,
         );
         assert.ok(result.image.length > 0);
-        if (target.endsWith("x64"))
+        if (target.endsWith("x64")) {
             assert.match(result.assembly!, /rt\.typedLoopGuard/);
+            const asm = result.assembly!;
+            assert.match(
+                asm,
+                /cpuid[\s\S]*and rcx, 0x1c000000[\s\S]*xgetbv[\s\S]*and rax, 6[\s\S]*cpuid[\s\S]*and rbx, 0x20[\s\S]*vmovdqu/,
+            );
+            assert.match(
+                asm,
+                /vpmulld .*\n.*vpaddd .*\n.*vmovdqu \[r10\], ymm0/,
+            );
+            assert.match(asm, /vpcmpgtd [\s\S]*vpblendvb [\s\S]*add r8, -8/);
+            assert.match(asm, /vcmppd [\s\S]*vpblendvb [\s\S]*add r8, -4/);
+            assert.match(
+                asm,
+                /vmulpd [\s\S]*vaddpd [\s\S]*vzeroupper\n.*cvtsi2sd/,
+            );
+            assert.doesNotMatch(asm, /vfmadd/);
+        }
     }
 });
 
@@ -178,4 +275,104 @@ test("720: portable constant-bound execution probe agrees with Node under GC str
     const result = runOnHost(constantBoundProbe);
     assert.equal(result.status, 0, result.stderr);
     assert.equal(result.stdout, constantBoundProbeOutput);
+});
+
+test("782: reject carry dependencies, inexact products and multiple writes", () => {
+    const result = compile(
+        `
+    function wide(a){for(let i=0;i<32;i++)a[i]=(a[i]*134217729)>>>0}
+    function sum(a){let s=0;for(let i=0;i<32;i++){s+=a[i];a[i]=s}return s}
+    function two(a,b){for(let i=0;i<32;i++){a[i]=a[i]+1;b[i]=a[i]+1}}
+    function carried(a){let x;for(let i=0;i<32;i++){x=a[i];a[i]=x+1}return x}
+    function unused(a,x){for(let i=0;i<a.length;i++){x+1; a[i]=a[i]+1}}
+    `,
+        { fileName: "/app.js", target: "linux-x64", printAsm: true },
+    );
+    assert.ok(result.ok);
+    assert.match(result.assembly!, /rt\.typedLoopGuard/);
+    assert.doesNotMatch(result.assembly!, /ymm\d/);
+});
+
+test("782: packed shift scratch preserves constants across chunks", () => {
+    const source = `
+function shifted(a) {
+    for(let i=0;i<16;i++) a[i]=(a[i]+1+2+3+4+10)>>1;
+}
+const a=new Int32Array(16);
+shifted(a);
+console.log(a.join());
+`;
+    const result = compile(source, {
+        fileName: "/app.js",
+        target: "linux-x64",
+        printAsm: true,
+    });
+    assert.ok(result.ok);
+    assert.match(result.assembly!, /vpsravd/);
+    const run = runOnHost(source, { gcStress: true });
+    assert.equal(run.status, 0, run.stderr);
+    assert.equal(run.stdout, runOracle(source).stdout);
+});
+
+test("782: packed chunks and scalar tails agree with Node under GC stress, including AVX2 disabled", () => {
+    assert.equal(runOracle(packedProbe).stdout, packedProbeOutput);
+    const source =
+        packedProbe +
+        `
+function shift(a,b,n){for(let i=0;i<n;i++)b[i]=a[i]+1}
+function back(a,b){for(let i=15;i>=0;i--)b[i]=a[i]^17}
+function offset(a,b){for(let i=0;i<9;i++)b[i]=(a[i+1]*3-4)|0}
+function wide(a){for(let i=0;i<17;i++)a[i]=(a[i]*134217729)>>>0}
+function unused(a,x){for(let i=0;i<a.length;i++){x+1; a[i]=a[i]+1}}
+for (const x of [1n, Symbol("key"), 2]) {
+    const a = new Int32Array(8);
+    try { unused(a,x); } catch(e) { console.log(e.name); }
+    console.log(a.join());
+}
+// Five temporaries precede the constants. Hoisted broadcasts must not
+// overlap any temporary, even one already dead at the first constant.
+function deep(a){for(let i=0;i<17;i++)a[i]=(a[i]+(a[i]+(a[i]+(a[i]+a[i])))+1+2+3+4)|0}
+const many=new Int32Array(17);
+many.fill(3);
+deep(many);
+console.log(many.join());
+const buffer=new Int32Array(19);
+for(const n of [0,1,7,8,9,16,17,17.5,21])console.log(mix(buffer,n), buffer.join());
+const low=buffer.subarray(0,16),high=buffer.subarray(1,17);
+shift(low,high,16);
+console.log(buffer.join());
+back(high,low);
+console.log(buffer.join());
+back(low,low);
+offset(words,high);
+console.log(buffer.join());
+wide(words);
+console.log(words.join());
+const small=new Uint8Array(9);
+mix(small,9);
+console.log(small.join());
+const z=new Float64Array([1,-0,Infinity,-Infinity,NaN,0,1,2,3]);
+shift(z,z,9);
+console.log(z.join());
+`;
+    const expected = runOracle(source).stdout;
+    const saved = process.env.NONA_AVX2;
+    try {
+        for (const setting of ["auto", "off"]) {
+            process.env.NONA_AVX2 = setting;
+            const run = runOnHost(source, { gcStress: true });
+            assert.equal(run.status, 0, run.stderr);
+            assert.equal(run.stdout, expected);
+        }
+        const result = compile(packedProbe, {
+            fileName: "/app.js",
+            target: "win32-x64",
+            printAsm: true,
+        });
+        assert.ok(result.ok);
+        assert.doesNotMatch(result.assembly!, /cpuid|xgetbv|ymm\d|vzeroupper/);
+    } finally {
+        if (saved === undefined) delete process.env.NONA_AVX2;
+        else process.env.NONA_AVX2 = saved;
+    }
 });

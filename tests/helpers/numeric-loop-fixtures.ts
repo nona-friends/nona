@@ -38,3 +38,45 @@ try{sum4(new BigInt64Array([1n,2n,3n,4n]))}catch(e){console.log(e.name)}
 `;
 export const constantBoundProbeOutput =
     "30 30 NaN\n10 NaN 0 24\n5,6,7,8,9\ntrue\nTypeError\n";
+
+// The row is invariant for one inner invocation. Both directions have
+// non-unit strides, and the last visited counter may miss the bound.
+export const affineRows = `
+function rows(a,n){
+    let s=0;
+    for(let row=0;row<n;row++)
+        for(let i=3;i>=0;i-=2)s+=a[row*4+i];
+    return s;
+}
+function walk(a,b,n){
+    for(let i=0;i<n;i+=2)b[i+1]=a[i]+1;
+}
+function reverse(a){
+    let s=0;
+    for(let i=1;i<a.length-1;i++)s+=a[i-1]+a[i+1];
+    return s;
+}
+`;
+
+export const packedProbe = `
+function mix(a,n){let i=0;for(;i<n;i++)a[i]=(a[i]*5+7)>>>0;return i}
+function floorValues(a,b){for(let i=10;i>=0;i--){const v=a[i];b[i]=v>=0?v:1}}
+function combine(a,b){for(let i=0;i<a.length;i++)a[i]=b[i]*0.5+a[i]}
+const words=new Uint32Array([0xffffffff,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16]);
+console.log(mix(words,17),words.join());
+const input=[-2,1,2,3,4,-1,0,-0,8,9,10];
+const ints=new Int32Array(input);
+floorValues(ints,ints);
+console.log(ints.join());
+const a=new Float64Array(input), b=new Float64Array(11);
+a[4]=NaN;
+floorValues(a,b);
+console.log(b.join(),Object.is(b[7],-0));
+combine(b,a);
+console.log(b.join());
+`;
+export const packedProbeOutput =
+    "17 2,12,17,22,27,32,37,42,47,52,57,62,67,72,77,82,87\n" +
+    "1,1,2,3,4,1,0,0,8,9,10\n" +
+    "1,1,2,3,1,1,0,0,8,9,10 true\n" +
+    "0,1.5,3,4.5,NaN,0.5,0,0,12,13.5,15\n";

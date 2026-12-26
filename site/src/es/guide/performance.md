@@ -8,6 +8,8 @@ The [hosted GC comparison protocol and dated evidence record](https://github.com
 Esta página es una traducción de la página en inglés [Performance](/guide/performance), generada a partir de [`PERFORMANCE.md`](https://github.com/40oleg/nona/blob/main/PERFORMANCE.md). La versión en inglés es la de referencia y puede ser más reciente. `node bench/run.mjs` reproduce las mediciones.
 :::
 
+La [prueba en Linux x64](https://github.com/nona-friends/nona/issues/782) compara Nona nativo con Rust y C++ en 50 algoritmos. Cada mediana debe respetar ambos límites de 1,5×. Los resultados de CI siguen pendientes.
+
 ::: tip
 La comparación con C++ optimizado (aritmética, llamadas y cadenas UTF-16; 2026-10-20) está en [docs/perf-cpp.md](https://github.com/40oleg/nona/blob/main/docs/perf-cpp.md) (en inglés).
 :::

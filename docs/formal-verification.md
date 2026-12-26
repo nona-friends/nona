@@ -112,7 +112,7 @@ for [#660](https://github.com/40oleg/nona/issues/660). Its statements live in
 `Nona.Numeric` and are imported by the normal library and transitive audit.
 The production specification is
 [`integer-ops.ts`](../src/backend/x64/integer-ops.ts), with Number type checks
-and literal selection in [`operations.ts`](../src/backend/x64/operations.ts).
+and literal selection in [`primitive-ops.ts`](../src/backend/x64/primitive-ops.ts).
 This correspondence is a source-level argument supported by native regressions;
 the TypeScript emitter and target encoders have not been proved in Lean.
 
@@ -699,6 +699,38 @@ final update; `byte_span` includes the whole element and nonzero offset.
 2^32−1; `negative_zero_index` reuses `Numeric.integerValue` to preserve the
 separate signed-zero distinction. Both `Nona.lean` and `Audit.lean` import the
 module, and the audit names every statement.
+
+For [affine versioning](architecture.md#affine-typed-array-loops-782),
+`tested_index` still applies to the direct ascending case. Its nonnegative
+index and upper-bound premises cannot be assumed for a signed affine
+expression. The new guard establishes the element bound separately for
+each endpoint before applying the view invariant used by `byte_span`.
+`unit_step_int32` remains restricted to its original step. The model does
+not prove interval propagation, last-iteration rounding for either direction,
+or the same-index exception for overlapping byte spans. The #782 cases in
+[`typed-array-bce.test.ts`](../tests/typed-array-bce.test.ts) exercise those
+production decisions, including overlapping and adjacent subviews, directly.
+
+The [heap-path guard](architecture.md#heap-paths-and-fixed-width-string-keys-782)
+uses the same `byte_span` premises for an inclusive envelope. The affine
+tile coefficient uses a singleton span. Neither the parent recurrence nor
+its shift bounds follow from `unit_step_int32`. No Lean statement changes.
+Callback and pushed-record projection, packed string comparison, two-base
+indices, guarded dynamic strides, multi-output tiles and ordered vector
+reductions rely on [production regressions](../tests/mixed-kernels.test.ts)
+and are outside the checked model.
+
+The [scalar extension](architecture.md#guarded-scalar-arithmetic-and-selection-782)
+retains the premises and conclusions of `tested_index`, `byte_span` and
+`unit_step_int32`. In particular, `negative_zero_index` permits −0 as a
+key only. The numeric admission and remainder theorems do not justify
+replacing a Number payload by zero or truncating a product before a shift.
+The narrower receiver guard and the repeated Number analysis supply the
+purity premise used by `ProductionMoves` for arithmetic. The model does
+not prove that premise, the new integer intervals, the conversion of a
+diamond to `selectNumber`, or register allocation. See the [Number facts](../tests/ir-number-facts.test.ts),
+[range and selection cases](../tests/guarded-scalars.test.ts) and
+[emission checks](../tests/register-loops.test.ts) for production evidence.
 
 These statements do not establish that the TypeScript recognizer proves their
 preconditions. Header-definition dominance, binary64-to-scaled-integer

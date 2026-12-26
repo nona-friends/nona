@@ -22,6 +22,14 @@ import {
     solveForwardMust,
     stepNumbers,
 } from "./numbers.js";
+import {
+    isInt32,
+    exactInterval,
+    type IntegerInterval,
+    matchCounter,
+    matchStep,
+    testedEntries,
+} from "./loop-analysis.js";
 import { naturalLoops } from "./typed-loops.js";
 
 /**
@@ -132,21 +140,7 @@ const suspendKinds = new Set<Operation["kind"]>([
     "generatorInitialSuspend",
 ]);
 
-const isInt32 = (value: unknown): value is number =>
-    typeof value === "number" &&
-    Number.isInteger(value) &&
-    value >= int32Min &&
-    value <= int32Max &&
-    !Object.is(value, -0);
-
 type Comparison = InductionVariableIR["operator"];
-const flipped: Record<Comparison, Comparison> = {
-    "<": ">",
-    "<=": ">=",
-    ">": "<",
-    ">=": "<=",
-};
-
 /** Removes the facts of an earlier run (inlining optimizes a function again). */
 function strip(fn: FunctionIR): FunctionIR {
     let changed = false;
@@ -226,26 +220,6 @@ function inductionShape(
 ): Candidate | undefined {
     if (header === fn.blocks[0]!.id || handlerTargets.has(header))
         return undefined;
-    const head = byId.get(header)!,
-        t = head.terminator;
-    if (
-        t.kind !== "branch" ||
-        t.yes === t.no ||
-        !blocks.has(t.yes) ||
-        blocks.has(t.no)
-    )
-        return undefined;
-    const ops = head.operations;
-    let at = -1;
-    for (let k = ops.length - 1; k >= 0 && at < 0; k--)
-        if (definitions(ops[k]!).includes(t.condition)) at = k;
-    const compare = ops[at];
-    if (
-        compare?.kind !== "binary" ||
-        !(compare.operator in flipped) ||
-        compare.left === compare.right
-    )
-        return undefined;
     const loopDefs = new Map<number, Operation[]>();
     for (const id of blocks)
         for (const op of byId.get(id)!.operations)
@@ -253,33 +227,11 @@ function inductionShape(
                 if (!loopDefs.has(d)) loopDefs.set(d, []);
                 loopDefs.get(d)!.push(op);
             }
-    const changes = (slot: number) => loopDefs.has(slot);
-    let slot: number, bound: number, operator: Comparison;
-    if (changes(compare.left) && !changes(compare.right)) {
-        slot = compare.left;
-        bound = compare.right;
-        operator = compare.operator as Comparison;
-    } else if (changes(compare.right) && !changes(compare.left)) {
-        slot = compare.right;
-        bound = compare.left;
-        operator = flipped[compare.operator as Comparison];
-    } else {
-        // The bound may be a temporary the header sets to a constant.
-        const headerConstant = (s: number) =>
-            ops
-                .slice(0, at)
-                .some((op) => op.kind === "constant" && op.dest === s);
-        if (headerConstant(compare.right) && !headerConstant(compare.left)) {
-            slot = compare.left;
-            bound = compare.right;
-            operator = compare.operator as Comparison;
-        } else if (headerConstant(compare.left)) {
-            slot = compare.right;
-            bound = compare.left;
-            operator = flipped[compare.operator as Comparison];
-        } else return undefined;
-    }
-    if (ops.some((op) => definitions(op).includes(slot))) return undefined;
+    const head = byId.get(header)!;
+    const test = matchCounter(head, blocks, loopDefs);
+    if (!test) return undefined;
+    const { slot, bound, operator, at, body } = test,
+        ops = head.operations;
     // The bound: unchanged in the loop, or one constant set in the header.
     let boundValue: number | undefined;
     const boundDefs = loopDefs.get(bound);
@@ -306,65 +258,15 @@ function inductionShape(
     const steps: Step[] = [];
     let largest = 0;
     for (const op of loopDefs.get(slot)!) {
-        let delta: number | undefined,
-            constant = -1;
-        if (op.kind === "unary" && op.argument === slot && op.dest === slot)
-            delta =
-                op.operator === "increment"
-                    ? 1
-                    : op.operator === "decrement"
-                      ? -1
-                      : undefined;
-        else if (
-            op.kind === "binary" &&
-            op.dest === slot &&
-            (op.operator === "+" || op.operator === "-")
-        ) {
-            constant =
-                op.left === slot
-                    ? op.right
-                    : op.operator === "+" && op.right === slot
-                      ? op.left
-                      : -1;
-            const value =
-                constant >= 0 && constant !== slot
-                    ? constantSlot(fn, constant, allDefs)
-                    : undefined;
-            if (isInt32(value)) delta = op.operator === "+" ? value : -value;
-        }
-        if (delta === undefined || (delta > 0 && !up) || (delta < 0 && up))
-            return undefined;
+        const step = matchStep(op, slot, (s) => constantSlot(fn, s, allDefs));
+        if (!step) return undefined;
+        const { delta, constant } = step;
+        if ((delta > 0 && !up) || (delta < 0 && up)) return undefined;
         largest = Math.max(largest, Math.abs(delta));
         steps.push({ op, constant });
     }
     // Every step is taken where the comparison held, i unchanged since.
-    const checkedIn = new Map<number, boolean>();
-    for (const id of blocks) checkedIn.set(id, id !== header);
-    for (let changed = true; changed;) {
-        changed = false;
-        const clear = (target: number) => {
-            if (blocks.has(target) && checkedIn.get(target)) {
-                checkedIn.set(target, false);
-                changed = true;
-            }
-        };
-        for (const id of blocks) {
-            const block = byId.get(id)!;
-            let checked = id !== header && checkedIn.get(id)!;
-            for (const op of block.operations) {
-                if (op.kind === "pushHandler") clear(op.target);
-                if (definitions(op).includes(slot)) checked = false;
-            }
-            if (block.exceptionTarget !== undefined)
-                clear(block.exceptionTarget);
-            for (const target of terminatorTargets(block.terminator))
-                if (
-                    target !== header &&
-                    !(id === header ? target === t.yes : checked)
-                )
-                    clear(target);
-        }
-    }
+    const checkedIn = testedEntries(byId, blocks, header, body, slot);
     for (const id of blocks) {
         let checked = checkedIn.get(id)!;
         for (const op of byId.get(id)!.operations) {
@@ -585,6 +487,17 @@ export function annotateRepresentations(input: FunctionIR): FunctionIR {
 
     // Unboxed slots per loop.
     const representations: LoopRepresentationIR[] = [];
+    const guardedHeaders = new Set<number>();
+    for (const { operations, terminator: t } of fn.blocks) {
+        const last = operations.at(-1);
+        if (
+            t.kind === "branch" &&
+            last?.kind === "call" &&
+            last.target === "rt.typedLoopGuard" &&
+            last.dest === t.condition
+        )
+            guardedHeaders.add(t.yes);
+    }
     if (loops.length) {
         const liveness = analyzeLiveness(fn),
             floor = liveFloor(fn);
@@ -625,7 +538,16 @@ export function annotateRepresentations(input: FunctionIR): FunctionIR {
                 if (induction.some((x) => x.int32 && x.slot === u.slot))
                     u.int32 = true;
             if (!induction.length && !facts.unboxed.length) continue;
+            const views = integerRanges(
+                loopBlocks,
+                facts.unboxed,
+                int32[h]!,
+                int32Results,
+                uint32Results,
+                guardedHeaders.has(header),
+            );
             representations.push({
+                ...(views.length ? { integerViews: views } : {}),
                 header,
                 blocks: loopBlocks.map((b) => b.id),
                 induction,
@@ -639,6 +561,100 @@ export function annotateRepresentations(input: FunctionIR): FunctionIR {
         ...(representations.length ? { representations } : {}),
         blocks: marked,
     };
+}
+
+/** Propagate only closed, exact intervals. A loop-carried bitwise result
+ * also needs an int32 entry proof. Cyclic arithmetic and unknown operands
+ * simply stay doubles. Use the same endpoint checks as affine indices,
+ * additionally excluding negative zero (observable for Number results). */
+function integerRanges(
+    blocks: BlockIR[],
+    slots: UnboxedSlotIR[],
+    entry: ReadonlySet<number>,
+    signed: ReadonlySet<Operation>,
+    unsigned: ReadonlySet<Operation>,
+    guarded: boolean,
+) {
+    const defs = new Map<number, Operation[]>();
+    let bits = false;
+    for (const block of blocks)
+        for (const op of block.operations) {
+            bits ||= signed.has(op) || unsigned.has(op);
+            for (const d of definitions(op)) {
+                if (!defs.has(d)) defs.set(d, []);
+                defs.get(d)!.push(op);
+            }
+        }
+    // Prefer the general double copy for floating-point loops. A bitwise
+    // consumer makes a second, integer-only specialization worthwhile.
+    const views = new Set<number>();
+    if (guarded && bits)
+        for (const block of blocks)
+            for (const op of block.operations)
+                if (
+                    op.kind === "property" &&
+                    op.unchecked &&
+                    op.typedAccess &&
+                    !defs.has(op.object)
+                )
+                    views.add(op.object);
+    const ranges = new Map<number, IntegerInterval>();
+    const range = (min: number, max: number) => ({ min, max });
+    const int = range(int32Min, int32Max);
+    const transfer = (op: Operation) => {
+        if (signed.has(op)) return int;
+        if (unsigned.has(op)) return range(0, 2 ** 32 - 1);
+        if (
+            op.kind === "property" &&
+            op.unchecked &&
+            op.typedAccess &&
+            views.has(op.object)
+        )
+            return range(int32Min, 2 ** 32 - 1);
+        if (
+            op.kind === "constant" &&
+            typeof op.value === "number" &&
+            Number.isSafeInteger(op.value) &&
+            !Object.is(op.value, -0)
+        )
+            return range(op.value, op.value);
+        if (op.kind === "copy") return ranges.get(op.source);
+        if (op.kind !== "binary" || !op.numeric) return;
+        const x = ranges.get(op.left),
+            y = ranges.get(op.right);
+        if (!x || !y) return;
+        if (op.operator === "*") {
+            const zero = (v: IntegerInterval) => v.min <= 0 && v.max >= 0;
+            if ((zero(x) && y.min < 0) || (zero(y) && x.min < 0)) return;
+        }
+        return exactInterval(op.operator, x, y);
+    };
+    for (const u of slots) if (u.int32) ranges.set(u.slot, int);
+    for (let pass = 0; pass < 8; pass++) {
+        let changed = false;
+        for (const u of slots) {
+            if (
+                ranges.has(u.slot) ||
+                !u.written ||
+                (u.liveIn && !entry.has(u.slot))
+            )
+                continue;
+            const sources = defs.get(u.slot)!;
+            const values = sources.map(transfer);
+            if (values.some((v) => !v)) continue;
+            let min = u.liveIn ? int32Min : Infinity,
+                max = u.liveIn ? int32Max : -Infinity;
+            for (const v of values) {
+                min = Math.min(min, v!.min);
+                max = Math.max(max, v!.max);
+            }
+            ranges.set(u.slot, range(min, max));
+            u.integerRange = { min, max };
+            changed = true;
+        }
+        if (!changed) break;
+    }
+    return [...views];
 }
 
 /** The eligible slots of one loop and their escapes (see above). */
@@ -775,6 +791,8 @@ function classify(
     eligible: ReadonlySet<number>,
 ): { kind: UnboxedEscapeIR["kind"]; box: boolean } | undefined {
     switch (op.kind) {
+        case "selectNumber":
+            return undefined;
         case "copy":
             return eligible.has(op.dest)
                 ? undefined

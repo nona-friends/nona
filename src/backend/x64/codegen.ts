@@ -1,3 +1,4 @@
+import { recordSites } from "./record-sites.js";
 import { addReadCacheReport } from "./read-cache-report.js";
 import type { ReadCacheOptions } from "../../runtime/read-cache-layout.js";
 import { createAssembler, currentNativeTarget } from "../machine/context.js";
@@ -450,6 +451,7 @@ function generateImage(
         });
         return name;
     };
+    const records = recordSites(module.functions);
     const globalProperties = module.globalProperties ?? [];
     if (!base) {
         preludeFunctions().forEach((fn) => emitFunction(fn));
@@ -546,6 +548,7 @@ function generateImage(
                 scripts: module.scripts,
                 globalProperties,
                 realmCodeTables,
+                records: fn.id.startsWith("js.regexpVm.") ? undefined : records,
                 privateGlobal:
                     path === "nona:internal/gui-elements"
                         ? {

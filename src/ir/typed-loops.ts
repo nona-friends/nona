@@ -6,6 +6,16 @@ import {
     type Operation,
     type Terminator,
 } from "./model.js";
+import {
+    matchCounter,
+    matchStep,
+    counterSnapshots,
+    testedEntries,
+    counterIndex,
+    invariantIndex,
+    transferIndex,
+    type AffineIndex,
+} from "./loop-analysis.js";
 import { definitions } from "./copies.js";
 import {
     analyzeLiveness,
@@ -17,30 +27,22 @@ import {
 /**
  * Loop versioning for typed array loops (#240, part 2). A counted loop
  *
- *     for (let i = start; i < bound; i++) ... a[i] ... b[i] = v ...
+ *     for (let i = start; i < bound; i += step) ... a[row * 8 + i] ...
  *
- * whose body cannot run user code gets a guard on its entry edges: when the
- * receivers are typed arrays over fixed-length, attached, non-shared
- * ArrayBuffers whose `length` is the intrinsic getter, start is an integer
- * Number >= 0 and bound a Number no greater than every receiver's length
- * (bound `a.length` is the first receiver's), control enters a copy of the
- * loop whose element accesses are marked `unchecked` and whose `a.length`
- * reads are marked `typedLength`; otherwise it enters the loop unchanged.
- * In the copy nothing can detach or resize a buffer, change a prototype or
- * reassign a receiver, so every `a[i]` on the true edge of `i < bound` (i not
- * changed since) is an element that exists: the code generator reads and
- * writes it without receiver, attachment or range tests.
+ * can use a checked copy for stable views. Analyze inner loops first, so
+ * enclosing counters can be invariant inputs to each inner guard. Require
+ * the same nonzero signed step everywhere, and prove that the successful
+ * comparison still holds at every step and access. Reconstruct only exact
+ * affine expressions locally or from one predecessor. Heap rises instead
+ * prove a decreasing parent recurrence over the entire guarded view prefix.
+ * The runtime checks entry values,
+ * endpoints and byte spans before any effect. If any test fails control
+ * enters the original header. Receivers are invariant slots or unmodified
+ * script bindings, and bounds can also be header constants or lengths.
  *
- * The analysis is deliberately small. Loops are natural loops (a back edge
- * to a block that dominates its source); the header must end in a branch on
- * `i < bound` into the loop and out of it; i is changed in the loop only by
- * `i++`; receivers and a bound that is not `a.length` are slots the loop does
- * not write, temporaries loaded from script bindings it does not store, or
- * a numeric constant defined once in the header before the comparison;
- * every element access in the loop uses key i. Operations are whitelisted:
+ * Operations are whitelisted:
  * constants, copies, script binding loads and stores, dead-zone markers and
- * checks,
- * the arithmetic, bitwise, comparison and conversion operators that call no
+ * checks, the arithmetic, bitwise, comparison and conversion operators that call no
  * user code on primitives, element reads and writes of the receivers and
  * their `length`. A conversion of an object would call valueOf: the slots
  * and bindings such operands (and stored values) come from must hold
@@ -56,7 +58,7 @@ import {
  */
 
 const maxLoops = 8;
-const maxGuardArguments = 16;
+const maxBaseArguments = 16;
 const maxLoopBlocks = 64;
 const maxLoopOperations = 600;
 const maxFunctionBlocks = 4000;
@@ -102,15 +104,13 @@ type SetPropertyOp = Extract<Operation, { kind: "setProperty" }>;
 const elementGet = (op: Operation): op is PropertyOp =>
     op.kind === "property" &&
     op.operation === "get" &&
-    op.keyName === undefined &&
-    !!op.numericKey;
+    op.keyName === undefined;
 const elementSet = (op: Operation): op is SetPropertyOp =>
     op.kind === "setProperty" &&
     !op.define &&
     op.keyName === undefined &&
     op.literalSlot === undefined &&
-    op.literalElement === undefined &&
-    !!op.numericKey;
+    op.literalElement === undefined;
 const lengthGet = (op: Operation): op is PropertyOp =>
     op.kind === "property" && op.operation === "get" && op.keyName === "length";
 
@@ -207,7 +207,21 @@ type Source = { slot: number } | { global: number };
 type Bound = Source | { constant: number };
 const sourceKey = (s: Source) => ("slot" in s ? "s" + s.slot : "g" + s.global);
 
+interface Access extends AffineIndex {
+    receiver: string;
+    write: boolean;
+}
 interface Plan {
+    original: Set<number>;
+    compound?: BlockIR;
+    heapPath: boolean;
+    delta: number;
+    inclusive: boolean;
+    boundOffset: number;
+    subtractSlot?: number;
+    accesses: Access[];
+    sites: Map<Operation, number>;
+    extended: boolean;
     header: number;
     blocks: Set<number>;
     induction: number;
@@ -219,6 +233,115 @@ interface Plan {
     primitives: Source[];
     unchecked: Set<Operation>;
     renamed: number[];
+}
+
+/** Collapse the nullish diamonds emitted by settledReference for a
+ * straight-line loop of compound element updates. Only the guarded copy
+ * uses this body. Each skipped throw is for an invariant receiver that
+ * must pass the fixed-view test. Its converted key must itself reach a
+ * checked element access, proving the conversion an identity. */
+function compoundBody(
+    byId: ReadonlyMap<number, BlockIR>,
+    blocks: Set<number>,
+    header: number,
+) {
+    const t = byId.get(header)!.terminator;
+    if (t.kind !== "branch" || !blocks.has(t.yes) || blocks.has(t.no)) return;
+    const seen = new Set([header]);
+    const ops: Operation[] = [];
+    const changed = new Set<number>();
+    for (const id of blocks)
+        for (const op of byId.get(id)!.operations)
+            for (const d of definitions(op)) changed.add(d);
+    let id = t.yes;
+    while (id !== header) {
+        if (!blocks.has(id) || seen.has(id)) return;
+        seen.add(id);
+        const block = byId.get(id)!;
+        if (block.exceptionTarget !== undefined) return;
+        const edge = block.terminator;
+        if (edge.kind === "jump") {
+            ops.push(...block.operations);
+            id = edge.target;
+            continue;
+        }
+        if (
+            edge.kind !== "branch" ||
+            !blocks.has(edge.yes) ||
+            seen.has(edge.yes)
+        )
+            return;
+        const check = block.operations.at(-1);
+        const fail = byId.get(edge.yes)!,
+            ok = byId.get(edge.no);
+        const key = ok?.operations[0],
+            read = ok?.operations[1];
+        if (
+            check?.kind !== "unary" ||
+            check.operator !== "isNullish" ||
+            check.dest !== edge.condition ||
+            changed.has(check.argument) ||
+            fail.exceptionTarget !== undefined ||
+            fail.terminator.kind !== "jump" ||
+            fail.terminator.target !== edge.no ||
+            fail.operations[1]?.kind !== "immutableWrite" ||
+            key?.kind !== "unary" ||
+            key.operator !== "propertyKeyIndex" ||
+            read?.kind !== "property" ||
+            read.key !== key.dest ||
+            !elementGet(read)
+        )
+            return;
+        const alias = [...block.operations]
+            .reverse()
+            .find((op) => "dest" in op && op.dest === read.object);
+        if (
+            read.object !== check.argument &&
+            (alias?.kind !== "copy" || alias.source !== check.argument)
+        )
+            return;
+        seen.add(edge.yes);
+        ops.push(...block.operations);
+        id = edge.no;
+    }
+    if (
+        seen.size !== blocks.size ||
+        !ops.some(
+            (op) => op.kind === "unary" && op.operator === "propertyKeyIndex",
+        )
+    )
+        return;
+    const aliases = new Map<number, number>();
+    const normalized: Operation[] = [];
+    for (const [i, op] of ops.entries()) {
+        for (const d of definitions(op)) aliases.delete(d);
+        if (op.kind === "copy" && !changed.has(op.source))
+            aliases.set(op.dest, op.source);
+        if (op.kind === "unary" && op.operator === "propertyKeyIndex") {
+            const read = ops[i + 1];
+            if (
+                read?.kind !== "property" ||
+                !elementGet(read) ||
+                read.key !== op.dest
+            )
+                return;
+            normalized.push({
+                kind: "copy",
+                dest: op.dest,
+                source: op.argument,
+            });
+        } else if (op.kind === "property" || op.kind === "setProperty")
+            normalized.push({
+                ...op,
+                object: aliases.get(op.object) ?? op.object,
+            });
+        else normalized.push(op);
+    }
+    return {
+        id: t.yes,
+        operations: normalized,
+        terminator: { kind: "jump" as const, target: header },
+    };
 }
 
 function analyzeLoop(
@@ -241,6 +364,17 @@ function analyzeLoop(
             blocks.has(block.exceptionTarget)
         )
             return undefined;
+    const original = blocks;
+    const compound = loop.some((b) =>
+        b.operations.some((op) => op.kind === "immutableWrite"),
+    )
+        ? compoundBody(byId, blocks, header)
+        : undefined;
+    if (compound) {
+        blocks = new Set([header, compound.id]);
+        byId = new Map(byId).set(compound.id, compound);
+        loop.splice(0, loop.length, byId.get(header)!, compound);
+    }
     // Every operation of the loop is one of the whitelisted kinds.
     const defs = new Map<number, Operation[]>(),
         stored = new Map<number, number[]>();
@@ -289,59 +423,55 @@ function analyzeLoop(
                 defs.get(d)!.push(op);
             }
         }
-    const head = byId.get(header)!,
-        t = head.terminator;
-    if (
-        !elements ||
-        t.kind !== "branch" ||
-        !blocks.has(t.yes) ||
-        blocks.has(t.no)
-    )
-        return undefined;
-    // (Liveness is computed for the first loop that gets this far.)
+    const head = byId.get(header)!;
+    const test = matchCounter(head, blocks, defs);
+    if (!elements || !test) return;
+    const { slot: induction, operator, bound: testedBound, at, body } = test;
+    const descending = operator === ">" || operator === ">=";
     const liveIn = liveness().get(header)!.liveIn,
         floor = liveFloor(fn);
     const live = (slot: number) => isLive(liveIn, slot, floor);
-    // `i < bound`, the last definition of the condition in the header, with
-    // neither operand changed after it there.
+    const literal = (slot: number) => {
+        const ds = defs.get(slot);
+        if (ds?.length !== 1 || live(slot)) return;
+        const op = ds[0]!;
+        if (op.kind === "constant" && typeof op.value === "number")
+            return op.value;
+    };
     const ops = head.operations;
-    let at = -1;
-    for (let k = ops.length - 1; k >= 0 && at < 0; k--)
-        if (definitions(ops[k]!).includes(t.condition)) at = k;
-    const compare = ops[at];
+    let boundSlot = testedBound,
+        boundOffset = 0;
+    const boundOp = defs.get(boundSlot)?.[0];
+    let subtractSlot: number | undefined;
     if (
-        compare?.kind !== "binary" ||
-        compare.operator !== "<" ||
-        compare.left === compare.right
-    )
-        return undefined;
-    const induction = compare.left,
-        boundSlot = compare.right;
-    if (
-        ops
-            .slice(at + 1)
-            .some((op) =>
-                definitions(op).some((d) => d === induction || d === boundSlot),
+        boundOp?.kind === "binary" &&
+        (boundOp.operator === "-" || boundOp.operator === "+")
+    ) {
+        const amount = literal(boundOp.right);
+        if (
+            defs.get(boundSlot)!.length !== 1 ||
+            live(boundSlot) ||
+            !ops.slice(0, at).includes(boundOp)
+        )
+            return;
+        if (amount === undefined) {
+            // Only read an invariant slot. The guard must never perform
+            // ToNumeric or evaluate a property before the original header.
+            if (
+                operator !== "<" ||
+                boundOp.operator !== "-" ||
+                ops.length !== 2 ||
+                ops[0] !== boundOp ||
+                defs.has(boundOp.left) ||
+                defs.has(boundOp.right)
             )
-    )
-        return undefined;
-    // i changes only by i++ (or i = i + 1).
-    for (const op of defs.get(induction) ?? []) {
-        const one = (slot: number) =>
-            (defs.get(slot) ?? []).length === 1 &&
-            defs.get(slot)![0]!.kind === "constant" &&
-            (defs.get(slot)![0] as { value: unknown }).value === 1 &&
-            !live(slot);
-        if (!(
-            (op.kind === "unary" &&
-                op.operator === "increment" &&
-                op.argument === induction) ||
-            (op.kind === "binary" &&
-                op.operator === "+" &&
-                op.left === induction &&
-                one(op.right))
-        ))
-            return undefined;
+                return;
+            subtractSlot = boundOp.right;
+        } else {
+            if (!Number.isInteger(amount) || Math.abs(amount) > 2 ** 30) return;
+            boundOffset = boundOp.operator === "+" ? amount : -amount;
+        }
+        boundSlot = boundOp.left;
     }
     // A value the loop does not change, as seen from a slot.
     const source = (slot: number): Source | undefined => {
@@ -397,44 +527,95 @@ function analyzeLoop(
     const lengthReceiver = lengthBound
         ? sourceKey(source((boundDefs![0] as PropertyOp).object)!)
         : undefined;
-    // Where `i < bound` holds (a forward must-analysis over the loop).
-    const checkedIn = new Map<number, boolean>(loop.map((b) => [b.id, true]));
-    checkedIn.set(header, false);
-    const blockOut = (block: BlockIR, start: boolean): boolean => {
-        let checked = start;
-        for (const op of block.operations)
-            if (definitions(op).includes(induction)) checked = false;
-        return checked;
-    };
-    for (let changed = true; changed;) {
-        changed = false;
-        for (const block of loop) {
-            const out =
-                block.id === header
-                    ? false
-                    : blockOut(block, checkedIn.get(block.id)!);
-            for (const target of terminatorTargets(block.terminator)) {
-                if (!blocks.has(target) || target === header) continue;
-                const edge =
-                    block.id === header
-                        ? target === t.yes && t.yes !== t.no
-                        : out;
-                if (!edge && checkedIn.get(target)) {
-                    checkedIn.set(target, false);
-                    changed = true;
-                }
-            }
-        }
-    }
+    const checkedIn = testedEntries(byId, blocks, header, body, induction);
+    // A heap walk is a separate induction proof. Never combine its span
+    // with affine descriptors, or mix the parent step with a linear step.
+    const heapPath =
+        operator === ">" &&
+        bound !== undefined &&
+        "constant" in bound &&
+        bound.constant === 0 &&
+        boundOffset === 0 &&
+        defs.get(induction)!.every((op) => op.kind === "copy");
+    if (compound && heapPath) return;
+    const accesses: Access[] = [],
+        sites = new Map<Operation, number>();
+    let delta: number | undefined;
+    let extended = operator !== "<" || boundSlot !== testedBound;
+    // A conditional store may use a row index computed just before the
+    // branch. Carry facts across a single incoming edge only, never a join,
+    // a back edge into the header or a change of the tested counter.
+    const parent = new Map<number, BlockIR | null>();
+    for (const block of loop)
+        for (const id of terminatorTargets(block.terminator))
+            parent.set(id, parent.has(id) ? null : block);
     // Element accesses and length reads; the operands that must be primitives.
     const unchecked = new Set<Operation>(),
         needed = new Set<number>();
     for (const block of loop) {
         let checked = checkedIn.get(block.id)!;
+        const facts = new Map<number, AffineIndex>();
+        const snapshots = counterSnapshots(induction);
+        const get = (slot: number) =>
+            slot === induction
+                ? counterIndex
+                : !defs.has(slot)
+                  ? invariantIndex(slot)
+                  : facts.get(slot);
+        const record = (op: Operation) => {
+            if (!("dest" in op)) return;
+            snapshots.record(op);
+            const index = transferIndex(op, get);
+            if (index) facts.set(op.dest, index);
+            else facts.delete(op.dest);
+        };
+        const pred = parent.get(block.id);
+        if (
+            checked &&
+            pred &&
+            checkedIn.get(pred.id) &&
+            !pred.operations.some((op) => "dest" in op && op.dest === induction)
+        )
+            for (const op of pred.operations) record(op);
         for (const op of block.operations) {
             if (elementGet(op) || elementSet(op)) {
-                if (op.key !== induction || !checked || !receiver(op.object))
-                    return undefined;
+                const index = heapPath ? counterIndex : get(op.key);
+                if (
+                    heapPath &&
+                    op.key !== induction &&
+                    snapshots.get(op.key) !== "parent"
+                )
+                    return;
+                // Tile coefficients can be invariant across the inner
+                // loop. Require a read and validate the one-element span.
+                if (
+                    !checked ||
+                    !index ||
+                    (!index.slope && op.kind === "setProperty") ||
+                    !receiver(op.object)
+                )
+                    return;
+                extended ||= op.key !== induction;
+                const key = sourceKey(source(op.object)!);
+                let descriptor = accesses.findIndex(
+                    (x) =>
+                        x.receiver === key &&
+                        x.slope === index.slope &&
+                        x.offset === index.offset &&
+                        x.factor === index.factor &&
+                        x.invariant === index.invariant &&
+                        x.second === index.second &&
+                        x.sign === index.sign &&
+                        x.strideSlot === index.strideSlot,
+                );
+                if (descriptor < 0) {
+                    descriptor = accesses.length;
+                    if (descriptor >= 12) return;
+                    accesses.push({ ...index, receiver: key, write: false });
+                }
+                if (op.kind === "setProperty")
+                    accesses[descriptor]!.write = true;
+                sites.set(op, descriptor);
                 unchecked.add(op);
                 if (op.kind === "setProperty") needed.add(op.source);
             } else if (lengthGet(op)) {
@@ -445,9 +626,36 @@ function analyzeLoop(
                 needed.add(op.right);
             } else if (op.kind === "unary" && unaryCoercing.has(op.operator))
                 needed.add(op.argument);
-            if (definitions(op).includes(induction)) checked = false;
+            if ("dest" in op) {
+                if (op.dest === induction) {
+                    if (heapPath) {
+                        if (!checked || snapshots.result(op) !== "parent")
+                            return;
+                        delta = -1; // Check every index from start down through zero.
+                        checked = false;
+                        continue;
+                    }
+                    const step =
+                        matchStep(op, induction, literal) ??
+                        (snapshots.result(op) === "next"
+                            ? { delta: 1 }
+                            : undefined);
+                    if (
+                        !checked ||
+                        !step ||
+                        !step.delta ||
+                        (descending ? step.delta > 0 : step.delta < 0) ||
+                        (delta !== undefined && delta !== step.delta)
+                    )
+                        return;
+                    delta = step.delta;
+                    checked = false;
+                } else record(op);
+            }
         }
     }
+    if (delta === undefined) return;
+    extended ||= accesses.length > 1 || receivers.size > 1;
     // Close over copies, binding loads and stores: what a needed slot can
     // come from inside the loop is needed too. Every other definition in the
     // loop yields a primitive.
@@ -485,14 +693,14 @@ function analyzeLoop(
             Number(sourceKey(y) === lengthReceiver) -
             Number(sourceKey(x) === lengthReceiver),
     );
-    if (3 + ordered.length + primitives.length > maxGuardArguments)
+    if (3 + ordered.length + primitives.length > maxBaseArguments)
         return undefined;
     // Temporaries defined and read only inside the loop and not live into
     // its header get their own slots in the copy.
     const inside = new Set<number>(),
         outside = new Set<number>();
     for (const block of fn.blocks) {
-        const into = blocks.has(block.id) ? inside : outside;
+        const into = original.has(block.id) ? inside : outside;
         for (const op of block.operations)
             for (const n of [...definitions(op), ...operationUses(op)])
                 into.add(n);
@@ -503,11 +711,21 @@ function analyzeLoop(
         (n) => n >= fn.localCount && !outside.has(n) && !live(n),
     );
     return {
+        heapPath,
+        original,
+        compound,
         header,
         blocks,
         induction,
         lengthBound,
         bound,
+        boundOffset,
+        ...(subtractSlot !== undefined ? { subtractSlot } : {}),
+        delta,
+        inclusive: heapPath || operator === "<=" || operator === ">=",
+        accesses,
+        sites,
+        extended,
         receivers: ordered,
         primitives,
         unchecked,
@@ -584,7 +802,8 @@ function version(fn: FunctionIR, plan: Plan): FunctionIR {
     const renameSlot = (n: number) => slotMap.get(n) ?? n;
     const cloneTarget = (id: number) => blockMap.get(id) ?? id;
     const clones: BlockIR[] = [];
-    for (const block of fn.blocks) {
+    for (const source of fn.blocks) {
+        const block = plan.compound?.id === source.id ? plan.compound : source;
         if (!plan.blocks.has(block.id)) continue;
         const t = block.terminator;
         clones.push({
@@ -595,9 +814,22 @@ function version(fn: FunctionIR, plan: Plan): FunctionIR {
             operations: block.operations.map((op) => {
                 const renamed = renameOperation(op, renameSlot);
                 if (!plan.unchecked.has(op)) return renamed;
-                return lengthGet(op)
-                    ? ({ ...renamed, typedLength: true } as Operation)
-                    : ({ ...renamed, unchecked: true } as Operation);
+                if (lengthGet(op))
+                    return { ...renamed, typedLength: true } as Operation;
+                const descriptor = plan.sites.get(op)!;
+                const { slope, factor, offset } = plan.accesses[descriptor]!;
+                return {
+                    ...renamed,
+                    numericKey: true,
+                    unchecked: true,
+                    typedAccess: {
+                        descriptor,
+                        slope,
+                        factor,
+                        offset,
+                        ...(plan.heapPath ? { heapPath: true } : {}),
+                    },
+                } as Operation;
             }),
             terminator: retarget(
                 t.kind === "branch"
@@ -609,8 +841,7 @@ function version(fn: FunctionIR, plan: Plan): FunctionIR {
             ),
         });
     }
-    // The guard: rt.typedLoopGuard(header, start, bound, receivers...,
-    // primitives...), header = 16 * receivers + (bound is receivers[0].length).
+    // The argument layout is shared with rt.typedLoopGuard.
     const operations: Operation[] = [],
         materialize = (s: Bound): number => {
             if ("slot" in s) return s.slot;
@@ -622,11 +853,23 @@ function version(fn: FunctionIR, plan: Plan): FunctionIR {
             );
             return dest;
         };
+    const wide = plan.accesses.some(
+        (x) => x.second !== undefined || x.strideSlot !== undefined,
+    );
     const header = slotCount++;
     operations.push({
         kind: "constant",
         dest: header,
-        value: 16 * plan.receivers.length + (plan.lengthBound ? 1 : 0),
+        value:
+            (plan.subtractSlot !== undefined ? 262144 : 0) +
+            (plan.accesses.filter((x) => x.write).length > 1 ? 131072 : 0) +
+            (wide ? 65536 : 0) +
+            16 * plan.receivers.length +
+            (plan.lengthBound ? 1 : 0) +
+            (plan.delta < 0 ? 2 : 0) +
+            (plan.inclusive ? 4 : 0) +
+            (plan.heapPath ? 8 : 0) +
+            (plan.extended ? 256 * plan.accesses.length : 0),
     });
     const receivers = plan.receivers.map(materialize);
     const args = [
@@ -634,8 +877,34 @@ function version(fn: FunctionIR, plan: Plan): FunctionIR {
         plan.induction,
         plan.lengthBound ? receivers[0]! : materialize(plan.bound!),
         ...receivers,
-        ...plan.primitives.map(materialize),
     ];
+    if (plan.extended) {
+        const constant = (constant: number) => materialize({ constant });
+        args.push(
+            constant(Math.abs(plan.delta)),
+            plan.subtractSlot ?? constant(plan.boundOffset),
+        );
+        for (const x of plan.accesses) {
+            const receiver = plan.receivers.findIndex(
+                (r) => sourceKey(r) === x.receiver,
+            );
+            args.push(
+                receivers[receiver]!,
+                constant(x.strideSlot !== undefined ? 0x7fffffff : x.slope),
+                constant(x.offset),
+                x.invariant ?? constant(0),
+                constant(x.factor),
+                constant(Number(x.write)),
+            );
+            if (wide)
+                args.push(
+                    x.second ?? constant(0),
+                    constant(x.sign ?? 0),
+                    x.strideSlot ?? constant(0),
+                );
+        }
+    }
+    args.push(...plan.primitives.map(materialize));
     const passed = slotCount++;
     operations.push({
         kind: "call",
@@ -643,13 +912,27 @@ function version(fn: FunctionIR, plan: Plan): FunctionIR {
         target: "rt.typedLoopGuard",
         arguments: args,
     });
+    // Only the successful guard proves both inputs are invariant
+    // primitive Numbers. Leave repeated coercions in the fallback.
+    let fastEntry = blockMap.get(plan.header)!;
+    if (plan.subtractSlot !== undefined) {
+        const head = clones.find((block) => block.id === fastEntry)!;
+        const [difference, ...rest] = head.operations;
+        head.operations = rest;
+        clones.unshift({
+            id: nextBlock++,
+            operations: [difference!],
+            terminator: { kind: "jump", target: fastEntry },
+        });
+        fastEntry = clones[0]!.id;
+    }
     const guardBlock: BlockIR = {
         id: guard,
         operations,
         terminator: {
             kind: "branch",
             condition: passed,
-            yes: blockMap.get(plan.header)!,
+            yes: fastEntry,
             no: plan.header,
         },
     };
@@ -658,7 +941,7 @@ function version(fn: FunctionIR, plan: Plan): FunctionIR {
     for (const block of fn.blocks) {
         if (block.id === plan.header) blocks.push(guardBlock, ...clones);
         blocks.push(
-            plan.blocks.has(block.id)
+            plan.original.has(block.id)
                 ? block
                 : { ...block, terminator: retarget(block.terminator, entry) },
         );
@@ -677,6 +960,9 @@ export function versionTypedLoops(fn: FunctionIR): FunctionIR {
     if (
         fn.id.startsWith("js.regexpVm.") ||
         fn.generator ||
+        fn.blocks.some((b) =>
+            b.operations.some((op) => op.kind === "newArguments"),
+        ) ||
         fn.blocks.length > maxFunctionBlocks
     )
         return fn;
@@ -704,6 +990,14 @@ export function versionTypedLoops(fn: FunctionIR): FunctionIR {
         )
             continue;
         tried.add(t.yes);
+        const entry = fn.blocks.find((b) => b.id === t.yes);
+        if (
+            entry?.terminator.kind === "jump" &&
+            entry.operations.length === 1 &&
+            entry.operations[0]?.kind === "binary" &&
+            entry.operations[0].operator === "-"
+        )
+            tried.add(entry.terminator.target);
         tried.add(t.no);
         existing++;
     }

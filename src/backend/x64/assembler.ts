@@ -2,6 +2,9 @@ import {
     checkedRel32,
     little,
     regCode,
+    vex256,
+    packedOpcodes,
+    type Ymm,
     type Reg,
     type Xmm,
     type Mem,
@@ -73,6 +76,7 @@ const unlisted = new Set([
     "listInstructions",
 ]);
 export class Assembler {
+    readonly scaledIndex: boolean = true;
     /** Diagnostic-only producer ID; absent in ordinary builds. */
     allocationProfileSite?: () => number;
     private bytes: number[] = [];
@@ -200,10 +204,11 @@ export class Assembler {
     private instruction(
         op: number[],
         r: number,
-        rm: Reg | Xmm | Mem,
+        rm: Reg | Xmm | Ymm | Mem,
         w = true,
         prefix: number[] = [],
         forceRex = false,
+        vex?: { map: number; left?: Ymm; prefix?: number },
     ): void {
         let b = 0;
         let tail: number[] = [];
@@ -220,14 +225,30 @@ export class Assembler {
             checkedRel32(d);
             const mod =
                 d === 0 && (b & 7) !== 5 ? 0 : d >= -128 && d <= 127 ? 1 : 2;
-            tail = [(mod << 6) | ((r & 7) << 3) | (b & 7)];
-            if ((b & 7) === 4) tail.push(0x24);
+            const scale = rm.raxScale;
+            tail = [(mod << 6) | ((r & 7) << 3) | (scale ? 4 : b & 7)];
+            if (scale) {
+                // SIB index 000 selects RAX. REX.B extends the base.
+                const shift =
+                    scale === 8 ? 3 : scale === 4 ? 2 : scale === 2 ? 1 : 0;
+                tail.push((shift << 6) | (b & 7));
+            } else if ((b & 7) === 4) tail.push(0x24);
             if (mod === 1) tail.push(...little(d, 1));
             if (mod === 2) tail.push(...little(d, 4));
         }
         this.emit(prefix);
         const rex = 0x40 | (w ? 8 : 0) | ((r >> 3) << 2) | (b >> 3);
-        if (rex !== 0x40 || forceRex) this.emit([rex]);
+        if (vex)
+            this.emit(
+                vex256(
+                    vex.map,
+                    r,
+                    b,
+                    vex.left ? regCode(vex.left) : 0,
+                    vex.prefix,
+                ),
+            );
+        else if (rex !== 0x40 || forceRex) this.emit([rex]);
         this.emit(op);
         const start = this.offset;
         this.emit(tail);
@@ -570,6 +591,81 @@ export class Assembler {
     movqFromXmm(d: Reg, s: Xmm): void {
         this.instruction([0x0f, 0x7e], regCode(s), d, true, [0x66]);
     }
+    cpuid(): void {
+        this.emit([0x0f, 0xa2]);
+    }
+    xgetbv(): void {
+        this.emit([0x0f, 0x01, 0xd0]);
+    }
+    vzeroupper(): void {
+        this.emit([0xc5, 0xf8, 0x77]);
+    }
+    vcvtdq2pd(dst: Ymm, src: Mem): void {
+        this.instruction([0xe6], regCode(dst), src, false, [], false, {
+            map: 1,
+            prefix: 2,
+        });
+    }
+    vmovdqu(dst: Ymm | Mem, src: Ymm | Mem): void {
+        if (typeof dst === "string" && typeof src !== "string")
+            this.instruction([0x6f], regCode(dst), src, false, [], false, {
+                map: 1,
+                prefix: 2,
+            });
+        else if (typeof dst !== "string" && typeof src === "string")
+            this.instruction([0x7f], regCode(src), dst, false, [], false, {
+                map: 1,
+                prefix: 2,
+            });
+        else throw Error("Expected one vector and one memory operand");
+    }
+    // VEX.128.66.0F.W1 6E /r, always from RAX.
+    vmovq(dst: Xmm, src: "rax"): void {
+        const d = regCode(dst);
+        this.emit([
+            0xc4,
+            d < 8 ? 0xe1 : 0x61,
+            0xf9,
+            0x6e,
+            0xc0 | ((d & 7) << 3) | regCode(src),
+        ]);
+    }
+    vpbroadcastd(dst: Ymm, src: Xmm): void {
+        this.instruction([0x58], regCode(dst), src, false, [], false, {
+            map: 2,
+        });
+    }
+    vpbroadcastq(dst: Ymm, src: Xmm): void {
+        this.instruction([0x59], regCode(dst), src, false, [], false, {
+            map: 2,
+        });
+    }
+    packed(
+        op: keyof typeof packedOpcodes,
+        dst: Ymm,
+        left: Ymm,
+        right: Ymm,
+    ): void {
+        const [map, code] = packedOpcodes[op];
+        this.instruction([code], regCode(dst), right, false, [], false, {
+            map,
+            left,
+        });
+    }
+    vcmppd(dst: Ymm, left: Ymm, right: Ymm, predicate: 17 | 18): void {
+        this.instruction([0xc2], regCode(dst), right, false, [], false, {
+            map: 1,
+            left,
+        });
+        this.emit([predicate]);
+    }
+    vpblendvb(dst: Ymm, left: Ymm, right: Ymm, mask: Ymm): void {
+        this.instruction([0x4c], regCode(dst), right, false, [], false, {
+            map: 3,
+            left,
+        });
+        this.emit([regCode(mask) << 4]);
+    }
     // 128-bit vector operations (SSE2, the x86-64 baseline; NEON on ARM64,
     // see Arm64Assembler). They are defined by their effect, not by one x64
     // instruction, so that the runtime can use them on both machines:
@@ -617,6 +713,14 @@ export class Assembler {
     }
     readonly vectorMaskBitsPerByte: number = 1;
     readonly vectorMaskAll: bigint = 0xffffn;
+    /** Eight proven ASCII u16 lanes to one unsigned lexical key, first
+     * character most significant. Clobbers the source vector. */
+    packAscii8(dst: Reg, src: Xmm): void {
+        this.instruction([0x0f, 0x67], regCode(src), src, false, [0x66]); // packuswb
+        this.movqFromXmm(dst, src);
+        const d = regCode(dst);
+        this.emit([0x48 | (d >> 3), 0x0f, 0xc8 + (d & 7)]); // bswap
+    }
     /** d = the index of the lowest set bit of s, which must not be zero (bsf; flags are undefined). */
     bitScanForward(d: Reg, s: Reg): void {
         this.instruction([0x0f, 0xbc], regCode(d), s, true);

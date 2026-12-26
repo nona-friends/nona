@@ -8,6 +8,8 @@ The [hosted GC comparison protocol and dated evidence record](https://github.com
 यह पेज अंग्रेज़ी पेज [Performance](/guide/performance) का अनुवाद है, जो [`PERFORMANCE.md`](https://github.com/40oleg/nona/blob/main/PERFORMANCE.md) से बनता है। अंग्रेज़ी संस्करण ही प्रामाणिक है और उसमें नई जानकारी हो सकती है। `node bench/run.mjs` माप दोबारा तैयार करता है।
 :::
 
+[Linux x64 की जाँच](https://github.com/nona-friends/nona/issues/782) में 50 एल्गोरिदम पर नेटिव Nona की तुलना Rust और C++ से होती है। हर एल्गोरिदम के लिए समय की माध्यिका दोनों की अलग-अलग माध्यिकाओं के 1.5 गुना से अधिक नहीं होनी चाहिए। CI के नतीजे अभी उपलब्ध नहीं हैं।
+
 ::: tip
 अनुकूलित C++ से तुलना (अंकगणित, फ़ंक्शन कॉल और UTF-16 स्ट्रिंग; 2026-10-20) [docs/perf-cpp.md](https://github.com/40oleg/nona/blob/main/docs/perf-cpp.md) में है (अंग्रेज़ी में)।
 :::

@@ -1,4 +1,61 @@
-# SIMD in the runtime
+# SIMD in native Nona
+
+## Automatic vectorization of typed loops
+
+The shipping compiler can emit a packed prefix for a guarded register loop
+([#782](https://github.com/nona-friends/nona/issues/782)). This path uses
+the native assembler. It needs no C++ compiler, external generator or
+runtime library. The separate [Fast 6 experiment](../bench/fast6/README.md)
+uses a different backend. Its timings do not establish production speed.
+
+For example, compile the following function with `nona build --print-asm`
+for an x64 target. Look for `vpmulld` and `vpaddd` between unaligned
+`vmovdqu` accesses and `vzeroupper` before the scalar loop.
+
+```js
+function remap(words, n) {
+    for (let i = 0; i < n; i++) words[i] = (words[i] * 5 + 7) >>> 0;
+}
+```
+
+The compiler chooses instructions by target and IR. The executable checks
+for basic CPUID leaf 7, XSAVE, OSXSAVE and AVX in leaf 1, both XMM and YMM
+state in XCR0 via XGETBV, then AVX2 in leaf 7 subleaf 0. The site caches
+success or failure. Missing features leave the scalar copy in control.
+Set `NONA_AVX2=off` **when compiling** to omit the probe and packed code.
+ARM64 uses the existing scalar loop emitter. Baseline runtime SIMD remains
+available independently on both architectures.
+
+| Data                       | Lanes | Packed operations                                                                                                  |
+| -------------------------- | ----: | ------------------------------------------------------------------------------------------------------------------ |
+| Int32Array and Uint32Array |     8 | Exact addition, subtraction and multiplication, bitwise AND, OR and XOR, shifts by zero modulo 32, low-word stores |
+| Int32Array                 |     8 | Signed comparisons of signed-range operands and bitwise selection                                                  |
+| Float64Array               |     4 | Addition, subtraction, multiplication, division, ordered comparisons and bitwise selection                         |
+
+All views must match the chosen lane width and category. Integer arithmetic
+must stay exact as a JavaScript Number at every intermediate, even before
+a bitwise conversion. Low-word wrapping is safe only for the supported
+consumers. Double operations retain the source expression tree without
+contraction or reassociation. An unordered comparison picks the false arm.
+Selections preserve the chosen bits, including signed zero.
+
+An additional widening path reads four signed Int32 values using
+`vcvtdq2pd` for double arithmetic, Float64 stores or ordered sums.
+Multi-output loops stage all results before storing. Reductions use
+scalar additions in source order after computing contributions in parallel.
+Word kernels also support arithmetic right shift by a constant.
+
+Only complete chunks run. A descending chunk begins in memory at the lowest
+index of that chunk. Each stream advances by 32 bytes per chunk
+(16 for widening loads) in traversal order. Zero or
+short trips and residual lanes use the original scalar test. The
+[planner and guard requirements](architecture.md#packed-loop-prefixes-782)
+exclude dependent stores, other reductions, unsupported strides and mixed
+layouts, shared or resizable storage and observable side effects.
+See the [machine tests](../tests/simd.test.ts), [native and cross-target
+checks](../tests/register-loops.test.ts) and [hosted probes](../tests/probes/platform-probes.ts).
+
+## Runtime measurement report
 
 This is the measurement report of [#253](https://github.com/40oleg/nona/issues/253). It records where the runtime's time goes on benchmarks and real programs and which routines 128-bit vector instructions would speed up. It ends with the plan the implementation follows. Numbers are executed instructions unless a line says otherwise.
 
@@ -158,7 +215,7 @@ Step 5 adds `src/runtime/typed-array-kernels.ts`:
 - `arrayBufferCopy` (behind `slice`) copies with `rt.copyBytes` instead of a byte loop, keeping the byte order the specification gives overlapping ranges, and `set` from a typed array of the same type in another buffer is one such copy.
 - On ARM64, `rep movsb` (and so every `rt.copyBytes`) copies 16 bytes per step through `v31` unless the target lies less than 16 bytes after the source.
 
-`17_typed_arrays.js` (`--scale 0.01`) went from 354,145,899 to 66,478,685 instructions (−81%); most of what is left is the program filling its arrays. Wall time (`SCALE=1`, native x64, Node.js 22 in brackets): fill 68 → 5–9 ms (9), copies 850–1070 → 17–26 ms (22), searches 1290–1430 → 33–48 ms (66). The element-wise loops of the benchmark are compiled code and unchanged; vectorizing such loops is a compiler change (only element-wise operations, no reordered floating-point sums) left for later.
+`17_typed_arrays.js` (`--scale 0.01`) went from 354,145,899 to 66,478,685 instructions (−81%); most of what is left is the program filling its arrays. Wall time (`SCALE=1`, native x64, Node.js 22 in brackets): fill 68 → 5–9 ms (9), copies 850–1070 → 17–26 ms (22), searches 1290–1430 → 33–48 ms (66). These historical measurements predate automatic vectorization of compiled loops.
 
 The test262 directories `built-ins/TypedArray/prototype/{copyWithin,fill,includes,indexOf,lastIndexOf,set,slice}` pass on Linux x64.
 

@@ -1,6 +1,12 @@
+import {
+    emitRecordPush,
+    emitProjection,
+    type recordSites,
+} from "./record-sites.js";
 import { appendReadCache } from "./read-cache-report.js";
 import type { ReadCacheOptions } from "../../runtime/read-cache-layout.js";
 import { createAssembler } from "../machine/context.js";
+import { emitPackedPrefix } from "./packed-loops.js";
 import {
     HandlerLayout as H,
     preservedGp,
@@ -18,6 +24,8 @@ import {
 } from "../../runtime/shapes.js";
 import {
     emitLiteralStore,
+    checkWordView,
+    emitWordElement,
     emitTypedElementGet,
     emitTypedElementSet,
     emitTypedLength,
@@ -27,11 +35,8 @@ import {
 import { planRegisterLoops, type RegisterLoop } from "./register-loops.js";
 import { emitNewObject } from "./literals.js";
 import { ElementsLayout } from "../../runtime/array-elements.js";
-import {
-    integerRemainder,
-    maskableDivisor,
-    toInt32Operand,
-} from "./integer-ops.js";
+import { exactIntegerBinary, toInt32Operand } from "./integer-ops.js";
+import { primitiveOperations } from "./primitive-ops.js";
 import { emitSwitchTable } from "./switch-table.js";
 import { emitFastSite, type SiteFrame } from "./method-sites.js";
 import { emitNameCheck } from "./name-checks.js";
@@ -160,6 +165,7 @@ const deadMoves = new Set<string>([
 
 /** What a function's code needs from the image being generated (generateImage in codegen.ts). */
 export interface EmitContext {
+    records?: ReturnType<typeof recordSites>;
     fragments: NamedFragment[];
     /** The .rdata string record of a literal. */
     literal: (value: string) => string;
@@ -215,8 +221,12 @@ export function emitFunction(context: EmitContext, fn: FunctionIR): void {
     for (const block of fn.blocks)
         for (const op of block.operations)
             if (op.kind === "newObject" && op.keys && !op.array) {
-                const site = "ls." + fragments.length,
-                    L = LiteralSiteLayout,
+                const record = context.records?.producers.get(op),
+                    site = record?.site ?? "ls." + fragments.length;
+                literalSites.set(op.dest, site);
+                if (record?.emitted) continue;
+                if (record) record.emitted = true;
+                const L = LiteralSiteLayout,
                     bytes = new Uint8Array(L.keys + 8 * op.keys.length),
                     view = new DataView(bytes.buffer);
                 view.setBigUint64(L.count, BigInt(op.keys.length), true);
@@ -224,7 +234,8 @@ export function emitFunction(context: EmitContext, fn: FunctionIR): void {
                     L.capacity,
                     BigInt(
                         Math.min(
-                            Math.max(op.slots ?? 0, emptyLiteralCapacity),
+                            record?.keys.length ??
+                                Math.max(op.slots ?? 0, emptyLiteralCapacity),
                             maxInlineCapacity,
                         ),
                     ),
@@ -243,7 +254,6 @@ export function emitFunction(context: EmitContext, fn: FunctionIR): void {
                         addend: 0,
                     })),
                 });
-                literalSites.set(op.dest, site);
             }
     // Array literals created with their element table (#48), by the slot of
     // the array (defined only by its newObject).
@@ -389,6 +399,24 @@ export function emitFunction(context: EmitContext, fn: FunctionIR): void {
             ? { rip: c, addend: 8 }
             : stack(valueBase + 16 * location(n) + 8);
     };
+    const {
+        knownArithmetic,
+        knownRelation,
+        setNumber,
+        setBoolean,
+        emitPrimitiveBinary,
+        comparand,
+        constantEquality,
+        testConstant,
+    } = primitiveOperations({
+        a,
+        functionId: fn.id,
+        constants,
+        staticConstant,
+        stringConstant,
+        value,
+        payload,
+    });
     // A rope (strings.ts) in a frame slot becomes its flat string before an
     // operation that may read its units: the tag test is inline, the heap
     // kind test and the call out of line. Constants are flat; proven Number
@@ -408,6 +436,7 @@ export function emitFunction(context: EmitContext, fn: FunctionIR): void {
             case "nullishDestructure":
             case "generatorInitialSuspend":
             case "isFunctionCode":
+            case "selectNumber":
                 return true;
             case "binary":
                 return (
@@ -486,169 +515,6 @@ export function emitFunction(context: EmitContext, fn: FunctionIR): void {
             a.jmp(flat);
         });
     };
-    const setNumber = (dest: number) => {
-        a.storesd(payload(dest), "xmm0");
-        a.mov("rax", 3);
-        a.store(value(dest), "rax");
-    };
-    const setBoolean = (dest: number) => {
-        a.store(payload(dest), "rax");
-        a.mov("rax", 2);
-        a.store(value(dest), "rax");
-    };
-    // Number operands are the common case of every arithmetic and relational
-    // operator, and the runtime's generic path (ToPrimitive, ToNumeric,
-    // BigInt dispatch, string comparison) costs a call plus several hundred
-    // instructions to reach the same addsd. Test both tags inline and run
-    // the SSE instruction in place; anything else falls through to the call.
-    // Returns the label the caller places after the generic call, or undefined
-    // when the operator has no inline form.
-    const emitNumberBinary = (
-        dest: number,
-        operator: string,
-        left: number,
-        right: number,
-    ): { slow: string; done: string } | undefined => {
-        // As for proven Numbers (below).
-        const arithmetic = knownArithmetic,
-            relation = knownRelation;
-        const bitwise = ["&", "|", "^", "<<", ">>", ">>>"];
-        if (
-            !(operator in arithmetic) &&
-            !(operator in relation) &&
-            !bitwise.includes(operator) &&
-            operator !== "%"
-        )
-            return undefined;
-        const slow = a.unique("generic"),
-            done = a.unique("fastDone");
-        a.load("rax", value(left));
-        a.cmp("rax", 3);
-        a.jcc("ne", slow);
-        a.load("rax", value(right));
-        a.cmp("rax", 3);
-        a.jcc("ne", slow);
-        if (operator in arithmetic) {
-            a.movsd("xmm0", payload(left));
-            a[arithmetic[operator]!]("xmm0", payload(right));
-            setNumber(dest);
-        } else if (operator in relation) {
-            // ucomisd sets the parity flag for unordered (NaN) operands, where
-            // every relation but != is false.
-            const negated = operator === "!=" || operator === "!==",
-                holds = a.unique("holds"),
-                store = a.unique("store");
-            a.movsd("xmm0", payload(left));
-            a.ucomisd("xmm0", payload(right));
-            a.mov("rax", 0);
-            a.jcc("p", store);
-            a.jcc(relation[operator]!, holds);
-            a.jmp(store);
-            a.label(holds);
-            a.mov("rax", 1);
-            a.label(store);
-            if (negated) a.xor("rax", 1);
-            setBoolean(dest);
-        } else if (operator === "%") {
-            const mask =
-                staticConstant(right) !== undefined
-                    ? maskableDivisor(constants.get(right))
-                    : undefined;
-            integerRemainder(a, payload(left), mask ?? payload(right), slow);
-            setNumber(dest);
-        } else {
-            // ToInt32 inline for integral operands in the int64 range (#402);
-            // fractions, NaN, ±Infinity and larger values take the runtime.
-            toInt32Operand(a, payload(left), "r10", slow);
-            toInt32Operand(a, payload(right), "rcx", slow);
-            switch (operator) {
-                case "&":
-                    a.and("r10", "rcx");
-                    break;
-                case "|":
-                    a.or("r10", "rcx");
-                    break;
-                case "^":
-                    a.xor("r10", "rcx");
-                    break;
-                case "<<":
-                    a.and("rcx", 31);
-                    a.shl("r10", "cl");
-                    break;
-                case ">>":
-                    a.movsxd("r10", "r10");
-                    a.and("rcx", 31);
-                    a.sar("r10", "cl");
-                    break;
-                case ">>>":
-                    a.and("rcx", 31);
-                    a.mov("r11", 0xffffffff);
-                    a.and("r10", "r11");
-                    a.shr("r10", "cl");
-                    break;
-            }
-            // The result is the low 32 bits as an int32; for >>> it is the
-            // zero-extended uint32.
-            if (operator === ">>>") a.cvtsi2sd("xmm0", "r10");
-            else a.cvtsi2sd32("xmm0", "r10");
-            setNumber(dest);
-        }
-        a.jmp(done);
-        return { slow, done };
-    };
-    // x === c where c is a static undefined, null, Boolean or Number constant
-    // (#146): a tag test (and a payload test for Booleans, ucomisd for
-    // Numbers: NaN equals nothing, -0 equals 0) instead of rt.strictEquals.
-    // testConstant jumps to `differ` unless the value equals the constant.
-    const comparand = (
-        left: number,
-        right: number,
-    ): { other: number; k: number } | undefined => {
-        const known = (n: number) =>
-            staticConstant(n) !== undefined &&
-            (constants.get(n) === null ||
-                ["undefined", "boolean", "number"].includes(
-                    typeof constants.get(n),
-                ));
-        return known(right)
-            ? { other: left, k: right }
-            : known(left)
-              ? { other: right, k: left }
-              : undefined;
-    };
-    // Calls nothing and reads only the tag of a string (so a rope stays one).
-    const constantEquality = (op: Operation) =>
-        op.kind === "binary" &&
-        (op.operator === "===" || op.operator === "!==") &&
-        !!comparand(op.left, op.right);
-    const testConstant = (
-        { other, k }: { other: number; k: number },
-        differ: string,
-    ) => {
-        const v = constants.get(k),
-            tag =
-                v === undefined
-                    ? 0
-                    : v === null
-                      ? 1
-                      : typeof v === "boolean"
-                        ? 2
-                        : 3;
-        a.load("r10", value(other));
-        a.cmp("r10", tag);
-        a.jcc("ne", differ);
-        if (tag === 2) {
-            a.load("r10", payload(other));
-            a.test("r10", "r10");
-            a.jcc(v ? "e" : "ne", differ);
-        }
-        if (tag === 3) {
-            a.movsd("xmm0", payload(other));
-            a.ucomisd("xmm0", payload(k));
-            a.jcc("p", differ);
-            a.jcc("ne", differ);
-        }
-    };
     // Jumps to differ unless callee is a function object running code
     // `target` (the test of a direct call); keeps R11.
     const testFunctionCode = (
@@ -669,21 +535,6 @@ export function emitFunction(context: EmitContext, fn: FunctionIR): void {
         a.cmp("rax", "r10");
         a.jcc("ne", differ);
         a.label(trace.replace(".guard$", ".guard.hit$"));
-    };
-    // Operands proven Numbers by src/ir/numbers.ts: no tag checks, no runtime fallback.
-    const knownArithmetic: Record<
-        string,
-        "addsd" | "subsd" | "mulsd" | "divsd"
-    > = { "+": "addsd", "-": "subsd", "*": "mulsd", "/": "divsd" };
-    const knownRelation: Record<string, Condition> = {
-        "<": "b",
-        "<=": "be",
-        ">": "a",
-        ">=": "ae",
-        "==": "e",
-        "===": "e",
-        "!=": "e",
-        "!==": "e",
     };
     const inverse: Partial<Record<Condition, Condition>> = {
         b: "ae",
@@ -718,6 +569,24 @@ export function emitFunction(context: EmitContext, fn: FunctionIR): void {
         if (integer) a.cvttsd2si(integer, "xmm0");
         else if (double) a.movsd(double, "xmm0");
         else setNumber(dest);
+    };
+    // Compare in the direction for which unordered is false. Select
+    // payload bits, never multiply an unchosen NaN or zero by a mask.
+    const selectNumber = (op: Extract<Operation, { kind: "selectNumber" }>) => {
+        const reverse = op.operator.startsWith("<");
+        numberInto("xmm0", reverse ? op.right : op.left);
+        a.ucomisd("xmm0", numberOperand(reverse ? op.left : op.right, "xmm1"));
+        a.setCondition(op.operator.length === 1 ? "a" : "ae");
+        a.neg("rax");
+        numberInto("xmm0", op.yes);
+        numberInto("xmm1", op.no);
+        a.movqFromXmm("r10", "xmm0");
+        a.movqFromXmm("r11", "xmm1");
+        a.xor("r10", "r11");
+        a.and("r10", "rax");
+        a.xor("r10", "r11");
+        a.movqToXmm("xmm0", "r10");
+        setNumberDest(op.dest);
     };
     const emitKnownNumberBinary = (
         dest: number,
@@ -1018,7 +887,12 @@ export function emitFunction(context: EmitContext, fn: FunctionIR): void {
     // arithmetic, comparisons and updates on proven Numbers, cannot run a
     // collection or user code.
     const inline = (op: Operation): boolean => {
-        if (movesOnly.has(op.kind) || constantEquality(op)) return true;
+        if (
+            movesOnly.has(op.kind) ||
+            constantEquality(op) ||
+            op.kind === "selectNumber"
+        )
+            return true;
         if (op.kind === "property" && op.typedLength) return true;
         if (
             op.kind === "binary" &&
@@ -1081,7 +955,7 @@ export function emitFunction(context: EmitContext, fn: FunctionIR): void {
                         copy: "register",
                         loop,
                     });
-                if (loop.checks.length)
+                if (loop.checks.length || loop.integerViews.size)
                     for (const id of loop.blocks)
                         emissions.push({
                             block: byId.get(id)!,
@@ -1148,6 +1022,8 @@ export function emitFunction(context: EmitContext, fn: FunctionIR): void {
         const generic = fn.id + ".block." + loop.header + ".generic",
             into = liveness.get(loop.header)!.liveIn;
         a.label(fn.id + ".block." + loop.header);
+        for (const object of loop.integerViews)
+            checkWordView(a, payload(object), generic);
         for (const c of loop.checks) {
             a.load("rax", value(c.slot));
             a.cmp("rax", 3);
@@ -1166,6 +1042,16 @@ export function emitFunction(context: EmitContext, fn: FunctionIR): void {
                 a.jcc("l", generic);
             }
         }
+        if (loop.packed)
+            emitPackedPrefix(
+                a,
+                fragments,
+                loop,
+                loop.packed,
+                payload,
+                (offset) => stack(argsBase + offset),
+                pushCold,
+            );
         saveRegisters(loop);
         for (const [n, reg] of loop.bounds) {
             a.movsd("xmm0", payload(n));
@@ -1320,6 +1206,36 @@ export function emitFunction(context: EmitContext, fn: FunctionIR): void {
     ): RegisterForm | undefined => {
         const loop = region!;
         switch (op.kind) {
+            case "property":
+            case "setProperty": {
+                if (
+                    !op.unchecked ||
+                    !op.typedAccess ||
+                    !typedElementSite(fn.id, op) ||
+                    (held(op.key) && !intReg(op.key))
+                )
+                    return;
+                const slot = op.kind === "property" ? op.dest : op.source;
+                const word = intReg(slot);
+                if (word && loop.integerViews.has(op.object)) {
+                    emitWordElement(sites, op, word);
+                    return "done";
+                }
+                const fp = xmmReg(slot);
+                if (!fp) return;
+                // The cold call spills the original operands, reloads live
+                // doubles and then picks up the result from its frame slot.
+                if (
+                    op.kind === "property"
+                        ? emitTypedElementGet(sites, fn.id, op, fp)
+                        : emitTypedElementSet(sites, fn.id, op, fp)
+                )
+                    return "done";
+                return;
+            }
+            case "selectNumber":
+                selectNumber(op);
+                return "done";
             case "copy": {
                 const si = intReg(op.source),
                     sd = xmmReg(op.source),
@@ -1399,6 +1315,14 @@ export function emitFunction(context: EmitContext, fn: FunctionIR): void {
                     ) {
                         if (di !== source) a.mov(di, source);
                         if (delta) a.add(di, delta);
+                        return "done";
+                    }
+                }
+                if (di && op.numeric && ["+", "-", "*"].includes(op.operator)) {
+                    const left = intReg(op.left) ?? staticInt32(op.left);
+                    const right = intReg(op.right) ?? staticInt32(op.right);
+                    if (left !== undefined && right !== undefined) {
+                        exactIntegerBinary(a, di, op.operator, left, right);
                         return "done";
                     }
                 }
@@ -1554,14 +1478,22 @@ export function emitFunction(context: EmitContext, fn: FunctionIR): void {
                     }
                     continue;
                 }
+                // operationUses deduplicates slots. Only omit an index
+                // whose value the frame path needs in no other role.
                 const key =
-                    typedElementSite(fn.id, op) && region.integers.has(op.key)
+                    typedElementSite(fn.id, op) &&
+                    region.integers.has(op.key) &&
+                    op.object !== op.key &&
+                    (op.kind !== "setProperty" || op.source !== op.key)
                         ? op.key
                         : -1;
                 writeBack(operationUses(op).filter((n) => n !== key));
                 reloads = destinations(op).filter(held);
             }
             switch (op.kind) {
+                case "selectNumber":
+                    selectNumber(op);
+                    break;
                 case "globalObject":
                     copy(value(op.dest), { rip: "rt.globalValue" });
                     break;
@@ -2242,6 +2174,12 @@ export function emitFunction(context: EmitContext, fn: FunctionIR): void {
                         callSite,
                         fragments,
                     };
+                    const record = context.records?.producers.get(op);
+                    if (record) {
+                        emitRecordPush(frame, op, record);
+                        break;
+                    }
+
                     if (emitStringIndexSite(frame, op)) break;
                     if (emitFastSite(frame, op)) break;
                     if (!op.direct) {
@@ -2380,7 +2318,12 @@ export function emitFunction(context: EmitContext, fn: FunctionIR): void {
                     failIf(a, "ne", "rt.throwTypeError");
                     break;
                 case "newObject":
-                    emitNewObject(frame, op, literalSites.get(op.dest));
+                    emitNewObject(
+                        frame,
+                        op,
+                        literalSites.get(op.dest),
+                        context.records?.producers.get(op)?.keys.length,
+                    );
                     break;
                 case "forInKeys":
                     pointer("rcx", op.dest);
@@ -2444,11 +2387,26 @@ export function emitFunction(context: EmitContext, fn: FunctionIR): void {
                             index,
                             op,
                         );
-                        a.lea("r9", { rip: cache });
-                        // Source-site identity in the optional ELF symbol map;
-                        // a label emits no bytes and needs no runtime counter.
-                        a.label(a.unique("callbench.lookup." + op.keyName));
-                        a.call(op.method ? "rt.icMethod" : "rt.icGet");
+                        const fallback = () => {
+                            a.lea("r9", { rip: cache });
+                            // Source-site identity in the optional ELF symbol map;
+                            // a label emits no bytes and needs no runtime counter.
+                            a.label(a.unique("callbench.lookup." + op.keyName));
+                            a.call(op.method ? "rt.icMethod" : "rt.icGet");
+                        };
+                        const field =
+                            !op.method &&
+                            !options.propertyCache?.diagnostics &&
+                            context.records?.fields.get(op.keyName);
+                        if (field)
+                            emitProjection(
+                                frame,
+                                op.object,
+                                op.dest,
+                                field,
+                                fallback,
+                            );
+                        else fallback();
                         break;
                     }
                     // `'name' in object`: a per-site cache for shaped receivers (has-cache.ts).
@@ -2804,7 +2762,7 @@ export function emitFunction(context: EmitContext, fn: FunctionIR): void {
                         }
                         break;
                     }
-                    const fast = emitNumberBinary(
+                    const fast = emitPrimitiveBinary(
                         op.dest,
                         op.operator,
                         op.left,

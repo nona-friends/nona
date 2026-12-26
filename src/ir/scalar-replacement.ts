@@ -119,6 +119,33 @@ function supported(op: NewObject): boolean {
     );
 }
 
+/** A map callback may return a fresh record directly to a proven consumer.
+ * Keep only fully initialized own data fields. The caller proves the value
+ * types, absence of aliases and all uses in the consuming callback. */
+export function recordProjection(
+    block: BlockIR,
+): Map<string, number> | undefined {
+    const op = block.operations.at(-1);
+    if (
+        op?.kind !== "newObject" ||
+        op.array ||
+        !op.literal ||
+        !op.keys ||
+        !op.keys.length ||
+        op.keys.length > maxElements ||
+        op.keys.length !== op.literal.values.length ||
+        block.terminator.kind !== "return" ||
+        block.terminator.value !== op.dest
+    )
+        return;
+    const fields = new Map<string, number>();
+    for (const [i, key] of op.keys.entries()) {
+        if (key === "__proto__" || fields.has(key)) return;
+        fields.set(key, op.literal.values[i]!);
+    }
+    return fields;
+}
+
 /** Read-only, opt-in inventory of a particular IR snapshot. Uses the production
  * eligibility checks; it neither rewrites IR nor changes compilation options.
  * A site with no rejections qualifies on this snapshot (it may have become
