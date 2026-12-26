@@ -244,8 +244,11 @@ match-bound buffers, and `captureBounds` the assigned capture slots (two per
 group, including unmatched sentinels; unused slots 0/1 excluded). Pike per-thread
 array copies and copied slots have separate counters. `publicResults` counts
 successful public match arrays, not internal match records or auxiliary objects;
-`indexPairs` counts actual allocated pairs, including the existing separate named
-pairs. Pair identity (#742) and cache churn (#744) remain separate work.
+`indexPairs` counts actual allocated pairs: one for the full match and one
+for each participating capture when `d` is enabled. Named entries reuse their
+numbered pair (#742), including the scalar digit-capture path. Unmatched captures
+and results without `d` allocate no capture index pairs. Cache churn (#744)
+remains separate work.
 
 The candidate also records `digitSearches`, `digitHits` and
 `captureBuffersSaved`. Eligible public calls increment the last counter instead
