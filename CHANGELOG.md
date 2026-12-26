@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Add sequential HTTP application benchmarks across Nona, Node.js, Bun and Deno, with complete response validation, latency distributions, resource observations, failure-preserving artifacts and hosted PostgreSQL measurements ([#728](https://github.com/nona-friends/nona/issues/728)).
+
 - Preserve resizable buffer metadata, fixed and tracking view graphs, shared
   wrapper identity and transfer ordering in `structuredClone`. Respect getter-driven
   property deletion and replacement, reject proxies without invoking traps, and

@@ -830,3 +830,132 @@ bounded startup sampling is always labelled and cannot establish full-run surviv
 - Peak RSS is only available on Linux, where it is read from `/usr/bin/time` (GNU time).
 - Nona executables cannot run under valgrind (the frame prologue probes the pages of a large frame before moving RSP); `profile` uses QEMU for Nona and callgrind for Node.js.
 - Deno cannot import lodash's CommonJS `lodash.js` (no default export without a `"type"` in its package.json): the lodash rows have no Deno column.
+
+## HTTP application workloads (#728)
+
+For a hosted application-only run, dispatch `release-benchmark` on the measured
+branch with `application_only=true`. The default remains the complete release
+protocol. Both modes retain raw evidence even when a workload fails. Application
+mode uses PostgreSQL, all four runtimes and 13 routes at concurrency 1/16/64,
+with a separate two-second warm-up and five three-second measured repeats.
+The artifact is named `release-benchmark-<commit>-<attempt>` (90-day retention).
+Record its run URL and exact source commit when publishing results; do not
+substitute local smoke measurements for hosted evidence.
+
+For #728, hosted validation and results publication remain blocking review
+requirements. The [first hosted attempt](http/evidence/2026-12-20-hosted-failed/README.md)
+retains three Nona PostgreSQL startup failures. The coordinator must push the
+corrected selected branch, then dispatch the workflow on that branch (this does
+not prepare or publish a release):
+
+```sh
+gh workflow run release-benchmark.yml --repo nona-friends/nona --ref nona/issue-728 -f application_only=true
+```
+
+Record the pushed commit before dispatch and verify the completed run's `headSha`
+and the artifact's `source-sha.txt` and application report `source` all match it.
+Download the retained artifact and review `http-application/report.json`,
+`http-application/report.md`, raw samples and process logs. Account for all 156
+cells, including errors, unsupported workloads, incomplete responses and cleanup
+failures; a successful dispatch alone is not completed validation. Publish the
+measured table, exact runtime versions, source SHA and durable run/artifact link
+in `PERFORMANCE.md`. Keep #728 unresolved until that evidence is reviewed and
+published. If the run fails, retain its evidence and fix the cause before
+repeating on the new pushed commit; do not present smoke timings as a substitute.
+
+The Nona build command leaves entry format detection to the CLI: `.mjs` is an ES
+module and `.cjs` receives the CommonJS wrapper. Do not force `--module` on the
+PostgreSQL entry. After building and installing the pinned driver, hosted runs
+enable `NONA_HTTP_APPLICATION_NATIVE=1` for the focused native startup regression
+in `tests/http-application.test.mjs`. That test deliberately uses an unavailable
+database and retains the complete HTTP 500 response. A separate PostgreSQL query
+preflight then validates the real route with one short warm-up and one short
+sample before the full matrix. Its report and logs are retained separately under
+`http-application-postgres-preflight`; they are smoke evidence, never part of
+the five measured repeats. A preflight failure prevents the full matrix, fails
+validation and still uploads the regression/preflight evidence.
+
+Timer drift reads include an overdue interval even before its callback executes,
+then reset both the maximum and time boundary. A stall belongs to the interval
+being read, rather than leaking into the next measurement. This coarse metric
+does not provide allocation counts or GC pause attribution.
+
+The application suite is separate from the existing protocol microbenchmarks:
+
+```sh
+npm run build
+npm ci --ignore-scripts --prefix tests/fixtures/postgres
+# Use a disposable PostgreSQL 17.6 instance on 127.0.0.1:5432:
+# database/user nona, password nona-test-only, SSL disabled.
+APP_POSTGRES=1 APP_OUT=work/http-application-release node bench/http/application-run.mjs
+```
+
+Run from the repository root. Outputs must use a fresh directory: reusing a
+report directory is rejected so raw runs cannot silently accumulate. The release
+workflow provisions PostgreSQL and runs all four runtimes sequentially, with the
+server and client pinned to different CPUs. It records five measured repeats of
+three seconds after a two-second warm-up for each runtime/workload/concurrency
+cell (1, 16, 64). A fresh server process starts per cell. PostgreSQL uses a bounded
+four-connection pool and the same pinned `pg` driver on every runtime, with a
+constant typed query returning one row; it measures driver/query overhead, not
+storage throughput or a realistic database dataset. All non-database routes use
+identical `node:http` implementations. No alternate runtime-specific fast server
+API is substituted.
+
+There are 256 deterministic camera events, half active, with Unicode labels.
+`precomputed`, `serialize` and `generic` return identical JSON bytes. `serialize`
+keeps `res.end(JSON.stringify(events))` adjacent to exercise Nona's intrinsic
+UTF-8 lowering; `generic` materializes the string in a separate statement.
+`parse` reparses and filters; `transform` allocates new objects. `slice` and
+capturing `regexp` extract identical identifiers from the same paths. `url`
+parses a fixed query. `file` asynchronously reads the entire fixture on each
+request; `promises` reads it twice concurrently with `Promise.all`. `mixed`
+combines a file read, parse/filter, RegExp extraction, allocation and serialization.
+File reads are warm-cache OS reads; there is no cache eviction or disk-I/O claim.
+
+The driver validates status, JSON content type and complete response bytes before
+and after every warm-up and measured repeat, outside timing. It drains complete
+bodies during timing and counts status errors, truncated responses and timeouts.
+A failed preflight prevents measurement; a failed postflight invalidates the
+repeat. Successful requests' latencies are retained individually, including
+P50/P95/P99/P99.9; errors are counted separately, with the first 20 error details
+per repeat. RPS counts complete successful responses over actual elapsed time,
+including the drain of in-flight requests. This is a closed-loop Node HTTP client;
+coordinated omission and client saturation limit interpretation, especially at low
+concurrency. Tail values are observations, never correctness thresholds.
+
+`report.json` retains all cells, runtime versions, build logs, source identity,
+dirty state, SHA-256 source/expected-response hashes, response validation results,
+process exit and cleanup failures. `samples.jsonl` additionally retains every
+successful request latency and mismatched pre/post response bytes as base64.
+Child stdout/stderr are separate logs. Failures and unavailable runtimes/workloads
+remain visible; any unsuccessful or unsupported cell makes the command exit 1.
+`report.md` shows median, min–max and IQR across successful measured repeats only,
+with successful/expected counts so partial results cannot masquerade as complete.
+Warm-up samples remain in raw evidence but never enter these summaries.
+
+Linux server CPU is measured from `/proc/PID/stat` user+system time, as a percentage
+of one CPU during the request sample. RSS is `/proc/PID/status` lifetime `VmHWM`,
+including startup and warm-up; it is not a per-repeat allocation count. Other OSes
+mark both unavailable. Event-loop delay is coarse maximum drift of a 20ms server
+timer, reset before each repeat and read after it. It is not an event-loop
+histogram. Allocation/GC pause data are currently unavailable; do not infer a GC
+cause from throughput or timer drift alone. Correlate with separately collected
+allocation/pause profiles when available, preserving their configuration and raw
+evidence alongside these artifacts.
+
+For a short correctness smoke (not performance evidence):
+
+```sh
+APP_RUNTIMES=node APP_ROUTES=static,serialize,generic,slice,regexp,file \
+APP_CONCURRENCY=1 APP_RUNS=1 APP_SECONDS=0.05 APP_WARMUP=0.03 \
+APP_OUT=work/http-application-smoke node bench/http/application-run.mjs
+node --test --test-concurrency=1 tests/http-application.test.mjs
+```
+
+Supported configuration variables: `APP_RUNTIMES`, `APP_ROUTES`,
+`APP_CONCURRENCY` (comma-separated), `APP_RUNS`, `APP_SECONDS`, `APP_WARMUP`,
+`APP_OUT`, `APP_POSTGRES=1`, and optional Linux `SERVER_CPU`.
+Full release runs stay hosted. Publish their generated table in PERFORMANCE.md
+with the exact measured commit, versions, host description and workflow artifact
+link; preserve failed cells rather than substituting smoke numbers.

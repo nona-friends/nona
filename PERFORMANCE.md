@@ -333,6 +333,51 @@ node: v26.9.0; nona: 117b305; generator: wrk; server on CPU 0, client on CPU 1; 
 | upload16k | 69.9k (65.6k–76.3k)             | 82.4k (80.4k–82.4k)          | ×1.18       | 10.26 / 3.29        | 196 / 20            |
 | big64k    | 38.8k (38.0k–40.3k)             | 63.0k (62.6k–63.1k)          | ×1.62       | 8.17 / 4.73         | 160 / 20            |
 
+## HTTP application suite: implementation smoke (2026-12-20)
+
+Issue [#728](https://github.com/nona-friends/nona/issues/728) adds the
+[application protocol](bench/README.md#http-application-workloads-728).
+The four-runtime Linux/PostgreSQL comparison is **incomplete**. Hosted
+[run 50647226660](https://github.com/nona-friends/nona/actions/runs/50647226660)
+measured `e6093734205ff1fa3048e6e448ebc8f40db77d99`: 153 of 156 cells completed,
+but all three Nona PostgreSQL cells exited before readiness. The
+[failure receipt and retained artifact](bench/http/evidence/2026-12-20-hosted-failed/README.md)
+record the source, versions, protocol and review. The benchmark's forced module
+flag bypassed its CommonJS entry wrapper; the corrected invocation passes the
+native startup regression locally. The coordinator must push the corrected source
+and dispatch `release-benchmark` with `application_only=true` before this section
+can publish a complete measured comparison. These local smoke results do not
+replace hosted measurements or the release results below.
+
+A short Windows x64 correctness smoke on the shared owner's machine used Node.js
+v26.9.0 and Nona 0.38.0 from base `9446dc5ebfe888dfe67a9a26fe319f6454679c32`
+plus the uncommitted benchmark implementation (exact source hashes and dirty state
+are retained in the report). CPU: AMD Ryzen 9 9950X3D 16-Core Processor .
+All 12 non-database workloads passed byte/status/content-type checks at concurrency
+1 and 2, with one 30ms warm-up and two 50ms measured repeats per cell (48 cells).
+Median req/s at concurrency 1, shown only to demonstrate the reporting pipeline:
+
+| Workload    | Node.js |  Nona |
+| ----------- | ------: | ----: |
+| precomputed |    4792 | 10701 |
+| serialize   |    7367 |  7759 |
+| generic     |    7422 |  7154 |
+| parse       |    6022 |  6311 |
+| slice       |   12821 | 10873 |
+| regexp      |    8798 |  1003 |
+| file        |    2728 |  2602 |
+| mixed       |    2829 |  1321 |
+
+These intervals are too short to assess throughput rankings, variability or tail
+latency. Windows RSS/CPU are unavailable; Bun, Deno and PostgreSQL were not run.
+All per-repeat percentiles, variability, coarse timer drift and individual request
+latencies remain in the compressed [report](bench/http/evidence/2026-12-20-windows-smoke/report.json.gz)
+and [raw samples](bench/http/evidence/2026-12-20-windows-smoke/samples.jsonl.gz).
+The hosted workflow now measures all 156 runtime/workload/concurrency cells and
+retains failed/unsupported cells, raw observations and process logs. Publish its
+generated table here after a complete corrected-source run; the failed hosted
+attempt and this implementation smoke do not establish acceptance.
+
 ## Current release (v0.38.0) against Node.js, Deno and Bun
 
 _Superseded by [the v0.39.0 measurements](#current-release-v0390-against-nodejs-deno-and-bun)._
