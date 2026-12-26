@@ -48,14 +48,91 @@ setTimeout(function(){
 }, 600);
 `));
 
-test("timer argument validation and elapsed time", () =>
-    expectOracle(`
+const elapsedNumber = /-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?/;
+const timerOutput = new RegExp(
+    `^(true\\ntrue\\nelapsed )(${elapsedNumber.source}) (${elapsedNumber.source})(\\n)$`,
+);
+
+function parseTimerOutput(stdout: string) {
+    const match = timerOutput.exec(stdout);
+    assert.ok(match, `Unexpected timer output: ${JSON.stringify(stdout)}`);
+    const [, prefix, monotonicText, wallClockText, suffix] = match;
+    const monotonicMs = Number(monotonicText);
+    const wallClockMs = Number(wallClockText);
+    assert.ok(
+        Number.isFinite(monotonicMs) && Number.isFinite(wallClockMs),
+        `Nonfinite timer output: ${JSON.stringify(stdout)}`,
+    );
+    return {
+        monotonicMs,
+        wallClockMs,
+        normalized: `${prefix}<ms> <ms>${suffix}`,
+    };
+}
+
+function assertTimerOutput(nativeStdout: string, oracleStdout: string): void {
+    const native = parseTimerOutput(nativeStdout);
+    const oracle = parseTimerOutput(oracleStdout);
+    assert.equal(native.normalized, oracle.normalized);
+    assert.ok(
+        native.monotonicMs >= 39,
+        `Expected at least 39 ms of native monotonic time, got ${native.monotonicMs} ms`,
+    );
+    assert.ok(
+        native.wallClockMs > 0,
+        `Expected native wall-clock progress, got ${native.wallClockMs} ms`,
+    );
+}
+
+test("timer argument validation and elapsed time", () => {
+    const source = `
 try { setTimeout('code', 0); } catch (e) { console.log(e instanceof TypeError); }
 try { queueMicrotask(1); } catch (e) { console.log(e instanceof TypeError); }
-var start = Date.now(), t0 = performance.now();
-setTimeout(function(){ console.log(Date.now() - start >= 40, performance.now() - t0 >= 39); }, 40);
+var wallClockStart = Date.now(), monotonicStart = performance.now();
+setTimeout(function(){
+  var monotonicMs = performance.now() - monotonicStart;
+  var wallClockMs = Date.now() - wallClockStart;
+  console.log('elapsed', monotonicMs, wallClockMs);
+}, 40);
 clearTimeout(setTimeout(function(){ console.log('never'); }, 0));
-`));
+`;
+    const native = runOnHost(source);
+    const oracle = runOracle(source);
+    assert.equal(native.error, undefined);
+    assert.equal(native.status, 0, native.stderr);
+    assert.equal(oracle.status, 0, oracle.stderr);
+    assertTimerOutput(native.stdout, oracle.stdout);
+});
+
+test("timer argument validation and elapsed time output fixtures", () => {
+    const native = "true\ntrue\nelapsed 39 40\n";
+    const oracle = "true\ntrue\nelapsed 3.95e+1 39\n";
+    assertTimerOutput(native, oracle);
+    assert.throws(
+        () => assertTimerOutput("true\ntrue\nelapsed 38.99 40\n", oracle),
+        /native monotonic time/,
+    );
+    assert.throws(
+        () => assertTimerOutput("true\ntrue\nelapsed 39 0\n", oracle),
+        /native wall-clock progress/,
+    );
+
+    for (const invalid of [
+        "true\ntrue\n",
+        native + "elapsed 39 40\n",
+        native + "never\n",
+        "true\nfalse\nelapsed 39 40\n",
+        "true\ntrue\nelapsed 39ms 40\n",
+        "true\ntrue\nelapsed NaN 40\n",
+        "true\ntrue\nelapsed 39 Infinity\n",
+        "true\ntrue\nelapsed 1e309 40\n",
+        native + "extra\n",
+        native + "\n",
+    ]) {
+        assert.throws(() => assertTimerOutput(invalid, oracle), /timer output/);
+        assert.throws(() => assertTimerOutput(native, invalid), /timer output/);
+    }
+});
 
 test("many timers survive GC stress and preserve order", () =>
     expectOracle(`

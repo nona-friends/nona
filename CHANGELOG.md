@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Stabilize the shared timer regression by checking native monotonic elapsed
+  time and wall-clock progress directly, while comparing argument validation
+  and cancellation with Node.js ([#816](https://github.com/nona-friends/nona/issues/816)).
+
 - Preserve resizable buffer metadata, fixed and tracking view graphs, shared
   wrapper identity and transfer ordering in `structuredClone`. Respect getter-driven
   property deletion and replacement, reject proxies without invoking traps, and
