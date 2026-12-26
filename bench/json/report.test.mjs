@@ -1,6 +1,12 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+    mkdtempSync,
+    readFileSync,
+    readdirSync,
+    rmSync,
+    writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import {
@@ -133,6 +139,16 @@ const report = (name, data = evidence()) =>
 const find = (r, phase, rt = "nona") =>
     r.results.find((row) => row.phase === phase && row.rt === rt);
 
+test("verification changes preserve the hosted baseline's measured source hash", () => {
+    const file = new URL(
+        "./baselines/linux-x64-b4b4f7d11439f5a7b8159d1606b9935966f5c114.json",
+        import.meta.url,
+    );
+    const baseline = JSON.parse(readFileSync(file, "utf8"));
+    validateReport(baseline);
+    assert.equal(report("candidate").info.sourceHash, baseline.info.sourceHash);
+});
+
 test("summarize per-process medians, retain separate cold, memory and equivalent byte paths", () => {
     const data = evidence();
     const row = find(data, "stringify");
@@ -213,16 +229,112 @@ test("missing, failed, duplicate and mismatched evidence cannot support comparis
     assert.throws(() => validateReport(saved), /Invalid/);
 });
 
-test("child exits and checksum mismatches produce distinct failures without advisory results", (t) => {
-    const dir = mkdtempSync(join(root, "bench", "json-failure-"));
-    t.after(() => rmSync(dir, { recursive: true, force: true }));
-    for (const [status, effect, message] of [
-        ["incomplete", "process.exit(23)", /Child failed: 23/],
-        ["failed", "console.log('bad checksum')", /Parsed checksum mismatch/],
-    ]) {
+for (const { name, phase, effect, message, status = "failed" } of [
+    {
+        name: "a verification child exit leaves incomplete evidence",
+        phase: "parse",
+        effect: "process.exit(23)",
+        message: /Child failed: 23/,
+        status: "incomplete",
+    },
+    {
+        name: "an unexpected checksum fails validation",
+        phase: "parse",
+        effect: "console.log('bad checksum')",
+        message: /Parsed checksum mismatch/,
+    },
+    {
+        name: "verification rejects a property dropped only on the first warmed stringify",
+        phase: "stringify",
+        effect: `
+            const stringify = JSON.stringify;
+            let calls = 0;
+            let first;
+            JSON.stringify = (value, ...args) => {
+                const text = stringify(value, ...args);
+                if (!value?.ok) return text;
+                first ??= value;
+                return first === value && ++calls === 4 ? text.replace('"ok":true,', '') : text;
+            };`,
+        message: /Iteration 4: Output mismatch/,
+    },
+    {
+        name: "verification rejects a wrong final warmed parse checksum",
+        phase: "parse",
+        effect: `
+            const parse = JSON.parse;
+            let calls = 0;
+            JSON.parse = (text, reviver) => {
+                const value = parse(text, reviver);
+                if (reviver && ++calls === 5) delete value[0].id;
+                return value;
+            };`,
+        message: /Iteration 5: Parsed checksum mismatch/,
+    },
+    {
+        name: "verification rejects the first bad parse before a later exception",
+        phase: "parse",
+        effect: `
+            const parse = JSON.parse;
+            let calls = 0;
+            JSON.parse = (text, reviver) => {
+                const value = parse(text, reviver);
+                if (!reviver) return value;
+                if (++calls === 2) delete value[0].id;
+                if (calls === 3) throw Error("parsed after mismatch");
+                return value;
+            };`,
+        message: /Iteration 2: Parsed checksum mismatch/,
+    },
+    {
+        name: "verification rejects appending instead of overwriting on a second write",
+        phase: "write",
+        effect: `
+            const fs = (await import("node:fs")).default;
+            const {syncBuiltinESMExports}=await import("node:module");
+            const write = fs.writeFileSync;
+            let writes = 0;
+            fs.writeFileSync = (file, data, options) => {
+                if (file === "output.json" && ++writes > 2) throw Error("wrote after mismatch");
+                return write(file, data, file === "output.json" && fs.existsSync(file) ? {flag:"a"} : options);
+            };
+            syncBuiltinESMExports();`,
+        message: /Iteration 2: Output mismatch/,
+    },
+    {
+        name: "verification rejects adjacent corrupted reads before the final correct read",
+        phase: "read",
+        effect: `
+            const fs = (await import("node:fs")).default;
+            const { syncBuiltinESMExports } = await import("node:module");
+            const read = fs.readFileSync;
+            let reads = 0;
+            fs.readFileSync = (file, ...args) => {
+                const result = read(file, ...args);
+                if (file === "input.json" && [3, 4].includes(++reads)) result[1] ^= 1;
+                return result;
+            };
+            syncBuiltinESMExports();`,
+        message: /Iteration 2: Output mismatch/,
+    },
+    {
+        name: "verification rejects transient same-size HTTP body corruption",
+        phase: "http-end",
+        effect: `
+            const stringify = JSON.stringify;
+            let calls = 0;
+            JSON.stringify = (value, ...args) => {
+                const text = stringify(value, ...args);
+                return value?.ok && ++calls === 4 ? text.replace('"ok"', '"OK"') : text;
+            };`,
+        message: /Iteration 4: Output mismatch/,
+    },
+]) {
+    test(name, (t) => {
+        const dir = mkdtempSync(join(root, "bench", "json-failure-"));
+        t.after(() => rmSync(dir, { recursive: true, force: true }));
         const out = join(dir, status);
-        // Fault injection is scoped to the verification child in this run.
-        const source = "if (process.env.JSON_VERIFY === '1') " + effect;
+        const source = `if (process.env.JSON_VERIFY === '1' && process.env.JSON_PHASE === '${phase}') { ${effect} }`;
         const child = spawnSync(
             process.execPath,
             [
@@ -232,9 +344,15 @@ test("child exits and checksum mismatches produce distinct failures without advi
                 "--runtimes",
                 "node",
                 "--only",
-                "parse.parsing.reviver.128",
+                phase === "parse"
+                    ? "parse.parsing.reviver.128"
+                    : "stringify.application.http.128",
                 "--runs",
                 "1",
+                "--warmups",
+                "2",
+                "--iterations",
+                "2",
                 "--out",
                 out,
             ],
@@ -256,15 +374,24 @@ test("child exits and checksum mismatches produce distinct failures without advi
         assert.match(result.error, message);
         assert.equal(result.comparison, undefined);
         assert.throws(() => validateReport(result));
-        const failure = JSON.parse(
-            readFileSync(
-                join(out, result.raw.directory, "failure.json"),
-                "utf8",
+        const raw = join(out, result.raw.directory);
+        assert.deepEqual(
+            readdirSync(join(raw, "child")).filter((name) =>
+                /^output(?:-\d+)?\.json$/.test(name),
             ),
+            [],
+        );
+        const failure = JSON.parse(
+            readFileSync(join(raw, "failure.json"), "utf8"),
         );
         assert.equal(failure.current.pass, "verify");
-    }
-});
+        assert.equal(failure.current.phase, phase);
+        const partial = JSON.parse(
+            readFileSync(join(raw, "partial.json"), "utf8"),
+        );
+        assert.deepEqual(find(partial, phase, "node").processes, []);
+    });
+}
 
 test("compare like fixtures, machines, runtimes and sampling configurations only", () => {
     const baseline = report("base");
@@ -313,6 +440,25 @@ test("practical and noise thresholds apply on both sides, even for a large appar
         assess(steady, distribution([110, 110, 110, 110, 110])),
         "needs-repeat",
     );
+});
+
+test("decimal IQR and slowdown boundaries preserve strict and inclusive thresholds", () => {
+    const steady = (ms) => distribution(Array(5).fill(ms));
+    const spread = (q3) => distribution([2, 2, 2, q3, q3]);
+    for (const [sample, status] of [
+        [spread(2.2), "needs-repeat"],
+        [spread(2.2000000001), "noisy"],
+    ]) {
+        assert.equal(assess(sample, steady(3)), status);
+        assert.equal(assess(steady(1), sample), status);
+    }
+    assert.equal(assess(steady(3), steady(3.3)), "needs-repeat");
+    assert.equal(assess(steady(3), steady(3.2999999999)), "within-threshold");
+
+    // A 0.4 ms increase exactly twice the 0.2 ms IQR must stay unflagged.
+    const candidate = (q1) => distribution([q1, q1, 2.4, 2.4, 2.4]);
+    assert.equal(assess(steady(2), candidate(2.2)), "within-threshold");
+    assert.equal(assess(steady(2), candidate(2.2000000001)), "needs-repeat");
 });
 
 test("confirmation requires an independent matching candidate at the same commit", () => {

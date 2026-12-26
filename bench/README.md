@@ -446,8 +446,16 @@ byte length and checksum across runtimes, plus the entire file SHA-256 for
 
 For each isolated case and supported phase, Node stages the input and computes
 the expected UTF-8 length and SHA-256 or the deterministic parsed-value
-checksum. Each runtime runs a separate one-operation verification process. A
-parse process reads the staged text before timing and does no prior stringify
+checksum. Before collecting samples, each runtime replays the cold call, all
+warm-ups and all warmed iterations in one separate untimed process. For each
+call the worker compares the output bytes, including HTTP bodies, with a
+single copy of the document staged by Node. Writes reuse one file, just as
+in the timed run. A byte or parse checksum mismatch stops replay immediately.
+Node checks the sequence of receipts or parsed-value checksums and hashes the final
+byte output. Cleanup removes the file even if replay fails. Replay uses
+private worker copies so the timed sources and their baseline hash stay intact.
+
+A parse process reads the staged text before timing and does no prior stringify
 or parse. Each timing process prepares the fixture or input before the first
 operation (except for the dedicated generation/read phases). Timed operations
 exclude verification, fixture setup and console output. Read and write use
@@ -472,8 +480,7 @@ no `nona:json` equivalent. The HTTP application separates
 `res.end(JSON.stringify(value))` (which Nona can optimize intrinsically) from
 materializing a string then explicitly encoding it. It times the server-side
 call through return from `end()`. Network round trip and client verification
-are outside that timer. HTTP status and length are checked and the verification
-response body is hashed.
+are outside that timer. The client checks HTTP status and length on every call.
 
 GNU time records the whole-process peak RSS of each fresh timing process on
 Linux, including startup, setup and all iterations. `--diagnostics` adds
@@ -539,11 +546,13 @@ without launching benchmarks or modifying the reports. The comparison rejects
 incompatible configurations or repeated raw evidence. Missing or zero medians
 are unavailable. Fewer than five processes on either side are insufficient;
 an IQR greater than 10% of its median on either side is noisy. An increase must
-reach 10% and exceed twice the larger IQR before it needs repetition. Two
-independent candidate runs at the same commit must meet these conditions for
-a confirmed regression. These are advisory timing and process-RSS findings;
-correctness mismatches fail the runner. The suite contributes no ratios to the
-default release summary and does not replace the release performance tables.
+reach 10% and exceed twice the larger IQR before it needs repetition.
+Comparisons treat differences within floating-point rounding error at the
+scale of the medians as equality. Two independent candidate runs at the same
+commit must meet these conditions to confirm a regression. Timing and process
+RSS findings are advisory. Correctness mismatches fail the runner. The suite
+contributes no ratios to the default release summary and does not replace the
+release performance tables.
 
 ## JSON memory attribution (#718, opt-in)
 

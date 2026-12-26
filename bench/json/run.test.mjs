@@ -191,6 +191,14 @@ test("Node smoke retains separate verification, fresh samples, HTTP bodies and o
             records.map((c) => c.pass),
             ["verify", "sample", "sample"],
         );
+        assert.deepEqual(
+            records.map((c) => [c.env.JSON_VERIFY, c.env.JSON_COUNT]),
+            [
+                ["1", "4"],
+                ["0", "4"],
+                ["0", "4"],
+            ],
+        );
         assert.equal(row.verification.sequence, records[0].sequence);
         if (row.phase === "parse")
             assert.equal(

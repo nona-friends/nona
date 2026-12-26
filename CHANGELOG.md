@@ -3,9 +3,10 @@
 ## Unreleased
 
 - Add an opt-in deterministic JSON benchmark suite for Nona, Node.js and Bun,
-  with isolated cold and warmed operation timings, correctness receipts, process
-  RSS, separate phase diagnostics and noise-aware regression reports. Add the
-  hosted baseline workflow and document its measurement protocol
+  with isolated cold and warmed timings, process RSS and separate phase
+  diagnostics. Verify every iteration in an untimed replay and account for
+  floating-point rounding at regression thresholds. Add the hosted baseline
+  workflow and document its measurement protocol
   ([#731](https://github.com/nona-friends/nona/issues/731)).
 
 - Preserve resizable buffer metadata, fixed and tracking view graphs, shared

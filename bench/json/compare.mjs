@@ -32,16 +32,24 @@ export function ratio(value, reference) {
     return value > 0 && reference > 0 ? value / reference : null;
 }
 
+// Quartile and median differences inherit rounding at the scale of the
+// original measurements, even when the difference itself is small.
+function tolerance(median) {
+    return 4 * Number.EPSILON * median;
+}
+
 export function assess(before, after) {
-    const change = ratio(after?.median, before?.median);
-    if (change === null) return "unavailable";
+    if (ratio(after?.median, before?.median) === null) return "unavailable";
     if (Math.min(before.n, after.n) < rules.minProcesses) return "insufficient";
-    if ([before, after].some((s) => s.iqr / s.median > rules.maxRelativeIqr))
-        return "noisy";
+    for (const { iqr, median } of [before, after])
+        if (iqr > rules.maxRelativeIqr * median + tolerance(median))
+            return "noisy";
     const delta = after.median - before.median;
+    const margin = tolerance(Math.max(before.median, after.median));
+    const noise = rules.noiseMultiplier * Math.max(before.iqr, after.iqr);
     if (
-        change >= 1 + rules.minIncrease &&
-        delta > rules.noiseMultiplier * Math.max(before.iqr, after.iqr)
+        delta >= rules.minIncrease * before.median - margin &&
+        delta > noise + margin
     )
         return "needs-repeat";
     return "within-threshold";

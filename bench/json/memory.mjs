@@ -1,8 +1,8 @@
-import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { sampleProcess } from "../lib/json-memory.mjs";
 import { median } from "../lib/json-memory-report.mjs";
 import { buildNona, command, exe } from "../lib/measure.mjs";
+import { prepareWorkers } from "./workers.mjs";
 
 // Use the compiler's defaults for both builds, even in an experiment shell.
 export const productionEnv = {
@@ -174,65 +174,12 @@ export function phaseMemory(phase, { markers, samples, intervalMs }, fields) {
     };
 }
 
-// Instrument only copies of the one-shot verification paths. Keep fixture
-// setup and output checks outside markers, including the HTTP client. Refuse
-// to silently move a marker if the production source changes.
-function instrument(source, anchor, replacement, count = 1) {
-    const parts = source.split(anchor);
-    if (parts.length !== count + 1)
-        throw new Error("Unexpected diagnostic anchor count: " + anchor);
-    return parts.join(replacement);
-}
-
-function prepare(dir, probe) {
-    mkdirSync(dir);
-    copyFileSync(new URL(probe, import.meta.url), join(dir, "probe.mjs"));
-    for (const file of ["fixtures", "worker", "native"])
-        copyFileSync(
-            new URL(file + ".mjs", import.meta.url),
-            join(dir, file + ".mjs"),
-        );
-    const prefix = 'import { begin, end } from "./probe.mjs";\n';
-    const operations = readFileSync(
-        new URL("operations.mjs", import.meta.url),
-        "utf8",
-    );
-    const verify = "if (verify) {\n        const result = perform();";
-    writeFileSync(
-        join(dir, "operations.mjs"),
-        prefix +
-            instrument(
-                operations.replaceAll("\r\n", "\n"),
-                verify,
-                "if (verify) {\n        begin();\n        const result = perform();\n        end();",
-            ),
-    );
-    const http = readFileSync(new URL("http.mjs", import.meta.url), "utf8");
-    // Replace the clocks on both server paths to exclude timing-array growth.
-    const marked = instrument(
-        http,
-        "const start = performance.now();",
-        "begin();",
-        2,
-    );
-    writeFileSync(
-        join(dir, "http.mjs"),
-        prefix +
-            instrument(
-                marked,
-                "times.push(performance.now() - start);",
-                "end();",
-                2,
-            ),
-    );
-}
-
 export async function diagnostics(out, cwd, report) {
     const dir = join(out, "diagnostics");
-    prepare(dir, "probe.mjs");
+    prepareWorkers(dir, "probe.mjs");
     const nodeDir = join(dir, "node-events");
     if (report.config.runtimes.includes("node"))
-        prepare(nodeDir, "node-probe.mjs");
+        prepareWorkers(nodeDir, "node-probe.mjs");
     const fields = report.config.runtimes.includes("nona")
         ? (await import("../../dist/src/runtime/memory-diagnostics.js"))
               .memoryDiagnosticFields

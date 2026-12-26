@@ -11,7 +11,7 @@ import {
     rmSync,
     writeFileSync,
 } from "node:fs";
-import { isAbsolute, join, relative, resolve } from "node:path";
+import { basename, isAbsolute, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import {
@@ -33,6 +33,7 @@ import {
     productionEnv,
 } from "./memory.mjs";
 import { oracle } from "./oracle.mjs";
+import { prepareWorkers } from "./workers.mjs";
 
 const bench = join(root, "bench");
 
@@ -105,6 +106,25 @@ export function verifyOutput(expected, stdout, bytes) {
                 outputSha256,
         );
     return { outputBytes: bytes.length, outputSha256 };
+}
+
+function verifyReplay(expected, phase, count, stdout, output) {
+    const lines = stdout.split(/\r?\n/);
+    let receipt;
+    for (let i = 0; i < count; i++) {
+        try {
+            if (phase === "parse") receipt = verifyOutput(expected, lines[i]);
+            else if (lines[i] !== "verified")
+                throw new VerificationError("Output mismatch");
+        } catch (error) {
+            if (error instanceof VerificationError)
+                error.message = "Iteration " + (i + 1) + ": " + error.message;
+            throw error;
+        }
+    }
+    if (lines.length !== count)
+        throw new VerificationError("Unexpected verification count");
+    return receipt ?? verifyOutput(expected, "verified", readFileSync(output));
 }
 
 export function controls(mode) {
@@ -218,6 +238,8 @@ export async function runSelected(values) {
     const config = settings(values, installed);
     const { mode, out, cases, runtimes, runs, warmups, iterations } = config;
     const cwd = join(out, "child");
+    const replayDir = join(out, "verification");
+    const count = 1 + warmups + iterations;
     mkdirSync(cwd, { recursive: true });
     const save = (name, obj) =>
         writeFileSync(join(out, name), JSON.stringify(obj, null, 2) + "\n");
@@ -234,6 +256,7 @@ export async function runSelected(values) {
             unavailable: null,
         },
         builds: {},
+        verificationBuilds: {},
         startup: [],
         controls: [],
         results: [],
@@ -245,19 +268,26 @@ export async function runSelected(values) {
     // The evidence log survives even a failed verification or a partial run.
     function launch(rt, script, label, env = {}) {
         current = { sequence: ++sequence, rt, script, ...label };
-        const source = join(bench, script);
-        if (rt === "nona" && !report.builds[script]) {
-            const binary = join(out, script.replaceAll("/", "-") + exe);
+        const replay = label.pass === "verify";
+        const source = replay
+            ? join(replayDir, basename(script))
+            : join(bench, script);
+        const builds = replay ? report.verificationBuilds : report.builds;
+        if (rt === "nona" && !builds[script]) {
+            const binary = join(
+                replay ? replayDir : out,
+                script.replaceAll("/", "-") + exe,
+            );
             const build = buildNona(source, binary, {
                 module: true,
                 env: productionEnv,
             });
-            report.builds[script] = build;
-            save("builds.json", report.builds);
+            builds[script] = build;
+            save(replay ? "verification/builds.json" : "builds.json", builds);
             if (!build.ok)
                 throw new Error("Compilation failed: " + build.error);
         }
-        const [cmd, argv] = command(rt, source, report.builds[script]?.out);
+        const [cmd, argv] = command(rt, source, builds[script]?.out);
         const result = measure(cmd, argv, { cwd, env, stderrLimit: 65536 });
         appendFileSync(
             join(out, "children.jsonl"),
@@ -355,14 +385,10 @@ export async function runSelected(values) {
                 const env = {
                     ...fields,
                     JSON_PHASE: phase,
+                    JSON_COUNT: String(count),
                     JSON_BYTES: String(
                         expected.outputBytes ?? expected.inputBytes,
                     ),
-                };
-                const verificationEnv = {
-                    ...env,
-                    JSON_VERIFY: "1",
-                    JSON_COUNT: "1",
                 };
                 function child(verify, index) {
                     rmSync(output, { force: true });
@@ -375,27 +401,34 @@ export async function runSelected(values) {
                             pass: verify ? "verify" : "sample",
                             index,
                         },
-                        verify
-                            ? verificationEnv
-                            : {
-                                  ...env,
-                                  JSON_VERIFY: "0",
-                                  JSON_COUNT: String(1 + warmups + iterations),
-                              },
+                        {
+                            ...env,
+                            JSON_VERIFY: verify ? "1" : "0",
+                            ...(verify && phase === "parse"
+                                ? {
+                                      JSON_EXPECTED_CHECKSUM: String(
+                                          expected.valueChecksum,
+                                      ),
+                                  }
+                                : {}),
+                        },
                     );
                 }
-                function validate(stdout) {
-                    return verifyOutput(
-                        expected,
-                        stdout,
-                        phase === "parse" ? undefined : readFileSync(output),
-                    );
+                try {
+                    const check = child(true);
+                    row.verification = {
+                        sequence: check.sequence,
+                        ...verifyReplay(
+                            expected,
+                            phase,
+                            count,
+                            check.stdout,
+                            output,
+                        ),
+                    };
+                } finally {
+                    rmSync(output, { force: true });
                 }
-                const check = child(true);
-                row.verification = {
-                    sequence: check.sequence,
-                    ...validate(check.stdout),
-                };
                 for (let i = 0; i < runs; i++) {
                     const result = child(false, i);
                     row.processes.push({
@@ -418,11 +451,21 @@ export async function runSelected(values) {
                         pass,
                         evidence: "diagnostics/" + sequence + ".raw.json",
                     };
-                    const result = await diagnose(current, verificationEnv);
+                    const result = await diagnose(current, {
+                        ...env,
+                        JSON_VERIFY: "1",
+                        JSON_COUNT: "1",
+                    });
                     row.diagnostics.push({
                         ...current,
                         ...result,
-                        verification: validate(result.stdout),
+                        verification: verifyOutput(
+                            expected,
+                            result.stdout,
+                            phase === "parse"
+                                ? undefined
+                                : readFileSync(output),
+                        ),
                     });
                 }
             }
@@ -443,6 +486,7 @@ export async function runSelected(values) {
                 report.startup.push({ rt, ...child });
             }
         }
+        prepareWorkers(replayDir);
         const diagnose = config.diagnostics
             ? await diagnostics(out, cwd, report)
             : null;
