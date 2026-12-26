@@ -85,8 +85,7 @@ export function emitTypedLoopGuard(b: RuntimeBuilder): void {
         a.store(slot(72), "rax");
         a.label(receivers);
         a.load("rdx", slot(72));
-        a.load("rax", slot(80));
-        a.cmp("rdx", "rax");
+        a.cmpMemory("rdx", slot(80));
         a.jcc("ae", receiversDone);
         a.load("rax", { base: "rdx" });
         a.cmp("rax", 5);
@@ -131,7 +130,6 @@ export function emitTypedLoopGuard(b: RuntimeBuilder): void {
         a.jcc("e", fail);
         a.load("r11", { base: "rax", disp: P.attributes });
         a.and("r11", A.accessor);
-        a.test("r11", "r11");
         a.jcc("e", fail);
         a.load("r11", { base: "rax", disp: P.getter });
         a.cmp("r11", 5);
@@ -149,7 +147,6 @@ export function emitTypedLoopGuard(b: RuntimeBuilder): void {
         a.load("r8", slot(56));
         a.load("rax", slot(64));
         a.and("rax", 1);
-        a.test("rax", "rax");
         a.jcc("e", numberBound);
         a.load("r10", { base: "r8", disp: 56 });
         a.load("rax", { base: "r10", disp: TypedArrayLayout.length });
@@ -175,8 +172,7 @@ export function emitTypedLoopGuard(b: RuntimeBuilder): void {
         // bound <= length of every receiver.
         a.lea("rdx", { base: "r8", disp: 48 });
         a.label(lengths);
-        a.load("rax", slot(80));
-        a.cmp("rdx", "rax");
+        a.cmpMemory("rdx", slot(80));
         a.jcc("ae", primitives);
         a.load("r10", { base: "rdx", disp: 8 });
         a.load("rax", { base: "r10", disp: TypedArrayLayout.length });
@@ -189,8 +185,7 @@ export function emitTypedLoopGuard(b: RuntimeBuilder): void {
         a.jmp(lengths);
         // The primitives: no object.
         a.label(primitives);
-        a.load("rax", slot(48));
-        a.cmp("rdx", "rax");
+        a.cmpMemory("rdx", slot(48));
         a.jcc("ae", passed);
         a.load("rax", { base: "rdx" });
         a.cmp("rax", 5);
@@ -251,7 +246,6 @@ function emitRanges(a: Assembler, fail: string, primitives: string) {
         adjusted = a.unique("adjustedBound");
     a.load("r10", slot(64));
     a.and("r10", 262144);
-    a.test("r10", "r10");
     a.jcc("e", fixedOffset);
     // Dynamic subtrahend. Both operands are integral Numbers within
     // ±2^34, so signed subtraction is exact and fits the range proof.
@@ -276,48 +270,38 @@ function emitRanges(a: Assembler, fail: string, primitives: string) {
     const affine = a.unique("affine");
     a.load("r11", slot(64));
     a.and("r11", 8);
-    a.test("r11", "r11");
     a.jcc("e", affine);
     a.cmp("rax", 0x7fffffff);
     a.jcc("a", fail);
     a.label(affine);
     // Turn strict comparisons into inclusive ones, then round the
     // distance down to a multiple of the actual stride, in either direction.
-    const descending = a.unique("descending"),
-        endpoints = a.unique("endpoints");
+    const aligned = a.unique("aligned");
     a.load("r10", slot(64));
     a.and("r10", 4);
     a.shr("r10", 2);
     a.sub("r10", 1); // strict: -1, inclusive: 0
+    // R11 is the reverse direction (-1 ascending, +1 descending).
+    // Both validated endpoints are within ±2^35, so the signed
+    // difference, sign changes and strict adjustment all fit int64.
     a.load("r11", slot(64));
     a.and("r11", 2);
-    a.test("r11", "r11");
-    a.jcc("ne", descending);
-    const distance = (down: boolean) => {
-        if (down) {
-            a.sub("rcx", "r10");
-            a.sub("rax", "rcx");
-        } else {
-            a.add("rcx", "r10");
-            a.sub("rcx", "rax");
-            a.mov("rax", "rcx");
-        }
-        a.test("rax", "rax");
-        a.jcc("s", fail); // empty: let the original header handle it
-        literal(0, "r10");
-        a.mov("rdx", 0);
-        a.div("r10");
-        a.imul("rax", "r10");
-        a.load("rcx", first);
-        if (down) a.sub("rcx", "rax");
-        else a.add("rcx", "rax");
-        a.store(last, "rcx");
-    };
-    distance(false);
-    a.jmp(endpoints);
-    a.label(descending);
-    distance(true);
-    a.label(endpoints);
+    a.sub("r11", 1);
+    a.sub("rax", "rcx");
+    a.imul("rax", "r11");
+    a.add("rax", "r10");
+    a.jcc("s", fail); // empty: let the original header handle it
+    literal(0, "r10");
+    a.cmp("r10", 1);
+    a.jcc("e", aligned);
+    a.mov("rdx", 0);
+    a.div("r10");
+    a.imul("rax", "r10");
+    a.label(aligned);
+    a.imul("rax", "r11");
+    a.load("rcx", first);
+    a.sub("rcx", "rax");
+    a.store(last, "rcx");
     a.add("r8", 32);
     a.lea("r9", records);
     const access = a.unique("access"),
@@ -382,8 +366,7 @@ function emitRanges(a: Assembler, fail: string, primitives: string) {
     a.test("rcx", "rcx");
     a.jcc("s", fail);
     a.load("r10", { base: "r8", disp: 8 });
-    a.load("rax", { base: "r10", disp: TypedArrayLayout.length });
-    a.cmp("rdx", "rax");
+    a.cmpMemory("rdx", { base: "r10", disp: TypedArrayLayout.length });
     a.jcc("ae", fail);
     a.add("rdx", 1);
     a.load("rax", { base: "r10", disp: TypedArrayLayout.elementType });
@@ -409,8 +392,7 @@ function emitRanges(a: Assembler, fail: string, primitives: string) {
         a.jcc("s", fail);
     }
     a.load("r10", { base: "r10", disp: TypedArrayLayout.buffer });
-    a.load("rax", { base: "r10", disp: ArrayBufferLayout.byteLength });
-    a.cmp("rdx", "rax");
+    a.cmpMemory("rdx", { base: "r10", disp: ArrayBufferLayout.byteLength });
     a.jcc("a", fail);
     a.store({ base: "r9" }, "r10");
     a.store({ base: "r9", disp: 8 }, "rcx");
@@ -427,27 +409,22 @@ function emitRanges(a: Assembler, fail: string, primitives: string) {
     a.label(pair);
     a.cmp("r11", "r9");
     a.jcc("ae", advance);
-    a.load("rax", { base: "r11" });
-    a.cmp("rax", "r10");
+    a.cmpMemory("r10", { base: "r11" });
     a.jcc("ne", next);
-    a.load("rax", { base: "r11", disp: 8 });
-    a.cmp("rdx", "rax");
+    a.cmpMemory("rdx", { base: "r11", disp: 8 });
     a.jcc("be", next);
-    a.load("rax", { base: "r11", disp: 16 });
-    a.cmp("rcx", "rax");
+    a.cmpMemory("rcx", { base: "r11", disp: 16 });
     a.jcc("ae", next);
+    // The compiler emits 0 or 1 for each write flag. Only two reads
+    // sum to zero. Keep the backing store in R10 for the next pair.
     a.load("rax", { base: "r11", disp: 40 });
-    a.load("r10", { base: "r9", disp: 40 });
-    a.or("rax", "r10");
-    a.load("r10", { base: "r9" });
-    a.test("rax", "rax");
+    a.addMemory("rax", { base: "r9", disp: 40 });
     a.jcc("e", next);
     // Bit 17 forbids even exact overlap across distinct descriptors for multi-output tiles.
     // Parent and child share an envelope, not necessarily an address.
     // Different receivers with an overlapping write must fall back.
     a.load("rax", slot(64));
     a.and("rax", 131072 + 8);
-    a.test("rax", "rax");
     a.jcc("ne", fail);
     // Bit 18 selects a subtraction preheader. Bit 19 marks the IR accesses
     // as scalar-only. In both cases the packed planner skips this loop.
@@ -471,11 +448,9 @@ function emitRanges(a: Assembler, fail: string, primitives: string) {
     a.label(compareSpans);
     for (const disp of [8, 24, 32]) {
         a.load("rax", { base: "r11", disp });
-        a.load("r10", { base: "r9", disp });
-        a.cmp("rax", "r10");
+        a.cmpMemory("rax", { base: "r9", disp });
         a.jcc("ne", fail);
     }
-    a.load("r10", { base: "r9" });
     a.label(next);
     a.add("r11", 48);
     a.jmp(pair);

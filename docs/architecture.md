@@ -432,9 +432,12 @@ must be a slot unchanged by the loop.
 The [entry guard](../src/runtime/typed-loop-guard.ts) requires integral Numbers of
 magnitude at most 2^34 for start, base bound and invariant. A literal bound
 adjustment of magnitude at most 2^30 and the strict-test adjustment leave
-the tested counter within ±2^35. The guard rounds the distance down to a
-multiple of the stride to obtain the last visited counter, also for descending
-loops. Empty ranges take the original edge. The simpler single-view
+the tested counter within ±2^35. The guard measures the distance in the
+direction of travel, subtracting one for a strict comparison. Negative
+distances take the original edge. Both directions use the same rounding
+to a whole number of steps. Unit steps need no division. Applying the
+direction to the rounded distance gives the last visited counter relative
+to the start. The simpler single-view
 `i < bound` path with direct keys still accepts a fractional Number bound
 up to the view length and requires a nonnegative integral start.
 

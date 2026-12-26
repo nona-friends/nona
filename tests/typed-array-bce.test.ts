@@ -826,6 +826,48 @@ test("782: only the guarded strided copy omits native receiver and bounds tests"
     assert.match(slow, /cmp rax, r9\n/);
 });
 
+test("782: affine endpoints follow the last visited lane in both directions", () => {
+    const source = `
+const a=new Int32Array(9);let results='';
+for(const flags of [0,2,4,6]){
+ for(const step of [1,2,3,8,11]){
+   for(const first of [-1,0,1,7,8,9]){
+    for(const bound of [-2,-1,0,1,7,8,9,10]){
+     const ok=probeRanges(272+flags,first,bound,a,step,0,a,1,0,0,0,1);
+     results+=ok?'1':'0';
+    }
+   }
+ }
+}
+console.log(results);
+`;
+    const expected: string[] = [];
+    for (const flags of [0, 2, 4, 6]) {
+        const down = !!(flags & 2),
+            inclusive = !!(flags & 4);
+        for (const step of [1, 2, 3, 8, 11]) {
+            for (const first of [-1, 0, 1, 7, 8, 9])
+                for (const bound of [-2, -1, 0, 1, 7, 8, 9, 10]) {
+                    let count = 0,
+                        valid = true;
+                    for (
+                        let i = first;
+                        (inclusive && i === bound) ||
+                        (down ? i > bound : i < bound);
+                        i += down ? -step : step
+                    ) {
+                        count++;
+                        valid &&= i >= 0 && i < 9;
+                    }
+                    expected.push(count > 0 && valid ? "1" : "0");
+                }
+        }
+    }
+    const result = runTypedBoundsFixture(source);
+    assert.equal(result.status, 0, result.stderr.toString());
+    assert.equal(result.stdout.toString().trim(), expected.join(""));
+});
+
 test("782: real range guard checks last visited index and backing bytes", () => {
     const result = runTypedBoundsFixture(`
 // Two receivers and two access records, with stride two.
