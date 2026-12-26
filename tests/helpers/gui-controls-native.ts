@@ -13,6 +13,8 @@ export function guiControlProbe(
     source: string,
     stress: boolean,
     options: {
+        appearanceFailAt?: number;
+        layered?: boolean;
         failArea?: boolean;
         failImage?: boolean;
         poisonScene?: boolean;
@@ -48,7 +50,7 @@ export function guiControlProbe(
         });
     }
     const m = (offset: number) => ({ rip: "gui.test.input", addend: offset });
-    b.data("gui.test.input", new Uint8Array(200), ".data");
+    b.data("gui.test.input", new Uint8Array(288), ".data");
     b.data("gui.test.objects", new Uint8Array(65536), ".data");
     b.data(
         "gui.test.text",
@@ -85,6 +87,69 @@ export function guiControlProbe(
         a.load("rax", m(offset));
         a.add("rax", 1);
         a.store(m(offset), "rax");
+    }
+    if (options.appearanceFailAt) {
+        // A widget and one internal child have distinct style contexts.
+        // Count provider references independently of context attachments.
+        replace("gtk_widget_get_first_child", (a) => {
+            a.mov("rax", 0);
+            a.mov("r10", 1);
+            a.test("rdi", "r10");
+            const done = a.unique("leaf");
+            a.jcc("ne", done);
+            a.mov("rax", "rdi");
+            a.add("rax", 1);
+            a.label(done);
+        });
+        replace("gtk_widget_get_style_context", (a) => a.mov("rax", "rdi"));
+        replace("gtk_css_provider_new", (a) => {
+            bump(a, 200);
+            a.add("rax", 0x10000);
+        });
+        replace("g_signal_connect_data", (a) => {
+            const other = a.unique("other"),
+                done = a.unique("done");
+            a.lea("rax", { rip: "gui.appearance.signal" });
+            a.cmp("rsi", "rax");
+            a.jcc("ne", other);
+            a.store(m(232), "rdx");
+            a.store(m(240), "rcx");
+            a.mov("rax", 12);
+            a.jmp(done);
+            a.label(other);
+            a.mov("rax", 11);
+            a.label(done);
+        });
+        replace("gtk_css_provider_load_from_data", (a) => {
+            const done = a.unique("done");
+            a.cmp("rdi", 0x10000 + options.appearanceFailAt!);
+            a.jcc("ne", done);
+            a.load("rcx", m(240));
+            a.load("rax", m(232));
+            a.lea("r10", { rip: "gui.appearance.error" });
+            a.cmp("rax", "r10");
+            failIf(a, "ne");
+            a.call("gui.appearance.error");
+            a.label(done);
+        });
+        replace("gtk_style_context_add_provider", (a) => bump(a, 208));
+        replace("gtk_style_context_remove_provider", (a) => {
+            // Only a handle issued by gtk_css_provider_new can be detached.
+            a.sub("rsi", 0x10001);
+            a.load("rax", m(200));
+            a.cmp("rsi", "rax");
+            failIf(a, "ae");
+            bump(a, 216);
+        });
+        replace("g_object_unref", (a) => {
+            const done = a.unique("done");
+            a.cmp("rdi", 0x10000);
+            a.jcc("be", done);
+            a.cmp("rdi", 0x11000);
+            a.jcc("a", done);
+            bump(a, 224);
+            a.label(done);
+        });
     }
     if (options.failArea)
         replace("gtk_drawing_area_new", (a) => a.mov("rax", 0));
@@ -154,6 +219,17 @@ export function guiControlProbe(
         a.add("r10", C.size);
         a.sub("r11", 1);
         a.jcc("ne", scan);
+        if (options.layered) {
+            const wrapper = a.unique("wrapper");
+            a.test("r8", "r8");
+            a.jcc("ne", wrapper);
+            a.test("r9", "r9");
+            failIf(a, "e");
+            a.store(m(248), "r9");
+            bump(a, 256);
+            a.jmp("gui.test.insertEnd");
+            a.label(wrapper);
+        }
         a.test("r8", "r8");
         failIf(a, "e");
         for (const [offset, reg] of [
@@ -166,6 +242,7 @@ export function guiControlProbe(
             a.add("rax", reg);
             a.store(m(offset), "rax");
         }
+        if (options.layered) a.label("gui.test.insertEnd");
     });
     for (const name of [
         "gtk_button_new",
@@ -190,6 +267,8 @@ export function guiControlProbe(
             a.shl("rax", 4);
             a.lea("r10", { rip: "gui.test.objects" });
             a.add("rax", "r10");
+            if (options.layered && name === "gtk_fixed_new")
+                a.store(m(264), "rax");
         });
     replace("g_object_ref_sink", (a) => a.mov("rax", "rdi"));
     replace("g_utf8_validate", (a) => a.mov("rax", 1));
@@ -244,6 +323,14 @@ export function guiControlProbe(
             a.cmp("rdi", guiProbeAccessibilityObject);
             a.jcc("e", peer);
             bump(a, 104);
+            if (options.layered && name === "gtk_widget_set_size_request") {
+                // A transparent blocker is sized immediately after creation.
+                a.load("rax", m(264));
+                a.cmp("rax", "rdi");
+                a.jcc("ne", peer);
+                a.store(m(272), "rsi");
+                a.store(m(280), "rdx");
+            }
             a.label(peer);
         });
     if (options.verifyTextPlacement) {
@@ -475,6 +562,77 @@ export function guiControlProbe(
             );
             replace("gtk_popover_set_child", (a) => a.store(scroller, "rsi"));
             replace("gtk_popover_get_child", (a) => a.load("rax", scroller));
+            replace("gtk_scrolled_window_get_vadjustment", (a) => {
+                a.load("rax", scroller);
+                a.cmp("rdi", "rax");
+                failIf(a, "ne");
+                a.mov("rax", 0x7700);
+            });
+            replace("g_signal_connect_data", (a) => {
+                const other = a.unique("other");
+                a.cmp("rdi", 0x7700);
+                a.jcc("ne", other);
+                a.lea("rax", { rip: "gui.input.changed" });
+                a.cmp("rsi", "rax");
+                failIf(a, "ne");
+                a.store(m(248), "rdx");
+                a.store(m(256), "rcx");
+                a.label(other);
+                a.mov("rax", 12);
+            });
+            replace("g_idle_add_full", (a) => {
+                a.load("rax", m(264));
+                a.test("rax", "rax");
+                failIf(a, "ne"); // only one pending measurement per popup
+                a.store(m(264), "rsi");
+                a.store(m(272), "rdx");
+                a.mov("rax", 73);
+            });
+            replace("g_source_remove", (a) => {
+                a.cmp("rdi", 73);
+                failIf(a, "ne");
+                a.mov("rax", 0);
+                a.store(m(264), "rax");
+            });
+            prependFunctionBuiltin(
+                b,
+                "gui.popupResize",
+                "guiPopupResize",
+                0,
+                "rt.globalObject",
+            );
+            b.fn("gui.popupResize.code", 56, (a) => {
+                a.store(slot(48), "rcx");
+                a.load("rax", m(248));
+                a.test("rax", "rax");
+                failIf(a, "e");
+                a.mov("rdi", 0x7700);
+                a.load("rsi", m(256));
+                a.callRegister("rax");
+                a.load("rcx", slot(48));
+                a.mov("rax", 0);
+                a.store({ base: "rcx" }, "rax");
+            });
+            prependFunctionBuiltin(
+                b,
+                "gui.popupIdle",
+                "guiPopupIdle",
+                0,
+                "rt.globalObject",
+            );
+            b.fn("gui.popupIdle.code", 56, (a) => {
+                a.store(slot(48), "rcx");
+                a.load("rax", m(264));
+                a.test("rax", "rax");
+                failIf(a, "e");
+                a.load("rdi", m(272));
+                a.callRegister("rax");
+                a.test("rax", "rax");
+                failIf(a, "ne");
+                a.store(m(264), "rax");
+                a.load("rcx", slot(48));
+                a.store({ base: "rcx" }, "rax");
+            });
             replace("gtk_widget_measure", (a) => {
                 a.cmp("rsi", 1);
                 failIf(a, "ne");

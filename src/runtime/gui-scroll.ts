@@ -115,7 +115,10 @@ export function guiScrolling(
             done = a.unique("done");
         a.test("rax", "rax");
         a.jcc("e", no);
-        call(a, "gdk_event_get_seat", ["rax"]);
+        a.store(slot(120), "rax");
+        call(a, "gdk_event_get_surface", ["rax"]);
+        a.store(slot(128), "rax");
+        call(a, "gdk_event_get_seat", [slot(120)]);
         a.test("rax", "rax");
         a.jcc("e", no);
         call(a, "gdk_seat_get_pointer", ["rax"]);
@@ -126,6 +129,9 @@ export function guiScrolling(
         call(a, "gtk_native_get_surface", [{ base: "r10" }]);
         a.test("rax", "rax");
         a.jcc("e", no);
+        a.load("r11", slot(128));
+        a.cmp("rax", "r11");
+        a.jcc("ne", no);
         a.lea("r8", slot(64));
         a.lea("r9", slot(72));
         call(a, "gdk_surface_get_device_position", [
@@ -147,32 +153,6 @@ export function guiScrolling(
             a.subsd("xmm0", slot(80 + axis * 8));
             a.storesd(slot(64 + axis * 8), "xmm0");
         }
-        // All native controls have a clipping scroller. Only the inner
-        // scroller with a GtkTextView child owns native wheel input.
-        a.load("r10", slot(48));
-        call(a, "gtk_widget_pick", [
-            { base: "r10" },
-            { double: slot(64) },
-            { double: slot(72) },
-            0,
-        ]);
-        const canvas = a.unique("canvas");
-        a.test("rax", "rax");
-        a.jcc("e", canvas);
-        a.store(slot(120), "rax");
-        call(a, "gtk_scrolled_window_get_type", []);
-        call(a, "gtk_widget_get_ancestor", [slot(120), "rax"]);
-        a.test("rax", "rax");
-        a.jcc("e", canvas);
-        call(a, "gtk_scrolled_window_get_child", ["rax"]);
-        a.test("rax", "rax");
-        a.jcc("e", canvas);
-        a.store(slot(120), "rax");
-        call(a, "gtk_text_view_get_type", []);
-        call(a, "g_type_check_instance_is_a", [slot(120), "rax"]);
-        a.test("rax", "rax");
-        a.jcc("ne", no);
-        a.label(canvas);
         a.load("r10", slot(48));
         a.load("rcx", { base: "r10", disp: 64 });
         a.load("rdx", { base: "r10" });
@@ -189,6 +169,44 @@ export function guiScrolling(
             a.load("r10", slot(56));
             a.storesd({ base: "r10", disp: axis * 8 }, "xmm0");
         }
+        // A later panel body participates in scene wheel order even when
+        // GTK can pick a textview through it. Only a winning textview (or
+        // native stacking) may hand the event to the native scroller.
+        const canvas = a.unique("canvas"),
+            pick = a.unique("pick");
+        a.load("rcx", slot(48));
+        a.load("rdx", slot(56));
+        a.call("gui.pointer.wheelHit");
+        a.test("rax", "rax");
+        a.jcc("e", pick);
+        a.cmp("rax", 13);
+        a.jcc("ne", canvas);
+        a.label(pick);
+        // All native controls have a clipping scroller. Only the inner
+        // scroller with a GtkTextView child owns native wheel input.
+        a.load("r10", slot(48));
+        call(a, "gtk_widget_pick", [
+            { base: "r10" },
+            { double: slot(64) },
+            { double: slot(72) },
+            0,
+        ]);
+        a.test("rax", "rax");
+        a.jcc("e", canvas);
+        a.store(slot(120), "rax");
+        call(a, "gtk_scrolled_window_get_type", []);
+        call(a, "gtk_widget_get_ancestor", [slot(120), "rax"]);
+        a.test("rax", "rax");
+        a.jcc("e", canvas);
+        call(a, "gtk_scrolled_window_get_child", ["rax"]);
+        a.test("rax", "rax");
+        a.jcc("e", canvas);
+        a.store(slot(120), "rax");
+        call(a, "gtk_text_view_get_type", []);
+        call(a, "g_type_check_instance_is_a", [slot(120), "rax"]);
+        a.test("rax", "rax");
+        a.jcc("ne", no);
+        a.label(canvas);
         a.mov("rax", 1);
         a.jmp(done);
         a.label(no);
@@ -276,7 +294,12 @@ export function guiScrolling(
                     a.cmp("rax", "r11");
                     a.jcc("e", background);
                 }
-                a.jmp(done);
+                a.mov("rcx", "r10");
+                a.mov("rdx", "rax");
+                a.call("gui.layers.isTrack");
+                a.test("rax", "rax");
+                a.jcc("e", done);
+                a.load("r10", slot(72));
                 a.label(background);
                 a.load("rcx", { base: "r10", disp: 64 });
                 call(a, "gtk_widget_grab_focus", ["rcx"]);

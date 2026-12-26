@@ -3,6 +3,7 @@ import {
     scrollBars,
     advancedTextLayout,
     selectionControlsLayout,
+    styledControlsLayout,
 } from "nona:internal/gui-elements";
 import {
     serviceScene,
@@ -57,6 +58,32 @@ export function scrollGeometry(frame, props, children, xs, ys) {
         maxScrollX,
         maxScrollY,
     });
+}
+// Only normal-state content minima affect auto sizing. GTK interaction
+// states must never move the scene hit box under the pointer or keyboard.
+function controlMinimum(p, axis) {
+    const a = p.appearance;
+    const normal = a.normal || a,
+        padding = normal.padding || a.padding,
+        border = normal.borderWidth ?? a.borderWidth ?? 0;
+    return (
+        2 * border +
+        (axis === 0
+            ? (normal.minWidth ?? a.minWidth ?? 0) +
+              (padding ? padding[1] + padding[3] : 0)
+            : (normal.minHeight ?? a.minHeight ?? 0) +
+              (padding ? padding[0] + padding[2] : 0))
+    );
+}
+function stretchMinimum(p, axis) {
+    const min = axis === 0 ? p.minWidth : p.minHeight;
+    const padding =
+        axis === 0 ? p.padding[3] + p.padding[1] : p.padding[0] + p.padding[2];
+    return clamp(
+        controlMinimum(p, axis) + padding,
+        min,
+        axis === 0 ? p.maxWidth : p.maxHeight,
+    );
 }
 function extent(s, axis, available, availableWidth) {
     if (s.layoutFeatures & advancedTextLayout && axis === 1)
@@ -130,9 +157,9 @@ function extent(s, axis, available, availableWidth) {
         }
         if (along) value += Math.max(0, s.children.length - 1) * p.gap;
     }
-    value += before + after;
     return clamp(
-        value,
+        (p.appearance ? Math.max(value, controlMinimum(p, axis)) : value) +
+            (before + after),
         p[axis === 0 ? "minWidth" : "minHeight"],
         p[axis === 0 ? "maxWidth" : "maxHeight"],
     );
@@ -168,7 +195,11 @@ function textTreeHeight(s, width, available) {
                 : !row &&
                     p.align === "stretch" &&
                     (q.width === undefined || q.width === "auto")
-                  ? clamp(cw, q.minWidth, q.maxWidth)
+                  ? clamp(
+                        cw,
+                        q.appearance ? stretchMinimum(q, 0) : q.minWidth,
+                        q.maxWidth,
+                    )
                   : extent(c, 0, cw);
         widths.push(w);
         if (row && q.width === "fill") fills++;
@@ -229,7 +260,10 @@ function measureRule(s, children, axis, lines) {
     ) {
         if (axis === 1)
             return clamp(
-                (s.kind === "list" ? 180 : s.kind === "textview" ? 120 : 36) +
+                Math.max(
+                    p.appearance ? controlMinimum(p, axis) : -Infinity,
+                    s.kind === "list" ? 180 : s.kind === "textview" ? 120 : 36,
+                ) +
                     (before + after),
                 min,
                 max,
@@ -247,6 +281,7 @@ function measureRule(s, children, axis, lines) {
             before + after,
             min,
             max,
+            p.appearance ? controlMinimum(p, axis) : -Infinity,
         );
     }
     if (s.kind === "text")
@@ -270,8 +305,13 @@ function fillMeasureRule(min, max) {
 function constrainedFillMeasureRule(min, max) {
     return (available) => clamp(available, min, max);
 }
-function controlMeasureRule(limit, padding, min, max) {
-    return (available) => clamp(Math.min(available, limit) + padding, min, max);
+function controlMeasureRule(limit, padding, min, max, minimum) {
+    return (available) =>
+        clamp(
+            Math.max(minimum, Math.min(available, limit)) + padding,
+            min,
+            max,
+        );
 }
 function textMeasureRule(before, after, min, max) {
     return before === 0 &&
@@ -348,7 +388,6 @@ function placementRule(s, children, axis, initial, available) {
     const p = s.props,
         along = axis === 0 ? s.kind === "row" : s.kind === "column",
         name = axis === 0 ? "width" : "height",
-        minName = axis === 0 ? "minWidth" : "minHeight",
         maxName = axis === 0 ? "maxWidth" : "maxHeight";
     let fills = 0,
         variable = along
@@ -369,7 +408,14 @@ function placementRule(s, children, axis, initial, available) {
             !along &&
             p.align === "stretch" &&
             (q[name] === undefined || q[name] === "auto")
-                ? fillMeasureRule(q[minName], q[maxName])
+                ? fillMeasureRule(
+                      q.appearance
+                          ? stretchMinimum(q, axis)
+                          : axis === 0
+                            ? q.minWidth
+                            : q.minHeight,
+                      q[maxName],
+                  )
                 : axis === 0
                   ? c.width
                   : c.height;
@@ -578,9 +624,6 @@ function plannedScene(root, width, height, retained, previous) {
         mismatch = {},
         attachments = certified && retained.attachments ? new Map() : null;
     let count = 0;
-    const skip = (op, index) => {
-        if (previous[160 + index * 32] !== op) throw mismatch;
-    };
     const move = (op, index, x, y, w, h) => {
         if (!certified && previous[160 + index * 32] !== op) throw mismatch;
         const at = 1 + index * 16;
@@ -644,7 +687,7 @@ function plannedScene(root, width, height, retained, previous) {
                 );
             }
         }
-        if (!certified) skip(1, count);
+        if (!certified && previous[160 + count * 32] !== 1) throw mismatch;
         count++;
         for (let i = 0; i < node.rects.length; i++)
             move(node.rects[i], count++, x, y, w, h);
@@ -654,7 +697,7 @@ function plannedScene(root, width, height, retained, previous) {
             kind !== "image" &&
             kind !== "drawing"
         ) {
-            if (!certified) skip(2, count);
+            if (!certified && previous[160 + count * 32] !== 2) throw mismatch;
             return count + 1;
         }
         const padding = p.padding,
@@ -760,7 +803,7 @@ function plannedScene(root, width, height, retained, previous) {
                 move(4, count++, r[0], r[1], r[2], r[3]);
             }
         }
-        if (!certified) skip(2, count);
+        if (!certified && previous[160 + count * 32] !== 2) throw mismatch;
         return count + 1;
     };
     try {
@@ -865,6 +908,7 @@ export function scene(
     retained = null,
     previous = null,
     writer = null,
+    layered = false,
 ) {
     const rootState = root && state(root),
         features = rootState ? rootState.layoutFeatures : 0;
@@ -872,10 +916,14 @@ export function scene(
     // Existing geometry-only certificates describe draw/control records only.
     if (
         retained &&
-        (features || retained.pointerCount || retained.hasSelection)
+        (layered ||
+            retained.layered ||
+            features ||
+            retained.pointerCount ||
+            retained.hasSelection)
     )
         return null;
-    if (features) writer = null;
+    if (features || layered) writer = null;
     if (retained && retained.layoutPlan) {
         const result = plannedScene(root, width, height, retained, previous);
         if (result) return result;
@@ -887,6 +935,7 @@ export function scene(
         scrollRecords = new Map(),
         structure = retained ? retained.structure : new Map();
     const committedProps = writer ? new Map() : null;
+    const hitOrder = layered ? [] : null;
     let count = 0,
         elements = 0,
         layoutPlan = null;
@@ -1081,6 +1130,23 @@ export function scene(
             frame.clip = clip;
             controlBounds.push(frame);
         }
+        if (layered) {
+            // Clip before covering logical pixels so disjoint regions stay
+            // empty. GTK, the pointer packet and managed routing share it.
+            frame.visible = deviceBounds(
+                sceneClip(inheritedClip, x, y, w, h),
+                1,
+            );
+            if (frame.control || p.pointerEvents || p.scroll)
+                hitOrder.push({ element, region: frame.visible });
+            if (p.pointerEvents) push(15);
+            else if (p.scroll && !frame.control) {
+                // Wheel-only hit. A passive viewport must not intercept
+                // clicks or hover on a native sibling underneath it.
+                const r = frame.visible;
+                push(20, [r.x, r.y, r.width, r.height]);
+            }
+        }
         push(1);
         if (p.background !== "#00000000") {
             if (packet) move(4, x, y, w, h);
@@ -1116,6 +1182,7 @@ export function scene(
             kind !== "drawing"
         ) {
             push(2);
+            if (layered && frame.control) push(10);
             if (retained) return null;
             frame.after = count;
             frame.end = bounds.length;
@@ -1312,7 +1379,13 @@ export function scene(
                             : !row &&
                                 p.align === "stretch" &&
                                 (q.width === undefined || q.width === "auto")
-                              ? clamp(cw, q.minWidth, q.maxWidth)
+                              ? clamp(
+                                    cw,
+                                    q.appearance
+                                        ? stretchMinimum(q, 0)
+                                        : q.minWidth,
+                                    q.maxWidth,
+                                )
                               : extent(childState, 0, cw),
                     sh =
                         column && q.height === "fill"
@@ -1320,7 +1393,13 @@ export function scene(
                             : !column &&
                                 p.align === "stretch" &&
                                 (q.height === undefined || q.height === "auto")
-                              ? clamp(ch, q.minHeight, q.maxHeight)
+                              ? clamp(
+                                    ch,
+                                    q.appearance
+                                        ? stretchMinimum(q, 1)
+                                        : q.minHeight,
+                                    q.maxHeight,
+                                )
                               : extent(childState, 1, ch, sw);
                 // One flat scratch array retains each validated state and size;
                 // later passes need neither a WeakMap lookup nor a pair per child.
@@ -1427,6 +1506,19 @@ export function scene(
             frame.viewport = scrollGeometry(frame, p, children, xs, ys);
         if (p.scroll && children.length) {
             const bars = scrollBars(frame);
+            if (layered) {
+                for (let i = 0; i < bars.length; i += 2) {
+                    const r = bars[i],
+                        track = deviceBounds(
+                            sceneClip(clip, r[0], r[1], r[2], r[3]),
+                            1,
+                        );
+                    if (track.width && track.height) {
+                        hitOrder.push({ element, region: track, axis: i / 2 });
+                        push(19, [track.x, track.y, track.width, track.height]);
+                    }
+                }
+            }
             for (let i = 0; i < bars.length; i++) {
                 const r = bars[i],
                     thumb = i % 2;
@@ -1511,6 +1603,10 @@ export function scene(
     }
     return {
         commands,
+        layered,
+        hitOrder,
+        width,
+        height,
         bounds,
         controlBounds,
         textRecords,
@@ -1527,7 +1623,10 @@ export function scene(
               ? retained.layoutPlan
               : layoutPlan,
         hasTextLayout: !!(features & advancedTextLayout),
-        hasSelection: !!(features & selectionControlsLayout),
+        hasSelection: !!(
+            features &
+            (selectionControlsLayout | styledControlsLayout)
+        ),
         writer,
         committedProps,
     };
@@ -1546,7 +1645,13 @@ export function deviceBounds(bounds, scale) {
     return {
         x,
         y,
-        width: Math.ceil((bounds.x + bounds.width) * scale) - x,
-        height: Math.ceil((bounds.y + bounds.height) * scale) - y,
+        width:
+            bounds.width > 0
+                ? Math.ceil((bounds.x + bounds.width) * scale) - x
+                : 0,
+        height:
+            bounds.height > 0
+                ? Math.ceil((bounds.y + bounds.height) * scale) - y
+                : 0,
     };
 }

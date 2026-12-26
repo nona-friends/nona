@@ -128,3 +128,25 @@ has 99 three-action cards, 5000-record log bursts and wide selectable SQL values
 See the [public interfaces, limits and hosted validation status](/reference/gui-virtual).
 
 <<< ../../samples/gui-virtual.linux.mjs{js}
+
+## Styled native controls
+
+Use Tab and Shift+Tab to move focus, then Space or Enter to save. Compare the
+styled button with the system button below it. Ctrl+R restores the theme and
+Ctrl+G prints native bounds. Click the orange badge twice. The first click
+turns it yellow and the second reaches Details beneath it.
+
+Check `capabilities.controlAppearance` before supplying `appearance`. Each
+property resolves from direct fields through normal, checked, focus, hover,
+pressed and disabled. `appearance: null` restores GTK styling.
+`capabilities.sceneStacking` enables the optional `stacking: "scene"` order.
+By default native controls sit above drawings. See the
+[field reference](/reference/gui-elements#native-control-appearance) and
+[backend support](/reference/gui#control-appearance-and-backend-support).
+
+```sh
+node dist/cli.js build site/samples/gui-appearance.linux.mjs --target linux-x64 -o work/gui-appearance
+./work/gui-appearance
+```
+
+<<< ../../samples/gui-appearance.linux.mjs{js}

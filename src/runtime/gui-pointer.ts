@@ -38,6 +38,7 @@ export const GuiHit = {
     width: 88,
     height: 96,
     capture: 104,
+    layeredOp: 112, // zero in native stacking mode
 } as const;
 const P = GuiPointer,
     H = GuiHit;
@@ -50,6 +51,7 @@ const gtkPointerCalls = [
     ["gdk_device_get_modifier_state", "p"],
     ["gdk_event_get_event_type", "p"],
     ["gdk_event_get_position", "ppp"],
+    ["gdk_event_get_surface", "p"],
     ["gdk_event_get_modifier_state", "p"],
     ["gdk_button_event_get_button", "p"],
     ["gdk_surface_set_input_region", "pp"],
@@ -127,9 +129,16 @@ function pointerTables(b: RuntimeBuilder, C: typeof GuiControl) {
         a.load("rax", { base: "rdx" }, 32);
         a.cmp("rax", 10);
         a.jcc("b", next);
+        a.cmp("rax", 18);
+        a.jcc("e", next);
         a.add("r8", 1);
+        // Pointer and wheel-only bodies are mutually exclusive per element.
+        const body = a.unique("body");
         a.cmp("rax", 15);
+        a.jcc("e", body);
+        a.cmp("rax", 20);
         a.jcc("ne", next);
+        a.label(body);
         a.add("rcx", 1);
         a.label(next);
         a.add("rdx", 128);
@@ -145,7 +154,8 @@ function pointerTables(b: RuntimeBuilder, C: typeof GuiControl) {
         a.label(nonempty);
         a.cmp("rcx", 4096);
         a.jcc("a", failed);
-        a.cmp("r8", 4224);
+        // A viewport can also contribute two track blockers in scene order.
+        a.cmp("r8", 4224 + 2 * 4096);
         a.jcc("a", failed);
         a.store(slot(64), "r8");
         a.mov("rcx", "r8");
@@ -174,7 +184,16 @@ function pointerTables(b: RuntimeBuilder, C: typeof GuiControl) {
         a.load("rax", f(0), 32);
         a.cmp("rax", 10);
         a.jcc("b", skip);
+        a.cmp("rax", 18);
+        a.jcc("e", skip);
         a.load("r11", slot(80));
+        a.load("rdx", slot(56));
+        a.load("rdx", { base: "rdx", disp: 64 }, 32);
+        const native = a.unique("native");
+        a.test("rdx", "rdx");
+        a.jcc("e", native);
+        a.store({ base: "r11", disp: H.layeredOp }, "rax");
+        a.label(native);
         a.cmp("rax", 15);
         a.jcc("ne", control);
         for (const [arg, off] of [
@@ -230,7 +249,13 @@ function pointerTables(b: RuntimeBuilder, C: typeof GuiControl) {
         a.store({ base: "r11", disp: C.generation }, "rax");
         a.jmp(copied);
         a.label(control);
-        // Native GTK overlays win over every scene hit, even when disabled.
+        // Native viewports block even when disabled. Tracks and wheel-only
+        // bodies use the first four scalars instead of the control clip.
+        const viewport = a.unique("viewport");
+        a.cmp("rax", 19);
+        a.jcc("b", viewport);
+        a.sub("r10", 72);
+        a.label(viewport);
         for (const [arg, off] of [
             [9, H.x],
             [10, H.y],
@@ -328,44 +353,64 @@ function pointerTables(b: RuntimeBuilder, C: typeof GuiControl) {
         a.mov("rax", 0);
         a.label(done);
     });
-    b.fn("gui.pointer.hit", 8, (a) => {
-        a.load("r10", { base: "rcx", disp: P.table });
-        a.load("r11", { base: "rcx", disp: P.count });
-        a.movsd("xmm0", { base: "rcx", disp: P.x });
-        a.movsd("xmm1", { base: "rcx", disp: P.y });
-        a.mov("r9", 0);
-        const loop = a.unique("loop"),
-            next = a.unique("next"),
-            blocked = a.unique("blocked"),
-            done = a.unique("done");
-        a.label(loop);
-        a.test("r11", "r11");
-        a.jcc("e", done);
-        for (const [pos, size, reg] of [
-            [H.x, H.width, "xmm0"],
-            [H.y, H.height, "xmm1"],
-        ] as const) {
-            a.movsd("xmm2", f(pos));
-            a.ucomisd(reg, "xmm2");
-            a.jcc("b", next);
-            a.jcc("p", next);
-            a.addsd("xmm2", f(size));
-            a.ucomisd(reg, "xmm2");
-            a.jcc("ae", next);
-        }
-        a.load("rax", f(C.kind));
-        a.test("rax", "rax");
-        a.jcc("e", blocked);
-        a.mov("r9", "r10"); // last eligible scene hit wins
-        a.label(next);
-        a.add("r10", 128);
-        a.sub("r11", 1);
-        a.jmp(loop);
-        a.label(blocked);
-        a.mov("r9", 0);
-        a.label(done);
-        a.mov("rax", "r9");
-    });
+    // Wheel queries use the event's canvas coordinates without changing
+    // pointer capture or hover. Return the winning layered opcode, or zero
+    // to use ordinary GTK picking.
+    for (const wheel of [false, true])
+        b.fn(wheel ? "gui.pointer.wheelHit" : "gui.pointer.hit", 8, (a) => {
+            if (wheel) {
+                pointerState(a);
+                a.mov("rcx", "r10");
+                a.movsd("xmm0", { base: "rdx" });
+                a.movsd("xmm1", { base: "rdx", disp: 8 });
+            } else {
+                a.movsd("xmm0", { base: "rcx", disp: P.x });
+                a.movsd("xmm1", { base: "rcx", disp: P.y });
+            }
+            a.load("r10", { base: "rcx", disp: P.table });
+            a.load("r11", { base: "rcx", disp: P.count });
+            a.mov("r9", 0);
+            const loop = a.unique("loop"),
+                next = a.unique("next"),
+                done = a.unique("done");
+            a.label(loop);
+            a.test("r11", "r11");
+            a.jcc("e", done);
+            for (const [pos, size, reg] of [
+                [H.x, H.width, "xmm0"],
+                [H.y, H.height, "xmm1"],
+            ] as const) {
+                a.movsd("xmm2", f(pos));
+                a.ucomisd(reg, "xmm2");
+                a.jcc("b", next);
+                a.jcc("p", next);
+                a.addsd("xmm2", f(size));
+                a.ucomisd(reg, "xmm2");
+                a.jcc("ae", next);
+            }
+            if (wheel) a.load("r9", f(H.layeredOp));
+            else {
+                a.load("rax", f(C.kind));
+                a.test("rax", "rax");
+                const eligible = a.unique("eligible");
+                a.jcc("ne", eligible);
+                a.load("rax", f(H.layeredOp));
+                a.cmp("rax", 20);
+                a.jcc("e", next);
+                a.mov("r9", 0);
+                a.test("rax", "rax");
+                a.jcc("e", done);
+                a.jmp(next);
+                a.label(eligible);
+                a.mov("r9", "r10"); // last eligible scene hit wins
+            }
+            a.label(next);
+            a.add("r10", 128);
+            a.sub("r11", 1);
+            a.jmp(loop);
+            a.label(done);
+            a.mov("rax", "r9");
+        });
 }
 
 function pointerRouting(
@@ -670,6 +715,19 @@ function pointerCallbacks(b: RuntimeBuilder) {
         a.mov("rax", 0);
         a.jmp(done);
         a.label(dispatch);
+        // A menu popover has its own GdkSurface and coordinate space.
+        // Never reinterpret its local events as canvas hits.
+        call(a, "gdk_event_get_surface", [slot(56)]);
+        a.store(slot(136), "rax");
+        a.load("r10", slot(48));
+        call(a, "gtk_native_get_surface", [f(0)]);
+        a.load("r11", slot(136));
+        a.cmp("rax", "r11");
+        const canvasEvent = a.unique("canvasEvent");
+        a.jcc("e", canvasEvent);
+        a.mov("rax", 0);
+        a.jmp(done);
+        a.label(canvasEvent);
         a.lea("rdx", slot(72));
         a.lea("r8", slot(80));
         call(a, "gdk_event_get_position", [slot(56), "rdx", "r8"]);

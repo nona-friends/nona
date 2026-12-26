@@ -110,7 +110,9 @@ move in either requested direction. Otherwise the nearest movable scrolling
 ancestor owns it. Each record has one owner; leftover distance does not propagate
 to another container or a sibling underneath. Ancestor/window clipping applies
 to hit testing. A native textview's inner scroller keeps wheel and touchpad
-input over that widget. For other targets, windows with scroll containers
+input when it wins the hit test. In [scene stacking](#scene-stacking), a
+scrollable panel above the textview takes wheel input over its clipped body
+even when it passes clicks through. For other targets, windows with scroll containers
 consume GTK scroll records at capture, and positions outside every scroll
 container have no managed effect.
 
@@ -883,8 +885,10 @@ and every ancestor clip/scroll viewport. Empty regions cannot be hit. Radius,
 transparent paint, drawing paths and image alpha do not alter hit testing.
 The last eligible element in scene paint order wins, including an eligible
 descendant over its ancestor; ineligible elements do not intercept input.
-Native-control clipping viewports take precedence over every scene element,
-including an eligible ancestor of a native control and disabled controls.
+By default native-control clipping viewports take precedence over every scene
+element. With [scene stacking](#scene-stacking), a later eligible scene element
+can cover a control. In both modes even a disabled control blocks hits on
+elements behind it, including its own interactive ancestors.
 Events target one element with no bubbling to ancestors.
 
 On uncaptured input, a target change queues old `pointerleave`, then new
@@ -996,7 +1000,10 @@ Shift+Tab traverse controls. The dropdown uses a native GTK menu button with a
 combobox accessible role and a native popover/listbox with option rows. The
 popup uses a scrolling viewport bounded to 320 logical pixels in height, with
 a vertical scrollbar when needed. When the option list exceeds that height,
-the popup includes the scrollbar width in its size request. Keyboard focus
+the popup includes the scrollbar width in its size request. GTK reports changes
+to the viewport's vertical adjustment as row styles change during navigation.
+The host remeasures after allocation so the reservation can change without a
+scene update. Keyboard focus
 scrolls rows into view. Enter or Space opens it, and arrows move provisional
 focus and selection inside the popup. Enter,
 Space or a pointer activation accepts the choice and closes it. Escape or
@@ -1071,12 +1078,60 @@ masks to GTK's displayed editable; see the
 Default control extent is 120 by 36 logical pixels (entry/password width
 240), constrained by the available width; explicit sizing uses the retained
 layout. Native GTK minimums can exceed the content allocation and are clipped
-by the control viewport. Controls form an overlay above the Cairo scene, in
-retained traversal order; Cairo content does not paint over native controls.
+by the control viewport. By default controls form an overlay above the Cairo
+scene in retained traversal order.
 Ancestor scroll offsets and rectangular clipping apply to the control viewport.
-Native widgets retain the system theme, fonts and corner treatment; the precise
-text/font/drawing properties documented above apply to rendered text/drawing
-elements. Rounded ancestor clipping of native controls is rectangular for now.
+
+### Native control appearance
+
+Native widgets use the system theme by default. Set the optional `appearance`
+object to override supported presentation properties on a native control.
+Consumers can detect this API via `capabilities.controlAppearance` from
+`nona:gui`.
+The frozen `capabilities.controlAppearanceFields` and
+`capabilities.controlAppearanceStates` arrays list the supported fields and
+states. Check the [backend matrix](gui.md#control-appearance-and-backend-support)
+before choosing a target. If a host lacks the flag, omit `appearance`. If it
+supports a subset, send only advertised fields and states. Unknown properties,
+nested state overrides and invalid values reject the update. Supply fields
+directly or in a state object.
+
+- `background`, `color`, `borderColor` accept GUI hex colors.
+- `radius`, `borderWidth`, `minWidth`, `minHeight` and `padding` use nonnegative
+  logical pixels. Padding accepts a number or four values in top, right,
+  bottom, left order. Normal content minima plus padding and borders set a
+  floor for automatic control sizes, including cross-axis stretch, within
+  the element's minimum and maximum constraints. Explicit bounds still clip.
+  Interaction states never move scene hit boxes.
+- `fontSize` starts at one logical pixel. `fontWeight` accepts integers from
+  100 through 1000. `fontStyle` is `normal` or `italic`. `fontFamily` names one
+  installed family (up to 256 UTF-16 units, excluding control characters,
+  double quotes and backslashes). GTK resolves missing fonts.
+
+For each property the last applicable value wins in this order — direct
+fields, `normal`, `checked`, `focus`, `hover`, `pressed`, `disabled`. For example,
+`appearance: { color: "#223344", hover: { color: "#112233" }, pressed: { radius: 4 } }`
+keeps the hover color while pressed under the pointer. GTK supplies the native
+states, including focus within an editor, checked toggles and selected rows.
+A widget that never enters a state ignores that override. The GTK backend
+targets native descendants including indicators, editable text, dropdown
+triggers and rows. It leaves native focus outlines and text selection intact.
+The trigger and the popup rows use their own interaction states. A list styles
+its rows, with normal fill and text styling on the list surface. A toggle's
+indicator shares the outer colors and border. GTK still draws the check glyph,
+arrow, caret and selection. Framework adapters resolve CSS, variables and
+selectors into these values outside the compiler.
+
+The object and its nested values are copied and frozen. Each update replaces
+the complete appearance atomically with the scene. A failed update retains
+the previous appearance and `appearance: null` restores the theme.
+See the [appearance example](../site/samples/gui-appearance.linux.mjs).
+Rounded ancestor clipping of native controls is rectangular for now.
+
+The GTK renderer scopes a provider to one control and its native descendants.
+The [hosted X11 driver](../tests/fixtures/gui/appearance_desktop.py) compares
+the reset button with an always-themed sibling and checks native identity,
+focus, editing and physical input across scene updates.
 
 Control properties add `text`, `enabled` (default true), `accessibleName` and,
 for toggles, `checked` (default false). `role` may assert the kind's native role:
@@ -1089,6 +1144,34 @@ checked/disabled/focus state and text interfaces to the native accessibility
 tree. A disabled control and its clipping wrapper stay out of keyboard focus
 traversal. The hosted input probe queries AT-SPI and exercises native Tab
 navigation.
+
+### Scene stacking
+
+When `capabilities.sceneStacking` is true, `new Window({ stacking: "scene" })`
+opts the entire window into retained paint order. The default is
+`stacking: "native"`. Both modes support themed and styled native controls.
+
+In scene order a container paints its background and border, its children in
+array order, then its scroll tracks. Nested stacks follow the same rule.
+For example, in `[entry, drawing, button]` the drawing covers the entry and the
+button covers both. The drawing passes pointer input through unless it has
+`pointerEvents: true`. Visible tracks own input above their descendants.
+Wheel targeting starts at the topmost eligible element and follows its scrolling
+ancestors. An existing drag capture still owns the gesture. Native popups keep
+their own surface.
+
+Layout intersects rectangular control viewports, hit regions and accessible
+bounds with the same inherited clip. Rounded Cairo clips affect paint only.
+In scene order GTK and scene input share whole logical pixels. After clipping,
+layout rounds the left and top edges down and the right and bottom edges up.
+Empty intersections stay empty. Right and bottom edges are exclusive, and
+paint order resolves overlaps in a shared pixel. Public layout bounds and
+Cairo drawing coordinates retain their fractional values.
+The renderer rebuilds layered packets even for resize, text and scroll edits.
+It stages the recordings and hit regions before publishing them together with
+the controls. Reordering keeps the same attached GTK widgets and editing state.
+Paint layers cannot take keyboard focus. The [pointer transaction
+probe](../tests/gui-pointer.test.ts) checks reorder, capture and rollback.
 
 ### Image-and-label buttons
 
@@ -1129,8 +1212,7 @@ Buttons remain leaf elements: **all** scene children are rejected, including
 passive text/images, containers and other interactive controls. Describe the
 button with properties rather than nesting elements. An interactive scene
 ancestor does not receive a second activation or pointer notification for a
-native button hit. Native controls take precedence over scene hit regions even
-when disabled, so a disabled button cannot activate an interactive ancestor.
+native button hit. A disabled button also blocks its interactive ancestor.
 
 Captured pointer notifications (`pointerdown`, then `pointerup` on release)
 precede the button's semantic `activate` in GTK signal order. Nona does not
@@ -1360,10 +1442,15 @@ Each window has 256 native control records for the 128 live widgets and up to
 128 staged replacements. The synthetic shortcut record has separate storage,
 so replacing an entire tree at the public limit does not exhaust staging.
 
-The Linux x64 scene protocol assigns opcodes 13–17 to textview, password,
-passive pointer, dropdown and list, in that order. Selection changes use
+The Linux x64 scene protocol assigns opcodes 10–17 to button, entry, toggle,
+textview, password, pointer region, dropdown and list, in that order. An
+optional appearance record (18) immediately follows its matching control.
+Scene stacking also uses scroll-track targets (19) and wheel-only viewport
+bodies (20). Both carry clipped bounds in their first four scalars. The
+host copies both into the ordered hit table and creates GTK input widgets
+only for tracks above native controls. Selection changes use
 event code 25. [The native input records](../src/runtime/gui-input-records.ts)
-define the 320-byte control stride and the per-kind fields used by the input,
+define the 336-byte control stride and the per-kind fields used by the input,
 focus and scene transactions. The [mixed-control regression](../tests/gui-selection.test.ts)
 exercises these private records together, including reconciliation and cleanup.
 
@@ -1553,7 +1640,7 @@ remains the visual source. Native controls receive no duplicate scene peers;
 GTK's single composite button remains the semantic image-and-label control.
 Its explicit `accessibleName` remains authoritative when an image is removed
 and GTK replaces the composite child with a plain visual label.
-The existing native overlay precedence, nested scene hit testing and FIFO event
+The selected stacking order, nested scene hit testing and FIFO event
 ordering therefore continue to apply. Scene press/motion/release notifications
 do not add bubbling or synchronous JS propagation decisions.
 

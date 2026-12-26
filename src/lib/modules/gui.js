@@ -3,6 +3,9 @@ import {
     selectionKind,
     selectionOrdinal,
     selectionPayload,
+    appearanceStates,
+    appearanceFields,
+    freezeProperties,
     setWindowRoot,
     disposeWindowElements,
     state,
@@ -15,7 +18,7 @@ import {
     publishBounds,
     sceneInputBounds,
 } from "nona:internal/gui-elements";
-import { scene } from "nona:internal/gui-layout";
+import { scene, deviceBounds } from "nona:internal/gui-layout";
 import {
     scenePacket,
     createSceneWriter,
@@ -35,6 +38,16 @@ import {
     createVirtualTable,
 } from "nona:internal/gui-virtual";
 export { Element, VirtualList, createVirtualLog, createVirtualTable };
+export const capabilities = freezeProperties({
+    sceneStacking: true,
+    controlAppearance: true,
+    get controlAppearanceStates() {
+        return appearanceStates();
+    },
+    get controlAppearanceFields() {
+        return appearanceFields();
+    },
+});
 export function measureText(text, options = {}) {
     return measureGuiText(text, options, measureTextProperties);
 }
@@ -558,6 +571,14 @@ export class Window {
     constructor(options = {}) {
         if (!options || typeof options !== "object")
             throw new TypeError("Expected GUI window options");
+        const stacking = options.stacking;
+        if (
+            stacking !== undefined &&
+            stacking !== "native" &&
+            stacking !== "scene"
+        )
+            throw new TypeError("Expected GUI stacking 'native' or 'scene'");
+        this._layered = stacking === "scene";
         this._title = title(
             options.title === undefined ? "Nona" : options.title,
         );
@@ -861,7 +882,8 @@ export class Window {
         if (this._deferGuiRender || !this._session) return;
         // Empty windows need no drawing widget until their first root.
         if (!this._root && !this._hasScene) return;
-        geometryOnly = geometryOnly && this._scenePacket !== null;
+        geometryOnly =
+            geometryOnly && !this._layered && this._scenePacket !== null;
         serviceScene();
         let result =
             !fresh &&
@@ -881,7 +903,7 @@ export class Window {
                 this._height,
                 null,
                 null,
-                fresh
+                fresh || this._layered
                     ? null
                     : createSceneWriter(
                           this._scenePacket ? this._scene : null,
@@ -891,6 +913,7 @@ export class Window {
                           this._spareScene,
                           this._sceneProps,
                       ),
+                this._layered,
             );
         const prepared =
             result.attachments && result.attachmentsSource === this._attached;
@@ -943,28 +966,40 @@ export class Window {
                             : null;
                     continue;
                 }
-                const clip = bounds.clip,
-                    x = Math.max(bounds.x, clip.x),
-                    y = Math.max(bounds.y, clip.y);
-                const width = Math.max(
-                        0,
-                        Math.min(bounds.x + bounds.width, clip.x + clip.width) -
-                            x,
-                    ),
-                    height = Math.max(
-                        0,
-                        Math.min(
-                            bounds.y + bounds.height,
-                            clip.y + clip.height,
-                        ) - y,
-                    );
+                // Native stacking only needs scalars. Avoid a temporary clip
+                // rectangle per control on every geometry publication.
+                const visible = bounds.visible,
+                    clip = bounds.clip,
+                    x = visible ? visible.x : Math.max(bounds.x, clip.x),
+                    y = visible ? visible.y : Math.max(bounds.y, clip.y),
+                    width = visible
+                        ? visible.width
+                        : Math.max(
+                              0,
+                              Math.min(
+                                  bounds.x + bounds.width,
+                                  clip.x + clip.width,
+                              ) - x,
+                          ),
+                    height = visible
+                        ? visible.height
+                        : Math.max(
+                              0,
+                              Math.min(
+                                  bounds.y + bounds.height,
+                                  clip.y + clip.height,
+                              ) - y,
+                          );
+                const allocation = result.layered
+                    ? deviceBounds(bounds, 1)
+                    : bounds;
                 const args = [
                     s.id,
                     epoch,
-                    bounds.x,
-                    bounds.y,
-                    bounds.width,
-                    bounds.height,
+                    allocation.x,
+                    allocation.y,
+                    allocation.width,
+                    allocation.height,
                     kind >= 6 ? selectionOrdinal(p) : p.checked ? 1 : 0,
                     p.enabled ? 1 : 0,
                     s.revision,
@@ -985,9 +1020,11 @@ export class Window {
                             (s.kind === "password" ? "" : p.text),
                         s.kind === "button" ? p.src || "" : "",
                     );
-                else
+                else {
                     result.controls.push({
                         op: 10 + kind,
+                        appearance: p.appearance,
+                        kind: s.kind,
                         args,
                         text: p.text,
                         family:
@@ -1000,6 +1037,7 @@ export class Window {
                                   ? p.src || ""
                                   : "",
                     });
+                }
             }
         const { pointers, accessibleBounds, viewportCount } = sceneInputBounds(
             result,
@@ -1087,7 +1125,7 @@ export class Window {
         // It contains only previously committed work, never hidden pre-rendering.
         // Rotate the override map on full success: retained edits may mutate
         // only the new current map, never a source archived for future reuse.
-        if (!geometryOnly && this._scenePacket)
+        if (!this._layered && !geometryOnly && this._scenePacket)
             this._spareScene = {
                 retained: this._scene,
                 previous: this._scenePacket,
@@ -1272,7 +1310,20 @@ export class Window {
             y >= r[1] &&
             x < r[0] + r[2] &&
             y < r[1] + r[3];
+        let trackAxis;
         const hit = () => {
+            if (scene.hitOrder) {
+                for (let i = scene.hitOrder.length - 1; i >= 0; i--) {
+                    const { element, region: r, axis } = scene.hitOrder[i];
+                    if (
+                        inside([r.x, r.y, r.width, r.height], event.x, event.y)
+                    ) {
+                        trackAxis = axis;
+                        return element;
+                    }
+                }
+                return null;
+            }
             let element = null;
             for (let i = scene.bounds.length - 1; i >= 0; i--) {
                 const b = scene.bounds[i],
@@ -1333,18 +1384,30 @@ export class Window {
             move(hit(), dx * unit, dy * unit);
         } else if (event.code === 16) {
             this._scrollDrag = null;
-            const element = hit();
-            this._scrollFocus = element;
-            if (!element) return;
-            const b = frameFor(element),
-                v = b.viewport,
+            const element = hit(),
+                b = element && frameFor(element);
+            this._scrollFocus = b ? element : null;
+            if (!b) return;
+            const v = b.viewport,
                 bars = scrollBars(b);
             for (let axis = 0; axis < 2; axis++) {
                 const track = bars[axis * 2],
                     thumb = bars[axis * 2 + 1],
                     coordinate = axis === 0 ? event.x : event.y;
-                if (!inside(track, event.x, event.y)) continue;
-                if (inside(thumb, event.x, event.y))
+                if (
+                    scene.hitOrder
+                        ? trackAxis !== axis
+                        : !inside(track, event.x, event.y)
+                )
+                    continue;
+                // The winning track already covers the cross axis. Keep drag
+                // travel fractional even when the thumb owns an edge pixel.
+                if (
+                    scene.hitOrder
+                        ? coordinate >= Math.floor(thumb[axis]) &&
+                          coordinate < Math.ceil(thumb[axis] + thumb[axis + 2])
+                        : inside(thumb, event.x, event.y)
+                )
                     this._scrollDrag = {
                         element,
                         axis,

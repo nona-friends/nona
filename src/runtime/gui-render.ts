@@ -2,6 +2,7 @@ import { RuntimeBuilder, slot } from "./abi.js";
 import type { Assembler, Mem } from "../backend/machine/context.js";
 import { guiPacketKernels } from "./gui-packet.js";
 import { guiTextLayout } from "./gui-text-layout.js";
+import { guiLayers } from "./gui-layers.js";
 import {
     registerGuiRenderCalls,
     renderCall as call,
@@ -29,6 +30,7 @@ const narrow = (a: Assembler) => {
  * GTK draw callbacks only paint the committed recording. */
 export function guiRendering(b: RuntimeBuilder): void {
     guiPacketKernels(b);
+    guiLayers(b);
     registerGuiRenderCalls(b);
     const numbers = new Float64Array([
         0,
@@ -607,14 +609,16 @@ function imageRenderer(b: RuntimeBuilder) {
 }
 
 function sceneRenderer(b: RuntimeBuilder) {
-    b.fn("gui.scene", 216, (a) => {
+    b.fn("gui.scene", 232, (a) => {
         a.store(slot(64), "rcx");
         a.store(slot(72), "rdx");
         a.store(slot(80), "r8");
         a.mov("rax", 0);
         // Only roll back controls after this invocation staged them. Graphics
         // failures before prepare must not retire a previous committed scene.
-        for (const offset of [88, 96, 104, 112, 120, 128, 160, 168, 184, 192])
+        for (const offset of [
+            88, 96, 104, 112, 120, 128, 160, 168, 184, 192, 200, 208, 216,
+        ])
             a.store(slot(offset), "rax");
         const invalid = a.unique("invalid"),
             failed = a.unique("failed"),
@@ -625,6 +629,22 @@ function sceneRenderer(b: RuntimeBuilder) {
         a.load("rax", { base: "rdx", disp: 44 }, 32);
         a.cmp("rax", "r8");
         a.jcc("ne", invalid);
+        // Nonzero canvas dimensions opt into interleaved, full transactions.
+        a.load("rax", { base: "rdx", disp: 64 }, 32);
+        a.store(slot(224), "rax");
+        const ordinaryCanvas = a.unique("ordinaryCanvas");
+        a.test("rax", "rax");
+        a.jcc("e", ordinaryCanvas);
+        a.cmp("rax", 0x7fffffff);
+        a.jcc("a", invalid);
+        a.load("rax", { base: "rdx", disp: 68 }, 32);
+        a.sub("rax", 1);
+        a.cmp("rax", 0x7ffffffe);
+        a.jcc("a", invalid);
+        a.load("rax", { base: "rdx", disp: 48 }, 32);
+        a.test("rax", "rax");
+        a.jcc("ne", invalid);
+        a.label(ordinaryCanvas);
         // Private packet[12]: 1 repaints an existing scene while preserving
         // committed GTK controls. The wrapper proves unchanged layout/state.
         a.load("rax", { base: "rdx", disp: 48 }, 32);
@@ -676,8 +696,51 @@ function sceneRenderer(b: RuntimeBuilder) {
         a.label(notText);
         a.cmp("rax", 1);
         a.jcc("b", invalid);
-        a.cmp("rax", 17);
+        a.cmp("rax", 20);
         a.jcc("a", invalid);
+        // Validate the dimensions used by transparent GTK input targets
+        // before allocating widgets. Controls also delimit recordings, so
+        // no Cairo save stack may cross one in an interleaved submission.
+        const validGeometry = a.unique("validGeometry"),
+            checkDimensions = a.unique("checkDimensions");
+        a.cmp("rax", 10);
+        a.jcc("b", validGeometry);
+        a.cmp("rax", 18);
+        a.jcc("e", validGeometry);
+        a.load("r11", slot(224));
+        a.test("r11", "r11");
+        const layered = a.unique("layered");
+        a.jcc("ne", layered);
+        a.cmp("rax", 19);
+        a.jcc("ae", invalid);
+        a.jmp(validGeometry);
+        a.label(layered);
+        a.lea("r11", command(2));
+        a.cmp("rax", 19);
+        a.jcc("ae", checkDimensions);
+        a.lea("r11", command(4));
+        a.cmp("rax", 15);
+        a.jcc("e", checkDimensions);
+        a.load("r11", slot(120));
+        a.test("r11", "r11");
+        a.jcc("ne", invalid);
+        a.lea("r11", command(11));
+        a.label(checkDimensions);
+        // Layered targets are clipped and rounded outwards by layout. Never
+        // let a fractional packet give GTK a smaller target than the hit table.
+        for (const disp of [-16, -8, 0, 8]) {
+            a.movsd("xmm0", { base: "r11", disp });
+            a.cvttsd2si("rdx", "xmm0");
+            a.cvtsi2sd("xmm1", "rdx");
+            a.ucomisd("xmm0", "xmm1");
+            a.jcc("ne", invalid);
+        }
+        for (const disp of [0, 8]) {
+            a.load("rdx", { base: "r11", disp });
+            a.test("rdx", "rdx");
+            a.jcc("s", invalid);
+        }
+        a.label(validGeometry);
         const notSave = a.unique("notSave"),
             notRestore = a.unique("notRestore");
         a.cmp("rax", 1);
@@ -729,6 +792,43 @@ function sceneRenderer(b: RuntimeBuilder) {
             a.label(empty);
         }
         a.load("rax", { base: "r10" }, 32);
+        // Styles are metadata on exactly one adjacent native control. Validate
+        // even on recording-only submissions, which skip input preparation.
+        const noStyle = a.unique("noStyle");
+        a.cmp("rax", 18);
+        a.jcc("ne", noStyle);
+        a.load("rdx", slot(72));
+        a.add("rdx", 640);
+        a.cmp("r10", "rdx");
+        a.jcc("e", invalid);
+        a.load("rax", { base: "r10", disp: -128 }, 32);
+        a.cmp("rax", 10);
+        a.jcc("b", invalid);
+        a.cmp("rax", 15);
+        a.jcc("e", invalid);
+        a.cmp("rax", 17);
+        a.jcc("a", invalid);
+        for (const offset of [8, 16]) {
+            a.load("rax", { base: "r10", disp: offset });
+            a.load("r11", { base: "r10", disp: offset - 128 });
+            a.cmp("rax", "r11");
+            a.jcc("ne", invalid);
+        }
+        a.load("rax", { base: "r10", disp: 4 }, 32);
+        a.test("rax", "rax");
+        a.jcc("e", invalid);
+        a.load("rdx", slot(72));
+        a.add("rax", "rdx");
+        a.load("rax", { base: "rax" }, 8);
+        a.test("rax", "rax");
+        a.jcc("e", invalid);
+        for (let offset = 24; offset < 128; offset += 8) {
+            a.load("rax", { base: "r10", disp: offset });
+            a.test("rax", "rax");
+            a.jcc("ne", invalid);
+        }
+        a.jmp(checked);
+        a.label(noStyle);
         const noSelection = a.unique("noSelection");
         a.cmp("rax", 16);
         a.jcc("b", noSelection);
@@ -811,12 +911,86 @@ function sceneRenderer(b: RuntimeBuilder) {
         a.load("rax", slot(104));
         a.test("rax", "rax");
         a.jcc("e", commit);
+        const draw = a.unique("draw"),
+            skipControl = a.unique("skipControl"),
+            region = a.unique("region"),
+            addLayer = a.unique("addLayer");
+        a.load("rax", slot(224));
+        a.test("rax", "rax");
+        a.jcc("e", draw);
+        a.load("r10", slot(112));
+        a.load("rax", { base: "r10" }, 32);
+        const drawing = a.unique("drawing");
+        a.cmp("rax", 10);
+        a.jcc("b", drawing);
+        a.cmp("rax", 18);
+        a.jcc("e", skipControl);
+        a.cmp("rax", 20); // Wheel-only regions have no GTK target.
+        a.jcc("e", skipControl);
+        for (const op of [15, 19]) {
+            a.cmp("rax", op);
+            a.jcc("e", region);
+        }
+        a.load("rax", slot(208));
+        a.add("rax", 1);
+        a.cmp("rax", 128);
+        a.jcc("a", invalid);
+        a.store(slot(208), "rax");
+        a.store(slot(216), "rax");
+        // An insensitive wrapper can be skipped by GTK picking. Block
+        // activation of earlier siblings at the same clipped allocation.
+        a.load("rax", command(7));
+        a.test("rax", "rax");
+        a.jcc("ne", skipControl);
+        a.jmp(addLayer);
+        a.label(region);
+        a.load("rax", slot(208));
+        a.test("rax", "rax");
+        a.jcc("e", skipControl);
+        a.jmp(addLayer);
+        a.label(drawing);
+        a.load("rax", slot(216));
+        a.test("rax", "rax");
+        a.jcc("e", draw);
+        // Finish this context before opening the next recording. Its surface
+        // stays owned by the base candidate or by a node in the staged list.
+        call(a, "cairo_status", [slot(96)]);
+        narrow(a);
+        a.test("rax", "rax");
+        a.jcc("ne", failed);
+        call(a, "cairo_destroy", [slot(96)]);
+        a.mov("rax", 0);
+        a.store(slot(96), "rax");
+        a.store(slot(216), "rax");
+        a.label(addLayer);
+        a.load("rcx", slot(200));
+        a.load("rdx", slot(208));
+        a.load("r8", slot(72));
+        a.load("r9", slot(112));
+        a.call("gui.layers.add");
+        a.test("rax", "rax");
+        a.jcc("e", failed);
+        a.store(slot(200), "rax");
+        a.load("r10", slot(112));
+        a.load("rax", { base: "r10" }, 32);
+        a.cmp("rax", 10);
+        a.jcc("ae", skipControl);
+        call(a, "cairo_recording_surface_create", [0x3000, 0]);
+        a.load("r10", slot(200));
+        a.store({ base: "r10", disp: 72 }, "rax");
+        call(a, "cairo_surface_status", ["rax"]);
+        narrow(a);
+        a.test("rax", "rax");
+        a.jcc("ne", failed);
+        a.load("r10", slot(200));
+        call(a, "cairo_create", [{ base: "r10", disp: 72 }]);
+        a.store(slot(96), "rax");
+        a.label(draw);
         a.load("rcx", slot(96));
         a.load("rdx", slot(112));
         a.load("r8", slot(72));
         a.lea("r9", slot(168));
         a.load("rax", { base: "rdx" }, 32);
-        const skipControl = a.unique("skipControl");
         a.cmp("rax", 10);
         a.jcc("ae", skipControl);
         a.call("gui.drawCommand");
@@ -884,6 +1058,11 @@ function sceneRenderer(b: RuntimeBuilder) {
         a.load("rdx", slot(72));
         a.call("gui.input.commit");
         a.load("rcx", slot(64));
+        a.load("rdx", slot(200));
+        a.call("gui.layers.commit");
+        a.mov("rax", 0);
+        a.store(slot(200), "rax");
+        a.load("rcx", slot(64));
         a.load("rdx", slot(184));
         a.load("r8", slot(192));
         a.call("gui.pointer.commit");
@@ -943,6 +1122,9 @@ function sceneRenderer(b: RuntimeBuilder) {
             call(a, name, ["rcx"]);
             a.label(skip);
         }
+        a.load("rcx", slot(200));
+        a.mov("rdx", 0);
+        a.call("gui.layers.free");
         a.load("rax", slot(128));
     });
 }

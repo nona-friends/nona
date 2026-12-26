@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- Add opt-in GTK control `appearance` for colors, borders, radii, fonts,
+  padding and minimum sizes. Normal, checked, focus, hover, pressed and
+  disabled overrides apply in that order. Set `appearance: null` to restore
+  the theme. Native controls retain accessibility, editing and activation.
+  Use `stacking: "scene"` for shared paint and pointer order. See
+  [capabilities and pending Windows/macOS support](docs/gui.md#control-appearance-and-backend-support)
+  ([#786](https://github.com/nona-friends/nona/issues/786)).
+
 - Preserve resizable buffer metadata, fixed and tracking view graphs, shared
   wrapper identity and transfer ordering in `structuredClone`. Respect getter-driven
   property deletion and replacement, reject proxies without invoking traps, and

@@ -3,10 +3,17 @@
 import { RuntimeBuilder, slot, failIf } from "../../src/runtime/abi.js";
 import { prependFunctionBuiltin } from "../../src/runtime/function-builtin.js";
 import { guiControlProbe } from "./gui-controls-native.js";
+import { guiPointerProbe } from "./gui-pointer-native.js";
 import type { Assembler } from "../../src/backend/machine/context.js";
 
-export function guiScrollProbe(source: string, stress: boolean) {
-    const program = guiControlProbe(source, stress),
+export function guiScrollProbe(
+    source: string,
+    stress: boolean,
+    layered = false,
+) {
+    const program = layered
+            ? guiPointerProbe(source, stress, { layered })
+            : guiControlProbe(source, stress),
         b = new RuntimeBuilder();
     b.bundle = program;
     function replace(name: string, body: (a: Assembler) => void) {
@@ -101,6 +108,7 @@ export function guiScrollProbe(source: string, stress: boolean) {
         a.mov("rax", 4);
     });
     replace("gtk_native_get_surface", (a) => a.mov("rax", 3));
+    replace("gdk_event_get_surface", (a) => a.mov("rax", 3));
     replace("gdk_surface_get_device_position", (a) => {
         const wrongDevice = a.unique("wrongDevice"),
             done = a.unique("done");
