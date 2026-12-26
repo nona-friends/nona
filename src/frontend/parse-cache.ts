@@ -11,6 +11,8 @@ import type {
 /** Supplied by the embedding host; independent of runtime-base caching. */
 export interface FrontendCache {
     store: StageCache;
+    /** Only this exact reader returns an independently decoded graph on every hit. */
+    freshReader?: StageCache["get"];
     compiler: CompilerFingerprint;
     /** Stable content hash, supplied by the host (sourceContentHash on Node). */
     hash(source: string): string;
@@ -116,7 +118,10 @@ export function parseSource(
     module = false,
     cache?: FrontendCache,
 ): A.Program {
-    if (!cache) return parse(lex(source, { module }), { module });
+    if (!cache || cache.store.enabled === false) {
+        cache?.store.bypass?.("parsing", "disabled");
+        return parse(lex(source, { module }), { module });
+    }
     const request = parsingRequest(cache, source, module ? "module" : "script");
     const found = cache.store.get<ParsedSource>(
         request,
@@ -156,7 +161,10 @@ export function sourceAnalysis<T>(
     analyze: () => T,
     validate: (value: unknown) => value is T,
 ): T {
-    if (!cache) return analyze();
+    if (!cache || cache.store.enabled === false) {
+        cache?.store.bypass?.("parsing", "disabled");
+        return analyze();
+    }
     const request = parsingRequest(cache, source, language);
     const found = cache.store.get(request, validate);
     if (found.status === "hit") return cloneFrontendValue(found.value);

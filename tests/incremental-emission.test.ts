@@ -13,13 +13,18 @@ import {
 import { join, resolve } from "node:path";
 import { compile, type CompileOptions } from "../src/compiler.js";
 import { baseImages } from "../src/backend/x64/base-image.js";
+import type { ApplicationEmission } from "../src/backend/machine/model.js";
 import { fileStageCache } from "../src/incremental-cache-store.js";
 import { sourceContentHash } from "../src/incremental-cache-keys.js";
 import {
     decodeStageValue,
     encodeStageValue,
 } from "../src/incremental-cache-codec.js";
-import type { CacheStage, StageStatistics } from "../src/incremental-cache.js";
+import type {
+    CacheStage,
+    StageCache,
+    StageStatistics,
+} from "../src/incremental-cache.js";
 
 function fixture(run: (root: string) => void) {
     mkdirSync("work", { recursive: true });
@@ -65,7 +70,41 @@ test("application fragments restore labels, literals, sources, caches, GC maps a
             };
             const cold = image(source, options);
             const before = cache.store.statistics()["emitted-fragments"];
-            const warm = image(source, options);
+            // Relocation replaces each symbol table. Watch the original
+            // fragments so a byte-identical output cannot hide aliasing.
+            const relocated: Array<() => boolean> = [];
+            const reader: StageCache = {
+                ...cache.store,
+                get(request, validate) {
+                    const found = cache.store.get(request, validate);
+                    if (
+                        request.stage === "emitted-fragments" &&
+                        found.status === "hit"
+                    ) {
+                        const { fragments } =
+                            found.value as ApplicationEmission;
+                        for (const fragment of fragments) {
+                            const original = fragment.symbols;
+                            relocated.push(() => fragment.symbols !== original);
+                        }
+                    }
+                    return found;
+                },
+            };
+            const warm = image(source, {
+                ...options,
+                emissionCache: {
+                    ...cache,
+                    store: reader,
+                    freshReader: cache.store.get,
+                },
+            });
+            assert.ok(
+                relocated.length > 0 &&
+                    relocated.every((changed) => !changed()),
+                "a replacement reader retains its fragments",
+            );
+            relocated.length = 0;
             const after = cache.store.statistics()["emitted-fragments"];
             assert.ok(after.hits > before.hits);
             assert.equal(
@@ -76,6 +115,23 @@ test("application fragments restore labels, literals, sources, caches, GC maps a
             assert.deepEqual(warm, cold);
             assert.deepEqual(warm, image(source, { target, gcStress: true }));
             assert.deepEqual(events, ["miss", "memory"]);
+            const replay = image(source, {
+                ...options,
+                frontendCache: { ...cache, freshReader: cache.store.get },
+                emissionCache: {
+                    ...cache,
+                    store: reader,
+                    freshReader: reader.get,
+                },
+            });
+            assert.deepEqual(replay, cold);
+            assert.ok(
+                relocated.length > 0 && relocated.every((changed) => changed()),
+                "the designated reader transfers private fragments to relocation",
+            );
+            assert.ok(
+                cache.store.statistics()["emitted-fragments"].hits > after.hits,
+            );
             if (
                 (process.platform === "win32" && target === "win32-x64") ||
                 (process.platform === "linux" && target === "linux-x64")

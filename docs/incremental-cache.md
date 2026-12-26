@@ -285,6 +285,12 @@ unchanged. Every hit receives independent byte buffers and mutable tables.
 Payload validation rejects invalid sections, offsets, relocation kinds,
 allocation intervals, contribution names and unwind records before mutation.
 
+The Node CLI designates the disk reader that decodes a private graph on
+every hit. Lowering, optimization and machine relocation can take ownership
+of those graphs directly. A host that replaces the reader could retain or
+share its result. Such hits are copied before mutation, even when the wrapper
+inherits the original cache settings.
+
 Fragment reuse currently applies only to `win32-x64` and `linux-x64`.
 Other targets report `unsupported-target`: their instruction relocations,
 syscall registration and loader metadata need their own replay validation.
@@ -336,7 +342,9 @@ images also partition effective register-loop and pinned-local settings, since
 prelude machine code uses those controls.
 `NONA_CACHE=0` preserves existing memory-base reuse while disabling all
 persistent reads, writes, history and cleanup. `NONA_CACHE_DIR` relocates both
-persistent cache families.
+persistent cache families. With persistence disabled, the Node CLI skips
+the compiler directory fingerprint and application stage key construction.
+The statistics still count bypasses at the affected stages.
 
 The CLI retains best-effort prior requests under the canonical entry path.
 Stable identities include module paths, requester/specifier/kind pairs and
@@ -349,8 +357,11 @@ misses, not every change since the previous build.
 
 History never determines cache validity. It is validated, read with a 4 MiB
 limit, and retains at most 4,096 lookup requests within a 4 MiB collection
-budget. Later requests lose explanation evidence once either limit is reached. Publication atomically replaces one diagnostic file; concurrent
-builds may replace each other's evidence without changing acceptance of entries.
+budget. Later requests lose explanation evidence once either limit is reached.
+The CLI skips publication when the serialized history matches the valid
+snapshot read at startup. Changed history atomically replaces one diagnostic
+file. Concurrent writers can replace each other's evidence without changing
+acceptance of entries.
 Absent, corrupt, incompatible or inaccessible evidence merely loses explanations.
 Its actual reads appear in `evidenceBytesRead`, outside stage input/cache bytes.
 Receipts live in cleanup-managed parsing entry directories, with disjoint keys.

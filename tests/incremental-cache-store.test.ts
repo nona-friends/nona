@@ -354,6 +354,38 @@ test("all stage namespaces store independent versioned entries", () => {
     }
 });
 
+test("a disk operation derives its path and descriptor from one key calculation", () => {
+    const temp = temporary();
+    try {
+        let reads = 0;
+        const cache = fileStageCache({ directory: temp.root });
+        const request = {
+            ...parsing(),
+            compiler: new Proxy(compiler, {
+                get(target, key) {
+                    if (key === "build") reads++;
+                    return Reflect.get(target, key);
+                },
+            }),
+        };
+        const key = stageCacheKey(request);
+        const once = reads;
+        assert.ok(once > 0);
+        reads = 0;
+        assert.equal(cache.set(request, 42), true);
+        assert.equal(reads, once);
+        reads = 0;
+        assert.deepEqual(cache.get(request, isNumber), {
+            status: "hit",
+            key,
+            value: 42,
+        });
+        assert.equal(reads, once);
+    } finally {
+        temp.remove();
+    }
+});
+
 test("the disk store reports hits, invalidations and actual reads", () => {
     const temp = temporary();
     try {

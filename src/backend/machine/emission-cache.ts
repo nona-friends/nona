@@ -210,7 +210,11 @@ export function cachedEmission(
         validEmission(v, state, fn.id),
     );
     if (found.status === "hit") {
-        const p = copy(found.value),
+        // Relocation mutates labels. Only a private decode can be relocated in place.
+        const p =
+                cache.freshReader === cache.store.get
+                    ? found.value
+                    : copy(found.value),
             first = assemblerSerial();
         const labels = new Map(
             p.fragments.flatMap((f) =>

@@ -76,11 +76,23 @@ test("unchanged frontend builds reuse parsing and resolution with identical imag
                 directory: join(root, "cache"),
                 enabled,
             });
+            const cache = {
+                store,
+                compiler,
+                hash(text: string) {
+                    assert.ok(
+                        enabled,
+                        "disabled stages must not construct keys",
+                    );
+                    return sourceContentHash(text);
+                },
+            };
             const options = {
                 fileName,
                 target: "linux-x64" as const,
                 module: true,
-                frontendCache: { store, compiler, hash: sourceContentHash },
+                frontendCache: cache,
+                emissionCache: cache,
             };
             const result = compile(source, options);
             assert.ok(result.ok, JSON.stringify(result));
@@ -98,6 +110,17 @@ test("unchanged frontend builds reuse parsing and resolution with identical imag
         assert.deepEqual(disabled.image, cold.image);
         assert.equal(disabled.stats.binding.hits, 0);
         assert.equal(disabled.stats.binding.bypasses, 2);
+        for (const stage of [
+            "parsing",
+            "resolution",
+            "binding",
+            "lowering",
+            "optimization",
+            "emitted-fragments",
+        ] as const) {
+            assert.ok(disabled.stats[stage].reasons.disabled, stage);
+            assert.equal(disabled.stats[stage].bytesRead.cache, 0, stage);
+        }
     } finally {
         rmSync(root, { recursive: true, force: true });
     }

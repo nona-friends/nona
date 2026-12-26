@@ -199,7 +199,7 @@ export function cachedLowering(
     };
     const found = request && cache!.store.get(request, validate);
     let value: Lowered;
-    if (found?.status === "hit") value = cloneFrontendValue(found.value);
+    if (found?.status === "hit") value = ownedIR(cache!, found.value);
     else {
         const allocation: AllocationState = { next: templateBase, ffi: [] };
         value = {
@@ -238,6 +238,14 @@ export function cachedLowering(
     return value.fn;
 }
 
+// Decoding a disk entry already made a private graph. A wrapper replacing get
+// may retain shared references, even if it copied the rest of the configuration.
+function ownedIR<T>(cache: FrontendCache, value: T): T {
+    return cache.freshReader === cache.store.get
+        ? value
+        : cloneFrontendValue(value);
+}
+
 /** Local entries depend on the actual localized function and its capture facts.
  * Graph entries depend on ordered IR and all captures: inlining and fusion spend
  * shared budgets, and candidate discovery can inspect every function.
@@ -250,6 +258,10 @@ export function cachedOptimization<T extends FunctionIR | ModuleIR>(
     produce: () => T,
 ): T {
     if (!cache || !identity) return produce();
+    if (cache.store.enabled === false) {
+        cache.store.bypass?.("optimization", "disabled");
+        return produce();
+    }
     const request: StageRequest<"optimization"> = {
         stage: "optimization",
         compiler: cache.compiler,
@@ -321,7 +333,7 @@ export function cachedOptimization<T extends FunctionIR | ModuleIR>(
         );
     };
     const found = cache.store.get(request, validate);
-    if (found.status === "hit") return cloneFrontendValue(found.value);
+    if (found.status === "hit") return ownedIR(cache, found.value);
     const result = produce();
     cache.store.set(request, cloneFrontendValue(result));
     return result;
