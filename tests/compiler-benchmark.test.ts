@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
     mkdtempSync,
+    renameSync,
     rmSync,
     readFileSync,
     writeFileSync,
@@ -167,6 +168,16 @@ test("comparison receipts bind both CLIs to clean exact revisions and unchanged 
     assert.equal(profiles.compilers.length, 6);
     assert.equal(profiles.comparison, undefined);
     validateComparisonPlan(profiles);
+    for (const plan of [config, release, profiles]) {
+        writeFileSync(
+            plan.cases[0].entry,
+            'console.log("hello"); // changed\n',
+        );
+        assert.throws(
+            () => validateComparisonPlan(plan),
+            /Pinned workload bytes changed: hello/,
+        );
+    }
     for (const altered of [
         { runtimeSha256: "foreign" },
         { memoryProtocol: { counterMode: 4, sourceSha256: "foreign" } },
@@ -181,6 +192,69 @@ test("comparison receipts bind both CLIs to clean exact revisions and unchanged 
     writeFileSync(join(dir, "candidate/native/nona"), "foreign binary");
     assert.throws(() => comparisonCompilers(dir, ...revisions), /changed/);
 });
+
+test("prepared workloads reject checksum-only sources, graph drift and noncanonical flags", async (t) => {
+    const { comparisonWorkloads, verifyComparisonWorkloads, hashTree } =
+        await moduleAt("fixture.mjs");
+    const { validateWorkload } = await moduleAt("report.mjs");
+    const dir = scratch(t);
+    const cases = JSON.parse(JSON.stringify(comparisonWorkloads(dir)));
+    const verify = (plan = cases) => verifyComparisonWorkloads(dir, plan);
+    const [hello, fs, , commonjs, esm] = cases;
+    assert.deepEqual(verify().filesystem, hashTree(fs.root));
+    assert.throws(() => verify(cases.slice(1)), /complete pinned workload/);
+    for (const patch of [
+        { flags: ["--target", "linux-x64", "--no-runtime-cache"] },
+        { entry: hello.entry },
+        { cwd: hello.root },
+        { oracle: hello.oracle },
+        { executionArgs: ["extra"] },
+        { validation: hello.validation },
+    ])
+        assert.throws(
+            () => verify(cases.with(1, { ...fs, ...patch })),
+            /Pinned workload plan changed: filesystem/,
+        );
+
+    const stdout = '{"write100MB":0,"read100MB":0,"check":104857600}\n';
+    const result = { status: 0, stdout, stderr: "" };
+    assert.ok(validateWorkload(result, fs.validation));
+    const original = readFileSync(fs.entry);
+    const stub = `process.stdout.write(${JSON.stringify(stdout)});\n`;
+    writeFileSync(fs.entry, stub);
+    assert.throws(verify, /Pinned workload bytes changed: filesystem/);
+    assert.equal(readFileSync(fs.entry, "utf8"), stub);
+    writeFileSync(fs.entry, original);
+
+    const dependency = join(commonjs.root, "node_modules/graph-0/value.js");
+    const value = readFileSync(dependency);
+    writeFileSync(dependency, "module.exports=1; // same value\n");
+    assert.throws(verify, /Pinned workload bytes changed: commonjs/);
+    writeFileSync(dependency, value);
+    writeFileSync(join(esm.root, "extra.js"), "");
+    assert.throws(verify, /Pinned workload files changed: esm/);
+});
+
+test(
+    "prepared workloads distinguish literal backslashes from path separators",
+    { skip: process.platform === "win32" },
+    async (t) => {
+        const { comparisonWorkloads, verifyComparisonWorkloads } =
+            await moduleAt("fixture.mjs");
+        const dir = scratch(t);
+        const cases = comparisonWorkloads(dir);
+        const root = cases.find((c: { name: string }) => c.name === "esm").root;
+        verifyComparisonWorkloads(dir, cases);
+        renameSync(
+            join(root, "node_modules", "esm-graph"),
+            join(root, "node_modules\\esm-graph"),
+        );
+        assert.throws(
+            () => verifyComparisonWorkloads(dir, cases),
+            /Pinned workload bytes changed: esm/,
+        );
+    },
+);
 
 test("new pinned workloads validate semantic results, timings and both dependency graph kinds", async (t) => {
     const { comparisonWorkloads, hashTree, logScanCheck } =
@@ -770,6 +844,7 @@ test("historical pg error agreement stays distinct from Node equivalence and syn
         sameObservedResult,
         summarizePgObservation,
         renderPgObservation,
+        overheadReports,
     } = await moduleAt("report.mjs");
     const execution = {
         status: 1,
@@ -800,6 +875,13 @@ test("historical pg error agreement stays distinct from Node equivalence and syn
     assert.equal(compareResults(execution, execution), false);
     assert.equal(acceptableAttempt(native), false);
     assert.equal(sameObservedResult(execution, execution), true);
+    const pgPair = [native, { ...native, compiler: "off", elapsedSeconds: 90 }];
+    const compilers = [{ name: "off", baseline: native.compiler }];
+    const synthetic = overheadReports(pgPair, { compilers });
+    assert.equal(synthetic.overheads[0].ratio, null);
+    const observed = overheadReports(pgPair, { compilers, observation: {} });
+    assert.equal(observed.overheads[0].ratio, 1.5);
+    assert.match(observed.overheads[0].basis, /observed output agreement/);
     const result = summarize();
     assert.equal(result.evidenceOk, true);
     assert.equal(result.nodeEquivalent, false);
@@ -1536,7 +1618,7 @@ test("diagnostic caps, failed sinks, disabled sampling and malformed snapshots p
 });
 
 test("diagnostic overhead requires semantic success, byte identity and the expected complete memory profile", async () => {
-    const { diagnosticPairs } = await moduleAt("report.mjs");
+    const { diagnosticPairs, overheadReports } = await moduleAt("report.mjs");
     const compilers = [
         { name: "plain" },
         { name: "on", baseline: "plain", profile: true, host: "native" },
@@ -1559,7 +1641,26 @@ test("diagnostic overhead requires semantic success, byte identity and the expec
         elapsedSeconds: 4,
         profile: { complete: true, memoryKinds: ["native-cumulative"] },
     };
-    assert.equal(diagnosticPairs([plain, on], compilers)[0].elapsedRatio, 2);
+    const reports = (attempts: any[]) => {
+        const { diagnostics, overheads } = overheadReports(attempts, {
+            compilers,
+            diagnostics: { kind: "current-function-costs" },
+        });
+        assert.deepEqual(diagnostics, diagnosticPairs(attempts, compilers));
+        assert.deepEqual(overheads, [
+            {
+                compiler: "on",
+                baseline: "plain",
+                caseName: "hello",
+                cacheState: "empty",
+                repetition: 1,
+                timeoutSeconds: 300,
+                ratio: diagnostics[0].elapsedRatio,
+            },
+        ]);
+        return diagnostics[0];
+    };
+    assert.equal(reports([plain, on]).elapsedRatio, 2);
     for (const patch of [
         { validated: false },
         { outputSha256: "changed" },
@@ -1568,11 +1669,12 @@ test("diagnostic overhead requires semantic success, byte identity and the expec
         { profile: { complete: false, memoryKinds: ["native-cumulative"] } },
         { profile: { complete: true, memoryKinds: ["node-memory-usage"] } },
     ]) {
-        const row = diagnosticPairs([plain, { ...on, ...patch }], compilers)[0];
+        const row = reports([plain, { ...on, ...patch }]);
         assert.equal(row.valid, false);
         assert.equal(row.elapsedRatio, null);
+        assert.equal(row.peakRssRatio, null);
     }
-    assert.equal(diagnosticPairs([on], compilers)[0].valid, false);
+    assert.equal(reports([on]).valid, false);
 });
 
 test("diagnostic-only nested helpers are excluded from production analysis and function rankings", async () => {
@@ -1633,6 +1735,43 @@ test("losing the truncation marker cannot certify a balanced retained prefix as 
     p.exit(dropped);
     p.exit(root);
     assert.equal(summarizeTrace(chunks.join("")).complete, false);
+});
+
+test("diagnostic identity compares a reassigned pass parameter with the original IR", async (t) => {
+    const { instrumentSource, detailedHooks } =
+        await moduleAt("instrument.mjs");
+    const { summarizeTrace } = await moduleAt("report.mjs");
+    const dir = scratch(t);
+    const trace = join(dir, "trace.jsonl");
+    const file = "ir/typed-loops.js";
+    const patch = instrumentSource(
+        `function versionTypedLoops(fn, change) {
+            if (change) fn = { ...fn };
+            return fn;
+        }
+        const input = { id: "f", name: "f", slotCount: 1, blocks: [] };
+        const changed = versionTypedLoops(input, true);
+        const same = versionTypedLoops(input, false);
+        console.log(changed === input, same === input);`,
+        file,
+        { versionTypedLoops: detailedHooks[file].versionTypedLoops },
+        pathToFileURL(resolve("bench/compiler/profile-runtime.mjs")).href,
+        { detailed: true },
+    );
+    const path = join(dir, "pass.mjs");
+    writeFileSync(path, patch.source);
+    const run = spawnSync(process.execPath, [path], {
+        encoding: "utf8",
+        env: { ...process.env, NONA_PROFILE: trace },
+    });
+    assert.equal(run.status, 0, run.stderr);
+    assert.equal(run.stdout, "false true\n");
+    const profile = summarizeTrace(readFileSync(trace, "utf8"));
+    assert.equal(profile.complete, true);
+    assert.deepEqual(
+        profile.spans.map((s: any) => s.outcome),
+        ["returned-new-ir", "unchanged-identity"],
+    );
 });
 
 test("detailed transforms count executed visits, short circuits, budgets and repeated passes without changing returns or exceptions", async (t) => {
@@ -1755,6 +1894,13 @@ test("real compiler diagnostics preserve executable bytes and expose nested pass
     assert.ok(profile.phases.optimizeFunction.calls > 1);
     assert.ok(profile.phases.analyzeLiveness.calls > 1);
     assert.ok(profile.categories.preparation.calls > 1);
+    const versioned = profile.spans.filter(
+        (s: any) =>
+            s.phase === "versionTypedLoops" &&
+            s.output?.blocks > s.input.blocks,
+    );
+    assert.ok(versioned.length > 0, "the sum loop gets a guarded copy");
+    for (const span of versioned) assert.equal(span.outcome, "returned-new-ir");
     assert.ok(
         profile.spans.some(
             (s: any) =>

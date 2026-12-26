@@ -9,7 +9,11 @@ import {
 } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { hashTree, verifyPgFixture } from "./fixture.mjs";
+import {
+    hashTree,
+    verifyComparisonWorkloads,
+    verifyPgFixture,
+} from "./fixture.mjs";
 import {
     revision,
     comparisonCompilers,
@@ -21,12 +25,10 @@ import {
     successful,
     renderReport,
     summarizeTrace,
-    overhead,
+    overheadReports,
     acceptableAttempt,
     summarizePgObservation,
     renderPgObservation,
-    sameObservedResult,
-    pgOutcome,
     validateWorkload,
     summarizeComparison,
     renderComparison,
@@ -112,6 +114,10 @@ export function validateComparisonPlan(config) {
                 )
         )
             throw new Error("Invalid uninstrumented release measurement plan");
+        return verifyComparisonWorkloads(
+            join(config.release.directory, "release-inputs"),
+            config.cases,
+        );
     }
     if (config.diagnostics) {
         if (
@@ -129,6 +135,10 @@ export function validateComparisonPlan(config) {
                 )
         )
             throw new Error("Invalid separate diagnostic identity/plan");
+        return verifyComparisonWorkloads(
+            join(config.diagnostics.directory, "profile-inputs"),
+            config.cases,
+        );
     }
     if (!config.comparison) return;
     if (
@@ -150,6 +160,19 @@ export function validateComparisonPlan(config) {
         config.compilers.some((c) => c.profile || c.patch)
     )
         throw new Error("Comparison compiler identity mismatch");
+    return verifyComparisonWorkloads(
+        join(directory, "comparison-inputs"),
+        config.cases,
+    );
+}
+
+function inputIdentities(config) {
+    return (
+        validateComparisonPlan(config) ??
+        Object.fromEntries(
+            config.cases.map((input) => [input.name, hashTree(input.root)]),
+        )
+    );
 }
 
 export function cacheReadEvidence(trace, cache) {
@@ -278,15 +301,14 @@ export async function runSuite(config, outputDirectory) {
     )
         throw new Error("Duplicate compiler or case name");
     validateObservationPlan(config);
-    validateComparisonPlan(config);
+    const inputHashes = inputIdentities(config);
     const plan = planAttempts(
         [...compilers.keys()],
         [...cases.keys()],
         config.budgets ?? [90],
         config.repetitions ?? 2,
     );
-    const compilerHashes = {},
-        inputHashes = {};
+    const compilerHashes = {};
     for (const [name, compiler] of compilers) {
         if (!compiler.command.every((s) => typeof s === "string"))
             throw new Error("Compiler command must be an argv array");
@@ -300,7 +322,6 @@ export async function runSuite(config, outputDirectory) {
             tree: hashTree(compiler.hashRoot),
         };
     }
-    for (const [name, input] of cases) inputHashes[name] = hashTree(input.root);
     const identities = {
         compilerHashes,
         inputHashes,
@@ -553,69 +574,17 @@ export async function runSuite(config, outputDirectory) {
             if (shouldStop(probe)) break;
         }
     }
-    const overheads = [];
-    for (const diagnostic of attempts) {
-        const baselineName = compilers.get(diagnostic.compiler).baseline;
-        if (!baselineName) continue;
-        const baseline = attempts.find(
-            (a) =>
-                a.compiler === baselineName &&
-                a.caseName === diagnostic.caseName &&
-                a.cacheState === diagnostic.cacheState &&
-                a.repetition === diagnostic.repetition &&
-                a.timeoutSeconds === diagnostic.timeoutSeconds,
-        );
-        overheads.push({
-            compiler: diagnostic.compiler,
-            baseline: baselineName,
-            caseName: diagnostic.caseName,
-            cacheState: diagnostic.cacheState,
-            repetition: diagnostic.repetition,
-            timeoutSeconds: diagnostic.timeoutSeconds,
-            ratio:
-                (baseline?.validated && diagnostic.validated) ||
-                (config.observation &&
-                    baseline &&
-                    successful(baseline) &&
-                    successful(diagnostic) &&
-                    !pgOutcome(baseline).startsWith("unexpected") &&
-                    !pgOutcome(diagnostic).startsWith("unexpected") &&
-                    sameObservedResult(
-                        baseline.execution,
-                        diagnostic.execution,
-                    ))
-                    ? overhead(
-                          baseline.elapsedSeconds,
-                          diagnostic.elapsedSeconds,
-                      )
-                    : null,
-            ...(config.observation
-                ? {
-                      basis:
-                          baseline?.validated && diagnostic.validated
-                              ? "Node-equivalent outputs"
-                              : "observed output agreement required; historical compatibility is separate",
-                  }
-                : {}),
-        });
-    }
+    const { overheads, diagnostics } = overheadReports(attempts, config);
     save(join(out, "overheads.json"), overheads);
-    if (config.diagnostics)
-        save(
-            join(out, "diagnostics.json"),
-            diagnosticPairs(attempts, config.compilers),
-        );
-    const finalInputs = Object.fromEntries(
-        [...cases].map(([name, input]) => [name, hashTree(input.root).sha256]),
-    );
+    if (diagnostics) save(join(out, "diagnostics.json"), diagnostics);
+    const finalInputs = inputIdentities(config);
     if (
         Object.entries(finalInputs).some(
-            ([name, hash]) => hash !== inputHashes[name].sha256,
+            ([name, tree]) => tree.sha256 !== inputHashes[name].sha256,
         )
     )
         throw new Error("Inputs changed during measurements");
     inputsVerified = true;
-    validateComparisonPlan(config);
     const determinism = summarizeDeterminism(attempts, config);
     save(join(out, "determinism.json"), determinism);
     const release = config.release
@@ -631,10 +600,7 @@ export async function runSuite(config, outputDirectory) {
         attempts.every(acceptableAttempt) &&
         (!(config.comparison || config.diagnostics || config.release) ||
             attempts.every((a) => successful(a) && a.validated)) &&
-        (!config.diagnostics ||
-            diagnosticPairs(attempts, config.compilers).every(
-                (p) => p.valid,
-            )) &&
+        (!diagnostics || diagnostics.every((p) => p.valid)) &&
         (!config.comparison ||
             attempts.every(
                 (a) =>

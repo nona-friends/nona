@@ -789,8 +789,7 @@ export function renderProfile(profile, count = 20) {
     return lines.join("\n");
 }
 
-export function diagnosticPairs(attempts, compilers) {
-    const rows = [];
+function* pairedAttempts(attempts, compilers) {
     for (const diagnostic of attempts) {
         const compiler = compilers.find((c) => c.name === diagnostic.compiler);
         if (!compiler?.baseline) continue;
@@ -802,6 +801,24 @@ export function diagnosticPairs(attempts, compilers) {
                 a.repetition === diagnostic.repetition &&
                 a.timeoutSeconds === diagnostic.timeoutSeconds,
         );
+        const key = {
+            compiler: diagnostic.compiler,
+            baseline: compiler.baseline,
+            caseName: diagnostic.caseName,
+            cacheState: diagnostic.cacheState,
+            repetition: diagnostic.repetition,
+            timeoutSeconds: diagnostic.timeoutSeconds,
+        };
+        yield { key, compiler, baseline, diagnostic };
+    }
+}
+
+export function diagnosticPairs(attempts, compilers) {
+    const rows = [];
+    for (const { key, compiler, baseline, diagnostic } of pairedAttempts(
+        attempts,
+        compilers,
+    )) {
         const outputEqual = Boolean(
             successful(baseline) &&
             successful(diagnostic) &&
@@ -826,11 +843,7 @@ export function diagnosticPairs(attempts, compilers) {
             traceComplete,
         );
         rows.push({
-            compiler: diagnostic.compiler,
-            baseline: compiler.baseline,
-            caseName: diagnostic.caseName,
-            cacheState: diagnostic.cacheState,
-            repetition: diagnostic.repetition,
+            ...key,
             outputEqual,
             traceComplete,
             valid,
@@ -843,6 +856,55 @@ export function diagnosticPairs(attempts, compilers) {
         });
     }
     return rows;
+}
+
+export function overheadReports(attempts, config) {
+    if (config.diagnostics) {
+        const diagnostics = diagnosticPairs(attempts, config.compilers);
+        const overheads = diagnostics.map((p) => ({
+            compiler: p.compiler,
+            baseline: p.baseline,
+            caseName: p.caseName,
+            cacheState: p.cacheState,
+            repetition: p.repetition,
+            timeoutSeconds: p.timeoutSeconds,
+            ratio: p.elapsedRatio,
+        }));
+        return { overheads, diagnostics };
+    }
+    // Historical synthetic and pg runs use their original output agreement rules.
+    const overheads = [];
+    for (const { key, baseline, diagnostic } of pairedAttempts(
+        attempts,
+        config.compilers,
+    )) {
+        const validated = baseline?.validated && diagnostic.validated;
+        const observed =
+            config.observation &&
+            successful(baseline) &&
+            successful(diagnostic) &&
+            !pgOutcome(baseline).startsWith("unexpected") &&
+            !pgOutcome(diagnostic).startsWith("unexpected") &&
+            sameObservedResult(baseline.execution, diagnostic.execution);
+        overheads.push({
+            ...key,
+            ratio:
+                validated || observed
+                    ? overhead(
+                          baseline.elapsedSeconds,
+                          diagnostic.elapsedSeconds,
+                      )
+                    : null,
+            ...(config.observation
+                ? {
+                      basis: validated
+                          ? "Node-equivalent outputs"
+                          : "observed output agreement required; historical compatibility is separate",
+                  }
+                : {}),
+        });
+    }
+    return { overheads };
 }
 
 export function renderDiagnostics(rows) {

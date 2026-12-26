@@ -78,6 +78,12 @@ executable runs in its own scratch working directory outside the hashed input
 tree; its data file is removed afterwards. Compilation still runs from the
 input root. No benchmark writes to a shared global path.
 
+For comparison, profile and release runs, the runner checks all five cases
+before the Node oracle and again at completion. It derives the expected files
+and SHA-256 hashes from the pinned sources, declared adaptation and graph
+generators. It also checks entry paths, working directories, oracle commands,
+validation rules and exact `--target linux-x64` flags.
+
 For timing-printing programs the validator requires exit 0, empty stderr,
 exact JSON keys, finite nonnegative timing fields and the deterministic checksum.
 The log checksum oracle counts independently without RegExp, sorting, Map or a
@@ -233,8 +239,10 @@ disabled/untouched and enabled/disabled for the same host, input and cache state
 Each output must execute successfully and pass the semantic oracle; diagnostic
 executable bytes must also match its untouched/disabled peer. Complete profiles
 must contain the appropriate Node or native memory kind. Timeouts, missing
-peers, trace errors and byte mismatches invalidate diagnostic ratios. One pair
-describes instrumentation overhead; it is not evidence of a production speedup.
+peers, trace errors and byte mismatches invalidate diagnostic ratios. For these
+pairs, `overheads.json` uses the same elapsed ratio as `diagnostics.json`,
+including `null` for invalid pairs. A single pair describes instrumentation
+overhead and cannot establish a production speedup.
 Final speed claims use the separate uninstrumented three-repetition comparison.
 
 `diagnostic-patch.json` contains original/patched source, per-file hashes, the
@@ -252,6 +260,8 @@ its extra calls/code shape remain visible in disabled/untouched overhead.
 ordered parent IDs, function ID/name, script/source positions, input/output
 blocks, operations and slots, numeric flags and loop representation counts.
 Function identity groups repeated invocations without relying on object identity.
+Each pass compares its returned IR object with the reference captured at entry,
+even when the pass reassigns its parameter.
 Actual loop bodies and collection callbacks increment site counters, including
 short-circuit visits. Fixed-point/budget loop iterations are labelled `rounds`;
 the manifest retains the header so a round budget is distinguishable from a

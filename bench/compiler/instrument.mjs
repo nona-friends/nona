@@ -82,10 +82,17 @@ export function instrumentSource(
                             ":" +
                             input,
                     );
+                // Passes such as versionTypedLoops rebind their IR parameter.
+                // Compare the return value with the reference seen at entry.
+                const original =
+                    input === "undefined" ? "undefined" : "__profileInput";
                 edits.push({
                     at: fn.body.span.start + 1,
                     text:
-                        `\n    const __profileId=__profileEnter(${JSON.stringify(spec.phase)},${JSON.stringify(spec.category ?? "phase")},${input},${spec.context ?? "undefined"});\n    try {\n` +
+                        (input === "undefined"
+                            ? ""
+                            : `\n    const __profileInput=${input};`) +
+                        `\n    const __profileId=__profileEnter(${JSON.stringify(spec.phase)},${JSON.stringify(spec.category ?? "phase")},${original},${spec.context ?? "undefined"});\n    try {\n` +
                         (spec.scalar
                             ? "if(__profileId>0) { try { __profileDetail(__profileId,diagnoseScalarReplacement(fn)); } catch (__profileDiagnosticError) { __profileReason('diagnostic-failed'); } }\n"
                             : ""),
@@ -120,7 +127,7 @@ export function instrumentSource(
                 // unindented closing brace. Keep injected braces indented.
                 edits.push({
                     at: fn.body.span.end - 1,
-                    text: `\n    } catch (__profileError) { __profileThrow(__profileId); throw __profileError; } finally { __profileExit(__profileId,${input}); }\n`,
+                    text: `\n    } catch (__profileError) { __profileThrow(__profileId); throw __profileError; } finally { __profileExit(__profileId,${original}); }\n`,
                 });
             }
         }
