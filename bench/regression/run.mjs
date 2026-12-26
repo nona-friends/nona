@@ -14,10 +14,10 @@ import { pathToFileURL } from "node:url";
 import { measureDirect, measureProcess, measureRss } from "./process.mjs";
 import { lastJson } from "../lib/stats.mjs";
 import {
-    measurementPlan,
-    extensionPlan,
+    hostedIdentity,
     profiles,
     schemaVersion,
+    suitePlan,
     successful,
     summarizeSamples,
     unavailable,
@@ -215,6 +215,20 @@ function validateOutput(workload, result, expectedCheck, repeated, profile) {
     );
 }
 
+// A rejected adapter may have lost its supervisor while the child is alive.
+// Keep the error on the attempted command, even for nested first invocations.
+function supervised(measure) {
+    return async (config) => {
+        try {
+            const result = await measure(config);
+            if (result?.cleanupComplete === true) return result;
+            return { ...result, cleanupComplete: false };
+        } catch (error) {
+            return { error: String(error), cleanupComplete: false };
+        }
+    };
+}
+
 export async function runSuite(options, dependencies = {}) {
     const profile = profiles[options.profile];
     if (!profile) throw new Error("Expected --profile pr or full");
@@ -251,8 +265,14 @@ export async function runSuite(options, dependencies = {}) {
     });
     const samples = [],
         failures = [];
+    const hosted = hostedIdentity();
     const record = (sample) => {
-        samples.push({ schemaVersion, ...sample });
+        samples.push({
+            schemaVersion,
+            ...sample,
+            profile: options.profile,
+            hosted,
+        });
         appendFileSync(samplesFile, JSON.stringify(samples.at(-1)) + "\n");
     };
     const now = dependencies.now ?? (() => performance.now());
@@ -262,18 +282,20 @@ export async function runSuite(options, dependencies = {}) {
         if (seconds <= 0) throw new Error("Profile wall budget exhausted");
         return seconds;
     };
-    const measure = dependencies.measure ?? measureProcess;
-    const rss = dependencies.measureRss ?? measureRss;
-    let environment, workloads, httpWorkloads;
+    const measure = supervised(dependencies.measure ?? measureProcess);
+    const rss = supervised(dependencies.measureRss ?? measureRss);
+    const http = supervised(dependencies.measureHttp ?? measureHttp);
+    const allocations = supervised(
+        dependencies.runAllocationDiagnostic ?? runAllocationDiagnostic,
+    );
+    let environment, workloads, httpWorkloads, plan;
     const finish = (complete) => {
-        const statistics = summarizeSamples(samples);
+        const statistics = summarizeSamples(samples, plan);
         const report = {
             ...statistics,
-            complete:
-                complete &&
-                statistics.complete &&
-                samples.filter((s) => Number.isInteger(s.pair)).length ===
-                    environment?.plannedSamples,
+            profile: options.profile,
+            hosted,
+            complete: complete && statistics.complete,
             failures,
             expectedSamples: environment?.plannedSamples ?? null,
             recordedSamples: samples.filter((s) => Number.isInteger(s.pair))
@@ -325,19 +347,10 @@ export async function runSuite(options, dependencies = {}) {
                         throw new Error(`Mismatched HTTP input: ${file}`);
         };
         checkHttpInputs();
-        const plan = [
-            ...measurementPlan(
-                workloads.map((w) => w.id),
-                profile,
-            ),
-        ];
-        plan.push(
-            ...extensionPlan(
-                httpWorkloads.map((w) => w.id),
-                workloads.map((w) => w.id),
-                profile,
-                plan.length / 2,
-            ),
+        plan = suitePlan(
+            workloads.map((w) => w.id),
+            httpWorkloads.map((w) => w.id),
+            profile,
         );
         const target = "linux-x64";
         const flags = ["--target", target];
@@ -369,10 +382,7 @@ export async function runSuite(options, dependencies = {}) {
                 cpus: cpus().map((c) => c.model),
                 memoryBytes: totalmem(),
             },
-            hosted: {
-                runId: process.env.GITHUB_RUN_ID ?? null,
-                runnerEnvironment: process.env.RUNNER_ENVIRONMENT ?? null,
-            },
+            hosted,
             protocol: {
                 ...profile,
                 flags,
@@ -527,7 +537,7 @@ export async function runSuite(options, dependencies = {}) {
                             "No HTTP executable after build failure",
                         );
                     command = [binary];
-                    result = await (dependencies.measureHttp ?? measureHttp)({
+                    result = await http({
                         ...httpProfiles[options.profile],
                         ...event,
                         firstOnly: event.kind === "http-first",
@@ -557,10 +567,7 @@ export async function runSuite(options, dependencies = {}) {
                         result.p99Ms = result.measured?.p99?.ms ?? null;
                     }
                 } else if (event.kind === "allocations") {
-                    result = await (
-                        dependencies.runAllocationDiagnostic ??
-                        runAllocationDiagnostic
-                    )({
+                    result = await allocations({
                         ...event,
                         root,
                         entry: workload.entry,
@@ -679,13 +686,17 @@ export async function runSuite(options, dependencies = {}) {
                             result.error =
                                 "First invocation interrupted or cleanup incomplete";
                         }
-                        if (firstOk && !event.kind.endsWith("-rss")) {
+                        if (
+                            firstOk &&
+                            event.cache === "disabled" &&
+                            ["compile-node", "build-repeated"].includes(
+                                event.kind,
+                            )
+                        ) {
                             const role =
                                 event.kind === "build-repeated"
                                     ? "repeated"
-                                    : native
-                                      ? "native"
-                                      : "ordinary";
+                                    : "ordinary";
                             state.binaries[`${workload.id}/${role}`] = binary;
                         }
                     }

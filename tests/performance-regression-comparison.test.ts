@@ -257,6 +257,45 @@ test("missing, invalid and failed pairs cannot be selectively dropped into an im
     assert.equal(compareSamples([]).metrics.length, 0);
 });
 
+test("six balanced pairs from a nine-pair plan stay inconclusive without losing measured changes", async () => {
+    const { summarizeSamples, measurementPlan, profiles } = await load();
+    const { renderComparisonMarkdown } = await load("comparison.mjs");
+    const plan = [...measurementPlan(["hello"], profiles.full)].filter(
+        (s) => s.kind === "fresh-process" && s.included,
+    );
+    const raw = plan.slice(0, 12).map((s) => ({
+        ...s,
+        ok: true,
+        cleanupComplete: true,
+        wallMs: s.revision === "base" ? 100 : 50,
+    }));
+    const report = summarizeSamples(raw, plan);
+    assert.equal(report.complete, false);
+    const m = report.comparisons.metrics[0];
+    assert.equal(m.outcome, "inconclusive");
+    assert.equal(m.failed, false);
+    assert.equal(m.pairedChange.median, -50);
+    assert.equal(m.counts.attempted, 6);
+    assert.equal(m.counts.planned, 9);
+    assert.deepEqual(
+        m.excludedPairs.map((p: any) => p.pair),
+        plan
+            .slice(12)
+            .filter((s) => s.position === 0)
+            .map((s) => s.pair),
+    );
+    assert.match(renderComparisonMarkdown(report), /6\/9.*inconclusive/);
+    const absent = summarizeSamples([], plan).comparisons.metrics[0];
+    assert.equal(absent.outcome, "unavailable");
+    assert.equal(absent.failed, false);
+    assert.equal(absent.counts.excluded, 9);
+    raw[0]!.ok = false;
+    assert.equal(
+        summarizeSamples(raw, plan).comparisons.metrics[0].failed,
+        true,
+    );
+});
+
 test("timer quantization, missing order and order effects prevent confident decisions", async () => {
     const quantized = samples(Array(9).fill(30)).map((s) => ({
         ...s,

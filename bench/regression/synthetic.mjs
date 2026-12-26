@@ -3,7 +3,12 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { resolve, join, dirname } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { summarizeSamples, successful } from "./protocol.mjs";
+import {
+    hostedIdentity,
+    summarizeSamples,
+    successful,
+    syntheticPlan,
+} from "./protocol.mjs";
 import { renderComparisonMarkdown } from "./comparison.mjs";
 import { measureProcess } from "./process.mjs";
 
@@ -36,56 +41,49 @@ export async function runSynthetic({ out, mode, hosted = false }) {
             samples.map((s) => JSON.stringify(s) + "\n").join(""),
         );
     };
-    for (let pair = 0; pair < 9; pair++) {
-        const order = pair % 2 ? ["candidate", "base"] : ["base", "candidate"];
-        for (const [position, revision] of order.entries()) {
-            const failure = mode === "failure" && revision === "candidate";
-            const result = hosted
-                ? await measureProcess({
-                      command: [process.execPath, fixture, revision, mode],
-                      cwd: out,
-                      env: process.env,
-                      directory: join(out, `${pair}-${revision}`),
-                      timeoutSeconds: 5,
-                  })
-                : {
-                      status: failure ? 7 : 0,
-                      wallMs:
-                          mode === "slowdown" && revision === "candidate"
-                              ? 150
-                              : 100,
-                      stdout: failure ? "" : '{"check":741}\n',
-                      stderr: failure ? "synthetic correctness failure\n" : "",
-                      error: null,
-                      signal: null,
-                      timedOut: false,
-                      cleanupComplete: true,
-                  };
-            const ok =
-                successful(result) && result.stdout.trim() === '{"check":741}';
-            stream({
-                schemaVersion: 1,
-                workload: "synthetic-latency",
-                kind: "fresh-process",
-                cache: "disabled",
-                pair,
-                order,
-                position,
-                revision,
-                included: true,
-                ...result,
-                ok,
-            });
-            if (result.cleanupComplete === false)
-                throw new Error(
-                    "Synthetic process cleanup failed; retained partial raw evidence",
-                );
-        }
+    const provenance = {
+        synthetic: true,
+        scenario: mode,
+        source: hosted ? "measured-child-processes" : "deterministic-receipts",
+        hosted: hosted ? hostedIdentity() : null,
+        profile: hosted ? process.env.MEASUREMENT_PROFILE : null,
+    };
+    const plan = syntheticPlan();
+    for (const event of plan) {
+        const { pair, revision } = event;
+        const failure = mode === "failure" && revision === "candidate";
+        const result = hosted
+            ? await measureProcess({
+                  command: [process.execPath, fixture, revision, mode],
+                  cwd: out,
+                  env: process.env,
+                  directory: join(out, `${pair}-${revision}`),
+                  timeoutSeconds: 5,
+              })
+            : {
+                  status: failure ? 7 : 0,
+                  wallMs:
+                      mode === "slowdown" && revision === "candidate"
+                          ? 150
+                          : 100,
+                  stdout: failure ? "" : '{"check":741}\n',
+                  stderr: failure ? "synthetic correctness failure\n" : "",
+                  error: null,
+                  signal: null,
+                  timedOut: false,
+                  cleanupComplete: true,
+              };
+        const ok =
+            successful(result) && result.stdout.trim() === '{"check":741}';
+        stream({ schemaVersion: 1, ...event, ...provenance, ...result, ok });
+        if (result.cleanupComplete !== true)
+            throw new Error(
+                "Synthetic process cleanup failed; retained partial raw evidence",
+            );
     }
     const report = {
-        ...summarizeSamples(samples),
-        synthetic: true,
-        source: hosted ? "measured-child-processes" : "deterministic-receipts",
+        ...summarizeSamples(samples, plan),
+        ...provenance,
         revisions: null,
     };
     report.expectedOutcome =

@@ -9,8 +9,18 @@ import {
 } from "node:fs";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-import { summarizeSamples } from "./protocol.mjs";
-import { renderComparisonMarkdown } from "./comparison.mjs";
+import { isDeepStrictEqual } from "node:util";
+import {
+    hostedIdentity,
+    matchesEvent,
+    profiles,
+    suitePlan,
+    summarizeSamples,
+    syntheticPlan,
+    unavailable,
+} from "./protocol.mjs";
+import { healthy, renderComparisonMarkdown } from "./comparison.mjs";
+import { requiredHttpWorkloads, requiredWorkloads } from "./workloads.mjs";
 
 const save = (file, value) =>
     writeFileSync(file, JSON.stringify(value, null, 2) + "\n");
@@ -33,6 +43,7 @@ export function resolveHostedPlan({
     workflowSha,
     repository,
     previousSha,
+    hosted = hostedIdentity(),
     profile = eventName === "pull_request" ? "pr" : "full",
 }) {
     let base, candidate;
@@ -70,6 +81,7 @@ export function resolveHostedPlan({
             eventName === "pull_request" ? candidate : workflowSha,
         ),
         workflow: immutable(workflowSha),
+        hosted,
         profile,
         calibration: profile === "full",
         scheduleBaseline:
@@ -78,6 +90,49 @@ export function resolveHostedPlan({
                 : null,
         thresholds: "provisional; stability not established",
     };
+}
+
+function validHostedPlan(plan) {
+    return (
+        Object.hasOwn(profiles, plan.profile) &&
+        plan.calibration === (plan.profile === "full") &&
+        plan.hosted?.runnerEnvironment === "github-hosted" &&
+        /^[1-9]\d*$/.test(plan.hosted.runId) &&
+        /^[1-9]\d*$/.test(plan.hosted.runAttempt)
+    );
+}
+
+function sameRun(receipt, plan) {
+    const expected = plan.hosted;
+    return (
+        validHostedPlan(plan) &&
+        receipt?.profile === plan.profile &&
+        receipt.hosted?.runnerEnvironment === expected.runnerEnvironment &&
+        receipt.hosted.runId === expected.runId &&
+        receipt.hosted.runAttempt === expected.runAttempt
+    );
+}
+
+function suiteIdentity(receipt, plan, base) {
+    return (
+        sameRun(receipt, plan) &&
+        receipt.synthetic !== true &&
+        receipt.revisions?.base?.sha === base &&
+        receipt.revisions?.candidate?.sha === plan.candidate &&
+        receipt.driver?.sha === plan.driver &&
+        [base, plan.candidate, plan.driver].every((sha) =>
+            /^[0-9a-f]{40}$/.test(sha),
+        )
+    );
+}
+
+function fixtureIdentity(receipt, plan, scenario) {
+    return (
+        sameRun(receipt, plan) &&
+        receipt.synthetic === true &&
+        receipt.source === "measured-child-processes" &&
+        receipt.scenario === scenario
+    );
 }
 
 export function calibrationEvidence(report, plan) {
@@ -89,7 +144,13 @@ export function calibrationEvidence(report, plan) {
         report.driver?.sha === plan.driver;
     return {
         observed:
-            identical && report.complete === true && report.synthetic !== true,
+            identical &&
+            plan.profile === "full" &&
+            suiteIdentity(report, plan, plan.candidate) &&
+            report.complete === true &&
+            report.verifiedSamples > 0 &&
+            report.verifiedSamples === report.expectedSamples &&
+            report.verifiedSamples === report.recordedSamples,
         identicalRevision: identical,
         complete: report.complete === true,
         stabilityEstablished: false,
@@ -107,20 +168,127 @@ export function calibrationEvidence(report, plan) {
             confidence: m.confidence,
             outcome: m.outcome,
             reasons: m.reasons,
+            failed: m.failed,
             thresholdPercent: m.thresholdPercent,
             observational: m.observational,
         })),
     };
 }
 
-// A killed driver can leave no summary or an incomplete final JSONL line.
-// Recover only complete records and disclose every parse error; never rewrite raw input.
-function readReport(directory, errors) {
+function matchesReceipt(sample, events, plan, base, scenario) {
+    if (sample.kind !== "oracle" && ![0, 1].includes(sample.position))
+        return false;
+    if (scenario) {
+        if (!fixtureIdentity(sample, plan, scenario)) return false;
+    } else {
+        if (
+            !sameRun(sample, plan) ||
+            sample.synthetic === true ||
+            sample.driverSha !== plan.driver
+        )
+            return false;
+        // The common Node oracle has no compared revision.
+        if (sample.kind === "oracle")
+            return (
+                !sample.included &&
+                sample.pair == null &&
+                sample.revision == null &&
+                requiredWorkloads.includes(sample.workload)
+            );
+        if (
+            !["base", "candidate"].includes(sample.revision) ||
+            sample.revisionSha !==
+                (sample.revision === "base" ? base : plan.candidate)
+        )
+            return false;
+        if (sample.kind === "first-invocation") {
+            if (!Number.isInteger(sample.parentPair)) return false;
+            const parent = events[2 * sample.parentPair + sample.position];
+            return (
+                sample.pair === null &&
+                !sample.included &&
+                parent?.capturesFirstInvocation === true &&
+                matchesEvent(
+                    {
+                        ...sample,
+                        pair: sample.parentPair,
+                        kind: sample.parentKind,
+                        included: parent.included,
+                    },
+                    parent,
+                )
+            );
+        }
+    }
+    return (
+        Number.isInteger(sample.pair) &&
+        matchesEvent(sample, events[2 * sample.pair + sample.position])
+    );
+}
+
+// Oracles and first launches are additional receipts outside planned pair counts.
+function hasSupportingReceipts(samples, events) {
+    const oracles = new Set(requiredWorkloads);
+    const launches = new Set();
+    for (const sample of samples) {
+        if (sample.kind === "oracle") {
+            if (!oracles.delete(sample.workload)) return false;
+        } else if (sample.kind === "first-invocation") {
+            const slot = 2 * sample.parentPair + sample.position;
+            if (launches.has(slot)) return false;
+            launches.add(slot);
+        } else {
+            const slot = 2 * sample.pair + sample.position;
+            if (
+                events[slot].capturesFirstInvocation &&
+                sample.ok &&
+                !unavailable(sample) &&
+                !launches.delete(slot)
+            )
+                return false;
+        }
+    }
+    return oracles.size === 0 && launches.size === 0;
+}
+
+const object = (value) =>
+    value !== null && typeof value === "object" && !Array.isArray(value);
+
+function* rawRecords(directory, errors) {
+    const file = join(directory, "samples.jsonl");
+    if (!existsSync(file)) {
+        errors.push(`Unavailable raw samples in ${directory}`);
+        return;
+    }
+    const lines = readFileSync(file, "utf8").split("\n");
+    for (const [index, line] of lines.entries()) {
+        if (!line.trim()) continue;
+        try {
+            const sample = JSON.parse(line);
+            if (
+                !object(sample) ||
+                typeof sample.kind !== "string" ||
+                typeof sample.included !== "boolean" ||
+                (sample.iterations != null &&
+                    (!Array.isArray(sample.iterations) ||
+                        !sample.iterations.every(object)))
+            )
+                throw new Error("Invalid raw record shape");
+            yield { sample, number: index + 1 };
+        } catch {
+            errors.push(
+                `Malformed or truncated raw record ${index + 1} in ${directory}`,
+            );
+        }
+    }
+}
+
+// Rebuild even a "complete" checkpoint from its raw evidence. A killed
+// driver can leave a stale summary or an incomplete final JSONL line.
+function readReport(directory, name, plan, errors) {
     const read = (file) =>
         JSON.parse(readFileSync(join(directory, file), "utf8"));
-    const object = (value) =>
-        value !== null && typeof value === "object" && !Array.isArray(value);
-    let checkpoint = {};
+    let checkpoint;
     if (existsSync(join(directory, "summary.json"))) {
         try {
             const report = read("summary.json");
@@ -134,67 +302,125 @@ function readReport(directory, errors) {
             // Validate the rendering contract before accepting a completed report.
             // A corrupt object must not prevent other evidence from publishing.
             renderComparisonMarkdown(report);
-            if (report.complete === true) return report;
             checkpoint = report;
         } catch (e) {
             errors.push(`Malformed summary in ${directory}: ${e.message}`);
         }
     } else errors.push(`Unavailable summary in ${directory}`);
-    const samples = [];
-    if (existsSync(join(directory, "samples.jsonl"))) {
-        for (const [index, line] of readFileSync(
-            join(directory, "samples.jsonl"),
-            "utf8",
-        )
-            .split("\n")
-            .entries()) {
-            if (!line.trim()) continue;
-            try {
-                const sample = JSON.parse(line);
-                if (
-                    !object(sample) ||
-                    typeof sample.kind !== "string" ||
-                    typeof sample.included !== "boolean" ||
-                    (sample.iterations != null &&
-                        (!Array.isArray(sample.iterations) ||
-                            !sample.iterations.every(object)))
-                )
-                    throw new Error("Invalid raw record shape");
-                // Exercise the actual consumer before accepting a record into the
-                // recovered set, including nested phase/iteration contracts.
-                summarizeSamples([sample]);
-                samples.push(sample);
-            } catch {
-                errors.push(
-                    `Malformed or truncated raw record ${index + 1} in ${directory}`,
-                );
-            }
-        }
-    }
-    let environment = {};
-    if (existsSync(join(directory, "environment.json"))) {
+    const scenario = name.startsWith("synthetic-")
+        ? name.slice("synthetic-".length)
+        : null;
+    const base = name === "calibration" ? plan.candidate : plan.base;
+    const events = scenario
+        ? syntheticPlan()
+        : Object.hasOwn(profiles, plan.profile)
+          ? suitePlan(
+                requiredWorkloads,
+                requiredHttpWorkloads,
+                profiles[plan.profile],
+            )
+          : [];
+    let environment;
+    if (!scenario) {
         try {
             environment = read("environment.json");
             if (!object(environment))
                 throw new Error("Invalid environment shape");
         } catch (e) {
-            environment = {};
-            errors.push(`Malformed environment in ${directory}: ${e.message}`);
+            errors.push(
+                `Unavailable or malformed environment in ${directory}: ${e.message}`,
+            );
         }
     }
+    const trusted = scenario
+        ? !checkpoint || fixtureIdentity(checkpoint, plan, scenario)
+        : events.length > 0 &&
+          suiteIdentity(environment, plan, base) &&
+          (!checkpoint || suiteIdentity(checkpoint, plan, base));
+    if (!trusted)
+        errors.push(
+            scenario
+                ? `${name}: hosted fixture scenario, source, profile or run identity unavailable/mismatched`
+                : `${name}: profile, hosted run/attempt, revision or driver identity unavailable/mismatched`,
+        );
+    const samples = [];
+    const failures = [...(checkpoint?.failures ?? [])];
+    for (const { sample, number } of rawRecords(directory, errors)) {
+        if (!healthy(sample)) failures.push(sample);
+        if (!trusted) continue;
+        if (
+            (sample.ok === true && sample.cleanupComplete !== true) ||
+            !matchesReceipt(sample, events, plan, base, scenario)
+        ) {
+            errors.push(
+                `${name}: raw record ${number} has missing or mismatched provenance, cleanup or planned slot`,
+            );
+            continue;
+        }
+        samples.push(sample);
+    }
+    const statistics = summarizeSamples(samples, events);
+    const verifiedSamples = samples.filter((s) =>
+        Number.isInteger(s.pair),
+    ).length;
+    if (
+        !statistics.planComplete ||
+        (!scenario &&
+            (environment?.plannedSamples !== events.length ||
+                checkpoint?.expectedSamples !== events.length ||
+                checkpoint?.recordedSamples !== events.length))
+    )
+        errors.push(
+            `${name}: incomplete or inconsistent planned sample coverage (${verifiedSamples}/${events.length})`,
+        );
+    if (
+        !scenario &&
+        trusted &&
+        statistics.complete &&
+        !hasSupportingReceipts(samples, events)
+    )
+        errors.push(`${name}: missing or duplicate oracle or first invocation`);
+    if (
+        checkpoint?.complete === true &&
+        !isDeepStrictEqual(
+            checkpoint.comparisons.metrics,
+            statistics.comparisons.metrics,
+        )
+    )
+        errors.push(`${name}: summary metrics disagree with raw evidence`);
+    if (
+        checkpoint?.complete === true &&
+        !isDeepStrictEqual(
+            checkpoint.comparisons.diagnostics,
+            statistics.comparisons.diagnostics,
+        )
+    )
+        errors.push(`${name}: summary diagnostics disagree with raw evidence`);
+    const complete =
+        checkpoint?.complete === true &&
+        (scenario !== null || environment?.complete === true) &&
+        statistics.complete &&
+        !failures.length &&
+        !errors.length;
+    const expected = scenario === "slowdown" ? "regression" : "inconclusive";
+    const metric = statistics.comparisons.metrics[0];
     return {
         ...checkpoint,
-        ...(samples.length || !checkpoint.comparisons
-            ? summarizeSamples(samples)
-            : {}),
-        complete: false,
-        recovered: true,
-        revisions: checkpoint.revisions ?? environment.revisions,
-        driver: checkpoint.driver ?? environment.driver,
-        failures: [
-            ...(checkpoint.failures ?? []),
-            ...samples.filter((s) => s.ok === false),
-        ],
+        ...statistics,
+        complete,
+        recovered: !complete,
+        verifiedSamples,
+        revisions: checkpoint?.revisions ?? environment?.revisions,
+        driver: checkpoint?.driver ?? environment?.driver,
+        failures,
+        validationPassed:
+            scenario !== null &&
+            complete &&
+            checkpoint.validationPassed === true &&
+            checkpoint.expectedOutcome === expected &&
+            metric?.metric === "wallMs" &&
+            metric.counts.paired === events.length / 2 &&
+            metric.outcome === expected,
     };
 }
 
@@ -205,7 +431,11 @@ export function publishHosted(root, outcomes = {}) {
         reports = {};
     let plan = {};
     try {
-        plan = JSON.parse(readFileSync(join(root, "plan.json"), "utf8"));
+        plan = JSON.parse(readFileSync(join(root, "plan.json"), "utf8")) ?? {};
+        if (!validHostedPlan(plan))
+            errors.push(
+                "Invalid or missing hosted run, attempt or profile in plan",
+            );
     } catch (e) {
         errors.push(`Unavailable plan: ${e.message}`);
     }
@@ -235,7 +465,7 @@ export function publishHosted(root, outcomes = {}) {
             errors.push(`${key}: ${value}`);
     const names = [
         "comparison",
-        ...(plan.calibration ? ["calibration"] : []),
+        ...(plan.profile === "full" ? ["calibration"] : []),
         "synthetic-unchanged",
         "synthetic-slowdown",
     ];
@@ -243,7 +473,7 @@ export function publishHosted(root, outcomes = {}) {
         const localErrors = [];
         let report;
         try {
-            report = readReport(join(root, name), localErrors);
+            report = readReport(join(root, name), name, plan, localErrors);
         } catch (e) {
             localErrors.push(
                 `${name}: raw recovery failed: ${e.message}; original files retained`,
@@ -263,6 +493,7 @@ export function publishHosted(root, outcomes = {}) {
                 `${name}: incomplete measurement; absent evidence is unavailable, never an improvement`,
             );
         if (name.startsWith("synthetic-")) {
+            reports[name].validationPassed = report.validationPassed === true;
             lines.push(
                 `## ${name} (isolated detector fixture)`,
                 "",
@@ -275,17 +506,6 @@ export function publishHosted(root, outcomes = {}) {
                 );
         } else {
             lines.push(`## ${name}`, "");
-            const expectedBase =
-                name === "calibration" ? plan.candidate : plan.base;
-            if (
-                !expectedBase ||
-                report.revisions?.base?.sha !== expectedBase ||
-                report.revisions?.candidate?.sha !== plan.candidate ||
-                report.driver?.sha !== plan.driver
-            )
-                localErrors.push(
-                    `${name}: compared revision or driver identity unavailable/mismatched`,
-                );
             if (name === "calibration") {
                 const evidence = calibrationEvidence(report, plan);
                 save(join(root, "calibration.json"), evidence);
@@ -308,21 +528,7 @@ export function publishHosted(root, outcomes = {}) {
                 "### Performance comparison",
             ),
         );
-        const failures = [
-            ...(report.failures ?? []),
-            ...(report.comparisons?.diagnostics ?? [])
-                .filter(
-                    (s) =>
-                        s.availability === "failed" ||
-                        s.ok === false ||
-                        s.cleanupComplete === false,
-                )
-                .map((s) => ({
-                    workload: s.workload,
-                    kind: s.kind,
-                    error: s.error ?? s.reason,
-                })),
-        ];
+        const failures = report.failures ?? [];
         if (failures.length) {
             localErrors.push(
                 `${name}: ${failures.length} execution/diagnostic failure(s)`,

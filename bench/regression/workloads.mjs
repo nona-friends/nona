@@ -13,6 +13,7 @@ export const hash = (bytes) => createHash("sha256").update(bytes).digest("hex");
 export const pinnedAcornSha256 =
     "953573b8fdab71599749ea5f2b33d3e760c2116178f9423ee7458dbe39d59453";
 export const requiredWorkloads = ["hello", "log-scan", "acorn", "monomorphic"];
+export const requiredHttpWorkloads = ["http-json", "http-bytes"];
 
 export const controlExpected = (n) => (n * (n - 1)) / 2 + 3 * n;
 export function controlSource(n) {

@@ -21,7 +21,7 @@ import {
     record,
     quantile,
 } from "../../scripts/http-soak-support.mjs";
-import { driverRoot, hash } from "./workloads.mjs";
+import { driverRoot, hash, requiredHttpWorkloads } from "./workloads.mjs";
 import { successful } from "./protocol.mjs";
 
 const save = (path, value) =>
@@ -85,8 +85,8 @@ export function prepareHttpWorkloads(directory) {
     );
     if (source.split("const dynamic = true;").length !== 2)
         throw new Error("HTTP fixture switch changed");
-    return [true, false].map((dynamic) => {
-        const id = dynamic ? "http-json" : "http-bytes";
+    return requiredHttpWorkloads.map((id) => {
+        const dynamic = id === "http-json";
         const entry = join(directory, id + ".mjs");
         writeFileSync(
             entry,

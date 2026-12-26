@@ -53,6 +53,8 @@ jobs:
                 profile: ${{ fromJSON(github.event_name != 'pull_request' && '["full"]' || github.event.pull_request.draft && '["pr","full"]' || '["pr"]') }}
         runs-on: ubuntu-24.04
         timeout-minutes: ${{ matrix.profile == 'pr' && 55 || 240 }}
+        env:
+            MEASUREMENT_PROFILE: ${{ matrix.profile }}
         defaults:
             run:
                 shell: bash
@@ -69,8 +71,6 @@ jobs:
                   node-version: ${{ env.NODE_VERSION }}
             - name: Resolve immutable identities before measurement checkout
               id: plan
-              env:
-                  MEASUREMENT_PROFILE: ${{ matrix.profile }}
               run: node bench/regression/hosted.mjs plan work/performance-regression
             - uses: actions/checkout@v4
               id: base
@@ -180,17 +180,17 @@ jobs:
               run: node bench/regression/run.mjs --base work/performance-sources/base --candidate work/performance-sources/candidate --profile "$PROFILE" --out work/performance-regression/comparison --acorn work/performance-regression/vendor/package/dist/acorn.mjs > work/performance-regression/preparation/comparison.stdout.txt 2> work/performance-regression/preparation/comparison.stderr.txt
             - name: Measure identical-revision variance on the same runner
               id: calibrate
-              if: ${{ !cancelled() && steps.plan.outputs.calibration == 'true' && steps.build_candidate.outcome == 'success' && steps.build_calibration.outcome == 'success' && steps.inputs.outcome == 'success' }}
+              if: success() && steps.plan.outputs.calibration == 'true'
               timeout-minutes: 92
               run: node bench/regression/run.mjs --base work/performance-sources/candidate --candidate work/performance-sources/calibration --profile full --out work/performance-regression/calibration --acorn work/performance-regression/vendor/package/dist/acorn.mjs > work/performance-regression/preparation/calibration.stdout.txt 2> work/performance-regression/preparation/calibration.stderr.txt
             - name: Hosted unchanged synthetic detector validation
               id: unchanged
-              if: ${{ !cancelled() && steps.inputs.outcome == 'success' }}
+              if: success()
               timeout-minutes: 2
               run: node bench/regression/synthetic.mjs --hosted --mode unchanged --out work/performance-regression/synthetic-unchanged > work/performance-regression/preparation/synthetic-unchanged.stdout.txt 2> work/performance-regression/preparation/synthetic-unchanged.stderr.txt
             - name: Hosted intentionally slowed synthetic detector validation
               id: slowdown
-              if: ${{ !cancelled() && steps.inputs.outcome == 'success' }}
+              if: success()
               timeout-minutes: 2
               run: node bench/regression/synthetic.mjs --hosted --mode slowdown --out work/performance-regression/synthetic-slowdown > work/performance-regression/preparation/synthetic-slowdown.stdout.txt 2> work/performance-regression/preparation/synthetic-slowdown.stderr.txt
             - name: Publish complete or partial reporting and calibration

@@ -292,13 +292,17 @@ export async function runAllocationDiagnostic(config, dependencies = {}) {
         return n;
     };
     const run = async (id, command) => {
+        const timeoutSeconds = remaining();
+        // A rejected supervisor never returns a cleanup receipt.
+        result.cleanupComplete = false;
         const r = await measure({
             command,
             directory: join(c.directory, id),
             cwd: c.cwd,
             env: c.env,
-            timeoutSeconds: remaining(),
+            timeoutSeconds,
         });
+        result.cleanupComplete = r.cleanupComplete === true;
         result.samples.push({
             id,
             ...r,
@@ -306,7 +310,6 @@ export async function runAllocationDiagnostic(config, dependencies = {}) {
             diagnostic: true,
             overhead,
         });
-        if (r.cleanupComplete !== true) result.cleanupComplete = false;
         if (!successful(r)) {
             result.interrupted = r.interrupted;
             result.timedOut = r.timedOut;

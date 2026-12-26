@@ -614,6 +614,78 @@ test("complete reporting retains unavailable telemetry and excludes internal war
     );
 });
 
+test("fresh-process and RSS use the validated disabled-cache image after retained builds", async (t) => {
+    const { runSuite } = await load("run.mjs");
+    const { config, dependencies, calls } = fakeSuite(t);
+    const measure = dependencies.measure;
+    dependencies.measure = async (c: any) => {
+        const result = await measure(c);
+        if (c.kind === "compile-node")
+            writeFileSync(
+                c.command[c.command.indexOf("-o") + 1],
+                `${c.revision}/${c.cache}`,
+            );
+        return result;
+    };
+    const rss = dependencies.measureRss;
+    dependencies.measureRss = async (c: any) => {
+        calls.push(c);
+        return rss(c);
+    };
+    const report = await runSuite(config, dependencies);
+    assert.equal(report.complete, true);
+    for (const revision of ["base", "candidate"]) {
+        const attempts = calls.filter((c) => c.revision === revision);
+        assert.ok(
+            attempts.some(
+                (c) => c.kind === "first-invocation" && c.cache === "retained",
+            ),
+        );
+        for (const kind of ["fresh-process", "rss"]) {
+            const runs = attempts.filter((c) => c.kind === kind);
+            assert.ok(runs.length);
+            for (const run of runs)
+                assert.equal(
+                    readFileSync(run.command[0], "utf8"),
+                    `${revision}/disabled`,
+                );
+        }
+    }
+});
+
+test("rejected supervisors and missing cleanup receipts stop the suite immediately", async (t) => {
+    const { runSuite } = await load("run.mjs");
+    for (const [adapter, kind] of [
+        ["measure", "first-invocation"],
+        ["measure", "fresh-process"],
+        ["measureRss", "compile-node-rss"],
+        ["measureHttp", "http-first"],
+        ["runAllocationDiagnostic", "allocations"],
+    ] as const) {
+        const { config, dependencies, calls } = fakeSuite(t);
+        const original = dependencies[adapter];
+        dependencies[adapter] = async (c: any) => {
+            if (c.kind !== kind) return original(c);
+            calls.push(c);
+            if (kind === "fresh-process") return { status: 0 };
+            throw new Error("supervisor disappeared");
+        };
+        const report = await runSuite(config, dependencies);
+        assert.equal(report.complete, false, kind);
+        assert.equal(calls.at(-1).kind, kind);
+        assert.equal(calls.filter((c) => c.kind === kind).length, 1);
+        const raw = readFileSync(join(config.out, "samples.jsonl"), "utf8")
+            .trim()
+            .split("\n")
+            .map((s) => JSON.parse(s));
+        const receipt = raw.find((s) => s.kind === kind);
+        assert.equal(receipt.cleanupComplete, false, kind);
+        assert.equal(receipt.ok, false, kind);
+        if (kind !== "fresh-process")
+            assert.match(receipt.error, /supervisor disappeared/);
+    }
+});
+
 test("extension failures retain raw evidence and cleanup stops subsequent work", async (t) => {
     const { runSuite } = await load("run.mjs");
     for (const failure of [

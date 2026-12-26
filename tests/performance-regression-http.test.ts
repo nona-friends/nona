@@ -374,6 +374,7 @@ for (const reason of [
     "missing-counter",
     "timeout",
     "cleanup",
+    "supervisor-rejection",
     "crash",
     "interruption",
 ]) {
@@ -426,6 +427,8 @@ for (const reason of [
                             };
                         return { status: 0, cleanupComplete: true };
                     }
+                    if (reason === "supervisor-rejection")
+                        throw new Error("diagnostic supervisor disappeared");
                     return {
                         status: 0,
                         cleanupComplete: reason !== "cleanup",
@@ -458,6 +461,10 @@ for (const reason of [
         if (reason === "interruption")
             assert.deepEqual(result.interrupted, ["SIGTERM"]);
         if (reason === "cleanup") assert.equal(result.cleanupComplete, false);
+        if (reason === "supervisor-rejection") {
+            assert.equal(result.cleanupComplete, false);
+            assert.match(result.error, /diagnostic supervisor disappeared/);
+        }
     });
 }
 

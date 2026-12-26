@@ -39,9 +39,10 @@ not superseded; a newer pending run can replace an older pending run. This bound
 queue use across PRs and scheduled/manual runs. It does not reserve a runner or
 bound GitHub's wait for one.
 
-`bench/regression/hosted.mjs plan` writes immutable base, candidate, driver and
-workflow-source SHAs before installing or measuring. PRs use the head's driver;
-manual/scheduled runs use the selected workflow commit's driver, which can differ
+`bench/regression/hosted.mjs plan` records the hosted run ID, attempt, profile
+and immutable base, candidate, driver and workflow-source SHAs before installing
+or measuring. PRs use the head's driver. Manual and scheduled runs use the
+selected workflow commit's driver, which can differ
 from both measured revisions. Manual refs such as `main`, tags, abbreviations and
 shell expressions are rejected. The scheduled first-parent baseline is explicit,
 not a rolling release or previous-week baseline; use manual dispatch for another
@@ -60,8 +61,8 @@ below; the archive and fetch receipt are retained. Neither revision's dependency
 graph supplies the benchmark input.
 
 Comparison, calibration and synthetic validation run in separate steps.
-Calibration/synthetic steps can still run after an earlier failed comparison
-when their preparation succeeded and the job was not cancelled. Correctness,
+Each measurement step runs only if earlier steps succeeded. A failed supervisor
+or unverified cleanup stops further measurements on that runner. Correctness,
 request/body, memory/resource, coverage, timeout and cleanup errors keep the job
 failed. A performance regression or improvement alone does not change exit status.
 Publication and artifact upload use `always()` and separate 2/10-minute limits;
@@ -152,9 +153,15 @@ calibration, failed detector validation, identity mismatches or execution
 failures produce a nonzero publication exit. Complete performance findings stay
 non-gating. If interrupted before `summary.json` or after an incomplete checkpoint,
 complete JSONL records are recovered for descriptive reporting while retaining
-the checkpoint's failures and identities. Invalid record shapes and
-malformed/truncated records are disclosed without preventing publication of the
-remaining reports; completeness is never inferred from a partial file.
+the checkpoint's failures. Publication rebuilds metrics and diagnostics from raw
+receipts and rejects a complete summary if either differs from the raw data.
+Comparison and calibration must match the saved plan's
+profile, hosted run and attempt across the environment, summary and receipts.
+The publisher checks the ordered plan, counts, oracles and first launches.
+It excludes records with missing or conflicting driver or revision SHAs from
+inference. The common Node oracle requires only the driver SHA. Missing provenance
+or malformed records prevent complete publication while other verified evidence
+remains visible.
 
 For new full measurements, dispatch the hosted workflow from a revision that
 contains it (the workflow must first be available on the default branch):
@@ -253,7 +260,9 @@ Compiler caches are separate for each revision, workload and compiler host.
 `disabled` sets `NONA_CACHE=0`; `retained` sets `NONA_CACHE=1` and begins in an
 empty directory. Excluded builds seed the retained cache. Cache file hashes
 before/after attempts describe actual contents; "retained" does not assert a
-cache hit. Each revision also has a separate HOME and temporary directory. The
+cache hit. Fresh-process timing and runtime RSS use the validated disabled-cache
+Node-hosted build. Retained-cache builds keep their own first launches.
+Each revision also has a separate HOME and temporary directory. The
 environment is allowlisted, excluding inherited diagnostic, GC stress, inlining,
 Node options and profiling switches. Exact per-attempt environments are retained.
 
@@ -356,8 +365,8 @@ The orchestrator supplies these artifacts to hosted and offline reporting:
 Timeouts, crashes, invalid checksums, spawn errors and missing images mark the
 run incomplete and produce a nonzero CLI exit. Other independent ordinary
 attempts continue to preserve partial evidence. Interrupted measurements,
-incomplete cleanup or a required native bootstrap failure stop the run. Such
-failures cannot turn into an improvement by disappearing from a ratio.
+unverified cleanup (including a rejected supervisor promise) or a required
+native bootstrap failure stop the run. The report retains these failures.
 
 Local verification stays small and serial, with no native bootstrap:
 
@@ -382,7 +391,7 @@ workflow above supplies scheduled comparisons separately.
 
 ## Confidence-aware reporting contract
 
-`compareSamples(samples)` (also exported by `protocol.mjs`) returns reporting
+`compareSamples(samples, plan)` (also exported by `protocol.mjs`) returns reporting
 configuration, `metrics`, `controls`, separate raw `diagnostics` and separate
 `firstInvocations`. `summarizeSamples` adds it as `comparisons` in `summary.json`.
 Each metric records paired base/candidate medians, quartiles, min/max, independent
@@ -391,6 +400,13 @@ order-stratified changes, confidence interval, reasons and one of `regression`,
 `improvement`, `inconclusive` or `unavailable`. An unavailable outcome means no
 usable paired metric; `failed` and excluded receipts distinguish execution
 failure from unsupported telemetry. Neither is an improvement.
+
+The runner and publisher pass the planned events to `summarizeSamples` and
+`compareSamples`. Counts separate planned, attempted and usable pairs. If only
+six of nine pairs arrive, the report shows `6/9` and keeps the measured changes
+inconclusive even when both revision orders are balanced. A metric with no
+usable pairs is unavailable. Without a plan, standalone comparisons can count
+only the pairs present in the input.
 
 Grouping preserves workload, measurement kind and cache condition. Changes are
 `100 * (candidate / base - 1)`, so positive changes indicate slower runtime,
@@ -472,8 +488,10 @@ normally and 750 ms for candidate slowdown, preserving the same checksum. Nine
 independent pairs reverse revision order. No ordinary benchmark, compiler flag
 or production input is modified, and no CPU-intensive spin is used. Actual
 process receipts/stdout/stderr/cleanup evidence are retained and labelled
-`source: measured-child-processes`. The fixture checks its expected detection
-outcome (`validationPassed`); a failed detector self-test or correctness/cleanup
-failure exits nonzero. This fixture assertion is not a production performance
+`source: measured-child-processes`. Publication verifies the fixture scenario,
+measurement source, profile, hosted run and attempt. It recomputes the outcome
+from nine usable pairs. Unchanged must be inconclusive and slowdown must report
+a regression. A failed detector self-test or correctness/cleanup failure exits
+nonzero. This fixture assertion is not a production performance
 gate. The dedicated workflow runs hosted unchanged and slowdown fixtures and
 retains their evidence alongside ordinary measurements without pooling them.

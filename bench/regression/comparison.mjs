@@ -12,8 +12,9 @@ export const thresholds = Object.freeze({
 const confidenceLevel = 0.95;
 const finite = (v) => Number.isFinite(v) && v >= 0;
 const stats = (values) => (values.length ? summarize(values) : null);
-const healthy = (s) =>
-    s.ok === true &&
+export const healthy = (s) =>
+    (s.ok === true ||
+        (s.availability === "unavailable" && s.cleanupComplete === true)) &&
     !s.error &&
     !s.setupError &&
     !s.signal &&
@@ -125,6 +126,7 @@ function compareMetric(group, definition) {
         observational = false,
     } = definition;
     const pairs = new Map();
+    for (const pair of group.planned ?? []) pairs.set(pair, []);
     for (const s of group.records) {
         const records = pairs.get(s.pair) ?? [];
         records.push(s);
@@ -137,7 +139,10 @@ function compareMetric(group, definition) {
         const base = records.find((s) => s.revision === "base");
         const candidate = records.find((s) => s.revision === "candidate");
         let reason;
-        if (
+        if (!records.length) reason = "missing planned pair";
+        else if (group.planned && !group.planned.has(pair))
+            reason = "unexpected pair";
+        else if (
             !Number.isInteger(pair) ||
             pair < 0 ||
             records.length !== 2 ||
@@ -154,12 +159,10 @@ function compareMetric(group, definition) {
         )
             reason = "metric unavailable or invalid";
         if (reason) {
-            failed ||=
-                reason !== "metric unavailable or invalid" ||
-                records.some((s) => {
-                    const v = value(s, name);
-                    return v != null && !finite(v);
-                });
+            failed ||= records.some((s) => {
+                const v = value(s, name);
+                return !healthy(s) || (v != null && !finite(v));
+            });
             excludedPairs.push({ pair, reason, records });
             continue;
         }
@@ -273,7 +276,8 @@ function compareMetric(group, definition) {
         pairedSamples: valid,
         excludedPairs,
         counts: {
-            attempted: pairs.size,
+            planned: group.planned?.size,
+            attempted: [...pairs.values()].filter((r) => r.length).length,
             paired: valid.length,
             excluded: excludedPairs.length,
             baseInnerIterations: valid.reduce((n, p) => n + p.baseInner, 0),
@@ -295,20 +299,25 @@ function compareMetric(group, definition) {
     };
 }
 
-export function compareSamples(samples) {
+export function compareSamples(samples, plan) {
     const groups = new Map();
-    for (const s of samples) {
-        if (!s.included || s.warmup || s.diagnostic) continue;
+    const group = (s) => {
         const key = JSON.stringify([s.workload, s.kind, s.cache]);
         if (!groups.has(key))
             groups.set(key, {
                 workload: s.workload,
                 kind: s.kind,
                 cache: s.cache,
+                planned: plan ? new Set() : null,
                 records: [],
             });
-        groups.get(key).records.push(s);
-    }
+        return groups.get(key);
+    };
+    for (const s of plan ?? [])
+        if (s.included && !s.warmup && !s.diagnostic)
+            group(s).planned.add(s.pair);
+    for (const s of samples)
+        if (s.included && !s.warmup && !s.diagnostic) group(s).records.push(s);
     const metrics = [...groups.values()].flatMap((g) =>
         definitions(g).map((d) => compareMetric(g, d)),
     );
@@ -422,7 +431,9 @@ export function renderComparisonMarkdown(report) {
                 "Base median (IQR)",
                 "Candidate median (IQR)",
                 "Paired change % (IQR)",
-                "Pairs used / attempted",
+                comparison.metrics[0]?.counts.planned == null
+                    ? "Pairs used / attempted"
+                    : "Pairs used / planned",
                 "95% median CI %",
                 "Threshold %",
                 "Outcome / reason",
@@ -434,7 +445,7 @@ export function renderComparisonMarkdown(report) {
                 fmtSpread(m.base),
                 fmtSpread(m.candidate),
                 fmtSpread(m.pairedChange),
-                `${m.counts.paired}/${m.counts.attempted}`,
+                `${m.counts.paired}/${m.counts.planned ?? m.counts.attempted}`,
                 m.confidence.low === null
                     ? "unavailable"
                     : `${fmt(m.confidence.low)}–${fmt(m.confidence.high)}`,

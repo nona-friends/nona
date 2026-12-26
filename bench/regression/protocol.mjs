@@ -3,6 +3,14 @@ import { compareSamples } from "./comparison.mjs";
 export { compareSamples } from "./comparison.mjs";
 
 export const schemaVersion = 1;
+export function hostedIdentity() {
+    return {
+        runId: process.env.GITHUB_RUN_ID ?? null,
+        runAttempt: process.env.GITHUB_RUN_ATTEMPT ?? null,
+        runnerEnvironment: process.env.RUNNER_ENVIRONMENT ?? null,
+    };
+}
+
 export const profiles = Object.freeze({
     pr: Object.freeze({
         runs: 3,
@@ -209,6 +217,53 @@ export function* extensionPlan(
     });
 }
 
+export function suitePlan(workloads, httpWorkloads, profile) {
+    const plan = [...measurementPlan(workloads, profile)];
+    plan.push(
+        ...extensionPlan(httpWorkloads, workloads, profile, plan.length / 2),
+    );
+    return plan;
+}
+
+export function syntheticPlan() {
+    const plan = [];
+    for (let pair = 0; pair < 9; pair++) {
+        const order = pair % 2 ? ["candidate", "base"] : ["base", "candidate"];
+        for (const [position, revision] of order.entries())
+            plan.push({
+                workload: "synthetic-latency",
+                kind: "fresh-process",
+                cache: "disabled",
+                pair,
+                order,
+                position,
+                revision,
+                included: true,
+            });
+    }
+    return plan;
+}
+
+// A matching count alone can hide a missing slot replaced by a duplicate.
+export function matchesEvent(sample, event) {
+    return (
+        event !== undefined &&
+        sample.pair === event.pair &&
+        sample.position === event.position &&
+        sample.revision === event.revision &&
+        Array.isArray(sample.order) &&
+        sample.order.length === 2 &&
+        sample.order.every((r, i) => r === event.order[i]) &&
+        sample.workload === event.workload &&
+        sample.kind === event.kind &&
+        sample.cache === event.cache &&
+        sample.sample === event.sample &&
+        sample.included === event.included &&
+        (sample.warmup ?? false) === (event.warmup ?? false) &&
+        (sample.diagnostic ?? false) === (event.diagnostic ?? false)
+    );
+}
+
 export function unavailable(result) {
     return (
         result.availability === "unavailable" &&
@@ -223,7 +278,7 @@ export function unavailable(result) {
 
 // Keep the original descriptive groups for raw-contract consumers. Independent
 // process-level statistical decisions live in the separate comparisons block.
-export function summarizeSamples(samples) {
+export function summarizeSamples(samples, plan) {
     const groups = new Map();
     const pairs = new Map();
     for (const sample of samples) {
@@ -308,14 +363,21 @@ export function summarizeSamples(samples) {
             );
         }
     }
+    const scheduled = samples.filter((s) => Number.isInteger(s.pair));
+    const planComplete = plan
+        ? scheduled.length === plan.length &&
+          scheduled.every((s, i) => matchesEvent(s, plan[i]))
+        : null;
     return {
         schemaVersion,
         mode: "reporting",
+        planComplete,
         complete:
             samples.length > 0 &&
+            planComplete !== false &&
             [...pairs.values()].every((pair) => pair.records.length === 2) &&
             samples.every((s) => s.ok || unavailable(s)),
         groups: [...groups.values()],
-        comparisons: compareSamples(samples),
+        comparisons: compareSamples(samples, plan),
     };
 }
