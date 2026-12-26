@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Trace live accessibility checks between button discovery and physical input
+  in the Linux desktop fixture, including pending calls and cancellation when
+  chooser validation times out after reopening
+  ([#844](https://github.com/nona-friends/nona/issues/844)).
+
 - Preserve resizable buffer metadata, fixed and tracking view graphs, shared
   wrapper identity and transfer ordering in `structuredClone`. Respect getter-driven
   property deletion and replacement, reject proxies without invoking traps, and

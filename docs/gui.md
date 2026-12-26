@@ -1467,6 +1467,20 @@ budget for the accessor's possible request sequence. Name, ChildCount and
 GetState reserve for two requests; GetRoleName and GetChildAtIndex reserve for
 three. State membership calls receive their own remaining-budget timeout and
 receipt. A late result cannot satisfy a wait.
+
+The desktop driver's `click` records link the lookup to its outcome by target,
+PID, lookup start and chooser request number. Each `click-validation` record
+has its own start, deadline, remaining budget and latest 32 queries for
+`component-receipt` or `validate-input`. The driver buffers these records
+until the click returns or fails so logging never separates the final check
+from pointer input. Lookup and validation records include shared GIO slot
+counts at entry, request admission and exit. The latest 16 `gio_cleanup`
+entries give each batch's outstanding count at cancellation and after bounded
+draining. For async requests, `callback_received` reports whether the callback
+arrived before the evidence froze. A callback can still be too late to use.
+These observations describe client activity only. See the
+[reopened chooser comparison](../tests/fixtures/gui/README.md#display-free-comparison).
+
 Application and retained modal ownership use GIO GetConnectionUnixProcessID on
 the accessibility bus daemon, with the same 800 ms/remaining-budget bound.
 Missing bus identity or a query error leaves ownership unverified; the driver

@@ -46,9 +46,10 @@ class WatchdogChooser(unittest.TestCase):
         with self.assertRaises(AssertionError) as failure:
             exec(textwrap.dedent(phase), dict(
                 lifecycle=lifecycle, destination=destination, events=lambda: events,
-                click=lambda name: actions.append(name), action=lambda name: actions.append(name),
+                click=lambda name, *, chooser_request: actions.append((name, chooser_request)),
+                action=lambda name: actions.append(name),
                 observe=observe, seen=seen))
-        self.assertEqual(actions, ["Choose folder", "Select"])
+        self.assertEqual(actions, [("Choose folder", 1), "Select"])
         self.assertEqual(waits, ["chooser request 1", "modal timer/Promise/stdout progress 1",
                                  "chooser result 1", "progress after chooser 1"])
         return failure.exception
