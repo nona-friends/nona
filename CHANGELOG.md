@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Scan eight UTF-16 units at a time with SSE2 or NEON when quoting JSON
+  strings and narrow safe ASCII blocks for direct UTF-8 output. On x64,
+  finish exceptional blocks without repeatedly scanning the same characters
+  ([#734](https://github.com/nona-friends/nona/issues/734)).
+
 - Preserve resizable buffer metadata, fixed and tracking view graphs, shared
   wrapper identity and transfer ordering in `structuredClone`. Respect getter-driven
   property deletion and replacement, reject proxies without invoking traps, and

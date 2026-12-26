@@ -678,6 +678,138 @@ both. All smoke timings are sub-millisecond, shared-machine observations and
 cannot establish throughput ratios. Step 3 must use the retained hosted ten-run
 production measurements for those conclusions.
 
+## JSON quote scanner comparison (#734)
+
+```sh
+npm run build
+node bench/json-scanners.mjs --smoke --out=work/json-scanners-smoke
+# Full matrix on a GitHub-hosted native runner (x64 or ARM64).
+node bench/json-scanners.mjs --out=work/json-scanners
+# Isolated build, using a fresh output directory.
+node bench/json-scanners.mjs --scanners=scalar --out=work/json-scalar
+```
+
+The [native workflow](../.github/workflows/json-scanners.yml) checks out
+the exact issue PR head on Linux x64 and ARM64. It runs focused tests with
+GC stress and measures separately without stress. Each architecture retains
+the report, driver, binaries, source diff, host description and logs for 90
+days. Match the checkout SHA and architecture to the PR head before using a
+result. The standard `full-ci` and `gc-stress` PR checks are also required.
+
+The driver compares `scalar`, `swar`, `simd` and `auto`. The first three
+set the private compiler variable `NONA_JSON_SCANNER`. Forced SIMD starts at
+eight units and immediately retries after each scalar exception. Automatic
+dispatch unsets the variable and uses the [target policy and measured sizes](../docs/simd.md#json-string-quoting).
+The executable deltas compare the same contiguous/adaptive driver against
+SWAR, including file alignment. `auto-current` provides a separate control
+with the six-per-unit reservation. Its difference from `auto` includes the
+cost of both the exact length pass and changed buffer allocation.
+
+The full serializer matrix spans 8 to 1,048,576 UTF-16 content bytes and
+requested escape densities of 0%, 0.1%, 1%, 10% and 50%. The generator rounds
+to whole units and spreads escapes evenly. It covers ASCII, Latin-1, Cyrillic,
+CJK below and above 0x8000, and mixed Unicode with pairs. Escapes cycle through
+quotes, backslashes, controls and lone surrogates.
+
+- `report.json` records source and binary identities, environment, actual
+  densities and input hashes. Each `rows` entry includes the first call in
+  milliseconds after parsing, followed by five timed batches per form and
+  min/median/max ns per call. Input throughput in MiB/s is
+  `inputUtf16Bytes * iterations * 1000 / (batchMs * 1048576)`.
+  Both final outputs must match Node's UTF-8 JSON bytes. Smoke uses two
+  sizes, densities and alphabets and three batches of 16 calls.
+- `writers` isolates the native writers on unaligned records up to 512 units
+  with nine warmed batches (five in smoke). `setup` compares just the three
+  broadcasts with an empty call for each form. Each writer checks its end
+  pointer. The driver verifies raw UTF-16LE or UTF-8 output and the canary.
+  On x64 a separate probe checks CPUID AVX, OSXSAVE, XCR0 XMM/YMM state and
+  AVX2 before building the 16-unit candidate. It uses a lane permutation
+  after packing and clears the upper registers before return.
+- Separate diagnostic images count setup, attempted and exceptional vectors,
+  SWAR attempts, copies and hits, scalar calls and scalar calls starting with
+  fewer than four units left (`tailCalls`). A pair takes one scalar call.
+  `conservative` counts UTF-16 SWAR rejections containing a high bit without
+  a control, quote, backslash or surrogate anywhere in the word.
+- `summary.md` compares medians and flags the first of 8, 16 or 32 units at
+  which forced SIMD beats SWAR for safe ASCII in both forms at that length
+  and the next. Review the dense and Unicode controls before changing a cutoff.
+  The [Windows x64 smoke data](json-scanners-win32-x64.jsonl) retain the run
+  metadata, each workload followed by its writer samples and counts, then the
+  serializer samples. The measured crossover was eight units. The 512-unit
+  ASCII serializer took
+  1,400 / 2,488 ns (UTF-16 / UTF-8) with adaptive reservation and 1,025 /
+  1,963 ns with the upper bound. Use the hosted matrix to assess sustained
+  throughput and the cost of reservation on longer inputs.
+
+### Hosted scanner results
+
+[Run 50672492494, attempt 1](https://github.com/nona-friends/nona/actions/runs/50672492494)
+measured clean revision `83e341aeb7e22436a94d5ab09618947e8c31b422`
+on 2026-12-20. Both Ubuntu 24.04.5 runners used Node 26.9.0. Download
+the [EPYC 9V45 archive](https://github.com/nona-friends/nona/actions/runs/50672492494/artifacts/17385441631)
+and [Neoverse-N2 archive](https://github.com/nona-friends/nona/actions/runs/50672492494/artifacts/17387528954).
+Each contains `host.txt`, `tests.log` and `native/report.json`. The archive
+SHA-256 digests, in that order, are
+`0ec26571f212201d69e442c914ed9fe2db3c6fa22b8acad9dae2a95d26256921` and
+`1c9721924de581c15c4ec0915ade03bf737ed3b708c29f6d521996740005c583`.
+
+Each report has 450 isolated writer workloads and 1,800 serializer rows.
+The serializer run used 8, 16, 32, 64, 128, 256, 1,024, 4,096, 16,384,
+65,536, 262,144 and 1,048,576 input bytes. All six alphabets, five densities,
+four adaptive builds and the upper-bound control completed for both forms.
+Both jobs passed all 79 focused tests with GC stress. All five aligned ELF
+files occupied 6,389,760 bytes each on x64 and 13,107,200 each on ARM64.
+The file size delta from SWAR was zero on both hosts. Alignment can hide
+differences in instruction count.
+
+The table gives warm time relative to adaptive SWAR (1.000), UTF-16 / UTF-8.
+Lower is faster. For each requested density and form, divide each
+`statsNs[form].median` by the SWAR median for the same alphabet, input size
+and density, then take the geometric mean of the 72 ratios. Small inputs
+can round different densities to the same escape count. The last column
+changes reservation as well as dispatch and is excluded from scanner tuning.
+
+| Host  | Escapes |        Scalar |   Forced SIMD |     Automatic | Auto, upper bound |
+| ----- | ------: | ------------: | ------------: | ------------: | ----------------: |
+| x64   |      0% | 0.947 / 0.841 | 0.821 / 1.186 | 0.824 / 0.880 |     0.610 / 0.738 |
+| x64   |    0.1% | 0.969 / 0.832 | 0.821 / 1.179 | 0.825 / 0.865 |     0.609 / 0.729 |
+| x64   |      1% | 0.981 / 0.862 | 0.835 / 1.182 | 0.838 / 0.910 |     0.582 / 0.722 |
+| x64   |     10% | 0.895 / 0.827 | 0.882 / 1.186 | 0.895 / 0.891 |     0.718 / 0.780 |
+| x64   |     50% | 0.780 / 0.796 | 1.036 / 1.203 | 0.852 / 0.897 |     0.703 / 0.771 |
+| ARM64 |      0% | 1.000 / 0.817 | 0.689 / 0.906 | 0.698 / 0.907 |     0.251 / 0.666 |
+| ARM64 |    0.1% | 1.000 / 0.816 | 0.690 / 0.905 | 0.700 / 0.908 |     0.255 / 0.668 |
+| ARM64 |      1% | 0.981 / 0.813 | 0.686 / 0.903 | 0.696 / 0.906 |     0.270 / 0.674 |
+| ARM64 |     10% | 0.889 / 0.807 | 0.690 / 0.905 | 0.715 / 0.908 |     0.367 / 0.704 |
+| ARM64 |     50% | 0.668 / 0.758 | 0.734 / 0.897 | 0.758 / 0.902 |     0.564 / 0.756 |
+
+On 1 MiB of safe ASCII, x64 automatic took 0.849 / 0.642 ms against
+1.059 / 0.821 ms for SWAR. ARM64 forced SIMD took 5.616 / 6.013 ms
+against 7.781 / 9.050 ms for SWAR. Scalar won the aggregate byte comparison
+among adaptive builds at every density. The byte writer narrows ASCII but
+must still encode non-ASCII characters individually.
+
+The [dispatch decision](../docs/simd.md#linux-x64-and-arm64-dispatch-measurements)
+keeps the measured x64 automatic policy. The ARM64 **forced SIMD** column
+measures the selected eight-unit entry and restart policy. Its automatic
+column still used 16. A cross-build of the revised automatic writers matched
+the linked writer bytes in the x64 `auto.bin` and ARM64 `simd.bin` archives.
+To reproduce this check, emit `emitQuoteUnits` and `emitQuoteBytes` (Latin-1
+enabled) separately with the target's default `jsonScannerOptions()`, link
+each as an ELF entry and compare the fragment starting at that entry with
+the archived image at the offsets below. The complete cross-built driver
+files differed in hash.
+
+| Target      | UTF-16 offset / bytes | Byte writer offset / bytes |
+| ----------- | --------------------: | -------------------------: |
+| linux-x64   |         413330 / 1336 |              414698 / 1588 |
+| linux-arm64 |        1272908 / 6396 |             1279488 / 8448 |
+
+In [PR validation](https://github.com/nona-friends/nona/actions/runs/50672492777/job/156361260061)
+the macOS ARM64 builtins shard exhausted the Node heap in both JSON files.
+The differential tests now release cached compiler images between cases.
+Repeat the hosted scanner and labeled PR checks on the revised head to
+verify the new automatic build and macOS memory use.
+
 ## Numeric array pipelines
 
 The [#719 fusion contract](../docs/architecture.md#numeric-array-pipelines)

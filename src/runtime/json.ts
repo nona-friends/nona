@@ -1,4 +1,10 @@
-import { RuntimeBuilder, slot, failIf, jsonBufferOptions } from "./abi.js";
+import {
+    RuntimeBuilder,
+    slot,
+    failIf,
+    jsonBufferOptions,
+    jsonScannerOptions,
+} from "./abi.js";
 import { emitJsonBuilder, JsonBuilderLayout } from "./json-builder.js";
 import {
     jsonKeyCacheBytes,
@@ -41,17 +47,237 @@ export const jsonPropertyRoots = [
     ),
 ];
 
+// RAX is the current index and R10 is the input length. A rejected block
+// falls through with RAX unchanged; a copied block advances slot(104).
+function emitQuoteUnitsSwar(
+    a: Assembler,
+    loop: string,
+    observe: QuoteScanner["observe"],
+): void {
+    // Four units at a time while none of them needs an escape: no unit below
+    // 0x20, no quote or backslash, none at 0x8000 or above (surrogates are
+    // among them; such text takes the unit loop).
+    const single = a.unique("single"),
+        lanes = (v: bigint) => v | (v << 16n) | (v << 32n) | (v << 48n);
+    const haszero = (src: "rdx") => {
+        a.mov("r10", src);
+        a.mov("r8", lanes(1n));
+        a.sub("r10", "r8");
+        a.not(src);
+        a.and("r10", src);
+        a.or("rcx", "r10");
+    };
+    a.sub("r10", "rax");
+    a.cmp("r10", 4);
+    a.jcc("b", single);
+    a.mov("r8", "rax");
+    a.shl("r8", 1);
+    a.load("r10", slot(72));
+    a.add("r8", "r10");
+    a.load("r11", { base: "r8", disp: 8 });
+    observe?.(a, "swarBlocks");
+    a.mov("rcx", "r11");
+    a.mov("rdx", lanes(0x20n));
+    a.sub("rcx", "rdx");
+    a.mov("rdx", "r11");
+    a.not("rdx");
+    a.and("rcx", "rdx");
+    a.or("rcx", "r11");
+    for (const code of [0x22n, 0x5cn]) {
+        a.mov("rdx", lanes(code));
+        a.xor("rdx", "r11");
+        haszero("rdx");
+    }
+    a.mov("rdx", lanes(0x8000n));
+    a.and("rcx", "rdx");
+    a.jcc("ne", single);
+    observe?.(a, "swarCopies");
+    a.store({ base: "r9" }, "r11");
+    a.add("r9", 8);
+    a.add("rax", 4);
+    a.store(slot(104), "rax");
+    a.jmp(loop);
+    a.label(single);
+}
+
+// The isolated benchmark supplies a wider candidate or diagnostic probes.
+// Neither is selected by the compiler. Probes may clobber RCX and flags.
+type QuoteScanner = ReturnType<typeof jsonScannerOptions> & {
+    vector?: typeof quoteVector;
+    observe?: (
+        a: Assembler,
+        event:
+            | "setups"
+            | "vectorBlocks"
+            | "vectorHits"
+            | "swarBlocks"
+            | "swarCopies"
+            | "scalar",
+    ) => void;
+};
+
+export const quoteVector = {
+    units: 8,
+    setup(a: Assembler, bytes: boolean) {
+        a.mov("r8", 34);
+        a.vectorBroadcast16("xmm3", "r8");
+        a.mov("r8", 92);
+        a.vectorBroadcast16("xmm4", "r8");
+        a.mov("r8", bytes ? 3 : 0xd800 >>> 11);
+        a.vectorBroadcast16("xmm5", "r8");
+    },
+    // R8 points to a full input block. Jump with the byte mask in RDX
+    // on a hit, otherwise store one full block at R9.
+    copy(a: Assembler, bytes: boolean, hit: string) {
+        a.loadXmm128("xmm0", { base: "r8" });
+        a.vectorMove("xmm2", "xmm0");
+        a.vectorShiftRight16("xmm2", 5);
+        a.vectorZero("xmm1");
+        a.vectorEqual16("xmm1", "xmm2"); // controls
+        if (bytes) {
+            // The shifted lanes are 0..2047, so signed > 3 rejects all non-ASCII.
+            a.vectorGreaterSigned16("xmm2", "xmm5");
+        } else {
+            // Exactly D800..DFFF share the same top five bits.
+            a.vectorShiftRight16("xmm2", 6);
+            a.vectorEqual16("xmm2", "xmm5");
+        }
+        a.vectorOr("xmm1", "xmm2");
+        for (const special of ["xmm3", "xmm4"] as const) {
+            a.vectorMove("xmm2", "xmm0");
+            a.vectorEqual16("xmm2", special);
+            a.vectorOr("xmm1", "xmm2");
+        }
+        a.vectorMask("rdx", "xmm1");
+        a.test("rdx", "rdx");
+        a.jcc("ne", hit);
+        if (bytes) {
+            a.vectorNarrowAscii("xmm0");
+            a.storesd({ base: "r9" }, "xmm0");
+        } else a.storeXmm128({ base: "r9" }, "xmm0");
+    },
+};
+
+// Both writers start at index zero. Only volatile registers are used, and
+// neither scalar writer calls out or touches the broadcast constants XMM3-5.
+// Fall through at the first exceptional unit with RAX and slot(104) in sync.
+function emitQuoteScan(
+    a: Assembler,
+    {
+        swar,
+        simdMinUnits,
+        finishBlock,
+        vector = quoteVector,
+        observe,
+    }: QuoteScanner,
+    bytes: boolean,
+    loop: string,
+    end: string,
+): void {
+    const width = vector.units;
+    if (simdMinUnits && simdMinUnits < width)
+        throw new Error("Incomplete JSON vector");
+    const single = a.unique("quoteSingle"),
+        tail = a.unique("quoteTail");
+    a.mov("rax", 0);
+    a.store(slot(104), "rax");
+    if (finishBlock) a.store(slot(112), "rax");
+    if (simdMinUnits) {
+        a.load("r10", slot(96));
+        a.cmp("r10", simdMinUnits);
+        a.jcc("b", tail);
+        observe?.(a, "setups");
+        vector.setup(a, bytes);
+    }
+    a.label(loop);
+    a.load("rax", slot(104));
+    if (finishBlock) {
+        // Avoid retrying overlapping vectors on dense escapes or UTF-8.
+        // Only complete blocks set this exclusive end. A pair may consume
+        // the first unit beyond it, so resume scanning on >=, not just ==.
+        a.load("r10", slot(112));
+        a.cmp("rax", "r10");
+        a.jcc("b", single);
+    }
+    a.load("r10", slot(96));
+    if (simdMinUnits) {
+        const scan = a.unique("quoteVector"),
+            hit = a.unique("quoteHit"),
+            prefix = a.unique("quotePrefix"),
+            ready = a.unique("quoteReady");
+        // On re-entry from scalar or SWAR the index only increases, so short
+        // strings that bypassed setup can never enter the vector loop.
+        a.lea("r8", { base: "rax", disp: simdMinUnits });
+        a.cmp("r8", "r10");
+        a.jcc("a", tail);
+        a.sub("r10", "rax");
+        a.load("r8", slot(72));
+        a.add("r8", 8);
+        a.add("r8", "rax");
+        a.add("r8", "rax");
+        a.label(scan);
+        // R10 >= width. Even an exact reservation leaves at least one output
+        // unit (or byte) per remaining input unit, plus the closing quote.
+        observe?.(a, "vectorBlocks");
+        vector.copy(a, bytes, hit);
+        a.add("r9", bytes ? width : width * 2);
+        a.add("rax", width);
+        a.add("r8", width * 2);
+        a.sub("r10", width);
+        a.cmp("r10", width);
+        a.jcc("ae", scan);
+        a.store(slot(104), "rax");
+        a.jmp(loop);
+
+        // Copy only the safe prefix. Leave even a high surrogate in the
+        // last lane for the scalar writer's bounded lookahead.
+        a.label(hit);
+        observe?.(a, "vectorHits");
+        if (finishBlock) {
+            a.lea("r10", { base: "rax", disp: width });
+            a.store(slot(112), "r10");
+        }
+        a.bitScanForward("rdx", "rdx");
+        a.shr("rdx", Math.log2(a.vectorMaskBitsPerByte) + 1);
+        a.add("rax", "rdx");
+        a.store(slot(104), "rax");
+        a.test("rdx", "rdx");
+        a.jcc("e", ready);
+        a.label(prefix);
+        a.load("r11", { base: "r8" }, 16);
+        a.store({ base: "r9" }, "r11", bytes ? 8 : 16);
+        a.add("r8", 2);
+        a.add("r9", bytes ? 1 : 2);
+        a.sub("rdx", 1);
+        a.jcc("ne", prefix);
+        a.label(ready);
+        a.jmp(single);
+    }
+    a.label(tail);
+    a.cmp("rax", "r10");
+    a.jcc("ae", end);
+    if (swar) {
+        if (bytes) emitQuoteBytesSwar(a, loop, observe);
+        else emitQuoteUnitsSwar(a, loop, observe);
+    }
+    a.label(single);
+    observe?.(a, "scalar");
+    a.shl("rax", 1);
+    a.load("r8", slot(72));
+    a.add("r8", "rax");
+    a.load("r11", { base: "r8", disp: 8 }, 16);
+}
+
 /**
  * Writes JSON Quote of the string record at slot(72) (length at slot(96)) to
- * R9, which advances past the closing quote. Uses slot(104) as the index and
- * RAX, R8, R10, R11; calls nothing, so it runs between safepoints.
+ * R9, which advances past the closing quote. Uses slot(104) as the index,
+ * slot(112) as the optional scalar block end and volatile registers.
+ * Calls nothing, so it runs between safepoints.
  */
-function emitQuoteUnits(a: Assembler): void {
+export function emitQuoteUnits(a: Assembler, scanner: QuoteScanner): void {
     a.mov("r10", 34);
     a.store({ base: "r9" }, "r10", 16);
     a.add("r9", 2);
-    a.mov("rax", 0);
-    a.store(slot(104), "rax");
     const emit = (code: number) => {
         a.mov("r10", code);
         a.store({ base: "r9" }, "r10", 16);
@@ -82,59 +308,7 @@ function emitQuoteUnits(a: Assembler): void {
         control = a.unique("control"),
         surrogate = a.unique("surrogate"),
         next = a.unique("next");
-    a.label(loop);
-    a.load("rax", slot(104));
-    a.load("r10", slot(96));
-    a.cmp("rax", "r10");
-    a.jcc("ae", end);
-    // Four units at a time while none of them needs an escape: no unit below
-    // 0x20, no quote or backslash, none at 0x8000 or above (surrogates are
-    // among them; such text takes the unit loop).
-    {
-        const single = a.unique("single"),
-            lanes = (v: bigint) => v | (v << 16n) | (v << 32n) | (v << 48n);
-        const haszero = (src: "rdx") => {
-            a.mov("r10", src);
-            a.mov("r8", lanes(1n));
-            a.sub("r10", "r8");
-            a.not(src);
-            a.and("r10", src);
-            a.or("rcx", "r10");
-        };
-        a.sub("r10", "rax");
-        a.cmp("r10", 4);
-        a.jcc("b", single);
-        a.mov("r8", "rax");
-        a.shl("r8", 1);
-        a.load("r10", slot(72));
-        a.add("r8", "r10");
-        a.load("r11", { base: "r8", disp: 8 });
-        a.mov("rcx", "r11");
-        a.mov("rdx", lanes(0x20n));
-        a.sub("rcx", "rdx");
-        a.mov("rdx", "r11");
-        a.not("rdx");
-        a.and("rcx", "rdx");
-        a.or("rcx", "r11");
-        for (const code of [0x22n, 0x5cn]) {
-            a.mov("rdx", lanes(code));
-            a.xor("rdx", "r11");
-            haszero("rdx");
-        }
-        a.mov("rdx", lanes(0x8000n));
-        a.and("rcx", "rdx");
-        a.jcc("ne", single);
-        a.store({ base: "r9" }, "r11");
-        a.add("r9", 8);
-        a.add("rax", 4);
-        a.store(slot(104), "rax");
-        a.jmp(loop);
-        a.label(single);
-    }
-    a.shl("rax", 1);
-    a.load("r8", slot(72));
-    a.add("r8", "rax");
-    a.load("r11", { base: "r8", disp: 8 }, 16);
+    emitQuoteScan(a, scanner, false, loop, end);
     a.cmp("r11", 34);
     a.jcc("e", escape);
     a.cmp("r11", 92);
@@ -215,6 +389,65 @@ function emitQuoteUnits(a: Assembler): void {
     emit(34);
 }
 
+// RAX is the current index and R10 is the input length. A rejected block
+// falls through with RAX unchanged; a copied block advances slot(104).
+function emitQuoteBytesSwar(
+    a: Assembler,
+    loop: string,
+    observe: QuoteScanner["observe"],
+): void {
+    // Four units at a time while all are ASCII and none needs an escape; their
+    // low bytes are packed into four output bytes.
+    const single = a.unique("single"),
+        lanes = (v: bigint) => v | (v << 16n) | (v << 32n) | (v << 48n);
+    a.sub("r10", "rax");
+    a.cmp("r10", 4);
+    a.jcc("b", single);
+    a.mov("r8", "rax");
+    a.shl("r8", 1);
+    a.load("r10", slot(72));
+    a.add("r8", "r10");
+    a.load("r11", { base: "r8", disp: 8 });
+    observe?.(a, "swarBlocks");
+    a.mov("rcx", "r11");
+    a.mov("rdx", lanes(0x20n));
+    a.sub("rcx", "rdx");
+    a.mov("rdx", "r11");
+    a.not("rdx");
+    a.and("rcx", "rdx");
+    for (const code of [0x22n, 0x5cn]) {
+        a.mov("rdx", lanes(code));
+        a.xor("rdx", "r11");
+        a.mov("r10", "rdx");
+        a.mov("r8", lanes(1n));
+        a.sub("r10", "r8");
+        a.not("rdx");
+        a.and("r10", "rdx");
+        a.or("rcx", "r10");
+    }
+    a.mov("rdx", lanes(0x8000n));
+    a.and("rcx", "rdx");
+    a.mov("rdx", lanes(0xff80n));
+    a.and("rdx", "r11");
+    a.or("rcx", "rdx");
+    a.jcc("ne", single);
+    observe?.(a, "swarCopies");
+    a.mov("rcx", "r11");
+    a.shr("rcx", 8);
+    a.or("rcx", "r11");
+    a.mov("rdx", 0x0000ffff0000ffffn);
+    a.and("rcx", "rdx");
+    a.mov("rdx", "rcx");
+    a.shr("rdx", 16);
+    a.or("rcx", "rdx");
+    a.store({ base: "r9" }, "rcx", 32);
+    a.add("r9", 4);
+    a.add("rax", 4);
+    a.store(slot(104), "rax");
+    a.jmp(loop);
+    a.label(single);
+}
+
 /**
  * emitQuoteUnits for a UTF-8 builder (#155): writes JSON Quote of the string
  * at slot(72) (length at slot(96)) to R9 as UTF-8 bytes. Escapes are the
@@ -222,7 +455,11 @@ function emitQuoteUnits(a: Assembler): void {
  * \uXXXX escape. At most six bytes per unit. Uses the same slots and
  * registers.
  */
-function emitQuoteBytes(a: Assembler, allowLatin1: boolean): void {
+export function emitQuoteBytes(
+    a: Assembler,
+    allowLatin1: boolean,
+    scanner: QuoteScanner,
+): void {
     const emit = (code: number) => {
         a.mov("r10", code);
         a.store({ base: "r9" }, "r10", 8);
@@ -247,8 +484,6 @@ function emitQuoteBytes(a: Assembler, allowLatin1: boolean): void {
         }
     };
     emit(34);
-    a.mov("rax", 0);
-    a.store(slot(104), "rax");
     const loop = a.unique("loop"),
         end = a.unique("end"),
         plain = a.unique("plain"),
@@ -258,65 +493,7 @@ function emitQuoteBytes(a: Assembler, allowLatin1: boolean): void {
         three = a.unique("three"),
         surrogate = a.unique("surrogate"),
         next = a.unique("next");
-    a.label(loop);
-    a.load("rax", slot(104));
-    a.load("r10", slot(96));
-    a.cmp("rax", "r10");
-    a.jcc("ae", end);
-    // Four units at a time while all are ASCII and none needs an escape; their
-    // low bytes are packed into four output bytes.
-    {
-        const single = a.unique("single"),
-            lanes = (v: bigint) => v | (v << 16n) | (v << 32n) | (v << 48n);
-        a.sub("r10", "rax");
-        a.cmp("r10", 4);
-        a.jcc("b", single);
-        a.mov("r8", "rax");
-        a.shl("r8", 1);
-        a.load("r10", slot(72));
-        a.add("r8", "r10");
-        a.load("r11", { base: "r8", disp: 8 });
-        a.mov("rcx", "r11");
-        a.mov("rdx", lanes(0x20n));
-        a.sub("rcx", "rdx");
-        a.mov("rdx", "r11");
-        a.not("rdx");
-        a.and("rcx", "rdx");
-        for (const code of [0x22n, 0x5cn]) {
-            a.mov("rdx", lanes(code));
-            a.xor("rdx", "r11");
-            a.mov("r10", "rdx");
-            a.mov("r8", lanes(1n));
-            a.sub("r10", "r8");
-            a.not("rdx");
-            a.and("r10", "rdx");
-            a.or("rcx", "r10");
-        }
-        a.mov("rdx", lanes(0x8000n));
-        a.and("rcx", "rdx");
-        a.mov("rdx", lanes(0xff80n));
-        a.and("rdx", "r11");
-        a.or("rcx", "rdx");
-        a.jcc("ne", single);
-        a.mov("rcx", "r11");
-        a.shr("rcx", 8);
-        a.or("rcx", "r11");
-        a.mov("rdx", 0x0000ffff0000ffffn);
-        a.and("rcx", "rdx");
-        a.mov("rdx", "rcx");
-        a.shr("rdx", 16);
-        a.or("rcx", "rdx");
-        a.store({ base: "r9" }, "rcx", 32);
-        a.add("r9", 4);
-        a.add("rax", 4);
-        a.store(slot(104), "rax");
-        a.jmp(loop);
-        a.label(single);
-    }
-    a.shl("rax", 1);
-    a.load("r8", slot(72));
-    a.add("r8", "rax");
-    a.load("r11", { base: "r8", disp: 8 }, 16);
+    emitQuoteScan(a, scanner, true, loop, end);
     a.cmp("r11", 34);
     a.jcc("e", escape);
     a.cmp("r11", 92);
@@ -418,6 +595,7 @@ export function emitJson(b: RuntimeBuilder): void {
     b.data("rt.jsonParseHintAfterGc", new Uint8Array(8), ".data");
     emitJsonBuilder(b);
     const { segmented, adaptive } = jsonBufferOptions();
+    const scanner = jsonScannerOptions();
     b.bundle.fragments.push({
         name: "rt.JSON",
         section: ".data",
@@ -783,7 +961,7 @@ export function emitJson(b: RuntimeBuilder): void {
         a.load("r9", { base: "rcx", disp: BuilderLayout.buffer });
         a.add("r9", "rax");
         a.store(slot(48), "r9");
-        emitQuoteUnits(a);
+        emitQuoteUnits(a, scanner);
         a.load("r10", slot(48));
         a.sub("r9", "r10");
         a.shr("r9", 1);
@@ -794,7 +972,7 @@ export function emitJson(b: RuntimeBuilder): void {
         a.load("r9", { base: "rcx", disp: BuilderLayout.buffer });
         a.add("r9", "rax");
         a.store(slot(48), "r9");
-        emitQuoteBytes(a, !segmented);
+        emitQuoteBytes(a, !segmented, scanner);
         a.load("r10", slot(48));
         a.sub("r9", "r10");
         a.label(appended);
@@ -827,7 +1005,7 @@ export function emitJson(b: RuntimeBuilder): void {
             a.store(slot(80), "r10");
             a.store(slot(88), "rax");
             a.lea("r9", { base: "rax", disp: 8 });
-            emitQuoteUnits(a);
+            emitQuoteUnits(a, scanner);
             a.load("rax", slot(88));
             a.add("rax", 8);
             a.sub("r9", "rax");

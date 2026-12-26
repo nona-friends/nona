@@ -1,4 +1,5 @@
 import type { ReadCacheOptions } from "./read-cache-layout.js";
+import { getTarget } from "../target.js";
 import {
     createAssembler,
     currentNativeTarget,
@@ -51,6 +52,30 @@ export function jsonBufferOptions() {
         adaptive: reservation === "adaptive",
         segmentBytes,
     };
+}
+
+/** Private compile-time selection. Forced SIMD starts at one complete vector. */
+export function jsonScannerOptions() {
+    const scanner = globalThis.process?.env?.NONA_JSON_SCANNER;
+    switch (scanner) {
+        case "scalar":
+        case "swar":
+            return { swar: scanner === "swar", simdMinUnits: 0 };
+        case "simd":
+            return { swar: true, simdMinUnits: 8 };
+        case undefined: {
+            const arch = getTarget(currentNativeTarget() ?? "")?.arch;
+            // Both native writers cross over at one vector (docs/simd.md).
+            // Only x64 measured a benefit from finishing rejected blocks.
+            return {
+                swar: true,
+                simdMinUnits: 8,
+                finishBlock: arch !== "arm64",
+            };
+        }
+        default:
+            throw new Error("Invalid JSON scanner experiment option");
+    }
 }
 
 export class RuntimeBuilder {
