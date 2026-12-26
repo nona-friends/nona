@@ -31,6 +31,7 @@ import {
     renderPgObservation,
     validateWorkload,
     summarizeComparison,
+    hasCompilerMeasurements,
     renderComparison,
     renderProfile,
     diagnosticPairs,
@@ -164,6 +165,22 @@ export function validateComparisonPlan(config) {
         join(directory, "comparison-inputs"),
         config.cases,
     );
+}
+
+// Partial Markdown is uploaded even after cancellation or a failed final
+// identity check. Individual build receipts alone cannot authorize ratios.
+export function comparisonForPublication(attempts, config, completion) {
+    if (
+        !config.comparison ||
+        completion?.inputsVerified !== true ||
+        completion.complete !== true ||
+        completion.ok !== true ||
+        completion.planned !== attempts.length ||
+        completion.recorded !== attempts.length ||
+        !attempts.every(hasCompilerMeasurements)
+    )
+        return null;
+    return summarizeComparison(attempts, config);
 }
 
 function inputIdentities(config) {
@@ -350,15 +367,11 @@ export async function runSuite(config, outputDirectory) {
             evidenceOk: complete && inputsVerified && summary.evidenceOk,
         };
     };
-    const report = () =>
+    const report = (comparison = null, release = null) =>
         renderReport(attempts) +
         renderDeterminism(summarizeDeterminism(attempts, config)) +
-        (config.release
-            ? renderRelease(summarizeRelease(attempts, config, identities))
-            : "") +
-        (config.comparison
-            ? renderComparison(summarizeComparison(attempts, config))
-            : "") +
+        (config.release ? renderRelease(release) : "") +
+        (config.comparison ? renderComparison(comparison) : "") +
         (config.observation
             ? renderPgObservation(attempts, oracle, observation())
             : "") +
@@ -590,7 +603,6 @@ export async function runSuite(config, outputDirectory) {
     const release = config.release
         ? summarizeRelease(attempts, config, identities)
         : undefined;
-    if (release) save(join(out, "release.json"), release);
     const complete = attempts.length === plan.length;
     const ok =
         complete &&
@@ -601,6 +613,8 @@ export async function runSuite(config, outputDirectory) {
         (!(config.comparison || config.diagnostics || config.release) ||
             attempts.every((a) => successful(a) && a.validated)) &&
         (!diagnostics || diagnostics.every((p) => p.valid)) &&
+        (!(config.comparison || config.release) ||
+            attempts.every(hasCompilerMeasurements)) &&
         (!config.comparison ||
             attempts.every(
                 (a) =>
@@ -608,11 +622,6 @@ export async function runSuite(config, outputDirectory) {
                     !successful(a) ||
                     (a.cacheAudit?.successful && a.cacheAudit?.cacheUnchanged),
             ));
-    if (config.comparison)
-        save(
-            join(out, "comparison.json"),
-            summarizeComparison(attempts, config),
-        );
     const observed = observation();
     const evidenceOk = observed
         ? complete &&
@@ -623,9 +632,10 @@ export async function runSuite(config, outputDirectory) {
         save(join(out, "observation.json"), observed);
         writeFileSync(join(out, "report.md"), report());
     }
-    save(join(out, "completion.json"), {
+    const completion = {
         complete,
         ok,
+        ...(config.comparison || config.release ? { inputsVerified } : {}),
         deterministicOutput: determinism.ok,
         planned: plan.length,
         recorded: attempts.length,
@@ -633,17 +643,22 @@ export async function runSuite(config, outputDirectory) {
         ...(observed
             ? { evidenceOk, nodeEquivalent: observed.nodeEquivalent }
             : {}),
-    });
-    writeFileSync(join(out, "report.md"), report());
+    };
+    const comparison = comparisonForPublication(attempts, config, completion);
+    save(join(out, "completion.json"), completion);
+    if (comparison) save(join(out, "comparison.json"), comparison);
+    if (ok && release) save(join(out, "release.json"), release);
+    const md = report(comparison, ok ? release : null);
+    writeFileSync(join(out, "report.md"), md);
     return {
         attempts,
         overheads,
-        md: report(),
+        md,
         ratios: [],
         complete,
         ok,
         determinism,
-        ...(release ? { release } : {}),
+        ...(ok && release ? { release } : {}),
         ...(observed ? { evidenceOk, observation: observed } : {}),
     };
 }

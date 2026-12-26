@@ -106,6 +106,15 @@ export function renderDeterminism(summary) {
     ].join("\n");
 }
 
+// Each build and its executed program need their own usable receipts.
+export function hasCompilerMeasurements(attempt) {
+    const positive = (n) => Number.isFinite(n) && n > 0;
+    return [attempt, attempt.execution].every(
+        (sample) =>
+            positive(sample?.elapsedSeconds) && positive(sample?.peakRssKiB),
+    );
+}
+
 export function summarizeRelease(attempts, config, identities) {
     const determinism = summarizeDeterminism(attempts, config);
     const rows = config.cases.flatMap((input) =>
@@ -123,14 +132,7 @@ export function summarizeRelease(attempts, config, identities) {
                             g.revision === compiler.revision &&
                             g.caseName === input.name &&
                             g.valid,
-                    ) &&
-                    samples.every(
-                        (a) =>
-                            Number.isFinite(a.elapsedSeconds) &&
-                            a.elapsedSeconds > 0 &&
-                            Number.isFinite(a.peakRssKiB) &&
-                            a.peakRssKiB > 0,
-                    );
+                    ) && samples.every(hasCompilerMeasurements);
                 const times = samples
                     .map((a) => a.elapsedSeconds)
                     .sort((a, b) => a - b);
@@ -180,6 +182,8 @@ export function summarizeRelease(attempts, config, identities) {
 }
 
 export function renderRelease(summary) {
+    if (!summary?.ok)
+        return "\nRelease compiler targets withheld until all attempts and final identity checks pass.\n";
     return [
         "\n## Native and Node-hosted compiler build performance\n",
         `Measured revision: ${summary.revision}. ${summary.provenance.scope}\n`,
@@ -241,7 +245,12 @@ export function summarizeComparison(attempts, config) {
                     );
                     const valid =
                         samples.length === config.repetitions &&
-                        samples.every((a) => successful(a) && a.validated) &&
+                        samples.every(
+                            (a) =>
+                                successful(a) &&
+                                a.validated &&
+                                hasCompilerMeasurements(a),
+                        ) &&
                         determinism.groups.some(
                             (g) =>
                                 g.revision === config.comparison[role] &&
@@ -320,6 +329,8 @@ export function summarizeComparison(attempts, config) {
 }
 
 export function renderComparison(summary) {
+    if (!summary)
+        return "\nMatched revision ratios withheld until all attempts and final identity checks pass.\n";
     const lines = [
         "\n## Matched revision comparison\n",
         summary.scope,
@@ -925,10 +936,19 @@ export function renderReport(attempts) {
         "| Compiler | Case | Budget, s | Cache | Attempt | Elapsed, s | Peak RSS, KiB | Outcome |",
         "| --- | --- | ---: | --- | ---: | ---: | ---: | --- |",
     ];
-    for (const a of attempts)
+    for (const a of attempts) {
+        const time =
+            Number.isFinite(a.elapsedSeconds) && a.elapsedSeconds > 0
+                ? a.elapsedSeconds.toFixed(3)
+                : "—";
+        const rss =
+            Number.isFinite(a.peakRssKiB) && a.peakRssKiB > 0
+                ? a.peakRssKiB
+                : "—";
         rows.push(
-            `| ${a.compiler} | ${a.caseName} | ${a.timeoutSeconds} | ${a.cacheState}${a.cacheState === "retained" && !a.cachePopulatedBefore ? " (empty)" : ""} | ${a.repetition} | ${a.elapsedSeconds.toFixed(3)} | ${a.peakRssKiB} | ${a.timedOut ? "timeout (censored)" : !successful(a) ? `failure ${a.status ?? a.signal ?? a.error}` : a.validated ? "verified" : "unverified output"} |`,
+            `| ${a.compiler} | ${a.caseName} | ${a.timeoutSeconds} | ${a.cacheState}${a.cacheState === "retained" && !a.cachePopulatedBefore ? " (empty)" : ""} | ${a.repetition} | ${time} | ${rss} | ${a.timedOut ? "timeout (censored)" : !successful(a) ? `failure ${a.status ?? a.signal ?? a.error}` : time === "—" || rss === "—" ? "invalid measurement" : a.validated ? "verified" : "unverified output"} |`,
         );
+    }
     return (
         rows.join("\n") +
         "\n\nTimeouts are observations at their stated budget, never successful build times. Empty/retained refers to compiler cache only; filesystem cache is uncontrolled. RSS is a per-process high-water maximum, not aggregate tree RSS.\n"

@@ -384,7 +384,7 @@ test("comparison reporting separates build and execution times and rejects parti
                 elapsedSeconds:
                     role === "baseline" ? repetition : repetition / 2,
                 peakRssKiB: 100,
-                execution: { elapsedSeconds: 9 },
+                execution: { elapsedSeconds: 9, peakRssKiB: 80 },
             })),
         ),
     );
@@ -397,6 +397,51 @@ test("comparison reporting separates build and execution times and rejects parti
     assert.equal(row.targetSeconds, 0.5);
     assert.equal(row.targetMet, false);
     assert.match(renderComparison(summary), /Baseline: a; candidate: b/);
+    const { comparisonForPublication } = await moduleAt("run.mjs");
+    const receipt = {
+        complete: true,
+        ok: true,
+        inputsVerified: true,
+        recorded: attempts.length,
+        planned: attempts.length,
+    };
+    for (const incomplete of [
+        undefined,
+        { ...receipt, inputsVerified: false },
+        { ...receipt, ok: false },
+        { ...receipt, complete: false },
+        { ...receipt, planned: attempts.length + 1 },
+        { ...receipt, recorded: attempts.length - 1 },
+    ]) {
+        const withheld = comparisonForPublication(attempts, config, incomplete);
+        assert.equal(withheld, null);
+        assert.match(renderComparison(withheld), /ratios withheld/i);
+        assert.doesNotMatch(
+            renderComparison(withheld),
+            /Candidate\/baseline|0\.500/,
+        );
+    }
+    for (const invalid of [0, -1, NaN, Infinity, undefined, "10"]) {
+        for (const change of [
+            { peakRssKiB: invalid },
+            { execution: { ...attempts[0].execution, peakRssKiB: invalid } },
+            { elapsedSeconds: invalid },
+            {
+                execution: {
+                    ...attempts[0].execution,
+                    elapsedSeconds: invalid,
+                },
+            },
+            { execution: undefined },
+        ]) {
+            const bad = [{ ...attempts[0], ...change }, ...attempts.slice(1)];
+            assert.equal(comparisonForPublication(bad, config, receipt), null);
+        }
+    }
+    assert.deepEqual(
+        comparisonForPublication(attempts, config, receipt),
+        summary,
+    );
     for (const bad of [
         attempts.slice(1),
         attempts.map((a: any, i: number) =>
@@ -409,6 +454,31 @@ test("comparison reporting separates build and execution times and rejects parti
         );
         assert.equal(result.candidateOverBaseline, null);
     }
+});
+
+test("incremental reports retain malformed measurement rows without inventing times", async () => {
+    const { renderReport } = await moduleAt("report.mjs");
+    const sample = {
+        compiler: "candidate-native",
+        caseName: "hello",
+        cacheState: "empty",
+        repetition: 1,
+        timeoutSeconds: 300,
+        status: 0,
+        validated: true,
+        peakRssKiB: 10,
+    };
+    for (const elapsedSeconds of [undefined, null, "1", -1, 0, NaN, Infinity]) {
+        const md = renderReport([{ ...sample, elapsedSeconds }]);
+        assert.match(
+            md,
+            /candidate-native.*hello.*— \| 10 \| invalid measurement/,
+        );
+    }
+    assert.match(
+        renderReport([{ ...sample, elapsedSeconds: 0.125 }]),
+        /0\.125 \| 10 \| verified/,
+    );
 });
 
 test("deterministic output checks reject host, repetition and cache drift within revisions only", async () => {
@@ -443,12 +513,15 @@ test("deterministic output checks reject host, repetition and cache drift within
         ),
         elapsedSeconds: 1,
         peakRssKiB: 100,
-        execution: { elapsedSeconds: 1 },
+        execution: { elapsedSeconds: 1, peakRssKiB: 80 },
     }));
     const summarize = (samples: any[]) => summarizeDeterminism(samples, config);
     assert.equal(summarize(attempts).ok, true);
     assert.equal(summarize(attempts).groups.length, 2);
     assert.match(renderDeterminism(summarize(attempts)), /verified/);
+    const valid = summarizeComparison(attempts, config);
+    assert.equal(valid.rows.length, 4);
+    assert.ok(valid.rows.every((r: any) => r.candidateOverBaseline === 1));
     // Every individual slot is covered, including the last retained native run.
     for (let i = 0; i < attempts.length; i++) {
         const changed = attempts.map((a: any, j: number) =>
@@ -593,6 +666,7 @@ test("release compiler reporting retains provenance, RSS, cache separation and s
                     ? 4
                     : 6,
         peakRssKiB: a.repetition * 100,
+        execution: { peakRssKiB: 40, elapsedSeconds: 0.001 },
     }));
     const identities = {
         compilerHashes: { test: "compiler" },
@@ -626,12 +700,26 @@ test("release compiler reporting retains provenance, RSS, cache separation and s
         true,
     );
     assert.match(renderRelease(report), /unidentified original applications/);
+    assert.match(renderRelease(null), /targets withheld/i);
+    assert.doesNotMatch(renderRelease(null), /\bmet\b|\bmissed\b/);
     for (const bad of [
         attempts.slice(1),
         attempts.map((a: any) => ({ ...a, peakRssKiB: 0 })),
         attempts.map((a: any) => ({ ...a, elapsedSeconds: NaN })),
-    ])
-        assert.equal(summarizeRelease(bad, config, identities).ok, false);
+        attempts.map((a: any) => ({ ...a, execution: undefined })),
+        attempts.map((a: any) => ({
+            ...a,
+            execution: { ...a.execution, peakRssKiB: 0 },
+        })),
+        attempts.map((a: any) => ({
+            ...a,
+            execution: { ...a.execution, elapsedSeconds: Infinity },
+        })),
+    ]) {
+        const invalid = summarizeRelease(bad, config, identities);
+        assert.equal(invalid.ok, false);
+        assert.match(renderRelease(invalid), /targets withheld/i);
+    }
 });
 
 test(

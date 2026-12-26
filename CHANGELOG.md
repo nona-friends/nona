@@ -17,7 +17,8 @@
 
 - Add a separate hosted compiler baseline/candidate protocol with exact revision
   builds, pinned semantic workloads, isolated cold/retained caches and raw RSS
-  receipts. Verify prepared workload hashes and flags before timing. Add opt-in
+  receipts. Verify prepared workload hashes and flags before timing. Withhold
+  speed ratios until final identity and validation checks pass. Add opt-in
   phase/function diagnostics with executed pass visits, inlining/preparation
   attribution and revision-bound memory counters. Compare returned IR with the
   original pass input and report null ratios for invalid pairs in both reports
