@@ -344,6 +344,12 @@ export function emitAgents(b: RuntimeBuilder): void {
                 { base: "rax", disp: ArrayBufferLayout.maxByteLength },
                 "r10",
             );
+            // The sender keeps its owner until our acknowledgement. Retain
+            // this wrapper before publishing it or acknowledging the mailbox.
+            a.store(slot(72), "rax");
+            a.load("rcx", { base: "rax", disp: ArrayBufferLayout.bytes });
+            a.call("rt.sharedBackingRetain");
+            a.load("rax", slot(72));
             a.mov("r10", 5);
             a.store(slot(64), "r10");
             a.store(slot(72), "rax");
