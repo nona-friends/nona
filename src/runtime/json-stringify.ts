@@ -472,29 +472,23 @@ export function emitJsonStringify(b: RuntimeBuilder): void {
         a.jcc("e", composite);
         a.cmp("rax", 3);
         a.jcc("ne", omitted);
-        a.movsd("xmm0", slot(72));
-        a.ucomisd("xmm0", "xmm0");
-        a.jcc("p", nullValue);
-        for (const bits of [0x7ff0000000000000n, 0xfff0000000000000n]) {
-            a.mov("rax", bits);
-            a.movqToXmm("xmm1", "rax");
-            a.ucomisd("xmm0", "xmm1");
-            a.jcc("e", nullValue);
-        }
-        // An exact integer below 2^53 in magnitude: its digits go straight to the builder.
+        // Both serializers emit this path. Classify the binary64 exponent
+        // once, ignoring the sign. All ones covers every NaN and both infinities.
+        a.load("rax", slot(72));
+        a.shr("rax", 52);
+        a.and("rax", 0x7ff);
+        a.cmp("rax", 0x7ff);
+        a.jcc("e", nullValue);
+        // Only try the integer round trip for magnitudes below 2^53.
         {
             const general = a.unique("general");
+            a.cmp("rax", 1023 + 53);
+            a.jcc("ae", general);
+            a.movsd("xmm0", slot(72));
             a.cvttsd2si("rax", "xmm0");
             a.cvtsi2sd("xmm1", "rax");
             a.ucomisd("xmm0", "xmm1");
             a.jcc("ne", general);
-            a.jcc("p", general);
-            a.mov("r10", 9007199254740992n);
-            a.cmp("rax", "r10");
-            a.jcc("ge", general);
-            a.neg("r10");
-            a.cmp("rax", "r10");
-            a.jcc("le", general);
             builder();
             a.mov("rdx", "rax");
             a.call(append("AppendInteger"));

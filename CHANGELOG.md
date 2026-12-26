@@ -5,7 +5,8 @@
 - Serialize eligible nested JSON arrays and shaped objects iteratively, with
   rooted traversal frames, cycle detection and member-local fallback for
   observable lookups. Deep plain data can exceed the recursive serializer's
-  native stack limit, including direct UTF-8 output
+  native stack limit, including direct UTF-8 output. Both paths classify
+  non-finite numbers and the 2^53 boundary with a compact exponent check
   ([#735](https://github.com/nona-friends/nona/issues/735)).
 
 - Preserve resizable buffer metadata, fixed and tracking view graphs, shared

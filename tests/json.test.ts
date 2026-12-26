@@ -175,6 +175,34 @@ test("JSON.stringify primitive values", () =>
         `for(let x of [null,true,false,0,-0,12.5,NaN,Infinity,-Infinity,undefined,Symbol('x')])console.log(JSON.stringify(x))`,
         "null\ntrue\nfalse\n0\n0\n12.5\nnull\nnull\nnull\nundefined\nundefined\n",
     ));
+test("JSON.stringify classifies numeric boundaries with and without a replacer", () => {
+    const values = [
+        NaN,
+        Infinity,
+        -Infinity,
+        -0,
+        0,
+        0.5,
+        -1.25,
+        Number.MIN_VALUE,
+        -Number.MIN_VALUE,
+        Number.MAX_VALUE,
+        -Number.MAX_VALUE,
+        2 ** 53 - 1,
+        -(2 ** 53 - 1),
+        2 ** 53,
+        -(2 ** 53),
+        2 ** 53 + 2,
+        -(2 ** 53 + 2),
+    ];
+    const source = values
+        .map((x) => (Object.is(x, -0) ? "-0" : String(x)))
+        .join(",");
+    expectProgram(
+        `const a=[${source}];console.log(JSON.stringify(a));console.log(JSON.stringify(a,(k,v)=>v));`,
+        (JSON.stringify(values) + "\n").repeat(2),
+    );
+});
 test("JSON.stringify quotes controls and surrogates", () => {
     const value = 'a"\\\n\t\u0000\ud800\udc00\ud800x';
     expectProgram(
