@@ -235,9 +235,34 @@ subscription disposable under `Symbol.dispose`. The `Symbol.dispose` and
 
 `structuredClone(value, { transfer })` is a global linked when a program names it.
 It follows the HTML structured clone algorithm on one thread: cycles and shared
-references are kept, class instances become plain objects, functions, symbols and
-weak collections throw a `DOMException` named `DataCloneError`, and `transfer`
-detaches the listed `ArrayBuffer`s.
+references are kept, and class instances become plain objects. Functions, symbols,
+weak collections and Proxy objects throw a `DOMException` named `DataCloneError`.
+The `transfer` option detaches the listed `ArrayBuffer`s.
+
+Serialization snapshots enumerable own string keys, then checks that each key
+is still own before reading its value. Earlier getters can delete or replace
+later properties; inherited fallbacks and newly added keys are not copied.
+This also applies to arrays. Proxy rejection precedes inspecting the object and
+does not invoke traps, including for revoked, callable and nested proxies.
+`RegExp` clones use intrinsic source and flags, ignore overridden accessors, and
+reset `lastIndex` to zero. The reusable Node.js oracle fixtures in
+[`tests/helpers/structured-clone.ts`](../tests/helpers/structured-clone.ts)
+check these observable behaviors and the buffer graphs below without workers.
+
+Buffer cloning preserves resizable `ArrayBuffer` metadata and the fixed-length
+or length-tracking behavior of typed arrays and `DataView`s, including nonzero
+offsets. All views and other references to one source buffer use one destination
+buffer. An ordinary clone has independent bytes; a `SharedArrayBuffer` clone is a
+distinct wrapper sharing bytes and, for growable buffers, the current length.
+Detached and out-of-bounds views cannot be serialized.
+
+Transfer consumes and validates the transfer list before reading the graph.
+Listed buffers are transferred after serialization, so getters can change the
+bytes or resize them before transfer. Serialization failure does not detach
+buffers; receiving an invalidated view can fail after detachment. A getter that
+detaches an already-validated transfer entry follows Node.js's behavior: the
+receiver gets an empty fixed buffer, or fails if its serialized views require
+the original extent or resizability. See the [buffer ownership guarantee](runtime-memory.md#buffer-backing-store-ownership).
 
 Nona supplies `Event`, `CustomEvent`, `EventTarget`, `AbortController`,
 `AbortSignal` and `DOMException` globals. Event targets support listener objects,
