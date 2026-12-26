@@ -92,6 +92,43 @@ test("hosted plans use exact event SHAs and keep the workflow and driver identit
     assert.equal(scheduled.candidate, driver);
 });
 
+test("the regression workflow can validate both profiles on its own draft", async () => {
+    const { resolveHostedPlan } = await load();
+    const head = {
+        sha: candidate,
+        ref: "nona/issue-741",
+        repo: { full_name: repository },
+    };
+    const pr = { draft: true, base: { sha: base }, head };
+    const plan = (pull_request: typeof pr, profile: string) =>
+        resolveHostedPlan({
+            eventName: "pull_request",
+            event: { pull_request },
+            workflowSha: driver,
+            repository,
+            profile,
+        });
+    assert.equal(plan(pr, "pr").calibration, false);
+    const full = plan(pr, "full");
+    assert.equal(full.profile, "full");
+    assert.equal(full.calibration, true);
+    assert.equal(full.base, base);
+    assert.equal(full.candidate, candidate);
+    assert.equal(full.driver, candidate);
+    assert.equal(full.workflow, driver);
+    for (const other of [
+        { ...pr, draft: false },
+        { ...pr, head: { ...head, ref: "other" } },
+        { ...pr, head: { ...head, repo: { full_name: "fork/nona" } } },
+    ])
+        assert.throws(() => plan(other, "full"), /profile/);
+    assert.throws(() => plan(pr, "unknown"), /profile/);
+    assert.throws(
+        () => resolveHostedPlan({ ...dispatch, profile: "pr" }),
+        /profile/,
+    );
+});
+
 test("hosted plans reject mutable, missing or shell-like revisions before checkout", async () => {
     const { resolveHostedPlan } = await load();
     for (const value of [

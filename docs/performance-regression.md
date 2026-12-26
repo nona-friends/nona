@@ -11,8 +11,8 @@ Performance findings are reporting-only; thresholds remain provisional.
 
 ## Hosted workflow and revision identity
 
-The workflow uses one GitHub-hosted Ubuntu 24.04 Linux x64 runner, Node.js
-26.9.0 and sequential process trees. No matrix, self-hosted fallback, privileged
+Each profile uses one GitHub-hosted Ubuntu 24.04 Linux x64 runner, Node.js
+26.9.0 and sequential process trees. No self-hosted fallback, privileged
 `pull_request_target` event, sudo, secrets or persisted checkout credentials are
 used. Permissions are `contents: read`; reports use Actions summaries and
 artifacts without posting PR comments. Dependency caches are neither restored
@@ -23,6 +23,11 @@ nor shared between checkouts.
 | Ready, non-draft PR opened, synchronized, reopened or marked ready | Event's exact base SHA and head SHA, without measuring the synthetic merge      | `pr`: 15-minute measurement budget, 17-minute step, 55-minute job                                |
 | Weekly Monday 04:23 UTC schedule                                   | Scheduled default-branch commit's first parent versus that commit               | `full`: 90-minute comparison plus 90-minute calibration budgets, 92-minute steps, 240-minute job |
 | Manual dispatch                                                    | Required `base_sha` and `candidate_sha`, each a full lowercase 40-character SHA | Same comprehensive `full` profile and limits as schedule                                         |
+
+Before manual dispatch is available on the default branch, the same-repository
+draft from `nona/issue-741` runs both profiles in sequence. Each job uses the
+same event base and head SHAs on its own runner. The full job includes the
+identical-revision calibration. Other drafts remain excluded.
 
 The PR path filter includes compiler/runtime sources, regression/compiler
 drivers and common libraries, the original log-scan input, build/bootstrap/HTTP
@@ -67,7 +72,7 @@ artifacts never mean success. See
 
 ## Summaries, calibration and evidence status
 
-The `performance-regression-<run-id>-<attempt>` artifact retains the aggregate
+The `performance-regression-<run-id>-<attempt>-<profile>` artifact retains the aggregate
 `summary.md`, `publication.json`, `steps.json`, `plan.json`, all preparation logs,
 the pinned input and each measurement directory described below for 90 days.
 The Actions summary includes medians/IQR, paired sample counts and changes,
@@ -109,13 +114,11 @@ observational. Sufficient full-profile sample counts alone do not establish
 measurement stability. No automatic threshold promotion or variance-based retry
 is implemented.
 
-After the harness publishes this branch, validate a PR run and manually dispatch
-a full run at explicit SHAs. Confirm actual sequential attempts, alternating
+Validate both profiles at the same explicit SHAs. Confirm actual sequential attempts, alternating
 orders, complete checksums/health/cleanup, excluded warm-ups, correct driver/source
 links, identical calibration identities and hosted unchanged/slowdown self-tests.
-Download and inspect the artifact rather than treating workflow startup as a
-successful end-to-end measurement. This local implementation commit has not run
-on GitHub; do not substitute an older workflow run as its validation evidence.
+Download and inspect both artifacts. Record the measured SHAs and the
+outcome of each job separately, including any incomplete measurements.
 
 ## Bounded local checks and offline reproduction
 
@@ -135,7 +138,7 @@ To reproduce report generation offline, download an artifact into a new director
 (replace `RUN_ID` and the artifact name with the actual recorded values):
 
 ```sh
-gh run download RUN_ID --repo nona-friends/nona --name performance-regression-RUN_ID-1 --dir work/downloaded-performance
+gh run download RUN_ID --repo nona-friends/nona --name performance-regression-RUN_ID-1-full --dir work/downloaded-performance
 node bench/regression/hosted.mjs publish work/downloaded-performance
 ```
 

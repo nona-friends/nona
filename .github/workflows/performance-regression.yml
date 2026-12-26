@@ -41,9 +41,18 @@ env:
     NODE_VERSION: "26.9.0"
 jobs:
     report:
-        if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+        # Exercise both profiles before the workflow is available for dispatch on main.
+        if: >-
+            github.event_name != 'pull_request' || !github.event.pull_request.draft ||
+            (github.event.pull_request.head.repo.full_name == github.repository &&
+            github.head_ref == 'nona/issue-741')
+        strategy:
+            fail-fast: false
+            max-parallel: 1
+            matrix:
+                profile: ${{ fromJSON(github.event_name != 'pull_request' && '["full"]' || github.event.pull_request.draft && '["pr","full"]' || '["pr"]') }}
         runs-on: ubuntu-24.04
-        timeout-minutes: ${{ github.event_name == 'pull_request' && 55 || 240 }}
+        timeout-minutes: ${{ matrix.profile == 'pr' && 55 || 240 }}
         defaults:
             run:
                 shell: bash
@@ -60,6 +69,8 @@ jobs:
                   node-version: ${{ env.NODE_VERSION }}
             - name: Resolve immutable identities before measurement checkout
               id: plan
+              env:
+                  MEASUREMENT_PROFILE: ${{ matrix.profile }}
               run: node bench/regression/hosted.mjs plan work/performance-regression
             - uses: actions/checkout@v4
               id: base
@@ -163,7 +174,7 @@ jobs:
               run: node --test --test-concurrency=1 tests/performance-regression-hosted.test.ts tests/performance-regression-comparison.test.ts > work/performance-regression/preparation/tests.txt 2>&1
             - name: Compare base and candidate sequentially on this runner
               id: measure
-              timeout-minutes: ${{ github.event_name == 'pull_request' && 17 || 92 }}
+              timeout-minutes: ${{ matrix.profile == 'pr' && 17 || 92 }}
               env:
                   PROFILE: ${{ steps.plan.outputs.profile }}
               run: node bench/regression/run.mjs --base work/performance-sources/base --candidate work/performance-sources/candidate --profile "$PROFILE" --out work/performance-regression/comparison --acorn work/performance-regression/vendor/package/dist/acorn.mjs > work/performance-regression/preparation/comparison.stdout.txt 2> work/performance-regression/preparation/comparison.stderr.txt
@@ -200,7 +211,7 @@ jobs:
               timeout-minutes: 10
               uses: actions/upload-artifact@v4
               with:
-                  name: performance-regression-${{ github.run_id }}-${{ github.run_attempt }}
+                  name: performance-regression-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.profile }}
                   retention-days: 90
                   if-no-files-found: error
                   # Do not include the compared repositories or npm credentials.

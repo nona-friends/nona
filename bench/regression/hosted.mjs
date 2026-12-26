@@ -33,6 +33,7 @@ export function resolveHostedPlan({
     workflowSha,
     repository,
     previousSha,
+    profile = eventName === "pull_request" ? "pr" : "full",
 }) {
     let base, candidate;
     if (eventName === "pull_request") {
@@ -47,6 +48,17 @@ export function resolveHostedPlan({
     } else throw new Error("Unsupported performance workflow event");
     if (!/^[\w.-]+\/[\w.-]+$/.test(repository ?? ""))
         throw new Error("Invalid repository identity");
+    const pr = event.pull_request;
+    const validationDraft =
+        pr?.draft === true &&
+        pr.head?.repo?.full_name === repository &&
+        pr.head?.ref === "nona/issue-741";
+    if (
+        eventName === "pull_request"
+            ? profile !== "pr" && !(profile === "full" && validationDraft)
+            : profile !== "full"
+    )
+        throw new Error("Invalid profile for this event");
     return {
         schemaVersion: 1,
         mode: "reporting",
@@ -58,8 +70,8 @@ export function resolveHostedPlan({
             eventName === "pull_request" ? candidate : workflowSha,
         ),
         workflow: immutable(workflowSha),
-        profile: eventName === "pull_request" ? "pr" : "full",
-        calibration: eventName !== "pull_request",
+        profile,
+        calibration: profile === "full",
         scheduleBaseline:
             eventName === "schedule"
                 ? "first parent of the scheduled commit"
@@ -352,6 +364,7 @@ if (
         if (command === "plan") {
             const plan = resolveHostedPlan({
                 eventName: process.env.GITHUB_EVENT_NAME,
+                profile: process.env.MEASUREMENT_PROFILE,
                 event: JSON.parse(
                     readFileSync(process.env.GITHUB_EVENT_PATH, "utf8"),
                 ),
