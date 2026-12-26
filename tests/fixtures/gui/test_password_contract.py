@@ -21,7 +21,11 @@ class BusError(Exception):
         return self.name
 
 
-DBUS = SimpleNamespace(DBusException=BusError, UInt32=int)
+class BusBoolean(int):
+    """D-Bus booleans are integer subclasses distinct from Python bool."""
+
+
+DBUS = SimpleNamespace(DBusException=BusError, UInt32=int, Boolean=BusBoolean)
 
 
 def masked_reply(method):
@@ -347,6 +351,34 @@ class Contract(unittest.TestCase):
                 if len(text) > 1:
                     self.assertIn(probe.PREFIX + "Text." + method, observer.evidence.failures)
             self.assertFalse(SECRET in json.dumps(observer.evidence.rows, ensure_ascii=False))
+
+    def test_boolean_is_not_a_protected_character_or_boundary_offset(self):
+        for boolean in (False, True, BusBoolean(0), BusBoolean(1)):
+            with self.subTest(reply=repr(boolean), kind=type(boolean)):
+                observer = self.observer()
+
+                def call(_, interface, method, *args, **handlers):
+                    if method == "GetCharacterAtOffset":
+                        handlers["reply_handler"](boolean)
+                    elif method == "GetStringAtOffset" and args[1] == 0:
+                        handlers["reply_handler"]("•", boolean, 1)
+                    elif method == "GetStringAtOffset" and args[1] == 1:
+                        handlers["reply_handler"]("•", 0, boolean)
+                    else:
+                        handlers["reply_handler"](*masked_reply(method))
+
+                observer.call = call
+                with patch.object(probe, "dbus", DBUS, create=True), \
+                     patch.object(probe, "wait", lambda check, **_: self.assertTrue(check())):
+                    observed = observer.boundaries((observer.owner, "/secret"), 0, True, committed=True)
+                self.assertEqual(observer.evidence.failures, [
+                    "/secret:GetCharacterAtOffset:scalar-reply-shape",
+                    "/secret:GetStringAtOffset:boundary-reply-shape",
+                    "/secret:GetStringAtOffset:boundary-reply-shape",
+                ])
+                self.assertNotIn(("GetStringAtOffset", 0), observed)
+                self.assertNotIn(("GetStringAtOffset", 1), observed)
+                self.assertEqual(len(observed), 24)
 
     def test_explicit_refusals_cannot_replace_regular_character_control(self):
         observer = self.observer()

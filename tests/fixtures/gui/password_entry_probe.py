@@ -105,6 +105,11 @@ class Application:
             self.evidence.check("fixture-clean-exit", self.process.returncode == 0)
 
 
+def is_text_integer(value):
+    # dbus.Boolean inherits from int too. False must never count as a masked zero.
+    return isinstance(value, int) and not isinstance(value, (bool, dbus.Boolean))
+
+
 class Observer:
     def __init__(self, evidence, pid):
         self.evidence, self.pid = evidence, pid
@@ -146,8 +151,8 @@ class Observer:
         # scalar evidence shape, but inspect every output on a malformed reply.
         value = raw[0] if len(raw) == 1 else raw
         self.evidence.observe(PREFIX + "Text." + method, value)
-        kind = str if method == "GetText" else int
-        if not isinstance(value, kind) or isinstance(value, bool):
+        valid = isinstance(value, str) if method == "GetText" else is_text_integer(value)
+        if not valid:
             self.evidence.check(stage + ":scalar-reply-shape", False)
             return None
         if protected:
@@ -195,7 +200,7 @@ class Observer:
                 self.evidence.observe(PREFIX + "Text." + method, raw)
                 if protected:
                     self.evidence.text(stage, raw[0] if raw else None)
-                if len(raw) == 3 and isinstance(raw[0], str) and all(isinstance(pos, int) for pos in raw[1:]):
+                if len(raw) == 3 and isinstance(raw[0], str) and all(is_text_integer(pos) for pos in raw[1:]):
                     observed[method, args[1]] = raw[0]
                 else:
                     self.evidence.check(stage + ":boundary-reply-shape", False)
