@@ -311,7 +311,13 @@ for (const [group, { byCPU }] of Object.entries(seeds)) {
         for (const [form, names] of Object.entries(forms)) {
             for (const id of names.split(/\s+/)) {
                 if (expected.has(id)) throw new Error("duplicate seed " + id);
-                expected.set(id, { group, cpu, form, flags: "preserve" });
+                expected.set(id, {
+                    group,
+                    cpu,
+                    form,
+                    flags: "preserve",
+                    implicit: usesMXCSR(id, group) ? ["rw:MXCSR"] : [],
+                });
             }
         }
     }
@@ -351,6 +357,45 @@ const flagFamilies = {
 };
 for (const [flags, ids] of Object.entries(flagFamilies)) {
     for (const id of ids.split(" ")) expected.get(id).flags = flags;
+}
+
+// Each family specifies the complete set of access-qualified effects.
+// A register name alone cannot distinguish inputs, outputs and clobbers.
+const implicitFamilies = {
+    "rw:AXn w:DXn": "MUL",
+    "rw:AXn rw:DXn": "DIV IDIV",
+    "r:RAX w:RDX": "CQO",
+    "rw:RSP w:stack64": "PUSH",
+    "rw:RSP r:stack64": "POP",
+    "rw:RIP rw:RSP w:stack64": "CALL",
+    "w:RIP rw:RSP r:stack64": "RET",
+    "rw:RIP": "JMP Jcc",
+    "rw:AXn": "CMPXCHG",
+    "rw:RAX rw:RDX r:RBX r:RCX": "CMPXCHG16B",
+    "rw:RSI rw:RDI r:[RSI]8 w:[RDI]8 rep:rw:RCX": "MOVSB",
+    "r:RAX rw:RDI w:[RDI]64 rep:rw:RCX": "STOSQ",
+    "rw:EAX rw:ECX w:EBX w:EDX": "CPUID",
+    "r:ECX r:XCR0 w:EAX w:EDX": "XGETBV",
+    "r:TSC w:EAX w:EDX": "RDTSC",
+    "r:TSC r:TSC_AUX w:EAX w:EDX w:ECX": "RDTSCP",
+    "rw:RIP w:RCX w:R11 rw:CS rw:SS": "SYSCALL",
+    "r:DXn": "MULX",
+    "rw:TOP w:newST0 r:FCW rw:FSW": "FLD FLD1 FLDZ FLDL2E FLDLN2 FLDLG2",
+    "r:ST0 rw:TOP r:FCW rw:FSW": "FSTP",
+    "r:ST0 r:FCW rw:FSW": "FIST",
+    "r:FCW rw:FSW": "FADD FMUL",
+    "rw:TOP r:FCW rw:FSW": "FSUBP FMULP FDIVRP",
+    "rw:ST0 r:FCW rw:FSW": "FABS FCHS FRNDINT F2XM1 FSIN FCOS",
+    "r:ST0 rw:ST1 rw:TOP r:FCW rw:FSW": "FYL2X FYL2XP1 FPATAN",
+    "rw:ST0 rw:TOP w:newST0 r:FCW rw:FSW": "FPTAN",
+    "w:FCW": "FLDCW",
+    "r:FCW": "FNSTCW",
+    "r:XMM0": "BLENDVPS BLENDVPD PBLENDVB",
+    "w:YMM0-15.hi128": "VZEROUPPER",
+};
+for (const [effects, ids] of Object.entries(implicitFamilies)) {
+    for (const id of ids.split(" "))
+        expected.get(id).implicit = effects.split(" ");
 }
 
 const aliases = { MOVABS: "MOV", SAL: "SHL" };
@@ -406,25 +451,8 @@ const requiredTests = [
 ];
 const noEvidence = { typedApi: null, tests: [], oracle: null };
 
-const implicitRegisters = new Set(
-    `AXn DXn RAX RBX RCX RDX EAX EBX ECX EDX RSP RSI RDI RIP R11 CS SS
-     TSC TSC_AUX XCR0 XMM0 YMM0-15.hi128 MXCSR FCW FSW TOP ST0 ST1 newST0
-     stack64 [RSI]8 [RDI]8 [RDI]64`.split(/\s+/),
-);
-function validImplicit(effect) {
-    if (effect === "rep:rw:RCX") return true;
-    return implicitRegisters.has(/^(?:r|w|rw):(.+)$/.exec(effect)?.[1]);
-}
-
-const implicitIds = new Set(
-    `MUL DIV IDIV CQO PUSH POP CALL RET JMP Jcc CMPXCHG CMPXCHG16B MOVSB STOSQ
-    CPUID XGETBV RDTSC RDTSCP SYSCALL MULX VZEROUPPER BLENDVPS BLENDVPD PBLENDVB`.split(
-        /\s+/,
-    ),
-);
-
-function requiresImplicit(id, group) {
-    if (group === "x87" || group === "fma3" || implicitIds.has(id)) return true;
+function usesMXCSR(id, group) {
+    if (group === "fma3") return true;
     if (group === "sse3-4") return id.startsWith("ROUND");
     if (group !== "sse-fp" && group !== "avx") return false;
     // Floating-point arithmetic can update MXCSR. Signed dword to
@@ -435,26 +463,12 @@ function requiresImplicit(id, group) {
     );
 }
 
-// Check the structural distinctions the counting policy relies on. The
-// hosted byte oracle must still check the actual instruction and operands.
-function checkOperation(check, id, group, signatures, implicit) {
-    const hasImplicit = implicit.length > 0;
-    check(
-        hasImplicit === requiresImplicit(id, group),
-        `${id}: inconsistent implicit effects`,
+function sameMembers(actual, required) {
+    return (
+        Array.isArray(actual) &&
+        actual.length === required.length &&
+        required.every((item) => actual.includes(item))
     );
-    const family = legalForms[expected.get(id).form];
-    check(
-        Array.isArray(signatures) &&
-            signatures.length === family.length &&
-            family.every((form) => signatures.includes(form)),
-        id + ": wrong family forms",
-    );
-    if (family.includes("rep"))
-        check(
-            implicit.includes("rep:rw:RCX"),
-            id + ": missing implicit repeat count",
-        );
 }
 
 function operandTypesFor(signature) {
@@ -637,11 +651,6 @@ export function validateCatalog(catalog) {
                     label + ": unknown " + field,
                 );
             const implicit = strings(row.implicit, label + ".implicit", true);
-            for (const access of implicit)
-                check(
-                    validImplicit(access),
-                    label + ": invalid implicit effect " + access,
-                );
             if (Object.hasOwn(row, "detail"))
                 check(nonempty(row.detail), label + ": empty detail");
             const signatures = nonempty(row.form) ? forms[row.form] : undefined;
@@ -673,7 +682,14 @@ export function validateCatalog(catalog) {
                     requiredOS(info) === row.os,
                     key + ": expected OS " + requiredOS(info),
                 );
-                checkOperation(check, key, info.group, signatures, implicit);
+                check(
+                    sameMembers(implicit, info.implicit),
+                    `${key}: invalid implicit effects, expected ${info.implicit.join(" ") || "none"}`,
+                );
+                check(
+                    sameMembers(signatures, legalForms[info.form]),
+                    key + ": wrong family forms",
+                );
             }
         }
         check(

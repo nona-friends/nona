@@ -170,7 +170,9 @@ operand types in that order. The access markers describe effects.
 
 `flags` refers to RFLAGS effects on normal completion. `implicit` lists
 additional register and memory effects, including possible status changes
-to MXCSR and the x87 status word. Empty means no additional effects.
+to MXCSR and the x87 status word. The checker compares the complete set
+of effects for each ID, including access modes and `rep:` qualifiers.
+Order is immaterial. An empty list means no additional effects.
 Ordinary instruction fetch, sequential RIP updates, exception delivery and
 callee-specific clobbers are outside this model.
 
@@ -183,8 +185,12 @@ the YMM form of VPTEST in the AVX2 group requires AVX. User probes, counters
 and system calls require permission and the appropriate OS ABI.
 
 `use` selects an intended consumer or an encoder-only rationale and an ARM64
-strategy. A proposed fallback still needs tests before a shared operation
-can rely on it. Follow the [machine model](intrinsics.md).
+strategy. For example, XCHG can swap two registers through a temporary.
+A memory XCHG is implicitly locked and requires an atomic read-modify-write.
+For naturally aligned memory, [Arm64Assembler.atomicExchange](../src/backend/arm64/assembler.ts)
+uses an exclusive retry loop with barriers. A proposed fallback still needs
+tests before a shared operation can rely on it. Follow the
+[machine model](intrinsics.md).
 
 ## Adding a form or operation
 
@@ -192,7 +198,9 @@ can rely on it. Follow the [machine model](intrinsics.md).
    or split a shared contract when only some IDs change. Keep each ID in
    one place. Update the [legal tuples](../scripts/assembler-forms.mjs).
    Check the operand order, feature gates, flags, register effects
-   and fallback against the reference and the owner issue.
+   and fallback against the reference and the owner issue. Keep the
+   checker's `implicitFamilies` and `usesMXCSR` rules in sync with any
+   changes to implicit effects.
 2. For a new counting key or replacement, obtain review of the roadmap
    change and document any omission. Update the independent seed list in
    the validator, group counts, ownership and tests alongside the catalog.

@@ -119,6 +119,10 @@
             "consumer": "Register transfer, address calculation and memory access",
             "arm64": "Use MOV, ADD, extensions or exact-width loads and stores."
         },
+        "exchange": {
+            "consumer": "Register swaps and atomic shared-memory exchange",
+            "arm64": "Swap registers through a temporary register. For implicitly locked memory exchanges, check natural alignment before using the ordered exclusive retry loop and barriers in Arm64Assembler.atomicExchange."
+        },
         "stack": {
             "consumer": "Frame construction and teardown",
             "arm64": "Use AArch64 ABI frame slots and preserve stack alignment."
@@ -654,7 +658,7 @@
                     "os": "long-mode",
                     "flags": "preserve",
                     "implicit": [],
-                    "use": "move",
+                    "use": "exchange",
                     "detail": "Memory exchange has implicit locking."
                 },
                 {

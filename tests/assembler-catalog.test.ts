@@ -213,6 +213,38 @@ test("scalar MOVSD and legacy, AVX and FMA lane contracts stay distinct", () => 
     }, /ADDPD: .*form/);
 });
 
+test("XCHG distinguishes register swaps from atomic memory exchanges on ARM64", () => {
+    const data = readCatalog();
+    assert.equal(contract(data, "XCHG").use, "exchange");
+    const xchg = catalogEntries(data).find((entry) => entry.id === "XCHG")!;
+    assert.match(xchg.arm64, /registers.*temporary/i);
+    assert.match(xchg.arm64, /implicitly locked memory/);
+    assert.match(xchg.arm64, /Arm64Assembler\.atomicExchange/);
+    assert.match(xchg.arm64, /ordered exclusive retry loop.*barriers/);
+});
+
+test("implicit effects require the exact accesses in any order", () => {
+    for (const [id, effects] of [
+        ["CPUID", ["r:ST0"]],
+        ["CMPXCHG16B", ["w:RAX"]],
+        ["CPUID", ["rw:EAX", "rw:ECX", "w:EBX", "w:RDX"]],
+        ["CMPXCHG16B", ["rw:RAX", "rw:RDX", "r:RBX", "w:RCX"]],
+        ["MUL", ["rw:AXn"]],
+        ["MOVSB", ["rw:RSI", "rw:RDI", "r:[RSI]8", "w:[RDI]8", "rw:RCX"]],
+        ["FLDCW", ["r:FCW"]],
+        ["ADDPD", ["rw:FSW"]],
+        ["VZEROUPPER", ["w:YMM0-15.hi128", "r:XMM0"]],
+    ] as const) {
+        reject(
+            (d) => (contract(d, id).implicit = effects),
+            new RegExp(id + ": .*implicit"),
+        );
+    }
+    const data = readCatalog();
+    contract(data, "CPUID").implicit.reverse();
+    assert.deepEqual(validateCatalog(data), []);
+});
+
 test("malformed or missing contracts and feature downgrades fail validation", () => {
     reject((d) => {
         d.forms.alu = [];
