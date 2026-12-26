@@ -35,6 +35,7 @@ export function request(port, path, agent) {
                     res.complete
                         ? resolveRequest({
                               status: res.statusCode,
+                              reused: req.reusedSocket,
                               type: res.headers["content-type"],
                               body: Buffer.concat(chunks),
                           })
@@ -46,12 +47,35 @@ export function request(port, path, agent) {
         req.on("error", reject);
     });
 }
-export async function load(port, path, concurrency, seconds) {
+export function timerDrift(response) {
+    if (response.status !== 200)
+        throw new Error("metrics status " + response.status);
+    const drift = JSON.parse(response.body.toString())?.eventLoopMaxMs;
+    if (!Number.isFinite(drift) || drift < 0)
+        throw new Error("invalid eventLoopMaxMs");
+    return drift;
+}
+
+function checkBody(route, { status, type, body }) {
+    const error = validateResponse(route, status, type, body);
+    return {
+        status,
+        contentType: type,
+        bytes: body.length,
+        error,
+        ...(error ? { actualBase64: body.toString("base64") } : {}),
+    };
+}
+
+export async function load(port, path, concurrency, seconds, route, server) {
     const agent = new http.Agent({ keepAlive: true, maxSockets: concurrency });
     const latencies = [];
+    let fresh, reused;
+    let reusedResponses = 0;
     const errors = [];
     let errorCount = 0;
     let responses = 0;
+    const startUsage = server && usage(server.pid);
     const start = performance.now();
     const deadline = start + seconds * 1000;
     try {
@@ -63,7 +87,11 @@ export async function load(port, path, concurrency, seconds) {
                         const response = await request(port, path, agent);
                         if (response.status !== 200)
                             throw new Error("status " + response.status);
-                        // Drain the entire body in the timed loop, but compare bytes outside it.
+                        // Retain at most two responses. Compare their bytes after timing.
+                        if (response.reused) {
+                            reusedResponses++;
+                            reused ??= response;
+                        } else fresh ??= response;
                         responses++;
                         latencies.push(performance.now() - before);
                     } catch (error) {
@@ -77,9 +105,41 @@ export async function load(port, path, concurrency, seconds) {
         agent.destroy();
     }
     const elapsedMs = performance.now() - start;
+    // Read server counters before sorting potentially millions of latencies.
+    // Preserve raw request evidence even when the metrics endpoint fails.
+    const result = {};
+    if (server) {
+        try {
+            const endUsage = usage(server.pid);
+            result.peakRssKiB = endUsage?.peakRssKiB ?? null;
+            result.cpuPercent = endUsage
+                ? ((endUsage.ticks - startUsage.ticks) /
+                      server.ticks /
+                      (elapsedMs / 1000)) *
+                  100
+                : null;
+            result.eventLoopMaxMs = timerDrift(
+                await request(port, "/metrics", false),
+            );
+        } catch (error) {
+            result.resourceError = String(error);
+        }
+    }
+    const traffic = {};
+    if (fresh) traffic.fresh = checkBody(route, fresh);
+    if (reused) traffic.reused = checkBody(route, reused);
+    const mismatch = traffic.fresh?.error || traffic.reused?.error;
+    if (mismatch) errors.push("sampled response: " + mismatch);
     latencies.sort((a, b) => a - b);
     return {
-        ok: errorCount === 0 && responses > 0,
+        ...result,
+        ok:
+            errorCount === 0 &&
+            responses > 0 &&
+            !result.resourceError &&
+            !mismatch,
+        traffic,
+        reusedResponses,
         responses,
         errorCount,
         errors,
@@ -114,8 +174,8 @@ export function usage(pid) {
     };
 }
 export async function stop(child, closed, pause = sleep) {
-    if (closed.done) return null;
-    child.kill("SIGTERM");
+    if (closed.done) return "server exited before shutdown";
+    const sent = child.kill("SIGTERM");
     for (let i = 0; i < 40 && !closed.done; i++) await pause(25);
     if (!closed.done) {
         child.kill("SIGKILL");
@@ -124,6 +184,14 @@ export async function stop(child, closed, pause = sleep) {
             ? "required SIGKILL after SIGTERM timeout"
             : "child did not close after SIGKILL";
     }
+    if (
+        !sent ||
+        !(
+            (closed.signal === "SIGTERM" && closed.code === null) ||
+            (closed.code === 0 && closed.signal === null)
+        )
+    )
+        return "unexpected exit after SIGTERM: " + JSON.stringify(closed);
     return null;
 }
 export async function main({ spawnServer = spawn } = {}) {
@@ -346,7 +414,7 @@ export async function main({ spawnServer = spawn } = {}) {
                         cell.errors.push(String(error));
                     });
                     child.on("close", (code, signal) => {
-                        closed.done = true;
+                        Object.assign(closed, { done: true, code, signal });
                         cell.exit = { code, signal };
                     });
                     const logPrefix = resolve(
@@ -366,10 +434,13 @@ export async function main({ spawnServer = spawn } = {}) {
                             if (closed.done)
                                 throw new Error("server exited during startup");
                             try {
-                                await request(port, "/metrics", false);
+                                timerDrift(
+                                    await request(port, "/metrics", false),
+                                );
                                 ready = true;
                                 break;
-                            } catch {
+                            } catch (error) {
+                                if (error.code !== "ECONNREFUSED") throw error;
                                 await sleep(50);
                             }
                         }
@@ -382,25 +453,15 @@ export async function main({ spawnServer = spawn } = {}) {
                             };
                             cell.samples.push(sample);
                             try {
-                                const before = await request(port, path, false);
-                                const validation = validateResponse(
+                                sample.preflight = checkBody(
                                     route,
-                                    before.status,
-                                    before.type,
-                                    before.body,
+                                    await request(port, path, false),
                                 );
-                                sample.preflight = {
-                                    status: before.status,
-                                    contentType: before.type,
-                                    bytes: before.body.length,
-                                    error: validation,
-                                    actualBase64: validation
-                                        ? before.body.toString("base64")
-                                        : undefined,
-                                };
-                                if (validation) throw new Error(validation);
-                                await request(port, "/metrics", false);
-                                const startUsage = usage(child.pid);
+                                if (sample.preflight.error)
+                                    throw new Error(sample.preflight.error);
+                                timerDrift(
+                                    await request(port, "/metrics", false),
+                                );
                                 Object.assign(
                                     sample,
                                     await load(
@@ -410,39 +471,15 @@ export async function main({ spawnServer = spawn } = {}) {
                                         run < 0
                                             ? config.warmup
                                             : config.seconds,
-                                    ),
-                                );
-                                const endUsage = usage(child.pid);
-                                sample.peakRssKiB =
-                                    endUsage?.peakRssKiB ?? null;
-                                sample.cpuPercent = endUsage
-                                    ? ((endUsage.ticks - startUsage.ticks) /
-                                          ticks /
-                                          (sample.elapsedMs / 1000)) *
-                                      100
-                                    : null;
-                                const metrics = await request(
-                                    port,
-                                    "/metrics",
-                                    false,
-                                );
-                                sample.eventLoopMaxMs = JSON.parse(
-                                    metrics.body.toString(),
-                                ).eventLoopMaxMs;
-                                const after = await request(port, path, false);
-                                sample.postflight = {
-                                    status: after.status,
-                                    bytes: after.body.length,
-                                    error: validateResponse(
                                         route,
-                                        after.status,
-                                        after.type,
-                                        after.body,
+                                        { pid: child.pid, ticks },
                                     ),
-                                };
+                                );
+                                sample.postflight = checkBody(
+                                    route,
+                                    await request(port, path, false),
+                                );
                                 if (sample.postflight.error) {
-                                    sample.postflight.actualBase64 =
-                                        after.body.toString("base64");
                                     throw new Error(sample.postflight.error);
                                 }
                                 if (closed.done)
@@ -476,10 +513,8 @@ export async function main({ spawnServer = spawn } = {}) {
                         cell.errors.push(String(error));
                     } finally {
                         const failure = await stop(child, closed);
-                        if (failure) {
-                            cell.errors.push("cleanup: " + failure);
-                            cell.status = "failed";
-                        }
+                        if (failure) cell.errors.push("cleanup: " + failure);
+                        if (cell.errors.length) cell.status = "failed";
                         cell.summary = summarize(cell.samples);
                         save();
                     }

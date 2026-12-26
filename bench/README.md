@@ -931,6 +931,10 @@ File reads are warm-cache OS reads; there is no cache eviction or disk-I/O claim
 The driver validates status, JSON content type and complete response bytes before
 and after every warm-up and measured repeat, outside timing. It drains complete
 bodies during timing and counts status errors, truncated responses and timeouts.
+It saves the first successful response on a fresh socket and the first on
+a reused socket, when present. After the load interval it compares both with
+the expected payload and records the number of reused responses. A mismatch
+invalidates the repeat. Other timed responses are drained without comparing bytes.
 A failed preflight prevents measurement; a failed postflight invalidates the
 repeat. Successful requests' latencies are retained individually, including
 P50/P95/P99/P99.9; errors are counted separately, with the first 20 error details
@@ -953,8 +957,11 @@ Linux server CPU is measured from `/proc/PID/stat` user+system time, as a percen
 of one CPU during the request sample. RSS is `/proc/PID/status` lifetime `VmHWM`,
 including startup and warm-up; it is not a per-repeat allocation count. Other OSes
 mark both unavailable. Event-loop delay is coarse maximum drift of a 20ms server
-timer, reset before each repeat and read after it. It is not an event-loop
-histogram. Allocation/GC pause data are currently unavailable; do not infer a GC
+timer, reset before each repeat and read after it. The driver reads CPU and
+timer counters before sorting latencies. Every metrics request must return
+HTTP 200 with finite nonnegative drift. The server must still be running at
+shutdown and exit cleanly or by the requested SIGTERM within the grace period.
+Allocation/GC pause data are currently unavailable; do not infer a GC
 cause from throughput or timer drift alone. Correlate with separately collected
 allocation/pause profiles when available, preserving their configuration and raw
 evidence alongside these artifacts.

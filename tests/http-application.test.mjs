@@ -64,6 +64,58 @@ test("load preserves non-success responses as failed measurements", async () => 
         await new Promise((resolve) => server.close(resolve));
     }
 });
+test("keep-alive samples reject wrong response bytes on a reused socket", async () => {
+    const sockets = new WeakSet();
+    const server = http.createServer((req, res) => {
+        res.setHeader("Content-Type", "application/json");
+        res.end(sockets.has(req.socket) ? "" : expected("static"));
+        sockets.add(req.socket);
+    });
+    await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+    try {
+        const result = await load(
+            server.address().port,
+            "/static",
+            1,
+            0.2,
+            "static",
+        );
+        assert.ok(result.responses > 1);
+        assert.equal(result.ok, false);
+        assert.equal(result.traffic.fresh.error, null);
+        assert.equal(result.traffic.reused.bytes, 0);
+        assert.equal(result.traffic.reused.error, "response bytes differ");
+    } finally {
+        await new Promise((resolve) => server.close(resolve));
+    }
+});
+test("metric responses invalidate a load without losing raw request timings", async () => {
+    const server = http.createServer((req, res) => {
+        res.setHeader("Content-Type", "application/json");
+        if (req.url === "/metrics") {
+            res.statusCode = 500;
+            res.end('{"eventLoopMaxMs":0}');
+        } else res.end(expected("static"));
+    });
+    await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+    try {
+        const sample = await load(
+            server.address().port,
+            "/static",
+            1,
+            0.1,
+            "static",
+            { pid: process.pid, ticks: 100 },
+        );
+        assert.ok(sample.responses > 0);
+        assert.equal(sample.ok, false);
+        assert.match(sample.resourceError, /metrics status 500/);
+        assert.equal(sample.latenciesMs.length, sample.responses);
+        assert.equal(sample.traffic.fresh.error, null);
+    } finally {
+        await new Promise((resolve) => server.close(resolve));
+    }
+});
 test("truncated HTTP bodies reject rather than count as complete responses", async () => {
     const server = http.createServer((req, res) => {
         res.writeHead(200, { "content-length": "100" });
@@ -128,6 +180,49 @@ for (const file of ["application-server.mjs", "application-postgres.cjs"]) {
     });
 }
 
+test("metric responses must be successful and report nonnegative finite drift", async () => {
+    const { timerDrift } = await import("../bench/http/application-run.mjs");
+    const read = (status, body) =>
+        timerDrift({ status, body: Buffer.from(body) });
+    assert.equal(read(200, '{"eventLoopMaxMs":0}'), 0);
+    assert.throws(() => read(500, '{"eventLoopMaxMs":0}'), /status 500/);
+    for (const value of [
+        "{}",
+        "null",
+        "invalid",
+        '{"eventLoopMaxMs":-1}',
+        '{"eventLoopMaxMs":1e999}',
+        '{"eventLoopMaxMs":"0"}',
+    ]) {
+        assert.throws(() => read(200, value));
+    }
+});
+
+test("cleanup distinguishes requested termination from unexpected exits", async () => {
+    for (const [code, signal, expectedExit] of [
+        [0, null, true],
+        [null, "SIGTERM", true],
+        [7, null, false],
+        [null, "SIGSEGV", false],
+    ]) {
+        const closed = { done: false };
+        const failure = await stop(
+            {
+                kill() {
+                    Object.assign(closed, { done: true, code, signal });
+                    return true;
+                },
+            },
+            closed,
+        );
+        if (expectedExit) assert.equal(failure, null);
+        else assert.match(failure, /unexpected exit/);
+    }
+    assert.match(
+        await stop({}, { done: true, code: 0, signal: null }),
+        /before shutdown/,
+    );
+});
 test("cleanup escalation records forced and unsuccessful termination", async () => {
     for (const exits of [true, false]) {
         const closed = { done: false };
@@ -156,6 +251,65 @@ test(
         assert.ok(Number.isFinite(metrics.ticks) && metrics.ticks >= 0);
     },
 );
+
+test("metric responses and failing postflight both survive in the reports", async () => {
+    mkdirSync("work", { recursive: true });
+    const out = mkdtempSync(resolve("work/http-application-metrics-"));
+    const saved = { ...process.env };
+    const exitCode = process.exitCode;
+    try {
+        Object.assign(process.env, {
+            APP_OUT: out,
+            APP_RUNTIMES: "node",
+            APP_ROUTES: "static",
+            APP_CONCURRENCY: "1",
+            APP_RUNS: "1",
+            APP_SECONDS: ".05",
+            APP_WARMUP: ".05",
+        });
+        await main({
+            spawnServer(command, args, options) {
+                return spawn(
+                    process.execPath,
+                    [
+                        "-e",
+                        `
+                    let metrics=0;
+                    require("node:http").createServer((req,res)=>{
+                        res.setHeader("Content-Type","application/json");
+                        if (req.url==="/metrics"){
+                            if (++metrics===3) res.statusCode=500;
+                            res.end('{"eventLoopMaxMs":0}');
+                        } else if (metrics>=3){
+                            res.statusCode=503;
+                            res.end("unavailable");
+                        } else res.end('{"ok":true}');
+                    }).listen(Number(process.env.PORT),"127.0.0.1");
+                `,
+                    ],
+                    options,
+                );
+            },
+        });
+        const {
+            cells: [cell],
+        } = JSON.parse(readFileSync(resolve(out, "report.json"), "utf8"));
+        assert.equal(cell.status, "failed");
+        assert.equal(cell.samples.length, 1);
+        const raw = JSON.parse(
+            readFileSync(resolve(out, "samples.jsonl"), "utf8"),
+        );
+        for (const sample of [raw, cell.samples[0]]) {
+            assert.equal(sample.ok, false);
+            assert.match(sample.resourceError, /metrics status 500/);
+            assert.match(sample.error, /status 503/);
+            assert.equal(sample.postflight.status, 503);
+        }
+    } finally {
+        process.env = saved;
+        process.exitCode = exitCode;
+    }
+});
 
 test("startup and measurement exits remain in reports while later cells run", async () => {
     mkdirSync("work", { recursive: true });
@@ -187,7 +341,7 @@ test("startup and measurement exits remain in reports while later cells run", as
                         process.execPath,
                         [
                             "-e",
-                            `let requests=0; require('node:http').createServer((req,res)=> { res.setHeader('Content-Type','application/json'); if(req.url === '/metrics') res.end('{}'); else if(requests++ === 0) res.end(${JSON.stringify(expected("serialize"))}); else process.exit(8); }).listen(Number(process.env.PORT),'127.0.0.1')`,
+                            `let requests=0; require('node:http').createServer((req,res)=> { res.setHeader('Content-Type','application/json'); if(req.url === '/metrics') res.end('{"eventLoopMaxMs":0}'); else if(requests++ === 0) res.end(${JSON.stringify(expected("serialize"))}); else process.exit(8); }).listen(Number(process.env.PORT),'127.0.0.1')`,
                         ],
                         options,
                     );
@@ -294,6 +448,10 @@ test("all non-database routes validate complete live responses and preserve warm
         assert.equal(cell.samples[0].phase, "warmup");
         assert.equal(cell.samples[1].phase, "measure");
         assert.ok(cell.samples[1].responses > 0);
+        assert.equal(cell.samples[1].traffic.fresh.error, null);
+        if (cell.samples[1].reusedResponses)
+            assert.equal(cell.samples[1].traffic.reused.error, null);
+        assert.ok(Number.isFinite(cell.samples[1].eventLoopMaxMs));
         assert.ok(cell.exit);
     }
     assert.equal(
