@@ -7,7 +7,8 @@
   CLI. Preserve deterministic graph reconstruction, whole-program optimization
   inputs, native CLI/browser fallbacks and `NONA_CACHE=0`. Add atomic validated
   storage, bounded cleanup, stage-level JSON statistics, invalidation reasons and
-  byte counts. Optimized entries include effective target, ABI, flags, assumptions
+  byte counts. Index emitted names once per image during fragment validation.
+  Optimized entries include effective target, ABI, flags, assumptions
   and future profile identity without implementing PGO. Add an independent
   10/100/256/1,000-module fresh-process benchmark protocol with byte/oracle checks,
   retained raw evidence and complete hosted Linux/Windows matrix; small local

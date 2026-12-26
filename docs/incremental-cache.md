@@ -276,7 +276,10 @@ Reuse additionally requires an identical incoming fragment
 count and ordered literal/source/realm allocation tables. This conservative
 precondition prevents stale descriptor and literal IDs. A changed allocation
 prefix can invalidate later functions even when their optimized bodies did not
-change; this step makes no claim of minimal machine-emission invalidation.
+change. The validator indexes completed fragments and their symbols once per
+image. Before checking each candidate it adds newly emitted fragments and
+relocated cache hits. A rejected candidate never contributes names to this
+index. Each image starts with its own index and the cache keys are unchanged.
 
 Assembler serials are relocatable: the payload records the consumed interval,
 and replay renames internal label definitions and symbolic references into a

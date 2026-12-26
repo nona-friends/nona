@@ -156,6 +156,58 @@ test("application fragments restore labels, literals, sources, caches, GC maps a
         }
     }));
 
+test("warm fragment validation indexes each relocated symbol table at most once per image", () =>
+    fixture((root) => {
+        const cache = cacheAt(root);
+        const cold = image(source, { emissionCache: cache });
+        const reads: number[] = [];
+        let validating = false;
+        const reader: StageCache = {
+            ...cache.store,
+            get(request, validate) {
+                validating = true;
+                const found = cache.store.get(request, validate);
+                validating = false;
+                if (
+                    request.stage === "emitted-fragments" &&
+                    found.status === "hit"
+                ) {
+                    for (const fragment of (found.value as ApplicationEmission)
+                        .fragments) {
+                        const index = reads.push(0) - 1;
+                        let symbols = fragment.symbols;
+                        Object.defineProperty(fragment, "symbols", {
+                            configurable: true,
+                            enumerable: true,
+                            get() {
+                                if (validating)
+                                    reads[index] = reads[index]! + 1;
+                                return symbols;
+                            },
+                            set(value) {
+                                symbols = value;
+                            },
+                        });
+                    }
+                }
+                return found;
+            },
+        };
+        const warm = image(source, {
+            emissionCache: { ...cache, store: reader, freshReader: reader.get },
+        });
+        assert.deepEqual(warm, cold);
+        assert.ok(cache.store.statistics()["emitted-fragments"].hits >= 3);
+        assert.ok(
+            reads.some((n) => n > 0),
+            "new symbols must be indexed",
+        );
+        assert.ok(
+            reads.every((n) => n <= 1),
+            `repeated scans: ${Math.max(...reads)}`,
+        );
+    }));
+
 test("fragment keys bound shared context size and partition source names", () =>
     fixture((root) => {
         const cache = cacheAt(root);

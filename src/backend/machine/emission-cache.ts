@@ -19,6 +19,23 @@ export interface EmissionState {
     literals: Map<string, string>;
     sources: Map<string, string>;
     realmCodeTables: Set<string>;
+    /** Private to one image while completed fragments are append-only. */
+    prefix?: { indexed: number; names: Set<string> };
+}
+
+function incomingNames(state: EmissionState): ReadonlySet<string> {
+    // Wait for a lookup that needs validation. Misses append ordinary
+    // fragments, while hits append fragments only after label relocation.
+    // Index both on the next lookup, never during validation of a candidate.
+    const prefix = (state.prefix ??= { indexed: 0, names: new Set<string>() });
+    while (prefix.indexed < state.fragments.length) {
+        const fragment = state.fragments[prefix.indexed]!;
+        prefix.names.add(fragment.name);
+        for (const name of Object.keys(fragment.symbols))
+            prefix.names.add(name);
+        prefix.indexed++;
+    }
+    return prefix.names;
 }
 
 const integer = (n: unknown): n is number =>
@@ -69,9 +86,7 @@ function validEmission(
         !p.realmCodeTables.every(text)
     )
         return false;
-    const incoming = new Set(
-        state.fragments.flatMap((f) => [f.name, ...Object.keys(f.symbols)]),
-    );
+    const incoming = incomingNames(state);
     const names = new Set<string>();
     for (const f of p.fragments) {
         if (

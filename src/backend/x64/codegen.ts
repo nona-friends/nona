@@ -1,5 +1,8 @@
 import { pinnedLocalThreshold } from "../../ir/liveness.js";
-import { cachedEmission } from "../machine/emission-cache.js";
+import {
+    cachedEmission,
+    type EmissionState,
+} from "../machine/emission-cache.js";
 import { encodeStageValue } from "../../incremental-cache-codec.js";
 import { registerLoopsEnabled } from "./register-loops.js";
 import type { FrontendCache } from "../../frontend/parse-cache.js";
@@ -545,6 +548,7 @@ function generateImage(
     // Project-wide tables are fixed during emission. Keep their digest local
     // to this image so every function need not persist the entire script list.
     let emissionContext: string | undefined;
+    let emissionState: EmissionState | undefined;
     function emitFunction(fn: FunctionIR, profileIndex = -1): void {
         recordName(fn);
         // Only the linker-owned builtin module body captures these primitives.
@@ -639,7 +643,13 @@ function generateImage(
                     options.emissionIdentity?.runtimeABI ?? "nona-native-v1",
             },
             fn,
-            { fragments, functions, literals, sources, realmCodeTables },
+            (emissionState ??= {
+                fragments,
+                functions,
+                literals,
+                sources,
+                realmCodeTables,
+            }),
             {
                 imageContext: emissionContext,
                 registerLoops: registerLoopsEnabled(),
