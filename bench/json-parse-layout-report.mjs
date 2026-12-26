@@ -1,27 +1,114 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { validateRunIdentity } from "./lib/json-memory-report.mjs";
+import { median, validateRunIdentity } from "./lib/json-memory-report.mjs";
 import { compareLayoutPairs } from "./lib/json-parse-layouts.mjs";
 
+const modes = ["production", "diagnostic"];
+const allocationCounters = [
+    "managedAllocations",
+    "nativeAllocations",
+    "managedRequestedTotal",
+];
+const parserGroups = [
+    ["keyCacheHits", "keyCacheMisses", "keyCacheBypasses"],
+    ["sequencePredictions", "sequenceMatchedKeys", "sequenceMismatches"],
+    ["ordinaryShapeTransitions", "reusedShapeTransitions"],
+];
+const counterKeys = [
+    ...allocationCounters,
+    ...parserGroups.flat(),
+    "forcedCollections",
+];
+
+function summarize(id, mode, fixture, rows, smoke) {
+    for (const [run, row] of rows.entries()) {
+        assert.deepEqual(
+            [row.id, row.mode, row.run],
+            [id, mode, run],
+            `Unexpected sample order for ${id} ${mode} run ${run}`,
+        );
+        assert.equal(row.verify, false);
+        for (const key of ["check", "bytes", "records"])
+            assert.equal(row[key], fixture[key]);
+        assert.ok(Number.isFinite(row.elapsedMs) && row.elapsedMs > 0);
+        assert.ok(
+            Number.isFinite(row.bytesPerSecond) && row.bytesPerSecond > 0,
+        );
+        assert.equal(row.bytesPerSecond, (row.bytes * 1000) / row.elapsedMs);
+        if (!smoke || row.peakRss !== null)
+            assert.ok(Number.isFinite(row.peakRss) && row.peakRss > 0);
+        const { counters } = row;
+        if (mode === "production") {
+            assert.equal(counters, null);
+            continue;
+        }
+        assert.ok(counters?.managedAllocations > 0);
+        assert.equal(counters.forcedCollections, 0);
+        assert.equal(Object.keys(counters).length, counterKeys.length);
+        for (const key of counterKeys) {
+            const value = counters[key];
+            assert.ok(
+                Number.isSafeInteger(value) && value >= 0,
+                `Invalid diagnostic counter ${key} for ${id} run ${run}`,
+            );
+        }
+    }
+    const rss = rows.map((row) => row.peakRss);
+    return {
+        id,
+        mode,
+        runs: rows.length,
+        medianBytesPerSecond: median(rows.map((row) => row.bytesPerSecond)),
+        medianPeakRss: rss.every((x) => x === null) ? null : median(rss),
+        medianCounters:
+            mode === "production"
+                ? null
+                : Object.fromEntries(
+                      counterKeys.map((key) => [
+                          key,
+                          median(rows.map((row) => row.counters[key])),
+                      ]),
+                  ),
+    };
+}
+
 function load(directory) {
+    if (existsSync(join(directory, "failure.json")))
+        throw new Error("Failed measurement: " + directory);
     const read = (name) =>
         JSON.parse(readFileSync(join(directory, name + ".json"), "utf8"));
     const identity = read("identity");
     assert.equal(identity.benchmark, "json-parse-layouts");
     const summary = read("summary");
     const fixtures = read("fixtures");
-    assert.equal(Object.keys(fixtures).length, identity.smoke ? 3 : 12);
-    assert.equal(summary.length, 2 * Object.keys(fixtures).length);
-    return { identity, fixtures, summary };
+    const samples = read("samples");
+    const { runs, smoke } = identity;
+    assert.ok(Array.isArray(summary) && Array.isArray(samples));
+    assert.equal(Object.keys(fixtures).length, smoke ? 3 : 12);
+    assert.equal(summary.length, modes.length * Object.keys(fixtures).length);
+    assert.equal(samples.length, summary.length * runs, "Wrong sample count");
+    let index = 0;
+    for (const [id, fixture] of Object.entries(fixtures)) {
+        for (const mode of modes) {
+            const rows = samples.slice(index * runs, (index + 1) * runs);
+            assert.deepEqual(
+                summary[index],
+                summarize(id, mode, fixture, rows, smoke),
+                `Summary differs from samples for ${id} ${mode} in ${directory}`,
+            );
+            index++;
+        }
+    }
+    return { identity, fixtures, summary, samples };
 }
 
 const before = load(process.argv[2]),
     after = load(process.argv[3]);
 validateRunIdentity(before, after);
 assert.deepEqual(
-    before.fixtures,
-    after.fixtures,
+    Object.entries(before.fixtures),
+    Object.entries(after.fixtures),
     "Layout fixtures or checksums differ",
 );
 const pair = (x, y, divisor = 1) => {
@@ -41,7 +128,7 @@ const samples = before.identity.smoke
 console.log(
     `${samples} per build. Baseline ${revision(before)} → candidate ${revision(after)}. Ratios divide candidate by baseline.`,
 );
-for (const mode of ["production", "diagnostic"]) {
+for (const mode of modes) {
     console.log(`\n### ${mode}\n`);
     const columns = ["Layout and target bytes", "MB/s", "Peak RSS (MiB)"];
     if (mode === "diagnostic")
@@ -56,15 +143,9 @@ for (const mode of ["production", "diagnostic"]) {
     console.log(columns.join(" | "));
     console.log(columns.map(() => "---").join(" | "));
     for (const id of Object.keys(before.fixtures)) {
-        const [a, b] = [before, after].map(({ summary, identity }) => {
-            const row = summary.find((r) => r.id === id && r.mode === mode);
-            assert.equal(
-                row?.runs,
-                identity.runs,
-                `Missing ${id} ${mode} samples`,
-            );
-            return row;
-        });
+        const [a, b] = [before, after].map(({ summary }) =>
+            summary.find((r) => r.id === id && r.mode === mode),
+        );
         const cells = [
             id,
             pair(a.medianBytesPerSecond, b.medianBytesPerSecond, 1e6),
@@ -73,21 +154,9 @@ for (const mode of ["production", "diagnostic"]) {
         if (mode === "diagnostic") {
             const x = a.medianCounters,
                 y = b.medianCounters;
-            for (const key of [
-                "managedAllocations",
-                "nativeAllocations",
-                "managedRequestedTotal",
-            ])
+            for (const key of allocationCounters)
                 cells.push(pair(x[key], y[key]));
-            for (const keys of [
-                ["keyCacheHits", "keyCacheMisses", "keyCacheBypasses"],
-                [
-                    "sequencePredictions",
-                    "sequenceMatchedKeys",
-                    "sequenceMismatches",
-                ],
-                ["ordinaryShapeTransitions", "reusedShapeTransitions"],
-            ]) {
+            for (const keys of parserGroups) {
                 cells.push(
                     [x, y]
                         .map((c) => keys.map((k) => c[k]).join(" / "))
@@ -106,7 +175,7 @@ if (expectedBase !== undefined) {
     const base = read("base-binary");
     const candidate = read("binaries").production;
     const pairs = read("base-pairs");
-    const production = read("samples").filter((s) => s.mode === "production");
+    const production = after.samples.filter((s) => s.mode === "production");
     assert.match(expectedBase, /^[0-9a-f]{40}$/);
     assert.equal(base.commit, expectedBase);
     assert.notEqual(base.commit, after.identity.commit);

@@ -403,7 +403,10 @@ pair on pull requests from the issue-736 branch. It checks out the step 1
 baseline `2aef697f7ab0bcde2d1e6bb0bea98dd311172288`, retains both sets of raw
 measurements in the `json-layouts` artifact and writes the comparison to the
 job summary. The report checks the runner, tooling and fixture identities
-before pairing the measurements.
+and rejects either directory if it contains `failure.json`. In both directories
+it checks `samples.json` for the expected count and order by fixture, build
+mode and run. Throughput, peak RSS and all diagnostic counter medians in
+`summary.json` must match those samples.
 
 The workflow also compares production against the PR's exact base commit.
 This separates the branch changes from unrelated changes since step 1.
