@@ -1,3 +1,11 @@
+import type { Assembler } from "../backend/machine/context.js";
+import { RootLayout as R } from "./heap-layout.js";
+import {
+    emitJsonStack,
+    jsonCycleMask,
+    JsonFrame as F,
+    JsonStack as S,
+} from "./json-stack.js";
 import { RuntimeBuilder, jsonBufferOptions, slot } from "./abi.js";
 import { rootedFn } from "./root-scope.js";
 import {
@@ -411,6 +419,350 @@ export function emitJsonStringify(b: RuntimeBuilder): void {
             }
         },
     );
+
+    // Both serializers keep the state pointer at 56, the pending Value at
+    // 64 and the rooted conversion scratch at 80.
+    function output(a: Assembler) {
+        const builder = () => {
+            a.load("rcx", slot(56));
+            a.add("rcx", 48);
+        };
+        const units: Record<string, number> = {
+            "rt.json.openArray": 91,
+            "rt.json.closeArray": 93,
+            "rt.json.openObject": 123,
+            "rt.json.closeObject": 125,
+            "rt.json.colon": 58,
+            "rt.str.comma": 44,
+            "rt.json.newline": 10,
+            "rt.json.space": 32,
+        };
+        const appendLiteral = (name: string) => {
+            builder();
+            if (units[name] !== undefined) {
+                a.mov("rdx", units[name]!);
+                a.call(append("AppendUnit"));
+            } else {
+                a.lea("rdx", { rip: name });
+                a.call(append("Append"));
+            }
+        };
+
+        return { builder, appendLiteral };
+    }
+
+    // RAX holds the tag. BigInt has already been handled by the caller.
+    function primitive(
+        a: Assembler,
+        composite: string,
+        produced: string,
+        omitted: string,
+    ) {
+        const { builder, appendLiteral } = output(a);
+        const nullValue = a.unique("nullValue"),
+            convert = a.unique("convert"),
+            quote = a.unique("quote");
+        a.cmp("rax", 1);
+        a.jcc("e", convert);
+        a.cmp("rax", 2);
+        a.jcc("e", convert);
+        a.cmp("rax", 4);
+        a.jcc("e", quote);
+        a.cmp("rax", 5);
+        a.jcc("e", composite);
+        a.cmp("rax", 3);
+        a.jcc("ne", omitted);
+        a.movsd("xmm0", slot(72));
+        a.ucomisd("xmm0", "xmm0");
+        a.jcc("p", nullValue);
+        for (const bits of [0x7ff0000000000000n, 0xfff0000000000000n]) {
+            a.mov("rax", bits);
+            a.movqToXmm("xmm1", "rax");
+            a.ucomisd("xmm0", "xmm1");
+            a.jcc("e", nullValue);
+        }
+        // An exact integer below 2^53 in magnitude: its digits go straight to the builder.
+        {
+            const general = a.unique("general");
+            a.cvttsd2si("rax", "xmm0");
+            a.cvtsi2sd("xmm1", "rax");
+            a.ucomisd("xmm0", "xmm1");
+            a.jcc("ne", general);
+            a.jcc("p", general);
+            a.mov("r10", 9007199254740992n);
+            a.cmp("rax", "r10");
+            a.jcc("ge", general);
+            a.neg("r10");
+            a.cmp("rax", "r10");
+            a.jcc("le", general);
+            builder();
+            a.mov("rdx", "rax");
+            a.call(append("AppendInteger"));
+            a.jmp(produced);
+            a.label(general);
+        }
+        // A primitive: its text goes to the builder.
+        a.label(convert);
+        a.lea("rcx", slot(80));
+        a.lea("rdx", slot(64));
+        a.call("rt.toString");
+        builder();
+        a.load("rdx", slot(88));
+        a.call(append("Append"));
+        a.jmp(produced);
+        a.label(quote);
+        builder();
+        a.load("rdx", slot(72));
+        a.call("rt.builderAppendQuoted");
+        a.jmp(produced);
+        a.label(nullValue);
+        appendLiteral("rt.json.null");
+        a.jmp(produced);
+    }
+
+    // Reload the table or slot on every visit. R10 is the holder payload,
+    // RDX the index, R11 the captured shape for a named read.
+    function readDense(a: Assembler, dest: number, generic: string) {
+        a.load("rax", { base: "r10", disp: O.kind });
+        a.cmp("rax", 1);
+        a.jcc("ne", generic);
+        a.load("r11", { base: "r10", disp: O.elements });
+        a.test("r11", "r11");
+        a.jcc("e", generic);
+        a.mov("rax", "rdx");
+        a.load("r9", { base: "r11", disp: E.capacity });
+        a.cmp("rax", "r9");
+        a.jcc("ae", generic);
+        a.shl("rax", 4);
+        a.add("rax", "r11");
+        a.load("r9", { base: "rax", disp: E.values });
+        a.cmp("r9", HoleTag);
+        a.jcc("e", generic);
+        a.store(slot(dest), "r9");
+        a.load("r9", { base: "rax", disp: E.values + 8 });
+        a.store(slot(dest + 8), "r9");
+    }
+    function readShaped(a: Assembler, dest: number, generic: string) {
+        a.load("rax", { base: "r10", disp: O.shape });
+        a.cmp("rax", "r11");
+        a.jcc("ne", generic);
+        a.mov("rcx", "r10");
+        emitSlotAddress(a, "rcx", "rdx", "rax");
+        a.load("r10", { base: "rax" });
+        a.cmp("r10", CellTag);
+        a.jcc("e", generic);
+        a.store(slot(dest), "r10");
+        a.load("r10", { base: "rax", disp: 8 });
+        a.store(slot(dest + 8), "r10");
+    }
+
+    emitJsonStack(b);
+    // Same arguments as jsonStringifyValue except R9 points to the owner's
+    // stack. The root holder is undefined without a replacer. Only the
+    // current key and value need local roots across generic calls.
+    rootedFn(
+        b,
+        "rt.jsonStringifyIterative",
+        136,
+        [
+            { kind: "output", register: "rcx" },
+            { kind: "locals", offset: 64, count: 4 },
+        ],
+        (a, frame) => {
+            const { builder, appendLiteral } = output(a);
+            const visit = a.unique("visit"),
+                composite = a.unique("composite"),
+                fallback = a.unique("fallback"),
+                array = a.unique("array"),
+                iterate = a.unique("iterate"),
+                named = a.unique("named"),
+                get = a.unique("get"),
+                prefix = a.unique("prefix"),
+                first = a.unique("first"),
+                finish = a.unique("finish"),
+                closeObject = a.unique("closeObject"),
+                pop = a.unique("pop"),
+                omitted = a.unique("omitted"),
+                drop = a.unique("drop"),
+                kept = a.unique("kept"),
+                success = a.unique("success"),
+                result = a.unique("result");
+            const top = () => {
+                a.load("r10", slot(48));
+                a.load("r10", { base: "r10", disp: S.top });
+            };
+            a.store(slot(40), "rcx");
+            a.store(slot(48), "r9");
+            a.load("rax", slot(frame + 40));
+            a.store(slot(56), "rax");
+            for (const n of [0, 8]) {
+                a.load("rax", { base: "rdx", disp: n });
+                a.store(slot(64 + n), "rax");
+                a.load("rax", { base: "r8", disp: n });
+                a.store(slot(96 + n), "rax");
+            }
+            a.label(visit);
+            a.load("rax", slot(64));
+            a.cmp("rax", 7); // BigInt.prototype.toJSON must run before a possible error.
+            a.jcc("e", fallback);
+            primitive(a, composite, kept, omitted);
+            a.label(composite);
+            a.load("rcx", slot(72));
+            a.call("rt.jsonNoToJSON");
+            a.test("rax", "rax");
+            a.jcc("e", fallback);
+            a.load("rcx", slot(48));
+            a.load("rdx", slot(72));
+            a.load("rax", { base: "rdx", disp: O.kind });
+            a.cmp("rax", 1);
+            a.jcc("e", array);
+            a.load("r8", { base: "rdx", disp: O.shape });
+            a.test("r8", "r8");
+            a.jcc("e", fallback);
+            a.load("rax", { base: "rdx", disp: O.elements });
+            a.test("rax", "rax");
+            a.jcc("ne", fallback);
+            a.call("rt.jsonPush");
+            appendLiteral("rt.json.openObject");
+            a.jmp(iterate);
+            a.label(array);
+            a.mov("r8", 0);
+            a.call("rt.jsonPush");
+            appendLiteral("rt.json.openArray");
+            a.jmp(iterate);
+
+            // No observable lookup of toJSON has happened for this value.
+            // Delegate just this position, including its original holder/key.
+            a.label(fallback);
+            if (b.memoryDiagnostics) a.call("rt.memdiag.jsonFallbacksInc");
+            top();
+            const holderReady = a.unique("holderReady");
+            a.lea("r9", { rip: "rt.undefinedValue" });
+            a.test("r10", "r10");
+            a.jcc("e", holderReady);
+            a.lea("r9", { base: "r10", disp: F.container });
+            a.label(holderReady);
+            a.load("rax", slot(56));
+            a.store(slot(32), "rax");
+            a.lea("rcx", slot(112));
+            a.lea("rdx", slot(64));
+            a.lea("r8", slot(96));
+            a.call("rt.jsonStringifyValue");
+            a.load("rax", slot(112));
+            a.test("rax", "rax");
+            a.jcc("e", omitted);
+            a.jmp(kept);
+
+            // The stack top is in the read phase. All ancestors are waiting
+            // for their pending member, with next already advanced.
+            a.label(iterate);
+            a.call("rt.safepoint");
+            top();
+            a.load("rdx", { base: "r10", disp: F.next });
+            a.load("rax", { base: "r10", disp: F.count });
+            a.cmp("rdx", "rax");
+            a.jcc("ae", finish);
+            a.lea("rax", { base: "rdx", disp: 1 });
+            a.store({ base: "r10", disp: F.next }, "rax");
+            a.load("r11", { base: "r10", disp: F.shape });
+            a.test("r11", "r11");
+            a.jcc("ne", named);
+            a.mov("rax", 3);
+            a.store(slot(96), "rax");
+            a.cvtsi2sd("xmm0", "rdx");
+            a.storesd(slot(104), "xmm0");
+            a.load("r10", { base: "r10", disp: F.object });
+            readDense(a, 64, get);
+            a.jmp(prefix);
+            a.label(named);
+            a.mov("rax", 4);
+            a.store(slot(96), "rax");
+            a.mov("rax", "rdx");
+            a.shl("rax", 3);
+            a.add("rax", "r10");
+            a.load("rax", { base: "rax", disp: F.keys });
+            a.store(slot(104), "rax");
+            a.load("r10", { base: "r10", disp: F.object });
+            readShaped(a, 64, get);
+            a.jmp(prefix);
+            a.label(get);
+            top();
+            a.lea("rdx", { base: "r10", disp: F.container });
+            a.lea("rcx", slot(64));
+            a.lea("r8", slot(96));
+            a.call("rt.getProperty");
+            a.label(prefix);
+            builder();
+            if (segmented) a.call("rt.jsonBuilderLength");
+            else a.load("rax", { base: "rcx", disp: 8 });
+            top();
+            a.store({ base: "r10", disp: F.mark }, "rax");
+            a.load("rax", { base: "r10", disp: F.emitted });
+            a.test("rax", "rax");
+            a.jcc("e", first);
+            appendLiteral("rt.str.comma");
+            a.label(first);
+            a.load("rax", slot(96));
+            a.cmp("rax", 4);
+            a.jcc("ne", visit);
+            builder();
+            a.load("rdx", slot(104));
+            a.call("rt.builderAppendQuoted");
+            appendLiteral("rt.json.colon");
+            a.jmp(visit);
+
+            a.label(finish);
+            a.load("rax", { base: "r10", disp: F.shape });
+            a.test("rax", "rax");
+            a.jcc("ne", closeObject);
+            appendLiteral("rt.json.closeArray");
+            a.jmp(pop);
+            a.label(closeObject);
+            appendLiteral("rt.json.closeObject");
+            a.label(pop);
+            top();
+            a.load("r11", { base: "r10", disp: F.object });
+            a.load("rax", { base: "r11", disp: O.flags });
+            a.load("r8", { base: "r10", disp: F.clearMask });
+            a.and("rax", "r8");
+            a.store({ base: "r11", disp: O.flags }, "rax");
+            a.load("rax", { base: "r10", disp: R.next });
+            a.store({ rip: "rt.gcRoots" }, "rax");
+            a.load("rax", { base: "r10", disp: F.parent });
+            a.load("r11", slot(48));
+            a.store({ base: "r11", disp: S.top }, "rax");
+            a.label(kept);
+            top();
+            a.test("r10", "r10");
+            a.jcc("e", success);
+            a.mov("rax", 1);
+            a.store({ base: "r10", disp: F.emitted }, "rax");
+            a.jmp(iterate);
+            a.label(omitted);
+            top();
+            a.mov("rax", 0);
+            a.test("r10", "r10");
+            a.jcc("e", result);
+            a.load("rax", { base: "r10", disp: F.shape });
+            a.test("rax", "rax");
+            a.jcc("ne", drop);
+            appendLiteral("rt.json.null");
+            a.jmp(kept);
+            a.label(drop);
+            builder();
+            a.load("rdx", { base: "r10", disp: F.mark });
+            if (segmented) a.call("rt.jsonBuilderRollback");
+            else a.store({ base: "rcx", disp: 8 }, "rdx");
+            a.jmp(iterate);
+            a.label(success);
+            a.mov("rax", 2);
+            a.label(result);
+            a.load("rcx", slot(40));
+            a.store({ base: "rcx" }, "rax");
+            a.shr("rax", 1);
+            a.store({ base: "rcx", disp: 8 }, "rax");
+        },
+    );
     // Appends the serialization of the value to the builder of the state record
     // (fifth argument: replacer, gap, indent, builder) and returns true, or
     // returns undefined and appends nothing when the value is omitted.
@@ -453,10 +805,7 @@ export function emitJsonStringify(b: RuntimeBuilder): void {
                 a.load("rax", { base: "r10", disp: n });
                 a.store(slot(264 + n), "rax");
             }
-            const builder = () => {
-                a.load("rcx", slot(56));
-                a.add("rcx", 48);
-            };
+            const { builder, appendLiteral } = output(a);
             // Only toJSON and a replacer observe the key: an array index (a Number)
             // becomes its string form just before one of them is called.
             const stringKey = () => {
@@ -471,26 +820,6 @@ export function emitJsonStringify(b: RuntimeBuilder): void {
                 a.lea("rax", slot(328));
                 a.store(slot(48), "rax");
                 a.label(ready);
-            };
-            const units: Record<string, number> = {
-                "rt.json.openArray": 91,
-                "rt.json.closeArray": 93,
-                "rt.json.openObject": 123,
-                "rt.json.closeObject": 125,
-                "rt.json.colon": 58,
-                "rt.str.comma": 44,
-                "rt.json.newline": 10,
-                "rt.json.space": 32,
-            };
-            const appendLiteral = (name: string) => {
-                builder();
-                if (units[name] !== undefined) {
-                    a.mov("rdx", units[name]!);
-                    a.call(append("AppendUnit"));
-                } else {
-                    a.lea("rdx", { rip: name });
-                    a.call(append("Append"));
-                }
             };
             const dispatch = a.unique("dispatch"),
                 checkToJson = a.unique("checkToJson");
@@ -596,9 +925,6 @@ export function emitJsonStringify(b: RuntimeBuilder): void {
             a.call("rt.toString");
             a.label(primitiveReady);
             const omitted = a.unique("omitted"),
-                nullValue = a.unique("nullValue"),
-                convert = a.unique("convert"),
-                quote = a.unique("quote"),
                 composite = a.unique("composite"),
                 array = a.unique("array"),
                 loop = a.unique("loop"),
@@ -611,62 +937,7 @@ export function emitJsonStringify(b: RuntimeBuilder): void {
             a.jcc("ne", notBigInt);
             a.call("rt.throwJsonBigInt");
             a.label(notBigInt);
-            a.cmp("rax", 1);
-            a.jcc("e", convert);
-            a.cmp("rax", 2);
-            a.jcc("e", convert);
-            a.cmp("rax", 4);
-            a.jcc("e", quote);
-            a.cmp("rax", 5);
-            a.jcc("e", composite);
-            a.cmp("rax", 3);
-            a.jcc("ne", omitted);
-            a.movsd("xmm0", slot(72));
-            a.ucomisd("xmm0", "xmm0");
-            a.jcc("p", nullValue);
-            for (const bits of [0x7ff0000000000000n, 0xfff0000000000000n]) {
-                a.mov("rax", bits);
-                a.movqToXmm("xmm1", "rax");
-                a.ucomisd("xmm0", "xmm1");
-                a.jcc("e", nullValue);
-            }
-            // An exact integer below 2^53 in magnitude: its digits go straight to the builder.
-            {
-                const general = a.unique("general");
-                a.cvttsd2si("rax", "xmm0");
-                a.cvtsi2sd("xmm1", "rax");
-                a.ucomisd("xmm0", "xmm1");
-                a.jcc("ne", general);
-                a.jcc("p", general);
-                a.mov("r10", 9007199254740992n);
-                a.cmp("rax", "r10");
-                a.jcc("ge", general);
-                a.neg("r10");
-                a.cmp("rax", "r10");
-                a.jcc("le", general);
-                builder();
-                a.mov("rdx", "rax");
-                a.call(append("AppendInteger"));
-                a.jmp(produced);
-                a.label(general);
-            }
-            // A primitive: its text goes to the builder.
-            a.label(convert);
-            a.lea("rcx", slot(80));
-            a.lea("rdx", slot(64));
-            a.call("rt.toString");
-            builder();
-            a.load("rdx", slot(88));
-            a.call(append("Append"));
-            a.jmp(produced);
-            a.label(quote);
-            builder();
-            a.load("rdx", slot(72));
-            a.call("rt.builderAppendQuoted");
-            a.jmp(produced);
-            a.label(nullValue);
-            appendLiteral("rt.json.null");
-            a.jmp(produced);
+            primitive(a, composite, produced, omitted);
             a.label(composite);
             a.load("r10", slot(72));
             a.load("rax", { base: "r10", disp: O.kind });
@@ -682,13 +953,10 @@ export function emitJsonStringify(b: RuntimeBuilder): void {
                 a.call("rt.throwStackOverflow");
                 a.label(fits);
             }
-            a.load("rax", { base: "r10", disp: O.flags });
-            a.and("rax", ObjectFlags.stringifying);
-            a.test("rax", "rax");
-            const enter = a.unique("enter");
-            a.jcc("e", enter);
-            a.call("rt.throwJsonCircular");
-            a.label(enter);
+            a.mov("rdx", "r10");
+            jsonCycleMask(a);
+            a.store(slot(240), "rax");
+            a.load("r10", slot(72));
             a.load("rax", { base: "r10", disp: O.flags });
             a.or("rax", ObjectFlags.stringifying);
             a.store({ base: "r10", disp: O.flags }, "rax");
@@ -830,7 +1098,7 @@ export function emitJsonStringify(b: RuntimeBuilder): void {
             a.label(noIndent);
             a.mov("rax", 0);
             a.store(slot(200), "rax");
-            a.store(slot(240), "rax");
+            a.store(slot(280), "rax");
             const iterate = a.unique("iterate"),
                 finish = a.unique("finish"),
                 objectKey = a.unique("objectKey"),
@@ -859,24 +1127,8 @@ export function emitJsonStringify(b: RuntimeBuilder): void {
             {
                 const generic = "rt.jsonStringifyValue.keyReady";
                 a.load("r10", slot(72));
-                a.load("rax", { base: "r10", disp: O.kind });
-                a.cmp("rax", 1);
-                a.jcc("ne", generic);
-                a.load("r11", { base: "r10", disp: O.elements });
-                a.test("r11", "r11");
-                a.jcc("e", generic);
-                a.load("rax", slot(200));
-                a.load("r9", { base: "r11", disp: E.capacity });
-                a.cmp("rax", "r9");
-                a.jcc("ae", generic);
-                a.shl("rax", 4);
-                a.add("rax", "r11");
-                a.load("r9", { base: "rax", disp: E.values });
-                a.cmp("r9", HoleTag);
-                a.jcc("e", generic);
-                a.store(slot(112), "r9");
-                a.load("r9", { base: "rax", disp: E.values + 8 });
-                a.store(slot(120), "r9");
+                a.load("rdx", slot(200));
+                readDense(a, 112, generic);
                 a.jmp("rt.jsonStringifyValue.memberRead");
             }
             a.label(objectKey);
@@ -899,19 +1151,9 @@ export function emitJsonStringify(b: RuntimeBuilder): void {
                 a.mov("rax", 4);
                 a.store(slot(96), "rax");
                 a.load("r10", slot(72));
-                a.load("rax", { base: "r10", disp: O.shape });
                 a.load("r11", slot(288));
-                a.cmp("rax", "r11");
-                a.jcc("ne", generic);
-                a.mov("rcx", "r10");
                 a.load("rdx", slot(200));
-                emitSlotAddress(a, "rcx", "rdx", "rax");
-                a.load("r10", { base: "rax" });
-                a.cmp("r10", CellTag);
-                a.jcc("e", generic);
-                a.store(slot(112), "r10");
-                a.load("r10", { base: "rax", disp: 8 });
-                a.store(slot(120), "r10");
+                readShaped(a, 112, generic);
                 a.jmp("rt.jsonStringifyValue.memberRead");
                 a.label(generic);
                 a.jmp("rt.jsonStringifyValue.keyReady");
@@ -976,7 +1218,7 @@ export function emitJsonStringify(b: RuntimeBuilder): void {
             if (segmented) a.call("rt.jsonBuilderLength");
             else a.load("rax", { base: "rcx", disp: 8 });
             a.store(slot(320), "rax");
-            a.load("rax", slot(240));
+            a.load("rax", slot(280));
             a.test("rax", "rax");
             a.jcc("e", notFirst);
             appendLiteral("rt.str.comma");
@@ -1038,14 +1280,14 @@ export function emitJsonStringify(b: RuntimeBuilder): void {
             a.jmp(next);
             a.label(kept);
             a.mov("rax", 1);
-            a.store(slot(240), "rax");
+            a.store(slot(280), "rax");
             a.label(next);
             a.load("rax", slot(200));
             a.add("rax", 1);
             a.store(slot(200), "rax");
             a.jmp(iterate);
             a.label(finish);
-            a.load("rax", slot(240));
+            a.load("rax", slot(280));
             a.test("rax", "rax");
             const noClosingLine = a.unique("noClosingLine");
             a.jcc("e", noClosingLine);
@@ -1078,7 +1320,8 @@ export function emitJsonStringify(b: RuntimeBuilder): void {
             a.store({ rip: "rt.cleanupHead" }, "rax");
             a.load("r10", slot(72));
             a.load("rax", { base: "r10", disp: O.flags });
-            a.and("rax", ~ObjectFlags.stringifying);
+            a.load("r8", slot(240));
+            a.and("rax", "r8");
             a.store({ base: "r10", disp: O.flags }, "rax");
             a.label(produced);
             a.load("rcx", slot(40));

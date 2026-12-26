@@ -4,20 +4,106 @@ import { runOnHost } from "./helpers/host.js";
 import { memoryDiagnosticFields as fields } from "../src/runtime/memory-diagnostics.js";
 import { runOracle } from "./helpers/oracle.js";
 import {
+    configureDiagnostics,
+    diagnostics,
     jsonBufferStrategies,
+    jsonRollbackSource,
     withJsonBuffers,
 } from "./helpers/json-buffers.js";
-import { requireHostTarget } from "../src/target.js";
 
 // Only the two x64 diagnostic targets expose private allocation counters.
 // Portable hosts still exercise the same serializers and exception paths.
-const target = requireHostTarget();
-const diagnostics = target === "win32-x64" || target === "linux-x64";
 const diagnosticTest = diagnostics ? test : test.skip;
-function configureDiagnostics(): void {
-    if (diagnostics) process.env.NONA_MEMORY_DIAGNOSTICS = "1";
-    else delete process.env.NONA_MEMORY_DIAGNOSTICS;
-}
+
+diagnosticTest(
+    "iterative JSON frames survive GC and release overflow storage on every exit",
+    () => {
+        const previous = process.env.NONA_MEMORY_DIAGNOSTICS;
+        configureDiagnostics();
+        const index = (name: (typeof fields)[number]) =>
+            fields.indexOf(name) * 2;
+        const source = `
+        ${jsonRollbackSource}
+        const snap = globalThis.__nonaMemoryDiagnostic;
+        const words = new Uint32Array(${fields.length * 2});
+        function at(i) { return words[i] + words[i+1]*4294967296; }
+        function reset() { if (snap) snap(words,1); }
+        function check(frames, growths, fallbacks) {
+            if (!snap) return;
+            snap(words,0);
+            if (at(${index("jsonFrames")}) !== frames ||
+                at(${index("jsonStackGrowths")}) !== growths ||
+                at(${index("jsonFallbacks")}) !== fallbacks)
+                throw new Error('unexpected traversal counts: ' + at(${index("jsonFrames")}) + ',' +
+                    at(${index("jsonStackGrowths")}) + ',' + at(${index("jsonFallbacks")}));
+            if (at(${index("jsonStackCurrent")}) || at(${index("builderCurrent")}))
+                throw new Error('retained JSON storage');
+        }
+        function encode(value, frames, growths, fallbacks) {
+            reset();
+            let result;
+            try { result = JSON.stringify(value); }
+            catch (e) { result = e === stop ? 'stop' : e.name; }
+            check(frames, growths, fallbacks);
+            console.log(result);
+        }
+        const stop = new Error('stop');
+        encode([[[[1]]]], 4, 0, 0);
+        encode([[[[[1]]]]], 5, 1, 0);
+        encode(rollbackValue(2036), 2, 0, 0);
+        encode(undefined, 0, 0, 0);
+        const child = {x:1};
+        const row = {left:child, right:child, late:undefined, tail:42};
+        const tree = [[[[[row]]]]];
+        encode(tree, 8, 1, 0);
+        row.late = tree;
+        encode(tree, 8, 1, 0);
+        row.late = 1n;
+        encode(tree, 8, 1, 1);
+        row.late = {toJSON(k) {
+            if (snap) {
+                snap(words,0);
+                if (!at(${index("jsonStackCurrent")}) || !at(${index("builderCurrent")}) ||
+                    at(${index("jsonFrames")}) !== 8 || at(${index("jsonFallbacks")}) !== 1)
+                    throw new Error('expected suspended traversal');
+            }
+            console.log(k);
+            throw stop;
+        }};
+        encode(tree, 8, 1, 1);
+        row.late = {toJSON(){return undefined}};
+        encode(tree, 8, 1, 1);
+        row.late = 7;
+        encode(tree, 8, 1, 0);
+        // Drop the only edge from the input to the active branch. Its
+        // remaining members must still be traced through overflow frames.
+        const hook = {toJSON() {
+            detached[0] = null;
+            if (snap) snap(words,3);
+            return 'ok';
+        }};
+        const detached = [[[[[{inner:{hook}, after:{s:'alive'.repeat(3)}}]]]]];
+        encode(detached, 8, 1, 1);
+    `;
+        try {
+            const expected = runOracle(source).stdout;
+            const requireSnapshot =
+                "if (!globalThis.__nonaMemoryDiagnostic) throw new Error('missing diagnostics');";
+            for (const growth of ["contiguous", "segmented"])
+                withJsonBuffers(growth, "adaptive", () => {
+                    const run = runOnHost(requireSnapshot + source, {
+                        gcStress: true,
+                    });
+                    assert.equal(run.status, 0, run.stderr);
+                    assert.equal(run.stdout, expected);
+                });
+        } finally {
+            if (previous === undefined)
+                delete process.env.NONA_MEMORY_DIAGNOSTICS;
+            else process.env.NONA_MEMORY_DIAGNOSTICS = previous;
+        }
+    },
+);
 
 diagnosticTest(
     "JSON buffer selectors produce independent runtime cache entries and measured savings",

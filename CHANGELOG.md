@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Serialize eligible nested JSON arrays and shaped objects iteratively, with
+  rooted traversal frames, cycle detection and member-local fallback for
+  observable lookups. Deep plain data can exceed the recursive serializer's
+  native stack limit, including direct UTF-8 output
+  ([#735](https://github.com/nona-friends/nona/issues/735)).
+
 - Preserve resizable buffer metadata, fixed and tracking view graphs, shared
   wrapper identity and transfer ordering in `structuredClone`. Respect getter-driven
   property deletion and replacement, reject proxies without invoking traps, and

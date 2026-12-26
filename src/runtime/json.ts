@@ -1,5 +1,6 @@
 import { RuntimeBuilder, slot, failIf, jsonBufferOptions } from "./abi.js";
 import { emitJsonBuilder, JsonBuilderLayout } from "./json-builder.js";
+import { initJsonStack, JsonStack, jsonStackOffset } from "./json-stack.js";
 import {
     jsonKeyCacheBytes,
     jsonValueCacheBytes,
@@ -849,6 +850,7 @@ export function emitJson(b: RuntimeBuilder): void {
     // returns a Uint8Array of the UTF-8 bytes of what JSON.stringify returns,
     // or undefined. A cleanup record owns all temporary buffers until completion,
     // including exceptions from reentrant user callbacks.
+    const stack = 216 + jsonStackOffset;
     for (const [name, utf8] of [
         ["rt.JSON.stringify.fn.code", false],
         ["rt.jsonStringifyBytes.code", true],
@@ -856,7 +858,7 @@ export function emitJson(b: RuntimeBuilder): void {
         rootedFn(
             b,
             name,
-            248,
+            stack + JsonStack.size,
             [
                 { kind: "output", register: "rcx" },
                 { kind: "range", register: "r8", count: "rdx" },
@@ -873,8 +875,9 @@ export function emitJson(b: RuntimeBuilder): void {
                     offset += 8
                 )
                     a.store(slot(offset), "rax");
-                // cleanupHead records with a null object own a JSON builder at +16.
+                // The owner covers both the builder and the traversal blocks.
                 a.store(slot(224), "rax");
+                initJsonStack(a, stack);
                 a.lea("rax", slot(160));
                 a.store(slot(232), "rax");
                 a.load("rax", { rip: "rt.cleanupHead" });
@@ -988,8 +991,23 @@ export function emitJson(b: RuntimeBuilder): void {
                 a.load("rcx", slot(40));
                 a.lea("rdx", slot(64));
                 a.lea("r8", slot(96));
+                const generic = a.unique("generic"),
+                    serialized = a.unique("serialized");
+                // Only null/undefined replacers and an empty normalized gap.
+                a.load("rax", slot(112));
+                a.cmp("rax", 1);
+                a.jcc("a", generic);
+                a.load("rax", slot(136));
+                a.load("rax", { base: "rax" });
+                a.test("rax", "rax");
+                a.jcc("ne", generic);
+                a.lea("r9", slot(stack));
+                a.call("rt.jsonStringifyIterative");
+                a.jmp(serialized);
+                a.label(generic);
                 a.lea("r9", slot(80));
                 a.call("rt.jsonStringifyValue");
+                a.label(serialized);
                 const omitted = a.unique("omitted");
                 a.load("rcx", slot(40));
                 a.load("rax", { base: "rcx" });
@@ -1007,6 +1025,8 @@ export function emitJson(b: RuntimeBuilder): void {
                           : "rt.builderFinish",
                 );
                 a.label(omitted);
+                a.lea("rcx", slot(stack));
+                a.call("rt.jsonStackDispose");
                 a.lea("rcx", slot(160));
                 a.call("rt.jsonBuilderDispose");
                 a.load("rax", slot(216));

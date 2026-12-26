@@ -16,7 +16,7 @@ env:
     BEFORE_SHA: ef9583026ca2e8d3a7711ebc92959e4f84ad934b
 jobs:
     comparison:
-        if: github.event_name == 'workflow_dispatch' || contains(github.head_ref, 'issue-718')
+        if: (github.event_name == 'workflow_dispatch' && !contains(github.ref_name, 'issue-735')) || contains(github.head_ref, 'issue-718')
         runs-on: ubuntu-24.04
         timeout-minutes: 180
         defaults:
@@ -84,7 +84,7 @@ jobs:
                   if-no-files-found: error
     regressions:
         # Benchmark failures must not suppress independent correctness evidence.
-        if: github.event_name == 'workflow_dispatch' || contains(github.head_ref, 'issue-718')
+        if: github.event_name == 'workflow_dispatch' || contains(github.head_ref, 'issue-718') || contains(github.head_ref, 'issue-735')
         runs-on: ${{ matrix.os }}
         timeout-minutes: 120
         strategy:
@@ -136,5 +136,72 @@ jobs:
               with:
                   name: json-regressions-${{ matrix.os }}-${{ github.event.pull_request.head.sha || github.sha }}-${{ github.run_attempt }}
                   path: work/json-regressions/
+                  retention-days: 90
+                  if-no-files-found: error
+    traversal-comparison:
+        if: contains(github.head_ref || github.ref_name, 'issue-735')
+        runs-on: ubuntu-24.04
+        timeout-minutes: 90
+        env:
+            TRAVERSAL_BEFORE_SHA: 4fdcedcce9a754920ad0d3e57cdf78fd38fe359e
+        defaults:
+            run:
+                shell: bash
+        steps:
+            - uses: actions/checkout@v4
+              with:
+                  ref: ${{ github.event.pull_request.head.sha || github.sha }}
+                  persist-credentials: false
+            - uses: actions/setup-node@v4
+              with:
+                  node-version: ${{ env.NODE_VERSION }}
+                  cache: npm
+            - name: Retain exact workflow and runner context
+              run: |
+                  test '${{ runner.environment }}' = github-hosted
+                  test "$(uname -m)" = x86_64
+                  mkdir -p work/json-traversal-evidence
+                  cp "$GITHUB_EVENT_PATH" work/json-traversal-evidence/event.json
+                  cp .github/workflows/json-memory.yml work/json-traversal-evidence/workflow.yml
+                  uname -a > work/json-traversal-evidence/machine.txt
+                  cat /etc/os-release >> work/json-traversal-evidence/machine.txt
+                  lscpu >> work/json-traversal-evidence/machine.txt
+                  /usr/bin/time --version >> work/json-traversal-evidence/machine.txt
+            - name: Verify implementation PR metadata
+              if: github.event_name == 'pull_request'
+              run: |
+                  node --input-type=module -e '
+                    import assert from "node:assert/strict";
+                    import { readFileSync } from "node:fs";
+                    const { pull_request: pr } = JSON.parse(readFileSync(process.env.GITHUB_EVENT_PATH));
+                    const labels = pr.labels.map(l => l.name);
+                    for (const label of ["enhancement", "complex", "full-ci", "gc-stress"]) assert(labels.includes(label), label);
+                    assert(!labels.includes("bug") && !labels.includes("documentation"));
+                    assert.equal(pr.milestone?.title, "v0.40.0");'
+            - uses: actions/checkout@v4
+              with:
+                  ref: ${{ env.TRAVERSAL_BEFORE_SHA }}
+                  path: work/json-traversal-before
+                  persist-credentials: false
+            - name: Build both compilers sequentially
+              run: |
+                  set -o pipefail
+                  npm ci 2>&1 | tee work/json-traversal-evidence/after-install.log
+                  npm run build 2>&1 | tee work/json-traversal-evidence/after-build.log
+                  npm ci --prefix work/json-traversal-before 2>&1 | tee work/json-traversal-evidence/before-install.log
+                  (cd work/json-traversal-before && npm run build) 2>&1 | tee work/json-traversal-evidence/before-build.log
+            - name: Compare verified timings, storage and depth limits
+              run: |
+                  set -o pipefail
+                  node bench/json-traversal.mjs --before work/json-traversal-before --out work/json-traversal-evidence/results 2>&1 | tee work/json-traversal-evidence/comparison.log
+                  echo 'See summary.json and samples.jsonl in the traversal evidence artifact.' >> "$GITHUB_STEP_SUMMARY"
+            - uses: actions/upload-artifact@v4
+              if: always()
+              with:
+                  name: json-traversal-linux-${{ github.event.pull_request.head.sha || github.sha }}-${{ github.run_attempt }}
+                  path: |
+                      work/json-traversal-evidence/
+                      !work/json-traversal-evidence/results/cache/
+                      !work/json-traversal-evidence/results/*.bin
                   retention-days: 90
                   if-no-files-found: error
