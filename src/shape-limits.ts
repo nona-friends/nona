@@ -6,6 +6,8 @@
  */
 /** Most inline slots an object gets. */
 export const maxInlineCapacity = 64;
+/** Process-wide shape creation threshold. */
+export const maxShapes = 1 << 20;
 /**
  * Array literals of up to this many table slots keep the table inside the
  * array's own cell, right after the header (rt.newArrayLiteral): the table

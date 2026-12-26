@@ -114,10 +114,10 @@ only marks their keys.
 - `rt.newShapedObject` (object literals and constructor instances) takes an
   uncleared cell (`rt.allocRaw`) and writes every header field and inline
   slot itself.
-- Every constructor has its own root (`FunctionLayout.instanceShape`). When an
-  instance outgrows the inline slots, the root gets a successor with as many
-  slots as that instance now has properties, and later instances start from
-  it.
+- By default each constructor gets a private root (`FunctionLayout.instanceShape`).
+  The first overflow installs a successor with one more inline slot, up to 64.
+  Later instances start from that successor. Existing objects keep their
+  original layout, including the slot offsets used by property caches.
 - A `new C(...)` site has a record (`NewCacheLayout`): the constructor and
   the node of its own `prototype` data property at the shape epoch.
   `rt.newInstanceCached` then creates the instance from the constructor's
@@ -127,7 +127,38 @@ only marks their keys.
   checked first). The record also names the TypeError message of a callee
   that is not a constructor (`f is not a constructor`, #504), thrown on a
   miss.
-- A shape has at most 128 properties; a program has at most 2^20 shapes.
+- A shape has at most 128 properties. By default new transitions stop at
+  2^20 shapes process-wide. Root allocations count toward that threshold
+  but can still proceed after it.
+
+### Experimental constructor capacity
+
+With `NONA_CONSTRUCTOR_CAPACITY=repeated` at compile time, two distinct
+instances must overflow the same root for it to grow. Only the first backing
+allocation counts. The second overflow must occur before the fifth subsequent
+allocation from that root. This also covers properties added after construction.
+Both cached and generic constructors age the window in `rt.shapeConstructorRoot`.
+The countdown uses the otherwise unused sibling word on roots. Successors
+start with a fresh window. Literal roots never participate. This trades
+additional backing allocations during sustained growth for less unused space
+after isolated outliers.
+
+In this mode `rt.shapeCount` charges every process-lifetime root and transition.
+At 1,048,511 shapes, new constructors use dictionaries, existing roots stop
+promoting and missing transitions take the usual dictionary fallback.
+Existing transitions remain usable. Allowing all 65 shared literal roots
+even after that threshold bounds the process at 2^20 records of 96 bytes.
+Each retained transition table has an 8-byte header and fewer than eight
+16-byte entries per child (round four times the child count up to a power
+of two). Each child belongs to one parent. Even charging one header per
+child gives a conservative **232 MiB** bound for retained records and tables
+combined. This excludes temporary overlap during table replacement, allocator
+overhead and separately collected key strings. Sampling adds zero bytes.
+The [capacity tests](../tests/constructor-capacity.test.ts) lower the threshold
+with `NONA_CONSTRUCTOR_SHAPE_LIMIT` to exercise exhaustion.
+The [capacity comparison](constructor-capacity.md) defines the space and
+throughput requirements for changing the default. Repeat it if the shared
+shape layout changes.
 
 ## Leaving shaped mode
 

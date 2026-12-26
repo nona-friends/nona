@@ -68,6 +68,29 @@ interior-pointer lookup reject addresses in mappings that no longer belong to
 the heap. [Allocator tests](../tests/gc.test.ts) cover the live, retired and
 current-chunk cases across a collection and the next allocation.
 
+## Private constructor diagnostics
+
+The [constructor capacity benchmark](../bench/README.md#constructor-capacity)
+uses mode 4 of the private memory hook on Windows and Linux x64. It runs a
+normal full collection. On first mark the collector counts each shaped object
+with a private constructor root and charges its current value list once to
+its owner. The caller keeps the destination view rooted across this collection.
+The object and list sizes follow the allocator's chunk classes, including
+headers. A materialized dictionary no longer has a shape and leaves this
+census. Its previous allocations remain in the cumulative counters.
+
+The generic and cached constructor paths both enter `rt.newShapedObject`.
+Diagnostic builds record allocation traffic there and at list creation in
+`rt.shapeAddProperty`. Only installing a successor in `rt.shapeGrowRoot`
+counts as a promotion. The mode 4 histogram and counters have a
+[separate layout](../src/runtime/constructor-diagnostics.ts) from the JSON
+snapshots. [Accounting tests](../tests/constructor-capacity.test.ts) cover
+sharing, overflow, collection, class rounding and transition table replacement.
+The [capacity comparison](constructor-capacity.md) combines managed cell
+deltas with final process-wide shape and table sizes. This keeps warm-up
+metadata in the cost even after the warm-up instances die. Peak RSS comes
+from separate runs with both diagnostics disabled.
+
 ## Private JSON memory diagnostics
 
 The [JSON attribution protocol](../bench/README.md#json-memory-attribution-718-opt-in)
