@@ -259,8 +259,9 @@ report; both production search implementations contribute to `search`.
 
 Every diagnostic statement in the runtime template has `@@DIAGNOSTICS` markers.
 `vmCore` strips these regions for ordinary compiler validation and native
-preludes; no environment variable or runtime branch enables them. Only the
-explicit `regexpVmDiagnosticSource` export retains them. Tests assert this
+preludes; no environment variable or runtime branch enables them. The explicit
+`regexpVmDiagnosticSource` and `regexpVmDiagnosticPrelude` exports retain them.
+Tests assert this
 exclusion and compare ordinary, diagnostic and Node results, including native
 GC-stress execution. This is a bench/test contract, not a public RegExp API.
 

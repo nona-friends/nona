@@ -1,5 +1,9 @@
 # Benchmarks
 
+[`regexp-cache/`](regexp-cache/README.md) compares the 256-pair clear-all
+policy with protection for up to 16 reused pairs. The [#744 investigation](regexp-cache/investigation.md)
+records the decision criteria, synthetic results and hosted evidence status.
+
 [`regexp-capture/`](regexp-capture/README.md) provides the opt-in hosted Linux x64
 capture-cost profile for #713: pinned baseline/candidate/Node comparisons, the
 unchanged log-scan loop, isolated diagnostic phases and native allocation counts.

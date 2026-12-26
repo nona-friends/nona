@@ -84,8 +84,16 @@ the current candidate retains public match arrays and generic exec handling.
 Repeated patterns use the original source string as a key. Each pattern has
 a private null-prototype table keyed by the exact flags, including the empty
 string. The compiler counts **pattern and flags pairs** toward the limit of
-256, even when multiple variants share the same source. On the next miss
-after reaching the limit it discards all entries before inserting a new pair.
+256, even when multiple variants share the same source. The default policy
+discards all entries on the next successful miss at capacity. A syntax
+error leaves the cache and its shortcuts intact.
+
+The [benchmark alternative](../bench/regexp-cache/README.md) retains up to
+16 reused pairs within that same limit. Both policies check the most recent
+pair before looking in the map. The global match shortcut relies on the VM
+keeping its compiled expression and the protocol's `collectPattern` in sync.
+Evicting the exact `g` pair invalidates both, even if another flags variant
+of the same source survives.
 
 The intrinsic global match loop checks the receiver with the captured
 `RegExp.prototype.global` getter after excluding `RegExp.prototype` itself.

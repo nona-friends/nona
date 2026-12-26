@@ -307,14 +307,16 @@ const bottlenecks = variants.map((v) => {
     const prefix = v.name + "/diagnostics/production/exclusiveMs/";
     const phase = (name) => summary[prefix + name]?.median || 0;
     const groups = {
-        compile: phase("compile"),
-        prepare: phase("prepare"),
+        compile: phase("compile") + phase("compileUncached"),
+        prepare: phase("prepare") + phase("assemble"),
         search:
             phase("search") + phase("prefixSearch") + phase("firstUnitSearch"),
-        matching: phase("run") + phase("digitRun"),
+        matching: phase("execute") + phase("run") + phase("digitRun"),
         copying: phase("captureCopy"),
         substrings: phase("substring"),
-        materialization: phase("exec") + phase("indices"),
+        materialization:
+            phase("exec") + phase("resultMaterialization") + phase("indices"),
+        nativeDigitExec: phase("nativeDigitExec"),
     };
     const largest = Object.entries(groups).sort((a, b) => b[1] - a[1])[0];
     return `${v.name}: largest diagnostic exclusive phase is **${largest[0]}** (${largest[1].toFixed(3)} ms). Instrumentation overhead prevents treating this as an uninstrumented percentage. Phase medians: ${JSON.stringify(groups)}.`;

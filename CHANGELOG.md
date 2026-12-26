@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Instrument RegExp compile-cache hits, misses, recompilations, clears and
+  resident pairs in diagnostic builds. Add deterministic boundary workloads,
+  hosted fixture comparisons and retained-memory probes for the 256-pair
+  cache. Keep clear-all in production and isolate protected eviction in the
+  [benchmark](bench/regexp-cache/investigation.md)
+  ([#744](https://github.com/nona-friends/nona/issues/744)).
+
 - Preserve resizable buffer metadata, fixed and tracking view graphs, shared
   wrapper identity and transfer ordering in `structuredClone`. Respect getter-driven
   property deletion and replacement, reject proxies without invoking traps, and

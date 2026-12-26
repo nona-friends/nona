@@ -19,10 +19,21 @@
   // This entire region and every call site are removed by vmCore in ordinary builds.
   // Timings are exclusive: nested phases are subtracted from their parent.
   var diagnosticCounts,diagnosticTimes,diagnosticCalls,diagnosticStack=[],diagnosticMode='production';
+  // Successful pairs seen during the lifetime of this diagnostic core.
+  // The history holds source/flags independently of compiled trees and programs.
+  var diagnosticHistory=new Map();
   function diagnosticReset(){
     diagnosticCounts={candidatePositions:0,prefixSearches:0,firstUnitSearches:0,captureCopies:0,captureBounds:0,substrings:0,substringUnits:0,publicResults:0,indexPairs:0,
-      digitSearches:0,digitHits:0,captureBuffersSaved:0,pikeEligible:0,pikeIneligible:0,pikeEntries:0,pikeSwitches:0,switchBacktracks:0,pikeActiveSamples:0,pikeActiveTotal:0,pikeActivePeak:0,pikeRegisterCopies:0,pikeRegisterSlots:0};
+      digitSearches:0,digitHits:0,captureBuffersSaved:0,pikeEligible:0,pikeIneligible:0,pikeEntries:0,pikeSwitches:0,switchBacktracks:0,pikeActiveSamples:0,pikeActiveTotal:0,pikeActivePeak:0,pikeRegisterCopies:0,pikeRegisterSlots:0,
+      lastPatternHits:0,mapHits:0,cacheMisses:0,firstCompilations:0,recompilations:0,failedCompilations:0,cacheClears:0,cacheEvictions:0,
+      residentPairs:cacheEntries,peakResidentPairs:cacheEntries,verifiedGlobalBypasses:0};
     diagnosticTimes={};diagnosticCalls={}
+  }
+  function diagnosticCompiled(pattern,flags){
+    var seen=diagnosticHistory.get(pattern);
+    if(seen===undefined){seen=objectCreate(null);diagnosticHistory.set(pattern,seen)}
+    if(seen[flags]===true)diagnosticCounts.recompilations++;
+    else{seen[flags]=true;diagnosticCounts.firstCompilations++}
   }
   function diagnosticEnter(name){var frame={name:name,start:performance.now(),child:0};append(diagnosticStack,frame);return frame}
   function diagnosticLeave(frame){
@@ -41,7 +52,6 @@
     for(var at=start;at<subject.length;at++)if(safeIndexOf.call(units,subject[at])>=0)return at;
     return -1
   }
-  diagnosticReset();
   /*}@@DIAGNOSTICS*/
   // CreateDataProperty at the end: natively in Nona (captured below as
   // __nonaRegexpVm.append), through a reused descriptor elsewhere.
@@ -320,6 +330,7 @@
   // avoids copying a new key when a loop alternates large expressions.
   // Count pairs, not distinct patterns, for the original 256-entry bound.
   var compileCache=new Map(),cacheEntries=0;
+  /*@@DIAGNOSTICS{*/diagnosticReset();/*}@@DIAGNOSTICS*/
   var recentGlobal=null;
   // The last pattern compiled: a loop that executes one expression (every
   // global match does) skips building the key and the Map lookup.
@@ -327,16 +338,21 @@
   // Unicode mode is the u flag or the v flag (unicodeSets).
   function isUnicode(flags){return indexOf(flags,'u')>=0||indexOf(flags,'v')>=0}
   function compile(pattern,flags){
-    if(pattern===lastPattern&&flags===lastFlags)return lastCompiled;
+    if(pattern===lastPattern&&flags===lastFlags){/*@@DIAGNOSTICS{*/diagnosticCounts.lastPatternHits++;/*}@@DIAGNOSTICS*/return lastCompiled}
     var bucket=compileCache.get(pattern),compiled=bucket===undefined?undefined:bucket[flags];
+    /*@@DIAGNOSTICS{*/if(compiled!==undefined)diagnosticCounts.mapHits++;/*}@@DIAGNOSTICS*/
     if(compiled===undefined){
+      /*@@DIAGNOSTICS{*/diagnosticCounts.cacheMisses++;try{/*}@@DIAGNOSTICS*/
       compiled=compileUncached(pattern,flags);
+      /*@@DIAGNOSTICS{*/}catch(error){diagnosticCounts.failedCompilations++;throw error}diagnosticCompiled(pattern,flags);/*}@@DIAGNOSTICS*/
       if(cacheEntries>=256){
+        /*@@DIAGNOSTICS{*/diagnosticCounts.cacheClears++;diagnosticCounts.cacheEvictions+=cacheEntries;/*}@@DIAGNOSTICS*/
         compileCache.clear();cacheEntries=0;bucket=undefined;recentGlobal=null;
         if(intrinsic)intrinsic.collectPattern=undefined
       }
       if(bucket===undefined){bucket=objectCreate(null);compileCache.set(pattern,bucket)}
       bucket[flags]=compiled;cacheEntries++
+      /*@@DIAGNOSTICS{*/;diagnosticCounts.residentPairs=cacheEntries;if(cacheEntries>diagnosticCounts.peakResidentPairs)diagnosticCounts.peakResidentPairs=cacheEntries;/*}@@DIAGNOSTICS*/
     }
     lastPattern=pattern;lastFlags=flags;lastCompiled=compiled;
     return compiled
@@ -2015,10 +2031,12 @@
         count&=63
       }
     }
+    /*@@DIAGNOSTICS{*/var resultFrame=diagnosticEnter('resultMaterialization');try{/*}@@DIAGNOSTICS*/
     for(var j=0;j<count;j++){
       var offset=slot+34+j*2;
       nativeAppend(result,slice(input,bytes[offset],bytes[offset+1]))
     }
+    /*@@DIAGNOSTICS{*/}finally{diagnosticLeave(resultFrame)}/*}@@DIAGNOSTICS*/
     return true
   }
   // The global match loop of String.prototype.match (#389):
@@ -2030,6 +2048,7 @@
   // [Symbol.match] read (an overridden flags getter) or have d: the
   // caller then runs the generic loop.
   function matchStrings(re,subject,start,sticky,pattern,flags,unicodeMode,verified){
+    /*@@DIAGNOSTICS{*/if(verified&&recentGlobal!==null)diagnosticCounts.verifiedGlobalBypasses++;/*}@@DIAGNOSTICS*/
     var compiled=verified&&recentGlobal!==null?recentGlobal:compile(pattern,flags);
     // The intrinsic flags belong to the compiled pattern. The mode read
     // through the public flags getter must still agree on every call.
@@ -2067,7 +2086,9 @@
             var offset=slot+34+result.length*2;
             cache.bytes[offset]=begin;cache.bytes[offset+1]=end
           }
+          /*@@DIAGNOSTICS{*/var resultFrame=diagnosticEnter('resultMaterialization');try{/*}@@DIAGNOSTICS*/
           append(result,slice(subject,begin,end));
+          /*@@DIAGNOSTICS{*/}finally{diagnosticLeave(resultFrame)}/*}@@DIAGNOSTICS*/
           at=end;
           if(end===begin){
             if(unicodeMode&&end+1<length){
@@ -2262,7 +2283,9 @@
     var fast=usesDigitCapture(compiled);
     if(fast&&nativeDigitExec!==null&&!compiled.hasIndices&&compiled.names.length===0){
       var digitShape=compiled.digitCapture;
+      /*@@DIAGNOSTICS{*/var nativeFrame=diagnosticEnter('nativeDigitExec');try{/*}@@DIAGNOSTICS*/
       var nativeResult=nativeDigitExec(subject,start,sticky,digitShape.prefix,digitShape.suffix,re,compiled.updatesLastIndex,testOnly);
+      /*@@DIAGNOSTICS{*/}finally{diagnosticLeave(nativeFrame)}/*}@@DIAGNOSTICS*/
       if(nativeResult!==undefined)return nativeResult
     }
     var matched=fast?digitCaptureSearch(compiled.digitCapture,subject,start,sticky):execute(compiled,subject,start,sticky);
@@ -2274,7 +2297,7 @@
     // Only an internal builtin test can request the receiver as a private
     // success marker. The caller converts it to true before returning.
     if(testOnly)return re;
-    /*@@DIAGNOSTICS{*/diagnosticCounts.publicResults++;/*}@@DIAGNOSTICS*/
+    /*@@DIAGNOSTICS{*/diagnosticCounts.publicResults++;var resultFrame=diagnosticEnter('resultMaterialization');try{/*}@@DIAGNOSTICS*/
     var result=[slice(subject,matched.start,matched.end)],captures=matched.captures;
     // The captures go at the end of the fresh array: CreateDataProperty
     // natively, without a descriptor per element.
@@ -2305,6 +2328,7 @@
     // The d flag: the core adds indices, so programs without the engine do not carry the code.
     indices(result,compiled,matched);
     return result
+    /*@@DIAGNOSTICS{*/}finally{diagnosticLeave(resultFrame)}/*}@@DIAGNOSTICS*/
   }
   /*@@DIAGNOSTICS{*/
   // A deliberately narrow benchmark experiment, never linked into production.
@@ -2343,10 +2367,20 @@
       return pikeSearch(compiled,pike,start,sticky)
     }finally{input=undefined;current=null}
   }
-  compile=diagnosticWrap(compile,'compile');prepare=diagnosticWrap(prepare,'prepare');
+  compile=diagnosticWrap(compile,'compile');compileUncached=diagnosticWrap(compileUncached,'compileUncached');
+  prepare=diagnosticWrap(prepare,'prepare');assemble=diagnosticWrap(assemble,'assemble');
+  execute=diagnosticWrap(execute,'execute');matchStrings=diagnosticWrap(matchStrings,'matchStrings');
   search=diagnosticWrap(search,'search');run=diagnosticWrap(run,'run');
   digitCaptureSearch=diagnosticWrap(digitCaptureSearch,'search');
-  exec=diagnosticWrap(exec,'exec');indices=diagnosticWrap(indices,'indices');slice=diagnosticWrap(slice,'substring');
+  exec=diagnosticWrap(exec,'exec');indices=diagnosticWrap(indices,'indices');
+  // Count all slices, but time only result strings separately. Parsing and
+  // matching (including case folding and backreferences) keep their slice time.
+  var diagnosticSlice=slice;
+  slice=function(string,start,end){
+    var parent=diagnosticStack[diagnosticStack.length-1];
+    if(!parent||parent.name!=='resultMaterialization')return diagnosticSlice(string,start,end);
+    var frame=diagnosticEnter('substring');try{return diagnosticSlice(string,start,end)}finally{diagnosticLeave(frame)}
+  };
   pikeCompile=diagnosticWrap(pikeCompile,'pikeCompile');pikeSearch=diagnosticWrap(pikeSearch,'pikeSearch');
   /*}@@DIAGNOSTICS*/
   // setBacktrackBudget is for tests: 0 switches to the Pike VM at the first backtrack.
