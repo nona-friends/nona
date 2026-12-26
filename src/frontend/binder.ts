@@ -1,3 +1,4 @@
+import { moduleExportResolver } from "./module-exports.js";
 import { strictReserved } from "./parser.js";
 import { CompileError } from "../diagnostics.js";
 import {
@@ -11,10 +12,13 @@ import type {
     BoundFunction,
     BoundProgram,
     BoundModule,
+    LocalModuleBinding,
 } from "./bound.js";
 import type { ModuleRecord } from "./modules.js";
 import { knownFunctionTracker } from "./known-functions.js";
 import { boundNames, collectDeclarations } from "./declarations.js";
+import { computedSyntax, type FrontendCache } from "./parse-cache.js";
+import { reuseModuleBinding, bindingMetadata } from "./binding-cache.js";
 
 /** A with statement's object environment: its hidden binding holds the object. */
 class WithScope extends Map<string, Binding> {
@@ -35,6 +39,16 @@ class EvalScope extends WithScope {
 export function bind(
     ast: A.Program,
     moduleRecords?: ModuleRecord[],
+    cache?: FrontendCache,
+): BoundProgram {
+    return bindProgram(ast, moduleRecords, cache);
+}
+
+function bindProgram(
+    ast: A.Program,
+    moduleRecords?: ModuleRecord[],
+    cache?: FrontendCache,
+    externalNames?: Map<string, Binding>,
 ): BoundProgram {
     const globals: StorageBinding[] = [],
         mainLocals: StorageBinding[] = [],
@@ -56,6 +70,9 @@ export function bind(
         annexBFunctions = new Map<A.Node, Binding>();
     const known = knownFunctionTracker(functionNodes),
         written = known.written;
+    if (externalNames)
+        for (const [name, binding] of externalNames)
+            globalNames.set(name, binding);
     const fail = (node: A.Node, message: string): never => {
         throw new CompileError([
             { code: "E_BIND", message, file: "", span: node.span },
@@ -1447,9 +1464,68 @@ export function bind(
         statements(body, 0);
     };
     if (!moduleRecords) {
-        analyze(ast.body, null, ast);
+        const names = externalNames ? new Map<string, Binding>() : undefined;
+        const imports: LocalModuleBinding["imports"] = [];
+        if (names) {
+            currentModule = 0;
+            for (const statement of ast.body) {
+                if (statement.kind === "Import")
+                    for (const specifier of statement.specifiers) {
+                        if (names.has(specifier.local.name))
+                            fail(specifier.local, "Duplicate import binding");
+                        if (
+                            specifier.local.name === "eval" ||
+                            specifier.local.name === "arguments"
+                        )
+                            fail(specifier.local, "Restricted import binding");
+                        const binding: StorageBinding = {
+                            kind: "global",
+                            name: specifier.local.name,
+                            index: -1,
+                            owner: -1,
+                            module: true,
+                            mutable: false,
+                            silentImmutable: false,
+                        };
+                        names.set(binding.name, binding);
+                        importPlaceholders.add(binding);
+                        bindings.set(specifier.local, binding);
+                        imports.push({
+                            binding,
+                            source: statement.source,
+                            imported:
+                                specifier.kind === "namespace"
+                                    ? null
+                                    : specifier.kind === "default"
+                                      ? "default"
+                                      : specifier.imported!,
+                            node: specifier.local,
+                        });
+                    }
+                if (
+                    statement.kind === "Export" &&
+                    statement.defaultExpression
+                ) {
+                    const binding: StorageBinding = {
+                        kind: "global",
+                        name: "*default*",
+                        index: globals.length,
+                        owner: -1,
+                        module: true,
+                        lexical: true,
+                        mutable: false,
+                    };
+                    globals.push(binding);
+                    names.set("*default*", binding);
+                    bindings.set(statement.defaultId!, binding);
+                }
+            }
+        }
+        analyze(ast.body, null, ast, [], names);
+        const dflt = names?.get("*default*");
+        if (dflt) lexicalScopes.get(ast)!.push(dflt as StorageBinding);
         known.mark();
-        return {
+        const result = {
             ast,
             globals,
             mainLocals,
@@ -1462,6 +1538,14 @@ export function bind(
             scopeFunctions,
             annexBFunctions,
         };
+        if (names)
+            return Object.assign(result, {
+                names,
+                imports,
+                externals: externalNames!,
+                computed: computedSyntax(ast),
+            });
+        return result;
     }
     // Module graph: an optional classic script prelude binds first, in the global scope.
     analyze(ast.body, null, ast);
@@ -1496,200 +1580,109 @@ export function bind(
         getters: [],
     }));
     const mainLexicals: StorageBinding[] = [...scriptLexicals];
+    // Keep the classic binder's allocation order: all namespaces/meta, all
+    // default-expression slots, then each module's declarations in graph order.
+    const defaults = moduleRecords.map((record) =>
+        record.ast.body.some((s) => s.kind === "Export" && s.defaultExpression)
+            ? hidden("*default*")
+            : undefined,
+    );
+    const scriptNames = new Map(
+        [...globalNames].map(([name, b]) => [name, { ...b }]),
+    );
+    const localIdentities: string[] = [];
     for (const record of moduleRecords) {
-        const names = moduleNames[record.index]!;
-        for (const statement of record.ast.body) {
-            if (statement.kind === "Import")
-                for (const specifier of statement.specifiers) {
-                    if (names.has(specifier.local.name))
-                        fail(specifier.local, "Duplicate import binding");
-                    if (
-                        specifier.local.name === "eval" ||
-                        specifier.local.name === "arguments"
-                    )
-                        fail(specifier.local, "Restricted import binding");
-                    const binding: StorageBinding = {
-                        kind: "global",
-                        name: specifier.local.name,
-                        index: -1,
-                        owner: -1,
-                        module: true,
-                        mutable: false,
-                        silentImmutable: false,
-                    };
-                    names.set(binding.name, binding);
-                    importPlaceholders.add(binding);
-                    bindings.set(specifier.local, binding);
-                    placeholders.push({
-                        binding,
-                        owner: record.index,
-                        from: record.requests.get(statement.source)!,
-                        imported:
-                            specifier.kind === "namespace"
-                                ? null
-                                : specifier.kind === "default"
-                                  ? "default"
-                                  : specifier.imported!,
-                        node: specifier.local,
-                    });
-                }
-            if (statement.kind === "Export" && statement.defaultExpression) {
-                const binding: StorageBinding = {
-                    kind: "global",
-                    name: "*default*",
-                    index: globals.length,
-                    owner: -1,
-                    module: true,
-                    lexical: true,
-                    mutable: false,
-                };
-                globals.push(binding);
-                names.set("*default*", binding);
-                bindings.set(statement.defaultId!, binding);
+        let local: LocalModuleBinding;
+        try {
+            const result = reuseModuleBinding(
+                record,
+                scriptNames,
+                cache,
+                (externals) =>
+                    bindProgram(
+                        record.ast,
+                        undefined,
+                        undefined,
+                        externals,
+                    ) as LocalModuleBinding,
+            );
+            local = result.local;
+            localIdentities.push(result.identity);
+        } catch (error) {
+            if (!(error instanceof CompileError)) throw error;
+            throw new CompileError(
+                error.diagnostics.map((d) => ({
+                    ...d,
+                    file: d.file || record.path,
+                })),
+            );
+        }
+        record.ast = local.ast;
+        const replacements = new Map<Binding, Binding>();
+        for (const [name, b] of local.externals) {
+            const target = globalNames.get(name)!;
+            if (
+                b.kind !== "globalProperty" &&
+                target.kind !== "globalProperty" &&
+                b.assigned
+            )
+                target.assigned = true;
+            replacements.set(b, target);
+        }
+        const functionOffset = functions.length,
+            mainOffset = mainLocals.length;
+        for (const b of local.globals) {
+            if (defaults[record.index] && b === local.names.get("*default*")) {
+                const target = defaults[record.index]!;
+                Object.assign(target, b, { index: target.index });
+                replacements.set(b, target);
+            } else {
+                b.index = globals.length;
+                globals.push(b);
             }
         }
-    }
-    for (const record of moduleRecords) {
-        currentModule = record.index;
-        analyze(
-            record.ast.body,
-            null,
-            record.ast,
-            [],
-            moduleNames[record.index],
-        );
-        const lexicals = lexicalScopes.get(record.ast) ?? [];
-        const dflt = moduleNames[record.index]!.get("*default*");
-        if (dflt) lexicals.push(dflt as StorageBinding);
-        lexicalScopes.set(record.ast, lexicals);
-        mainLexicals.push(...lexicals);
+        for (const b of local.mainLocals) b.index += mainOffset;
+        const binding = <T extends Binding>(b: T): T =>
+            (replacements.get(b) ?? b) as T;
+        for (const fn of local.functions) {
+            fn.index += functionOffset;
+            fn.module = record.index;
+            for (const b of fn.locals) b.owner += functionOffset;
+            fn.captures = fn.captures.map(binding);
+        }
+        // Main-frame locals retain owner -1. Import placeholders remain symbolic
+        // until the complete graph (including export-star cycles) has been linked.
+        functions.push(...local.functions);
+        mainLocals.push(...local.mainLocals);
+        declarations.push(...local.declarations);
+        for (const [node, fn] of local.functionNodes)
+            functionNodes.set(node, fn);
+        for (const [node, b] of local.bindings) bindings.set(node, binding(b));
+        for (const [node, list] of local.withChains)
+            withChains.set(node, list.map(binding));
+        for (const [node, list] of local.lexicalScopes)
+            lexicalScopes.set(node, list.map(binding));
+        for (const [node, list] of local.scopeFunctions)
+            scopeFunctions.set(node, list);
+        for (const [node, b] of local.annexBFunctions ?? [])
+            annexBFunctions.set(node, binding(b));
+        const names = moduleNames[record.index]!;
+        for (const [name, b] of local.names) names.set(name, binding(b));
+        for (const entry of local.imports)
+            placeholders.push({
+                binding: entry.binding,
+                owner: record.index,
+                from: record.requests.get(entry.source)!,
+                imported: entry.imported,
+                node: entry.node,
+            });
+        mainLexicals.push(...(lexicalScopes.get(record.ast) ?? []));
     }
     currentModule = undefined;
     lexicalScopes.set(ast, mainLexicals);
     // Export resolution (ResolveExport / GetExportedNames, with star exports).
-    type Resolution = { binding: StorageBinding } | null | "ambiguous";
-    const localExports = (index: number): Map<string, string> => {
-        const result = new Map<string, string>();
-        for (const statement of moduleRecords[index]!.ast.body)
-            if (statement.kind === "Export" && statement.source === undefined) {
-                if (statement.defaultExpression)
-                    result.set("default", "*default*");
-                else if (statement.declaration) {
-                    const declaration = statement.declaration;
-                    const ids =
-                        declaration.kind === "Var"
-                            ? declaration.declarations.flatMap((d) =>
-                                  boundNames(d.id),
-                              )
-                            : [declaration.id];
-                    const isDefault = statement.isDefault === true;
-                    for (const id of ids)
-                        result.set(isDefault ? "default" : id.name, id.name);
-                } else
-                    for (const specifier of statement.specifiers ?? [])
-                        result.set(specifier.exported, specifier.local);
-            }
-        return result;
-    };
-    const indirectExports = (
-        index: number,
-    ): { exported: string; from: number; imported: string | null }[] =>
-        moduleRecords[index]!.ast.body.flatMap(
-            (
-                statement,
-            ): {
-                exported: string;
-                from: number;
-                imported: string | null;
-            }[] => {
-                if (
-                    statement.kind !== "Export" ||
-                    statement.source === undefined
-                )
-                    return [];
-                const from = moduleRecords[index]!.requests.get(
-                    statement.source,
-                )!;
-                if (statement.star)
-                    return statement.namespace === undefined
-                        ? []
-                        : [
-                              {
-                                  exported: statement.namespace,
-                                  from,
-                                  imported: null,
-                              },
-                          ];
-                return (statement.specifiers ?? []).map((specifier) => ({
-                    exported: specifier.exported,
-                    from,
-                    imported: specifier.local,
-                }));
-            },
-        );
-    const starExports = (index: number): number[] =>
-        moduleRecords[index]!.ast.body.flatMap((statement) =>
-            statement.kind === "Export" &&
-            statement.star &&
-            statement.namespace === undefined
-                ? [moduleRecords[index]!.requests.get(statement.source!)!]
-                : [],
-        );
-    const resolveExport = (
-        index: number,
-        name: string,
-        resolveSet: Set<string>,
-    ): Resolution => {
-        const key = index + "\u0000" + name;
-        if (resolveSet.has(key)) return null;
-        resolveSet.add(key);
-        const local = localExports(index).get(name);
-        if (local !== undefined) {
-            const binding = moduleNames[index]!.get(local) as
-                StorageBinding | undefined;
-            if (!binding) return null;
-            const placeholder = placeholders.find((p) => p.binding === binding);
-            if (placeholder) {
-                if (placeholder.imported === null)
-                    return { binding: modules[placeholder.from]!.namespace };
-                return resolveExport(
-                    placeholder.from,
-                    placeholder.imported,
-                    resolveSet,
-                );
-            }
-            return { binding };
-        }
-        for (const entry of indirectExports(index))
-            if (entry.exported === name) {
-                if (entry.imported === null)
-                    return { binding: modules[entry.from]!.namespace };
-                return resolveExport(entry.from, entry.imported, resolveSet);
-            }
-        if (name === "default") return null;
-        let star: Resolution = null;
-        for (const from of starExports(index)) {
-            const resolution = resolveExport(from, name, resolveSet);
-            if (resolution === "ambiguous") return "ambiguous";
-            if (resolution === null) continue;
-            if (star === null) star = resolution;
-            else if (star.binding !== resolution.binding) return "ambiguous";
-        }
-        return star;
-    };
-    const exportedNames = (index: number, visited: Set<number>): string[] => {
-        if (visited.has(index)) return [];
-        visited.add(index);
-        const names = [
-            ...localExports(index).keys(),
-            ...indirectExports(index).map((entry) => entry.exported),
-        ];
-        for (const from of starExports(index))
-            for (const name of exportedNames(from, visited))
-                if (name !== "default" && !names.includes(name))
-                    names.push(name);
-        return names;
-    };
+    const { indirectExports, resolveExport, exportedNames } =
+        moduleExportResolver(moduleRecords, moduleNames, modules, placeholders);
     // Modules reached from the entry through static imports must link at compile
     // time; a graph only reachable through import() reports its link error then.
     const statics = new Set<number>();
@@ -1800,6 +1793,7 @@ export function bind(
         }
     }
     known.mark();
+    if (cache) bindingMetadata(modules, localIdentities, cache);
     return {
         ast,
         globals,

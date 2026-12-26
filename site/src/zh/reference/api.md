@@ -60,3 +60,10 @@ interface ModuleHost {
 ```
 
 路径是由宿主选择的、以 `/` 分隔的规范字符串。默认宿主相对于引用文件解析相对说明符，并从磁盘读取文件。`candidates` 列出计算形式的 `import()` 可能引用的模块，以便把它们编译进程序。内置的 `nona:*` 和 `node:*` 模块会在询问宿主之前解析。
+
+Compiler embedders may provide `frontendCache` for frontend/IR stages and
+`emissionCache` for safe x64 emission. Both take a host-supplied
+`{store, compiler, hash}`; neither creates disk storage implicitly.
+`onBaseImage(event)` reports actual `memory`, `disk`, `miss` or `bypass` runtime
+image use independently. See the
+[cache contracts](https://github.com/nona-friends/nona/blob/main/docs/incremental-cache.md).

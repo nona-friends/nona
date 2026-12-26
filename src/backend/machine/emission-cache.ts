@@ -1,0 +1,262 @@
+import type { FrontendCache } from "../../frontend/parse-cache.js";
+import {
+    decodeStageValue,
+    encodeStageValue,
+} from "../../incremental-cache-codec.js";
+import type { EffectiveFlags, StageRequest } from "../../incremental-cache.js";
+import type { FunctionIR } from "../../ir/model.js";
+import type { OptimizationIdentity } from "../../ir/stage-cache.js";
+import type {
+    ApplicationEmission,
+    NamedFragment,
+    UnwindFunction,
+} from "./model.js";
+import { assemblerSerial, reserveAssemblerSerial } from "../x64/assembler.js";
+
+export interface EmissionState {
+    fragments: NamedFragment[];
+    functions: UnwindFunction[];
+    literals: Map<string, string>;
+    sources: Map<string, string>;
+    realmCodeTables: Set<string>;
+}
+
+const integer = (n: unknown): n is number =>
+    Number.isSafeInteger(n) && (n as number) >= 0;
+const text = (s: unknown): s is string => typeof s === "string" && s.length > 0;
+const copy = <T>(value: T): T => decodeStageValue(encodeStageValue(value)) as T;
+
+/** Only Assembler.unique labels contain two serial components. Map definitions
+ * first, then symbolic references, never byte offsets or external symbol names.
+ */
+function labelName(
+    name: string,
+    labels: ApplicationEmission["labels"],
+    first: number,
+): string {
+    const match = /^(.*?)\$(\d+)\$(.*)\$(\d+)$/.exec(name);
+    if (!match) return name;
+    const a = Number(match[2]),
+        b = Number(match[4]);
+    if (
+        a < labels.first ||
+        a >= labels.next ||
+        b < labels.first ||
+        b >= labels.next
+    )
+        return name;
+    const delta = first - labels.first;
+    return `${match[1]}$${a + delta}$${match[3]}$${b + delta}`;
+}
+
+function validEmission(
+    value: unknown,
+    state: EmissionState,
+    id: string,
+): value is ApplicationEmission {
+    const p = value as ApplicationEmission | null;
+    if (
+        !p ||
+        !integer(p.labels?.first) ||
+        !integer(p.labels.next) ||
+        p.labels.next <= p.labels.first ||
+        !Number.isSafeInteger(
+            assemblerSerial() + p.labels.next - p.labels.first,
+        ) ||
+        !Array.isArray(p.fragments) ||
+        !Array.isArray(p.functions) ||
+        !Array.isArray(p.realmCodeTables) ||
+        !p.realmCodeTables.every(text)
+    )
+        return false;
+    const incoming = new Set(
+        state.fragments.flatMap((f) => [f.name, ...Object.keys(f.symbols)]),
+    );
+    const names = new Set<string>();
+    for (const f of p.fragments) {
+        if (
+            !f ||
+            !text(f.name) ||
+            incoming.has(f.name) ||
+            names.has(f.name) ||
+            ![".text", ".data", ".rdata"].includes(f.section) ||
+            !(f.bytes instanceof Uint8Array) ||
+            !Array.isArray(f.fixups) ||
+            !f.symbols ||
+            typeof f.symbols !== "object" ||
+            (f.alignment !== undefined &&
+                (!integer(f.alignment) ||
+                    f.alignment < 1 ||
+                    f.alignment > 65536 ||
+                    (f.alignment & (f.alignment - 1)) !== 0)) ||
+            f.listing !== undefined ||
+            f.syscalls !== undefined
+        )
+            return false;
+        names.add(f.name);
+        for (const [name, offset] of Object.entries(f.symbols)) {
+            if (
+                !text(name) ||
+                !integer(offset) ||
+                offset > f.bytes.length ||
+                incoming.has(name) ||
+                (names.has(name) && name !== f.name)
+            )
+                return false;
+            names.add(name);
+        }
+        for (const fixup of f.fixups) {
+            if (
+                !fixup ||
+                !["rel32", "rva32", "va64"].includes(fixup.kind) ||
+                !integer(fixup.offset) ||
+                !Number.isSafeInteger(fixup.addend) ||
+                fixup.offset + (fixup.kind === "va64" ? 8 : 4) >
+                    f.bytes.length ||
+                !text(fixup.target)
+            )
+                return false;
+        }
+    }
+    if (!names.has(id) || !names.has(id + ".end")) return false;
+    const pairs = (entries: unknown, table: Map<string, string>): boolean => {
+        if (!Array.isArray(entries)) return false;
+        const keys = new Set<string>();
+        return entries.every(
+            (pair) =>
+                Array.isArray(pair) &&
+                pair.length === 2 &&
+                typeof pair[0] === "string" &&
+                text(pair[1]) &&
+                !table.has(pair[0]) &&
+                !keys.has(pair[0]) &&
+                !!keys.add(pair[0]) &&
+                (names.has(pair[1]) || incoming.has(pair[1])),
+        );
+    };
+    return (
+        pairs(p.literals, state.literals) &&
+        pairs(p.sources, state.sources) &&
+        p.functions.length > 0 &&
+        p.functions.every(
+            (fn) =>
+                fn &&
+                names.has(fn.begin) &&
+                names.has(fn.end) &&
+                integer(fn.prologSize) &&
+                fn.prologSize <= 255 &&
+                integer(fn.stackAllocation) &&
+                (fn.allocationCodeOffset === undefined ||
+                    integer(fn.allocationCodeOffset)) &&
+                Array.isArray(fn.savedRegisters) &&
+                fn.savedRegisters.every(
+                    (r) =>
+                        r &&
+                        integer(r.register) &&
+                        r.register < 32 &&
+                        integer(r.codeOffset) &&
+                        integer(r.stackOffset),
+                ) &&
+                (fn.pushedRegisters === undefined ||
+                    (Array.isArray(fn.pushedRegisters) &&
+                        fn.pushedRegisters.every(
+                            (r) =>
+                                r &&
+                                integer(r.register) &&
+                                r.register < 16 &&
+                                integer(r.codeOffset),
+                        ))),
+        )
+    );
+}
+
+/** Conservative allocation precondition: a changed prefix may reduce reuse, but
+ * cannot retain stale literal IDs, descriptor numbers, source IDs or GC maps.
+ * Label serials alone are relocatable and do not constrain the lookup key.
+ */
+export function cachedEmission(
+    cache: FrontendCache,
+    identity: OptimizationIdentity,
+    fn: FunctionIR,
+    state: EmissionState,
+    context: EffectiveFlags,
+    emit: () => void,
+): void {
+    const request: StageRequest<"emitted-fragments"> = {
+        stage: "emitted-fragments",
+        compiler: cache.compiler,
+        inputs: {
+            optimizationKey: cache.hash(encodeStageValue(fn)),
+            target: identity.target,
+            runtimeABI: identity.runtimeABI,
+            flags: { ...identity.flags, unit: fn.id },
+            assumptions: {
+                ...identity.assumptions,
+                profileIdentity: identity.profileIdentity ?? null,
+                context,
+                allocation: cache.hash(
+                    encodeStageValue({
+                        fragments: state.fragments.length,
+                        literals: state.literals,
+                        sources: state.sources,
+                        realmCodeTables: state.realmCodeTables,
+                    }),
+                ),
+            },
+        },
+        dependencies: { version: 1, entries: [] },
+    };
+    const found = cache.store.get(request, (v): v is ApplicationEmission =>
+        validEmission(v, state, fn.id),
+    );
+    if (found.status === "hit") {
+        const p = copy(found.value),
+            first = assemblerSerial();
+        const labels = new Map(
+            p.fragments.flatMap((f) =>
+                Object.keys(f.symbols).map(
+                    (name) => [name, labelName(name, p.labels, first)] as const,
+                ),
+            ),
+        );
+        const rename = (name: string) => labels.get(name) ?? name;
+        for (const f of p.fragments) {
+            f.symbols = Object.fromEntries(
+                Object.entries(f.symbols).map(([name, offset]) => [
+                    rename(name),
+                    offset,
+                ]),
+            );
+            for (const fixup of f.fixups) fixup.target = rename(fixup.target);
+        }
+        for (const fn of p.functions) {
+            fn.begin = rename(fn.begin);
+            fn.end = rename(fn.end);
+        }
+        state.fragments.push(...p.fragments);
+        state.functions.push(...p.functions);
+        for (const [key, name] of p.literals) state.literals.set(key, name);
+        for (const [key, name] of p.sources) state.sources.set(key, name);
+        for (const name of p.realmCodeTables) state.realmCodeTables.add(name);
+        reserveAssemblerSerial(first + p.labels.next - p.labels.first);
+        return;
+    }
+    const fragments = state.fragments.length,
+        functions = state.functions.length,
+        literals = state.literals.size,
+        sources = state.sources.size,
+        realms = new Set(state.realmCodeTables),
+        first = assemblerSerial();
+    emit();
+    const payload: ApplicationEmission = {
+        fragments: state.fragments.slice(fragments),
+        functions: state.functions.slice(functions),
+        literals: [...state.literals].slice(literals),
+        sources: [...state.sources].slice(sources),
+        realmCodeTables: [...state.realmCodeTables].filter(
+            (name) => !realms.has(name),
+        ),
+        labels: { first, next: assemblerSerial() },
+    };
+    cache.store.set(request, copy(payload));
+}

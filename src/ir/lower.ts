@@ -13,9 +13,19 @@ import { fuseArrayPipelines } from "./array-pipelines.js";
 import { optimizeFunction } from "./optimize.js";
 import { initializedCaptures } from "./initialization.js";
 import { EntryLowerer } from "./lower/entry.js";
+import {
+    cachedLowering,
+    cachedOptimization,
+    loweringContext,
+    type OptimizationIdentity,
+} from "./stage-cache.js";
+import type { FrontendCache } from "../frontend/parse-cache.js";
+import { pinnedLocalThreshold } from "./liveness.js";
 export { importMetaFields } from "./lower/expressions.js";
 
 export interface LowerOptions {
+    cache?: FrontendCache;
+    optimizationIdentity?: OptimizationIdentity;
     /** Inline small known callees (src/ir/inline.ts); off for coverage and call statistics, which count calls. */
     inline?: boolean;
     /** Fuse proven numeric array pipelines; disabled when calls are observed. */
@@ -107,28 +117,62 @@ export function lower(
         next: bound.globals.length,
         ffi: [] as FfiDeclarationIR[],
     };
-    const functions = [
-        new Lowerer(
-            bound,
-            null,
+    const contexts = new Map<number | undefined, string>();
+    const produce = (
+        owner: number | undefined,
+        id: string,
+        run: (allocation: typeof templateCaches) => FunctionIR,
+    ) => {
+        if (options.cache && !contexts.has(owner))
+            contexts.set(owner, loweringContext(bound, owner, options.cache));
+        return cachedLowering(
+            options.cache,
+            contexts.get(owner),
+            owner === undefined
+                ? undefined
+                : bound.modules![owner]!.binding?.identity,
+            id,
+            bound.globals.length,
             templateCaches,
-            bound.modules ? -1 : undefined,
-        ).run(bound.ast.body),
+            run,
+        );
+    };
+    const functions = [
+        // Registration and evaluation order are program assembly, never a
+        // module-local payload. It must see the current graph on every build.
+        bound.modules
+            ? new Lowerer(bound, null, templateCaches, -1).run(bound.ast.body)
+            : produce(undefined, "js.main", (allocation) =>
+                  new Lowerer(bound, null, allocation).run(bound.ast.body),
+              ),
     ];
     for (const module of bound.modules ?? [])
         functions.push(
-            new Lowerer(bound, null, templateCaches, module.record.index).run(
-                module.record.ast.body,
+            produce(
+                module.record.index,
+                `js.module.${module.record.index}`,
+                (allocation) =>
+                    new Lowerer(
+                        bound,
+                        null,
+                        allocation,
+                        module.record.index,
+                    ).run(module.record.ast.body),
             ),
         );
     for (const module of bound.modules ?? [])
         functions.push(
-            new Lowerer(
-                bound,
-                null,
-                templateCaches,
+            produce(
                 module.record.index,
-            ).namespaceFunction(),
+                `js.namespace.${module.record.index}`,
+                (allocation) =>
+                    new Lowerer(
+                        bound,
+                        null,
+                        allocation,
+                        module.record.index,
+                    ).namespaceFunction(),
+            ),
         );
     // Source ranges for coverage (V8 reports the script itself as an unnamed function).
     if (!bound.modules)
@@ -148,8 +192,11 @@ export function lower(
         };
     });
     for (const f of bound.functions) {
-        const lowered = new Lowerer(bound, f, templateCaches).run(
-            f.declaration.body.body,
+        const lowered = produce(
+            f.module,
+            `${f.realmLocal ? "js.rfn" : "js.fn"}.${f.index}`,
+            (allocation) =>
+                new Lowerer(bound, f, allocation).run(f.declaration.body.body),
         );
         functions.push({
             ...lowered,
@@ -217,24 +264,48 @@ export function lower(
                 source: { ...fn.source, name: names.get(fn.id)! },
             };
     const captures = initializedCaptures(functions);
-    const module = annotateDirectCalls({
+    const identity = options.optimizationIdentity && {
+        ...options.optimizationIdentity,
+        flags: {
+            ...options.optimizationIdentity.flags,
+            inline: !!options.inline,
+            arrayPipelines: options.arrayPipelines !== false,
+        },
+        assumptions: {
+            ...options.optimizationIdentity.assumptions,
+            // Non-finite overrides also have precise semantics in liveFloor.
+            pinnedLocalThreshold: String(pinnedLocalThreshold),
+        },
+    };
+    const module: ModuleIR = {
         ...(templateCaches.ffi.length ? { ffi: templateCaches.ffi } : {}),
         scripts: [
             "",
             ...(bound.modules ?? []).map((module) => module.record.path),
         ],
         globalCount: templateCaches.next,
-        functions: functions.map((fn) => optimizeFunction(fn, captures)),
+        functions: functions.map((fn) =>
+            cachedOptimization(
+                options.cache,
+                identity,
+                fn,
+                captures.get(fn.id) ?? new Set(),
+                () => optimizeFunction(fn, captures),
+            ),
+        ),
         globalProperties: bound.globals
             .filter((b) => !b.lexical && !b.module)
             .map(({ name, index }) => ({ name, index })),
+    };
+    return cachedOptimization(options.cache, identity, module, captures, () => {
+        const annotated = annotateDirectCalls(module);
+        const inlined = options.inline
+            ? inlineDirectCalls(annotated, { captures })
+            : annotated;
+        return options.arrayPipelines === false
+            ? inlined
+            : fuseArrayPipelines(inlined);
     });
-    const inlined = options.inline
-        ? inlineDirectCalls(module, { captures })
-        : module;
-    return options.arrayPipelines === false
-        ? inlined
-        : fuseArrayPipelines(inlined);
 }
 
 /** Expression dispatch; the final class of the lowering chain. */

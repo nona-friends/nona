@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+- Enable persistent application parsing, validated module resolution, module-local
+  binding, lowering, optimization and safe PE/ELF x64 fragment reuse in the Node
+  CLI. Preserve deterministic graph reconstruction, whole-program optimization
+  inputs, native CLI/browser fallbacks and `NONA_CACHE=0`. Add atomic validated
+  storage, bounded cleanup, stage-level JSON statistics, invalidation reasons and
+  byte counts. Optimized entries include effective target, ABI, flags, assumptions
+  and future profile identity without implementing PGO. Add an independent
+  10/100/256/1,000-module fresh-process benchmark protocol with byte/oracle checks,
+  retained raw evidence and complete hosted Linux/Windows matrix; small local
+  smoke measurements are recorded, with full hosted acceptance still pending
+  ([#740](https://github.com/nona-friends/nona/issues/740)).
+
 - Preserve resizable buffer metadata, fixed and tracking view graphs, shared
   wrapper identity and transfer ordering in `structuredClone`. Respect getter-driven
   property deletion and replacement, reject proxies without invoking traps, and

@@ -3,7 +3,13 @@ import {
     getTarget,
     supportedNativeTargets,
 } from "./target.js";
-import { fileBaseImageCache } from "./cache.js";
+import { compilerFingerprint, fileBaseImageCache } from "./cache.js";
+import { buildStageCache } from "./incremental-cache-history.js";
+import { sourceContentHash } from "./incremental-cache-keys.js";
+import type {
+    InvalidationReason,
+    StageStatistics,
+} from "./incremental-cache.js";
 import {
     readFileSync,
     writeFileSync,
@@ -31,6 +37,7 @@ const help =
     supportedNativeTargets.join("|") +
     "] [--module]\n" +
     "       [--conditions name]... [--full-runtime] [--link part,...] [--print-link]\n" +
+    "       [--cache-stats] [--cache-cleanup]\n" +
     "       [--call-stats] [--coverage dir] [--gc-profile path] [--print-asm]\n" +
     "       [--subsystem console|windows] [--icon app.ico] [--manifest app.manifest]\n" +
     "       [--version-info version.json]\n       (.mjs inputs are compiled as modules)\n       nona --help | --version\n";
@@ -94,7 +101,9 @@ export function main(args: string[]): number {
             fullRuntime = false,
             callStats = false,
             printAsm = false,
-            printLink = false;
+            printLink = false,
+            cacheStats = false,
+            cacheCleanup = false;
         const linkParts: string[] = [];
         const seen = new Set<string>(),
             conditions: string[] = [];
@@ -106,7 +115,9 @@ export function main(args: string[]): number {
                 flag === "--full-runtime" ||
                 flag === "--call-stats" ||
                 flag === "--print-asm" ||
-                flag === "--print-link"
+                flag === "--print-link" ||
+                flag === "--cache-stats" ||
+                flag === "--cache-cleanup"
             ) {
                 if (seen.has(flag))
                     throw new Error("Duplicate option: " + flag);
@@ -115,6 +126,8 @@ export function main(args: string[]): number {
                 else if (flag === "--call-stats") callStats = true;
                 else if (flag === "--print-asm") printAsm = true;
                 else if (flag === "--print-link") printLink = true;
+                else if (flag === "--cache-stats") cacheStats = true;
+                else if (flag === "--cache-cleanup") cacheCleanup = true;
                 else fullRuntime = true;
                 i--;
                 continue;
@@ -251,11 +264,63 @@ export function main(args: string[]): number {
             )
                 throw new Error("Version information must be a JSON object");
         }
-        // NONA_CACHE=0 disables the on-disk runtime cache; NONA_CACHE_DIR moves it.
+        // All persistent stages share the existing location and disabling controls.
+        const stages = buildStageCache(canonical(input));
+        const frontendCache = stages.supported
+            ? {
+                  store: stages,
+                  compiler: {
+                      version: nonaVersion,
+                      build: compilerFingerprint(),
+                  },
+                  hash: sourceContentHash,
+              }
+            : undefined;
+        stages.recordRead("parsing", "source", Buffer.byteLength(source));
+        const runtimeBase: StageStatistics & {
+            memoryHits: number;
+            diskHits: number;
+        } = {
+            hits: 0,
+            misses: 0,
+            bypasses: 0,
+            reasons: {},
+            bytesRead: { source: 0, metadata: 0, cache: 0 },
+            memoryHits: 0,
+            diskHits: 0,
+        };
+        let diskReason: InvalidationReason | undefined;
         const baseCache =
-            process.env.NONA_CACHE === "0" ? undefined : fileBaseImageCache();
+            process.env.NONA_CACHE === "0"
+                ? undefined
+                : fileBaseImageCache(undefined, (bytes, reason) => {
+                      runtimeBase.bytesRead.cache += bytes;
+                      diskReason = reason;
+                  });
         const result = compile(source, {
             fileName: inputArg,
+            frontendCache,
+            emissionCache: frontendCache,
+            onBaseImage(event) {
+                if (event === "memory" || event === "disk") {
+                    runtimeBase.hits++;
+                    if (event === "memory") runtimeBase.memoryHits++;
+                    else runtimeBase.diskHits++;
+                } else {
+                    const reason =
+                        event === "bypass"
+                            ? "instrumentation"
+                            : process.env.NONA_CACHE === "0"
+                              ? "disabled"
+                              : (diskReason ?? "missing");
+                    if (event === "bypass" || reason === "disabled")
+                        runtimeBase.bypasses++;
+                    else runtimeBase.misses++;
+                    runtimeBase.reasons[reason] =
+                        (runtimeBase.reasons[reason] ?? 0) + 1;
+                }
+                diskReason = undefined;
+            },
             target: descriptor.target,
             module,
             onReadFile,
@@ -284,6 +349,21 @@ export function main(args: string[]): number {
                 ? { versionInfo: versionFields }
                 : {}),
         });
+        if (result.ok) stages.flushHistory();
+        const cleanup = cacheCleanup ? stages.cleanup() : undefined;
+        if (cacheStats)
+            process.stderr.write(
+                JSON.stringify({
+                    kind: "nona-cache-statistics",
+                    version: 1,
+                    stages: {
+                        ...stages.statistics(),
+                        "runtime-base": runtimeBase,
+                    },
+                    evidenceBytesRead: stages.evidenceBytesRead,
+                    ...(cleanup ? { cleanup } : {}),
+                }) + "\n",
+            );
         if (!result.ok) {
             // Each diagnostic is positioned in its own file (an imported module has its own text).
             const texts = new Map<string, string | undefined>([

@@ -24,7 +24,13 @@
  * `NodeFileSystem`, so that tests can resolve against a virtual tree.
  */
 
+import type { FrontendCache } from "./parse-cache.js";
+import type { DependencyManifest } from "../incremental-cache.js";
+
 export interface NodeFileSystem {
+    /** Opt in only when all probes and realpath reliably describe this namespace.
+     * Virtual hosts without this contract bypass persistent resolution caching. */
+    cacheIdentity?: string;
     /** File contents, or undefined when it is not a readable file. */
     read(path: string): string | undefined;
     isFile(path: string): boolean;
@@ -35,6 +41,24 @@ export interface NodeFileSystem {
 
 /** `import`/`import()` versus `require()`: they select different `exports` conditions. */
 export type ResolutionKind = "import" | "require";
+
+export interface ResolutionProbe {
+    readonly operation: "read" | "isFile" | "isDirectory" | "realpath";
+    readonly path: string;
+    readonly value: string | boolean | null;
+}
+
+/** Validated evidence for later dependency-sensitive stage manifests. */
+export interface ValidatedResolution {
+    readonly requester: string;
+    readonly specifier: string;
+    readonly kind: ResolutionKind;
+    readonly conditions: readonly string[];
+    readonly result: string | undefined;
+    readonly probes: readonly ResolutionProbe[];
+    /** Changes with the facts, even if the receipt's storage lookup key does not. */
+    readonly identity: string;
+}
 
 /** Conditions Nona matches in `exports`/`imports`, in addition to "import" or "require". */
 export const nodeConditions = ["nona", "node", "default"] as const;
@@ -99,9 +123,61 @@ export function parsePackageSpecifier(
 
 export class NodeResolver {
     private packages = new Map<string, PackageJson | null>();
+    private validated = new Map<string, ValidatedResolution>();
+    private packageHashes = new Map<string, string | null>();
+    /** Only metadata actually consulted for this path's scope, plus its own
+     * import/require receipts. No new host reads or observer suppression. */
+    bindingDependencies(path: string): DependencyManifest {
+        const entries = new Map<
+            string,
+            DependencyManifest["entries"][number]
+        >();
+        for (const receipt of this.receipts) {
+            if (receipt.requester !== path) continue;
+            const identity = JSON.stringify([
+                receipt.requester,
+                receipt.specifier,
+                receipt.kind,
+                receipt.conditions,
+            ]);
+            entries.set("resolution" + identity, {
+                kind: "resolution",
+                identity,
+                hash: receipt.identity,
+            });
+            for (const probe of receipt.probes)
+                if (probe.operation === "read")
+                    entries.set("package" + probe.path, {
+                        kind: "package",
+                        identity: probe.path,
+                        hash: probe.value as string | null,
+                    });
+        }
+        for (
+            let directory = dirname(path);
+            !directory.endsWith("/node_modules");
+        ) {
+            const file = join(directory, "package.json");
+            if (this.packageHashes.has(file))
+                entries.set("package" + file, {
+                    kind: "package",
+                    identity: file,
+                    hash: this.packageHashes.get(file)!,
+                });
+            if (this.packages.get(file)) break;
+            const parent = dirname(directory);
+            if (parent === directory) break;
+            directory = parent;
+        }
+        return { version: 1, entries: [...entries.values()] };
+    }
+    get receipts(): readonly ValidatedResolution[] {
+        return [...this.validated.values()];
+    }
     constructor(
         readonly fs: NodeFileSystem,
         readonly extraConditions: readonly string[] = [],
+        readonly cache?: FrontendCache,
     ) {}
 
     /** The package.json in this directory, if any. */
@@ -110,6 +186,17 @@ export class NodeResolver {
         let cached = this.packages.get(path);
         if (cached === undefined) {
             const text = this.fs.read(path);
+            if (this.cache && this.fs.cacheIdentity)
+                this.packageHashes.set(
+                    path,
+                    text === undefined ? null : this.cache.hash(text),
+                );
+            if (text !== undefined)
+                this.cache?.store.recordRead(
+                    "resolution",
+                    "metadata",
+                    new TextEncoder().encode(text).length,
+                );
             cached = null;
             if (text !== undefined) {
                 try {
@@ -160,6 +247,157 @@ export class NodeResolver {
         referrer: string,
         kind: ResolutionKind,
     ): string | undefined {
+        if (this.cache && this.fs.cacheIdentity) {
+            const request = {
+                stage: "resolution" as const,
+                compiler: this.cache.compiler,
+                inputs: {
+                    requester: referrer,
+                    specifier,
+                    conditions: this.conditions(kind),
+                    flags: { kind, host: this.fs.cacheIdentity },
+                },
+                dependencies: { version: 1 as const, entries: [] },
+            };
+            type Probe = ResolutionProbe;
+            type Receipt = { result: string | undefined; probes: Probe[] };
+            const remember = (receipt: Receipt): string | undefined => {
+                const key = JSON.stringify(request.inputs);
+                const evidence = {
+                    ...request.inputs,
+                    result: receipt.result,
+                    probes: receipt.probes,
+                };
+                this.validated.set(key, {
+                    requester: referrer,
+                    specifier,
+                    kind,
+                    conditions: [...request.inputs.conditions],
+                    result: receipt.result,
+                    probes: receipt.probes.map((probe) => ({ ...probe })),
+                    identity: this.cache!.hash(
+                        JSON.stringify({
+                            compiler: request.compiler,
+                            ...evidence,
+                        }),
+                    ),
+                });
+                return receipt.result;
+            };
+            const observe = (
+                operation: Probe["operation"],
+                path: string,
+            ): Probe["value"] => {
+                if (operation === "read") {
+                    const text = this.fs.read(path);
+                    if (text !== undefined)
+                        this.cache!.store.recordRead(
+                            "resolution",
+                            "metadata",
+                            new TextEncoder().encode(text).length,
+                        );
+                    return text === undefined ? null : this.cache!.hash(text);
+                }
+                // A failed realpath is a distinct observation from path -> path.
+                if (operation === "realpath") {
+                    try {
+                        return this.fs.realpath(path);
+                    } catch {
+                        return null;
+                    }
+                }
+                return this.fs[operation](path);
+            };
+            let validationFailed = false,
+                validationError: unknown;
+            const found = this.cache.store.get<Receipt>(
+                request,
+                (value): value is Receipt => {
+                    const item = value as Receipt | null;
+                    if (
+                        !item ||
+                        !(
+                            item.result === undefined ||
+                            typeof item.result === "string"
+                        ) ||
+                        !Array.isArray(item.probes) ||
+                        !item.probes.length
+                    )
+                        return false;
+                    try {
+                        return item.probes.every(
+                            (probe) =>
+                                probe &&
+                                [
+                                    "read",
+                                    "isFile",
+                                    "isDirectory",
+                                    "realpath",
+                                ].includes(probe.operation) &&
+                                typeof probe.path === "string" &&
+                                observe(probe.operation, probe.path) ===
+                                    probe.value,
+                        );
+                    } catch (error) {
+                        // Store validators deliberately swallow exceptions. Host read
+                        // observers and virtual host failures must still propagate.
+                        validationFailed = true;
+                        validationError = error;
+                        return false;
+                    }
+                },
+                undefined,
+                "resolution-changed",
+            );
+            if (validationFailed) throw validationError;
+            if (found.status === "hit") return remember(found.value);
+            const probes: Probe[] = [];
+            const record = <T extends Probe["value"]>(
+                operation: Probe["operation"],
+                path: string,
+                value: T,
+            ): T => {
+                probes.push({ operation, path, value });
+                return value;
+            };
+            const fs: NodeFileSystem = {
+                read: (path) => {
+                    const text = this.fs.read(path);
+                    if (text !== undefined)
+                        this.cache!.store.recordRead(
+                            "resolution",
+                            "metadata",
+                            new TextEncoder().encode(text).length,
+                        );
+                    record(
+                        "read",
+                        path,
+                        text === undefined ? null : this.cache!.hash(text),
+                    );
+                    return text;
+                },
+                isFile: (path) => record("isFile", path, this.fs.isFile(path)),
+                isDirectory: (path) =>
+                    record("isDirectory", path, this.fs.isDirectory(path)),
+                realpath: (path) => {
+                    try {
+                        return record("realpath", path, this.fs.realpath(path));
+                    } catch (error) {
+                        record("realpath", path, null);
+                        throw error;
+                    }
+                },
+            };
+            // A separate resolver ensures memoized package reads from earlier
+            // requests cannot disappear from this request's ordered receipt.
+            const result = new NodeResolver(fs, this.extraConditions).resolve(
+                specifier,
+                referrer,
+                kind,
+            );
+            this.cache.store.set(request, { result, probes });
+            return remember({ result, probes });
+        }
         let found: string | undefined;
         if (
             specifier.startsWith("./") ||

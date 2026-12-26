@@ -60,3 +60,10 @@ interface ModuleHost {
 ```
 
 المسارات سلاسل قانونية مفصولة بـ `/` يختارها المضيف. يحلّ المضيف الافتراضي المحدِّدات النسبية بجوار الملف المرجعي ويقرأ الملفات من القرص. ويسرد `candidates` الوحدات التي قد يسمّيها `import()` محسوب، كي تُترجَم ضمن البرنامج. وتُحَلّ الوحدات المدمجة `nona:*` و`node:*` قبل سؤال المضيف.
+
+Compiler embedders may provide `frontendCache` for frontend/IR stages and
+`emissionCache` for safe x64 emission. Both take a host-supplied
+`{store, compiler, hash}`; neither creates disk storage implicitly.
+`onBaseImage(event)` reports actual `memory`, `disk`, `miss` or `bypass` runtime
+image use independently. See the
+[cache contracts](https://github.com/nona-friends/nona/blob/main/docs/incremental-cache.md).

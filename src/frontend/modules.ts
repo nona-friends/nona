@@ -2,15 +2,20 @@ import { lowerDynamicFunctions } from "./dynamic-functions.js";
 import { lowerLiteralEval } from "./eval-aot.js";
 import { boundNames, collectDeclarations } from "./declarations.js";
 import { CompileError } from "../diagnostics.js";
+import type { DependencyManifest } from "../incremental-cache.js";
 import type * as A from "./ast.js";
 import {
     collectSourceUsage,
-    lex,
     requireRuntimePrelude,
     type LinkReasons,
     type SourceUsage,
 } from "./lexer.js";
-import { parse } from "./parser.js";
+import {
+    parseSource,
+    sourceAnalysis,
+    stringLists,
+    type FrontendCache,
+} from "./parse-cache.js";
 
 /** A parsed module in the statically known graph. Index 0 is the entry. */
 export interface ModuleRecord {
@@ -29,10 +34,16 @@ export interface ModuleRecord {
     dynamicRequests: number[];
     /** A builtin's source usage, kept out of the program's until its unused code is pruned (builtin-pruning.ts). */
     deferredUsage?: { usage: SourceUsage; reasons: LinkReasons };
+    /** Read after discovery: a synthesized factory can add require receipts. */
+    bindingDependencies?: () => DependencyManifest;
 }
 
 /** Host hooks. Paths are canonical, '/'-separated strings chosen by the host. */
 export interface ModuleHost {
+    /** Raw syntax is source-only; custom resolution remains uncached. */
+    frontendCache?: FrontendCache;
+    /** Validated current evidence only. Arbitrary hosts may omit this hook. */
+    bindingDependencies?(path: string): DependencyManifest;
     resolve(specifier: string, referrer: string): string | undefined;
     read(path: string): string | undefined;
     /** Specifiers a computed import() in the referrer may name; these modules are compiled in. */
@@ -901,16 +912,22 @@ export function loadModuleGraph(
         dynamic = false,
     ): ModuleRecord => {
         let ast: A.Program, loadError: string | undefined;
+        let synthesized = false;
         const builtinAliases = host.builtinAliases?.(path);
         let deferredUsage: ModuleRecord["deferredUsage"];
         try {
-            const read = () =>
-                host.program?.(path) ??
-                lowerLiteralEval(
+            const read = () => {
+                const program = host.program?.(path);
+                if (program) {
+                    synthesized = true;
+                    return program;
+                }
+                return lowerLiteralEval(
                     lowerDynamicFunctions(
-                        parse(lex(source, { module: true }), { module: true }),
+                        parseSource(source, true, host.frontendCache),
                     ),
                 );
+            };
             if (builtinAliases && options.deferBuiltinUsage) {
                 const collected = collectSourceUsage(read, { detached: true });
                 ast = collected.result;
@@ -946,10 +963,21 @@ export function loadModuleGraph(
             ...(builtinAliases ? { builtinAliases } : {}),
             ...(deferredUsage ? { deferredUsage } : {}),
             ...(loadError === undefined ? {} : { loadError }),
+            ...(host.bindingDependencies
+                ? { bindingDependencies: () => host.bindingDependencies!(path) }
+                : {}),
         };
         records.push(record);
         byPath.set(path, record);
-        const requests = moduleRequests(ast);
+        const requests = sourceAnalysis(
+            source,
+            "module-requests",
+            synthesized ? undefined : host.frontendCache,
+            () => moduleRequests(ast),
+            (value): value is ReturnType<typeof moduleRequests> =>
+                stringLists(value, ["static", "dynamic"]) &&
+                typeof (value as { computed?: unknown }).computed === "boolean",
+        );
         const dynamics = [
             ...requests.dynamic,
             ...(requests.computed ? (host.candidates?.(path) ?? []) : []),

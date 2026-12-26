@@ -2,6 +2,10 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { runModulesOnHost } from "./helpers/host.js";
 import { compile, compileModuleToIR } from "../src/compiler.js";
+import { fileStageCache } from "../src/incremental-cache-store.js";
+import { sourceContentHash } from "../src/incremental-cache-keys.js";
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { join, resolve } from "node:path";
 
 const cases: [string, Record<string, string>][] = [
     [
@@ -105,6 +109,37 @@ for (const [name, files] of cases)
 const host = (files: Record<string, string>) => ({
     resolve: (s: string) => "/" + s.replace("./", ""),
     read: (p: string) => files[p.slice(1)],
+});
+test("cached virtual module parsing remains isolated from binding and source edits", () => {
+    mkdirSync("work", { recursive: true });
+    const root = mkdtempSync(resolve("work", "module-cache-"));
+    try {
+        const frontendCache = {
+            store: fileStageCache({ directory: join(root, "cache") }),
+            compiler: { version: "test", build: "module-test" },
+            hash: sourceContentHash,
+        };
+        const files = { "dep.mjs": "export let value = 1;" };
+        const source = 'import {value} from "./dep.mjs"; console.log(value);';
+        const build = (cached = true) =>
+            compile(source, {
+                fileName: "/entry.mjs",
+                target: "linux-x64",
+                module: true,
+                moduleHost: host(files),
+                frontendCache: cached ? frontendCache : undefined,
+            });
+        assert.deepEqual(build(), build(false));
+        assert.deepEqual(build(), build(false));
+        assert.ok(frontendCache.store.statistics().parsing.hits > 0);
+        assert.equal(frontendCache.store.statistics().resolution.hits, 0);
+        files["dep.mjs"] = "export let other = 1;";
+        const cached = build();
+        assert.equal(cached.ok, false);
+        assert.deepEqual(cached, build(false));
+    } finally {
+        rmSync(root, { recursive: true, force: true });
+    }
 });
 test("unshared private module constants use evaluation-frame storage", () => {
     const source = "const local = [1, 2]; console.log(local[0]);";

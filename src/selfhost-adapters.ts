@@ -83,3 +83,16 @@ export function pathToFileURL(value){
  return {href:'file://'+host+encoded};
 }
 `;
+
+/** Native node:fs lacks the descriptor reads, fsync and directory handles needed
+ * for validated atomic stage storage. Preserve the legacy runtime-base cache.
+ */
+export const compilerStageCacheSource = String.raw`
+export function buildStageCache(){
+ const names=['runtime-base','parsing','resolution','binding','lowering','optimization','emitted-fragments'];
+ const reason=process.env.NONA_CACHE==='0'?'disabled':'unsupported-host';
+ return {supported:false,evidenceBytesRead:0,recordRead(){},flushHistory(){},
+ cleanup(){return {scanned:0,removed:0,bytesRemoved:0,incomplete:false}},
+ statistics(){return Object.fromEntries(names.map(name=>[name,{hits:0,misses:0,bypasses:1,reasons:{[reason]:1},bytesRead:{source:0,metadata:0,cache:0}}]))}};
+}
+`;

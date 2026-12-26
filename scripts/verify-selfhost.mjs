@@ -407,10 +407,21 @@ if (cliMode) {
         NONA_CACHE_DIR: cacheDirectory,
     });
     const first = readFileSync(cached);
-    run(validated, buildArgs(input, cached), {
-        NONA_CACHE: "1",
-        NONA_CACHE_DIR: cacheDirectory,
-    });
+    const warmCache = invoke(
+        validated,
+        [...buildArgs(input, cached), "--cache-stats", "--cache-cleanup"],
+        {
+            NONA_CACHE: "1",
+            NONA_CACHE_DIR: cacheDirectory,
+        },
+    );
+    assert.equal(warmCache.status, 0, warmCache.stderr);
+    const cacheStatistics = JSON.parse(warmCache.stderr);
+    assert.equal(cacheStatistics.kind, "nona-cache-statistics");
+    assert.equal(cacheStatistics.stages["runtime-base"].diskHits, 1);
+    assert.ok(cacheStatistics.stages["runtime-base"].bytesRead.cache > 0);
+    assert.equal(cacheStatistics.stages.parsing.reasons["unsupported-host"], 1);
+    assert.equal(cacheStatistics.cleanup.scanned, 0);
     sameImage(readFileSync(cached), first, "native CLI warm cache differs");
     checkOutputProtection(validated);
     if (process.platform !== "win32")

@@ -1,0 +1,56 @@
+name: incremental-benchmark
+on:
+    pull_request:
+        types: [opened, synchronize, reopened, ready_for_review]
+        paths:
+            - "src/**"
+            - "bench/compiler/incremental.mjs"
+            - "tests/incremental-*.test.ts"
+            - "package*.json"
+            - ".github/workflows/incremental-benchmark.yml"
+            - "!**/*.md"
+    workflow_dispatch:
+permissions:
+    contents: read
+concurrency:
+    group: incremental-benchmark-${{ github.event.pull_request.number || github.ref }}
+    cancel-in-progress: false
+jobs:
+    matrix:
+        strategy:
+            fail-fast: false
+            max-parallel: 1
+            matrix:
+                os: [ubuntu-24.04, windows-2025]
+        runs-on: ${{ matrix.os }}
+        timeout-minutes: 360
+        steps:
+            - uses: actions/checkout@v4
+              with:
+                  ref: ${{ github.event.pull_request.head.sha || github.sha }}
+            - uses: actions/setup-node@v4
+              with:
+                  node-version: "26.9.0"
+                  cache: npm
+            - run: npm ci
+            - run: npm run build
+            - name: Bounded protocol and suite ownership checks
+              run: node --test --test-concurrency=1 dist/tests/incremental-benchmark.test.js dist/tests/suites.test.js
+            - name: Full incremental matrix (serial fresh compiler processes)
+              run: node bench/compiler/incremental.mjs --out work/incremental-hosted
+            - name: Publish results and failures
+              if: always()
+              shell: bash
+              run: |
+                  if [ -f work/incremental-hosted/report.md ]; then
+                    cat work/incremental-hosted/report.md >> "$GITHUB_STEP_SUMMARY"
+                  fi
+            - name: Retain raw evidence, including incomplete or failed runs
+              if: always()
+              uses: actions/upload-artifact@v4
+              with:
+                  name: incremental-${{ matrix.os }}-${{ github.event.pull_request.head.sha || github.sha }}-${{ github.run_attempt }}
+                  retention-days: 90
+                  if-no-files-found: error
+                  include-hidden-files: true
+                  path: work/incremental-hosted

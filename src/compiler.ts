@@ -3,15 +3,18 @@ import type { Diagnostic } from "./diagnostics.js";
 import { lowerDynamicFunctions } from "./frontend/dynamic-functions.js";
 import { lowerLiteralEval } from "./frontend/eval-aot.js";
 import { CompileError, inPhase, internalError } from "./diagnostics.js";
-import { lex } from "./frontend/lexer.js";
-import { parse } from "./frontend/parser.js";
+import { parseSource, type FrontendCache } from "./frontend/parse-cache.js";
 import { bind } from "./frontend/binder.js";
 import { lower, type LowerOptions } from "./ir/lower.js";
+import type { OptimizationIdentity } from "./ir/stage-cache.js";
 import type { FfiDeclarationIR, ModuleIR } from "./ir/model.js";
 import { checkFfiNames } from "./ffi.js";
 import type { Program } from "./frontend/ast.js";
 import { generate } from "./backend/x64/codegen.js";
-import type { BaseImageCache } from "./backend/x64/base-image.js";
+import type {
+    BaseImageEvent,
+    BaseImageCache,
+} from "./backend/x64/base-image.js";
 import { linkPe } from "./backend/pe/writer.js";
 import {
     iconResources,
@@ -79,6 +82,13 @@ export type { Target } from "./target.js";
 /** The native target of the machine running the compiler (used by tests that compile to IR only). */
 export const hostTarget = detectHostTarget();
 export interface CompileOptions {
+    /** Effective additional assumptions for optimized IR. Implements no PGO. */
+    optimizationIdentity?: Omit<OptimizationIdentity, "target">;
+    /** Opt-in persistent frontend/IR stages; supplied separately from the runtime base cache. */
+    frontendCache?: FrontendCache;
+    /** Opt-in application fragments; no implicit disk dependency for embedders. */
+    emissionCache?: FrontendCache;
+    onBaseImage?: (event: BaseImageEvent) => void;
     /** Own-read cache diagnostics and capacity controls (#715). */ propertyCache?: ReadCacheOptions;
     fileName: string;
     target: Target | undefined;
@@ -118,12 +128,10 @@ export function modulePath(fileName: string): string {
     return absolute.startsWith("/") ? absolute : "/" + absolute;
 }
 /** Whether script source uses import/export declarations or import.meta (then it is compiled as an ES module). */
-function entryHasModuleSyntax(source: string): boolean {
+function entryHasModuleSyntax(source: string, cache?: FrontendCache): boolean {
     if (!/\b(import|export)\b/.test(source)) return false;
     try {
-        return hasModuleSyntax(
-            parse(lex(source, { module: true }), { module: true }),
-        );
+        return hasModuleSyntax(parseSource(source, true, cache));
     } catch {
         return false;
     }
@@ -153,11 +161,13 @@ export function nodeModuleHost(
     entry?: { fileName: string; source: string },
     conditions?: readonly string[],
     onReadFile?: FileReadObserver,
+    frontendCache?: FrontendCache,
 ): NodeModuleHost {
     const builtins = builtinSpecifiers(target);
     return new NodeModuleHost(
         hostFileSystem({ readFileSync, statSync, realpathSync }, onReadFile),
         {
+            frontendCache,
             isBuiltin: (specifier) => builtins.has(specifier),
             ...(entry
                 ? {
@@ -195,16 +205,26 @@ export function compileModuleToIR(
     scriptPrelude = "",
     target: Target = requireHostTarget(),
     lowering: LowerOptions = { inline: true },
+    frontendCache: FrontendCache | undefined = host?.frontendCache,
 ): ModuleIR {
-    host ??= nodeModuleHost(target, { fileName, source });
+    lowering = irLoweringOptions(lowering, target, frontendCache);
+    host ??= nodeModuleHost(
+        target,
+        { fileName, source },
+        undefined,
+        undefined,
+        frontendCache,
+    );
     // The entry's createRequire table, as for the modules it imports.
     if (host instanceof NodeModuleHost)
         source = host.moduleSource(modulePath(fileName), source);
-    host = withBuiltinModules(host, target);
+    host = withBuiltinModules(host, target, frontendCache);
     // An optional classic script (such as a test harness) runs before the graph.
     const script = inPhase("dynamic-functions", () =>
         lowerDynamicFunctions(
-            inPhase("parse", () => parse(lex(scriptPrelude))),
+            inPhase("parse", () =>
+                parseSource(scriptPrelude, false, frontendCache),
+            ),
         ),
     );
     const entry = modulePath(fileName),
@@ -218,7 +238,7 @@ export function compileModuleToIR(
         ),
     );
     const main: Program = { ...script, module: true, source: scriptPrelude };
-    const bound = inPhase("bind", () => bind(main, records));
+    const bound = inPhase("bind", () => bind(main, records, frontendCache));
     return {
         ...inPhase("lower", () => lower(bound, lowering)),
         runtimePrelude: true,
@@ -240,14 +260,24 @@ export function compileToIR(
     host?: ModuleHost,
     target: Target = requireHostTarget(),
     lowering: LowerOptions = { inline: true },
+    frontendCache: FrontendCache | undefined = host?.frontendCache,
 ): ModuleIR {
+    lowering = irLoweringOptions(lowering, target, frontendCache);
     // A script entry that is CommonJS (or an ES module by its syntax) is
     // compiled as the module graph it starts.
     if (
         fileName !== undefined &&
         (host === undefined || host instanceof NodeModuleHost)
     ) {
-        const node = host ?? nodeModuleHost(target, { fileName, source }),
+        const node =
+                host ??
+                nodeModuleHost(
+                    target,
+                    { fileName, source },
+                    undefined,
+                    undefined,
+                    frontendCache,
+                ),
             path = modulePath(fileName);
         const format = node.format(path);
         if (format === "commonjs" || format === "json")
@@ -258,10 +288,12 @@ export function compileToIR(
                 "",
                 target,
                 lowering,
+                frontendCache,
             );
         if (
             format === "module" &&
-            (fileName.endsWith(".mjs") || entryHasModuleSyntax(source))
+            (fileName.endsWith(".mjs") ||
+                entryHasModuleSyntax(source, frontendCache))
         )
             return compileModuleToIR(
                 source,
@@ -270,11 +302,14 @@ export function compileToIR(
                 "",
                 target,
                 lowering,
+                frontendCache,
             );
         host = node;
     }
-    host = withBuiltinModules(host ?? fileModuleHost, target);
-    const parsed = inPhase("parse", () => parse(lex(source)));
+    host = withBuiltinModules(host ?? fileModuleHost, target, frontendCache);
+    const parsed = inPhase("parse", () =>
+        parseSource(source, false, frontendCache),
+    );
     const script = inPhase("eval", () =>
         lowerLiteralEval(
             inPhase("dynamic-functions", () => lowerDynamicFunctions(parsed)),
@@ -318,11 +353,34 @@ export function compileToIR(
         return index < 0 ? [] : [[specifier, index] as [string, number]];
     });
     const bound = inPhase("bind", () =>
-        bind({ ...script, scriptPath: path, scriptRequests }, records),
+        bind(
+            { ...script, scriptPath: path, scriptRequests },
+            records,
+            frontendCache,
+        ),
     );
     return {
         ...inPhase("lower", () => lower(bound, lowering)),
         runtimePrelude: true,
+    };
+}
+/** Lowering is target independent. Optimized entries reserve the effective
+ * backend/ABI identity; compiler build fingerprints cover ABI implementation.
+ */
+function irLoweringOptions(
+    options: LowerOptions,
+    target: Target,
+    cache?: FrontendCache,
+): LowerOptions {
+    return {
+        ...options,
+        cache: cache ?? options.cache,
+        optimizationIdentity: {
+            ...options.optimizationIdentity,
+            target,
+            runtimeABI:
+                options.optimizationIdentity?.runtimeABI ?? "nona-native-v1",
+        },
     };
 }
 /** PE resources from compile options; a GUI program gets a default manifest. */
@@ -503,10 +561,30 @@ function compileOnTarget(
                 { fileName: options.fileName, source },
                 options.conditions,
                 options.onReadFile,
+                options.frontendCache,
             );
         // Coverage and call statistics count every call: no call is inlined.
         // NONA_NO_INLINE=1 disables the inliner (#235) to measure its effect.
         const lowering: LowerOptions = {
+            optimizationIdentity: {
+                ...options.optimizationIdentity,
+                target: options.target,
+                runtimeABI:
+                    options.optimizationIdentity?.runtimeABI ??
+                    "nona-native-v1",
+                flags: {
+                    ...options.optimizationIdentity?.flags,
+                    coverage: !!options.coverage,
+                    callStats: !!options.callStats,
+                    gcStress: !!options.gcStress,
+                    realms: options.realms ?? 1,
+                    unhandledRejections: options.unhandledRejections ?? "throw",
+                    propertyCache: {
+                        strategy: options.propertyCache?.strategy ?? "adaptive",
+                        diagnostics: !!options.propertyCache?.diagnostics,
+                    },
+                },
+            },
             arrayPipelines:
                 !options.coverage &&
                 !options.callStats &&
@@ -528,6 +606,7 @@ function compileOnTarget(
                     undefined,
                     options.target,
                     lowering,
+                    options.frontendCache,
                 ),
             ),
             ir: options.module
@@ -538,6 +617,7 @@ function compileOnTarget(
                       options.scriptPrelude,
                       options.target,
                       lowering,
+                      options.frontendCache,
                   )
                 : compileToIR(
                       source,
@@ -545,6 +625,7 @@ function compileOnTarget(
                       moduleHost,
                       options.target,
                       lowering,
+                      options.frontendCache,
                   ),
         }));
         const unknownParts = (options.link ?? []).filter(
@@ -572,6 +653,9 @@ function compileOnTarget(
             inPhase("codegen", () =>
                 generate(agentIR, {
                     agent: true,
+                    emissionCache: options.emissionCache,
+                    emissionIdentity: lowering.optimizationIdentity,
+                    onBaseImage: options.onBaseImage,
                     propertyCache: options.propertyCache,
                     unhandledRejections: options.unhandledRejections,
                     link,
@@ -606,6 +690,9 @@ function compileOnTarget(
             ]);
         const program = inPhase("codegen", () =>
             generate(ir, {
+                emissionCache: options.emissionCache,
+                emissionIdentity: lowering.optimizationIdentity,
+                onBaseImage: options.onBaseImage,
                 propertyCache: options.propertyCache,
                 sourceName: options.fileName,
                 unhandledRejections: options.unhandledRejections,
