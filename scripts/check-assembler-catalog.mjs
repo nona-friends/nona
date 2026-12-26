@@ -2,9 +2,10 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-import { isDeepStrictEqual } from "node:util";
+import { isDeepStrictEqual, parseArgs } from "node:util";
 import { legalForms } from "./assembler-forms.mjs";
 import { readBaseline, validateBaseline } from "./assembler-baseline.mjs";
+import { summarizeCoverage } from "./assembler-coverage.mjs";
 
 export { readBaseline, validateBaseline };
 
@@ -687,28 +688,43 @@ export function validateCatalog(catalog) {
     return problems;
 }
 
+export function coverageReport(catalog, baseline) {
+    const catalogProblems = validateCatalog(catalog);
+    if (catalogProblems.length) throw Error(catalogProblems.join("\n"));
+    const entries = catalogEntries(catalog);
+    const baselineProblems = validateBaseline(baseline, entries);
+    if (baselineProblems.length) throw Error(baselineProblems.join("\n"));
+    return summarizeCoverage(catalog, baseline, entries);
+}
+
 if (
     process.argv[1] &&
     import.meta.url === pathToFileURL(resolve(process.argv[1])).href
 ) {
     try {
-        const catalog = readCatalog(process.argv[2]);
-        const problems = validateCatalog(catalog);
-        if (!problems.length)
-            problems.push(
-                ...validateBaseline(
-                    readBaseline(process.argv[3]),
-                    catalogEntries(catalog),
-                ),
-            );
-        if (problems.length) {
-            console.error(problems.join("\n"));
-            process.exitCode = 1;
-        } else {
+        const { values, positionals } = parseArgs({
+            options: {
+                report: { type: "boolean" },
+                "require-threshold": { type: "boolean" },
+            },
+            allowPositionals: true,
+        });
+        if (positionals.length > 2)
+            throw Error("Expected at most a catalog path and a baseline path");
+        const report = coverageReport(
+            readCatalog(positionals[0]),
+            readBaseline(positionals[1]),
+        );
+        const { counts, independentVerification: verification } = report;
+        if (values.report) console.log(JSON.stringify(report, null, 4));
+        else
             console.log(
-                `Validated ${catalogEntries(catalog).length} candidate IDs in ${catalog.groups.length} groups and the pinned assembler baseline. No independent verification claimed.`,
+                `Validated ${counts.candidates} candidate IDs in ${report.groups.length} groups at ${report.sourceSha}. ${counts.directlyEncoded} have a direct encoder, ${counts.withoutDirectEncoder} lack one. Independently verified: ${counts.verified}/${verification.required} required.`,
             );
-        }
+        if (values["require-threshold"] && !verification.thresholdMet)
+            throw Error(
+                `Independent verification threshold unmet: ${counts.verified}/${verification.required} verified IDs. Evidence from #${verification.issue} is ${verification.status}.`,
+            );
     } catch (error) {
         console.error(error.message);
         process.exitCode = 1;

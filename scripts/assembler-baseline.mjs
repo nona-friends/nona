@@ -13,6 +13,8 @@ export function readBaseline(path = baselinePath) {
 }
 
 const revision = "565271a245af91b4de625ebf91ed5a95129221a0";
+const auditDigest =
+    "039ccd73d47d0762fdf5032d605b958d6ea4be8d7936eac6914629ab35bdc859";
 const pending = [
     {
         pr: 783,
@@ -725,19 +727,41 @@ function compare(actual, expected, path, problems) {
         for (const key of new Set([
             ...Object.keys(expected),
             ...Object.keys(actual),
-        ]))
-            compare(actual[key], expected[key], path + "." + key, problems);
+        ])) {
+            const field = path + "." + key;
+            if (Object.hasOwn(actual, key) !== Object.hasOwn(expected, key))
+                problems.push(field + ": differs from pinned audit");
+            else compare(actual[key], expected[key], field, problems);
+        }
     } else {
         problems.push(path + ": differs from pinned audit");
     }
 }
 
+function inventoryDigest(data) {
+    const json = JSON.stringify(data, (_, value) => {
+        if (!value || typeof value !== "object" || Array.isArray(value))
+            return value;
+        const keys = Object.keys(value).sort();
+        return Object.fromEntries(keys.map((key) => [key, value[key]]));
+    });
+    return createHash("sha256").update(json).digest("hex");
+}
+
 export function validateBaseline(data, entries) {
     try {
-        const expected = inventory();
+        // Authenticate the frozen inventory even after the working sources
+        // have moved on. Only an authenticated copy can explain field diffs.
+        if (inventoryDigest(data) === auditDigest)
+            return mappingProblems(data, entries);
+        const expected = readBaseline();
+        if (inventoryDigest(expected) !== auditDigest)
+            return ["baseline: differs from pinned audit"];
         const problems = [];
         compare(data, expected, "baseline", problems);
-        return problems.length ? problems : mappingProblems(data, entries);
+        return problems.length
+            ? problems
+            : ["baseline: differs from pinned audit"];
     } catch (error) {
         return [error.message];
     }
@@ -745,9 +769,10 @@ export function validateBaseline(data, entries) {
 
 if (import.meta.main && process.argv[2] === "--write") {
     const { format } = await import("prettier");
-    const json = JSON.stringify(inventory());
+    const data = inventory();
     writeFileSync(
         baselinePath,
-        await format(json, { parser: "json", tabWidth: 4 }),
+        await format(JSON.stringify(data), { parser: "json", tabWidth: 4 }),
     );
+    console.log("Pinned inventory SHA-256: " + inventoryDigest(data));
 }

@@ -2,23 +2,35 @@
 
 The [catalog](assembler-catalog.json) assigns the 415 x86-64 candidates in
 [#818](https://github.com/nona-friends/nona/issues/818) to ten owner issues.
-The [source inventory](assembler-baseline.json) records which forms already
-have emitters for [#819](https://github.com/nona-friends/nona/issues/819).
-Independent verification of the 400-instruction goal remains open.
+The [source inventory](assembler-baseline.json) records the audited emitters
+for [#819](https://github.com/nona-friends/nona/issues/819). At the pinned
+revision, 59 IDs have a direct encoder for at least one form and 356 lack
+one. All 415 await independent verification.
 
-Run both checks from the repository root with Node.js 26.
+## Regenerating the report
+
+Run from the repository root with Node.js 26.
 
 ```sh
 node scripts/check-assembler-catalog.mjs
+node scripts/check-assembler-catalog.mjs --report
 node --test --test-concurrency=1 tests/assembler-catalog.test.ts
+node scripts/check-assembler-catalog.mjs --require-threshold
 ```
 
-The [validator](../scripts/check-assembler-catalog.mjs) checks the roster,
-owners, contracts and source inventory offline. It imports no compiler code. Call
-`validateCatalog(readCatalog())` to get a list of problems. For valid data,
-`catalogEntries(data)` resolves shared definitions into one record per ID.
-`validateBaseline(readBaseline(), catalogEntries(data))` checks the inventory.
-The [mutation tests](../tests/assembler-catalog.test.ts) exercise these checks.
+The [checker](../scripts/check-assembler-catalog.mjs) validates the roster,
+owners, contracts and source inventory offline. `--report` writes
+deterministic JSON to standard output. Each group has one row per seed ID,
+counts by evidence category and a named list of gaps in `directEncodingGaps`.
+An ID can have a direct encoder for one form and additional macro
+observations for other forms. Source paths and one-based lines identify
+the emitters. The mutation and regeneration tests run without importing
+the compiler. [Test source](../tests/assembler-catalog.test.ts)
+
+The ordinary check passes with planned entries. `--require-threshold` exits
+with status 1 until 400 distinct IDs have independently checked evidence.
+It currently reports 0 of 400. Both the independent evidence and the
+production observation count are marked unavailable in the JSON.
 
 ## Pinned source inventory
 
@@ -29,16 +41,21 @@ Both [Fast 6](https://github.com/nona-friends/nona/pull/783) and the
 and were open at the audit. Their heads appear only in `pending`. Recheck
 merge status when updating the pin and audit merged changes in main.
 
-The [audit script](../scripts/assembler-baseline.mjs) checks the Git blob ID
-of each source and test against the pin. It hashes the Git blob header and
-the exact file bytes, including LF line endings. It extracts declarations,
-call sites and listing cases from those files and combines them with reviewed
-instruction mappings. The scans rely on the formatting at that revision.
-To reproduce the JSON with the pinned inputs and lockfile dependencies, run
-`node scripts/assembler-baseline.mjs --write` and then both checks above.
-If a fingerprint changes, review the affected mappings and test sites before
-updating the audit. The checker never fetches files or follows paths from
-inventory records.
+The [audit script](../scripts/assembler-baseline.mjs) covers the x64 assembler,
+encoder, listing and x87 math, the ARM64 assembler, machine context and math,
+and the test files named by `testBlobs`. Regeneration checks each Git blob ID
+against the pin using the blob header and exact bytes, including LF line
+endings. The script extracts declarations, call sites and listing cases
+and combines them with reviewed instruction mappings. The scans depend on
+the layout at that revision.
+
+To regenerate the inventory with the pinned inputs and lockfile dependencies,
+run `node scripts/assembler-baseline.mjs --write`. During a deliberate repin,
+review changed mappings, site references and pending deltas, then update
+the audit fingerprint in the script to match the regenerated output. The
+ordinary checker authenticates the frozen inventory and checks the mapped
+forms against the catalog, so later source changes can leave the historical
+report reproducible.
 
 ### Reconciling the 78 methods
 
@@ -84,6 +101,29 @@ comprise 73 direct methods, four macros and the `tailJump` helper.
   exercise program behavior or the presence of software routines. None of
   these references establishes complete form coverage, production frequency
   or independently checked bytes.
+
+### Reading the totals
+
+- The direct total counts each canonical ID once across the 73 direct
+  methods and two standalone encoders. The report lists every contributing
+  method and its concrete forms. The four macros observe nine IDs. The
+  `tailJump` helper observes JMP in its own category.
+- The raw x87 trace contains 29 static emission sites and 30 distinct
+  encoding tokens, including four outside the catalog. Those sites
+  observe 23 of the 25 x87 IDs. FLDZ and FABS have no audited raw sites.
+  All 25 lack direct encoders.
+- ARM64 counts logical method implementations and software fallbacks.
+  The 75 implementations include inherited `tailJump`. The nine fallbacks
+  comprise the `div` and `idiv` software loops and seven machine math
+  interface methods. The report lists the no-op prefetch and the
+  target-only methods separately. These totals describe the audited
+  logical surface. The forms and architectural effects on each target
+  still need their own tests.
+- Verification requires a typed encoder, its test obligations and bytes
+  checked by the independent oracle. Working tree metadata, pinned
+  test call sites, macro components and raw emission sites supply no
+  credit toward the threshold. Production use and frequency require
+  separate runtime measurements.
 
 ## What counts
 
@@ -156,7 +196,10 @@ can rely on it. Follow the [machine model](intrinsics.md).
 2. For a new counting key or replacement, obtain review of the roadmap
    change and document any omission. Update the independent seed list in
    the validator, group counts, ownership and tests alongside the catalog.
-3. Run both structural checks above. For verification, the typed encoder
-   must also pass operand rejection and listing tests and the independent
-   hosted byte checks in [#820](https://github.com/nona-friends/nona/issues/820).
-   Keep evidence separate from the seed definitions.
+3. Run the ordinary checker and focused tests above. Regenerate the report
+   and review the named gaps and the mapping from historical methods.
+   Keep the pinned inventory intact until the next deliberate audit.
+4. Keep evidence separate from the seed definitions. For verification,
+   the typed encoder must pass the catalog's operand, feature, effect and
+   listing obligations as well as the independent hosted byte checks.
+   [Oracle work in #820](https://github.com/nona-friends/nona/issues/820)

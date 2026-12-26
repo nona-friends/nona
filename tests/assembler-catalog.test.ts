@@ -1,5 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -13,6 +15,7 @@ interface Validator {
     validateCatalog(data: Catalog): string[];
     catalogEntries(data: Catalog): Catalog[];
     canonicalId(name: string): string | undefined;
+    coverageReport(catalog: Catalog, baseline: Catalog): Catalog;
 }
 const {
     readCatalog,
@@ -21,9 +24,19 @@ const {
     canonicalId,
     readBaseline,
     validateBaseline,
+    coverageReport,
 } = (await import(
     pathToFileURL(resolve("scripts/check-assembler-catalog.mjs")).href
 )) as Validator;
+
+function pinnedSource(path: string, digest: string): string | undefined {
+    const bytes = readFileSync(path);
+    const actual = createHash("sha1")
+        .update("blob " + bytes.length + "\0")
+        .update(bytes)
+        .digest("hex");
+    if (actual === digest) return bytes.toString("utf8");
+}
 
 function contract(data: Catalog, id: string): Catalog {
     for (const group of data.groups)
@@ -299,10 +312,9 @@ test("pinned inventory reconciles every public method, override and exclusion", 
 
     // An independent check on the pinned classes, including ARM-only methods.
     for (const arch of ["x64", "arm64"]) {
-        const source = readFileSync(
-            "src/backend/" + arch + "/assembler.ts",
-            "utf8",
-        );
+        const path = "src/backend/" + arch + "/assembler.ts";
+        const source = pinnedSource(path, data.sourceBlobs[path]);
+        if (source === undefined) continue;
         const rows =
             arch === "x64"
                 ? data.methods
@@ -462,17 +474,19 @@ test("macros and listings stay distinct from callable encoders", () => {
 });
 
 test("raw x87 sites include alternatives and non-seeds, with separate ARM64 software calls", () => {
-    const { machineMath: math } = readBaseline();
+    const { machineMath: math, sourceBlobs } = readBaseline();
     const methods = Object.values(math.methods) as Catalog[];
     assert.equal(methods.length, 7);
     const sites = Object.assign({}, ...methods.map((m) => m.emit));
-    const lines = readFileSync("src/backend/x64/x87-math.ts", "utf8").split(
-        "\n",
-    );
-    assert.deepEqual(
-        Object.keys(sites).map(Number),
-        lines.flatMap((s, i) => (s.includes("a.emit(") ? [i + 1] : [])),
-    );
+    const path = "src/backend/x64/x87-math.ts";
+    const source = pinnedSource(path, sourceBlobs[path]);
+    if (source !== undefined)
+        assert.deepEqual(
+            Object.keys(sites).map(Number),
+            source
+                .split("\n")
+                .flatMap((s, i) => (s.includes("a.emit(") ? [i + 1] : [])),
+        );
     const tokens = (Object.values(sites) as string[][])
         .flat()
         .flatMap((s) => s.split("/"));
@@ -559,4 +573,227 @@ test("reject changed pins, invented sources and unrelated or fabricated test ref
         /machineMath.verified/,
     );
     rejectBaseline((d) => (d.pending[0].merged = true), /baseline.pending/);
+});
+
+function reportRows(report: Catalog): Map<string, Catalog> {
+    return new Map(
+        report.groups.flatMap((group: Catalog) =>
+            group.entries.map((row: Catalog) => [row.id, row]),
+        ),
+    );
+}
+
+test("coverage report reconciles all IDs and names each group's gaps", () => {
+    const catalog = readCatalog();
+    const baseline = readBaseline();
+    const report = coverageReport(catalog, baseline);
+    const rows = reportRows(report);
+    assert.equal(report.sourceSha, baseline.revision);
+    assert.deepEqual(report.pendingDeltas, baseline.pending);
+    assert.equal(rows.size, 415);
+    for (const entry of catalogEntries(catalog)) assert.ok(rows.has(entry.id));
+    assert.deepEqual(report.counts, {
+        candidates: 415,
+        directlyEncoded: 59,
+        withoutDirectEncoder: 356,
+        macroObserved: 9,
+        helperObserved: 1,
+        rawObserved: 23,
+        verified: 0,
+    });
+    assert.deepEqual(
+        report.groups.map(({ group, counts, directEncodingGaps }: Catalog) => [
+            group,
+            counts.candidates,
+            counts.directlyEncoded,
+            directEncodingGaps.length,
+        ]),
+        [
+            ["avx", 58, 0, 58],
+            ["avx2", 63, 0, 63],
+            ["bits", 18, 0, 18],
+            ["fma3", 8, 0, 8],
+            ["scalar", 50, 31, 19],
+            ["sse-fp", 63, 13, 50],
+            ["sse2-integer", 60, 8, 52],
+            ["sse3-4", 50, 0, 50],
+            ["system", 20, 7, 13],
+            ["x87", 25, 0, 25],
+        ],
+    );
+    for (const group of report.groups as Catalog[]) {
+        assert.equal(group.entries.length, group.counts.candidates);
+        assert.deepEqual(
+            group.directEncodingGaps,
+            group.entries
+                .filter((row: Catalog) => !row.directEncoders.length)
+                .map((row: Catalog) => row.id),
+        );
+    }
+    assert.equal(report.x64.publicMethods, 85);
+    assert.equal(report.x64.logicalApiMethods, 78);
+    assert.equal(report.x64.directMethods, 73);
+    assert.equal(report.x64.standaloneEncoders, 2);
+    assert.equal(report.arm64.implementedLogicalMethods, 75);
+    assert.deepEqual(report.arm64.noOpMethods, ["prefetch"]);
+    assert.deepEqual(report.arm64.softwareDivideMethods, ["div", "idiv"]);
+    assert.equal(report.arm64.mathFallbacks.length, 7);
+    assert.equal(report.arm64.fallbackCount, 9);
+    assert.deepEqual(report.productionObservations, {
+        status: "unavailable",
+        count: null,
+    });
+});
+
+test("report folds aliases, forms and predicates without credit for sequences or raw bytes", () => {
+    const report = coverageReport(readCatalog(), readBaseline());
+    const rows = reportRows(report);
+    for (const [alias, id] of [
+        ["MOVABS", "MOV"],
+        ["SAL", "SHL"],
+    ]) {
+        assert.equal(canonicalId(alias!), id);
+        assert.equal(rows.has(alias!), false);
+    }
+    assert.deepEqual(
+        rows.get("MOV")?.directEncoders.find((r: Catalog) => r.method === "mov")
+            .forms,
+        ["w:r64 r:r64", "w:r32 r:i32", "w:r64 r:i32", "w:r64 r:i64"],
+    );
+    assert.equal(rows.get("SHL")?.directEncoders.length, 1);
+    assert.equal(report.conditions.length, 16);
+    for (const condition of report.conditions as string[]) {
+        for (const spelling of condition.split("/")) {
+            assert.equal(canonicalId("J" + spelling), "Jcc");
+            assert.equal(rows.has("J" + spelling), false);
+        }
+    }
+    assert.equal(rows.get("Jcc")?.directEncoders.length, 1);
+    assert.equal(rows.get("XADD")?.directEncoders[0].forms.length, 4);
+    assert.deepEqual(rows.get("MOVSB")?.directEncoders[0].forms, ["rep"]);
+    assert.equal(rows.get("JMP")?.helperObservations[0].method, "tailJump");
+    for (const [index, id] of ["MOVD", "PSHUFLW", "PSHUFD"].entries()) {
+        const row = rows.get(id)!;
+        assert.deepEqual(row.directEncoders, []);
+        assert.equal(row.macroObservations[0].method, "vectorBroadcast16");
+        assert.equal(row.macroObservations[0].index, index);
+        assert.equal(row.verified, false);
+    }
+    const fld = rows.get("FLD")!;
+    assert.deepEqual(fld.directEncoders, []);
+    assert.ok(fld.rawObservations.some((r: Catalog) => r.token === "FLD_ST0"));
+    assert.equal(fld.verified, false);
+    assert.equal(rows.has("FXCH"), false);
+    assert.deepEqual(report.x64.rawMethods, ["emit", "rel32"]);
+    assert.equal(report.x64.x87Sites, 29);
+    assert.equal(report.x64.x87Encodings, 30);
+    assert.equal(report.x64.x87NonSeedEncodings, 4);
+});
+
+test("report rejects inflated IDs, invalid mappings and self-attested verification", () => {
+    const baseline = readBaseline();
+    for (const [id, extra] of [
+        ["MOV", "MOVABS"],
+        ["SHL", "SAL"],
+        ["Jcc", "JNE"],
+        ["XADD", "XADD64"],
+        ["MOVSB", "REP MOVSB"],
+    ] as const) {
+        const catalog = readCatalog();
+        contract(catalog, id).ids.push(extra);
+        assert.throws(
+            () => coverageReport(catalog, baseline),
+            /duplicate canonical ID|unknown seed/,
+        );
+    }
+    const catalog = readCatalog();
+    catalog.groups.pop();
+    assert.throws(() => coverageReport(catalog, baseline), /missing group/);
+    const wrongConditions = readCatalog();
+    wrongConditions.conditions.reverse();
+    assert.throws(
+        () => coverageReport(wrongConditions, baseline),
+        /conditions and their aliases/,
+    );
+    const claimedOracle = readCatalog();
+    claimedOracle.plan.evidence.oracle = { verifiedIds: 415 };
+    assert.throws(
+        () => coverageReport(claimedOracle, baseline),
+        /cannot claim/,
+    );
+    for (const [mutate, diagnostic] of [
+        [
+            (d) => (d.methods.vectorBroadcast16.kind = "direct"),
+            /vectorBroadcast16.kind/,
+        ],
+        [
+            (d) => d.methods.atomicXadd.forms.XADD.push("lock rw:m64 rw:r64"),
+            /atomicXadd.forms.XADD/,
+        ],
+        [
+            (d) => (d.methods.mov.forms.MOVABS = ["w:r64 r:i64"]),
+            /mov.forms.MOVABS/,
+        ],
+        [(d) => (d.machineMath.raw.fld[1] = "FABS ()"), /machineMath.raw.fld/],
+        [(d) => (d.machineMath.verified = true), /machineMath.verified/],
+        [
+            (d) =>
+                (d.independentVerification = {
+                    thresholdMet: true,
+                    verified: 415,
+                }),
+            /baseline.independentVerification/,
+        ],
+    ] as [(data: Catalog) => void, RegExp][]) {
+        const changed = readBaseline();
+        mutate(changed);
+        assert.throws(() => coverageReport(readCatalog(), changed), diagnostic);
+    }
+});
+
+test("regeneration is byte-stable and the independent threshold fails closed", () => {
+    const run = (...args: string[]) =>
+        spawnSync(
+            process.execPath,
+            ["scripts/check-assembler-catalog.mjs", ...args],
+            {
+                encoding: "utf8",
+            },
+        );
+    const first = run("--report");
+    const second = run("--report");
+    assert.equal(first.status, 0, first.stderr);
+    assert.equal(second.status, 0, second.stderr);
+    assert.equal(first.stdout, second.stdout);
+
+    const catalog = readCatalog();
+    catalog.groups.reverse();
+    for (const group of catalog.groups) {
+        group.contracts.reverse();
+        for (const contract of group.contracts) contract.ids.reverse();
+    }
+    const reordered = JSON.parse(
+        JSON.stringify(readBaseline(), (_, value) =>
+            value && typeof value === "object" && !Array.isArray(value)
+                ? Object.fromEntries(Object.entries(value).reverse())
+                : value,
+        ),
+    );
+    const report = coverageReport(catalog, reordered);
+    assert.equal(first.stdout, JSON.stringify(report, null, 4) + "\n");
+
+    const normal = run();
+    assert.equal(normal.status, 0, normal.stderr);
+    assert.match(normal.stdout, /356 lack one. Independently verified: 0\/400/);
+    const required = run("--report", "--require-threshold");
+    assert.equal(required.status, 1);
+    assert.equal(required.stdout, first.stdout);
+    assert.match(required.stderr, /threshold unmet: 0\/400 verified IDs/);
+    assert.deepEqual(report.independentVerification, {
+        status: "unavailable",
+        issue: 820,
+        required: 400,
+        missing: 400,
+        thresholdMet: false,
+    });
 });
