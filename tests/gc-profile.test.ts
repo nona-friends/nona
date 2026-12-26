@@ -26,6 +26,7 @@ import { HeapKind, HeapLayout as H } from "../src/runtime/heap-layout.js";
 import {
     ArrayBufferLayout as B,
     ArrayBufferKind,
+    SharedBackingStoreLayout,
 } from "../src/runtime/array-buffer-layout.js";
 import {
     ObjectLayout as O,
@@ -567,7 +568,7 @@ a[0]=9;b.setUint8(1,7);buffer.resize(12);
 console.log(a.length,b.byteLength,a[0],a[1]);
 var moved=buffer.transfer(8);console.log(buffer.byteLength,moved.byteLength,new Uint8Array(moved)[0]);
 var shared=new SharedArrayBuffer(3,{maxByteLength:23});shared.grow(9);console.log(shared.byteLength);
-shared=null;var keep=[moved,a,b];for(var i=0;i<8;i++){({n:i});}
+var alias=structuredClone(shared);shared=null;var keep=[moved,a,b,alias];for(var i=0;i<8;i++){({n:i});}
 console.log(keep[0].byteLength);
 `;
         for (const gcStress of [false, true]) {
@@ -591,15 +592,18 @@ console.log(keep[0].byteLength);
             );
             const report = parseGcProfile(readFileSync(path));
             assert.equal(report.storage.final.ordinaryBufferLogicalBytes, 8);
-            // transfer preserves resizability and its maximum; the detached source
-            // still physically owns its old backing in the current collector.
-            assert.equal(report.storage.final.ordinaryBufferCapacityBytes, 256);
+            // Transfer preserves resizability and its maximum, and the source
+            // drops ownership of its former backing.
+            assert.equal(report.storage.final.ordinaryBufferCapacityBytes, 128);
             assert.equal(
                 report.storage.final.ordinaryBufferDetachedCapacityBytes,
-                128,
+                0,
             );
             assert.equal(report.storage.final.sharedCapacityBytes, 23);
-            assert.equal(report.externallyOwnedBytes, 23 + 16 + 8);
+            assert.equal(
+                report.externallyOwnedBytes,
+                23 + SharedBackingStoreLayout.size,
+            );
             assert.ok(
                 report.allocationSites.some(
                     (s: { source: { path: string } | null }) =>
@@ -612,6 +616,29 @@ console.log(keep[0].byteLength);
                 ),
             );
         }
+    }));
+
+test("GC profile: shared backing accounting ends with the last cloned wrapper", () =>
+    fixture((_directory, path) => {
+        const source = `
+var shared = new SharedArrayBuffer(3, { maxByteLength: 23 });
+var alias = structuredClone(shared);
+shared = null;
+console.log(alias.byteLength);
+alias = null;
+for (var i = 0; i < 8; i++) { ({ n: i }); }
+`;
+        const profiled = compiled(source, {
+            fileName: "shared-release-profile.js",
+            target: hostTarget,
+            gcStress: true,
+            gcProfile: path,
+        });
+        assert.equal(profiled.status, 0, profiled.stderr.toString());
+        assert.equal(profiled.stdout.toString(), "3\n");
+        const report = parseGcProfile(readFileSync(path));
+        assert.equal(report.storage.final.sharedCapacityBytes, 0);
+        assert.equal(report.externallyOwnedBytes, 0);
     }));
 
 test("GC profile: map index resizing and explicit free account successful host requests", () =>
@@ -667,7 +694,10 @@ test("GC profile: all realms share allocation attribution and external store own
         assert.equal(profiled.stdout.toString(), "11\n7 11 4\n");
         const report = parseGcProfile(readFileSync(path));
         assert.equal(report.storage.final.sharedCapacityBytes, 18);
-        assert.equal(report.externallyOwnedBytes, 18 + 2 * 8);
+        assert.equal(
+            report.externallyOwnedBytes,
+            18 + 2 * SharedBackingStoreLayout.size,
+        );
         assert.equal(report.storage.final.ordinaryBufferCapacityBytes, 8);
     }));
 
