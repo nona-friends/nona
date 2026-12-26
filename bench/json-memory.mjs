@@ -10,7 +10,11 @@ import {
 import { resolve, relative, isAbsolute, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { cpus, totalmem, release } from "node:os";
-import { diagnosticSource, sampleProcess, sha256 } from "./lib/json-memory.mjs";
+import {
+    compilerDiagnosticSource,
+    sampleProcess,
+    sha256,
+} from "./lib/json-memory.mjs";
 import { memoryDiagnosticFields } from "../dist/src/runtime/memory-diagnostics.js";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
@@ -87,10 +91,11 @@ const compilerFields = (
         ).href
     )
 ).memoryDiagnosticFields;
-if (JSON.stringify(compilerFields) !== JSON.stringify(memoryDiagnosticFields))
-    throw new Error(
-        "Compiler diagnostic field ABI differs from the measurement tooling",
-    );
+const diagnosticSource = compilerDiagnosticSource(
+    source,
+    compilerFields,
+    memoryDiagnosticFields,
+);
 const compilerFixtureHash = sha256(
     readFileSync(join(compilerRoot, "bench/real/json-big.mjs")),
 );
@@ -330,10 +335,7 @@ save("baseline-summary.json", summaries);
 const diagnostics = [];
 for (const mode of ["events", "census", "collect", "verify"]) {
     const input = join(out, `json-big-${mode}.mjs`);
-    writeFileSync(
-        input,
-        diagnosticSource(source, mode, memoryDiagnosticFields).source,
-    );
+    writeFileSync(input, diagnosticSource(mode));
     const binary = input + extension + ".bin";
     build(input, binary, true);
     // Node verifies marker-derived output hashes; native accounts storage.

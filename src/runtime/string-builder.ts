@@ -146,6 +146,7 @@ function emitAppendInteger(a: Assembler, width: 1 | 2): void {
 }
 
 export function emitStringBuilder(b: RuntimeBuilder): void {
+    const { managedNumbers, segmented } = jsonBufferOptions();
     // RCX destination, RDX source, R8 length. Each byte widens to one code unit.
     b.fn("rt.builderWidenLatin1", 40, (a) => {
         const loop = a.unique("loop"),
@@ -473,7 +474,7 @@ export function emitStringBuilder(b: RuntimeBuilder): void {
         a.store(slot(48), "rdx");
         // Compiler-side paired benchmark baseline: retain the same digit
         // selection and integer dispatch, restore only managed staging/copying.
-        if (jsonBufferOptions().managedNumbers) {
+        if (managedNumbers) {
             a.movqToXmm("xmm0", "rdx");
             a.call("rt.formatNumber");
             a.load("rcx", slot(40));
@@ -486,7 +487,7 @@ export function emitStringBuilder(b: RuntimeBuilder): void {
                 a.label(bytes);
                 a.call("rt.memdiag.numberBuilderCopy");
             }
-            a.call("rt.builderAppend");
+            a.call(segmented ? "rt.jsonBuilderAppend" : "rt.builderAppend");
             return;
         }
         a.mov("rdx", FORMAT_FINITE_CAPACITY);
@@ -514,9 +515,7 @@ export function emitStringBuilder(b: RuntimeBuilder): void {
     });
     // RCX builder, RDX result Value*: the accumulated string; the builder is
     // released and zeroed.
-    for (const json of jsonBufferOptions().segmented
-        ? [false, true]
-        : [false]) {
+    for (const json of segmented ? [false, true] : [false]) {
         b.fn(json ? "rt.jsonBuilderFinish" : "rt.builderFinish", 72, (a) => {
             a.store(slot(40), "rcx");
             a.store(slot(48), "rdx");

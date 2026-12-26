@@ -5,7 +5,9 @@
 - Append finite floating-point JSON values directly into UTF-16, UTF-8 and
   Latin-1 output storage, including segmented builders, without managed
   temporary number strings. Preserve integer fast paths and non-finite `null`
-  handling ([#733](https://github.com/nona-friends/nona/issues/733)).
+  handling. Keep memory comparisons compatible with the pinned compiler and
+  avoid copying the segment prefix in the managed UTF-8 benchmark path
+  ([#733](https://github.com/nona-friends/nona/issues/733)).
 
 - Expose a shared allocation-free finite-double formatter for caller-owned
   ASCII/UTF-8 and UTF-16 buffers, retaining Schubfach selection and ordinary

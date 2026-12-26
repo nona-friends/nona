@@ -102,13 +102,18 @@ digit extraction and emission, and count emitted bytes and managed numeric
 staging/copies; production builds contain none of these calls. The private
 `NONA_JSON_NUMBER_OUTPUT=managed` compiler experiment restores managed staging
 for the [paired numeric benchmark](../bench/README.md#json-number-formatting-733).
-It is included in the runtime cache identity. `rt.formatNumber` shares this finite formatter, stages UTF-16
+It is included in the runtime cache identity. With segmented output, the
+managed path passes the formatted string to `rt.jsonBuilderAppend`. In UTF-8
+mode this reserves three bytes per UTF-16 unit, so `rt.builderAppendUtf8`
+can append the number without growing the segment and copying its prefix.
+
+`rt.formatNumber` shares this finite formatter, stages UTF-16
 in its own frame, then allocates and copies an exact-length managed result.
 Its direct integer path below 2^53 is preserved. Ordinary Number conversion
 still produces `NaN`, `Infinity`, and `-Infinity` in the managed wrapper;
 JSON's non-finite-to-`null` policy belongs to JSON callers.
 
-JSON's `builderAppendNumber` preserves finite double bits across reservation in a
+JSON's direct `builderAppendNumber` path preserves finite double bits in a
 native stack slot, reserves 25 contiguous units before acquiring the destination
 pointer, then adds the returned character count to the active length. UTF-16
 uses width 2; UTF-8 and Latin-1 use width 1 because numeric output is ASCII.
@@ -129,7 +134,8 @@ deterministic double bit patterns plus decimal boundaries and tie cases with
 Node in both sinks and both storage strategies. Each scalar and array compares
 the sinks exactly; block lengths and digests are compared with Node to bound
 subprocess output. [Diagnostic tests](../tests/json-number-diagnostics.test.ts)
-check phase reset, temporary numeric copies and the integer control.
+check phase reset, temporary numeric copies, managed UTF-8 rollover without
+prefix copies and the integer control.
 
 ## Private JSON memory diagnostics
 

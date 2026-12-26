@@ -450,6 +450,10 @@ opens the PR, both compiler revisions run **sequentially in one hosted job**.
 The before compiler is pinned to `ef9583026ca2e8d3a7711ebc92959e4f84ad934b`,
 with diagnostics compiled out of production. The after compiler is the exact PR
 head, using its production defaults. Both use the current measurement tooling.
+The runner accepts only the current diagnostic layout or the exact 29 fields
+in the [recorded baseline](../docs/evidence/json-buffers-step2-smoke.json),
+in order. Each pass sizes and decodes snapshots using that compiler's fields,
+so the baseline omits the eight newer number counters.
 
 ```
 # Hosted workflow: work/json-before is an independent checkout of the pinned SHA.
