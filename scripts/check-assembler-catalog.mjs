@@ -3,6 +3,10 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { isDeepStrictEqual } from "node:util";
+import { legalForms } from "./assembler-forms.mjs";
+import { readBaseline, validateBaseline } from "./assembler-baseline.mjs";
+
+export { readBaseline, validateBaseline };
 
 const catalogPath = new URL("../docs/assembler-catalog.json", import.meta.url);
 export function readCatalog(path = catalogPath) {
@@ -401,33 +405,6 @@ const requiredTests = [
 ];
 const noEvidence = { typedApi: null, tests: [], oracle: null };
 
-// These families are especially easy to confuse when importing a listing.
-// Prefixes and condition codes belong to the typed arguments, never the ID.
-const fixedForms = {
-    Jcc: ["r:cc r:rel8", "r:cc r:rel32"],
-    SETcc: ["r:cc w:r8/m8"],
-    CMOVcc: ["r:cc rw:r32 r:r32/m32", "r:cc rw:r64 r:r64/m64"],
-    MOVSD: ["rw:xmm r:xmm", "w:xmm r:m64", "w:m64 r:xmm"],
-    MOVSB: ["()", "rep"],
-    STOSQ: ["()", "rep"],
-};
-function familyForms(id) {
-    if (expected.get(id).group !== "fma3") return fixedForms[id];
-    if (id.endsWith("SD")) return ["rw:xmm r:xmm r:xmm/m64"];
-    if (id.endsWith("SS")) return ["rw:xmm r:xmm r:xmm/m32"];
-    return ["rw:xmm r:xmm r:xmm/m128", "rw:ymm r:ymm r:ymm/m256"];
-}
-
-// One memory operand at most. The selected SSE byte and word forms
-// use a 32-bit register alternative even when the memory slot is smaller.
-const operandTypes = new Set(
-    `r8 r16 r32 r64 ST0 STi xmm ymm m8 m16 m32 m64 m128 m128a m256 m256a
-     r8/m8 r16/m16 r32/m32 r64/m64 r32/m8 r32/m16
-     xmm/m8 xmm/m16 xmm/m32 xmm/m64 xmm/m128 xmm/m128a ymm/m256 ymm/m256a`.split(
-        /\s+/,
-    ),
-);
-const input = /^r:(?:CL|address|cc|rel8|rel32|i8|i16|i32|i64|u[1-8])$/;
 const implicitRegisters = new Set(
     `AXn DXn RAX RBX RCX RDX EAX EBX ECX EDX RSP RSI RDI RIP R11 CS SS
      TSC TSC_AUX XCR0 XMM0 YMM0-15.hi128 MXCSR FCW FSW TOP ST0 ST1 newST0
@@ -436,37 +413,6 @@ const implicitRegisters = new Set(
 function validImplicit(effect) {
     if (effect === "rep:rw:RCX") return true;
     return implicitRegisters.has(/^(?:r|w|rw):(.+)$/.exec(effect)?.[1]);
-}
-
-function validSignature(name, signature) {
-    if (name === "none") return signature === "()";
-    if (name === "repeat") return signature === "()" || signature === "rep";
-    const operands = signature.split(" ");
-    const locked = ["compareExchange", "wideExchange", "fetchAdd"].includes(
-        name,
-    );
-    if (locked !== (operands[0] === "lock")) return false;
-    if (locked) {
-        operands.shift();
-        if (!operands[0]?.startsWith("rw:m")) return false;
-    }
-    if (
-        operands.length > 4 ||
-        operands.filter((op) => /[:/]m/.test(op)).length > 1
-    )
-        return false;
-    const widths = new Set();
-    for (const op of operands) {
-        if (input.test(op)) continue;
-        const type = /^(?:r|w|rw):(.+)$/.exec(op)?.[1];
-        if (!operandTypes.has(type)) return false;
-        const width = /^[rm](8|16|32|64)\b/.exec(type);
-        if (width) widths.add(width[1]);
-    }
-    if (name === "extend")
-        return /^w:r(?:32|64) r:r(?:8\/m8|16\/m16)$/.test(signature);
-    if (name === "signExtend32") return signature === "w:r64 r:r32/m32";
-    return widths.size <= 1;
 }
 
 const implicitIds = new Set(
@@ -496,41 +442,18 @@ function checkOperation(check, id, group, signatures, implicit) {
         hasImplicit === requiresImplicit(id, group),
         `${id}: inconsistent implicit effects`,
     );
-    const fixed = familyForms(id);
-    if (fixed)
-        check(
-            isDeepStrictEqual(signatures, fixed),
-            `${id}: wrong family forms`,
-        );
-    if (!Array.isArray(signatures) || !signatures.every(nonempty)) return;
-    const conditional = id.endsWith("cc");
+    const family = legalForms[expected.get(id).form];
     check(
-        signatures.every((s) => s.includes("r:cc") === conditional),
-        `${id}: invalid condition contract`,
+        Array.isArray(signatures) &&
+            signatures.length === family.length &&
+            family.every((form) => signatures.includes(form)),
+        id + ": wrong family forms",
     );
-
-    const legacy = group.startsWith("sse");
-    const vex = expected.get(id).cpu.startsWith("AVX");
-    for (const signature of signatures) {
-        const vector = /:[xy]mm/.test(signature);
+    if (family.includes("rep"))
         check(
-            vector === ((legacy || vex) && id !== "VZEROUPPER"),
-            `${id}: wrong register class in form`,
+            implicit.includes("rep:rw:RCX"),
+            id + ": missing implicit repeat count",
         );
-        if (legacy)
-            check(
-                !signature.includes("ymm") && !signature.includes("m256"),
-                `${id}: illegal legacy vector form`,
-            );
-        if (vex && group !== "fma3")
-            check(!signature.includes("rw:"), `${id}: destructive VEX form`);
-
-        if (signature === "rep")
-            check(
-                implicit.includes("rep:rw:RCX"),
-                `${id}: missing implicit repeat count`,
-            );
-    }
 }
 
 function operandTypesFor(signature) {
@@ -636,9 +559,13 @@ export function validateCatalog(catalog) {
     );
     const forms = record(data.forms, "forms");
     for (const [name, signatures] of Object.entries(forms)) {
+        if (!Object.hasOwn(legalForms, name)) {
+            problems.push("unknown form " + name);
+            continue;
+        }
         for (const signature of strings(signatures, "forms." + name))
             check(
-                validSignature(name, signature),
+                legalForms[name].includes(signature),
                 name + ": malformed operand form " + signature,
             );
     }
@@ -678,7 +605,11 @@ export function validateCatalog(catalog) {
             group.owner === seed.owner,
             name + ": expected owner #" + seed.owner,
         );
-        strings(group.tests, name + ".tests");
+        for (const obligation of strings(group.tests, name + ".tests"))
+            check(
+                /^[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*$/.test(obligation),
+                name + ".tests: expected test obligation name",
+            );
         let count = 0;
         for (const [i, raw] of array(
             group.contracts,
@@ -763,12 +694,19 @@ if (
     try {
         const catalog = readCatalog(process.argv[2]);
         const problems = validateCatalog(catalog);
+        if (!problems.length)
+            problems.push(
+                ...validateBaseline(
+                    readBaseline(process.argv[3]),
+                    catalogEntries(catalog),
+                ),
+            );
         if (problems.length) {
             console.error(problems.join("\n"));
             process.exitCode = 1;
         } else {
             console.log(
-                `Validated ${catalogEntries(catalog).length} candidate IDs in ${catalog.groups.length} groups. Encoder coverage is unaudited.`,
+                `Validated ${catalogEntries(catalog).length} candidate IDs in ${catalog.groups.length} groups and the pinned assembler baseline. No independent verification claimed.`,
             );
         }
     } catch (error) {

@@ -2,8 +2,9 @@
 
 The [catalog](assembler-catalog.json) assigns the 415 x86-64 candidates in
 [#818](https://github.com/nona-friends/nona/issues/818) to ten owner issues.
-It defines the forms to check in [#819](https://github.com/nona-friends/nona/issues/819).
-It makes no claim about how many encoders exist or meet the 400-instruction goal.
+The [source inventory](assembler-baseline.json) records which forms already
+have emitters for [#819](https://github.com/nona-friends/nona/issues/819).
+Independent verification of the 400-instruction goal remains open.
 
 Run both checks from the repository root with Node.js 26.
 
@@ -13,10 +14,76 @@ node --test --test-concurrency=1 tests/assembler-catalog.test.ts
 ```
 
 The [validator](../scripts/check-assembler-catalog.mjs) checks the roster,
-owners and contracts offline. It imports no compiler code. Call
+owners, contracts and source inventory offline. It imports no compiler code. Call
 `validateCatalog(readCatalog())` to get a list of problems. For valid data,
 `catalogEntries(data)` resolves shared definitions into one record per ID.
+`validateBaseline(readBaseline(), catalogEntries(data))` checks the inventory.
 The [mutation tests](../tests/assembler-catalog.test.ts) exercise these checks.
+
+## Pinned source inventory
+
+The audit uses main at
+[`565271a245af91b4de625ebf91ed5a95129221a0`](https://github.com/nona-friends/nona/commit/565271a245af91b4de625ebf91ed5a95129221a0).
+Both [Fast 6](https://github.com/nona-friends/nona/pull/783) and the
+[JSON scanner](https://github.com/nona-friends/nona/pull/796) had that base
+and were open at the audit. Their heads appear only in `pending`. Recheck
+merge status when updating the pin and audit merged changes in main.
+
+The [audit script](../scripts/assembler-baseline.mjs) checks the Git blob ID
+of each source and test against the pin. It hashes the Git blob header and
+the exact file bytes, including LF line endings. It extracts declarations,
+call sites and listing cases from those files and combines them with reviewed
+instruction mappings. The scans rely on the formatting at that revision.
+To reproduce the JSON with the pinned inputs and lockfile dependencies, run
+`node scripts/assembler-baseline.mjs --write` and then both checks above.
+If a fingerprint changes, review the affected mappings and test sites before
+updating the audit. The checker never fetches files or follows paths from
+inventory records.
+
+### Reconciling the 78 methods
+
+The [x64 class](../src/backend/x64/assembler.ts) declares 85 public methods.
+This excludes the constructor, the offset getter, fields, private methods and
+the protected `countCall`. One way to reproduce the 78 in #818 is to remove
+seven more methods. `unique`, `label` and `finish` manage the fragment,
+`emit` and `rel32` accept caller-supplied bytes, `countEvent` instruments
+diagnostics and `initializeStack` emits nothing on x64. The remaining 78
+comprise 73 direct methods, four macros and the `tailJump` helper.
+
+- `methods` keys are the old public names. Lines are one-based in the
+  corresponding source. `forms` maps canonical IDs to concrete operand
+  alternatives. For example, `load` selects MOVZX or MOV, and `mov` can
+  select a zero-extended i32, a sign-extended i32 or an i64 under MOV.
+  `calls` lists distinct source-level callees in order of appearance.
+  A typed operation like `ret` fixes its own opcode even when it calls `emit`.
+  The two standalone encoders in `exports` also map to existing IDs.
+- Macro `sequence` items give an ID and a concrete form in emission order.
+  `vectorBroadcast16` uses MOVD, PSHUFLW and PSHUFD. `setCondition` writes
+  AL with SETcc then uses MOVZX. `syscall` loads the service number before
+  SYSCALL. `callUnless` uses a short Jcc over CALL. Optional instrumentation
+  is recorded separately.
+- With listing enabled, the wrapper records labels and top-level calls
+  that emitted bytes. `listing` points to a formatter case or identifies
+  the default method-name display. Nested calls share the outer entry.
+  For example, the vector broadcast appears under its logical name.
+  The displayed `$+7` in `callUnless` assumes the uninstrumented length.
+- `arm64` separates 80 overrides, five inherited methods and three
+  target-only methods. Inherited `rel32` reaches the rejecting `emit`
+  override. The prefetch override is a no-op. Neither supplies an ARM64
+  instruction. `machineMath` pairs each interface method with its x87
+  implementation and a separate ARM64 software fallback in
+  [machine/math.ts](../src/backend/machine/math.ts).
+- Each `machineMath.methods.*.emit` key identifies a raw emission site in
+  [x87-math.ts](../src/backend/x64/x87-math.ts). These are static sites,
+  including loops and alternate paths. Split slash-separated alternatives
+  before looking up each token in `raw` (hex bytes and catalog form) or
+  `nonSeed` (excluded bytes). In particular, FXCH, FSUB, FADDP and FSCALE
+  in `expCore` have no seed IDs.
+- `tests` points to representative calls in the audited test and probe
+  files. An empty list means the scan found no call there. The math tests
+  exercise program behavior or the presence of software routines. None of
+  these references establishes complete form coverage, production frequency
+  or independently checked bytes.
 
 ## What counts
 
@@ -51,15 +118,15 @@ For example, `rw:r64 r:r64/m64` reads and replaces a 64-bit register and
 reads a register or eight bytes of memory. The API arguments are the two
 operand types in that order. The access markers describe effects.
 
-| Notation                      | Meaning                                                                                                                                                                                     |
-| ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `r:`, `w:`, `rw:`             | Read, write, or both. Include conditional accesses. Address calculation reads base and index.                                                                                               |
-| `()`, `lock`, `rep`           | No arguments, a required locked memory form, or a repeat prefix. Only the repeat form uses effects marked `rep:`.                                                                           |
-| `rN`, `CL`, `AXn`, `DXn`      | N-bit general register, fixed count register, or the accumulator and high half at the selected 32/64-bit width. A 32-bit write clears the upper half. Exclude high-byte registers with REX. |
-| `address`, `mN`, `mNa`        | Effective address alone, N-bit memory operand, or memory aligned to N/8 bytes. Honor extra alignment in the contract.                                                                       |
-| `iN`, `uN`, `relN`, `cc`      | N-bit immediate pattern, unsigned selector or count fitting N bits, signed PC-relative displacement, or predicate. Sign-extend i32 on a 64-bit arithmetic operation or PUSH.                |
-| `xmm`, `ymm`                  | 128- or 256-bit vector register, indices 0–15. Legacy writes preserve bits above XMM. VEX writes clear bits above the destination vector width.                                             |
-| `STi`, `ST0`, `newST0`, `TOP` | Live x87 stack slot 0–7, current top, pushed result and stack pointer. A push requires room. Pop destinations use pre-pop indices.                                                          |
+| Notation                      | Meaning                                                                                                                                                                                |
+| ----------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `r:`, `w:`, `rw:`             | Read, write, or both. Include conditional accesses. Address calculation reads base and index.                                                                                          |
+| `()`, `lock`, `rep`           | No arguments, a required locked memory form, or a repeat prefix. Only the repeat form uses effects marked `rep:`.                                                                      |
+| `rN`, `CL`, `AXn`, `DXn`      | N-bit register, fixed count register, accumulator or high half. AXn includes AL and AX for narrow CMPXCHG. A 32-bit write clears the upper half. Exclude high-byte registers with REX. |
+| `address`, `mN`, `mNa`        | Effective address alone, N-bit memory operand, or memory aligned to N/8 bytes. Honor extra alignment in the contract.                                                                  |
+| `iN`, `uN`, `relN`, `cc`      | N-bit immediate pattern, unsigned selector or count, signed PC-relative displacement, or predicate. Sign-extend shorter immediates in 64-bit ALU operations, CMP, MOV and PUSH.        |
+| `xmm`, `ymm`                  | 128- or 256-bit vector register, indices 0–15. Legacy writes preserve bits above XMM. VEX writes clear bits above the destination vector width.                                        |
+| `STi`, `ST0`, `newST0`, `TOP` | Live x87 stack slot 0–7, current top, pushed result and stack pointer. A push requires room. Pop destinations use pre-pop indices.                                                     |
 
 `flags` refers to RFLAGS effects on normal completion. `implicit` lists
 additional register and memory effects, including possible status changes
@@ -83,7 +150,8 @@ can rely on it. Follow the [machine model](intrinsics.md).
 
 1. Look up the counting key with `canonicalId`. Extend an existing form
    or split a shared contract when only some IDs change. Keep each ID in
-   one place. Check the operand order, feature gates, flags, register effects
+   one place. Update the [legal tuples](../scripts/assembler-forms.mjs).
+   Check the operand order, feature gates, flags, register effects
    and fallback against the reference and the owner issue.
 2. For a new counting key or replacement, obtain review of the roadmap
    change and document any omission. Update the independent seed list in

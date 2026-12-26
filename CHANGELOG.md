@@ -2,8 +2,9 @@
 
 ## Unreleased
 
-- Define and validate the 415 candidate x86-64 instruction contracts for the
-  assembler inventory ([#819](https://github.com/nona-friends/nona/issues/819)).
+- Define and validate 415 candidate x86-64 instruction contracts and map
+  existing assembler methods, x87 sequences and ARM64 fallbacks to a pinned
+  revision ([#819](https://github.com/nona-friends/nona/issues/819)).
 
 - Preserve resizable buffer metadata, fixed and tracking view graphs, shared
   wrapper identity and transfer ordering in `structuredClone`. Respect getter-driven

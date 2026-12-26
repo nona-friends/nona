@@ -212,15 +212,18 @@
             "rw:r32 r:i32",
             "rw:r64 r:r64/m64",
             "rw:m64 r:r64",
+            "rw:r64 r:i8",
             "rw:r64 r:i32"
         ],
         "unary": ["rw:r32/m32", "rw:r64/m64"],
         "compare": [
+            "r:m8 r:i8",
             "r:r32 r:r32/m32",
             "r:m32 r:r32",
             "r:r32 r:i32",
             "r:r64 r:r64/m64",
             "r:m64 r:r64",
+            "r:r64 r:i8",
             "r:r64 r:i32"
         ],
         "test": [
@@ -255,6 +258,7 @@
         "move": [
             "w:r8 r:r8/m8",
             "w:m8 r:r8",
+            "w:m8 r:i8",
             "w:r8 r:i8",
             "w:r16 r:r16/m16",
             "w:m16 r:r16",
@@ -264,6 +268,7 @@
             "w:r32 r:i32",
             "w:r64 r:r64/m64",
             "w:m64 r:r64",
+            "w:r64 r:i32",
             "w:r64 r:i64"
         ],
         "extend": [
@@ -274,7 +279,12 @@
         ],
         "signExtend32": ["w:r64 r:r32/m32"],
         "address": ["w:r64 r:address"],
-        "exchange": ["rw:r32/m32 rw:r32", "rw:r64/m64 rw:r64"],
+        "exchange": [
+            "rw:m8 rw:r8",
+            "rw:m16 rw:r16",
+            "rw:r32/m32 rw:r32",
+            "rw:r64/m64 rw:r64"
+        ],
         "push": ["r:r64", "r:i32"],
         "pop": ["w:r64"],
         "call": ["r:rel32", "r:r64/m64"],
@@ -282,9 +292,19 @@
         "branchIf": ["r:cc r:rel8", "r:cc r:rel32"],
         "setIf": ["r:cc w:r8/m8"],
         "moveIf": ["r:cc rw:r32 r:r32/m32", "r:cc rw:r64 r:r64/m64"],
-        "compareExchange": ["lock rw:m32 r:r32", "lock rw:m64 r:r64"],
+        "compareExchange": [
+            "lock rw:m8 r:r8",
+            "lock rw:m16 r:r16",
+            "lock rw:m32 r:r32",
+            "lock rw:m64 r:r64"
+        ],
         "wideExchange": ["lock rw:m128a"],
-        "fetchAdd": ["lock rw:m32 rw:r32", "lock rw:m64 rw:r64"],
+        "fetchAdd": [
+            "lock rw:m8 rw:r8",
+            "lock rw:m16 rw:r16",
+            "lock rw:m32 rw:r32",
+            "lock rw:m64 rw:r64"
+        ],
         "hint": ["r:address"],
         "streamStore": ["w:m32 r:r32", "w:m64 r:r64"],
         "repeat": ["()", "rep"],
@@ -598,7 +618,7 @@
                     "flags": "preserve",
                     "implicit": [],
                     "use": "move",
-                    "detail": "Includes the imm64 MOVABS spelling."
+                    "detail": "MOV r32,i32 clears the upper half. MOV r64,i32 sign-extends the immediate. Includes the imm64 MOVABS spelling."
                 },
                 {
                     "ids": ["MOVZX", "MOVSX"],
@@ -751,7 +771,7 @@
                     "flags": "arithmetic",
                     "implicit": ["rw:AXn"],
                     "use": "atomic",
-                    "detail": "Naturally aligned locked update. Load actual value into AXn on mismatch."
+                    "detail": "Naturally aligned locked update. Load actual value into AXn (AL, AX, EAX or RAX) on mismatch."
                 },
                 {
                     "ids": ["CMPXCHG16B"],
