@@ -1,0 +1,220 @@
+name: performance-regression
+on:
+    pull_request:
+        types: [opened, synchronize, reopened, ready_for_review]
+        paths:
+            - "src/**"
+            - "bench/regression/**"
+            - "bench/compiler/**"
+            - "bench/lib/**"
+            - "bench/real/log-scan.js"
+            - "scripts/build.mjs"
+            - "scripts/lib-sources.mjs"
+            - "scripts/bootstrap-selfhost.mjs"
+            - "scripts/http-soak*.mjs"
+            - "tests/performance-regression*.test.ts"
+            - "package.json"
+            - "package-lock.json"
+            - "tsconfig.json"
+            - ".github/workflows/performance-regression.yml"
+            - "!**/*.md"
+    schedule:
+        - cron: "23 4 * * 1"
+    workflow_dispatch:
+        inputs:
+            base_sha:
+                description: "Immutable 40-character base commit SHA (full profile)"
+                type: string
+                required: true
+            candidate_sha:
+                description: "Immutable 40-character candidate commit SHA (full profile)"
+                type: string
+                required: true
+permissions:
+    contents: read
+concurrency:
+    # One active measurement and at most one pending run across this workflow.
+    # Preserve active raw evidence; GitHub replaces superseded pending runs.
+    group: performance-regression
+    cancel-in-progress: false
+env:
+    NODE_VERSION: "26.9.0"
+jobs:
+    report:
+        # Exercise both profiles before the workflow is available for dispatch on main.
+        if: >-
+            github.event_name != 'pull_request' || !github.event.pull_request.draft ||
+            (github.event.pull_request.head.repo.full_name == github.repository &&
+            github.head_ref == 'nona/issue-741')
+        strategy:
+            fail-fast: false
+            max-parallel: 1
+            matrix:
+                profile: ${{ fromJSON(github.event_name != 'pull_request' && '["full"]' || github.event.pull_request.draft && '["pr","full"]' || '["pr"]') }}
+        runs-on: ubuntu-24.04
+        timeout-minutes: ${{ matrix.profile == 'pr' && 55 || 240 }}
+        defaults:
+            run:
+                shell: bash
+        steps:
+            - name: Check out the independently recorded driver
+              id: driver
+              uses: actions/checkout@v4
+              with:
+                  ref: ${{ github.event.pull_request.head.sha || github.sha }}
+                  fetch-depth: 2
+                  persist-credentials: false
+            - uses: actions/setup-node@v4
+              with:
+                  node-version: ${{ env.NODE_VERSION }}
+            - name: Resolve immutable identities before measurement checkout
+              id: plan
+              env:
+                  MEASUREMENT_PROFILE: ${{ matrix.profile }}
+              run: node bench/regression/hosted.mjs plan work/performance-regression
+            - uses: actions/checkout@v4
+              id: base
+              with:
+                  ref: ${{ steps.plan.outputs.base }}
+                  path: work/performance-sources/base
+                  persist-credentials: false
+            - uses: actions/checkout@v4
+              id: candidate
+              with:
+                  ref: ${{ steps.plan.outputs.candidate }}
+                  path: work/performance-sources/candidate
+                  persist-credentials: false
+            - uses: actions/checkout@v4
+              id: calibration
+              if: steps.plan.outputs.calibration == 'true'
+              with:
+                  ref: ${{ steps.plan.outputs.candidate }}
+                  path: work/performance-sources/calibration
+                  persist-credentials: false
+            - name: Prepare pinned common input and machine evidence
+              id: inputs
+              timeout-minutes: 3
+              env:
+                  EXPECTED_DRIVER: ${{ steps.plan.outputs.driver }}
+              run: |
+                  evidence="$PWD/work/performance-regression"
+                  mkdir -p "$evidence/preparation" "$evidence/vendor"
+                  test "$(git rev-parse HEAD)" = "$EXPECTED_DRIVER"
+                  git show -s --format=fuller HEAD > "$evidence/preparation/driver.txt"
+                  git status --porcelain=v1 > "$evidence/preparation/driver-status.txt"
+                  git ls-files bench/regression bench/compiler bench/lib scripts/http-soak* bench/real/log-scan.js .github/workflows/performance-regression.yml | sort | xargs sha256sum > "$evidence/preparation/driver-sha256.txt"
+                  cp docs/performance-regression.md bench/README.md "$evidence/preparation/"
+                  {
+                    date --utc --iso-8601=seconds
+                    uname -a
+                    cat /etc/os-release
+                    lscpu
+                    free -h
+                    taskset -pc $$
+                    node --version
+                    npm --version
+                    python3 --version
+                    printf '%s\n' 'Sequential process trees; OS caches and hosted contention uncontrolled. No dependency cache is restored or saved.'
+                  } > "$evidence/preparation/machine.txt"
+                  npm pack acorn@8.18.0 --ignore-scripts --no-audit --no-fund --cache "$PWD/work/performance-npm/input" --pack-destination "$evidence/vendor" --json > "$evidence/preparation/acorn-pack.json" 2> "$evidence/preparation/acorn-pack.stderr.txt"
+                  tar -xzf "$evidence/vendor/acorn-8.18.0.tgz" -C "$evidence/vendor" package/dist/acorn.mjs
+                  printf '%s  %s\n' 953573b8fdab71599749ea5f2b33d3e760c2116178f9423ee7458dbe39d59453 "$evidence/vendor/package/dist/acorn.mjs" | sha256sum -c - > "$evidence/preparation/input-verification.txt"
+                  sha256sum "$evidence/vendor/acorn-8.18.0.tgz" >> "$evidence/preparation/input-verification.txt"
+            - name: Build base from its own lockfile
+              id: build_base
+              timeout-minutes: 8
+              env:
+                  EXPECTED_SHA: ${{ steps.plan.outputs.base }}
+              run: |
+                  evidence="$PWD/work/performance-regression/preparation"
+                  export npm_config_cache="$PWD/work/performance-npm/base"
+                  cd work/performance-sources/base
+                  test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+                  sha256sum package-lock.json > "$evidence/base-lock-sha256.txt"
+                  npm ci --ignore-scripts --no-audit --no-fund > "$evidence/base-install.stdout.txt" 2> "$evidence/base-install.stderr.txt"
+                  npm run build > "$evidence/base-build.stdout.txt" 2> "$evidence/base-build.stderr.txt"
+                  npm ls --all --json > "$evidence/base-dependencies.json"
+                  git diff --exit-code > "$evidence/base-source.diff"
+            - name: Build candidate from its own lockfile
+              id: build_candidate
+              timeout-minutes: 8
+              env:
+                  EXPECTED_SHA: ${{ steps.plan.outputs.candidate }}
+              run: |
+                  evidence="$PWD/work/performance-regression/preparation"
+                  export npm_config_cache="$PWD/work/performance-npm/candidate"
+                  cd work/performance-sources/candidate
+                  test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+                  sha256sum package-lock.json > "$evidence/candidate-lock-sha256.txt"
+                  npm ci --ignore-scripts --no-audit --no-fund > "$evidence/candidate-install.stdout.txt" 2> "$evidence/candidate-install.stderr.txt"
+                  npm run build > "$evidence/candidate-build.stdout.txt" 2> "$evidence/candidate-build.stderr.txt"
+                  npm ls --all --json > "$evidence/candidate-dependencies.json"
+                  git diff --exit-code > "$evidence/candidate-source.diff"
+            - name: Independently build the identical-revision calibration checkout
+              id: build_calibration
+              if: steps.plan.outputs.calibration == 'true'
+              timeout-minutes: 8
+              env:
+                  EXPECTED_SHA: ${{ steps.plan.outputs.candidate }}
+              run: |
+                  evidence="$PWD/work/performance-regression/preparation"
+                  export npm_config_cache="$PWD/work/performance-npm/calibration"
+                  cd work/performance-sources/calibration
+                  test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+                  sha256sum package-lock.json > "$evidence/calibration-lock-sha256.txt"
+                  npm ci --ignore-scripts --no-audit --no-fund > "$evidence/calibration-install.stdout.txt" 2> "$evidence/calibration-install.stderr.txt"
+                  npm run build > "$evidence/calibration-build.stdout.txt" 2> "$evidence/calibration-build.stderr.txt"
+                  npm ls --all --json > "$evidence/calibration-dependencies.json"
+                  git diff --exit-code > "$evidence/calibration-source.diff"
+            - name: Serial reporting and synthetic receipt tests
+              id: tests
+              env:
+                  NONA_REGRESSION_ACORN: work/performance-regression/vendor/package/dist/acorn.mjs
+              timeout-minutes: 3
+              run: node --test --test-concurrency=1 tests/performance-regression-hosted.test.ts tests/performance-regression-comparison.test.ts > work/performance-regression/preparation/tests.txt 2>&1
+            - name: Compare base and candidate sequentially on this runner
+              id: measure
+              timeout-minutes: ${{ matrix.profile == 'pr' && 17 || 92 }}
+              env:
+                  PROFILE: ${{ steps.plan.outputs.profile }}
+              run: node bench/regression/run.mjs --base work/performance-sources/base --candidate work/performance-sources/candidate --profile "$PROFILE" --out work/performance-regression/comparison --acorn work/performance-regression/vendor/package/dist/acorn.mjs > work/performance-regression/preparation/comparison.stdout.txt 2> work/performance-regression/preparation/comparison.stderr.txt
+            - name: Measure identical-revision variance on the same runner
+              id: calibrate
+              if: ${{ !cancelled() && steps.plan.outputs.calibration == 'true' && steps.build_candidate.outcome == 'success' && steps.build_calibration.outcome == 'success' && steps.inputs.outcome == 'success' }}
+              timeout-minutes: 92
+              run: node bench/regression/run.mjs --base work/performance-sources/candidate --candidate work/performance-sources/calibration --profile full --out work/performance-regression/calibration --acorn work/performance-regression/vendor/package/dist/acorn.mjs > work/performance-regression/preparation/calibration.stdout.txt 2> work/performance-regression/preparation/calibration.stderr.txt
+            - name: Hosted unchanged synthetic detector validation
+              id: unchanged
+              if: ${{ !cancelled() && steps.inputs.outcome == 'success' }}
+              timeout-minutes: 2
+              run: node bench/regression/synthetic.mjs --hosted --mode unchanged --out work/performance-regression/synthetic-unchanged > work/performance-regression/preparation/synthetic-unchanged.stdout.txt 2> work/performance-regression/preparation/synthetic-unchanged.stderr.txt
+            - name: Hosted intentionally slowed synthetic detector validation
+              id: slowdown
+              if: ${{ !cancelled() && steps.inputs.outcome == 'success' }}
+              timeout-minutes: 2
+              run: node bench/regression/synthetic.mjs --hosted --mode slowdown --out work/performance-regression/synthetic-slowdown > work/performance-regression/preparation/synthetic-slowdown.stdout.txt 2> work/performance-regression/preparation/synthetic-slowdown.stderr.txt
+            - name: Publish complete or partial reporting and calibration
+              if: always()
+              timeout-minutes: 2
+              env:
+                  STEP_OUTCOMES: ${{ toJSON(steps) }}
+              run: |
+                  mkdir -p work/performance-regression
+                  if [ ! -f bench/regression/hosted.mjs ]; then
+                    printf '%s\n' '# Performance report unavailable' 'Driver checkout failed; measurement and calibration unavailable. Inspect the failed checkout step.' > work/performance-regression/summary.md
+                    cat work/performance-regression/summary.md >> "$GITHUB_STEP_SUMMARY"
+                    exit 1
+                  fi
+                  node bench/regression/hosted.mjs publish work/performance-regression
+            - name: Retain summaries and raw or partial evidence
+              if: always()
+              timeout-minutes: 10
+              uses: actions/upload-artifact@v4
+              with:
+                  name: performance-regression-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.profile }}
+                  retention-days: 90
+                  if-no-files-found: error
+                  # Do not include the compared repositories or npm credentials.
+                  # Driver-produced per-attempt caches/inputs are measurement evidence.
+                  include-hidden-files: true
+                  path: work/performance-regression/

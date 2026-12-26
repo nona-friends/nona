@@ -271,6 +271,17 @@ jobs:
                   cache: npm
             - run: npm ci
             - run: npm run build
+            - name: Validate paired measurement adapters and native allocation probes
+              timeout-minutes: 5
+              env:
+                  RUNNER_ENVIRONMENT: ${{ runner.environment }}
+              run: node --test --test-concurrency=1 dist/tests/performance-regression-runner.test.js dist/tests/performance-regression-http.test.js
+            - uses: actions/upload-artifact@v4
+              if: always()
+              with:
+                  name: regression-native-validation-${{ github.sha }}
+                  path: work/regression-native-*/
+                  if-no-files-found: error
             - name: Check out untouched v0.36.0 for the public updater comparison
               uses: actions/checkout@v4
               with:
