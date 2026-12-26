@@ -5,7 +5,9 @@
 - Reuse bounded, invocation-local JSON key plans for repeated object shapes,
   including prequoted UTF-16 and UTF-8 property fragments. Preserve mutation,
   callback and omission behavior and release native plan storage on completion
-  or exceptions ([#732](https://github.com/nona-friends/nona/issues/732)).
+  or exceptions. Share native string escaping routines with the key plans
+  to keep small programs within the existing executable size budget
+  ([#732](https://github.com/nona-friends/nona/issues/732)).
 
 - Preserve resizable buffer metadata, fixed and tracking view graphs, shared
   wrapper identity and transfer ordering in `structuredClone`. Respect getter-driven

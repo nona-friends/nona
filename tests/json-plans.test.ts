@@ -4,6 +4,35 @@ import { runOnHost, runModulesOnHost } from "./helpers/host.js";
 import { jsonKeyPlanSource } from "./helpers/json-key-plans.js";
 import { requireHostTarget } from "../src/target.js";
 import { memoryDiagnosticFields as fields } from "../src/runtime/memory-diagnostics.js";
+import { emitRuntime } from "../src/runtime/index.js";
+
+test("732: key fragments, builders and standalone strings share the native quote writers", () => {
+    const code = emitRuntime().fragments.filter((f) => f.section === ".text");
+    for (const [writer, users] of [
+        [
+            "rt.jsonWriteQuotedUnits",
+            [
+                "rt.jsonWriteKeyFragment",
+                "rt.builderAppendQuoted",
+                "rt.jsonQuote",
+            ],
+        ],
+        [
+            "rt.jsonWriteQuotedBytes",
+            ["rt.jsonWriteKeyFragment", "rt.builderAppendQuoted"],
+        ],
+    ] as const) {
+        const bodies = code.filter((f) => f.name === writer);
+        assert.equal(bodies.length, 1, writer);
+        for (const caller of users) {
+            const f = code.find((f) => f.name === caller)!;
+            assert.ok(
+                f.fixups.some((x) => x.target === writer),
+                caller,
+            );
+        }
+    }
+});
 
 const diagnosticHost = ["win32-x64", "linux-x64"].includes(requireHostTarget());
 for (const policy of ["disabled", "first", "reuse"])

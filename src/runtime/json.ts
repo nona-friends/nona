@@ -227,7 +227,7 @@ function emitQuoteUnits(a: Assembler): void {
  * at slot(72) (length at slot(96)) to R9 as UTF-8 bytes. Escapes are the
  * same; a paired surrogate becomes one four-byte sequence and a lone one the
  * \uXXXX escape. At most six bytes per unit. Uses the same slots and
- * registers.
+ * registers. When Latin-1 is enabled, slot(40) holds the output mode.
  */
 function emitQuoteBytes(a: Assembler, allowLatin1: boolean): void {
     const emit = (code: number) => {
@@ -334,7 +334,6 @@ function emitQuoteBytes(a: Assembler, allowLatin1: boolean): void {
     a.jcc("b", plain);
     if (allowLatin1) {
         a.load("r10", slot(40));
-        a.load("r10", { base: "r10", disp: BuilderLayout.mode });
         a.cmp("r10", latin1BuilderMode);
         a.jcc("e", plain);
     }
@@ -711,25 +710,36 @@ export function emitJson(b: RuntimeBuilder): void {
         a.jmp(loop);
         a.label(done);
     });
-    // RCX native destination, RDX shape key, R8 UTF-8 flag -> RAX end.
-    // Caller has measured the fragment. Reuse the ordinary quote emitters so
-    // surrogate/control escaping cannot drift between cached and generic keys.
-    b.fn("rt.jsonWriteKeyFragment", 120, (a) => {
+    // Shared leaf writers. RDX is the string record and R9 advances from
+    // the reserved destination to just past the closing quote. No safepoints.
+    b.fn("rt.jsonWriteQuotedUnits", 120, (a) => {
         a.store(slot(72), "rdx");
         a.load("rax", { base: "rdx" });
         a.store(slot(96), "rax");
+        emitQuoteUnits(a);
+    });
+    b.fn("rt.jsonWriteQuotedBytes", 120, (a) => {
+        // R8 is the actual byte mode (UTF-8 for cached key fragments).
+        a.store(slot(40), "r8");
+        a.store(slot(72), "rdx");
+        a.load("rax", { base: "rdx" });
+        a.store(slot(96), "rax");
+        emitQuoteBytes(a, !segmented);
+    });
+    // RCX measured destination, RDX shape key, R8 UTF-8 flag -> RAX end.
+    b.fn("rt.jsonWriteKeyFragment", 40, (a) => {
         a.mov("r9", "rcx");
         const bytes = a.unique("bytes"),
             done = a.unique("done");
         a.test("r8", "r8");
         a.jcc("ne", bytes);
-        emitQuoteUnits(a);
+        a.call("rt.jsonWriteQuotedUnits");
         a.mov("rax", 58);
         a.store({ base: "r9" }, "rax", 16);
         a.add("r9", 2);
         a.jmp(done);
         a.label(bytes);
-        emitQuoteBytes(a, false);
+        a.call("rt.jsonWriteQuotedBytes");
         a.mov("rax", 58);
         a.store({ base: "r9" }, "rax", 8);
         a.add("r9", 1);
@@ -815,7 +825,8 @@ export function emitJson(b: RuntimeBuilder): void {
         a.load("r9", { base: "rcx", disp: BuilderLayout.buffer });
         a.add("r9", "rax");
         a.store(slot(48), "r9");
-        emitQuoteUnits(a);
+        a.load("rdx", slot(72));
+        a.call("rt.jsonWriteQuotedUnits");
         a.load("r10", slot(48));
         a.sub("r9", "r10");
         a.shr("r9", 1);
@@ -826,7 +837,9 @@ export function emitJson(b: RuntimeBuilder): void {
         a.load("r9", { base: "rcx", disp: BuilderLayout.buffer });
         a.add("r9", "rax");
         a.store(slot(48), "r9");
-        emitQuoteBytes(a, !segmented);
+        a.load("rdx", slot(72));
+        a.load("r8", { base: "rcx", disp: BuilderLayout.mode });
+        a.call("rt.jsonWriteQuotedBytes");
         a.load("r10", slot(48));
         a.sub("r9", "r10");
         a.label(appended);
@@ -849,7 +862,6 @@ export function emitJson(b: RuntimeBuilder): void {
             a.store(slot(64), "rax");
             a.store(slot(72), "rdx");
             a.load("rax", { base: "rdx" });
-            a.store(slot(96), "rax");
             a.mov("r10", 12);
             a.imul("rax", "r10");
             a.add("rax", 12);
@@ -859,7 +871,8 @@ export function emitJson(b: RuntimeBuilder): void {
             a.store(slot(80), "r10");
             a.store(slot(88), "rax");
             a.lea("r9", { base: "rax", disp: 8 });
-            emitQuoteUnits(a);
+            a.load("rdx", slot(72));
+            a.call("rt.jsonWriteQuotedUnits");
             a.load("rax", slot(88));
             a.add("rax", 8);
             a.sub("r9", "rax");

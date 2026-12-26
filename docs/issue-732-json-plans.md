@@ -7,6 +7,20 @@ clearest benefit in both encodings. Delaying admission until reuse lowered
 retained memory on unique streams but did not resolve the short UTF-8 regression.
 The review still needs to assess that cost and the final PR checks.
 
+## Shared string writers
+
+Key fragments and the ordinary JSON builder call the same two native routines
+for UTF-16 units and bytes. Standalone strings also use the UTF-16 routine.
+These routines write into reserved storage without allocating. Cached byte
+keys always use UTF-8. The builder passes its current mode after any promotion
+from Latin-1, and the standalone path reloads the rooted input after allocation.
+This reduces code duplication without changing admission or the size limits.
+
+## Earlier admission measurements
+
+The results below predate the shared writers. They compare admission policies
+and do not measure the cost of the new calls.
+
 [Hosted run 51118019500](https://github.com/nona-friends/nona/actions/runs/51118019500)
 compared `81478097b9b35d86ddb81e0cf407bffdafaa6826` with
 `9446dc5ebfe888dfe67a9a26fe319f6454679c32` on Linux x64.
