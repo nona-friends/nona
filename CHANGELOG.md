@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Generate RSA, EC (P-256 and P-384) and Ed25519 key pairs with
+  `node:crypto` using `generateKeyPairSync` or `generateKeyPair`. Choose
+  a `KeyObject`, JWK, PEM or DER independently for each key, with optional
+  PKCS#8 encryption for private output
+  ([#864](https://github.com/nona-friends/nona/issues/864)).
+
 - Import and export password-encrypted PKCS#8 private keys as PEM or DER
   with `node:crypto`. RSA, P-256, P-384 and Ed25519 support PBES2 with
   PBKDF2-HMAC-SHA256 and AES-CBC

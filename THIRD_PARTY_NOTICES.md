@@ -63,7 +63,7 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
-## Asymmetric key import
+## Asymmetric key import and generation
 
 ### Elliptic curves
 
@@ -84,7 +84,10 @@ has integrity
 - Both use `abstract/curve.ts` with a one-bit window, streamed point
   doublings and the two-point case of `abstract/modular.ts` batch inversion.
   Nona's existing Montgomery field supplies the arithmetic. The port omits
-  signatures, key agreement, random generation and precomputation caches.
+  signatures, key agreement and precomputation caches. For generation,
+  Nona supplies OS randomness and uses the same rejection sampling as
+  its TLS ECDH code for NIST scalars. It derives public points from
+  these scalars or from 32-byte Ed25519 seeds with the same port.
 
 The [Kudelski review](https://github.com/paulmillr/noble-curves/blob/1.6.0/audit/2023-09-kudelski-audit-starknet.pdf)
 covered shared Weierstrass, curve and modular code in 1.2.0 for Starknet.
@@ -131,9 +134,19 @@ The port uses `checkPublicKey`, `NewPrivateKeyWithPrecomputation` and
 `newPrivateKey`. Nona uses variable-time JavaScript BigInt in place of
 Go's bigmod, requires the exact product of the two factors to equal the
 modulus, checks both supplied CRT exponents against the private exponent
-and bounds input lengths. The port omits multi-prime keys, FIPS approval
-logic and the signing self-test. It checks consistency without testing
-primality. No independent audit or FIPS validation of this port is claimed.
+and bounds input lengths. Imports check consistency without testing primality.
+
+Generation adapts `GenerateKey`, `randomPrime`, `isPrime` and Miller-Rabin
+from Go's [keygen.go](https://github.com/golang/go/blob/fb1749a3fe6ac40c56127d8fcea2e8b13db820e8/src/crypto/internal/fips140/rsa/keygen.go)
+under the same license. See the upstream [Miller-Rabin review](https://go-review.googlesource.com/c/go/+/632215).
+Nona uses OS randomness for candidates and test bases, builds the small
+prime table on demand and uses the shared Montgomery field for modular
+exponentiation. It bounds retries, allows a caller-selected exponent,
+checks coprimality before primality testing, and uses BigInt for the
+least common multiple, modular inverses and CRT parameters. The import
+checks also run on generated keys. The port omits multi-prime keys, FIPS
+approval logic and the signing self-test. No independent audit or FIPS
+validation of this port is claimed.
 
 Copyright 2024 The Go Authors. All rights reserved.
 

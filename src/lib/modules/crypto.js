@@ -1,12 +1,16 @@
 // node:crypto, the part npm packages use most (issue #249): OS random bytes,
 // random UUIDs and integers, the MD5/SHA-1/SHA-256/SHA-512 hashes and HMAC,
 // timingSafeEqual, HKDF, KeyObject (#864) and X.509 inspection (#668).
-// PBKDF2 and AES-CBC are private to PKCS#8. General cipher APIs, key pair
-// generation, signatures and subtle are not provided. The module that
+// PBKDF2 and AES-CBC are private to PKCS#8. General cipher APIs,
+// signatures and subtle are not provided. The module that
 // includes this text defines randomBytes(size) using OS entropy.
 import { isAnyArrayBuffer } from "node:util/types";
 import { importJwk, exportJwk } from "nona:internal/crypto-jwk";
-import { samePublicKey } from "nona:internal/crypto-key-material";
+import {
+    clearPrivateKey,
+    generateKeyMaterial,
+    samePublicKey,
+} from "nona:internal/crypto-key-material";
 import { decodeKeyDer, encodeKeyDer } from "nona:internal/crypto-key-der";
 import { decodeKeyPem, encodeKeyPem } from "nona:internal/crypto-key-pem";
 import {
@@ -518,7 +522,7 @@ function secretBytes(key) {
         keyError("ERR_CRYPTO_INVALID_KEY_OBJECT_TYPE", "Expected a secret key");
     return record.bytes;
 }
-function keyOption(options, name, ...extra) {
+function checkKeyOptions(options, allowed) {
     if (
         options === null ||
         typeof options !== "object" ||
@@ -529,8 +533,11 @@ function keyOption(options, name, ...extra) {
             'The "options" argument must be of type object.',
         );
     for (const property of Reflect.ownKeys(options))
-        if (property !== name && !extra.includes(property))
+        if (!allowed.includes(property))
             keyError("ERR_INVALID_ARG_VALUE", "Unsupported key option");
+}
+function keyOption(options, name, ...extra) {
+    checkKeyOptions(options, [name, ...extra]);
     return options[name];
 }
 export class KeyObject {
@@ -655,35 +662,22 @@ function passphraseBytes(value, encoding) {
         "Expected a string or Buffer passphrase of at most 1024 bytes",
     );
 }
-function encryptedDer(record, options) {
-    const name = options.cipher;
-    if (typeof name !== "string")
-        keyError("ERR_INVALID_ARG_VALUE", "Expected a cipher name");
-    const cipher = keyCipher(name);
-    const password = passphraseBytes(options.passphrase);
-    let plain;
-    try {
-        plain = encodeKeyDer(record.publicKey, record.privateKey, "pkcs8");
-        return encryptPkcs8(
-            plain,
-            cipher,
-            password,
-            pbkdf2Sha256,
-            nativeRandomBytes,
-        );
-    } finally {
-        password.fill(0);
-        plain?.fill(0);
-    }
-}
-function exportAsymmetric(key, options) {
-    const record = asymmetricRecord(key);
-    const isPrivate = record.type === "private";
+// Validate and snapshot the entire encoding before starting a generation
+// job. The caller owns the password copy even when generation itself fails.
+function keyEncoding(algorithm, isPrivate, options, generation = false) {
     const format = keyOption(options, "format", "type", "cipher", "passphrase");
     const type = options.type;
-    if ("passphrase" in options || "cipher" in options) {
+    const encoding = { format, type, cipher: undefined, password: undefined };
+    const hasPassword = "passphrase" in options;
+    const hasCipher = "cipher" in options;
+    if (hasPassword || hasCipher) {
         if (!isPrivate)
             keyError("ERR_INVALID_ARG_VALUE", "Cannot encrypt a public key");
+        if (generation && hasPassword !== hasCipher)
+            keyError(
+                "ERR_INVALID_ARG_VALUE",
+                "Expected both cipher and passphrase",
+            );
         if (
             type !== "pkcs8" ||
             (format !== "pem" && format !== "der") ||
@@ -696,16 +690,27 @@ function exportAsymmetric(key, options) {
             error.code = "ERR_CRYPTO_INCOMPATIBLE_KEY_OPTIONS";
             throw error;
         }
-        const der = encryptedDer(record, options);
-        return format === "der" ? der : encodeKeyPem(der, type, "encrypted");
+        const name = options.cipher;
+        if (typeof name !== "string")
+            keyError("ERR_INVALID_ARG_VALUE", "Expected a cipher name");
+        encoding.cipher = keyCipher(name);
+        encoding.password = passphraseBytes(options.passphrase);
+        return encoding;
     }
-    if (format === "jwk" && !Object.hasOwn(options, "type"))
-        return exportJwk(record.publicKey, record.privateKey);
-    if (format !== "der" && format !== "pem")
+    // Node generation allows a redundant, compatible type on a JWK.
+    if (
+        format === "jwk" &&
+        (generation ? type === undefined : !Object.hasOwn(options, "type"))
+    )
+        return encoding;
+    if (
+        format !== "der" &&
+        format !== "pem" &&
+        !(generation && format === "jwk")
+    )
         keyError("ERR_INVALID_ARG_VALUE", "Unsupported key export format");
     if (isPrivate ? !privateKeyType(type) : !publicKeyType(type))
         keyError("ERR_INVALID_ARG_VALUE", "Invalid key export type");
-    const algorithm = record.publicKey.algorithm;
     if (
         (type === "pkcs1" && algorithm !== "rsa") ||
         (type === "sec1" && algorithm !== "ec")
@@ -714,12 +719,40 @@ function exportAsymmetric(key, options) {
         error.code = "ERR_CRYPTO_INCOMPATIBLE_KEY_OPTIONS";
         throw error;
     }
+    return encoding;
+}
+function encodeAsymmetric(record, encoding) {
+    const { format, type, cipher, password } = encoding;
+    if (format === "jwk") return exportJwk(record.publicKey, record.privateKey);
     const der = encodeKeyDer(record.publicKey, record.privateKey, type);
-    if (format === "der") return der;
+    if (format === "der" && !cipher) return der;
     try {
-        return encodeKeyPem(der, type, record.type);
+        if (!cipher) return encodeKeyPem(der, type, record.type);
+        const encrypted = encryptPkcs8(
+            der,
+            cipher,
+            password,
+            pbkdf2Sha256,
+            keyRandomBytes,
+        );
+        return format === "der"
+            ? encrypted
+            : encodeKeyPem(encrypted, type, "encrypted");
     } finally {
-        if (isPrivate) der.fill(0);
+        if (record.type === "private") der.fill(0);
+    }
+}
+function exportAsymmetric(key, options) {
+    const record = asymmetricRecord(key);
+    const encoding = keyEncoding(
+        record.publicKey.algorithm,
+        record.type === "private",
+        options,
+    );
+    try {
+        return encodeAsymmetric(record, encoding);
+    } finally {
+        encoding.password?.fill(0);
     }
 }
 class PrivateKeyObject extends AsymmetricKeyObject {
@@ -894,20 +927,171 @@ function asymmetricInput(options, requirePrivate) {
         keyError("ERR_INVALID_ARG_TYPE", "Expected a JWK and format");
     return importJwk(key, requirePrivate, algorithms.sha512.hash);
 }
+function asymmetricResult(publicKey, privateKey, encoding) {
+    const type = privateKey ? "private" : "public";
+    const record = { type, publicKey, privateKey };
+    if (encoding) return encodeAsymmetric(record, encoding);
+    const key = Object.create(
+        privateKey ? PrivateKeyObject.prototype : PublicKeyObject.prototype,
+    );
+    storeKey(key, record);
+    return key;
+}
 export function createPrivateKey(options) {
     const { publicKey, privateKey } = asymmetricInput(options, true);
-    const key = Object.create(PrivateKeyObject.prototype);
-    storeKey(key, { type: "private", publicKey, privateKey });
-    return key;
+    return asymmetricResult(publicKey, privateKey);
 }
 export function createPublicKey(options) {
     // Keep only the independent public record, even for private input.
     // Never call key.export or retain a back-reference to its owner.
     const { publicKey } = asymmetricInput(options, false);
-    const key = Object.create(PublicKeyObject.prototype);
-    storeKey(key, { type: "public", publicKey, privateKey: undefined });
-    return key;
+    return asymmetricResult(publicKey);
 }
+
+function keyRandomBytes(size) {
+    const bytes = nativeRandomBytes(size);
+    if (!(bytes instanceof Uint8Array) || bytes.length !== size)
+        throw new Error("Cannot obtain OS entropy");
+    return bytes;
+}
+function uint32Option(value, name) {
+    if (typeof value !== "number")
+        keyError("ERR_INVALID_ARG_TYPE", name + " must be a number");
+    if (!Number.isInteger(value) || value < 0 || value > 0xffffffff) {
+        const error = new RangeError(
+            name + " must be an unsigned 32-bit integer",
+        );
+        error.code = "ERR_OUT_OF_RANGE";
+        throw error;
+    }
+    return value;
+}
+function pairEncoding(type, isPrivate, options) {
+    if (options === undefined || options === null) return undefined;
+    if (typeof options !== "object")
+        keyError("ERR_INVALID_ARG_VALUE", "Invalid key encoding");
+    return keyEncoding(type, isPrivate, options, true);
+}
+function keyPairOptions(type, options) {
+    if (typeof type !== "string")
+        keyError(
+            "ERR_INVALID_ARG_TYPE",
+            'The "type" argument must be of type string.',
+        );
+    if (options === undefined) options = {};
+    const allowed = ["publicKeyEncoding", "privateKeyEncoding"];
+    if (type === "rsa") allowed.push("modulusLength", "publicExponent");
+    if (type === "ec") allowed.push("namedCurve", "paramEncoding");
+    checkKeyOptions(options, allowed);
+    const job = Object.create(null);
+    job.type = type;
+    if (type === "rsa") {
+        job.modulusLength = uint32Option(
+            options.modulusLength,
+            "modulusLength",
+        );
+        if (job.modulusLength > 16384) {
+            const error = new RangeError(
+                "RSA modulus length exceeds 16384 bits",
+            );
+            error.code = "ERR_OUT_OF_RANGE";
+            throw error;
+        }
+        job.publicExponent = uint32Option(
+            options.publicExponent ?? 65537,
+            "publicExponent",
+        );
+    } else if (type === "ec") {
+        const name = options.namedCurve;
+        if (typeof name !== "string")
+            keyError("ERR_INVALID_ARG_TYPE", "Expected a named curve");
+        const param = options.paramEncoding ?? "named";
+        if (param !== "named" && param !== "explicit")
+            keyError("ERR_INVALID_ARG_VALUE", "Invalid EC parameter encoding");
+        job.explicit = param === "explicit";
+        if (name === "prime256v1" || name === "P-256") job.crv = "P-256";
+        else if (name === "secp384r1" || name === "P-384") job.crv = "P-384";
+        else keyError("ERR_CRYPTO_INVALID_CURVE", "Unsupported EC curve");
+    } else if (type !== "ed25519") {
+        keyError("ERR_INVALID_ARG_VALUE", "Unsupported key pair type");
+    }
+    job.publicEncoding = pairEncoding(type, false, options.publicKeyEncoding);
+    job.privateEncoding = pairEncoding(type, true, options.privateKeyEncoding);
+    return job;
+}
+function generatePair(job) {
+    let unclaimed;
+    try {
+        const { publicKey, privateKey } = generateKeyMaterial(
+            job,
+            keyRandomBytes,
+            algorithms.sha512.hash,
+        );
+        unclaimed = privateKey;
+        const result = {
+            publicKey: asymmetricResult(
+                publicKey,
+                undefined,
+                job.publicEncoding,
+            ),
+            privateKey: asymmetricResult(
+                publicKey,
+                privateKey,
+                job.privateEncoding,
+            ),
+        };
+        // Only an unencoded private KeyObject takes ownership of these bytes.
+        if (!job.privateEncoding) unclaimed = undefined;
+        return result;
+    } finally {
+        job.privateEncoding?.password?.fill(0);
+        if (unclaimed) clearPrivateKey(unclaimed);
+    }
+}
+export function generateKeyPairSync(type, options) {
+    return generatePair(keyPairOptions(type, options));
+}
+export function generateKeyPair(type, options, callback) {
+    if (typeof options === "function") {
+        callback = options;
+        options = undefined;
+    }
+    if (typeof callback !== "function")
+        keyError(
+            "ERR_INVALID_ARG_TYPE",
+            'The "callback" argument must be of type function.',
+        );
+    const job = keyPairOptions(type, options);
+    setImmediate(() => {
+        let pair;
+        try {
+            pair = generatePair(job);
+        } catch (error) {
+            callback(error);
+            return;
+        }
+        callback(null, pair.publicKey, pair.privateKey);
+    });
+}
+// util.promisify normally collects multiple success values in an array.
+Object.defineProperty(
+    generateKeyPair,
+    Symbol.for("nodejs.util.promisify.custom"),
+    {
+        value(type, options) {
+            return new Promise((resolve, reject) => {
+                generateKeyPair(
+                    type,
+                    options,
+                    (error, publicKey, privateKey) => {
+                        if (error) reject(error);
+                        else resolve({ publicKey, privateKey });
+                    },
+                );
+            });
+        },
+    },
+);
 
 function keyByteLength(type, options) {
     if (typeof type !== "string")
@@ -1491,6 +1675,8 @@ export default {
     createSecretKey,
     generateKey,
     generateKeySync,
+    generateKeyPair,
+    generateKeyPairSync,
     X509Certificate,
     createHash,
     createHmac,

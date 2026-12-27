@@ -236,6 +236,7 @@ export {
     bytesOf,
     stripZeros,
     bytesBitLength,
+    bytesMinus,
     bitOf,
     limbsFromBytes,
     limbsSub,

@@ -1,6 +1,7 @@
 // Unencrypted PKCS#8 (RFC 5208), SPKI, PKCS#1 and SEC1 (RFC 5915).
 // Each embedded key must consume its entire OCTET STRING or BIT STRING.
 import { Buffer } from "node:buffer";
+import { bytesMinus, nistParameters } from "nona:internal/crypto-field";
 import {
     derRead,
     derValue,
@@ -43,16 +44,53 @@ const edId = Buffer.from("300506032b6570", "hex");
 const ecOid = Buffer.from("06072a8648ce3d0201", "hex");
 const p256 = Buffer.from("06082a8648ce3d030107", "hex");
 const p384 = Buffer.from("06052b81040022", "hex");
-const p256Id = tlv(0x30, ecOid, p256);
-const p384Id = tlv(0x30, ecOid, p384);
+
+// X9.62 SpecifiedECDomain for the two supported prime curves. Include the
+// SEC 2 seeds and cofactor, as in Node's paramEncoding: "explicit" output.
+function ecParameters(crv, explicit) {
+    if (!explicit) return crv === "P-256" ? p256 : p384;
+    const params = nistParameters(crv);
+    const p = Buffer.from(params.p, "hex");
+    const seed =
+        crv === "P-256"
+            ? "c49d360886e704936a6678e1139d26b7819f7e90"
+            : "a335926aa319a27a1d00896a6773a4827acdac73";
+    const primeField = Buffer.from("06072a8648ce3d0101", "hex");
+    return tlv(
+        0x30,
+        tlv(2, one),
+        tlv(0x30, primeField, positive(p)),
+        tlv(
+            0x30,
+            tlv(4, bytesMinus(p, 3)),
+            tlv(4, Buffer.from(params.b, "hex")),
+            tlv(3, zero, Buffer.from(seed, "hex")),
+        ),
+        tlv(4, Buffer.from("04" + params.gx + params.gy, "hex")),
+        positive(Buffer.from(params.n, "hex")),
+        tlv(2, one),
+    );
+}
+
+// Recognize only the exact encodings we produce. Never take arithmetic
+// parameters from an untrusted input.
+function decodeCurve(bytes) {
+    const explicit = bytes[0] === 0x30;
+    for (const crv of ["P-256", "P-384"]) {
+        if (equalBytes(bytes, ecParameters(crv, explicit)))
+            return { crv, explicit };
+    }
+    invalid();
+}
 
 function algorithm(bytes, node) {
     const id = derEncoding(bytes, node);
     if (equalBytes(id, rsaId)) return "rsa";
     if (equalBytes(id, edId)) return "ed25519";
-    if (equalBytes(id, p256Id)) return "P-256";
-    if (equalBytes(id, p384Id)) return "P-384";
-    invalid();
+    const items = fields(bytes, 2, node);
+    if (items.length !== 2 || !equalBytes(derEncoding(bytes, items[0]), ecOid))
+        invalid();
+    return decodeCurve(derEncoding(bytes, items[1]));
 }
 
 function single(bytes, tag) {
@@ -124,29 +162,31 @@ function ecPoint(bytes, crv) {
     };
 }
 
-function sec1(bytes, crv) {
+function sec1(bytes, curve) {
     const items = fields(bytes, 4);
     if (items.length < 2 || items[1].tag !== 4) invalid();
     version(bytes, items[0], 1);
     let i = 2;
     if (items[i]?.tag === 0xa0) {
         const params = derValue(bytes, items[i++]);
-        const name = equalBytes(params, p256)
-            ? "P-256"
-            : equalBytes(params, p384)
-              ? "P-384"
-              : undefined;
-        if (!name || (crv && name !== crv)) invalid();
-        crv = name;
+        const inner = decodeCurve(params);
+        if (curve && curve.crv !== inner.crv) invalid();
+        if (!curve) curve = inner;
     }
-    if (!crv || items[1].length !== (crv === "P-256" ? 32 : 48)) invalid();
+    if (!curve || items[1].length !== (curve.crv === "P-256" ? 32 : 48))
+        invalid();
     let point;
     if (items[i]?.tag === 0xa1) {
         const inner = derValue(bytes, items[i++]);
-        point = ecPoint(bits(inner, single(inner, 3)), crv);
+        point = ecPoint(bits(inner, single(inner, 3)), curve.crv);
     }
     if (i !== items.length) invalid();
-    return ecMaterial(crv, point, derValue(bytes, items[1]));
+    return ecMaterial(
+        curve.crv,
+        point,
+        derValue(bytes, items[1]),
+        curve.explicit,
+    );
 }
 
 function pkcs8(bytes, sha512) {
@@ -175,7 +215,12 @@ function spki(bytes) {
         if (key.length !== 32) invalid();
         return ed25519Material(new Uint8Array(key));
     }
-    return ecMaterial(name, ecPoint(key, name));
+    return ecMaterial(
+        name.crv,
+        ecPoint(key, name.crv),
+        undefined,
+        name.explicit,
+    );
 }
 
 export function decodeKeyDer(bytes, type, kind, sha512, requirePrivate) {
@@ -224,15 +269,15 @@ export function encodeKeyDer(pub, priv, type) {
         if (type === "pkcs1") return key;
         id = rsaId;
     } else if (pub.algorithm === "ec") {
-        id = pub.crv === "P-256" ? p256Id : p384Id;
+        const params = ecParameters(pub.crv, pub.explicit);
+        id = tlv(0x30, ecOid, params);
         key = Buffer.concat([Buffer.from([4]), pub.x, pub.y]);
         if (priv) {
             const scalar = tlv(4, priv.d);
             try {
                 const parts = [tlv(2, one), scalar];
                 // PKCS#8 carries the curve in its outer AlgorithmIdentifier.
-                if (type === "sec1")
-                    parts.push(tlv(0xa0, pub.crv === "P-256" ? p256 : p384));
+                if (type === "sec1") parts.push(tlv(0xa0, params));
                 parts.push(tlv(0xa1, tlv(3, zero, key)));
                 key = tlv(0x30, ...parts);
             } finally {

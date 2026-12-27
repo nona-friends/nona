@@ -572,7 +572,8 @@ startup. Each is available as `node:<name>` and `<name>`.
   `createHmac`, `hash`, `getHashes` and `timingSafeEqual`. `hkdf` and
   `hkdfSync` derive keys with HKDF (RFC 5869) and return an `ArrayBuffer`.
   [Secret keys](#secret-keys) work with HMAC and HKDF.
-  [Asymmetric keys](#asymmetric-keys) support import and export in JSON Web
+  [Asymmetric keys](#asymmetric-keys) support [key pair generation](#key-pair-generation),
+  import and export in JSON Web
   Key (JWK), PEM and DER formats, [encrypted PKCS#8](#private-key-encryption),
   public key derivation and extraction from PEM certificates.
   `X509Certificate` provides a focused subset of
@@ -699,6 +700,66 @@ function matchesCertificate(privatePem, certificatePem) {
 }
 ```
 
+#### Key pair generation
+
+All native targets support the RSA, EC and Ed25519 subset of
+[Node.js 26 key pair generation](https://nodejs.org/download/release/latest-v26.x/docs/api/crypto.html#cryptogeneratekeypairtype-options-callback).
+`generateKeyPairSync(type, options)` returns `{ publicKey, privateKey }`.
+Both are `KeyObject` instances by default. To encode just one of them,
+specify only the corresponding encoding.
+
+```js
+import { generateKeyPairSync } from "node:crypto";
+
+function generateIdentity(passphrase) {
+    return generateKeyPairSync("ec", {
+        namedCurve: "P-256",
+        privateKeyEncoding: {
+            type: "pkcs8",
+            format: "pem",
+            cipher: "aes-256-cbc",
+            passphrase,
+        },
+    });
+}
+```
+
+- For `"rsa"`, set `modulusLength` in bits (512–16,384). The optional
+  `publicExponent` defaults to 65,537 and must be odd, from 3 to
+  2,147,483,647. Generation uses two independently sampled probable primes
+  and checks the resulting private and public components. Small RSA sizes
+  are for compatibility testing only.
+- For `"ec"`, set `namedCurve` to `"prime256v1"` or `"P-256"`, or to
+  `"secp384r1"` or `"P-384"`. The default `paramEncoding` is `"named"`.
+  Use `"explicit"` to include the complete domain parameters in PEM and
+  DER. Public derivation preserves this choice. JWK always names the curve.
+- For `"ed25519"`, you can omit `options` in either form. Generation uses
+  a fresh 32-byte seed. Curve scalars, seeds, RSA candidates and primality
+  test bases all use the operating system's random source.
+- `publicKeyEncoding` and `privateKeyEncoding` accept the [PEM and DER](#pem-and-der)
+  combinations below or `{ format: "jwk" }`. Use [encrypted PKCS#8](#private-key-encryption)
+  for password-protected private output. Nona rejects extra options, including
+  encryption options on the public key and algorithm-specific options for
+  another family.
+
+`generateKeyPair(type, options, callback)` validates arguments and copies
+passphrase bytes before returning `undefined`. Invalid argument types,
+unsupported curves and invalid encodings throw synchronously. The same
+applies to RSA numbers outside the unsigned 32-bit integer range and
+modulus lengths above 16,384 bits. A modulus below 512 bits, an invalid
+unsigned exponent, or an entropy or provider failure reaches
+`callback(error)` on a later turn. Success calls
+`callback(null, publicKey, privateKey)` once. Exceptions from the callback
+propagate to the event loop. `util.promisify(generateKeyPair)` resolves to
+`{ publicKey, privateKey }`. Nona defers the work with `setImmediate` and
+performs it on the event loop. RSA generation can block other tasks for
+a long time, especially for larger keys.
+
+The [generation tests](../tests/crypto-keys-generation.test.ts) run on
+Windows x64 and Linux x64 in CI. Node.js 26.9.0 re-imports the disposable
+native outputs, checks RSA factors, signs and verifies messages. The
+larger repeated RSA cases run only on GitHub-hosted runners.
+
 #### PEM and DER
 
 Both formats support the following `type` values for import and export.
@@ -727,8 +788,9 @@ Both formats support the following `type` values for import and export.
   inspection through `X509Certificate` retains its first-certificate behavior.
 - Use PKCS#8 version 0 without attributes, optionally encrypted. RSA private keys
   must have two primes. RSA in PKCS#8 and SPKI requires the `rsaEncryption`
-  identifier with NULL parameters. EC uses
-  named curves and uncompressed points. Standalone SEC1 requires curve
+  identifier with NULL parameters. EC uses uncompressed points and accepts
+  only named curves or the exact explicit parameters emitted for P-256 and
+  P-384, including the seed and cofactor. Standalone SEC1 requires curve
   parameters. Inside PKCS#8 the outer curve suffices and any inner curve
   must agree. Nona derives the EC public point if absent and checks it
   when supplied. Ed25519 uses absent algorithm parameters and a nested
@@ -835,7 +897,7 @@ in the following cases.
   big-endian encodings. The modulus must be odd and 512 to 16,384 bits long.
   The public exponent must be odd and between 3 and 2,147,483,647. Nona
   checks the product, private exponent, CRT values and factor separation for
-  two-prime private keys. It does not test primality or assess key strength.
+  two-prime private keys. Import does not test primality or assess key strength.
 - EC coordinates and scalars occupy exactly 32 or 48 bytes. Nona validates
   points and scalar ranges. Ed25519 requires a canonical 32-byte encoding
   of a nonidentity point in the prime-order subgroup. Both families require
@@ -849,14 +911,14 @@ in the following cases.
   accepts `EdDSA` or `Ed25519`. Nona discards metadata including `kid`,
   `alg`, `use` and `key_ops`. Applications must enforce usage policy separately.
 
-Raw formats and key pair generation are unsupported.
+Raw formats are unsupported.
 
-The generated JavaScript sources use the RSA validation subset of Go 1.24.6
+The generated JavaScript sources use RSA validation and generation adapted from Go
 (BSD-3-Clause) and point operations from `@noble/curves` 1.6.0 (MIT).
 Nona shares the field arithmetic with TLS and supplies SHA-512 directly.
 This keeps the key modules independent of the TLS client, external libraries
 and helper processes. The port runs in variable time. See the
-[upstream reviews, adaptations and licenses](../THIRD_PARTY_NOTICES.md#asymmetric-key-import)
+[upstream reviews, adaptations and licenses](../THIRD_PARTY_NOTICES.md#asymmetric-key-import-and-generation)
 and the [native Node comparison tests](../tests/crypto-keys-jwk.test.ts) using
 [RFC 7517 A.2](https://www.rfc-editor.org/rfc/rfc7517#appendix-A.2),
 [RFC 6979 A.2.6](https://www.rfc-editor.org/rfc/rfc6979#appendix-A.2.6)
