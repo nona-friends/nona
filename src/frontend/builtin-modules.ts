@@ -35,7 +35,10 @@ import { entropySource } from "../selfhost-adapters.js";
 import { httpsModuleSource } from "./https-module.js";
 import { tlsCryptoModuleSource } from "./tls-crypto-module.js";
 import { tlsModuleSource } from "./tls-module.js";
-import { modulesFetch } from "../lib/sources.generated.js";
+import {
+    modulesFetch,
+    modulesWebsocketWire,
+} from "../lib/sources.generated.js";
 import { x509ModuleSource, x509StoreModuleSource } from "./x509-module.js";
 import { modulesDer, modulesX509Core } from "../lib/sources.generated.js";
 import {
@@ -193,6 +196,7 @@ const sources = new Map<string, (target: Target) => string>([
     ["nona:json", () => jsonModuleSource],
     ["nona:internal/commonjs", () => commonJsModuleSource],
     ["nona:internal/fetch", () => modulesFetch],
+    ["nona:internal/websocket-wire", () => modulesWebsocketWire],
     ["nona:internal/tls-crypto", () => tlsCryptoModuleSource],
     ["nona:internal/der", () => modulesDer],
     ["nona:internal/x509-core", () => modulesX509Core],
