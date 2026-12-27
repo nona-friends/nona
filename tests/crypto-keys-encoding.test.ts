@@ -2,15 +2,19 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import {
+    createCipheriv,
     createPrivateKey,
     createPublicKey,
+    pbkdf2Sync,
     X509Certificate,
     type KeyObject,
     type PrivateKeyExportType,
     type PublicKeyExportType,
 } from "node:crypto";
+import { modulesCrypto } from "../src/lib/sources.generated.js";
 import { runModulesOnHost } from "./helpers/host.js";
 import { vectors } from "./fixtures/crypto-keys.js";
+import { encrypted } from "./fixtures/crypto-keys-encrypted.js";
 
 function tls(name: string) {
     return readFileSync(
@@ -27,6 +31,10 @@ const p384 = createPrivateKey({ key: vectors[2], format: "jwk" });
 const ed = createPrivateKey({ key: vectors[3], format: "jwk" });
 const spki = { format: "der", type: "spki" } as const;
 const pkcs8 = { format: "der", type: "pkcs8" } as const;
+
+function passwordBytes(password: string | readonly number[]) {
+    return typeof password === "string" ? password : Buffer.from(password);
+}
 
 function run(body: string, compare = true) {
     const result = runModulesOnHost(
@@ -142,6 +150,337 @@ for (const {kind, type, pem, der, publicDer} of ${JSON.stringify(inputs)}) {
             assert.equal(pub.export(spki).toString("base64"), publicDer);
         }
     }
+});
+
+test("crypto keys: encrypted PKCS#8 exchanges all families with Node in both directions", () => {
+    const inputs = encrypted.map(({ password, cipher, der }, i) => {
+        const passphrase = passwordBytes(password);
+        const key = createPrivateKey({ key: vectors[i]!, format: "jwk" });
+        const fixture = createPrivateKey({
+            ...pkcs8,
+            key: Buffer.from(der, "base64"),
+            passphrase,
+        });
+        assert.ok(fixture.equals(key));
+        return {
+            password,
+            cipher,
+            der,
+            pem: key.export({
+                format: "pem",
+                type: "pkcs8",
+                cipher,
+                passphrase,
+            }),
+            publicDer: createPublicKey(key).export(spki).toString("base64"),
+        };
+    });
+    const output = run(
+        String.raw`
+for (const {password, cipher, der, pem, publicDer} of ${JSON.stringify(inputs)}) {
+  const data = Buffer.from(der, 'base64');
+  const passphrase = typeof password === 'string' ? password :
+    Buffer.from([1, ...password, 2]).subarray(1, password.length + 1);
+  const fromDer = createPrivateKey({...pkcs8, key:data, passphrase});
+  const fromPem = createPrivateKey({key:pem, passphrase});
+  const pub = createPublicKey({...pkcs8, key:data, passphrase});
+  data.fill(0);
+  if (!fromPem.equals(fromDer) || !pub.equals(createPublicKey(fromPem)) ||
+      pub.export(spki).toString('base64') !== publicDer || 'd' in pub.export({format:'jwk'}))
+    throw new Error('wrong encrypted key');
+  const wrapped = fromDer.export({type:'pkcs8',format:'pem',cipher,passphrase});
+  const bytes = fromPem.export({...pkcs8,cipher:cipher.toUpperCase(),passphrase});
+  if (typeof wrapped !== 'string' || !Buffer.isBuffer(bytes)) throw new Error('wrong return type');
+  if (!createPrivateKey({...pkcs8,key:bytes,passphrase}).equals(fromDer))
+    throw new Error('native encrypted round trip failed');
+  if (typeof passphrase !== 'string') passphrase.fill(0);
+  if (!fromDer.equals(createPrivateKey(fromPem.export({type:'pkcs8',format:'pem'}))))
+    throw new Error('key changed');
+  console.log(JSON.stringify([wrapped,bytes.toString('base64')]));
+}
+`,
+        false,
+    );
+    const lines = output.trimEnd().split("\n");
+    assert.equal(lines.length, inputs.length);
+    for (const [i, { password, cipher }] of inputs.entries()) {
+        const [pem, base64] = JSON.parse(lines[i]!) as [string, string];
+        const passphrase = passwordBytes(password);
+        const expected = createPrivateKey({ key: vectors[i]!, format: "jwk" });
+        const der = Buffer.from(base64, "base64");
+        assert.ok(pem.startsWith("-----BEGIN ENCRYPTED PRIVATE KEY-----\n"));
+        assert.ok(pem.endsWith("-----END ENCRYPTED PRIVATE KEY-----\n"));
+        for (const key of [
+            createPrivateKey({ key: pem, passphrase }),
+            createPrivateKey({ ...pkcs8, key: der, passphrase }),
+        ]) {
+            assert.ok(key.equals(expected));
+            assert.ok(key.export(pkcs8).equals(expected.export(pkcs8)));
+        }
+        // Check both random inputs independently, without comparing ciphertext.
+        const wrapped = Buffer.from(
+            pem.split("\n").slice(1, -2).join(""),
+            "base64",
+        );
+        const suffix =
+            cipher === "aes-128-cbc"
+                ? "02"
+                : cipher === "aes-192-cbc"
+                  ? "16"
+                  : "2a";
+        for (const prefix of [
+            "06092a864886f70d01050c30240410",
+            "06096086480165030401" + suffix + "0410",
+        ]) {
+            const id = Buffer.from(prefix, "hex");
+            const at = der.indexOf(id);
+            assert.ok(at > 0 && wrapped.indexOf(id) === at);
+            const start = at + id.length;
+            assert.ok(
+                !der
+                    .subarray(start, start + 16)
+                    .equals(wrapped.subarray(start, start + 16)),
+            );
+        }
+    }
+});
+
+test("crypto keys: encrypted PKCS#8 checks passphrase bytes, options and diagnostics", () => {
+    const { password, der, cipher } = encrypted[0];
+    const opts = { ...pkcs8, key: Buffer.from(der, "base64") };
+    assert.throws(() => createPrivateKey(opts), {
+        code: "ERR_MISSING_PASSPHRASE",
+    });
+    assert.throws(() => createPrivateKey({ ...opts, passphrase: "wrong" }), {
+        code: "ERR_OSSL_BAD_DECRYPT",
+    });
+    const limits = ["", "é".repeat(512)].map((passphrase) =>
+        ed.export({ ...pkcs8, cipher, passphrase }).toString("base64"),
+    );
+    const output = run(
+        String.raw`
+import { createSecretKey } from 'node:crypto';
+const marker = 'passphrase-marker';
+const key = Buffer.from('${der}', 'base64');
+const passphrase = ${JSON.stringify(password)};
+const cipher = '${cipher}';
+const valid = {...pkcs8,key,passphrase};
+const priv = createPrivateKey(valid);
+const pub = createPublicKey(priv);
+const plain = priv.export(pkcs8);
+const privateValue = priv.export({format:'jwk'}).d;
+const hexPassword = Buffer.from(passphrase).toString('hex');
+if (!createPrivateKey({...valid, key:key.toString('hex'),encoding:'hex',passphrase:hexPassword}).equals(priv) ||
+    !createPrivateKey({...valid, encoding:'base64',passphrase:Buffer.from(passphrase)}).equals(priv))
+  console.log('wrong passphrase encoding');
+function reject(label, fn, code = 'ERR_INVALID_ARG_VALUE') {
+  try { fn(); console.log(label, 'accepted'); }
+  catch (e) {
+    const text = String(e) + String(e.stack) + JSON.stringify(e);
+    if (e.code !== code || [marker,passphrase,privateValue,'PRIVATE KEY','${der.slice(0, 32)}'].some(s => text.includes(s)))
+      console.log(label, 'unexpected diagnostic', e.code);
+  }
+}
+const pem = '-----BEGIN ENCRYPTED PRIVATE KEY-----\n${der}\n-----END ENCRYPTED PRIVATE KEY-----\n';
+for (const load of [createPrivateKey,createPublicKey]) {
+  reject('missing DER password', () => load({...pkcs8,key}), 'ERR_MISSING_PASSPHRASE');
+  reject('missing PEM password', () => load(pem), 'ERR_MISSING_PASSPHRASE');
+  reject('wrong DER password', () => load({...valid,passphrase:marker}), 'ERR_OSSL_BAD_DECRYPT');
+  reject('wrong PEM password', () => load({key:pem,passphrase:Buffer.from(marker)}), 'ERR_OSSL_BAD_DECRYPT');
+  reject('plain DER password', () => load({...valid,key:plain}));
+  reject('import cipher', () => load({...valid,cipher}));
+  reject('inherited password', () => load(Object.assign(Object.create({passphrase}),pkcs8,{key})));
+  reject('incorrect type', () => load({key:pem,type:'pkcs1',passphrase}));
+  reject('incorrect label', () => load({key:pem.replaceAll('ENCRYPTED ',''),passphrase}), 'ERR_NONA_DER');
+  reject('extra PEM object', () => load({key:pem+pem,passphrase}), 'ERR_NONA_DER');
+}
+for (const bad of [null,false,123,{},new Uint8Array(16),Buffer.alloc(1025),'é'.repeat(513)]) {
+  reject('invalid import password', () => createPrivateKey({...valid,passphrase:bad}));
+  reject('invalid export password', () => priv.export({...pkcs8,cipher,passphrase:bad}));
+}
+for (const bad of ['aes-256-gcm','aes-256-ctr','des-ede3-cbc','',marker,'toString'])
+  reject('unknown cipher', () => priv.export({...pkcs8,cipher:bad,passphrase}), 'ERR_CRYPTO_UNKNOWN_CIPHER');
+for (const opts of [{format:'jwk'}, {format:'pem',type:'pkcs1'}, {format:'der',type:'sec1'},
+    {format:'der',type:'spki'}, {format:'raw-private',type:'pkcs8'}])
+  reject('wrong export format', () => priv.export({...opts,cipher,passphrase}), 'ERR_CRYPTO_INCOMPATIBLE_KEY_OPTIONS');
+reject('public', () => pub.export({...spki,cipher,passphrase}));
+reject('secret', () => createSecretKey(marker).export(Object.create({cipher,passphrase})));
+reject('invalid cipher', () => priv.export({...pkcs8,cipher:{},passphrase}));
+reject('bad password encoding', () => createPrivateKey({...valid,encoding:'hex',passphrase:hexPassword+'!'}));
+reject('KeyObject', () => createPublicKey({key:priv,passphrase}));
+reject('export parameter', () => priv.export({...pkcs8,cipher,passphrase,iterations:1}));
+reject('inherited export', () => priv.export(Object.assign(Object.create({cipher,passphrase}), pkcs8)),
+  'ERR_CRYPTO_INCOMPATIBLE_KEY_OPTIONS');
+if (!createPublicKey({key:pem,passphrase}).equals(pub) || !priv.export(pkcs8).equals(plain))
+  console.log('failed input mutated the key');
+const ed = createPrivateKey({key:${JSON.stringify(vectors[3])},format:'jwk'});
+const limits = ${JSON.stringify(limits)};
+for (let i = 0; i < limits.length; i++) {
+  const value = i ? 'é'.repeat(512) : '';
+  const key = Buffer.from(limits[i],'base64');
+  const imported = createPrivateKey({...pkcs8,key,passphrase:Buffer.from(value)});
+  if (!imported.equals(ed)) throw new Error('boundary password');
+  console.log(imported.export({...pkcs8,cipher,passphrase:value}).toString('base64'));
+}
+`,
+        false,
+    );
+    const lines = output.trimEnd().split("\n");
+    assert.equal(lines.length, limits.length);
+    for (const [i, line] of lines.entries()) {
+        const key = Buffer.from(line, "base64");
+        const passphrase = i ? "é".repeat(512) : "";
+        assert.ok(createPrivateKey({ ...pkcs8, key, passphrase }).equals(ed));
+    }
+});
+
+test("crypto keys: encrypted PKCS#8 export stops on salt or IV entropy failure", () => {
+    // Replace only the OS entropy adapter. Fail the first draw, then the
+    // second draw of the next export, with the same key and caller Buffer.
+    const { native } = runModulesOnHost(
+        {
+            "crypto.mjs":
+                String.raw`
+let draws = 0;
+function randomBytes(size) {
+  if (++draws === 2) return new Uint8Array(size);
+  throw new Error('entropy unavailable');
+}
+` + modulesCrypto,
+            "main.mjs": String.raw`
+import { createPrivateKey } from './crypto.mjs';
+import { Buffer } from 'node:buffer';
+const key = createPrivateKey({key:${JSON.stringify(vectors[3])},format:'jwk'});
+const opts = {type:'pkcs8',format:'der'};
+const before = key.export(opts);
+const passphrase = Buffer.from('fixture-only');
+for (const format of ['pem','der']) {
+  try { key.export({...opts,format,cipher:'aes-256-cbc',passphrase}); }
+  catch (e) { console.log(e.message, before.equals(key.export(opts)), passphrase.toString() === 'fixture-only'); }
+}
+`,
+        },
+        "main.mjs",
+        { gcStress: false, oracleSource: "" },
+    );
+    assert.equal(native.error, undefined);
+    assert.equal(native.status, 0, native.stderr);
+    assert.equal(native.stdout, "entropy unavailable true true\n".repeat(2));
+});
+
+test("crypto keys: encrypted PKCS#8 validates PBES2 before derivation and rejects corrupt plaintext", () => {
+    // Independently wrap a test key with Node primitives. Include the optional
+    // PBKDF2 keyLength and a different salt size and iteration count from Node's exports.
+    const passphrase = "fixture-only";
+    const salt = Buffer.from("12345678");
+    const iv = Buffer.alloc(16, 9);
+    const key = pbkdf2Sync(passphrase, salt, 1234, 32, "sha256");
+    function encrypt(bytes: Buffer) {
+        const cipher = createCipheriv("aes-256-cbc", key, iv);
+        return Buffer.concat([cipher.update(bytes), cipher.final()]);
+    }
+    const ciphertext = encrypt(ed.export(pkcs8));
+    function tlv(tag: number, bytes: Buffer) {
+        const n = bytes.length;
+        const length =
+            n < 128 ? [n] : n < 256 ? [129, n] : [130, n >> 8, n & 255];
+        return Buffer.concat([Buffer.from([tag, ...length]), bytes]);
+    }
+    const hex = (value: string) => Buffer.from(value, "hex");
+    const seq = (...items: Buffer[]) => tlv(48, Buffer.concat(items));
+    const defaults = {
+        pbe: hex("06092a864886f70d01050d"),
+        kdf: hex("06092a864886f70d01050c"),
+        salt: tlv(4, salt),
+        count: hex("020204d2"),
+        size: hex("020120"),
+        prf: hex("300c06082a864886f70d02090500"),
+        cipher: hex("060960864801650304012a"),
+        iv: tlv(4, iv),
+        data: tlv(4, ciphertext),
+    };
+    function envelope(changes: Partial<typeof defaults>) {
+        const p = { ...defaults, ...changes };
+        const kdf = seq(p.kdf, seq(p.salt, p.count, p.size, p.prf));
+        return seq(seq(p.pbe, seq(kdf, seq(p.cipher, p.iv))), p.data);
+    }
+    const valid = envelope({});
+    assert.ok(
+        createPrivateKey({ ...pkcs8, key: valid, passphrase }).equals(ed),
+    );
+    const invalid = [
+        { pbe: hex("06092a864886f70d010503") },
+        { kdf: hex("06092a864886f70d01050d") },
+        { salt: tlv(4, Buffer.alloc(7)) },
+        { salt: tlv(4, Buffer.alloc(65)) },
+        { salt: seq() },
+        { count: hex("020100") },
+        { count: hex("0201ff") },
+        { count: hex("02030004d2") },
+        { count: hex("02030186a1") },
+        { count: hex("02047fffffff") },
+        { size: hex("020118") },
+        { size: hex("02020020") },
+        { prf: hex("") },
+        { prf: hex("300c06082a864886f70d02070500") },
+        { prf: hex("300c06082a864886f70d02090400") },
+        { prf: Buffer.concat([defaults.prf, hex("0500")]) },
+        { cipher: hex("060960864801650304012e") },
+        { iv: tlv(4, Buffer.alloc(15)) },
+        { iv: tlv(3, iv) },
+        { data: tlv(4, Buffer.alloc(0)) },
+        { data: tlv(4, ciphertext.subarray(1)) },
+        { data: tlv(4, Buffer.alloc(16400)) },
+        { data: tlv(3, ciphertext) },
+    ].map(envelope);
+    invalid.push(
+        valid.subarray(1),
+        valid.subarray(0, -1),
+        Buffer.concat([valid, hex("00")]),
+    );
+    const corrupt = [
+        // The last plaintext block is all padding. Change its first byte
+        // while keeping the last byte intact, then test zero and 17 as counts.
+        ...[
+            [32, 1],
+            [47, 16],
+            [47, 1],
+        ].map(([index, mask]) => {
+            const copy = Buffer.from(ciphertext);
+            copy[index!] = copy[index!]! ^ mask!;
+            return copy;
+        }),
+        encrypt(createPublicKey(ed).export(spki)),
+        encrypt(Buffer.concat([ed.export(pkcs8), hex("00")])),
+        encrypt(valid),
+    ].map((data) => envelope({ data: tlv(4, data) }));
+    const b64 = (b: Buffer) => b.toString("base64");
+    const output = run(
+        String.raw`
+const passphrase = '${passphrase}';
+function load(text) {
+  return createPrivateKey({...pkcs8, key:Buffer.from(text,'base64'), passphrase});
+}
+const good = load('${b64(valid)}');
+if (!good.equals(createPrivateKey({key:${JSON.stringify(vectors[3])},format:'jwk'}))) console.log('wrong key');
+function check(inputs, code) {
+  let message;
+  for (let i = 0; i < inputs.length; i++) {
+    try { load(inputs[i]); console.log(code, i, 'accepted'); }
+    catch (error) {
+      if (message === undefined) message = error.message;
+      if (error.code !== code || message !== error.message || message.includes(passphrase) ||
+          message.includes('${vectors[3].d}') || message.includes(inputs[i].slice(0,24)))
+        console.log(code, i, 'unexpected diagnostic', error.code);
+    }
+  }
+}
+check(${JSON.stringify(invalid.map(b64))}, 'ERR_NONA_DER');
+check(${JSON.stringify(corrupt.map(b64))}, 'ERR_OSSL_BAD_DECRYPT');
+`,
+        false,
+    );
+    assert.equal(output, "");
 });
 
 test("crypto keys: certificate SPKI, offset views, string encodings and optional SEC1 public point", () => {

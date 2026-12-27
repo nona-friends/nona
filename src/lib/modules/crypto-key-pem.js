@@ -4,16 +4,17 @@
 import { Buffer } from "node:buffer";
 import { derError } from "nona:internal/der";
 import { parseCertificate } from "nona:internal/x509-core";
-import { decodeKeyDer } from "nona:internal/crypto-key-der";
 
 function invalid() {
     throw derError("invalid PEM key");
 }
 
-export function decodeKeyPem(bytes, requirePrivate, sha512) {
+export function decodeKeyPem(bytes, requirePrivate) {
     // Latin-1 preserves high bits, but trim() would discard 0xa0.
     for (let i = 0; i < bytes.length; i++) if (bytes[i] > 127) invalid();
-    const text = Buffer.from(bytes).toString("latin1").trim();
+    const text = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.length)
+        .toString("latin1")
+        .trim();
     const newline = text.indexOf("\n");
     if (newline < 0) invalid();
     const header = text.slice(0, newline).trimEnd();
@@ -29,26 +30,34 @@ export function decodeKeyPem(bytes, requirePrivate, sha512) {
     // Buffer.from alone ignores non-alphabet characters and bad padding.
     if (!der.length || der.toString("base64") !== body) invalid();
 
-    if (label === "PRIVATE KEY")
-        return decodeKeyDer(der, "pkcs8", "private", sha512);
+    if (label === "PRIVATE KEY" || label === "ENCRYPTED PRIVATE KEY")
+        return {
+            der,
+            type: "pkcs8",
+            kind: "private",
+            encrypted: label === "ENCRYPTED PRIVATE KEY",
+        };
     if (label === "RSA PRIVATE KEY")
-        return decodeKeyDer(der, "pkcs1", "private");
-    if (label === "EC PRIVATE KEY") return decodeKeyDer(der, "sec1", "private");
+        return { der, type: "pkcs1", kind: "private" };
+    if (label === "EC PRIVATE KEY")
+        return { der, type: "sec1", kind: "private" };
     if (requirePrivate) invalid();
-    if (label === "PUBLIC KEY") return decodeKeyDer(der, "spki", "public");
-    if (label === "RSA PUBLIC KEY") return decodeKeyDer(der, "pkcs1", "public");
+    if (label === "PUBLIC KEY") return { der, type: "spki", kind: "public" };
+    if (label === "RSA PUBLIC KEY")
+        return { der, type: "pkcs1", kind: "public" };
     if (label === "CERTIFICATE") {
         const cert = parseCertificate(der, true);
         // Inspection reads just the first certificate. A key container
         // cannot have a second object or any other trailing bytes.
         if (cert.raw.length !== der.length) invalid();
-        return decodeKeyDer(cert.subjectPublicKeyInfo, "spki", "public");
+        return { der: cert.subjectPublicKeyInfo, type: "spki", kind: "public" };
     }
     invalid();
 }
 
-export function encodeKeyPem(der, type, isPrivate) {
-    let label = isPrivate ? "PRIVATE KEY" : "PUBLIC KEY";
+export function encodeKeyPem(der, type, kind) {
+    let label = kind === "public" ? "PUBLIC KEY" : "PRIVATE KEY";
+    if (kind === "encrypted") label = "ENCRYPTED PRIVATE KEY";
     if (type === "pkcs1") label = "RSA " + label;
     if (type === "sec1") label = "EC " + label;
     const base64 = der.toString("base64");

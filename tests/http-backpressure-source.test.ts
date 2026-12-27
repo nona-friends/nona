@@ -11,11 +11,12 @@ import {
     modulesTls,
 } from "../src/lib/sources.generated.js";
 
-// Resolve both internal dependencies of the production TLS primitives.
+// Resolve the internal dependencies of the production TLS primitives.
 const hooks = registerHooks({
     resolve(specifier, context, nextResolve) {
         if (
             specifier === "nona:internal/der" ||
+            specifier === "nona:internal/crypto-aes" ||
             specifier === "nona:internal/crypto-field"
         ) {
             const name = specifier.slice("nona:internal/".length);

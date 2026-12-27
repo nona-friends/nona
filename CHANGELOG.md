@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Import and export password-encrypted PKCS#8 private keys as PEM or DER
+  with `node:crypto`. RSA, P-256, P-384 and Ed25519 support PBES2 with
+  PBKDF2-HMAC-SHA256 and AES-CBC
+  ([#864](https://github.com/nona-friends/nona/issues/864)).
+
 - Import and export RSA, P-256, P-384 and Ed25519 keys in JWK, PEM and
   DER formats with `node:crypto`. Derive a public `KeyObject` from a
   private key or extract it from a PEM certificate, inspect its parameters

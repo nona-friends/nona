@@ -1,6 +1,6 @@
-// Both key codecs supply owned, fixed-width curve components or minimal
-// unsigned RSA magnitudes. Keep provider checks and KeyObject records in
-// one place, including when only the public part of a private key is wanted.
+// Both codecs supply fixed-width curve components or minimal unsigned RSA
+// magnitudes. Private DER components can be borrowed during validation.
+// Keep public results independent of the secret input buffer.
 import { equalBytes } from "nona:internal/x509-core";
 import { rsaDetails, validRsaPrivateKey } from "nona:internal/crypto-key-rsa";
 import {

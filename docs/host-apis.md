@@ -573,8 +573,8 @@ startup. Each is available as `node:<name>` and `<name>`.
   `hkdfSync` derive keys with HKDF (RFC 5869) and return an `ArrayBuffer`.
   [Secret keys](#secret-keys) work with HMAC and HKDF.
   [Asymmetric keys](#asymmetric-keys) support import and export in JSON Web
-  Key (JWK), PEM and DER formats, public key derivation and extraction
-  from PEM certificates.
+  Key (JWK), PEM and DER formats, [encrypted PKCS#8](#private-key-encryption),
+  public key derivation and extraction from PEM certificates.
   `X509Certificate` provides a focused subset of
   [Node's certificate inspection API](https://nodejs.org/api/crypto.html#class-x509certificate):
   construction from PEM strings or PEM/DER `Buffer`, `TypedArray` and `DataView`
@@ -603,7 +603,7 @@ startup. Each is available as `node:<name>` and `<name>`.
   Other `X509Certificate` methods are not provided. The
   [oracle regressions](../tests/crypto-x509.test.ts) cover this subset and
   compilation on targets without networking.
-  Ciphers, signatures, other key derivation functions and `crypto.subtle`
+  General-purpose cipher and PBKDF2 APIs, signatures and `crypto.subtle`
   are not provided. The global
   `crypto` is `webcrypto` (`getRandomValues` and `randomUUID`); a program
   that names `crypto` links `node:crypto`, which is evaluated on first access.
@@ -725,7 +725,7 @@ Both formats support the following `type` values for import and export.
   and, for PEM, matching labels and canonical base64. Extra objects, trailing
   DER bytes and malformed key data throw `ERR_NONA_DER`. Certificate
   inspection through `X509Certificate` retains its first-certificate behavior.
-- Use unencrypted PKCS#8 version 0 without attributes. RSA private keys
+- Use PKCS#8 version 0 without attributes, optionally encrypted. RSA private keys
   must have two primes. RSA in PKCS#8 and SPKI requires the `rsaEncryption`
   identifier with NULL parameters. EC uses
   named curves and uncompressed points. Standalone SEC1 requires curve
@@ -740,6 +740,66 @@ and Ed25519 keys. Windows x64 and Linux x64 CI compare the encoded bytes,
 key metadata and canonical SPKI with Node.js 26.9.0. On Windows this Node
 build can import an RSA public PKCS#1 key and export its SPKI, but re-export
 as PKCS#1 can fail. Nona supports that round trip.
+
+#### Private key encryption
+
+On all native targets, `createPrivateKey` and `createPublicKey` accept an
+encrypted PKCS#8 private key. Pass the password on each import. The resulting
+`KeyObject` retains no password or encryption settings. Supply both
+`cipher` and `passphrase` on each private export that needs encryption.
+
+```js
+import { createPrivateKey, createPublicKey } from "node:crypto";
+
+function rewrap(pem, oldPassphrase, newPassphrase) {
+    const key = createPrivateKey({ key: pem, passphrase: oldPassphrase });
+    const options = { type: "pkcs8", format: "der" };
+    const der = key.export({
+        ...options,
+        cipher: "aes-256-cbc",
+        passphrase: newPassphrase,
+    });
+    const publicKey = createPublicKey({
+        ...options,
+        key: der,
+        passphrase: newPassphrase,
+    });
+    return { der, publicKey };
+}
+```
+
+- As in [Node.js 26](https://nodejs.org/download/release/latest-v26.x/docs/api/crypto.html#keyobjectexportoptions),
+  `key.export()` returns a Buffer for DER and an `ENCRYPTED PRIVATE KEY`
+  string for PEM when encrypting a private key.
+  Use `aes-128-cbc`, `aes-192-cbc` or `aes-256-cbc` (case insensitive).
+  Import reads the cipher from the container. Nona rejects a supplied
+  import cipher, passphrases on plain keys, and encryption options for
+  public keys, JWK, PKCS#1 and SEC1. Legacy PEM encryption is unsupported.
+- Use a string (UTF-8 by default) or a Buffer of up to 1,024 bytes. On
+  import, `encoding` applies to both string inputs. A Buffer is always raw
+  bytes. An explicit empty passphrase works for interoperability. Choose a
+  strong, unique passphrase for storage.
+- Exports use [PBES2](https://www.rfc-editor.org/rfc/rfc8018#appendix-A.4)
+  with PBKDF2-HMAC-SHA256, 2,048 iterations as in Node.js 26.9.0, PKCS#7
+  padding and a fresh 16-byte salt and 16-byte IV from the OS. Import accepts
+  an 8–64 byte salt, 1–100,000 iterations, the explicit HMAC-SHA256 identifier
+  with NULL parameters, and an optional key length matching the AES key size
+  in bytes. Ciphertext must contain whole 16-byte blocks, from 16 bytes to
+  16 KiB. Nona rejects other algorithms and invalid parameters before
+  derivation with `ERR_NONA_DER`.
+- Missing passwords give `ERR_MISSING_PASSPHRASE` for either format.
+  Node's PEM error can vary. Bad passwords, invalid padding and invalid
+  decrypted keys share `ERR_OSSL_BAD_DECRYPT`. CBC provides no authentication.
+  Use a trusted source and check the expected public key separately.
+- The provider clears its mutable password copies, derived keys, AES
+  schedules and temporary plaintext buffers on return or error. This
+  cannot guarantee erasure of strings, BigInts or all runtime copies.
+  See [implementation provenance](../THIRD_PARTY_NOTICES.md#encrypted-pkcs8).
+
+The [interoperability tests](../tests/crypto-keys-encoding.test.ts) use
+[encrypted RFC test keys](../tests/fixtures/crypto-keys-encrypted.ts) and
+fresh Node exports. Windows x64 and Linux x64 CI check the recovered keys
+in both directions and test the salt and IV independently.
 
 #### JSON Web Keys
 
@@ -789,8 +849,7 @@ in the following cases.
   accepts `EdDSA` or `Ed25519`. Nona discards metadata including `kid`,
   `alg`, `use` and `key_ops`. Applications must enforce usage policy separately.
 
-Encrypted keys, raw formats and key pair generation are unsupported.
-Nona rejects `cipher` and `passphrase` options on export.
+Raw formats and key pair generation are unsupported.
 
 The generated JavaScript sources use the RSA validation subset of Go 1.24.6
 (BSD-3-Clause) and point operations from `@noble/curves` 1.6.0 (MIT).

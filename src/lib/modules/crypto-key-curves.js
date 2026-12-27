@@ -177,7 +177,12 @@ function nist(name) {
         return Fp.eql(Fp.sqr(y), right);
     }
     function derive(bytes) {
-        const scalar = BigInt("0x" + Buffer.from(bytes).toString("hex"));
+        const view = Buffer.from(
+            bytes.buffer,
+            bytes.byteOffset,
+            bytes.byteLength,
+        );
+        const scalar = BigInt("0x" + view.toString("hex"));
         if (scalar < 1n || scalar >= BigInt("0x" + params.n))
             throw new Error("Invalid EC scalar");
         const base = new Point(
@@ -313,12 +318,17 @@ function ed25519() {
     // getExtendedPublicKey, adjustScalarBytes and Point.toRawBytes. The
     // caller supplies the existing private SHA-512 function from node:crypto.
     function derive(seed, sha512) {
-        const head = sha512(seed).slice(0, 32);
-        head[0] &= 248;
-        head[31] &= 127;
-        head[31] |= 64;
-        const scalar =
-            BigInt("0x" + Buffer.from(head.reverse()).toString("hex")) % order;
+        const digest = sha512(seed);
+        let scalar;
+        try {
+            const head = Buffer.from(digest.buffer, digest.byteOffset, 32);
+            head[0] &= 248;
+            head[31] &= 127;
+            head[31] |= 64;
+            scalar = BigInt("0x" + head.reverse().toString("hex")) % order;
+        } finally {
+            digest.fill(0);
+        }
         if (scalar === 0n) throw new Error("Invalid Ed25519 scalar");
         const base = fromAffine(
             Fp.fromHex(

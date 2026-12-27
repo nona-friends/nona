@@ -6,7 +6,9 @@ import { Buffer } from "node:buffer";
 import { bytesBitLength } from "nona:internal/crypto-field";
 
 function integer(bytes) {
-    return BigInt("0x" + Buffer.from(bytes).toString("hex"));
+    // Keep the bytes in the decoder's buffer so it can erase them in place.
+    const view = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    return BigInt("0x" + view.toString("hex"));
 }
 
 // checkPublicKey, with bounded input sizes enforced by the decoder.

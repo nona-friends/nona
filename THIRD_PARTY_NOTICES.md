@@ -167,6 +167,38 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
+### Encrypted PKCS#8
+
+The following ports from Go 1.24.6 use the [Go BSD license above](#rsa).
+The review basis is [Go's maintainer review process](https://go.dev/doc/contribute#review).
+Source hashes below are SHA-256.
+
+- [crypto.js](src/lib/modules/crypto.js) adapts `Key` from
+  [pbkdf2.go](https://github.com/golang/go/blob/go1.24.6/src/crypto/internal/fips140/pbkdf2/pbkdf2.go)
+  (`b8c64e6131636d999fb1b8d0885540a90ce76de87da7244ab6b742dbccacf536`).
+  The port uses Nona's private HMAC-SHA256 implementation and needs one
+  output block for all three AES key sizes.
+- [crypto-aes.js](src/lib/modules/crypto-aes.js) adapts the inverse key
+  schedule and block decryption from
+  [aes_generic.go](https://github.com/golang/go/blob/go1.24.6/src/crypto/internal/fips140/aes/aes_generic.go)
+  (`a33d0a61c315c185f168987c7a2f4035d78b1059e9981cf750b7bdf15f91af08`)
+  and both generic `CryptBlocks` loops from
+  [cbc.go](https://github.com/golang/go/blob/go1.24.6/src/crypto/cipher/cbc.go)
+  (`c4cbaf214aab9907a357ee1b7c5422aec9b300d93307e4a6711a0a1d3db9a70e`).
+  It shares key expansion, the S-box and block encryption with Nona's TLS
+  implementation, generates the inverse tables at startup and operates on
+  whole buffers in place. Go's generic AES derives in part from the public
+  domain Rijndael implementation by Vincent Rijmen, Antoon Bosselaers and
+  Paulo Barreto (`rijndael-alg-fst.c`, version 3.0, December 2000).
+
+Copyright 2009 The Go Authors. All rights reserved.
+
+Copyright 2012 The Go Authors. All rights reserved.
+
+The [PBES2 codec](src/lib/modules/crypto-key-pbe.js), parameter bounds,
+padding checks and cleanup are Nona adaptations. These ports run in
+variable time. They carry no independent audit or FIPS validation.
+
 ## Unicode data
 
 The generated tables in `src/runtime/data/regexp-unicode-data.ts` and

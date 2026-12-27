@@ -38,11 +38,13 @@ import { tlsModuleSource } from "./tls-module.js";
 import { modulesFetch } from "../lib/sources.generated.js";
 import { x509ModuleSource, x509StoreModuleSource } from "./x509-module.js";
 import {
+    modulesCryptoAes,
     modulesCryptoField,
     modulesCryptoJwk,
     modulesCryptoKeyCurves,
     modulesCryptoKeyDer,
     modulesCryptoKeyMaterial,
+    modulesCryptoKeyPbe,
     modulesCryptoKeyPem,
     modulesCryptoKeyRsa,
     modulesDer,
@@ -204,10 +206,12 @@ const sources = new Map<string, (target: Target) => string>([
     ["nona:internal/commonjs", () => commonJsModuleSource],
     ["nona:internal/fetch", () => modulesFetch],
     ["nona:internal/tls-crypto", () => tlsCryptoModuleSource],
+    ["nona:internal/crypto-aes", () => modulesCryptoAes],
     ["nona:internal/crypto-field", () => modulesCryptoField],
     ["nona:internal/crypto-key-curves", () => modulesCryptoKeyCurves],
     ["nona:internal/crypto-key-der", () => modulesCryptoKeyDer],
     ["nona:internal/crypto-key-material", () => modulesCryptoKeyMaterial],
+    ["nona:internal/crypto-key-pbe", () => modulesCryptoKeyPbe],
     ["nona:internal/crypto-key-pem", () => modulesCryptoKeyPem],
     ["nona:internal/crypto-key-rsa", () => modulesCryptoKeyRsa],
     ["nona:internal/crypto-jwk", () => modulesCryptoJwk],

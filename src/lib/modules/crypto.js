@@ -1,15 +1,20 @@
 // node:crypto, the part npm packages use most (issue #249): OS random bytes,
 // random UUIDs and integers, the MD5/SHA-1/SHA-256/SHA-512 hashes and HMAC,
 // timingSafeEqual, HKDF, KeyObject (#864) and X.509 inspection (#668).
-// Ciphers, key pair generation, signatures and the subtle
-// API are not provided (the TLS client has its own primitives in
-// nona:internal/tls-crypto). The module that includes this text defines
-// randomBytes(size) on top of the OS entropy source (entropySource).
+// PBKDF2 and AES-CBC are private to PKCS#8. General cipher APIs, key pair
+// generation, signatures and subtle are not provided. The module that
+// includes this text defines randomBytes(size) using OS entropy.
 import { isAnyArrayBuffer } from "node:util/types";
 import { importJwk, exportJwk } from "nona:internal/crypto-jwk";
 import { samePublicKey } from "nona:internal/crypto-key-material";
 import { decodeKeyDer, encodeKeyDer } from "nona:internal/crypto-key-der";
 import { decodeKeyPem, encodeKeyPem } from "nona:internal/crypto-key-pem";
+import {
+    keyCipher,
+    encryptedKeyParameters,
+    decryptPkcs8,
+    encryptPkcs8,
+} from "nona:internal/crypto-key-pbe";
 import {
     parseCertificate,
     certificateList,
@@ -200,13 +205,22 @@ const sha256K = [
     0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
 ];
 function sha256(input) {
-    const data = pad(input, false, 64),
-        view = new DataView(data.buffer);
+    const data = pad(input, false, 64);
     const h = [
         0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c,
         0x1f83d9ab, 0x5be0cd19,
     ];
     const w = new Int32Array(64);
+    try {
+        return sha256Blocks(data, h, w);
+    } finally {
+        data.fill(0);
+        w.fill(0);
+        h.fill(0);
+    }
+}
+function sha256Blocks(data, h, w) {
+    const view = new DataView(data.buffer);
     const rotr = (x, n) => (x >>> n) | (x << (32 - n));
     for (let offset = 0; offset < data.length; offset += 64) {
         for (let i = 0; i < 16; i++) w[i] = view.getInt32(offset + i * 4);
@@ -286,10 +300,19 @@ const sha512K = [
     0x5fcb6fab, 0x3ad6faec, 0x6c44198c, 0x4a475817,
 ];
 function sha512Like(input, initial, outputLength) {
-    const data = pad(input, false, 128),
-        view = new DataView(data.buffer);
+    const data = pad(input, false, 128);
     const h = initial.slice();
     const w = new Int32Array(160);
+    try {
+        return sha512Blocks(data, h, w, outputLength);
+    } finally {
+        data.fill(0);
+        w.fill(0);
+        h.fill(0);
+    }
+}
+function sha512Blocks(data, h, w, outputLength) {
+    const view = new DataView(data.buffer);
     // 64-bit helpers on (hi, lo) pairs; results through the temporaries rh/rl.
     let rh = 0,
         rl = 0;
@@ -410,10 +433,10 @@ function sha512Like(input, initial, outputLength) {
             h[i + 1] = rl;
         }
     }
-    const out = new Uint8Array(64),
+    const out = new Uint8Array(outputLength),
         outView = new DataView(out.buffer);
-    h.forEach((value, i) => outView.setInt32(i * 4, value));
-    return out.slice(0, outputLength);
+    for (let i = 0; i < outputLength; i += 4) outView.setInt32(i, h[i / 4]);
+    return out;
 }
 const sha512Initial = [
     0x6a09e667, 0xf3bcc908, 0xbb67ae85, 0x84caa73b, 0x3c6ef372, 0xfe94f82b,
@@ -554,6 +577,8 @@ class SecretKeyObject extends KeyObject {
         const bytes = secretBytes(this);
         const format =
             options === undefined ? undefined : keyOption(options, "format");
+        if (options && ("cipher" in options || "passphrase" in options))
+            keyError("ERR_INVALID_ARG_VALUE", "Cannot encrypt a secret key");
         if (format === "jwk")
             return { kty: "oct", k: Buffer.from(bytes).toString("base64url") };
         if (format === undefined || format === "buffer")
@@ -600,25 +625,84 @@ function privateKeyType(type) {
 function publicKeyType(type) {
     return type === "spki" || type === "pkcs1";
 }
+function encodedKeyBytes(text, encoding) {
+    const bytes = Buffer.from(text, encoding);
+    // Reject truncated hex, ignored base64 characters and lossy conversions.
+    const canonical =
+        encoding?.toLowerCase() === "hex" ? text.toLowerCase() : text;
+    if (bytes.toString(encoding) !== canonical) {
+        bytes.fill(0);
+        keyError("ERR_INVALID_ARG_VALUE", "Invalid key encoding");
+    }
+    return bytes;
+}
+function passphraseBytes(value, encoding) {
+    // Always own the bytes we clear. Hex needs at most two characters per
+    // byte. Bound both the string and its decoded length before derivation.
+    if (typeof value === "string" && value.length <= 2048) {
+        const bytes =
+            encoding === undefined
+                ? encoder.encode(value)
+                : encodedKeyBytes(value, encoding);
+        if (bytes.length <= 1024) return bytes;
+        bytes.fill(0);
+    } else if (Buffer.isBuffer(value) && ArrayBuffer.isView(value)) {
+        const bytes = rawKeyBytes(value);
+        if (bytes.length <= 1024) return bytes.slice();
+    }
+    keyError(
+        "ERR_INVALID_ARG_VALUE",
+        "Expected a string or Buffer passphrase of at most 1024 bytes",
+    );
+}
+function encryptedDer(record, options) {
+    const name = options.cipher;
+    if (typeof name !== "string")
+        keyError("ERR_INVALID_ARG_VALUE", "Expected a cipher name");
+    const cipher = keyCipher(name);
+    const password = passphraseBytes(options.passphrase);
+    let plain;
+    try {
+        plain = encodeKeyDer(record.publicKey, record.privateKey, "pkcs8");
+        return encryptPkcs8(
+            plain,
+            cipher,
+            password,
+            pbkdf2Sha256,
+            nativeRandomBytes,
+        );
+    } finally {
+        password.fill(0);
+        plain?.fill(0);
+    }
+}
 function exportAsymmetric(key, options) {
     const record = asymmetricRecord(key);
     const isPrivate = record.type === "private";
-    if (
-        isPrivate &&
-        options &&
-        typeof options === "object" &&
-        ("passphrase" in options || "cipher" in options)
-    ) {
-        const error = new Error("Key encryption is unsupported");
-        error.code = "ERR_CRYPTO_INCOMPATIBLE_KEY_OPTIONS";
-        throw error;
+    const format = keyOption(options, "format", "type", "cipher", "passphrase");
+    const type = options.type;
+    if ("passphrase" in options || "cipher" in options) {
+        if (!isPrivate)
+            keyError("ERR_INVALID_ARG_VALUE", "Cannot encrypt a public key");
+        if (
+            type !== "pkcs8" ||
+            (format !== "pem" && format !== "der") ||
+            !Object.hasOwn(options, "passphrase") ||
+            !Object.hasOwn(options, "cipher")
+        ) {
+            const error = new Error(
+                "Encryption requires PKCS#8 PEM or DER, cipher and passphrase",
+            );
+            error.code = "ERR_CRYPTO_INCOMPATIBLE_KEY_OPTIONS";
+            throw error;
+        }
+        const der = encryptedDer(record, options);
+        return format === "der" ? der : encodeKeyPem(der, type, "encrypted");
     }
-    const format = keyOption(options, "format", "type");
     if (format === "jwk" && !Object.hasOwn(options, "type"))
         return exportJwk(record.publicKey, record.privateKey);
     if (format !== "der" && format !== "pem")
         keyError("ERR_INVALID_ARG_VALUE", "Unsupported key export format");
-    const type = options.type;
     if (isPrivate ? !privateKeyType(type) : !publicKeyType(type))
         keyError("ERR_INVALID_ARG_VALUE", "Invalid key export type");
     const algorithm = record.publicKey.algorithm;
@@ -631,7 +715,12 @@ function exportAsymmetric(key, options) {
         throw error;
     }
     const der = encodeKeyDer(record.publicKey, record.privateKey, type);
-    return format === "der" ? der : encodeKeyPem(der, type, isPrivate);
+    if (format === "der") return der;
+    try {
+        return encodeKeyPem(der, type, record.type);
+    } finally {
+        if (isPrivate) der.fill(0);
+    }
 }
 class PrivateKeyObject extends AsymmetricKeyObject {
     constructor() {
@@ -657,6 +746,50 @@ function isEncodedKey(value) {
         isAnyArrayBuffer(value)
     );
 }
+function keyDataError(encrypted) {
+    // Do not distinguish padding from inner key validation failures.
+    const error = new Error(
+        encrypted
+            ? "Cannot decrypt private key"
+            : "Invalid or unsupported key data",
+    );
+    error.code = encrypted ? "ERR_OSSL_BAD_DECRYPT" : "ERR_NONA_DER";
+    throw error;
+}
+function readKeyContainer(key, format, type, encoding, requirePrivate) {
+    let bytes, container;
+    try {
+        bytes =
+            typeof key === "string"
+                ? encodedKeyBytes(key, encoding)
+                : rawKeyBytes(key).slice();
+        container =
+            format === "pem"
+                ? decodeKeyPem(bytes, requirePrivate)
+                : {
+                      der: bytes,
+                      type,
+                      kind: requirePrivate ? "private" : undefined,
+                  };
+        // DER PKCS#8 admits both forms. A PEM label specifies exactly one.
+        const params =
+            container.type === "pkcs8"
+                ? encryptedKeyParameters(container.der)
+                : undefined;
+        if (
+            format === "pem" &&
+            container.type === "pkcs8" &&
+            container.encrypted !== !!params
+        )
+            throw new Error("Incorrect PKCS#8 PEM label");
+        return { ...container, params };
+    } catch {
+        container?.der.fill(0);
+        keyDataError(false);
+    } finally {
+        if (format === "pem") bytes?.fill(0);
+    }
+}
 function importEncodedKey(key, options, requirePrivate) {
     const { format = "pem", type, encoding } = options;
     if (format !== "pem" && format !== "der")
@@ -669,33 +802,54 @@ function importEncodedKey(key, options, requirePrivate) {
         keyError("ERR_INVALID_ARG_VALUE", "Invalid key import type");
     if (encoding !== undefined && !Buffer.isEncoding(encoding))
         keyError("ERR_INVALID_ARG_VALUE", "Unsupported key encoding");
-    try {
-        let bytes;
-        if (typeof key === "string") {
-            bytes = Buffer.from(key, encoding);
-            // Reject truncated hex, ignored base64 characters and lossy conversions.
-            const text =
-                encoding?.toLowerCase() === "hex" ? key.toLowerCase() : key;
-            if (bytes.toString(encoding) !== text)
-                throw new Error("Invalid key encoding");
-        } else {
-            bytes = rawKeyBytes(key).slice();
-        }
-        const sha512 = algorithms.sha512.hash;
-        // As in Node, a PEM label determines its type. DER is never sniffed.
-        if (format === "pem")
-            return decodeKeyPem(bytes, requirePrivate, sha512);
-        return decodeKeyDer(
-            bytes,
-            type,
-            requirePrivate ? "private" : undefined,
-            sha512,
+    const hasPassword = Object.hasOwn(options, "passphrase");
+    if (
+        "cipher" in options ||
+        ("passphrase" in options && !hasPassword) ||
+        (hasPassword && type !== undefined && type !== "pkcs8")
+    )
+        keyError(
+            "ERR_INVALID_ARG_VALUE",
+            "Invalid encryption options for key import",
         );
-    } catch {
-        // Do not propagate provider errors or include any of the input.
-        const error = new Error("Invalid or unsupported key data");
-        error.code = "ERR_NONA_DER";
-        throw error;
+    const container = readKeyContainer(
+        key,
+        format,
+        type,
+        encoding,
+        requirePrivate,
+    );
+    const { der, params } = container;
+    let password;
+    try {
+        if (hasPassword && !params)
+            keyError(
+                "ERR_INVALID_ARG_VALUE",
+                "Passphrase requires an encrypted private key",
+            );
+        if (params && !hasPassword)
+            keyError(
+                "ERR_MISSING_PASSPHRASE",
+                "Passphrase required for encrypted key",
+            );
+        if (params) password = passphraseBytes(options.passphrase, encoding);
+        try {
+            const plain = params
+                ? decryptPkcs8(params, password, pbkdf2Sha256)
+                : der;
+            return decodeKeyDer(
+                plain,
+                container.type,
+                container.kind,
+                algorithms.sha512.hash,
+                requirePrivate,
+            );
+        } catch {
+            keyDataError(!!params);
+        }
+    } finally {
+        password?.fill(0);
+        der.fill(0);
     }
 }
 function asymmetricInput(options, requirePrivate) {
@@ -704,12 +858,15 @@ function asymmetricInput(options, requirePrivate) {
     const direct = lookupKey(options);
     const key = direct
         ? options
-        : keyOption(options, "key", "format", "type", "encoding");
+        : keyOption(options, "key", "format", "type", "encoding", "passphrase");
     if (isEncodedKey(key))
         return importEncodedKey(key, options, requirePrivate);
     if (
         !direct &&
-        (Object.hasOwn(options, "type") || Object.hasOwn(options, "encoding"))
+        (Object.hasOwn(options, "type") ||
+            Object.hasOwn(options, "encoding") ||
+            "passphrase" in options ||
+            "cipher" in options)
     )
         keyError("ERR_INVALID_ARG_VALUE", "Unsupported key option");
     const record = direct ?? lookupKey(key);
@@ -838,20 +995,62 @@ class Hash {
         return new Hash(this._name, this._chunks.slice(), this._length);
     }
 }
-// Keep key-derived pads private. HKDF and HMAC share these helpers so public
+// Keep key-derived pads private. HKDF, PBKDF2 and HMAC share helpers so public
 // Hash and Hmac methods never receive secret bytes or pads as internal updates.
 function hmacPads(spec, key) {
     const padded = new Uint8Array(spec.block);
-    padded.set(key.length > spec.block ? spec.hash(key) : key);
-    return {
-        hash: spec.hash,
-        inner: padded.map((b) => b ^ 0x36),
-        outer: padded.map((b) => b ^ 0x5c),
-    };
+    const digest = key.length > spec.block ? spec.hash(key) : undefined;
+    try {
+        padded.set(digest ?? key);
+        return {
+            hash: spec.hash,
+            inner: padded.map((b) => b ^ 0x36),
+            outer: padded.map((b) => b ^ 0x5c),
+        };
+    } finally {
+        padded.fill(0);
+        digest?.fill(0);
+    }
 }
 function hmacDigest(pads, chunks) {
-    const inner = pads.hash(concat([pads.inner, ...chunks]));
-    return pads.hash(concat([pads.outer, inner]));
+    const input = concat([pads.inner, ...chunks]);
+    let inner, outer;
+    try {
+        inner = pads.hash(input);
+        outer = concat([pads.outer, inner]);
+        return pads.hash(outer);
+    } finally {
+        input.fill(0);
+        inner?.fill(0);
+        outer?.fill(0);
+    }
+}
+
+// Copyright 2012 The Go Authors. Adapted from Go 1.24.6 pbkdf2.Key
+// (see THIRD_PARTY_NOTICES.md). All supported AES keys fit in T_1 of
+// PBKDF2-HMAC-SHA256. The caller clears the full block even for AES-128/192.
+function pbkdf2Sha256(password, salt, iterations) {
+    const block = new Uint8Array(32);
+    const pads = hmacPads(algorithms.sha256, password);
+    let u;
+    try {
+        u = hmacDigest(pads, [salt, new Uint8Array([0, 0, 0, 1])]);
+        block.set(u);
+        for (let n = 1; n < iterations; n++) {
+            const previous = u;
+            u = hmacDigest(pads, [previous]);
+            previous.fill(0);
+            for (let i = 0; i < 32; i++) block[i] ^= u[i];
+        }
+        return block;
+    } catch (error) {
+        block.fill(0);
+        throw error;
+    } finally {
+        u?.fill(0);
+        pads.inner.fill(0);
+        pads.outer.fill(0);
+    }
 }
 const hmacStates = new WeakMap();
 function hmacState(mac) {

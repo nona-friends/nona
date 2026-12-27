@@ -22,7 +22,7 @@ function invalid() {
 
 // Even the largest supported two-prime RSA key has fewer than 2^16
 // content bytes (seven 2048-byte magnitudes and a short exponent).
-function tlv(tag, ...parts) {
+export function tlv(tag, ...parts) {
     let n = 0;
     for (const part of parts) n += part.length;
     if (n >= 65536) invalid();
@@ -61,8 +61,8 @@ function single(bytes, tag) {
     return node;
 }
 
-function fields(bytes, max) {
-    const sequence = single(bytes, 0x30);
+export function fields(bytes, max, sequence = single(bytes, 0x30)) {
+    if (sequence.tag !== 0x30) invalid();
     const items = [];
     for (let at = sequence.start; at < sequence.end;) {
         if (items.length === max) invalid();
@@ -88,23 +88,23 @@ function bits(bytes, node) {
 function magnitude(bytes, node, max) {
     const value = derPositive(bytes, node);
     if (value.length > max) invalid();
-    // A public record must never retain a view into a private encoding.
-    return new Uint8Array(value);
+    return value;
 }
 
 // Raw PKCS#1 DER uses the same type for public and private keys. The
 // enclosing PEM label, PKCS#8 or SPKI, when present, fixes which one.
+const rsaPrivateFields = ["d", "p", "q", "dp", "dq", "qi"];
 function pkcs1(bytes, kind) {
     const items = fields(bytes, 9);
-    if (items.length === 2 && kind !== "private")
-        return rsaMaterial(
-            magnitude(bytes, items[0], 2048),
-            magnitude(bytes, items[1], 4),
-        );
-    if (items.length !== 9 || kind === "public") invalid();
-    version(bytes, items[0], 0);
-    const n = magnitude(bytes, items[1], 2048);
-    const e = magnitude(bytes, items[2], 4);
+    const isPublic = items.length === 2 && kind !== "private";
+    if (!isPublic) {
+        if (items.length !== 9 || kind === "public") invalid();
+        version(bytes, items[0], 0);
+    }
+    // Public records must never retain views into a private encoding.
+    const n = new Uint8Array(magnitude(bytes, items[isPublic ? 0 : 1], 2048));
+    const e = new Uint8Array(magnitude(bytes, items[isPublic ? 1 : 2], 4));
+    if (isPublic) return rsaMaterial(n, e);
     return rsaMaterial(n, e, {
         d: magnitude(bytes, items[3], n.length),
         p: magnitude(bytes, items[4], n.length),
@@ -146,7 +146,7 @@ function sec1(bytes, crv) {
         point = ecPoint(bits(inner, single(inner, 3)), crv);
     }
     if (i !== items.length) invalid();
-    return ecMaterial(crv, point, new Uint8Array(derValue(bytes, items[1])));
+    return ecMaterial(crv, point, derValue(bytes, items[1]));
 }
 
 function pkcs8(bytes, sha512) {
@@ -160,11 +160,7 @@ function pkcs8(bytes, sha512) {
         // RFC 8410 wraps CurvePrivateKey in a second OCTET STRING.
         const seed = single(key, 4);
         if (seed.length !== 32) invalid();
-        return ed25519Material(
-            undefined,
-            new Uint8Array(derValue(key, seed)),
-            sha512,
-        );
+        return ed25519Material(undefined, derValue(key, seed), sha512);
     }
     return sec1(key, name);
 }
@@ -182,12 +178,22 @@ function spki(bytes) {
     return ecMaterial(name, ecPoint(key, name));
 }
 
-export function decodeKeyDer(bytes, type, kind, sha512) {
-    if (type === "pkcs1") return pkcs1(bytes, kind);
+export function decodeKeyDer(bytes, type, kind, sha512, requirePrivate) {
     if (type === "spki" && kind !== "private") return spki(bytes);
-    if (type === "pkcs8" && kind !== "public") return pkcs8(bytes, sha512);
-    if (type === "sec1" && kind !== "public") return sec1(bytes);
-    invalid();
+    let record;
+    if (type === "pkcs1") record = pkcs1(bytes, kind);
+    else if (type === "pkcs8" && kind !== "public")
+        record = pkcs8(bytes, sha512);
+    else if (type === "sec1" && kind !== "public") record = sec1(bytes);
+    else invalid();
+    // Borrow private components only while validating. The caller wipes
+    // the entire DER buffer, including on failure and public derivation.
+    if (!requirePrivate) return { publicKey: record.publicKey };
+    const names =
+        record.publicKey.algorithm === "rsa" ? rsaPrivateFields : ["d"];
+    for (const name of names)
+        record.privateKey[name] = new Uint8Array(record.privateKey[name]);
+    return record;
 }
 
 const zero = Buffer.from([0]);
@@ -201,18 +207,13 @@ function encodeRsa(pub, priv) {
     const n = positive(pub.n);
     const e = positive(pub.e);
     if (!priv) return tlv(0x30, n, e);
-    return tlv(
-        0x30,
-        tlv(2, zero),
-        n,
-        e,
-        positive(priv.d),
-        positive(priv.p),
-        positive(priv.q),
-        positive(priv.dp),
-        positive(priv.dq),
-        positive(priv.qi),
-    );
+    const parts = [];
+    try {
+        for (const name of rsaPrivateFields) parts.push(positive(priv[name]));
+        return tlv(0x30, tlv(2, zero), n, e, ...parts);
+    } finally {
+        for (const part of parts) part.fill(0);
+    }
 }
 
 // The caller checks type against both the key family and the record kind.
@@ -226,19 +227,30 @@ export function encodeKeyDer(pub, priv, type) {
         id = pub.crv === "P-256" ? p256Id : p384Id;
         key = Buffer.concat([Buffer.from([4]), pub.x, pub.y]);
         if (priv) {
-            const parts = [tlv(2, one), tlv(4, priv.d)];
-            // PKCS#8 carries the curve in its outer AlgorithmIdentifier.
-            if (type === "sec1")
-                parts.push(tlv(0xa0, pub.crv === "P-256" ? p256 : p384));
-            parts.push(tlv(0xa1, tlv(3, zero, key)));
-            key = tlv(0x30, ...parts);
+            const scalar = tlv(4, priv.d);
+            try {
+                const parts = [tlv(2, one), scalar];
+                // PKCS#8 carries the curve in its outer AlgorithmIdentifier.
+                if (type === "sec1")
+                    parts.push(tlv(0xa0, pub.crv === "P-256" ? p256 : p384));
+                parts.push(tlv(0xa1, tlv(3, zero, key)));
+                key = tlv(0x30, ...parts);
+            } finally {
+                scalar.fill(0);
+            }
             if (type === "sec1") return key;
         }
     } else {
         id = edId;
         key = priv ? tlv(4, priv.d) : pub.x;
     }
-    return priv
-        ? tlv(0x30, tlv(2, zero), id, tlv(4, key))
-        : tlv(0x30, id, tlv(3, zero, key));
+    if (!priv) return tlv(0x30, id, tlv(3, zero, key));
+    let wrapped;
+    try {
+        wrapped = tlv(4, key);
+        return tlv(0x30, tlv(2, zero), id, wrapped);
+    } finally {
+        key.fill(0);
+        wrapped?.fill(0);
+    }
 }
