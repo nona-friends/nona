@@ -30,6 +30,7 @@ import {
     RuntimeBuilder,
     failIf,
     memoryDiagnosticsEnabled,
+    constructorCapacityOptions,
     jsonBufferOptions,
 } from "../../runtime/abi.js";
 import { RootLayout as R } from "../../runtime/heap-layout.js";
@@ -231,6 +232,7 @@ function generateImage(
         unicodeNormalization: link.unicodeNormalization,
         float16: link.float16,
         memoryDiagnostics: memoryDiagnosticsEnabled(),
+        constructorCapacity: constructorCapacityOptions(),
         jsonBuffers: jsonBufferOptions(),
         linked,
         intlLocales,
