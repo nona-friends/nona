@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Add secret `KeyObject` support to `node:crypto`. Import or generate AES
+  and HMAC key bytes, compare keys, export a Buffer or an octet JWK, and use
+  the keys with HMAC and HKDF. Key bytes and HMAC pads stay out of object
+  inspection ([#864](https://github.com/nona-friends/nona/issues/864)).
+
 - Add opt-in constructor capacity and backing storage diagnostics and a
   [paired comparison](docs/constructor-capacity.md) of first and repeated
   overflow on retained objects and Acorn. Count instances across realms

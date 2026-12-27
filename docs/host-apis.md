@@ -571,6 +571,7 @@ startup. Each is available as `node:<name>` and `<name>`.
   `sha512`, with `update`, `digest` in any Buffer encoding and `copy`),
   `createHmac`, `hash`, `getHashes` and `timingSafeEqual`. `hkdf` and
   `hkdfSync` derive keys with HKDF (RFC 5869) and return an `ArrayBuffer`.
+  [Secret keys](#secret-keys) work with HMAC and HKDF.
   `X509Certificate` provides a focused subset of
   [Node's certificate inspection API](https://nodejs.org/api/crypto.html#class-x509certificate):
   construction from PEM strings or PEM/DER `Buffer`, `TypedArray` and `DataView`
@@ -599,7 +600,8 @@ startup. Each is available as `node:<name>` and `<name>`.
   Other `X509Certificate` methods are not provided. The
   [oracle regressions](../tests/crypto-x509.test.ts) cover this subset and
   compilation on targets without networking.
-  Ciphers, keys, signatures, other key derivation functions and `crypto.subtle` are not provided. The global
+  Ciphers, asymmetric keys, signatures, JWK import, other key derivation
+  functions and `crypto.subtle` are not provided. The global
   `crypto` is `webcrypto` (`getRandomValues` and `randomUUID`); a program
   that names `crypto` links `node:crypto`, which is evaluated on first access.
 - `node:querystring`: `parse`/`decode`, `stringify`/`encode`, `escape`,
@@ -640,6 +642,37 @@ startup. Each is available as `node:<name>` and `<name>`.
   throw `ERR_NONA_UNSUPPORTED`.
 - `Object.prototype.toString.call(process)` is `[object process]`, as in
   Node.js; libraries use it to detect Node.js.
+
+### Secret keys
+
+All native targets expose the secret-key subset of
+[Node.js 26 KeyObject](https://nodejs.org/download/release/latest-v26.x/docs/api/crypto.html#class-keyobject)
+through named and default imports and CommonJS, under both `crypto` and
+`node:crypto`. Use these factories to create a key. Direct construction throws.
+
+- `createSecretKey(key[, encoding])` accepts strings (UTF-8 by default),
+  `ArrayBuffer`, `SharedArrayBuffer`, `Buffer`, typed arrays and `DataView`.
+  It copies the supplied byte range, which may be empty.
+- `generateKeySync(type, { length })` and `generateKey(type, { length }, callback)`
+  use the OS random source above. Lengths are in bits. For `'aes'` choose
+  128, 192 or 256. For `'hmac'` use an integer from 8 to 2147483647.
+  Any partial byte is discarded. Argument errors throw synchronously.
+  Nona runs the callback form on the event loop after pending microtasks,
+  so an entropy read can block that loop. The callback receives
+  `(null, key)` on success or the error on failure.
+- `key.type` is `'secret'` and `key.symmetricKeySize` counts bytes.
+  `key.equals(otherKeyObject)` compares key bytes. Each `key.export()`
+  or `key.export({ format: 'buffer' })` returns a new Buffer.
+  `key.export({ format: 'jwk' })` returns a fresh object with `kty: 'oct'`
+  and the unpadded base64url key in `k`. Both exports reveal the secret.
+  Nona rejects extra options on generation and export, including encryption
+  options that Node may ignore for secret keys.
+- `createHmac` accepts a secret key as its key argument. `hkdf` and
+  `hkdfSync` accept one as `ikm` only. These calls read the stored
+  bytes directly and never call a supplied `export` method. The module keeps
+  key bytes and HMAC pads in weak maps, outside object inspection. Garbage
+  collection reclaims them without a guarantee of immediate erasure.
+  See the [key tests](../tests/crypto-keys.test.ts).
 
 ## Child processes
 

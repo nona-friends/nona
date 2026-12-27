@@ -1,10 +1,11 @@
 // node:crypto, the part npm packages use most (issue #249): OS random bytes,
 // random UUIDs and integers, the MD5/SHA-1/SHA-256/SHA-512 hashes and HMAC,
-// timingSafeEqual, HKDF and X.509 certificate inspection (#668).
+// timingSafeEqual, HKDF, secret keys (#864) and X.509 inspection (#668).
 // Ciphers, key pairs, signatures and the subtle
 // API are not provided (the TLS client has its own primitives in
 // nona:internal/tls-crypto). The module that includes this text defines
 // randomBytes(size) on top of the OS entropy source (entropySource).
+import { isAnyArrayBuffer } from "node:util/types";
 import {
     parseCertificate,
     certificateList,
@@ -23,18 +24,22 @@ function toBytes(value, encoding, name) {
         return encoding && encoding !== "utf8" && encoding !== "utf-8"
             ? new Uint8Array(Buffer.from(value, encoding))
             : encoder.encode(value);
-    if (value instanceof ArrayBuffer) return new Uint8Array(value);
     if (ArrayBuffer.isView(value))
         return new Uint8Array(value.buffer, value.byteOffset, value.byteLength);
+    if (isAnyArrayBuffer(value)) return new Uint8Array(value);
     const error = new TypeError(
         'The "' +
             name +
-            '" argument must be of type string or an instance of Buffer, TypedArray, or DataView.',
+            '" argument must be of type string or an instance of ArrayBuffer, Buffer, TypedArray, or DataView.',
     );
     error.code = "ERR_INVALID_ARG_TYPE";
     throw error;
 }
 function concat(chunks, length) {
+    if (length === undefined) {
+        length = 0;
+        for (const chunk of chunks) length += chunk.length;
+    }
     const out = new Uint8Array(length);
     let at = 0;
     for (const chunk of chunks) {
@@ -460,76 +465,230 @@ function output(bytes, encoding) {
         : buffer.toString(encoding);
 }
 
+// Only the factories can associate bytes with a key. In particular neither
+// the prototype nor a user-supplied export method is proof of key ownership.
+const secretKeys = new WeakMap();
+function keyError(code, message) {
+    const error = new TypeError(message);
+    error.code = code;
+    throw error;
+}
+function secretBytes(key) {
+    const bytes = secretKeys.get(key);
+    if (bytes === undefined)
+        keyError(
+            "ERR_INVALID_THIS",
+            'Value of "this" must be of type KeyObject',
+        );
+    return bytes;
+}
+function keyOption(options, name) {
+    if (
+        options === null ||
+        typeof options !== "object" ||
+        Array.isArray(options)
+    )
+        keyError(
+            "ERR_INVALID_ARG_TYPE",
+            'The "options" argument must be of type object.',
+        );
+    for (const property of Reflect.ownKeys(options))
+        if (property !== name)
+            keyError("ERR_INVALID_ARG_VALUE", "Unsupported secret key option");
+    return options[name];
+}
+export class KeyObject {
+    constructor(type) {
+        keyError(
+            type === "secret" || type === "public" || type === "private"
+                ? "ERR_INVALID_ARG_TYPE"
+                : "ERR_INVALID_ARG_VALUE",
+            "Use a crypto key factory to create a KeyObject",
+        );
+    }
+    get type() {
+        secretBytes(this);
+        return "secret";
+    }
+    equals(otherKeyObject) {
+        const bytes = secretBytes(this);
+        const other = secretKeys.get(otherKeyObject);
+        if (other === undefined)
+            keyError(
+                "ERR_INVALID_ARG_TYPE",
+                'The "otherKeyObject" argument must be an instance of KeyObject.',
+            );
+        return bytes.length === other.length && timingSafeEqual(bytes, other);
+    }
+}
+Object.defineProperty(KeyObject.prototype, Symbol.toStringTag, {
+    value: "KeyObject",
+    configurable: true,
+});
+class SecretKeyObject extends KeyObject {
+    constructor() {
+        super("secret");
+    }
+    get symmetricKeySize() {
+        return secretBytes(this).byteLength;
+    }
+    export(options) {
+        const bytes = secretBytes(this);
+        const format =
+            options === undefined ? undefined : keyOption(options, "format");
+        if (format === "jwk")
+            return { kty: "oct", k: Buffer.from(bytes).toString("base64url") };
+        if (format === undefined || format === "buffer")
+            return Buffer.from(bytes);
+        keyError(
+            "ERR_INVALID_ARG_VALUE",
+            'The "options.format" property must be "buffer" or "jwk".',
+        );
+    }
+}
+function makeSecretKey(bytes) {
+    const key = Object.create(SecretKeyObject.prototype);
+    secretKeys.set(key, bytes);
+    return key;
+}
+function rawKeyBytes(key, encoding) {
+    return toBytes(key, encoding === "buffer" ? undefined : encoding, "key");
+}
+export function createSecretKey(key, encoding) {
+    const bytes = rawKeyBytes(key, encoding);
+    return makeSecretKey(typeof key === "string" ? bytes : bytes.slice());
+}
+function keyByteLength(type, options) {
+    if (typeof type !== "string")
+        keyError(
+            "ERR_INVALID_ARG_TYPE",
+            'The "type" argument must be of type string.',
+        );
+    const length = keyOption(options, "length");
+    if (type === "aes") {
+        if (length !== 128 && length !== 192 && length !== 256)
+            keyError(
+                "ERR_INVALID_ARG_VALUE",
+                'The "options.length" property must be 128, 192 or 256.',
+            );
+    } else if (type === "hmac") {
+        if (typeof length !== "number")
+            keyError(
+                "ERR_INVALID_ARG_TYPE",
+                'The "options.length" property must be of type number.',
+            );
+        if (!Number.isInteger(length) || length < 8 || length > 2147483647) {
+            const error = new RangeError(
+                'The "options.length" property must be an integer between 8 and 2147483647.',
+            );
+            error.code = "ERR_OUT_OF_RANGE";
+            throw error;
+        }
+    } else {
+        keyError(
+            "ERR_INVALID_ARG_VALUE",
+            'The "type" argument must be "aes" or "hmac".',
+        );
+    }
+    return Math.floor(length / 8);
+}
+export function generateKeySync(type, options) {
+    return makeSecretKey(nativeRandomBytes(keyByteLength(type, options)));
+}
+export function generateKey(type, options, callback) {
+    if (typeof callback !== "function")
+        keyError(
+            "ERR_INVALID_ARG_TYPE",
+            'The "callback" argument must be of type function.',
+        );
+    const size = keyByteLength(type, options);
+    setImmediate(() => {
+        let key;
+        try {
+            key = makeSecretKey(nativeRandomBytes(size));
+        } catch (error) {
+            callback(error);
+            return;
+        }
+        callback(null, key);
+    });
+}
+
+function hashFinalized() {
+    const error = new Error("Digest already called");
+    error.code = "ERR_CRYPTO_HASH_FINALIZED";
+    throw error;
+}
 class Hash {
     constructor(algorithm, chunks, length) {
-        this._algorithm = algorithmOf(algorithm);
+        this._hash = algorithmOf(algorithm).hash;
         this._name = algorithm;
         this._chunks = chunks || [];
         this._length = length || 0;
         this._finished = false;
     }
     update(data, encoding) {
-        if (this._finished) {
-            const error = new Error("Digest already called");
-            error.code = "ERR_CRYPTO_HASH_FINALIZED";
-            throw error;
-        }
+        if (this._finished) hashFinalized();
         const bytes = toBytes(data, encoding, "data").slice();
         this._chunks.push(bytes);
         this._length += bytes.length;
         return this;
     }
     digest(encoding) {
-        if (this._finished) {
-            const error = new Error("Digest already called");
-            error.code = "ERR_CRYPTO_HASH_FINALIZED";
-            throw error;
-        }
+        if (this._finished) hashFinalized();
         this._finished = true;
-        return output(
-            this._algorithm.hash(concat(this._chunks, this._length)),
-            encoding,
-        );
+        return output(this._hash(concat(this._chunks, this._length)), encoding);
     }
     copy() {
-        if (this._finished) {
-            const error = new Error("Digest already called");
-            error.code = "ERR_CRYPTO_HASH_FINALIZED";
-            throw error;
-        }
+        if (this._finished) hashFinalized();
         return new Hash(this._name, this._chunks.slice(), this._length);
     }
 }
+// Keep key-derived pads private. HKDF and HMAC share these helpers so public
+// Hash and Hmac methods never receive secret bytes or pads as internal updates.
+function hmacPads(spec, key) {
+    const padded = new Uint8Array(spec.block);
+    padded.set(key.length > spec.block ? spec.hash(key) : key);
+    return {
+        hash: spec.hash,
+        inner: padded.map((b) => b ^ 0x36),
+        outer: padded.map((b) => b ^ 0x5c),
+    };
+}
+function hmacDigest(pads, chunks) {
+    const inner = pads.hash(concat([pads.inner, ...chunks]));
+    return pads.hash(concat([pads.outer, inner]));
+}
+const hmacStates = new WeakMap();
+function hmacState(mac) {
+    const state = hmacStates.get(mac);
+    if (state === undefined)
+        keyError("ERR_INVALID_THIS", 'Value of "this" must be of type Hmac');
+    return state;
+}
 class Hmac {
-    constructor(algorithm, key) {
+    constructor(algorithm, key, options) {
         const spec = algorithmOf(algorithm);
-        let keyBytes = toBytes(
-            key && typeof key === "object" && typeof key.export === "function"
-                ? key.export()
-                : key,
-            undefined,
-            "key",
-        );
-        if (keyBytes.length > spec.block) keyBytes = spec.hash(keyBytes);
-        const padded = new Uint8Array(spec.block);
-        padded.set(keyBytes);
-        this._spec = spec;
-        this._outer = padded.map((b) => b ^ 0x5c);
-        this._inner = new Hash(algorithm).update(padded.map((b) => b ^ 0x36));
-        this._finished = false;
+        const encoding = options?.encoding ?? undefined;
+        if (encoding !== undefined && typeof encoding !== "string")
+            keyError(
+                "ERR_INVALID_ARG_TYPE",
+                'The "options.encoding" property must be of type string.',
+            );
+        const bytes = secretKeys.get(key) ?? rawKeyBytes(key, encoding);
+        hmacStates.set(this, { pads: hmacPads(spec, bytes), chunks: [] });
     }
     update(data, encoding) {
-        this._inner.update(data, encoding);
+        const state = hmacState(this);
+        if (state === null) hashFinalized();
+        state.chunks.push(toBytes(data, encoding, "data").slice());
         return this;
     }
     digest(encoding) {
-        if (this._finished) return output(new Uint8Array(0), encoding);
-        this._finished = true;
-        const inner = this._inner.digest();
-        const outer = new Uint8Array(this._outer.length + inner.length);
-        outer.set(this._outer);
-        outer.set(inner, this._outer.length);
-        return output(this._spec.hash(outer), encoding);
+        const state = hmacState(this);
+        if (state === null) return output(new Uint8Array(0), encoding);
+        hmacStates.set(this, null);
+        return output(hmacDigest(state.pads, state.chunks), encoding);
     }
 }
 
@@ -537,7 +696,7 @@ export function createHash(algorithm, options) {
     return new Hash(algorithm);
 }
 export function createHmac(algorithm, key, options) {
-    return new Hmac(algorithm, key);
+    return new Hmac(algorithm, key, options);
 }
 export function hash(algorithm, data, encoding = "hex") {
     return new Hash(algorithm).update(data).digest(encoding);
@@ -722,10 +881,13 @@ function received(value) {
     if (value === null || value === undefined) return String(value);
     if (typeof value === "function")
         return "function " + (value.name || "<anonymous>");
-    if (typeof value === "object")
-        return value.constructor && value.constructor.name
-            ? "an instance of " + value.constructor.name
+    if (typeof value === "object") {
+        // Never inspect a supplied key or invoke its constructor getter.
+        if (secretKeys.has(value)) return "an instance of SecretKeyObject";
+        return Array.isArray(value)
+            ? "an instance of Array"
             : "an instance of Object";
+    }
     const text =
         typeof value === "string"
             ? "'" + value + "'"
@@ -735,21 +897,19 @@ function received(value) {
     return "type " + typeof value + " (" + text + ")";
 }
 function hkdfKey(value, name) {
-    if (
-        value &&
-        typeof value === "object" &&
-        typeof value.export === "function"
-    )
-        value = value.export();
+    const bytes = secretKeys.get(value);
+    if (name === "ikm" && bytes !== undefined) return bytes;
     if (
         typeof value !== "string" &&
-        !(value instanceof ArrayBuffer) &&
-        !ArrayBuffer.isView(value)
+        !ArrayBuffer.isView(value) &&
+        !isAnyArrayBuffer(value)
     ) {
         const error = new TypeError(
             'The "' +
                 name +
-                '" argument must be of type string or an instance of SecretKeyObject, ArrayBuffer, TypedArray, DataView, or Buffer. Received ' +
+                '" argument must be of type string or an instance of ' +
+                (name === "ikm" ? "SecretKeyObject, " : "") +
+                "ArrayBuffer, TypedArray, DataView, or Buffer. Received " +
                 received(value),
         );
         error.code = "ERR_INVALID_ARG_TYPE";
@@ -799,23 +959,20 @@ function hkdfArguments(digest, ikm, salt, info, keylen) {
         throw error;
     }
     return [
-        name,
+        spec,
         ikm,
         salt.length ? salt : new Uint8Array(hashLength),
         info,
         keylen,
     ];
 }
-function hkdfDerive(digest, ikm, salt, info, keylen) {
-    const prk = new Hmac(digest, salt).update(ikm).digest();
+function hkdfDerive(spec, ikm, salt, info, keylen) {
+    const prk = hmacDigest(hmacPads(spec, salt), [ikm]);
+    const pads = hmacPads(spec, prk);
     const out = new Uint8Array(keylen);
     let block = new Uint8Array(0);
     for (let at = 0, i = 1; at < keylen; i++) {
-        block = new Hmac(digest, prk)
-            .update(block)
-            .update(info)
-            .update(new Uint8Array([i]))
-            .digest();
+        block = hmacDigest(pads, [block, info, new Uint8Array([i])]);
         out.set(block.subarray(0, Math.min(block.length, keylen - at)), at);
         at += block.length;
     }
@@ -925,6 +1082,10 @@ export const webcrypto = { getRandomValues, randomUUID };
 export const constants = {};
 export { Hash, Hmac };
 export default {
+    KeyObject,
+    createSecretKey,
+    generateKey,
+    generateKeySync,
     X509Certificate,
     createHash,
     createHmac,
