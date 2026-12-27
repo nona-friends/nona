@@ -2,27 +2,13 @@
 
 ## Unreleased
 
-- Generate RSA, EC (P-256 and P-384) and Ed25519 key pairs with
-  `node:crypto` using `generateKeyPairSync` or `generateKeyPair`. Choose
-  a `KeyObject`, JWK, PEM or DER independently for each key, with optional
-  PKCS#8 encryption for private output
-  ([#864](https://github.com/nona-friends/nona/issues/864)).
-
-- Import and export password-encrypted PKCS#8 private keys as PEM or DER
-  with `node:crypto`. RSA, P-256, P-384 and Ed25519 support PBES2 with
-  PBKDF2-HMAC-SHA256 and AES-CBC
-  ([#864](https://github.com/nona-friends/nona/issues/864)).
-
-- Import and export RSA, P-256, P-384 and Ed25519 keys in JWK, PEM and
-  DER formats with `node:crypto`. Derive a public `KeyObject` from a
-  private key or extract it from a PEM certificate, inspect its parameters
-  and compare keys without exporting private material
-  ([#864](https://github.com/nona-friends/nona/issues/864)).
-
-- Add secret `KeyObject` support to `node:crypto`. Import or generate AES
-  and HMAC key bytes, compare keys, export a Buffer or an octet JWK, and use
-  the keys with HMAC and HKDF. Key bytes and HMAC pads stay out of object
-  inspection ([#864](https://github.com/nona-friends/nona/issues/864)).
+- Add `node:crypto` key management on all eight native targets
+  ([#864](https://github.com/nona-friends/nona/issues/864)). Import or generate
+  secret `KeyObject`s for HMAC and HKDF, and generate, compare and exchange
+  RSA, EC (P-256 and P-384) and Ed25519 keys in JWK, PEM and DER. Private
+  keys support encrypted PKCS#8. Derive a public key without retaining the
+  private bytes or extract one from a PEM certificate. See
+  [key lifetime and compatibility](docs/host-apis.md#key-lifetime-and-compatibility).
 
 - Add opt-in constructor capacity and backing storage diagnostics and a
   [paired comparison](docs/constructor-capacity.md) of first and repeated

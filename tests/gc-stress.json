@@ -12,6 +12,7 @@
         "gui-desktop",
         "events",
         "gc",
+        "crypto-keys-lifetime",
         "http-backpressure",
         "uncaught-report",
         "gc-stress-roadmap",

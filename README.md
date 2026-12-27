@@ -118,6 +118,12 @@ HTTPS applications can inspect the live peer with `X509Certificate` and add
 IP SAN and SHA-256 certificate pinning while preserving TLS verification; see
 the [pinning example and trust contract](docs/network.md#https-peer-pinning).
 
+On all eight native targets, `node:crypto` can generate [AES and HMAC keys](docs/host-apis.md#secret-keys)
+and [RSA, P-256, P-384 and Ed25519 key pairs](docs/host-apis.md#asymmetric-keys).
+A derived public key keeps only public data. The collector reclaims unused
+key buffers without guaranteeing secure erasure. See
+[key lifetime and Node.js limits](docs/host-apis.md#key-lifetime-and-compatibility).
+
 | Module or global                                                                                                | What it covers                                                                                                                                                                                                                                                     | Docs                                                         |
 | --------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------ |
 | `process`, `node:process`                                                                                       | `argv`, `env`, `cwd`/`chdir`, `exit`, `nextTick`, standard I/O streams, `hrtime`, `cpuUsage`, `memoryUsage`, signals, `kill`, `abort`, `execve` (POSIX), `title`, credentials and groups, diagnostic reports, `getBuiltinModule`, `loadEnvFile`; all eight targets | [process](docs/process.md)                                   |

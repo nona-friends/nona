@@ -63,6 +63,8 @@ complete supported API and limitations.
 - `node:assert` 和 `node:assert/strict`：`ok`、`equal`、`notEqual`、`strictEqual`、`notStrictEqual`、`deepEqual`、`deepStrictEqual` 及其否定形式，`throws`、`doesNotThrow`、`rejects`、`doesNotReject`、`match`、`doesNotMatch`、`ifError`、`fail` 和 `AssertionError`（`code` 为 `ERR_ASSERTION`）。失败消息比 Node.js 的差异输出更简短。
 - `node:crypto`：`randomBytes`、`randomFill`/`randomFillSync`、`randomUUID`（版本 4）、`randomInt`、`getRandomValues` 和 `webcrypto.getRandomValues` 读取操作系统的随机源（Windows 上为 `BCryptGenRandom`，其他系统为 `/dev/urandom`）。还提供 `createHash`（`md5`、`sha1`、`sha256`、`sha384`、`sha512`，支持 `update`、任意 Buffer 编码的 `digest` 和 `copy`）、`createHmac`、`hash`、`getHashes` 和 `timingSafeEqual`。`createSecretKey`、`generateKey` 和 `generateKeySync` 可创建用于 HMAC 和 HKDF 的对称密钥（`KeyObject`）。`generateKeyPairSync` 和 `generateKeyPair` 可生成 RSA、EC（P-256 和 P-384）及 Ed25519 密钥对。`createPrivateKey` 和 `createPublicKey` 支持以 JWK、PEM 和 DER 格式导入和导出 RSA、EC（P-256 和 P-384）及 Ed25519 密钥，并可从私钥派生公钥。`createPublicKey` 还可从 PEM 证书中提取公钥。支持导入和导出使用 PBES2、PBKDF2-HMAC-SHA256 和 AES-CBC 加密的 PKCS#8 私钥。不提供通用加密 API、签名和 `crypto.subtle`。全局 `crypto` 即 `webcrypto`（`getRandomValues` 和 `randomUUID`）；程序中出现 `crypto` 名称时会链接 `node:crypto`，并在首次访问时求值。
 
+    在全部八个原生目标平台上，从私钥派生的公钥都不会保留私钥数据。密钥不再被引用后，垃圾回收器会回收其内存，但不保证擦除其中的数据。参见[密钥生命周期及与 Node.js 的兼容性限制](/reference/host-apis#key-lifetime-and-compatibility)（英文）。
+
     `crypto.X509Certificate` 可读取 PEM/DER、有效期和 SHA-256 指纹，`checkIP` 可匹配 IP SAN。读取证书本身不建立信任。参见[实际 HTTPS 对端证书固定示例和诊断](/reference/network#https-peer-pinning)（英文）：保留 CA、签名和身份验证；清单验证和软件包安装仍由应用负责。
 
 - `node:querystring`：`parse`/`decode`、`stringify`/`encode`、`escape`、`unescape`。

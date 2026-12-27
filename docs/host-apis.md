@@ -576,6 +576,8 @@ startup. Each is available as `node:<name>` and `<name>`.
   import and export in JSON Web
   Key (JWK), PEM and DER formats, [encrypted PKCS#8](#private-key-encryption),
   public key derivation and extraction from PEM certificates.
+  See [key lifetime and compatibility](#key-lifetime-and-compatibility)
+  for disposal, provider dependencies and target coverage.
   `X509Certificate` provides a focused subset of
   [Node's certificate inspection API](https://nodejs.org/api/crypto.html#class-x509certificate):
   construction from PEM strings or PEM/DER `Buffer`, `TypedArray` and `DataView`
@@ -911,18 +913,47 @@ in the following cases.
   accepts `EdDSA` or `Ed25519`. Nona discards metadata including `kid`,
   `alg`, `use` and `key_ops`. Applications must enforce usage policy separately.
 
-Raw formats are unsupported.
-
-The generated JavaScript sources use RSA validation and generation adapted from Go
-(BSD-3-Clause) and point operations from `@noble/curves` 1.6.0 (MIT).
-Nona shares the field arithmetic with TLS and supplies SHA-512 directly.
-This keeps the key modules independent of the TLS client, external libraries
-and helper processes. The port runs in variable time. See the
-[upstream reviews, adaptations and licenses](../THIRD_PARTY_NOTICES.md#asymmetric-key-import-and-generation)
-and the [native Node comparison tests](../tests/crypto-keys-jwk.test.ts) using
+The [JWK comparison tests](../tests/crypto-keys-jwk.test.ts) use
 [RFC 7517 A.2](https://www.rfc-editor.org/rfc/rfc7517#appendix-A.2),
 [RFC 6979 A.2.6](https://www.rfc-editor.org/rfc/rfc6979#appendix-A.2.6)
 and [RFC 8037 A.1](https://www.rfc-editor.org/rfc/rfc8037#appendix-A.1).
+
+### Key lifetime and compatibility
+
+**Disposal.** Release references to a key when finished. A derived public
+key can remain in use after the private key is collected. Each key owns
+managed data through a private weak map. There is no native key handle,
+explicit close method or guarantee of secure erasure. Input and exported
+copies have independent lifetimes. Clear sensitive mutable copies you own
+when finished. See [backing storage and lifetime tests](runtime-memory.md#keyobject-lifetime).
+
+**Provider.** Nona compiles the JavaScript key modules into the executable.
+The [RSA and curve implementations](../THIRD_PARTY_NOTICES.md#asymmetric-key-import-and-generation)
+adapt Go's RSA code (BSD-3-Clause) and `@noble/curves` 1.6.0 (MIT).
+[Encrypted PKCS#8](../THIRD_PARTY_NOTICES.md#encrypted-pkcs8) uses PBKDF2
+and AES-CBC code adapted from Go. Nona supplies the hashes and shares field
+arithmetic and AES with TLS. The ports run in variable time and have no
+independent audit or FIPS validation. No TLS client, OpenSSL installation
+or helper process is required. The [entropy adapter](../src/selfhost-adapters.ts)
+calls the system RNG on Windows without acquiring a handle. On other
+targets it closes each successfully opened `/dev/urandom` descriptor
+once per request, including on read failure.
+
+**Targets and linking.** All eight native targets support key management.
+The [linkage tests](../tests/crypto-keys-linkage.test.ts) compile a standalone
+key program for each target. On Linux x64 and Windows x64 they also check
+that a Buffer-only program omits the providers and entropy calls. A global
+`crypto` reference, a transitive import or a dynamic built-in lookup can
+select the module even without an explicit import. The
+[check workflow](../.github/workflows/check.yml) runs native key fixtures
+against Node.js 26.9.0 on Linux x64 and Windows x64.
+
+**Node.js differences.** The [Node.js 26 key APIs](https://nodejs.org/download/release/latest-v26.x/docs/api/crypto.html#class-keyobject)
+also cover `raw-public`, `raw-private`, `raw-seed`, Web Crypto conversion
+and additional key families. Nona omits those formats, `KeyObject.from`,
+`toCryptoKey` and algorithms outside the lists above. Callback generation
+runs on the event loop. Key management alone does not provide signing,
+general-purpose encryption, key agreement or TLS server identities.
 
 ## Child processes
 
