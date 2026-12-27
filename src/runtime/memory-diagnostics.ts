@@ -11,6 +11,11 @@ import { BuilderLayout as B } from "./string-builder.js";
 import { rootedFn } from "./root-scope.js";
 import { emitDiagnosticHeapSnapshot } from "./process-memory.js";
 import { emitViewCheck } from "./view-bounds.js";
+import {
+    constructorDiagnosticBytes,
+    constructorDiagnosticMode,
+    emitConstructorDiagnostics,
+} from "./constructor-diagnostics.js";
 
 /** Private binary protocol for bench/json-memory.mjs. All values are uint64 bytes/counts.
  * Subsets (builder, final, strings) must never be added to their owning totals. */
@@ -79,6 +84,7 @@ function maximum(a: Assembler, name: string, reg: "r10" | "r8") {
 }
 
 export function emitMemoryDiagnostics(b: RuntimeBuilder): void {
+    emitConstructorDiagnostics(b);
     emitDiagnosticHeapSnapshot(b);
     for (const name of [
         ...memoryDiagnosticFields,
@@ -192,10 +198,21 @@ export function emitMemoryDiagnostics(b: RuntimeBuilder): void {
         maximum(a, "builderFinalOverlapPeak", "r10");
         a.call(D + "event");
     });
-    // Save marks before the collector's ordinary deduplicating traversal. Only
-    // the private mark-only entry enables this. Restored before returning to JS.
+    // The first-mark hook counts constructor survivors during a full collection
+    // or saves marks for restoration during a reversible JSON traversal.
     preserving(b, "remember", (a) => {
         const done = a.unique("inactive");
+        const ordinary = a.unique("ordinary");
+        a.load("r10", { rip: D + "constructorOutput" });
+        a.test("r10", "r10");
+        a.jcc("e", ordinary);
+        a.load("r10", { base: "rax", disp: H.kind });
+        a.cmp("r10", HeapKind.object);
+        a.jcc("ne", done);
+        a.lea("rcx", { base: "rax", disp: H.size });
+        a.call(D + "liveInstance");
+        a.jmp(done);
+        a.label(ordinary);
         a.load("r10", { rip: D + "census" });
         a.test("r10", "r10");
         a.jcc("e", done);
@@ -258,8 +275,9 @@ export function emitMemoryDiagnostics(b: RuntimeBuilder): void {
     });
     // (Uint32Array output, mode, root). Modes: 0 snapshot; 1 reset phase
     // counters; 2 reversible JSON graph census; 3 full collection (separate pass);
-    // 4 constant-time cumulative counters/gauges (no heap census or reset).
-    // Heap census fields in mode 4 retain their last census values.
+    // 4 constant-time cumulative counters/gauges (no heap census or reset);
+    // 5 constructor census with its own output layout and cumulative counters.
+    // Mode 4 leaves the last heap-census fields unchanged.
     rootedFn(
         b,
         D + "snapshot.code",
@@ -287,8 +305,8 @@ export function emitMemoryDiagnostics(b: RuntimeBuilder): void {
             emitViewCheck(a, "rax");
             a.test("r11", "r11");
             failIf(a, "ne", "rt.throwTypeError");
-            a.load("r10", { base: "rax", disp: T.byteLength });
-            a.cmp("r10", memoryDiagnosticFields.length * 8);
+            a.load("rcx", { base: "rax", disp: T.byteLength });
+            a.cmp("rcx", memoryDiagnosticFields.length * 8);
             failIf(a, "b", "rt.throwRangeError");
             a.load("r10", { base: "rax", disp: T.byteOffset });
             a.load("rax", { base: "rax", disp: T.buffer });
@@ -297,10 +315,20 @@ export function emitMemoryDiagnostics(b: RuntimeBuilder): void {
             a.store(slot(48), "rax");
             a.movsd("xmm0", { base: "r8", disp: 24 });
             a.cvttsd2si("rax", "xmm0");
-            a.store(slot(104), "rax");
-            const census = a.unique("census"),
+            const finished = a.unique("finished"),
+                other = a.unique("other"),
+                census = a.unique("census"),
                 collect = a.unique("collect"),
                 output = a.unique("output");
+            a.cmp("rax", constructorDiagnosticMode);
+            a.jcc("ne", other);
+            a.cmp("rcx", constructorDiagnosticBytes);
+            failIf(a, "b", "rt.throwRangeError");
+            a.load("rcx", slot(48));
+            a.call(D + "constructors");
+            a.jmp(finished);
+            a.label(other);
+            a.store(slot(104), "rax");
             a.cmp("rax", 2);
             a.jcc("e", census);
             a.cmp("rax", 3);
@@ -415,7 +443,7 @@ export function emitMemoryDiagnostics(b: RuntimeBuilder): void {
             a.call(D + "event");
             const countersOnly = a.unique("countersOnly");
             a.load("rax", slot(104));
-            a.cmp("rax", 4);
+            a.cmp("rax", memoryDiagnosticCounterMode);
             a.jcc("e", countersOnly);
             a.call(D + "heap");
             a.label(countersOnly);
@@ -426,6 +454,7 @@ export function emitMemoryDiagnostics(b: RuntimeBuilder): void {
                 a.load("rax", { rip: D + name });
                 a.store({ base: "rcx", disp: i * 8 }, "rax");
             }
+            a.label(finished);
         },
     );
 }
