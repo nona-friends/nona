@@ -305,12 +305,24 @@ class Connection {
             this.parser = new wire.FrameParser((frame) => this.frame(frame));
             socket.pause();
             this.readyState = OPEN;
+            // Let callers awaiting open install listeners and choose binaryType
+            // before reading even the frames sent with the 101 response.
+            setImmediate(() => this.startReading(head));
             this.target.dispatchEvent(new Event("open"));
+        } catch {
+            this.finish(false);
+        }
+    }
+    startReading(head) {
+        const socket = this.socket;
+        if (!socket || socket.destroyed) return;
+        try {
+            // A local close still needs the peer's Close. A failed connection
+            // releases its socket, including on malformed input in the head.
             if (head.length) this.receive(head);
-            if (this.socket) {
-                socket.on("data", this.onData);
-                socket.resume();
-            }
+            if (!this.socket || socket.destroyed) return;
+            socket.on("data", this.onData);
+            socket.resume();
         } catch {
             this.finish(false);
         }

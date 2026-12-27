@@ -229,6 +229,21 @@ function upgrade(req, socket, head) {
         exchange(socket);
         return;
     }
+    if (path === "/await-open") {
+        // Close without waiting for a reply so a missed message fails promptly.
+        readFrames(socket, (opcode, data) => {
+            assert.deepEqual([opcode, data], [8, Buffer.from([3, 232])]);
+            socket.end();
+        });
+        socket.write(
+            Buffer.concat([
+                response,
+                frame(2, [0, 254, 1]),
+                frame(8, [3, 232]),
+            ]),
+        );
+        return;
+    }
     socket.write(response);
     switch (path) {
         case "/bad-accept":

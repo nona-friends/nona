@@ -157,6 +157,24 @@ test("WebSocket: upgrade head, ordered masked sends, fragmented UTF-8, pong and 
     assert.equal(stats.closes, 1);
 });
 
+test("WebSocket: awaiting open can set binaryType and listen for the upgrade head", async () => {
+    const stats = await compare(
+        program(`
+const ws = new WebSocket(base + '/await-open');
+ws.onerror = () => console.log('unexpected error');
+ws.onclose = e => console.log(e.type, e.code, e.wasClean);
+await new Promise(resolve => ws.addEventListener('open', resolve, {once: true}));
+console.log('open', ws.readyState);
+await Promise.resolve();
+ws.binaryType = 'arraybuffer';
+ws.onmessage = e => console.log(e.type, e.data instanceof ArrayBuffer, new Uint8Array(e.data).join(','));
+`),
+        "open 1\nmessage true 0,254,1\nclose 1000 true\n",
+    );
+    assert.deepEqual(stats.upgrades, ["/await-open"]);
+    assert.equal(stats.closes, 1);
+});
+
 const trace = String.raw`
 async function trace(name, url, protocols, pending) {
   const ws = new WebSocket(url, protocols);

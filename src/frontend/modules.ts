@@ -255,6 +255,13 @@ export function builtinModuleRequests(
                 continue;
             const binding = scopeBindings.get(outer)?.get(id.name);
             if (binding || !outer) return binding;
+            // Like the binder, keep the dynamic function's own bindings but
+            // resolve its free names globally, even when created in a module.
+            if (
+                outer.kind === "FunctionExpression" &&
+                (outer as A.FunctionExpression).dynamic
+            )
+                return undefined;
         }
     };
     const isReference = (node: A.Identifier) => {
@@ -330,6 +337,7 @@ export function builtinModuleRequests(
     const globalAliases = aliases("globalThis"),
         globalDescriptorAliases = aliases(),
         processAliases = aliases("process"),
+        processNamespaces = aliases(),
         getterAliases = aliases(),
         processModules = new Set(["process", "node:process", "nona:process"]);
     if (commonJsGlobal) globalAliases.add(commonJsGlobal);
@@ -345,8 +353,11 @@ export function builtinModuleRequests(
                     specifier.kind === "default" ||
                     specifier.kind === "namespace" ||
                     specifier.imported === "default"
-                )
+                ) {
                     processAliases.add(specifier.local);
+                    if (specifier.kind === "namespace")
+                        processNamespaces.add(specifier.local);
+                }
             }
     // Keep the conservative method-name fallback for opaque receivers such
     // as require("process"). A parameter can receive process through a
@@ -422,13 +433,35 @@ export function builtinModuleRequests(
             globalObject(read.object)
         );
     };
-    const globalChain = (chain: A.OptionalChain, last: string) =>
-        chain.links.every(
-            (link, i, links) =>
-                link.kind === "property" &&
-                text(link.property) ===
-                    (i === links.length - 1 ? last : "globalThis"),
-        );
+    // Optional chaining only short-circuits on a nullish value. For discovery
+    // follow the path that runs, with the same receivers as ordinary accesses.
+    const chainSteps = new Map<A.OptionalChain, (A.Member | A.Call)[]>();
+    const stepsOf = (chain: A.OptionalChain) => {
+        let steps = chainSteps.get(chain);
+        if (!steps) {
+            steps = [];
+            let receiver = chain.base;
+            for (const link of chain.links) {
+                receiver =
+                    link.kind === "property"
+                        ? {
+                              kind: "Member",
+                              object: receiver,
+                              property: link.property,
+                              span: link.span,
+                          }
+                        : {
+                              kind: "Call",
+                              callee: receiver,
+                              arguments: link.arguments,
+                              span: link.span,
+                          };
+                steps.push(receiver);
+            }
+            chainSteps.set(chain, steps);
+        }
+        return steps;
+    };
     const globalObject = (expression: A.Expression): boolean => {
         while (
             expression.kind === "Member" ||
@@ -439,10 +472,7 @@ export function builtinModuleRequests(
                 if (key === "value") return globalDescriptor(expression.object);
                 if (key !== "globalThis") return false;
                 expression = expression.object;
-            } else {
-                if (!globalChain(expression, "globalThis")) return false;
-                expression = expression.base;
-            }
+            } else expression = stepsOf(expression).at(-1)!;
         }
         if (expression.kind === "Call") {
             const read = reflectedReads.get(expression);
@@ -473,25 +503,21 @@ export function builtinModuleRequests(
         first &&
         first.kind !== "SpreadElement" &&
         processModules.has(text(first) ?? "");
+    const processNamespace = (expression: A.Expression) => {
+        const id = aliasIdentifier(expression);
+        return !!id && processNamespaces.has(id);
+    };
     const processObject = (expression: A.Expression): boolean => {
+        if (expression.kind === "OptionalChain")
+            expression = stepsOf(expression).at(-1)!;
         const id = aliasIdentifier(expression);
         if (id) return processAliases.has(id);
-        if (expression.kind === "Member")
+        if (expression.kind === "Member") {
+            const key = text(expression.property);
             return (
-                text(expression.property) === "process" &&
-                globalObject(expression.object)
+                (key === "process" && globalObject(expression.object)) ||
+                (key === "default" && processNamespace(expression.object))
             );
-        if (expression.kind === "OptionalChain") {
-            const { base, links } = expression,
-                last = links.at(-1),
-                method = links.at(-2);
-            if (last?.kind === "call" && requestsProcess(last.arguments[0]))
-                return (
-                    method?.kind === "property" &&
-                    text(method.property) === "getBuiltinModule" &&
-                    (links.length > 2 || mayHaveBuiltinGetter(base))
-                );
-            return globalChain(expression, "process") && globalObject(base);
         }
         if (expression.kind === "Call") {
             const first = expression.arguments[0],
@@ -605,6 +631,8 @@ export function builtinModuleRequests(
             const add = (id: A.Identifier, init: A.Expression | null) => {
                 if (!init) return;
                 if (processObject(init) && processAliases.add(id))
+                    changed = true;
+                if (processNamespace(init) && processNamespaces.add(id))
                     changed = true;
                 if (globalObject(init) && globalAliases.add(id)) changed = true;
                 if (globalDescriptor(init) && globalDescriptorAliases.add(id))
@@ -752,6 +780,33 @@ export function builtinModuleRequests(
         if (literal !== undefined) literals.add(literal);
         else if (first.kind !== "Literal") computed = true;
     };
+    const selectMember = (member: A.Member, parent?: A.Node) => {
+        const key = text(member.property),
+            call =
+                parent?.kind === "Call" && (parent as A.Call).callee === member
+                    ? (parent as A.Call)
+                    : undefined;
+        selectProperty(member.object, key, call?.arguments);
+        if (key === "getBuiltinModule" && mayHaveBuiltinGetter(member.object)) {
+            lookup = true;
+            if (call) request(call.arguments);
+            else if (!getterDeclaration(parent, member)) computed = true;
+        } else if (
+            key === undefined &&
+            (processObject(member.object) || globalObject(member.object))
+        ) {
+            // A scalar global read or constructor call cannot use the process object.
+            // Keep inventory selection for escaping values and nested API lookups.
+            const scalarGlobal =
+                globalObject(member.object) &&
+                (parent?.kind === "Unary" ||
+                    (parent?.kind === "New" &&
+                        (parent as A.New).callee === member));
+            if (!scalarGlobal) computed = true;
+            else if (member.property.kind !== "Literal")
+                dynamicGlobalKey = true;
+        }
+    };
     walk(ast.body, (node, parent) => {
         if (node.kind === "Identifier") {
             const id = node as A.Identifier;
@@ -818,36 +873,13 @@ export function builtinModuleRequests(
             if (!receiver && !local && !scalarUse(node) && !reflected)
                 computed = true;
         }
-        if (node.kind === "Member") {
-            const member = node as A.Member,
-                key = text(member.property),
-                call =
-                    parent?.kind === "Call" &&
-                    (parent as A.Call).callee === member
-                        ? (parent as A.Call)
-                        : undefined;
-            selectProperty(member.object, key, call?.arguments);
-            if (
-                key === "getBuiltinModule" &&
-                mayHaveBuiltinGetter(member.object)
-            ) {
-                lookup = true;
-                if (call) request(call.arguments);
-                else if (!getterDeclaration(parent, node)) computed = true;
-            } else if (
-                key === undefined &&
-                (processObject(member.object) || globalObject(member.object))
-            ) {
-                // A scalar global read or constructor call cannot use the process object.
-                // Keep inventory selection for escaping values and nested API lookups.
-                const scalarGlobal =
-                    globalObject(member.object) &&
-                    (parent?.kind === "Unary" ||
-                        (parent?.kind === "New" &&
-                            (parent as A.New).callee === member));
-                if (!scalarGlobal) computed = true;
-                else if (member.property.kind !== "Literal")
-                    dynamicGlobalKey = true;
+        if (node.kind === "Member") selectMember(node as A.Member, parent);
+        else if (node.kind === "OptionalChain") {
+            const steps = stepsOf(node as A.OptionalChain);
+            for (const [i, step] of steps.entries()) {
+                // The AST walk only sees the result of the whole chain.
+                if (processObject(step)) requireRuntimePrelude("process");
+                if (step.kind === "Member") selectMember(step, steps[i + 1]);
             }
         } else if (
             node.kind === "Identifier" &&
@@ -884,33 +916,6 @@ export function builtinModuleRequests(
                         (method === "getOwnPropertyDescriptor" &&
                             key === "process" &&
                             !observedDescriptors.has(call)))
-                )
-                    computed = true;
-            }
-        } else if (node.kind === "OptionalChain") {
-            const chain = node as A.OptionalChain;
-            let onGlobal = globalObject(chain.base);
-            for (let i = 0; i < chain.links.length; i++) {
-                const link = chain.links[i]!;
-                if (link.kind !== "property") {
-                    onGlobal = false;
-                    continue;
-                }
-                const key = text(link.property),
-                    next = chain.links[i + 1],
-                    args = next?.kind === "call" ? next.arguments : undefined;
-                if (i === 0 || onGlobal) selectProperty(chain.base, key, args);
-                onGlobal = onGlobal && key === "globalThis";
-                if (
-                    key === "getBuiltinModule" &&
-                    (i > 0 || mayHaveBuiltinGetter(chain.base))
-                ) {
-                    lookup = true;
-                    if (args) request(args);
-                    else computed = true;
-                } else if (
-                    key === undefined &&
-                    (processObject(chain.base) || globalObject(chain.base))
                 )
                     computed = true;
             }

@@ -169,9 +169,11 @@ well as assignments such as `g ??= globalThis`, `g ||= globalThis` and
 `catch ({g = globalThis})` makes the same alias available to later defaults
 and the handler. A condition such as `if (this && this.Math)` or
 `globalThis ? 1 : 0` selects no networking provider. Reading process metadata
-with `const {env} = process` or `Reflect.get(process, "env")` also leaves
-networking out. A dynamic process key or a rest pattern can expose
-`getBuiltinModule`, so the compiler keeps the builtin inventory in those cases.
+with `const {env} = process`, `Reflect.get(process, "env")` or
+`process.env?.[name]` also leaves networking out. In the last example the
+computed key applies to the environment. A dynamic key on `process` itself
+or a rest pattern can expose `getBuiltinModule`, so the compiler keeps the
+builtin inventory in those cases.
 
 The compiler follows immutable string keys by lexical binding, even when a
 function appears before the outer constant it uses. If it cannot resolve the
@@ -188,7 +190,9 @@ WebSocket provider. Property checks such as
 Checking `Math` with `Object.hasOwn` or `Reflect.has` selects neither networking
 provider. The provider evaluates on first read. Lexical declarations
 can shadow the global, and a script's top-level `var WebSocket` shares the
-global property. Computed global calls with unknown keys and exported aliases
+global property. A module's local `WebSocket` binding does not shadow the
+global constructor inside `Function` or indirect `eval` code.
+Computed global calls with unknown keys and exported aliases
 such as `export const env = globalThis` can expose arbitrary properties.
 The compiler conservatively includes the builtin inventory and both networking
 providers in those cases. With selective linking, programs without networking
@@ -222,8 +226,11 @@ The linker supplies the provider and wire codec as private module records.
 - A WebSocket is an `EventTarget`. Listen for `open`, `message`, `error` and
   `close` with `addEventListener` or the corresponding `on*` properties.
   `readyState` starts at `CONNECTING` (0) and changes to `OPEN` (1) before
-  `open`. Any frames that arrived with the upgrade are delivered after
-  `open`. Each complete text message yields a string in `event.data`.
+  `open`. The client keeps the socket paused until microtasks from `open`
+  have run. Code awaiting `open` can install a `message` listener and set
+  `binaryType` before the first message, even when the server sent it with
+  the upgrade response. The client processes those bytes before resuming
+  socket reads. Each complete text message yields a string in `event.data`.
   Reassembly precedes strict UTF-8 decoding, so a character can span fragments.
   The decoder strips one leading UTF-8 byte order mark from each text
   message and close reason. It preserves interior U+FEFF characters.

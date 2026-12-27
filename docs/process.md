@@ -11,13 +11,13 @@ non-string arguments, including boxed strings, throw `ERR_INVALID_ARG_TYPE`.
 Nona modules without a default export return their actual module namespace
 through the explicit `nona:` name. The compiler links literal requests or the
 target-supported inventory for computed requests; evaluation remains lazy.
-The compiler tracks `process` and its aliases by lexical binding. Passing
-`globalThis?.process` or `process?.getBuiltinModule("process")` to a function
-selects the target's builtin inventory so that the function can look up
-modules through its parameter. A local function named `process` or a
-parameter that shadows an alias can be called
-without pulling the builtin inventory and its networking providers into the
-program.
+The compiler tracks `process` and its aliases by lexical binding. With
+`import * as ns from "node:process"`, `ns.default` is the process object.
+Passing it, `globalThis?.process` or `process?.getBuiltinModule("process")`
+to a function selects the target's builtin inventory so that the function
+can look up modules through its parameter. Calling a local function named
+`process` or a parameter that shadows an alias leaves the builtin inventory
+and its networking providers out of the program.
 The opt-in [`nona:gui`](gui.md) provider requires an explicit import or literal
 request before a computed lookup can find it, keeping console ELF dependencies
 independent of GTK.

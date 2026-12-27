@@ -138,10 +138,15 @@ class Request extends EventEmitter {
             },
         };
     }
-    upgrade(response = this.response(), head = "", socket = new Socket()) {
+    async upgrade(
+        response = this.response(),
+        head = "",
+        socket = new Socket(),
+    ) {
         this.emit("upgrade", response, socket, bytes(head));
         this.destroyed = true;
         this.emit("close");
+        await tick();
         return socket;
     }
 }
@@ -165,6 +170,7 @@ function boundary() {
         __nonaRegexpVm: {},
         performance,
         queueMicrotask,
+        setImmediate,
         createHash,
         randomBytes,
         http: transport(false),
@@ -309,7 +315,7 @@ test("WebSocket validation matches Node 26 before any HTTP work", () => {
     assert.equal(b.timers.size, 0);
 });
 
-test("protocol sequences are converted once and cannot change after the request", () => {
+test("protocol sequences are converted once and cannot change after the request", async () => {
     const b = boundary();
     for (const input of [new Set(["chat", 2]), { protocols: ["chat", 2] }]) {
         const ws = Reflect.construct(b.WebSocket, ["ws://local", input]);
@@ -320,14 +326,14 @@ test("protocol sequences are converted once and cannot change after the request"
         );
         if (input instanceof Set) input.clear();
         else input.protocols.length = 0;
-        const socket = request.upgrade(request.response("2"));
+        const socket = await request.upgrade(request.response("2"));
         assert.equal(ws.protocol, "2");
         socket.emit("close");
         released(socket, b);
     }
 });
 
-test("WebSocket state constants, attributes, DOM exceptions and TLS request options", () => {
+test("WebSocket state constants, attributes, DOM exceptions and TLS request options", async () => {
     const b = boundary();
     const { ws, request, events } = b.start(
         ["chat", "v2"],
@@ -403,7 +409,7 @@ test("WebSocket state constants, attributes, DOM exceptions and TLS request opti
             this.protocol,
         ]);
     };
-    const socket = request.upgrade(request.response("v2"));
+    const socket = await request.upgrade(request.response("v2"));
     expiredSetup();
     request.emit("error", new Error("late request error"));
     assert.deepEqual(events, [
@@ -420,6 +426,24 @@ test("WebSocket state constants, attributes, DOM exceptions and TLS request opti
     assert.equal(events.length, 4);
     socket.emit("end");
     released(socket, b);
+});
+
+test("reads stay paused through open microtasks and never resume a failed socket", async () => {
+    const b = boundary();
+    for (const head of ["", "810141", "8180"]) {
+        const { ws, events, request } = b.start();
+        const socket = new Socket();
+        ws.onmessage = () => events.push("unexpected");
+        const upgrade = request.upgrade(undefined, head, socket);
+        await Promise.resolve();
+        assert.deepEqual(events, [opened]);
+        assert.equal(socket.paused, true);
+        if (head !== "8180") socket.emit("error", new Error("disconnected"));
+        await upgrade;
+        assert.equal(socket.paused, true);
+        assert.deepEqual(events, [opened, ...failed]);
+        released(socket, b);
+    }
 });
 
 test("head follows open once, fragmented messages, origin, binaryType and peer close", async () => {
@@ -441,7 +465,7 @@ test("head follows open once, fragmented messages, origin, binaryType and peer c
         ]);
         if (data.length === 2) this.binaryType = "arraybuffer";
     };
-    const socket = request.upgrade(
+    const socket = await request.upgrade(
         request.response("chat"),
         "810141820200ff0101e2",
     );
@@ -480,7 +504,7 @@ test("head follows open once, fragmented messages, origin, binaryType and peer c
     assert.equal(ws.readyState, ws.CLOSED);
 });
 
-test("rejects malformed, ambiguous or unsolicited upgrade fields using raw headers", () => {
+test("rejects malformed, ambiguous or unsolicited upgrade fields using raw headers", async () => {
     const b = boundary();
     type Reply = ReturnType<Request["response"]>;
     const invalid: ((res: Reply) => void)[] = [
@@ -517,13 +541,13 @@ test("rejects malformed, ambiguous or unsolicited upgrade fields using raw heade
         const { request, events } = b.start(["chat", "v2"]);
         const res = request.response("chat");
         mutate(res);
-        const socket = request.upgrade(res, "810141");
+        const socket = await request.upgrade(res, "810141");
         released(socket, b);
         assert.deepEqual(events, failed, JSON.stringify(res.rawHeaders));
         assert.equal(request.destroys, 0);
     }
     const { request, events } = b.start();
-    released(request.upgrade(request.response("unsolicited")), b);
+    released(await request.upgrade(request.response("unsolicited")), b);
     assert.deepEqual(events, failed);
 });
 
@@ -564,7 +588,7 @@ test("setup cancellation, failure and timeout release the request and dispose la
         ws.send("ignored");
         expire();
         request.emit("error", new Error("late failure"));
-        const socket = request.upgrade(undefined, "810141");
+        const socket = await request.upgrade(undefined, "810141");
         released(socket, b);
         assert.equal(request.destroys, 1);
         assert.equal(ws.bufferedAmount, 0);
@@ -615,7 +639,7 @@ test("close during a deferred request failure cannot dispatch twice", async () =
 test("ordered Blob, view, ArrayBuffer and text sends keep byte snapshots and drain before local close", async () => {
     const b = boundary();
     const { ws, request, events } = b.start();
-    const socket = request.upgrade();
+    const socket = await request.upgrade();
     const read = delayedRead();
     const blob = new b.Blob(["ab"]);
     blob.arrayBuffer = () => read.promise;
@@ -665,11 +689,11 @@ test("ordered Blob, view, ArrayBuffer and text sends keep byte snapshots and dra
     assert.throws(() => ws.close(2000), { name: "InvalidAccessError" });
 });
 
-test("backpressure gates data on drain independently of callbacks and coalesces blocked pongs", () => {
+test("backpressure gates data on drain independently of callbacks and coalesces blocked pongs", async () => {
     const b = boundary();
     for (const first of ["callback", "drain"]) {
         const { ws, request, events } = b.start();
-        const socket = request.upgrade();
+        const socket = await request.upgrade();
         socket.writable = false;
         ws.send("€");
         const stale = b.timer();
@@ -713,7 +737,7 @@ const pingBurst = "890141" + "8900".repeat(1022) + "890142";
 test("a full send queue behind a Blob allows one outstanding Pong and coalesces later Pings", async () => {
     const b = boundary();
     const { ws, request, events } = b.start();
-    const socket = request.upgrade();
+    const socket = await request.upgrade();
     const read = delayedRead();
     const blob = new b.Blob(["x"]);
     blob.arrayBuffer = () => read.promise;
@@ -743,10 +767,10 @@ test("a full send queue behind a Blob allows one outstanding Pong and coalesces 
     assert.deepEqual(events, [opened, closed()]);
 });
 
-test("a burst of Pings cannot consume the first application send from onmessage", () => {
+test("a burst of Pings cannot consume the first application send from onmessage", async () => {
     const b = boundary();
     const { ws, request, events } = b.start();
-    const socket = request.upgrade();
+    const socket = await request.upgrade();
     ws.onmessage = (event) => {
         events.push(["message", ws.bufferedAmount]);
         ws.send(event.data);
@@ -771,10 +795,10 @@ test("a burst of Pings cannot consume the first application send from onmessage"
     assert.deepEqual(events, [opened, ["message", 0], closed()]);
 });
 
-test("a local Close still permits masked Pongs until the peer closes", () => {
+test("a local Close still permits masked Pongs until the peer closes", async () => {
     const b = boundary();
     const { ws, request, events } = b.start();
-    const socket = request.upgrade();
+    const socket = await request.upgrade();
     socket.writable = false;
     ws.close(1000);
     socket.callbacks[0]!();
@@ -800,11 +824,11 @@ test("a local Close still permits masked Pongs until the peer closes", () => {
     assert.deepEqual(events, [opened, closed()]);
 });
 
-test("successive backpressured Pongs renew the write deadline while Pings keep arriving", () => {
+test("successive backpressured Pongs renew the write deadline while Pings keep arriving", async () => {
     const b = boundary();
     for (const first of ["callback", "drain", "writable"]) {
         const { ws, request, events } = b.start();
-        const socket = request.upgrade();
+        const socket = await request.upgrade();
         socket.writable = first === "writable";
         socket.data("890141");
         for (let period = 0; period < 2; period++) {
@@ -835,11 +859,11 @@ test("successive backpressured Pongs renew the write deadline while Pings keep a
     }
 });
 
-test("Pong callbacks, drains and wire bytes cannot extend a stalled Blob read or data callback", () => {
+test("Pong callbacks, drains and wire bytes cannot extend a stalled Blob read or data callback", async () => {
     const b = boundary();
     for (const stall of ["Blob", "Blob with backpressure", "callback"]) {
         const { ws, request, events } = b.start();
-        const socket = request.upgrade();
+        const socket = await request.upgrade();
         if (stall === "callback") {
             // All bytes have left the transport, but the callback is missing.
             ws.send("pending");
@@ -870,10 +894,10 @@ test("Pong callbacks, drains and wire bytes cannot extend a stalled Blob read or
     }
 });
 
-test("queued sends retain a write deadline and the completed Close gets a full handshake deadline", () => {
+test("queued sends retain a write deadline and the completed Close gets a full handshake deadline", async () => {
     const b = boundary();
     const { ws, request, events } = b.start();
-    const socket = request.upgrade();
+    const socket = await request.upgrade();
     socket.writable = false;
     ws.send("a");
     ws.send("b");
@@ -903,11 +927,11 @@ test("queued sends retain a write deadline and the completed Close gets a full h
     assert.deepEqual(events, [opened, closed()]);
 });
 
-test("a single frame can make partial TCP writes across multiple 30 s deadlines without drain", () => {
+test("a single frame can make partial TCP writes across multiple 30 s deadlines without drain", async () => {
     const b = boundary();
     for (const stall of [false, true]) {
         const { ws, request, events } = b.start();
-        const socket = request.upgrade();
+        const socket = await request.upgrade();
         socket.writable = false;
         socket.bytesWritten = 256; // The upgrade request was already sent.
         ws.send("x".repeat(65536));
@@ -939,11 +963,11 @@ test("a single frame can make partial TCP writes across multiple 30 s deadlines 
     }
 });
 
-test("a stalled writer cannot retain unlimited empty frames, payload bytes or outstanding callbacks", () => {
+test("a stalled writer cannot retain unlimited empty frames, payload bytes or outstanding callbacks", async () => {
     const b = boundary();
     for (const writable of [false, true]) {
         const { ws, request, events } = b.start();
-        const socket = request.upgrade();
+        const socket = await request.upgrade();
         socket.writable = writable;
         for (let i = 0; i < 1024; i++) ws.send("");
         assert.equal(ws.readyState, ws.OPEN);
@@ -955,7 +979,7 @@ test("a stalled writer cannot retain unlimited empty frames, payload bytes or ou
         assert.deepEqual(events, [opened, ...failed]);
     }
     const { ws, request, events } = b.start();
-    const socket = request.upgrade();
+    const socket = await request.upgrade();
     socket.writable = false;
     ws.send("€");
     const max = b.wire.MAX_MESSAGE_BYTES;
@@ -971,11 +995,11 @@ test("a stalled writer cannot retain unlimited empty frames, payload bytes or ou
     assert.deepEqual(events, [opened, ...failed]);
 });
 
-test("the write and close deadlines survive stalled callbacks, missing drain and missing peer EOF", () => {
+test("the write and close deadlines survive stalled callbacks, missing drain and missing peer EOF", async () => {
     const b = boundary();
     for (const cause of ["callback", "drain", "close", "EOF", "Blob"]) {
         const { ws, request, events } = b.start();
-        const socket = request.upgrade();
+        const socket = await request.upgrade();
         if (cause === "callback") ws.send("x");
         if (cause === "drain") {
             socket.writable = false;
@@ -1010,7 +1034,7 @@ test("peer close cancels delayed Blob work and rejects malformed Blob results on
     const b = boundary();
     for (const cause of ["peer", "disconnect", "read error", "wrong size"]) {
         const { ws, request, events } = b.start();
-        const socket = request.upgrade();
+        const socket = await request.upgrade();
         const read = delayedRead();
         const blob = new b.Blob(["abc"]);
         blob.arrayBuffer = () => read.promise;
@@ -1041,7 +1065,7 @@ test("peer close cancels delayed Blob work and rejects malformed Blob results on
     }
 });
 
-test("abrupt EOF, socket and write errors, invalid frames and late callbacks terminate once", () => {
+test("abrupt EOF, socket and write errors, invalid frames and late callbacks terminate once", async () => {
     const b = boundary();
     for (const cause of [
         "end",
@@ -1054,7 +1078,7 @@ test("abrupt EOF, socket and write errors, invalid frames and late callbacks ter
         "827f0000000001000001",
     ]) {
         const { ws, request, events } = b.start();
-        const socket = request.upgrade();
+        const socket = await request.upgrade();
         socket.throwOnWrite = cause === "write";
         ws.send("hello");
         if (cause === "callback") socket.callbacks[0]!(new Error("failed"));
@@ -1078,7 +1102,7 @@ test("abrupt EOF, socket and write errors, invalid frames and late callbacks ter
     }
 });
 
-test("repeated upgrades and synchronous writes leave no request, data or deadline work behind", () => {
+test("repeated upgrades and synchronous writes leave no request, data or deadline work behind", async () => {
     const b = boundary();
     for (let i = 0; i < 16; i++) {
         const { ws, request, events } = b.start();
@@ -1090,7 +1114,7 @@ test("repeated upgrades and synchronous writes leave no request, data or deadlin
         };
         ws.onmessage = () => events.push("unexpected");
         ws.onclose = () => ws.close();
-        request.upgrade(undefined, "810141880203e8", socket);
+        await request.upgrade(undefined, "810141880203e8", socket);
         assert.equal(request.destroys, 0);
         assert.equal(socket.frames.length, 2);
         assert.equal(socket.ends, 1);

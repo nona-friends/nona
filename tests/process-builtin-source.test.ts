@@ -263,6 +263,57 @@ test("WebSocket is discovered through a global alias exported by another module"
         assert.ok(ir.scripts!.includes("nona:internal/websocket-wire"), target);
     }
 });
+test("dynamic functions and indirect eval isolate WebSocket from module bindings", () => {
+    for (const target of ["win32-x64", "linux-x64"] as const)
+        for (const [expression, usesGlobal] of [
+            ["Function('return typeof WebSocket')()", true],
+            ["(0, eval)('typeof WebSocket')", true],
+            ["Function('WebSocket', 'return typeof WebSocket')(42)", false],
+            ["eval('typeof WebSocket')", false],
+        ] as const) {
+            const ir = compileModuleToIR(
+                `const WebSocket = 42; console.log(${expression});`,
+                "shadow.mjs",
+                emptyHost,
+                "",
+                target,
+            );
+            assert.equal(
+                ir.scripts!.includes("nona:internal/websocket"),
+                usesGlobal,
+                target + " " + expression,
+            );
+            assert.ok(!ir.scripts!.includes("nona:internal/fetch"));
+        }
+});
+test("computed environment reads in optional chains leave networking unlinked", () => {
+    for (const target of ["win32-x64", "linux-x64"] as const)
+        for (const expression of [
+            "process.env?.[name]",
+            "globalThis?.process.env[name]",
+            "globalThis?.['pro' + 'cess'].env[name]",
+            "process?.getBuiltinModule('process').env[name]",
+        ]) {
+            const { result, usage, reasons } = collectSourceUsage(() =>
+                compileToIR(
+                    `function read(name) { return ${expression}; }`,
+                    "env.js",
+                    emptyHost,
+                    target,
+                ),
+            );
+            assert.equal(usage.preludes.process, true, expression);
+            assert.equal(
+                linkReport(usage, reasons).some(
+                    ({ part }) => part === "network",
+                ),
+                false,
+                target + " " + expression,
+            );
+            for (const path of networkProviders)
+                assert.ok(!result.scripts!.includes(path), expression);
+        }
+});
 test("scalar and constructor reads of unknown globals do not select builtin inventory", () => {
     for (const source of [
         'console.log(typeof globalThis[["Pro","xy"].join("")])',
@@ -605,6 +656,21 @@ test("optional process aliases retain builtin discovery through arguments and co
         const ir = compileToIR(source, "builtin.js", emptyHost, "linux-x64");
         assert.ok(ir.scripts!.includes("node:fs"), source);
         assert.ok(ir.scripts!.includes("node:process"), source);
+    }
+});
+
+test("a process namespace default passed to a parameter retains builtin discovery", () => {
+    for (const target of ["win32-x64", "linux-x64"] as const) {
+        const ir = compileModuleToIR(
+            `import * as ns from 'node:process';
+             function get(p) { return p.getBuiltinModule('path'); }
+             get(ns.default);`,
+            "namespace.mjs",
+            emptyHost,
+            "",
+            target,
+        );
+        assert.ok(ir.scripts!.includes("node:path"), target);
     }
 });
 

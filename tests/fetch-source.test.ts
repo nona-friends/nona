@@ -249,6 +249,8 @@ test("WebSocket and fetch discovery follows each binding and property independen
         for (const [source, expected] of [
             ["const {env} = process; console.log(env.PATH)", []],
             ["const p = process; const {pid, env: {PATH}} = p", []],
+            ["globalThis?.Math[key]", []],
+            ["const p = process; p?.env[key]", []],
             ["Reflect.get(process, 'env').PATH", []],
             ["let env; ({env} = process)", []],
             ["if ((globalThis && globalThis.Math) || process) run()", []],
@@ -331,6 +333,8 @@ test("WebSocket and fetch discovery follows each binding and property independen
                 );
         for (const source of [
             "globalThis[key]()",
+            "globalThis?.globalThis.process[key]('fs')",
+            "process?.getBuiltinModule('process')[key]('fs')",
             "use(flag ? globalThis : {})",
             "use(flag && globalThis)",
             "const g = fallback || globalThis; g[key]()",
@@ -360,6 +364,19 @@ test("WebSocket and fetch discovery follows each binding and property independen
             const requests = builtinModuleRequests(parse(lex(source)), host);
             for (const path of [fetch, ws, "node:process"])
                 assert.ok(requests.includes(path), source);
+        }
+        for (const [expression, escapes] of [
+            ["alias.default?.env[key]", false],
+            ["use(alias?.['de' + 'fault'])", true],
+            ["alias?.default[key]('path')", true],
+        ] as const) {
+            const source = `import * as ns from 'node:process'; const alias = ns; ${expression};`;
+            const requests = builtinModuleRequests(
+                parse(lex(source), { module: true }),
+                host,
+            );
+            assert.equal(requests.includes("node:path"), escapes, source);
+            assert.equal(requests.includes(ws), escapes, source);
         }
     }
 });
