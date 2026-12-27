@@ -40,9 +40,8 @@ import { maxInlineCapacity } from "../shape-limits.js";
  *
  * Root shapes fix the inline capacity of every shape below them. Object
  * literals share one root per capacity (rt.shapeLiteralRoot); every
- * constructor has its own roots (rt.shapeConstructorRoot): when one of its
- * instances outgrows the inline slots, the root gets a successor with more
- * of them, which later instances start from.
+ * constructor normally has its own roots (rt.shapeConstructorRoot). Overflow
+ * can install a larger successor, which only later instances start from.
  */
 export const ShapeLayout = {
     parent: 0,
@@ -71,12 +70,15 @@ export { maxInlineCapacity };
  * literals all start from one root, so its transitions are every first key a
  * program assigns to a `{}`: shapes with many get a hash table (ShapeTableLayout). */
 export const maxShapeTransitions = 1 << 16;
-/** Most shapes a process creates (programs that use objects as maps make many). */
-export const maxShapes = 1 << 20;
+export { maxShapes } from "../shape-limits.js";
 /** Inline slots of an empty object literal (`{}` is usually filled by assignments). */
 export const emptyLiteralCapacity = 4;
 /** Inline slots of the first instances of a constructor. */
 export const defaultConstructorCapacity = 4;
+// A root has no siblings. In repeated mode its zero-initialized sibling word
+// holds a countdown, never a pointer. Only children enter sibling chains.
+const overflowCountdown = ShapeLayout.sibling;
+const overflowWindow = 4;
 
 /**
  * The per-site record of an object literal whose keys are known at compile
@@ -168,6 +170,8 @@ function rawAlloc(a: Assembler): void {
 export function emitShapes(b: RuntimeBuilder): void {
     const S = ShapeLayout,
         T = ShapeTableLayout;
+    const { policy, shapeLimit } = b.constructorCapacity;
+    const repeated = policy === "repeated";
     b.data("rt.shapeList", new Uint8Array(8), ".data");
     b.data("rt.shapeCount", new Uint8Array(8), ".data");
     b.data(
@@ -317,7 +321,7 @@ export function emitShapes(b: RuntimeBuilder): void {
     });
 
     // RCX root shape of a constructor (or 0 for its first instance) -> RAX the
-    // root its next instance starts from: the newest successor.
+    // newest root, or 0 for a dictionary if a fresh root exceeds the budget.
     b.fn("rt.shapeConstructorRoot", 40, (a) => {
         const loop = a.unique("loop"),
             fresh = a.unique("fresh"),
@@ -332,11 +336,28 @@ export function emitShapes(b: RuntimeBuilder): void {
         a.mov("rax", "r10");
         a.jmp(loop);
         a.label(fresh);
+        if (repeated) {
+            a.load("r10", { rip: "rt.shapeCount" });
+            a.cmp("r10", shapeLimit);
+            a.jcc("ae", done); // RAX is still zero.
+        }
         a.mov("rcx", 0);
         a.mov("rdx", 0);
         a.mov("r8", defaultConstructorCapacity);
         a.call("rt.shapeAllocate");
         a.label(done);
+        if (repeated) {
+            // Both cached and generic allocations age the last overflow.
+            const ready = a.unique("ready");
+            a.test("rax", "rax");
+            a.jcc("e", ready);
+            a.load("r10", { base: "rax", disp: overflowCountdown });
+            a.test("r10", "r10");
+            a.jcc("e", ready);
+            a.sub("r10", 1);
+            a.store({ base: "rax", disp: overflowCountdown }, "r10");
+            a.label(ready);
+        }
     });
 
     // Jumps to EQUAL when the key records at [slot(KEY)] and in R10 are the same
@@ -486,7 +507,7 @@ export function emitShapes(b: RuntimeBuilder): void {
         {
             const ok = a.unique("ok");
             a.load("rax", { rip: "rt.shapeCount" });
-            a.cmp("rax", maxShapes);
+            a.cmp("rax", shapeLimit);
             a.jcc("b", ok);
             count("shapes");
             a.jmp(fail);
@@ -694,9 +715,19 @@ export function emitShapes(b: RuntimeBuilder): void {
                 a.jmp(copy);
                 a.label(copied);
             }
+            if (b.memoryDiagnostics) {
+                a.mov("rdx", "rax");
+                a.call("rt.memdiag.backing");
+                a.load("rcx", slot(40));
+            }
             a.store({ base: "rcx", disp: O.keys }, "rax");
-            // The constructor's later instances start with as many inline slots as
-            // this one now has properties.
+            // Offset zero is the first backing allocation for this object.
+            // Replacements must never cast a second vote.
+            if (repeated) {
+                a.load("rdx", slot(72));
+                a.test("rdx", "rdx");
+                a.jcc("ne", grown);
+            }
             a.load("r10", slot(64));
             a.load("rdx", { base: "r10", disp: S.count });
             a.load("r10", { base: "r10", disp: S.root });
@@ -756,6 +787,20 @@ export function emitShapes(b: RuntimeBuilder): void {
         a.jcc("e", done);
         a.cmp("rax", maxInlineCapacity);
         a.jcc("ae", done);
+        if (repeated) {
+            const promote = a.unique("promote");
+            a.load("rax", { rip: "rt.shapeCount" });
+            a.cmp("rax", shapeLimit);
+            a.jcc("ae", done);
+            a.load("rax", { base: "r10", disp: overflowCountdown });
+            a.test("rax", "rax");
+            a.jcc("ne", promote);
+            // Allocation ages this before the next instance can overflow.
+            a.mov("rax", overflowWindow + 1);
+            a.store({ base: "r10", disp: overflowCountdown }, "rax");
+            a.jmp(done);
+            a.label(promote);
+        }
         a.mov("rax", "rdx");
         {
             const small = a.unique("small");
@@ -770,6 +815,8 @@ export function emitShapes(b: RuntimeBuilder): void {
         a.call("rt.shapeAllocate");
         a.load("r10", slot(48));
         a.store({ base: "r10", disp: S.successor }, "rax");
+        if (b.memoryDiagnostics)
+            a.incrementMemory({ rip: "rt.memdiag.rootPromotions" });
         a.label(done);
         a.load("rcx", slot(40));
     });
