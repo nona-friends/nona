@@ -100,6 +100,11 @@ test("global WebSocket is available in scripts, CommonJS and ES modules without 
     assert.equal(run(source, { module: true }), expected);
 });
 
+test("the CommonJS global parameter alone exposes WebSocket", () => {
+    const source = `try { new global.WebSocket("file:///unsupported"); } catch (e) { console.log(e.name); }`;
+    assert.equal(run(source, { fileName: "app.cjs" }), "SyntaxError\n");
+});
+
 test("script this, globalThis chains and parameter copies expose WebSocket", () => {
     for (const source of [
         "console.log(typeof this.WebSocket);",
@@ -163,6 +168,13 @@ test("shadowed network globals and unrelated programs do not link networking", (
             "app.cjs",
             `var fetch, WebSocket; console.log(typeof fetch, typeof WebSocket);`,
         ],
+        [
+            "app.cjs",
+            `function local(global) { return new global.WebSocket(url); }
+             { const global = {}; console.log(typeof global.fetch); }`,
+        ],
+        ["app.cjs", "const global = {}; console.log(typeof global.WebSocket);"],
+        ["app.cjs", "var global = {}; console.log(typeof global.WebSocket);"],
     ] as const) {
         const result = compile(source, {
             fileName,

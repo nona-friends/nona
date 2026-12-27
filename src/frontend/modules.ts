@@ -121,6 +121,7 @@ export function builtinModuleRequests(
     const literals = new Set<string>(),
         requestedGlobals = new Set<string>();
     let computed = false,
+        dynamicGlobalKey = false,
         lookup = false;
     // Discovery precedes binding. Resolve global references, aliases and
     // constant keys through the same lexical scopes.
@@ -131,6 +132,7 @@ export function builtinModuleRequests(
     // though the AST stores function parameters and defaults separately.
     const defaultTargets = new Map<A.Node, A.BindingPattern>();
     const parameterCopies = new Map<A.Identifier, A.Identifier>();
+    let commonJsGlobal: A.Identifier | undefined;
     const constantInitializers = new Map<A.Identifier, A.Expression>();
     const scopeBindings = new Map<
         A.Node | undefined,
@@ -210,6 +212,8 @@ export function builtinModuleRequests(
                 if (init) defaultTargets.set(init, parameter);
             });
             remember(fn.rest, node);
+            if (fn.kind === "FunctionExpression" && fn.commonJsWrapper)
+                commonJsGlobal = scopeBindings.get(fn)?.get("global");
         } else if (node.kind === "ObjectPattern") {
             for (const { value } of (node as A.ObjectPattern).properties)
                 if (value.init) defaultTargets.set(value.init, value.id);
@@ -317,14 +321,11 @@ export function builtinModuleRequests(
     };
     const globalAliases = aliases("globalThis"),
         processAliases = aliases("process"),
-        getterAliases = aliases();
+        getterAliases = aliases(),
+        processModules = new Set(["process", "node:process", "nona:process"]);
+    if (commonJsGlobal) globalAliases.add(commonJsGlobal);
     for (const statement of ast.body)
-        if (
-            statement.kind === "Import" &&
-            ["process", "node:process", "nona:process"].includes(
-                statement.source,
-            )
-        )
+        if (statement.kind === "Import" && processModules.has(statement.source))
             for (const specifier of statement.specifiers) {
                 if (
                     specifier.kind === "named" &&
@@ -365,6 +366,24 @@ export function builtinModuleRequests(
             "Literal",
         ].includes(object.kind);
     };
+    // Simple and logical assignments can both store and return the alias.
+    // Arithmetic compound assignments coerce their operands instead.
+    const aliasIdentifier = (expression: A.Expression) => {
+        if (expression.kind === "Identifier") return expression;
+        if (
+            expression.kind === "Assignment" &&
+            expression.left.kind === "Identifier" &&
+            ["=", "??=", "||=", "&&="].includes(expression.operator)
+        )
+            return expression.left;
+    };
+    const globalChain = (chain: A.OptionalChain, last: string) =>
+        chain.links.every(
+            (link, i, links) =>
+                link.kind === "property" &&
+                text(link.property) ===
+                    (i === links.length - 1 ? last : "globalThis"),
+        );
     const globalObject = (expression: A.Expression): boolean => {
         while (
             expression.kind === "Member" ||
@@ -374,19 +393,12 @@ export function builtinModuleRequests(
                 if (text(expression.property) !== "globalThis") return false;
                 expression = expression.object;
             } else {
-                if (
-                    !expression.links.every(
-                        (link) =>
-                            link.kind === "property" &&
-                            text(link.property) === "globalThis",
-                    )
-                )
-                    return false;
+                if (!globalChain(expression, "globalThis")) return false;
                 expression = expression.base;
             }
         }
-        if (expression.kind === "Identifier")
-            return globalAliases.has(expression);
+        const id = aliasIdentifier(expression);
+        if (id) return globalAliases.has(id);
         if (expression.kind !== "This" || ast.module) return false;
         // Only arrows inherit the enclosing script's this value.
         for (
@@ -402,14 +414,30 @@ export function builtinModuleRequests(
                 return false;
         return true;
     };
+    const requestsProcess = (first?: A.Argument) =>
+        first &&
+        first.kind !== "SpreadElement" &&
+        processModules.has(text(first) ?? "");
     const processObject = (expression: A.Expression): boolean => {
-        if (expression.kind === "Identifier")
-            return processAliases.has(expression);
+        const id = aliasIdentifier(expression);
+        if (id) return processAliases.has(id);
         if (expression.kind === "Member")
             return (
                 text(expression.property) === "process" &&
                 globalObject(expression.object)
             );
+        if (expression.kind === "OptionalChain") {
+            const { base, links } = expression,
+                last = links.at(-1),
+                method = links.at(-2);
+            if (last?.kind === "call" && requestsProcess(last.arguments[0]))
+                return (
+                    method?.kind === "property" &&
+                    text(method.property) === "getBuiltinModule" &&
+                    (links.length > 2 || mayHaveBuiltinGetter(base))
+                );
+            return globalChain(expression, "process") && globalObject(base);
+        }
         if (expression.kind === "Call") {
             const first = expression.arguments[0],
                 key = expression.arguments[1],
@@ -425,13 +453,7 @@ export function builtinModuleRequests(
                 text(key) === "process"
             )
                 return true;
-            if (
-                first?.kind !== "SpreadElement" &&
-                first &&
-                ["process", "node:process", "nona:process"].includes(
-                    text(first) ?? "",
-                )
-            )
+            if (requestsProcess(first))
                 return (
                     (callee.kind === "Member" &&
                         text(callee.property) === "getBuiltinModule" &&
@@ -559,12 +581,9 @@ export function builtinModuleRequests(
                         }
                     }
             } else if (node.kind === "Assignment") {
-                const assignment = node as A.Assignment;
-                if (
-                    assignment.operator === "=" &&
-                    assignment.left.kind === "Identifier"
-                )
-                    add(assignment.left, assignment.right);
+                const assignment = node as A.Assignment,
+                    target = aliasIdentifier(assignment);
+                if (target) add(target, assignment.right);
             }
         });
     }
@@ -668,8 +687,12 @@ export function builtinModuleRequests(
                 selectGlobal(id.name);
         } else if (node.kind === "Binary") {
             const binary = node as A.Binary;
-            if (binary.operator === "in" && globalObject(binary.right))
-                selectGlobal(text(binary.left));
+            if (binary.operator === "in" && globalObject(binary.right)) {
+                const key = text(binary.left);
+                if (key === undefined && binary.left.kind !== "Literal")
+                    dynamicGlobalKey = true;
+                else selectGlobal(key);
+            }
         }
         const isProcess = processObject(node as A.Expression);
         const isGlobal = globalObject(node as A.Expression);
@@ -737,6 +760,8 @@ export function builtinModuleRequests(
                         (parent?.kind === "New" &&
                             (parent as A.New).callee === member));
                 if (!scalarGlobal) computed = true;
+                else if (member.property.kind !== "Literal")
+                    dynamicGlobalKey = true;
             }
         } else if (
             node.kind === "Identifier" &&
@@ -820,6 +845,30 @@ export function builtinModuleRequests(
             }
         }
     });
+    // As in link-usage, an unresolved key can name any string in the source.
+    // Scalar reads, constructors and 'in' need only matching private providers.
+    if (dynamicGlobalKey && !computed)
+        for (const [node, parent] of parents) {
+            if (!["Literal", "Template", "Binary"].includes(node.kind))
+                continue;
+            const key = text(node as A.Expression),
+                path = key && networkGlobalProviders.get(key);
+            if (!path) continue;
+            // The parser also represents property names like obj.WebSocket
+            // as literals. Those keys are not values passed to a global read.
+            if (
+                (parent?.kind === "Member" &&
+                    (parent as A.Member).property === node) ||
+                parent?.kind === "property" ||
+                ((parent?.kind === "ObjectLiteral" ||
+                    parent?.kind === "ObjectPattern") &&
+                    (
+                        parent as A.ObjectLiteral | A.ObjectPattern
+                    ).properties.some((p) => "key" in p && p.key === node))
+            )
+                continue;
+            requestedGlobals.add(path);
+        }
     if (lookup || computed) requireRuntimePrelude("process");
     const candidates = host.builtinCandidates?.(true) ?? [],
         globals = host.builtinGlobalCandidates?.() ?? [];

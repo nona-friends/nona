@@ -11,8 +11,11 @@ non-string arguments, including boxed strings, throw `ERR_INVALID_ARG_TYPE`.
 Nona modules without a default export return their actual module namespace
 through the explicit `nona:` name. The compiler links literal requests or the
 target-supported inventory for computed requests; evaluation remains lazy.
-The compiler tracks `process` and its aliases by lexical binding. A local
-function named `process` or a parameter that shadows an alias can be called
+The compiler tracks `process` and its aliases by lexical binding. Passing
+`globalThis?.process` or `process?.getBuiltinModule("process")` to a function
+selects the target's builtin inventory so that the function can look up
+modules through its parameter. A local function named `process` or a
+parameter that shadows an alias can be called
 without pulling the builtin inventory and its networking providers into the
 program.
 The opt-in [`nona:gui`](gui.md) provider requires an explicit import or literal

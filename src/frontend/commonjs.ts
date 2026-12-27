@@ -1,4 +1,5 @@
 import type * as A from "./ast.js";
+import { collectDeclarations } from "./declarations.js";
 import { lex } from "./lexer.js";
 import { parse } from "./parser.js";
 import { lowerDynamicFunctions } from "./dynamic-functions.js";
@@ -14,7 +15,7 @@ import type { ModuleHost } from "./modules.js";
  * records, both built here from its text:
  *
  * - the *factory* record (`<path>?commonjs`) wraps the file in Node's module
- *   wrapper `function (exports, require, module, __filename, __dirname)`
+ *   wrapper `function (exports, require, module, __filename, __dirname, global)`
  *   and exports what `define` of `nona:internal/commonjs` makes of it: the
  *   function, the module's file names and its `require` table. The table
  *   lists every `require('literal')` of the file, resolved now: a CommonJS
@@ -836,6 +837,24 @@ export class NodeModuleHost implements ModuleHost {
         if (hoisted.length)
             fn.body = { ...fn.body, body: [...hoisted, ...fn.body.body] };
         fn.dynamic = true;
+        // Only supply the extra global binding when the file doesn't declare
+        // its own. A lexical would conflict and a var would inherit globalThis.
+        const { lexicals, vars, bodyFunctions } = collectDeclarations(
+            fn.body.body,
+            "var",
+        );
+        const last = fn.parameters.at(-1);
+        if (
+            last?.kind === "Identifier" &&
+            last.name === "global" &&
+            (lexicals.some((d) => d.name === "global") ||
+                vars.some((id) => id.name === "global") ||
+                bodyFunctions.some((f) => f.id.name === "global"))
+        ) {
+            fn.parameters.pop();
+            fn.defaults?.pop();
+        }
+        fn.commonJsWrapper = true;
         const exported = program.body[
             program.body.length - 1
         ] as A.ExportDeclaration;

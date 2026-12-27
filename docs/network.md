@@ -160,9 +160,19 @@ including `typeof WebSocket`, `globalThis.WebSocket` and chains such as
 `globalThis.globalThis.WebSocket`. In a classic script, top-level `this`
 and arrows that inherit it also refer to the global object. This rule stops
 at ordinary functions and does not apply to module-level `this`.
+In CommonJS, the loader supplies `global` as an alias of `globalThis` unless
+the file declares its own `global`. Inner bindings still shadow the alias.
+The compiler also follows assignments such as `g ??= globalThis`,
+`g ||= globalThis` and `g &&= globalThis`.
+
 The compiler follows immutable string keys by lexical binding, even when a
-function appears before the outer constant it uses. Parameter defaults can
-alias or destructure the global object. Both
+function appears before the outer constant it uses. If it cannot resolve the
+key in `new globalThis[k](url)`, `typeof globalThis[k]` or `k in globalThis`,
+it selects networking providers whose names occur as string values or
+constant concatenations in that source. A name supplied entirely at run time
+can be missed. Use an explicit reference in that case.
+
+Parameter defaults can alias or destructure the global object. Both
 `function connect(g = globalThis) { var g; return g.WebSocket; }` and
 `function connect({WebSocket: Client} = globalThis) {}` select only the
 WebSocket provider. Property checks such as

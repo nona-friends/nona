@@ -221,6 +221,7 @@ export interface FunctionExpression extends Node {
     /** Names declared by sloppy direct eval in this function (eval-aot). */ evalVarNames?: string[];
     /** Eval code: Annex B block functions are handled by the transform. */ noAnnexB?: boolean;
     /** Created by Function(): global scope, own strictness, fixed name and source. */ dynamic?: boolean;
+    /** The CommonJS loader passes globalThis as this wrapper's global parameter. */ commonJsWrapper?: boolean;
     /** Compiled once per realm (dynamic-functions.ts): free names are global properties of the function's realm, never program bindings. */ realmLocal?: boolean;
     nameOverride?: string;
     sourceText?: string;

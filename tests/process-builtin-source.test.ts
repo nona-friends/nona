@@ -96,6 +96,7 @@ test("shadowed process bindings and aliases do not select network globals", () =
         for (const source of [
             "const p = process; function run(p) { return p(21); }",
             "let p; p = process; { const p = {}; use(p); }",
+            "function run(globalThis) { const p = globalThis?.process; return p[key]; }",
             "const get = process.getBuiltinModule; function run(get) { return get(key); }",
         ])
             assert.deepEqual(
@@ -573,6 +574,18 @@ test("unknown names never resolve user files and classic anonymous scripts retai
         "linux-x64",
     );
     assert.ok(harness.scripts!.includes("node:fs"));
+});
+
+test("optional process aliases retain builtin discovery through arguments and computed lookups", () => {
+    for (const source of [
+        "function load(p) { return p.getBuiltinModule('fs'); } load(globalThis?.process);",
+        "function load(p) { return p.getBuiltinModule('fs'); } load(process?.getBuiltinModule('node:process'));",
+        "const p = globalThis?.globalThis?.['pro' + 'cess']; p[key]('fs');",
+    ]) {
+        const ir = compileToIR(source, "builtin.js", emptyHost, "linux-x64");
+        assert.ok(ir.scripts!.includes("node:fs"), source);
+        assert.ok(ir.scripts!.includes("node:process"), source);
+    }
 });
 
 test("process objects escaping through calls, returns, aggregates and global reflection select inventory", () => {
