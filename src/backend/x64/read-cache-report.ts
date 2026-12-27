@@ -9,6 +9,12 @@ import {
     type ReadCacheOptions,
 } from "../../runtime/read-cache-layout.js";
 
+const fieldCachePrefix = "fc.";
+
+export function hasFieldCache(fragments: readonly NamedFragment[]): boolean {
+    return fragments.some((f) => f.name.startsWith(fieldCachePrefix));
+}
+
 export interface PropertyCacheSite {
     kind: string;
     keyName?: string;
@@ -32,7 +38,7 @@ export function appendPropertyCache(
 ): string {
     const options = context.options.propertyCache;
     const field = op.kind === "defineField";
-    const cache = (field ? "fc." : "ic.") + context.fragments.length;
+    const cache = (field ? fieldCachePrefix : "ic.") + context.fragments.length;
     context.fragments.push({
         name: cache,
         section: ".data",

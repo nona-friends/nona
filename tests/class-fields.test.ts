@@ -158,6 +158,30 @@ test("only supported literal instance names get production field caches", () => 
     assert.ok(records.every((f) => !f.fixups.length && !f.bytes.some(Boolean)));
 });
 
+test("the cached field helper belongs only to programs with eligible sites", () => {
+    const plain = compileToIR("class A { #x = 1; ['y'] = 2; } new A();");
+    const cached = compileToIR("class A { x = 1; y = 2; } new A();");
+    const helper = "rt.defineFieldCached";
+    for (const diagnostics of [false, true]) {
+        // Reuse the same runtime base in both directions, including listings.
+        for (const ir of [plain, cached, plain, cached]) {
+            const program = generate(ir, {
+                propertyCache: { diagnostics },
+                listing: diagnostics,
+            });
+            const expected = ir === cached ? 1 : 0;
+            assert.equal(
+                program.fragments.filter((f) => f.name === helper).length,
+                expected,
+            );
+            assert.equal(
+                program.functions.filter((f) => f.begin === helper).length,
+                expected,
+            );
+        }
+    }
+});
+
 for (const gcStress of [false, true])
     test(`field transitions check the post-initializer shape (gcStress=${gcStress})`, () => {
         const source = `

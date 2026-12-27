@@ -1,4 +1,4 @@
-import { addReadCacheReport } from "./read-cache-report.js";
+import { addReadCacheReport, hasFieldCache } from "./read-cache-report.js";
 import type { ReadCacheOptions } from "../../runtime/read-cache-layout.js";
 import { createAssembler, currentNativeTarget } from "../machine/context.js";
 import {
@@ -26,6 +26,7 @@ import type {
 } from "../machine/model.js";
 import type { ModuleIR, FunctionIR } from "../../ir/model.js";
 import { emitRuntime } from "../../runtime/index.js";
+import { emitDefineFieldCached } from "../../runtime/define-property.js";
 import {
     RuntimeBuilder,
     failIf,
@@ -583,6 +584,15 @@ function generateImage(
             })
             .join("\n");
     } else module.functions.forEach((fn, index) => emitFunction(fn, index));
+    // The shared runtime base is independent of the program's field sites.
+    // Check the emitted records (including the prelude) before cloning realms.
+    if (hasFieldCache(fragments)) {
+        const helpers = new RuntimeBuilder();
+        helpers.propertyCache = options.propertyCache ?? {};
+        emitDefineFieldCached(helpers);
+        fragments.push(...helpers.bundle.fragments);
+        functions.push(...helpers.bundle.functions);
+    }
     // Per-realm addresses of the code and intrinsics realmFunction uses.
     for (const symbol of realmCodeTables)
         fragments.push({

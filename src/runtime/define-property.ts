@@ -26,7 +26,7 @@ import { emitViewCheck } from "./view-bounds.js";
 // RCX receiver, RDX literal key, R8 evaluated value (all Value*), R9 site.
 // Only absence on this exact shape licenses an ordinary own definition.
 // Neither an inherited property nor the prototype chain participates.
-function emitDefineFieldCached(b: RuntimeBuilder): void {
+export function emitDefineFieldCached(b: RuntimeBuilder): void {
     const L = FieldCacheLayout;
     rootedFn(
         b,
@@ -130,7 +130,6 @@ function emitDefineFieldCached(b: RuntimeBuilder): void {
 }
 
 export function emitDefineProperty(b: RuntimeBuilder): void {
-    emitDefineFieldCached(b);
     emitDescriptorValidation(b);
     prependFunctionBuiltin(
         b,

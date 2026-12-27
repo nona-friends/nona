@@ -3,7 +3,8 @@
 ## Unreleased
 
 - Cache shape transitions for eligible public instance fields while preserving
-  own-property definition semantics and initializer order
+  own-property definition semantics and initializer order. Only programs
+  with eligible fields include the cache helper
   ([#746](https://github.com/nona-friends/nona/issues/746)).
 
 - Add opt-in constructor capacity and backing storage diagnostics and a
