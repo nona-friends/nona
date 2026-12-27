@@ -4,6 +4,9 @@ The [paired performance measurement contract](performance-regression.md) describ
 the #741 process/compiler/HTTP driver, isolated allocation diagnostics, input
 provenance, metric boundaries and receipts.
 
+The [constructor capacity comparison](constructor-capacity.md) records
+the #747 outlier measurements, metadata budget and policy decision.
+
 The [string profiling experiment](string-profiling-714.md) defines isolated
 Lodash/Marked workloads, independent diagnostic builds, a bounded ASCII casing
 candidate and the hosted evidence still required for #714's acceptance.

@@ -11,6 +11,10 @@ import { BuilderLayout as B } from "./string-builder.js";
 import { rootedFn } from "./root-scope.js";
 import { emitDiagnosticHeapSnapshot } from "./process-memory.js";
 import { emitViewCheck } from "./view-bounds.js";
+import {
+    constructorDiagnosticBytes,
+    emitConstructorDiagnostics,
+} from "./constructor-diagnostics.js";
 
 /** Private binary protocol for bench/json-memory.mjs. All values are uint64 bytes/counts.
  * Subsets (builder, final, strings) must never be added to their owning totals. */
@@ -74,6 +78,7 @@ function maximum(a: Assembler, name: string, reg: "r10" | "r8") {
 }
 
 export function emitMemoryDiagnostics(b: RuntimeBuilder): void {
+    emitConstructorDiagnostics(b);
     emitDiagnosticHeapSnapshot(b);
     for (const name of [
         ...memoryDiagnosticFields,
@@ -186,10 +191,21 @@ export function emitMemoryDiagnostics(b: RuntimeBuilder): void {
         maximum(a, "builderFinalOverlapPeak", "r10");
         a.call(D + "event");
     });
-    // Save marks before the collector's ordinary deduplicating traversal. Only
-    // the private mark-only entry enables this. Restored before returning to JS.
+    // The first-mark hook counts constructor survivors during a full collection
+    // or saves marks for restoration during a reversible JSON traversal.
     preserving(b, "remember", (a) => {
         const done = a.unique("inactive");
+        const ordinary = a.unique("ordinary");
+        a.load("r10", { rip: D + "constructorOutput" });
+        a.test("r10", "r10");
+        a.jcc("e", ordinary);
+        a.load("r10", { base: "rax", disp: H.kind });
+        a.cmp("r10", HeapKind.object);
+        a.jcc("ne", done);
+        a.lea("rcx", { base: "rax", disp: H.size });
+        a.call(D + "liveInstance");
+        a.jmp(done);
+        a.label(ordinary);
         a.load("r10", { rip: D + "census" });
         a.test("r10", "r10");
         a.jcc("e", done);
@@ -251,7 +267,8 @@ export function emitMemoryDiagnostics(b: RuntimeBuilder): void {
         a.label(done);
     });
     // (Uint32Array output, mode, root). Modes: 0 snapshot; 1 reset phase
-    // counters; 2 reversible JSON graph census; 3 full collection (separate pass).
+    // counters; 2 reversible JSON graph census; 3 full collection (separate pass);
+    // 4 constructor census with its own output layout and cumulative counters.
     rootedFn(
         b,
         D + "snapshot.code",
@@ -282,6 +299,7 @@ export function emitMemoryDiagnostics(b: RuntimeBuilder): void {
             a.load("r10", { base: "rax", disp: T.byteLength });
             a.cmp("r10", memoryDiagnosticFields.length * 8);
             failIf(a, "b", "rt.throwRangeError");
+            a.store(slot(104), "r10");
             a.load("r10", { base: "rax", disp: T.byteOffset });
             a.load("rax", { base: "rax", disp: T.buffer });
             a.load("rax", { base: "rax", disp: AB.bytes });
@@ -289,9 +307,20 @@ export function emitMemoryDiagnostics(b: RuntimeBuilder): void {
             a.store(slot(48), "rax");
             a.movsd("xmm0", { base: "r8", disp: 24 });
             a.cvttsd2si("rax", "xmm0");
-            const census = a.unique("census"),
+            const finished = a.unique("finished"),
+                other = a.unique("other"),
+                census = a.unique("census"),
                 collect = a.unique("collect"),
                 output = a.unique("output");
+            a.cmp("rax", 4);
+            a.jcc("ne", other);
+            a.load("rcx", slot(104));
+            a.cmp("rcx", constructorDiagnosticBytes);
+            failIf(a, "b", "rt.throwRangeError");
+            a.load("rcx", slot(48));
+            a.call(D + "constructors");
+            a.jmp(finished);
+            a.label(other);
             a.cmp("rax", 2);
             a.jcc("e", census);
             a.cmp("rax", 3);
@@ -409,6 +438,7 @@ export function emitMemoryDiagnostics(b: RuntimeBuilder): void {
                 a.load("rax", { rip: D + name });
                 a.store({ base: "rcx", disp: i * 8 }, "rax");
             }
+            a.label(finished);
         },
     );
 }

@@ -317,6 +317,7 @@
                 "conformance",
                 "constant-equality",
                 "strict-equality",
+                "constructor-capacity",
                 "constructors",
                 "context-switch",
                 "control-flow",
