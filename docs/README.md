@@ -4,6 +4,9 @@ The [iterative JSON traversal evidence](issue-735-json-traversal.md) records
 the paired depth smoke, storage counters and hosted throughput/RSS protocol
 for #735, with its [runtime contract](runtime-memory.md#iterative-json-traversal).
 
+The [constructor capacity comparison](constructor-capacity.md) records
+the #747 outlier measurements, metadata budget and policy decision.
+
 The [string profiling experiment](string-profiling-714.md) defines isolated
 Lodash/Marked workloads, independent diagnostic builds, a bounded ASCII casing
 candidate and the hosted evidence still required for #714's acceptance.

@@ -9,6 +9,13 @@
   non-finite numbers and the 2^53 boundary with a compact exponent check
   ([#735](https://github.com/nona-friends/nona/issues/735)).
 
+- Add opt-in constructor capacity and backing storage diagnostics and a
+  [paired comparison](docs/constructor-capacity.md) of first and repeated
+  overflow on retained objects and Acorn. Count instances across realms
+  and exclude ambient shape counters from benchmark builds. Keep
+  first-overflow growth as the default
+  ([#747](https://github.com/nona-friends/nona/issues/747)).
+
 - Preserve resizable buffer metadata, fixed and tracking view graphs, shared
   wrapper identity and transfer ordering in `structuredClone`. Respect getter-driven
   property deletion and replacement, reject proxies without invoking traps, and
