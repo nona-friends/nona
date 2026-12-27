@@ -955,11 +955,12 @@ The artifact is named `release-benchmark-<commit>-<attempt>` (90-day retention).
 Record its run URL and exact source commit when publishing results; do not
 substitute local smoke measurements for hosted evidence.
 
-For #728, hosted validation and results publication remain blocking review
-requirements. The [first hosted attempt](http/evidence/2026-12-20-hosted-failed/README.md)
-retains three Nona PostgreSQL startup failures. The coordinator must push the
-corrected selected branch, then dispatch the workflow on that branch (this does
-not prepare or publish a release):
+The [published results](../PERFORMANCE.md#http-application-benchmarks-2026-12-27)
+cover all 156 combinations at [32cd71f7](https://github.com/nona-friends/nona/commit/32cd71f750ca4b8bf22f3cb95569d09a5e6a42d3).
+The [first hosted attempt](http/evidence/2026-12-20-hosted-failed/README.md)
+retains three Nona PostgreSQL startup failures. Keep failed attempts and
+older driver versions separate when comparing results. To repeat the
+application-only workflow on a pushed branch, substitute its name below.
 
 ```sh
 gh workflow run release-benchmark.yml --repo nona-friends/nona --ref nona/issue-728 -f application_only=true
@@ -972,8 +973,7 @@ Download the retained artifact and review `http-application/report.json`,
 cells, including errors, unsupported workloads, incomplete responses and cleanup
 failures; a successful dispatch alone is not completed validation. Publish the
 measured table, exact runtime versions, source SHA and durable run/artifact link
-in `PERFORMANCE.md`. Keep #728 unresolved until that evidence is reviewed and
-published. If the run fails, retain its evidence and fix the cause before
+in `PERFORMANCE.md`. If the run fails, retain its evidence and fix the cause before
 repeating on the new pushed commit; do not present smoke timings as a substitute.
 
 The Nona build command leaves entry format detection to the CLI: `.mjs` is an ES
