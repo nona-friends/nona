@@ -82,8 +82,11 @@ import {
     NewCacheLayout,
 } from "../../runtime/functions.js";
 import { TailCallTag, ConstructErrorTag } from "../../runtime/tail-calls.js";
-import type { ProfileSite } from "../../ir/profile.js";
-import { emitProfileEvent, type FunctionProfile } from "./profile.js";
+import {
+    bindProfileEvents,
+    emitProfileEvent,
+    type FunctionProfile,
+} from "./profile.js";
 import type { CoverageOptions } from "./coverage.js";
 import {
     beginPromiseCallStats,
@@ -978,6 +981,7 @@ export function emitFunction(context: EmitContext, fn: FunctionIR): void {
     const originalCall = assembler.call.bind(a),
         originalCallRegister = assembler.callRegister.bind(a),
         originalCallUnless = assembler.callUnless.bind(a);
+    const countEvents = bindProfileEvents(a, originalCall);
     assembler.call = (s: string) => callUnderMap(() => originalCall(s));
     assembler.callRegister = (r: Reg) =>
         callUnderMap(() => originalCallRegister(r));
@@ -1428,12 +1432,6 @@ export function emitFunction(context: EmitContext, fn: FunctionIR): void {
             }
         }
         return undefined;
-    };
-    // Counter leaves never reach a safepoint. Use the original call emitter
-    // so they need no stack-map entry or register-loop spills.
-    const countEvents = (events: readonly ProfileSite[] | undefined) => {
-        if (events)
-            for (const site of events) emitProfileEvent(a, originalCall, site);
     };
     for (const [emissionIndex, emission] of emissions.entries()) {
         if ("stub" in emission) {

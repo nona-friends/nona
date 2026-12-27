@@ -108,6 +108,18 @@ export function indexProfile(module: ModuleIR, readSites: Map<string, number>) {
     return profiles;
 }
 
+// Counter leaves never reach a safepoint. Bind the original call emitter
+// before operation lowering wraps calls with stack maps and register spills.
+export function bindProfileEvents(
+    a: Assembler,
+    originalCall: (name: string) => void,
+) {
+    return (events: readonly ProfileSite[] | undefined) => {
+        if (events)
+            for (const site of events) emitProfileEvent(a, originalCall, site);
+    };
+}
+
 // Only at operation boundaries, after frame entry or on an already selected
 // edge. No flags or volatile GPRs are live there. Both leaves preserve every
 // XMM and nonvolatile register, never allocate, throw, or call out.
