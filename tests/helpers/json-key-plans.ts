@@ -10,6 +10,30 @@ console.log(serialize(alternating));
 const stream=[];
 for(let i=0;i<20;i++){const o={};o['unique'+i]=i;stream.push(o)}
 console.log(serialize(stream.concat(rows,alternating,rows)));
+// A key plan does not predict a value's type. Exercise the same keys with
+// integers, non-finite numbers, fractions, boxes and values produced by user code.
+{
+    const numeric=[-0,-1,0,9007199254740991,-9007199254740991,9007199254740992,
+        -9007199254740992,1.5,-2.75,NaN,Infinity,-Infinity,1e22];
+    const records=numeric.map(n=>({n,tail:1}));
+    console.log(serialize(numeric));
+    console.log(serialize(records,null,2));
+    const trace=[];
+    const box=new Number(42);
+    box.valueOf=()=>{trace.push('unbox');return -7};
+    const live={get n(){trace.push('get');return 5},tail:box};
+    const changed={n:{toJSON(){trace.push('toJSON');return 6}},tail:0};
+    console.log(serialize([records[0],records[1],live,changed]),trace.join('|'));
+    trace.length=0;
+    const replace=function(k,v){
+        if(typeof v!=='number')return v;
+        trace.push(k);
+        if(k==='tail'||k==='1')return undefined;
+        return v+10;
+    };
+    console.log(serialize([{n:1,tail:2},3,4],replace,1),trace.join('|'));
+    console.log(serialize({n:7,tail:8},['tail','n']));
+}
 for(const count of [63,64,65]){
     const objects=[];
     for(let n=0;n<3;n++){const o={};for(let i=0;i<count;i++)o['key'+i]=i+n;objects.push(o)}

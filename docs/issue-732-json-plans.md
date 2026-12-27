@@ -34,9 +34,36 @@ Deletion, accessor installation and other shape changes require a fresh
 lookup by name. Replacer lists can have a different order and never use
 this shortcut. The limits on key plans and stack snapshots stay unchanged.
 
-Repeat the hosted comparison on the new revision before judging the
-wide-object path. Check both encodings and all three admission policies.
-The unique-shape result requires separate evaluation.
+The [comparison at 6cd773e4](https://github.com/nona-friends/nona/actions/runs/52104040478/artifacts/17979556023)
+against `14c5e580` measured 69.35% less time in UTF-16 and 75.31% less in
+UTF-8 at 65 keys. Neither case built a key plan. The 1,000 unique shapes
+took 2.47% and 3.91% longer, both within the investigation thresholds of
+that run.
+
+## Primitive values in objects and arrays
+
+In the same run, serializing 100,000 numbers took 4.98% longer in UTF-16
+and 4.07% longer in UTF-8. Both changes exceeded the investigation
+thresholds. No plan was built or reused. Disabling admission still left
+increases of 3.24% and 3.05%, so these numbers alone cannot isolate the
+cost of admission.
+
+The serializer now stores the native plan pointer in an unused word of
+the original recursive frame. After reading a member and appending its
+prefix, it can send a primitive safe integer directly to the same integer
+writer used at the root. This avoids entering a recursive frame with a
+64-key snapshot for each such value. Both output encodings use the same
+check. Eligibility depends on the current value, never on a previous
+value with the same shape.
+
+An object-valued replacer, including a property list, keeps the normal
+recursive path. So do boxed numbers, fractions, non-finite numbers and
+objects with `toJSON`. Property reads and their side effects still happen
+before this decision. Negative zero emits `0`.
+
+The measurements above precede this change. Repeat the hosted comparison
+for all three policies and both encodings, including the numeric array,
+wide objects, unique shapes and repeated keys, before deciding on admission.
 
 ## Earlier admission measurements
 

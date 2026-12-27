@@ -426,13 +426,16 @@ export function emitJsonStringify(b: RuntimeBuilder): void {
     // Values come from current slots while the shape stays the same; a dense array element
     // is read from the element table. Both go through the generic [[Get]] the
     // moment the object changes under them (toJSON and replacers run user code).
-    const shapedKeyLimit = jsonPlanPropertyLimit,
-        shapedKeys = 344,
-        activePlan = shapedKeys + 8 * shapedKeyLimit;
+    // The plan is native storage owned by the current stringify call.
+    // Use the spare word after the replacer Value (264..279) and before
+    // the shape (288), keeping the recursive frame at its original size.
+    const activePlan = 280,
+        shapedKeyLimit = jsonPlanPropertyLimit,
+        shapedKeys = 344;
     rootedFn(
         b,
         "rt.jsonStringifyValue",
-        activePlan + 16,
+        shapedKeys + 8 * shapedKeyLimit,
         [
             { kind: "output", register: "rcx" },
             { kind: "value", register: "rdx" },
@@ -498,6 +501,28 @@ export function emitJsonStringify(b: RuntimeBuilder): void {
                     a.lea("rdx", { rip: name });
                     a.call(append("Append"));
                 }
+            };
+            // XMM0 is a Number. Only an exact integer below 2^53 in
+            // magnitude can use the builder's integer writer. NaN, infinities
+            // and fractions fall through without writing any digits.
+            const appendExactInteger = (written: string) => {
+                const general = a.unique("general");
+                a.cvttsd2si("rax", "xmm0");
+                a.cvtsi2sd("xmm1", "rax");
+                a.ucomisd("xmm0", "xmm1");
+                a.jcc("ne", general);
+                a.jcc("p", general);
+                a.mov("r10", 9007199254740992n);
+                a.cmp("rax", "r10");
+                a.jcc("ge", general);
+                a.neg("r10");
+                a.cmp("rax", "r10");
+                a.jcc("le", general);
+                builder();
+                a.mov("rdx", "rax");
+                a.call(append("AppendInteger"));
+                a.jmp(written);
+                a.label(general);
             };
             const dispatch = a.unique("dispatch"),
                 checkToJson = a.unique("checkToJson");
@@ -637,26 +662,7 @@ export function emitJsonStringify(b: RuntimeBuilder): void {
                 a.ucomisd("xmm0", "xmm1");
                 a.jcc("e", nullValue);
             }
-            // An exact integer below 2^53 in magnitude: its digits go straight to the builder.
-            {
-                const general = a.unique("general");
-                a.cvttsd2si("rax", "xmm0");
-                a.cvtsi2sd("xmm1", "rax");
-                a.ucomisd("xmm0", "xmm1");
-                a.jcc("ne", general);
-                a.jcc("p", general);
-                a.mov("r10", 9007199254740992n);
-                a.cmp("rax", "r10");
-                a.jcc("ge", general);
-                a.neg("r10");
-                a.cmp("rax", "r10");
-                a.jcc("le", general);
-                builder();
-                a.mov("rdx", "rax");
-                a.call(append("AppendInteger"));
-                a.jmp(produced);
-                a.label(general);
-            }
+            appendExactInteger(produced);
             // A primitive: its text goes to the builder.
             a.label(convert);
             a.lea("rcx", slot(80));
@@ -1098,6 +1104,22 @@ export function emitJsonStringify(b: RuntimeBuilder): void {
             appendLiteral("rt.json.space");
             a.label(noColonSpace);
             a.label(prefixed);
+            // A primitive Number has no observable toJSON lookup. Without
+            // a replacer, write a safe integer directly from the rooted
+            // member after its separator and key, avoiding a recursive
+            // frame with space for 64 keys. Keep all other values on the
+            // ordinary path, including boxed numbers and non-finite values.
+            const kept = a.unique("kept"),
+                recurse = a.unique("recurse");
+            a.load("rax", slot(112));
+            a.cmp("rax", 3);
+            a.jcc("ne", recurse);
+            a.load("rax", slot(264));
+            a.cmp("rax", 5);
+            a.jcc("e", recurse);
+            a.movsd("xmm0", slot(120));
+            appendExactInteger(kept);
+            a.label(recurse);
             a.load("rax", slot(56));
             a.store(slot(32), "rax");
             a.lea("rcx", slot(128));
@@ -1107,7 +1129,6 @@ export function emitJsonStringify(b: RuntimeBuilder): void {
             a.call("rt.jsonStringifyValue");
             a.load("rax", slot(128));
             a.test("rax", "rax");
-            const kept = a.unique("kept");
             a.jcc("ne", kept);
             a.load("r10", slot(208));
             a.test("r10", "r10");

@@ -7,8 +7,10 @@
   callback and omission behavior and release native plan storage on completion
   or exceptions. Keep diagnostic byte counts balanced when a callback
   throws across realms. Read wide objects in slot order while their original
-  shape still matches. Share native string escaping routines with the key plans
-  to keep small programs within the existing executable size budget
+  shape still matches. Write primitive safe integers in arrays and objects
+  without recursion when there is no replacer. Share native string escaping
+  routines with the key plans to keep small programs within the existing
+  executable size budget
   ([#732](https://github.com/nona-friends/nona/issues/732)).
 
 - Add opt-in constructor capacity and backing storage diagnostics and a
