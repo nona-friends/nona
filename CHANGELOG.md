@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Import and export RSA, P-256, P-384 and Ed25519 JSON Web Keys with
+  `node:crypto`. Derive a public `KeyObject`, inspect its parameters and
+  compare keys without exporting private material
+  ([#864](https://github.com/nona-friends/nona/issues/864)).
+
 - Add secret `KeyObject` support to `node:crypto`. Import or generate AES
   and HMAC key bytes, compare keys, export a Buffer or an octet JWK, and use
   the keys with HMAC and HKDF. Key bytes and HMAC pads stay out of object

@@ -1,11 +1,12 @@
 // node:crypto, the part npm packages use most (issue #249): OS random bytes,
 // random UUIDs and integers, the MD5/SHA-1/SHA-256/SHA-512 hashes and HMAC,
-// timingSafeEqual, HKDF, secret keys (#864) and X.509 inspection (#668).
-// Ciphers, key pairs, signatures and the subtle
+// timingSafeEqual, HKDF, KeyObject (#864) and X.509 inspection (#668).
+// Ciphers, key pair generation, signatures and the subtle
 // API are not provided (the TLS client has its own primitives in
 // nona:internal/tls-crypto). The module that includes this text defines
 // randomBytes(size) on top of the OS entropy source (entropySource).
 import { isAnyArrayBuffer } from "node:util/types";
+import { importJwk, exportJwk, samePublicKey } from "nona:internal/crypto-jwk";
 import {
     parseCertificate,
     certificateList,
@@ -467,22 +468,31 @@ function output(bytes, encoding) {
 
 // Only the factories can associate bytes with a key. In particular neither
 // the prototype nor a user-supplied export method is proof of key ownership.
-const secretKeys = new WeakMap();
+const keyRecords = new WeakMap();
+// Do not pass private records through later WeakMap prototype overrides.
+const lookupKey = keyRecords.get.bind(keyRecords);
+const storeKey = keyRecords.set.bind(keyRecords);
 function keyError(code, message) {
     const error = new TypeError(message);
     error.code = code;
     throw error;
 }
-function secretBytes(key) {
-    const bytes = secretKeys.get(key);
-    if (bytes === undefined)
+function keyRecord(key) {
+    const record = lookupKey(key);
+    if (record === undefined)
         keyError(
             "ERR_INVALID_THIS",
             'Value of "this" must be of type KeyObject',
         );
-    return bytes;
+    return record;
 }
-function keyOption(options, name) {
+function secretBytes(key) {
+    const record = keyRecord(key);
+    if (record.type !== "secret")
+        keyError("ERR_CRYPTO_INVALID_KEY_OBJECT_TYPE", "Expected a secret key");
+    return record.bytes;
+}
+function keyOption(options, name, extra) {
     if (
         options === null ||
         typeof options !== "object" ||
@@ -493,8 +503,8 @@ function keyOption(options, name) {
             'The "options" argument must be of type object.',
         );
     for (const property of Reflect.ownKeys(options))
-        if (property !== name)
-            keyError("ERR_INVALID_ARG_VALUE", "Unsupported secret key option");
+        if (property !== name && property !== extra)
+            keyError("ERR_INVALID_ARG_VALUE", "Unsupported key option");
     return options[name];
 }
 export class KeyObject {
@@ -507,18 +517,23 @@ export class KeyObject {
         );
     }
     get type() {
-        secretBytes(this);
-        return "secret";
+        return keyRecord(this).type;
     }
     equals(otherKeyObject) {
-        const bytes = secretBytes(this);
-        const other = secretKeys.get(otherKeyObject);
+        const record = keyRecord(this);
+        const other = lookupKey(otherKeyObject);
         if (other === undefined)
             keyError(
                 "ERR_INVALID_ARG_TYPE",
                 'The "otherKeyObject" argument must be an instance of KeyObject.',
             );
-        return bytes.length === other.length && timingSafeEqual(bytes, other);
+        if (record.type !== other.type) return false;
+        if (record.type !== "secret")
+            return samePublicKey(record.publicKey, other.publicKey);
+        return (
+            record.bytes.length === other.bytes.length &&
+            timingSafeEqual(record.bytes, other.bytes)
+        );
     }
 }
 Object.defineProperty(KeyObject.prototype, Symbol.toStringTag, {
@@ -548,7 +563,7 @@ class SecretKeyObject extends KeyObject {
 }
 function makeSecretKey(bytes) {
     const key = Object.create(SecretKeyObject.prototype);
-    secretKeys.set(key, bytes);
+    storeKey(key, { type: "secret", bytes });
     return key;
 }
 function rawKeyBytes(key, encoding) {
@@ -558,6 +573,101 @@ export function createSecretKey(key, encoding) {
     const bytes = rawKeyBytes(key, encoding);
     return makeSecretKey(typeof key === "string" ? bytes : bytes.slice());
 }
+
+function asymmetricRecord(key) {
+    const record = keyRecord(key);
+    if (record.type === "secret")
+        keyError(
+            "ERR_CRYPTO_INVALID_KEY_OBJECT_TYPE",
+            "Expected an asymmetric key",
+        );
+    return record;
+}
+class AsymmetricKeyObject extends KeyObject {
+    get asymmetricKeyType() {
+        return asymmetricRecord(this).publicKey.algorithm;
+    }
+    get asymmetricKeyDetails() {
+        return { ...asymmetricRecord(this).publicKey.details };
+    }
+}
+function exportAsymmetric(key, options) {
+    const record = asymmetricRecord(key);
+    if (
+        record.type === "private" &&
+        options &&
+        Object.hasOwn(options, "passphrase")
+    ) {
+        const error = new Error("JWK does not support encryption");
+        error.code = "ERR_CRYPTO_INCOMPATIBLE_KEY_OPTIONS";
+        throw error;
+    }
+    if (keyOption(options, "format") !== "jwk")
+        keyError("ERR_INVALID_ARG_VALUE", "Expected JWK export format");
+    return exportJwk(record.publicKey, record.privateKey);
+}
+class PrivateKeyObject extends AsymmetricKeyObject {
+    constructor() {
+        super("private");
+    }
+    export(options) {
+        return exportAsymmetric(this, options);
+    }
+}
+class PublicKeyObject extends AsymmetricKeyObject {
+    constructor() {
+        super("public");
+    }
+    export(options) {
+        return exportAsymmetric(this, options);
+    }
+}
+
+function asymmetricInput(options, requirePrivate) {
+    const direct = lookupKey(options);
+    const key = direct ? options : keyOption(options, "key", "format");
+    const record = direct ?? lookupKey(key);
+    if (record !== undefined) {
+        if (requirePrivate)
+            keyError("ERR_INVALID_ARG_TYPE", "Expected key data");
+        if (record.type !== "private")
+            keyError(
+                "ERR_CRYPTO_INVALID_KEY_OBJECT_TYPE",
+                "Expected a private key",
+            );
+        if (!direct && Object.hasOwn(options, "format"))
+            keyError(
+                "ERR_INVALID_ARG_VALUE",
+                "Unexpected format for KeyObject",
+            );
+        return record;
+    }
+    if (
+        key === null ||
+        typeof key !== "object" ||
+        Array.isArray(key) ||
+        ArrayBuffer.isView(key) ||
+        isAnyArrayBuffer(key) ||
+        options.format !== "jwk"
+    )
+        keyError("ERR_INVALID_ARG_TYPE", "Expected a JWK and format");
+    return importJwk(key, requirePrivate, algorithms.sha512.hash);
+}
+export function createPrivateKey(options) {
+    const { publicKey, privateKey } = asymmetricInput(options, true);
+    const key = Object.create(PrivateKeyObject.prototype);
+    storeKey(key, { type: "private", publicKey, privateKey });
+    return key;
+}
+export function createPublicKey(options) {
+    // Keep only the independent public record, even for a private JWK.
+    // Never call key.export or retain a back-reference to its owner.
+    const { publicKey } = asymmetricInput(options, false);
+    const key = Object.create(PublicKeyObject.prototype);
+    storeKey(key, { type: "public", publicKey, privateKey: undefined });
+    return key;
+}
+
 function keyByteLength(type, options) {
     if (typeof type !== "string")
         keyError(
@@ -675,7 +785,10 @@ class Hmac {
                 "ERR_INVALID_ARG_TYPE",
                 'The "options.encoding" property must be of type string.',
             );
-        const bytes = secretKeys.get(key) ?? rawKeyBytes(key, encoding);
+        const bytes =
+            lookupKey(key) !== undefined
+                ? secretBytes(key)
+                : rawKeyBytes(key, encoding);
         hmacStates.set(this, { pads: hmacPads(spec, bytes), chunks: [] });
     }
     update(data, encoding) {
@@ -883,7 +996,14 @@ function received(value) {
         return "function " + (value.name || "<anonymous>");
     if (typeof value === "object") {
         // Never inspect a supplied key or invoke its constructor getter.
-        if (secretKeys.has(value)) return "an instance of SecretKeyObject";
+        const record = lookupKey(value);
+        if (record !== undefined) {
+            if (record.type === "secret")
+                return "an instance of SecretKeyObject";
+            if (record.type === "public")
+                return "an instance of PublicKeyObject";
+            return "an instance of PrivateKeyObject";
+        }
         return Array.isArray(value)
             ? "an instance of Array"
             : "an instance of Object";
@@ -897,8 +1017,8 @@ function received(value) {
     return "type " + typeof value + " (" + text + ")";
 }
 function hkdfKey(value, name) {
-    const bytes = secretKeys.get(value);
-    if (name === "ikm" && bytes !== undefined) return bytes;
+    if (name === "ikm" && lookupKey(value) !== undefined)
+        return secretBytes(value);
     if (
         typeof value !== "string" &&
         !ArrayBuffer.isView(value) &&
@@ -1083,6 +1203,8 @@ export const constants = {};
 export { Hash, Hmac };
 export default {
     KeyObject,
+    createPrivateKey,
+    createPublicKey,
     createSecretKey,
     generateKey,
     generateKeySync,

@@ -75,6 +75,34 @@
                 "visibility": "public",
                 "issue": 649,
                 "note": "Windows settings module added after this audit; not covered by its frozen Win32 capability row."
+            },
+            {
+                "specifier": "nona:internal/crypto-field",
+                "aliases": [],
+                "visibility": "internal",
+                "issue": 864,
+                "note": "Portable field arithmetic shared by TLS and asymmetric keys on native targets."
+            },
+            {
+                "specifier": "nona:internal/crypto-key-curves",
+                "aliases": [],
+                "visibility": "internal",
+                "issue": 864,
+                "note": "Internal point validation and public derivation for P-256, P-384 and Ed25519 on native targets."
+            },
+            {
+                "specifier": "nona:internal/crypto-key-rsa",
+                "aliases": [],
+                "visibility": "internal",
+                "issue": 864,
+                "note": "Internal RSA parameter validation for two-prime keys on native targets."
+            },
+            {
+                "specifier": "nona:internal/crypto-jwk",
+                "aliases": [],
+                "visibility": "internal",
+                "issue": 864,
+                "note": "Internal asymmetric JWK import, export and comparison for node:crypto on native targets."
             }
         ],
         "claim": {

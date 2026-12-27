@@ -63,6 +63,110 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
+## Asymmetric key import
+
+### Elliptic curves
+
+[crypto-key-curves.js](src/lib/modules/crypto-key-curves.js) adapts the MIT
+licensed [@noble/curves 1.6.0](https://github.com/paulmillr/noble-curves/tree/c13d9d0dca752d2a45675c3b1508beb2eb3981ca/src).
+The [npm tarball](https://registry.npmjs.org/@noble/curves/-/curves-1.6.0.tgz)
+has integrity
+`sha512-TlaHRXDehJuRNR9TfZDNQ45mMEd5dwUwmicsafcIX4SsNiqnCHKjE/1alYPd/lDRVhxdhUAlv8uEhMCI5zjIJQ==`.
+
+- For P-256 and P-384, Nona takes the equation check and complete projective
+  addition and doubling from `abstract/weierstrass.ts`. The domain parameters
+  in [crypto-field.js](src/lib/modules/crypto-field.js) are shared with TLS
+  and match `p256.ts` and `p384.ts`.
+- For Ed25519, `ed25519.ts` and `abstract/edwards.ts` supply the constants,
+  seed expansion, point encoding, strict decoding and subgroup test. The
+  port uses the general extended-coordinate addition formula, Nona's
+  SHA-512 and field exponentiation for the square-root ratio.
+- Both use `abstract/curve.ts` with a one-bit window, streamed point
+  doublings and the two-point case of `abstract/modular.ts` batch inversion.
+  Nona's existing Montgomery field supplies the arithmetic. The port omits
+  signatures, key agreement, random generation and precomputation caches.
+
+The [Kudelski review](https://github.com/paulmillr/noble-curves/blob/1.6.0/audit/2023-09-kudelski-audit-starknet.pdf)
+covered shared Weierstrass, curve and modular code in 1.2.0 for Starknet.
+The [Cure53 report](https://cure53.de/audit-report_noble-crypto-libs.pdf)
+lists Ed25519 and Edwards code in 1.5.0 in its scope. The upstream point
+addition and doubling steps used here match those earlier versions. Neither
+review establishes coverage of the NIST parameter sets or of Nona's port,
+field arithmetic, JWK decoder or compiler. The port runs in variable time.
+
+```text
+The MIT License (MIT)
+
+Copyright (c) 2022 Paul Miller (https://paulmillr.com)
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the “Software”), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED “AS IS”, WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
+```
+
+### RSA
+
+[crypto-key-rsa.js](src/lib/modules/crypto-key-rsa.js) ports the two-prime
+parameter checks in [Go 1.24.6 rsa.go](https://github.com/golang/go/blob/go1.24.6/src/crypto/internal/fips140/rsa/rsa.go)
+under the three-clause BSD license. The upstream file has SHA-256
+`e217becaad834f1d382d032a4f7b027d428a8584604623c413a869917b717e0b`.
+The review basis is [Go's maintainer review process](https://go.dev/doc/contribute#review).
+
+The port uses `checkPublicKey`, `NewPrivateKeyWithPrecomputation` and
+`checkPrivateKey`, plus the reductions of the private exponent from
+`newPrivateKey`. Nona uses variable-time JavaScript BigInt in place of
+Go's bigmod, requires the exact product of the two factors to equal the
+modulus, checks both supplied CRT exponents against the private exponent
+and bounds input lengths. The port omits multi-prime keys, FIPS approval
+logic and the signing self-test. It checks consistency without testing
+primality. No independent audit or FIPS validation of this port is claimed.
+
+Copyright 2024 The Go Authors. All rights reserved.
+
+```text
+Copyright 2009 The Go Authors.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are
+met:
+
+   * Redistributions of source code must retain the above copyright
+notice, this list of conditions and the following disclaimer.
+   * Redistributions in binary form must reproduce the above
+copyright notice, this list of conditions and the following disclaimer
+in the documentation and/or other materials provided with the
+distribution.
+   * Neither the name of Google LLC nor the names of its
+contributors may be used to endorse or promote products derived from
+this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+"AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
+A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
+OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
+LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
+THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+```
+
 ## Unicode data
 
 The generated tables in `src/runtime/data/regexp-unicode-data.ts` and

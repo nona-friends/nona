@@ -572,6 +572,8 @@ startup. Each is available as `node:<name>` and `<name>`.
   `createHmac`, `hash`, `getHashes` and `timingSafeEqual`. `hkdf` and
   `hkdfSync` derive keys with HKDF (RFC 5869) and return an `ArrayBuffer`.
   [Secret keys](#secret-keys) work with HMAC and HKDF.
+  [Asymmetric keys](#asymmetric-keys) support JSON Web Key (JWK)
+  import, export and public key derivation.
   `X509Certificate` provides a focused subset of
   [Node's certificate inspection API](https://nodejs.org/api/crypto.html#class-x509certificate):
   construction from PEM strings or PEM/DER `Buffer`, `TypedArray` and `DataView`
@@ -600,8 +602,8 @@ startup. Each is available as `node:<name>` and `<name>`.
   Other `X509Certificate` methods are not provided. The
   [oracle regressions](../tests/crypto-x509.test.ts) cover this subset and
   compilation on targets without networking.
-  Ciphers, asymmetric keys, signatures, JWK import, other key derivation
-  functions and `crypto.subtle` are not provided. The global
+  Ciphers, signatures, other key derivation functions and `crypto.subtle`
+  are not provided. The global
   `crypto` is `webcrypto` (`getRandomValues` and `randomUUID`); a program
   that names `crypto` links `node:crypto`, which is evaluated on first access.
 - `node:querystring`: `parse`/`decode`, `stringify`/`encode`, `escape`,
@@ -673,6 +675,78 @@ through named and default imports and CommonJS, under both `crypto` and
   key bytes and HMAC pads in weak maps, outside object inspection. Garbage
   collection reclaims them without a guarantee of immediate erasure.
   See the [key tests](../tests/crypto-keys.test.ts).
+
+### Asymmetric keys
+
+All native targets expose `createPrivateKey` and `createPublicKey` through
+the same imports as [secret keys](#secret-keys). Supply an object containing
+the JWK and `format: "jwk"`. To share just the public key, derive a separate
+`KeyObject` before exporting it.
+
+```js
+import { createPrivateKey, createPublicKey } from "node:crypto";
+
+function publicJwk(privateJwk) {
+    const key = createPrivateKey({ key: privateJwk, format: "jwk" });
+    return createPublicKey(key).export({ format: "jwk" });
+}
+```
+
+| JWK family | Required public fields                | Additional private fields       | `asymmetricKeyType` and `asymmetricKeyDetails`                  |
+| ---------- | ------------------------------------- | ------------------------------- | --------------------------------------------------------------- |
+| `RSA`      | `n`, `e`                              | `d`, `p`, `q`, `dp`, `dq`, `qi` | `rsa`, with `modulusLength` in bits and BigInt `publicExponent` |
+| `EC`       | `crv: "P-256"` or `"P-384"`, `x`, `y` | `d`                             | `ec`, with `namedCurve` equal to `prime256v1` or `secp384r1`    |
+| `OKP`      | `crv: "Ed25519"`, `x`                 | `d` (32-byte seed)              | `ed25519`, with an empty details object                         |
+
+The `kty` member selects the family. `createPublicKey` accepts public or
+private JWK input, a private `KeyObject`, or `{ key: privateKeyObject }`.
+It rejects public and secret `KeyObject` inputs. `createPrivateKey` requires
+a complete private JWK. Asymmetric keys cannot be used as HMAC or HKDF keys.
+
+The factories copy decoded components into module-private records in a weak
+map. A public key retains only the validated public components and metadata.
+Derivation and `equals` consult those records directly, even when the caller
+replaces `export` or shadows `type`. Equality requires the same key type
+(`private` or `public`), algorithm and public parameters. Each read of
+`asymmetricKeyDetails` and each JWK export returns a fresh object.
+**Exporting a private key reveals all its private components.** The garbage
+collector reclaims key data without guaranteeing immediate erasure.
+
+Nona applies stricter input checks than
+[Node.js 26.9.0](https://nodejs.org/download/release/v26.9.0/docs/api/crypto.html#class-keyobject)
+in the following cases.
+
+- Use canonical unpadded base64url. RSA integers use minimal unsigned
+  big-endian encodings. The modulus must be odd and 512 to 16,384 bits long.
+  The public exponent must be odd and between 3 and 2,147,483,647. Nona
+  checks the product, private exponent, CRT values and factor separation for
+  two-prime private keys. It does not test primality or assess key strength.
+- EC coordinates and scalars occupy exactly 32 or 48 bytes. Nona validates
+  points and scalar ranges. Ed25519 requires a canonical 32-byte encoding
+  of a nonidentity point in the prime-order subgroup. Both families require
+  the supplied public key to match the one computed from the private input.
+  Nona also checks private fields when importing a JWK for public use.
+- Nona rejects mixed families, partial private keys, unsupported curves and
+  extra factory or export options. An optional `alg` must match the key.
+  RSA accepts `RS` or `PS` with 256, 384 or 512, `RSA1_5`, `RSA-OAEP` and
+  its `-256`, `-384` and `-512` variants. EC accepts `ES256` for P-256,
+  `ES384` for P-384 and `ECDH-ES` with or without AES key wrap. Ed25519
+  accepts `EdDSA` or `Ed25519`. Nona discards metadata including `kid`,
+  `alg`, `use` and `key_ops`. Applications must enforce usage policy separately.
+
+Only JWK encoding is available for these keys. PEM, DER, encrypted keys,
+raw formats and key pair generation are unsupported.
+
+The generated JavaScript sources use the RSA validation subset of Go 1.24.6
+(BSD-3-Clause) and point operations from `@noble/curves` 1.6.0 (MIT).
+Nona shares the field arithmetic with TLS and supplies SHA-512 directly.
+This keeps the key modules independent of the TLS client, external libraries
+and helper processes. The port runs in variable time. See the
+[upstream reviews, adaptations and licenses](../THIRD_PARTY_NOTICES.md#asymmetric-key-import)
+and the [native Node comparison tests](../tests/crypto-keys-jwk.test.ts) using
+[RFC 7517 A.2](https://www.rfc-editor.org/rfc/rfc7517#appendix-A.2),
+[RFC 6979 A.2.6](https://www.rfc-editor.org/rfc/rfc6979#appendix-A.2.6)
+and [RFC 8037 A.1](https://www.rfc-editor.org/rfc/rfc8037#appendix-A.1).
 
 ## Child processes
 
