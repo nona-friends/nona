@@ -15,6 +15,24 @@ for(const count of [63,64,65]){
     for(let n=0;n<3;n++){const o={};for(let i=0;i<count;i++)o['key'+i]=i+n;objects.push(o)}
     console.log(serialize(objects));
 }
+// Beyond the plan limit only the key order is fixed. Read the current value
+// after a same-shape store, and honor a later transition to a dictionary.
+{
+    const calls=[];
+    const wide={head:{toJSON(){calls.push('head');wide.k61=900;return 1}}};
+    for(let i=1;i<=64;i++)wide['k'+i]=i;
+    wide.k62={toJSON(){
+        calls.push('mutate');delete wide.k63;wide.extra=42;
+        Object.defineProperty(wide,'k64',{enumerable:true,get(){calls.push('last');return 901}});
+        return undefined;
+    }};
+    console.log(serialize(wide),calls.join('|'));
+    const listed={};
+    for(let i=0;i<65;i++)listed['k'+i]=i;
+    console.log(serialize(listed,['k64','k0','k32']));
+    listed[7]=100;
+    console.log(serialize(listed));
+}
 const keys=['quote"slash\\\n\u0001','é','ключ','中','😀','\ud800','\udc00','long'.repeat(900)];
 const special=[];
 for(let n=0;n<3;n++){const o={};for(let i=0;i<keys.length;i++)o[keys[i]]=i;special.push(o)}

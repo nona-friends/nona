@@ -16,6 +16,28 @@ keys always use UTF-8. The builder passes its current mode after any promotion
 from Latin-1, and the standalone path reloads the rooted input after allocation.
 This reduces code duplication without changing admission or the size limits.
 
+## Wide objects
+
+The [comparison at 980aea99](https://github.com/nona-friends/nona/actions/runs/52091028265/artifacts/17968139040)
+used 14c5e580 as its base. It predates the wide-object change below. For
+1,000 objects with 65 keys, UTF-8 serialization took 8.43% longer with
+first-use admission and 9.48% longer with admission disabled. Neither case
+built a plan. For 1,000 unique shapes, UTF-16 took 4.19% longer with
+first-use admission, including four builds with no hits. The long-key case
+took 52.22% less time in UTF-16 and 61.00% less in UTF-8.
+
+Above 64 keys the serializer still takes an `Object.keys` snapshot. For
+ordinary shaped objects without elements, the keys occur in slot order.
+The serializer now reads each value from the corresponding live slot while
+the original shape matches. It checks the shape again after user code runs.
+Deletion, accessor installation and other shape changes require a fresh
+lookup by name. Replacer lists can have a different order and never use
+this shortcut. The limits on key plans and stack snapshots stay unchanged.
+
+Repeat the hosted comparison on the new revision before judging the
+wide-object path. Check both encodings and all three admission policies.
+The unique-shape result requires separate evaluation.
+
 ## Earlier admission measurements
 
 The results below predate the shared writers. They compare admission policies
@@ -123,8 +145,8 @@ Reuse admission scans eight pointers, with a bounded cursor; no map or growing
 admission history exists. Observations older than eight distinct misses may be
 forgotten. Already admitted plans remain pinned until invocation cleanup under
 every policy. Admission stops when four plans exist. Oversized keys/plans and
-records above 64 properties use the existing fallback. The new selector does not
-change eligibility, property access or value conversion.
+records above 64 properties use uncached keys. The selector changes only
+admission. All policies share the same value reads and conversions.
 
 This budget is per invocation. Reentrant invocations own independent caches, so
 process-wide diagnostic peaks can exceed one invocation's budget. Existing

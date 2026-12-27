@@ -6,7 +6,8 @@
   including prequoted UTF-16 and UTF-8 property fragments. Preserve mutation,
   callback and omission behavior and release native plan storage on completion
   or exceptions. Keep diagnostic byte counts balanced when a callback
-  throws across realms. Share native string escaping routines with the key plans
+  throws across realms. Read wide objects in slot order while their original
+  shape still matches. Share native string escaping routines with the key plans
   to keep small programs within the existing executable size budget
   ([#732](https://github.com/nona-friends/nona/issues/732)).
 
