@@ -1,5 +1,6 @@
 import type { NamedFragment, UnwindFunction } from "./machine/model.js";
 import { constructorDiagnosticData } from "../runtime/constructor-diagnostics.js";
+import { memoryDiagnosticFields } from "../runtime/memory-diagnostics.js";
 
 /**
  * Agent-wide state shared by every realm: the heap, GC and exception/generator
@@ -68,6 +69,9 @@ const sharedData = new Set([
     // Any realm can mark an instance first in the shared GC epoch. Its
     // hook must see the active histogram and update the same counters.
     ...constructorDiagnosticData,
+    // A throwing callback may unwind another realm's builder and key plans
+    // via rt.cleanupHead. Charge and release against the same counters.
+    ...memoryDiagnosticFields.map((name) => "rt.memdiag." + name),
     // A tail call prepared by one realm's code is dispatched by whichever
     // realm's rt.invoke called it, and the collector marks the staging area.
     "rt.tailStaging",

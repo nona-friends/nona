@@ -54,6 +54,58 @@ diagnosticTest(
     },
 );
 
+diagnosticTest(
+    "JSON key plan cleanup shares accounting across realms on throw",
+    () => {
+        const counter = (name: (typeof fields)[number]) => {
+            const i = fields.indexOf(name) * 2;
+            assert.ok(i >= 0);
+            return `(out[${i}] + out[${i + 1}] * 4294967296)`;
+        };
+        const plan = counter("jsonPlanCurrent");
+        const retained = counter("jsonPlanRetainedCurrent");
+        const builder = counter("builderCurrent");
+        const previous = process.env.NONA_MEMORY_DIAGNOSTICS;
+        configureDiagnostics();
+        try {
+            const source = `
+                const other = __nonaCreateRealm();
+                const out = new Uint32Array(${fields.length * 2});
+                const snap = globalThis.__nonaMemoryDiagnostic;
+                const rows = [];
+                for (let i = 0; i < 12; i++) rows.push({a:i,b:"str"+i});
+                const marker = { toJSON() {
+                    snap(out, 0);
+                    console.log(${plan} > 0, ${retained} > 0, ${builder} > 0);
+                    throw 42;
+                }};
+                function released() {
+                    snap(out, 0);
+                    console.log(${plan}, ${retained}, ${builder});
+                }
+                snap(out, 1);
+                try { other.JSON.stringify([rows, marker]); }
+                catch (e) { console.log("caught", e); }
+                released();
+                console.log(other.JSON.stringify(rows) === JSON.stringify(rows));
+                released();
+            `;
+            for (const gcStress of [false, true]) {
+                const run = runOnHost(source, { gcStress, realms: 1 });
+                assert.equal(run.status, 0, run.stderr);
+                assert.equal(
+                    run.stdout,
+                    "true true true\ncaught 42\n0 0 0\ntrue\n0 0 0\n",
+                );
+            }
+        } finally {
+            if (previous === undefined)
+                delete process.env.NONA_MEMORY_DIAGNOSTICS;
+            else process.env.NONA_MEMORY_DIAGNOSTICS = previous;
+        }
+    },
+);
+
 for (const [growth, reservation] of jsonBufferStrategies)
     diagnosticTest(
         `JSON key plan bounds and cleanup ${growth}/${reservation} survive GC and reentry`,

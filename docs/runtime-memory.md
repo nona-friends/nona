@@ -231,7 +231,11 @@ cleanup boundary and preserves the outer cache. Private diagnostic builds expose
 `jsonPlanBuilds`, `jsonPlanHits`, `jsonPlanCurrent` and `jsonPlanPeak` (requested
 native plan payload bytes; the last two exclude stack control). They are subsets
 of native allocation accounting, not additional memory totals. Phase reset
-clears builds/hits/peak while retaining the current live byte count. The
+clears builds/hits/peak while retaining the current live byte count.
+All realms share the memory counters with the heap and cleanup stack. If
+a callback throws across realms, the unwinder debits the same builder and
+key plan counters that the serializer charged. This applies to diagnostic
+builds only. The
 [JSON memory tests](../tests/json-memory.test.ts) verify reuse, entry and byte
 bounds under unique-shape streams, explicit collection between uses, Latin-1
 promotion and cleanup after recursive/caught exceptions. Admission-policy and
