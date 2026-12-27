@@ -1,4 +1,5 @@
 import type { ReadCacheOptions } from "./read-cache-layout.js";
+import { maxInlineCapacity, maxShapes } from "../shape-limits.js";
 import {
     createAssembler,
     currentNativeTarget,
@@ -35,6 +36,25 @@ export function memoryDiagnosticsEnabled(): boolean {
     return true;
 }
 /** Compiler-side experiment switches; no process environment lookup in native code. */
+export function constructorCapacityOptions() {
+    const env = globalThis.process?.env;
+    const policy = env?.NONA_CONSTRUCTOR_CAPACITY ?? "current";
+    const limit = env?.NONA_CONSTRUCTOR_SHAPE_LIMIT;
+    if (policy === "current" && limit === undefined)
+        return { policy, shapeLimit: maxShapes };
+    // Reserve a root for every possible literal capacity even at exhaustion.
+    const ceiling = maxShapes - (maxInlineCapacity + 1);
+    const shapeLimit = Number(limit ?? ceiling);
+    if (
+        policy !== "repeated" ||
+        !Number.isInteger(shapeLimit) ||
+        shapeLimit < 1 ||
+        shapeLimit > ceiling
+    )
+        throw new Error("Invalid constructor capacity experiment options");
+    return { policy, shapeLimit };
+}
+
 export function jsonBufferOptions() {
     const env = globalThis.process?.env;
     const growth = env?.NONA_JSON_BUFFER ?? "contiguous";
@@ -75,6 +95,7 @@ export class RuntimeBuilder {
     }
     /** Private benchmark build; absent from production machine code. */
     memoryDiagnostics = memoryDiagnosticsEnabled();
+    constructorCapacity = constructorCapacityOptions();
     private assembler(name: string): Assembler {
         const a = createAssembler(name);
         this.profileAssembler(a, name);
