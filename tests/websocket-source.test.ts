@@ -708,6 +708,69 @@ test("backpressure gates data on drain independently of callbacks and coalesces 
     }
 });
 
+const pingBurst = "890141" + "8900".repeat(1022) + "890142";
+
+test("a full send queue behind a Blob allows one outstanding Pong and coalesces later Pings", async () => {
+    const b = boundary();
+    const { ws, request, events } = b.start();
+    const socket = request.upgrade();
+    const read = delayedRead();
+    const blob = new b.Blob(["x"]);
+    blob.arrayBuffer = () => read.promise;
+    ws.send(blob);
+    for (let i = 1; i < 1024; i++) ws.send("");
+    socket.data(pingBurst);
+    assert.equal(socket.frames.length, 1);
+    assert.deepEqual(socket.frames[0], [138, "41"]);
+    assert.equal(ws.bufferedAmount, 1);
+
+    // The pending Pong must not hold up data on a writable socket.
+    read.resolve(b.Buffer.from("x").buffer);
+    await tick();
+    assert.equal(socket.frames.length, 1025);
+    assert.deepEqual(socket.frames[1], [130, "78"]);
+    socket.callbacks[0]!();
+    assert.equal(socket.frames.length, 1026);
+    assert.deepEqual(socket.frames.at(-1), [138, "42"]);
+    assert.equal(ws.bufferedAmount, 1);
+    for (const callback of socket.callbacks.slice(1)) callback();
+    assert.equal(ws.bufferedAmount, 0);
+    assert.equal(b.timers.size, 0);
+    socket.data("880203e8");
+    socket.callbacks.at(-1)!();
+    socket.emit("close");
+    released(socket, b);
+    assert.deepEqual(events, [opened, closed()]);
+});
+
+test("a burst of Pings cannot consume the first application send from onmessage", () => {
+    const b = boundary();
+    const { ws, request, events } = b.start();
+    const socket = request.upgrade();
+    ws.onmessage = (event) => {
+        events.push(["message", ws.bufferedAmount]);
+        ws.send(event.data);
+    };
+    socket.data(pingBurst + "810178");
+    assert.equal(ws.readyState, ws.OPEN);
+    assert.equal(ws.bufferedAmount, 1);
+    assert.deepEqual(socket.frames, [
+        [138, "41"],
+        [129, "78"],
+    ]);
+    // A peer Close discards the unsent Pong but awaits the submitted one.
+    socket.data("880203e8");
+    socket.callbacks[1]!();
+    socket.callbacks[2]!();
+    assert.equal(socket.ends, 0);
+    socket.callbacks[0]!();
+    assert.equal(socket.ends, 1);
+    assert.equal(socket.frames.length, 3);
+    socket.emit("close");
+    released(socket, b);
+    assert.deepEqual(events, [opened, ["message", 0], closed()]);
+});
+
 test("a local Close still permits masked Pongs until the peer closes", () => {
     const b = boundary();
     const { ws, request, events } = b.start();

@@ -243,6 +243,26 @@ test("network globals select only their own provider graph on supported targets"
         }
     }
 });
+test("WebSocket is discovered through a global alias exported by another module", () => {
+    for (const target of ["win32-x64", "linux-x64"] as const) {
+        const ir = compileModuleToIR(
+            'import {env} from "./env.mjs"; new env.WebSocket("ws://local/");',
+            "app.mjs",
+            {
+                resolve: (name) =>
+                    name === "./env.mjs" ? "/env.mjs" : undefined,
+                read: (path) =>
+                    path === "/env.mjs"
+                        ? "export const env = globalThis;"
+                        : undefined,
+            },
+            "",
+            target,
+        );
+        assert.ok(ir.scripts!.includes("nona:internal/websocket"), target);
+        assert.ok(ir.scripts!.includes("nona:internal/websocket-wire"), target);
+    }
+});
 test("scalar and constructor reads of unknown globals do not select builtin inventory", () => {
     for (const source of [
         'console.log(typeof globalThis[["Pro","xy"].join("")])',

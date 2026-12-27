@@ -140,6 +140,15 @@ test("script var WebSocket shares the lazy global with independent fetch access"
 test("shadowed network globals and unrelated programs do not link networking", () => {
     for (const [fileName, source] of [
         ["app.js", `console.log('hello');`],
+        ["app.js", "if (this) console.log(1);"],
+        [
+            "app.js",
+            `const g = globalThis;
+             while (g) break;
+             do { break; } while (this);
+             for (; globalThis;) break;
+             console.log(g ? 1 : 0);`,
+        ],
         [
             "app.js",
             `console.log(Object.hasOwn(globalThis, "Math"), Reflect.has(globalThis, "Math"));`,

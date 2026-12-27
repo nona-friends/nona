@@ -235,6 +235,7 @@ test("WebSocket and fetch discovery follows each binding and property independen
             "var WebSocket; typeof WebSocket",
             "import {Client as WebSocket} from './client.mjs'; new WebSocket(url)",
             "export function WebSocket() {} WebSocket()",
+            "export const {Math} = globalThis;",
         ])
             assert.deepEqual(
                 builtinModuleRequests(
@@ -277,6 +278,18 @@ test("WebSocket and fetch discovery follows each binding and property independen
             ["function f({Math} = globalThis) { return Math; }", []],
             ["function f(globalThis, {WebSocket} = globalThis) {}", []],
             ["function f(g = globalThis) { return g.Math; }", []],
+            [
+                "try { throw {} } catch ({g = globalThis}) { console.log(typeof g.WebSocket) }",
+                [ws],
+            ],
+            [
+                "const g = {}; try {} catch ({g = globalThis, h = g}) { h.fetch; } g.WebSocket;",
+                [fetch],
+            ],
+            [
+                "const g = {}; try { g.fetch; } catch ({g = globalThis}) { const globalThis = {}; g.WebSocket; } finally { g.fetch; }",
+                [ws],
+            ],
         ] as const)
             for (const module of [false, true])
                 assert.deepEqual(
@@ -286,6 +299,7 @@ test("WebSocket and fetch discovery follows each binding and property independen
                 );
         for (const source of [
             "globalThis[key]()",
+            "use(flag ? globalThis : {})",
             "const p = process; function local(p) { return p(1); } p[key]()",
             "function run(p = process) { var p; return p[key](); }",
             "const p = require('node:process'); const q = p; q.getBuiltinModule(key)",

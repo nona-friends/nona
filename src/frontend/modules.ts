@@ -222,7 +222,9 @@ export function builtinModuleRequests(
                 if (element?.init) defaultTargets.set(element.init, element.id);
         } else if (node.kind === "Try") {
             const clause = node as A.Try;
-            remember(clause.parameter, clause.handler ?? undefined);
+            // The parameter pattern and the handler share the catch binding.
+            // The handler's own block declarations are invisible to defaults.
+            remember(clause.parameter, clause);
         } else if (node.kind === "ClassExpression" || node.kind === "Class") {
             remember(
                 (node as A.ClassExpression).id,
@@ -243,6 +245,12 @@ export function builtinModuleRequests(
             if (
                 outer?.kind === "Switch" &&
                 (outer as A.Switch).discriminant === child
+            )
+                continue;
+            if (
+                outer?.kind === "Try" &&
+                (outer as A.Try).parameter !== child &&
+                (outer as A.Try).handler !== child
             )
                 continue;
             const binding = scopeBindings.get(outer)?.get(id.name);
@@ -685,6 +693,17 @@ export function builtinModuleRequests(
                 (networkGlobalProviders.has(id.name) && !bindingOf(id))
             )
                 selectGlobal(id.name);
+        } else if (node.kind === "Var" && parent?.kind === "Export") {
+            // An inline export has no separate identifier reference to visit.
+            // An importer can read arbitrary properties of the live binding.
+            for (const { id } of (node as A.Var).declarations)
+                for (const binding of boundNames(id))
+                    if (
+                        globalAliases.has(binding) ||
+                        processAliases.has(binding) ||
+                        getterAliases.has(binding)
+                    )
+                        computed = true;
         } else if (node.kind === "Binary") {
             const binary = node as A.Binary;
             if (binary.operator === "in" && globalObject(binary.right)) {
@@ -720,6 +739,7 @@ export function builtinModuleRequests(
             const scalar =
                 parent?.kind === "ExpressionStatement" ||
                 parent?.kind === "Unary" ||
+                (parent && "test" in parent && parent.test === node) ||
                 (parent?.kind === "Binary" &&
                     !["&&", "||", "??", ","].includes(
                         (parent as A.Binary).operator,

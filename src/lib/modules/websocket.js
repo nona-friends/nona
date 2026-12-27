@@ -9,7 +9,7 @@ const CLOSING = 2;
 const CLOSED = 3;
 const connections = new WeakMap();
 const token = /^[!#$%&'*+.^_\x60|~0-9A-Za-z-]+$/;
-// Bound outstanding messages independently of payload bytes (including empty
+// Bound application messages independently of payload bytes (including empty
 // messages). Both limits include writes already handed to the transport.
 const maxPending = 1024;
 const timeout = 30000;
@@ -172,11 +172,12 @@ class Connection {
         this.parser = null;
         this.timer = null;
         this.queue = [];
-        this.inFlight = 0;
+        this.dataInFlight = 0;
         this.dataWriteEnd = 0;
         this.blockedWrite = null;
         this.pumping = false;
-        this.pong = null;
+        this.pongInFlight = false;
+        this.pendingPong = null;
         this.closeFrame = null;
         this.closeSubmitted = false;
         this.closeWritten = false;
@@ -212,7 +213,7 @@ class Connection {
             // Later Pongs share the socket counter but cannot extend the wait.
             if (
                 !this.closeWritten &&
-                this.inFlight &&
+                this.dataInFlight &&
                 written < this.dataWriteEnd &&
                 this.socket.bytesWritten > written
             )
@@ -339,7 +340,7 @@ class Connection {
             // A peer close preempts unsent messages, including a pending Blob.
             for (const entry of this.queue) this.bufferedAmount -= entry.size;
             this.queue.length = 0;
-            this.pong = null;
+            this.pendingPong = null;
             if (!this.closeSubmitted)
                 this.closeFrame = wire.closePayload(
                     frame.code === 1005 ? undefined : frame.code,
@@ -347,8 +348,9 @@ class Connection {
             this.pump();
         } else if (frame.opcode === 9 && !this.peer) {
             // Even after a local Close, reply until the peer's Close arrives.
-            // While backpressured only the most recent ping needs a reply.
-            this.pong = frame.data;
+            // RFC 6455 §5.5.3 allows coalescing unanswered Pings. Keep only
+            // the latest payload while blocked or awaiting a Pong callback.
+            this.pendingPong = frame.data;
             this.pump();
         } else if (frame.opcode !== 10 && this.readyState === OPEN) {
             const data =
@@ -393,7 +395,7 @@ class Connection {
             !Number.isSafeInteger(size) ||
             size < 0 ||
             size > wire.MAX_MESSAGE_BYTES - this.bufferedAmount ||
-            this.queue.length + this.inFlight >= maxPending
+            this.queue.length + this.dataInFlight >= maxPending
         ) {
             this.finish(false);
             return;
@@ -431,7 +433,8 @@ class Connection {
         }
     }
     write(kind, frame, size = 0) {
-        this.inFlight++;
+        if (kind === "data") this.dataInFlight++;
+        else if (kind === "pong") this.pongInFlight = true;
         this.blockedWrite = kind;
         let called = false;
         const accepted = this.socket.write(frame, (error) => {
@@ -441,8 +444,10 @@ class Connection {
                 this.finish(false);
                 return;
             }
-            this.inFlight--;
-            if (kind === "data") this.bufferedAmount -= size;
+            if (kind === "data") {
+                this.dataInFlight--;
+                this.bufferedAmount -= size;
+            } else if (kind === "pong") this.pongInFlight = false;
             else if (kind === "close") {
                 // Give the peer a full handshake interval after the write,
                 // independent of how long earlier sends took to drain.
@@ -464,14 +469,10 @@ class Connection {
         if (this.pumping || !this.socket || this.ending) return;
         this.pumping = true;
         try {
-            while (
-                this.socket &&
-                !this.blockedWrite &&
-                this.inFlight < maxPending
-            ) {
-                if (this.pong !== null) {
-                    const pong = this.pong;
-                    this.pong = null;
+            while (this.socket && !this.blockedWrite) {
+                if (this.pendingPong !== null && !this.pongInFlight) {
+                    const pong = this.pendingPong;
+                    this.pendingPong = null;
                     this.write("pong", wire.encodeFrame(10, pong));
                     continue;
                 }
@@ -491,12 +492,13 @@ class Connection {
                 } else break;
             }
             if (!this.socket) return;
-            if (this.peer && this.closeWritten && this.inFlight === 0) {
+            const writing = this.dataInFlight > 0 || this.pongInFlight;
+            if (this.peer && this.closeWritten && !writing) {
                 this.ending = true;
                 this.socket.end();
             } else if (
                 this.readyState === OPEN &&
-                !this.inFlight &&
+                !writing &&
                 !this.queue.length &&
                 !this.blockedWrite
             )
@@ -535,8 +537,9 @@ class Connection {
         this.parser = null;
         this.queue.length = 0;
         this.bufferedAmount = 0;
-        this.inFlight = 0;
-        this.pong = null;
+        this.dataInFlight = 0;
+        this.pongInFlight = false;
+        this.pendingPong = null;
         this.closeFrame = null;
         if (this.request) this.releaseRequest(true);
         const socket = this.socket;

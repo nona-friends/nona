@@ -163,7 +163,10 @@ at ordinary functions and does not apply to module-level `this`.
 In CommonJS, the loader supplies `global` as an alias of `globalThis` unless
 the file declares its own `global`. Inner bindings still shadow the alias.
 The compiler also follows assignments such as `g ??= globalThis`,
-`g ||= globalThis` and `g &&= globalThis`.
+`g ||= globalThis` and `g &&= globalThis`. A catch parameter default such as
+`catch ({g = globalThis})` makes the same alias available to later defaults
+and the handler. Testing the global object as a condition, as in `if (this)`
+or `globalThis ? 1 : 0`, selects no networking provider.
 
 The compiler follows immutable string keys by lexical binding, even when a
 function appears before the outer constant it uses. If it cannot resolve the
@@ -180,9 +183,12 @@ WebSocket provider. Property checks such as
 Checking `Math` with `Object.hasOwn` or `Reflect.has` selects neither networking
 provider. The provider evaluates on first read. Lexical declarations
 can shadow the global, and a script's top-level `var WebSocket` shares the
-global property. Computed global calls with unknown keys may select the
-builtin inventory. Under selective linking, programs that use no networking
-omit the network runtime. Fetch and WebSocket have independent lazy accessors.
+global property. Computed global calls with unknown keys and exported aliases
+such as `export const env = globalThis` can expose arbitrary properties.
+The compiler conservatively includes the builtin inventory and both networking
+providers in those cases. With selective linking, programs without networking
+references or such escapes omit the network runtime. Fetch and WebSocket have
+independent lazy accessors.
 The linker supplies the provider and wire codec as private module records.
 `process.getBuiltinModule` only exposes public builtins.
 
@@ -231,14 +237,16 @@ The linker supplies the provider and wire codec as private module records.
   UTF-8 bytes for strings and writes awaiting transport callbacks. Callbacks
   release bytes when the local write completes. A backpressured write also
   blocks further writes until `drain`. The send budget is **16 MiB total and
-  1,024 pending entries per connection**, including empty messages. Exceeding
-  either budget fails the connection. Framing and transport overhead are
-  outside the payload budget.
+  1,024 pending application messages per connection**, including empty
+  messages. Exceeding either budget fails the connection. Control frames,
+  framing and transport overhead are outside these budgets.
 - A received message is bounded to **16 MiB and 4,096 data frames**, counting
   even empty fragments. Control frames may interleave with fragments. The
   client answers pings until it receives the peer's close frame, even after
-  sending its own close frame. It retains at most the latest unsent pong
-  while writes are blocked. Invalid framing or UTF-8 fails the connection.
+  sending its own close frame. At most one pong can await a write callback.
+  While that write is outstanding or the socket is blocked, the client keeps
+  only the latest ping payload for the next pong. Invalid framing or UTF-8
+  fails the connection.
 - `close([code[, reason]])` accepts an omitted code, `1000` or `3000` through
   `4999`. The reason can occupy at most 123 UTF-8 bytes. Providing a nonempty
   reason with the code omitted sends `1000`. A local close changes
