@@ -289,7 +289,7 @@ close 3 1000 "ok" true
 const timers = `function timers() {
   return process.getActiveResourcesInfo().filter(name => name === 'Timeout').length;
 }`;
-test("WebSocket: slow reader drains in order and exceeding the native byte budget releases the queue", async (t) => {
+test("WebSocket: slow reader drains in order, gets a Pong after Close and releases the queue on overflow", async (t) => {
     const source = program(
         timers +
             String.raw`
@@ -348,7 +348,7 @@ closed 1006 false 0 0
     );
     assert.deepEqual(stats.upgrades, ["/slow", "/overflow"]);
     assert.ok(stats.pauses > 1);
-    assert.equal(stats.frames, 5);
+    assert.equal(stats.frames, 6);
     assert.equal(stats.closes, 1);
     t.diagnostic(JSON.stringify({ trace: native.stdout, stats }));
 });

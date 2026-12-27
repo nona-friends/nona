@@ -30,6 +30,7 @@ class Socket extends EventEmitter {
     destroys = 0;
     ends = 0;
     bytesWritten = 0;
+    writableLength = 0;
     paused = false;
     writable = true;
     synchronous = false;
@@ -60,9 +61,15 @@ class Socket extends EventEmitter {
         for (let i = 0; i < size; i++)
             payload[i] = payload[i]! ^ data[header + (i % 4)]!;
         this.frames.push([data[0]!, payload.toString("hex")]);
+        this.writableLength += data.length;
+        if (this.writable) this.flush();
         this.callbacks.push(callback);
         if (this.synchronous) callback();
         return this.writable;
+    }
+    flush(size = this.writableLength) {
+        this.writableLength -= size;
+        this.bytesWritten += size;
     }
     data(hex: string) {
         this.emit("data", bytes(hex));
@@ -701,6 +708,100 @@ test("backpressure gates data on drain independently of callbacks and coalesces 
     }
 });
 
+test("a local Close still permits masked Pongs until the peer closes", () => {
+    const b = boundary();
+    const { ws, request, events } = b.start();
+    const socket = request.upgrade();
+    socket.writable = false;
+    ws.close(1000);
+    socket.callbacks[0]!();
+    const deadline = b.timer();
+    ws.send("ignored");
+    socket.data("890141890200ff");
+    assert.deepEqual(socket.frames, [[136, "03e8"]]);
+    socket.writable = true;
+    socket.emit("drain");
+    assert.deepEqual(socket.frames, [
+        [136, "03e8"],
+        [138, "00ff"],
+    ]);
+    assert.equal(ws.bufferedAmount, 0);
+    assert.equal(b.timer(), deadline);
+    socket.data("880203e88900");
+    assert.equal(socket.ends, 0);
+    socket.callbacks[1]!();
+    assert.equal(socket.frames.length, 2);
+    assert.equal(socket.ends, 1);
+    socket.emit("close");
+    released(socket, b);
+    assert.deepEqual(events, [opened, closed()]);
+});
+
+test("Pong callbacks, drains and wire bytes cannot extend a stalled Blob read or data callback", () => {
+    const b = boundary();
+    for (const stall of ["Blob", "Blob with backpressure", "callback"]) {
+        const { ws, request, events } = b.start();
+        const socket = request.upgrade();
+        if (stall === "callback") {
+            // All bytes have left the transport, but the callback is missing.
+            ws.send("pending");
+        } else {
+            const blob = new b.Blob(["x"]);
+            blob.arrayBuffer = () => new Promise(() => {});
+            ws.send(blob);
+            ws.send("queued");
+        }
+        const expire = b.timer();
+        socket.writable = stall !== "Blob with backpressure";
+        for (let i = 0; i < 3; i++) {
+            socket.data("890141");
+            assert.deepEqual(socket.frames.at(-1), [138, "41"]);
+            socket.flush();
+            socket.callbacks.at(-1)!();
+            if (!socket.writable) socket.emit("drain");
+        }
+        // Include an in-flight control write when sampling bytesWritten.
+        socket.data("8900");
+        socket.flush();
+        assert.equal(ws.bufferedAmount, 7);
+        expire();
+        assert.equal(ws.readyState, ws.CLOSED, stall);
+        released(socket, b);
+        assert.equal(ws.bufferedAmount, 0);
+        assert.deepEqual(events, [opened, ...failed]);
+    }
+});
+
+test("queued sends retain a write deadline and the completed Close gets a full handshake deadline", () => {
+    const b = boundary();
+    const { ws, request, events } = b.start();
+    const socket = request.upgrade();
+    socket.writable = false;
+    ws.send("a");
+    ws.send("b");
+    ws.close(1000);
+    const first = b.timer();
+    socket.callbacks[0]!();
+    first();
+    assert.equal(ws.readyState, ws.CLOSING);
+    socket.writable = true;
+    socket.emit("drain");
+    socket.callbacks[1]!();
+    const writingClose = b.timer();
+    assert.deepEqual(socket.frames.at(-1), [136, "03e8"]);
+    socket.callbacks[2]!();
+    writingClose();
+    assert.equal(ws.readyState, ws.CLOSING);
+    const handshake = b.timer();
+    socket.data("8900");
+    socket.callbacks[3]!();
+    assert.equal(b.timer(), handshake);
+    socket.data("880203e8");
+    socket.emit("close");
+    released(socket, b);
+    assert.deepEqual(events, [opened, closed()]);
+});
+
 test("a single frame can make partial TCP writes across multiple 30 s deadlines without drain", () => {
     const b = boundary();
     for (const stall of [false, true]) {
@@ -712,8 +813,7 @@ test("a single frame can make partial TCP writes across multiple 30 s deadlines 
         for (let period = 0; period < 2; period++) {
             // A 1 KiB/s reader has not finished the frame after a minute.
             const expire = b.timer();
-            for (let second = 0; second < 30; second++)
-                socket.bytesWritten += 1024;
+            for (let second = 0; second < 30; second++) socket.flush(1024);
             expire();
             assert.equal(ws.readyState, ws.OPEN);
             assert.equal(ws.bufferedAmount, 65536);
@@ -723,6 +823,7 @@ test("a single frame can make partial TCP writes across multiple 30 s deadlines 
             b.timer()();
             assert.deepEqual(events, [opened, ...failed]);
         } else {
+            socket.flush();
             socket.callbacks[0]!();
             socket.writable = true;
             socket.emit("drain");

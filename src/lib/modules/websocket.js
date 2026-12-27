@@ -173,11 +173,13 @@ class Connection {
         this.timer = null;
         this.queue = [];
         this.inFlight = 0;
-        this.blocked = false;
+        this.dataWriteEnd = 0;
+        this.blockedWrite = null;
         this.pumping = false;
         this.pong = null;
         this.closeFrame = null;
-        this.closeSent = false;
+        this.closeSubmitted = false;
+        this.closeWritten = false;
         this.peer = null;
         this.ending = false;
         this.onFailure = () => this.finish(false);
@@ -187,9 +189,10 @@ class Connection {
         };
         this.onData = (bytes) => this.receive(bytes);
         this.onDrain = () => {
-            if (!this.blocked) return;
-            this.blocked = false;
-            this.pump(true);
+            const kind = this.blockedWrite;
+            if (!kind) return;
+            this.blockedWrite = null;
+            this.pump(kind === "data");
         };
         this.onEnd = () => {
             if (!this.peer) this.finish(false);
@@ -205,9 +208,14 @@ class Connection {
         const written = this.socket?.bytesWritten;
         const timer = setTimeout(() => {
             if (this.timer !== timer) return;
-            // TCP and TLS count partial sends before the frame callback or
-            // drain. Only an outstanding write can extend this deadline.
-            if (this.inFlight && this.socket.bytesWritten > written)
+            // Count partial sends only up to the last application frame.
+            // Later Pongs share the socket counter but cannot extend the wait.
+            if (
+                !this.closeWritten &&
+                this.inFlight &&
+                written < this.dataWriteEnd &&
+                this.socket.bytesWritten > written
+            )
                 this.armTimer();
             else this.finish(false);
         }, timeout);
@@ -313,7 +321,7 @@ class Connection {
         } catch (error) {
             // Signal a wire error when possible, without waiting for a peer
             // that can no longer complete a valid handshake.
-            if (error.closeCode && !this.blocked && !this.closeSent) {
+            if (error.closeCode && !this.blockedWrite && !this.closeSubmitted) {
                 try {
                     this.socket.write(
                         wire.encodeFrame(8, wire.closePayload(error.closeCode)),
@@ -327,22 +335,21 @@ class Connection {
     frame(frame) {
         if (frame.opcode === 8) {
             this.peer = frame;
-            this.beginClose();
+            this.readyState = CLOSING;
             // A peer close preempts unsent messages, including a pending Blob.
             for (const entry of this.queue) this.bufferedAmount -= entry.size;
             this.queue.length = 0;
             this.pong = null;
-            if (!this.closeSent)
+            if (!this.closeSubmitted)
                 this.closeFrame = wire.closePayload(
                     frame.code === 1005 ? undefined : frame.code,
                 );
             this.pump();
-        } else if (frame.opcode === 9) {
+        } else if (frame.opcode === 9 && !this.peer) {
+            // Even after a local Close, reply until the peer's Close arrives.
             // While backpressured only the most recent ping needs a reply.
-            if (!this.closeSent) {
-                this.pong = frame.data;
-                this.pump();
-            }
+            this.pong = frame.data;
+            this.pump();
         } else if (frame.opcode !== 10 && this.readyState === OPEN) {
             const data =
                 frame.opcode === 1
@@ -423,9 +430,9 @@ class Connection {
             if (this.queue[0] === entry) this.finish(false);
         }
     }
-    write(frame, size) {
+    write(kind, frame, size = 0) {
         this.inFlight++;
-        this.blocked = true;
+        this.blockedWrite = kind;
         let called = false;
         const accepted = this.socket.write(frame, (error) => {
             if (called || !this.socket) return;
@@ -435,60 +442,75 @@ class Connection {
                 return;
             }
             this.inFlight--;
-            this.bufferedAmount -= size;
-            this.pump(true);
+            if (kind === "data") this.bufferedAmount -= size;
+            else if (kind === "close") {
+                // Give the peer a full handshake interval after the write,
+                // independent of how long earlier sends took to drain.
+                this.closeWritten = true;
+                this.armTimer();
+            }
+            this.pump(kind === "data");
         });
+        // TCP and upgraded TLS expose the bytes sent and still queued on
+        // the same FIFO transport, including TLS record overhead.
+        if (kind === "data" && this.socket)
+            this.dataWriteEnd =
+                this.socket.bytesWritten + this.socket.writableLength;
         // A callback releases bytes. Only drain reopens a blocked writer,
         // regardless of which of the two notifications arrives first.
-        if (accepted) this.blocked = false;
+        if (accepted) this.blockedWrite = null;
     }
-    pump(progress = false) {
+    pump(dataProgress = false) {
         if (this.pumping || !this.socket || this.ending) return;
         this.pumping = true;
         try {
             while (
                 this.socket &&
-                !this.blocked &&
-                !this.closeSent &&
+                !this.blockedWrite &&
                 this.inFlight < maxPending
             ) {
                 if (this.pong !== null) {
                     const pong = this.pong;
                     this.pong = null;
-                    this.write(wire.encodeFrame(10, pong), 0);
-                } else if (this.queue.length) {
+                    this.write("pong", wire.encodeFrame(10, pong));
+                    continue;
+                }
+                if (this.closeSubmitted) break;
+                if (this.queue.length) {
                     const entry = this.queue[0];
                     if (!entry.frame) {
                         if (entry.blob) this.readBlob(entry);
                         break;
                     }
                     this.queue.shift();
-                    this.write(entry.frame, entry.size);
+                    this.write("data", entry.frame, entry.size);
                 } else if (this.closeFrame !== null) {
-                    this.closeSent = true;
-                    this.write(wire.encodeFrame(8, this.closeFrame), 0);
+                    this.closeSubmitted = true;
+                    this.write("close", wire.encodeFrame(8, this.closeFrame));
                     this.closeFrame = null;
                 } else break;
             }
             if (!this.socket) return;
-            if (this.peer && this.closeSent && this.inFlight === 0) {
+            if (this.peer && this.closeWritten && this.inFlight === 0) {
                 this.ending = true;
                 this.socket.end();
-            } else if (this.readyState === OPEN) {
-                if (!this.inFlight && !this.queue.length && !this.blocked)
-                    this.clearTimer();
-                else if (progress || this.timer === null) this.armTimer();
-            }
+            } else if (
+                this.readyState === OPEN &&
+                !this.inFlight &&
+                !this.queue.length &&
+                !this.blockedWrite
+            )
+                this.clearTimer();
+            else if (
+                !this.closeWritten &&
+                (dataProgress || this.timer === null)
+            )
+                this.armTimer();
         } catch {
             this.finish(false);
         } finally {
             this.pumping = false;
         }
-    }
-    beginClose() {
-        if (this.readyState === CLOSING) return;
-        this.readyState = CLOSING;
-        this.armTimer();
     }
     close(code, reason) {
         if (this.readyState === CONNECTING) {
@@ -497,7 +519,7 @@ class Connection {
             // exposes CLOSING on return. Keep the actual lifecycle terminal.
             this.cancelledSetup = true;
         } else if (this.readyState === OPEN) {
-            this.beginClose();
+            this.readyState = CLOSING;
             this.closeFrame = wire.closePayload(
                 code === undefined && reason ? 1000 : code,
                 reason,

@@ -158,14 +158,20 @@ function slow(socket) {
     socket.on("data", pause);
     socket.on("close", () => clearTimeout(timer));
     let received = 0;
+    let closing = false;
     readFrames(socket, (opcode, data) => {
         if (received < 4) {
             assert.equal(opcode, 2);
             assert.ok(data.equals(Buffer.alloc(65536, ++received)));
             if (received === 4) socket.write(frame(1, "drained"));
-        } else {
+        } else if (!closing) {
             assert.deepEqual([opcode, data], [8, Buffer.from([3, 232])]);
-            socket.end(frame(8, data));
+            // Withhold the peer Close until the client answers our Ping.
+            closing = true;
+            socket.write(frame(9, [0, 255]));
+        } else {
+            assert.deepEqual([opcode, data], [10, Buffer.from([0, 255])]);
+            socket.end(frame(8, [3, 232]));
         }
     });
 }

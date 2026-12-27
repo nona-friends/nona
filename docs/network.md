@@ -158,8 +158,11 @@ is the compatibility reference.
 The compiler selects the private provider for recognized global references,
 including `typeof WebSocket`, `globalThis.WebSocket` and computed keys known
 at compile time. It follows immutable string keys by lexical binding, even
-when a function appears before the outer constant it uses. Property checks
-such as `globalThis.hasOwnProperty("WebSocket")` select the named provider.
+when a function appears before the outer constant it uses. Parameter defaults
+can alias or destructure the global object. For example,
+`function connect({WebSocket: Client} = globalThis) {}` selects only the
+WebSocket provider. Property checks such as
+`globalThis.hasOwnProperty("WebSocket")` select the named provider.
 Checking `Math` with `Object.hasOwn` or `Reflect.has` selects neither networking
 provider. The provider evaluates on first read. Lexical declarations
 can shadow the global, and a script's top-level `var WebSocket` shares the
@@ -217,8 +220,9 @@ The linker supplies the provider and wire codec as private module records.
   outside the payload budget.
 - A received message is bounded to **16 MiB and 4,096 data frames**, counting
   even empty fragments. Control frames may interleave with fragments. The
-  client answers pings automatically and retains at most the latest unsent
-  pong while writes are blocked. Invalid framing or UTF-8 fails the connection.
+  client answers pings until it receives the peer's close frame, even after
+  sending its own close frame. It retains at most the latest unsent pong
+  while writes are blocked. Invalid framing or UTF-8 fails the connection.
 - `close([code[, reason]])` accepts an omitted code, `1000` or `3000` through
   `4999`. The reason can occupy at most 123 UTF-8 bytes. Providing a nonempty
   reason with the code omitted sends `1000`. A local close changes
@@ -227,12 +231,15 @@ The linker supplies the provider and wire codec as private module records.
   or an empty close frame. On clean completion, `close` reports the peer's
   `code` and `reason` with `wasClean: true`. A peer close without a code is
   reported as `1005`.
-- The client uses a 30 s deadline for setup, stalled sends and the closing
-  handshake. At a deadline with a write in flight, the client checks the
-  transport's `bytesWritten` counter. TCP counts partial writes and TLS exposes
-  the underlying TCP count. If the count has increased, the client restarts
-  the timer even before the callback or `drain` fires. An idle open socket
-  has no WebSocket deadline.
+- Setup and stalled sends each have a 30 s deadline. The send deadline
+  remains active while queued messages drain in `CLOSING`. After each
+  application write the client records `bytesWritten + writableLength`.
+  On both TCP and established TLS sockets these counters describe the same
+  TCP byte stream, including any TLS record overhead. Partial writes up to
+  that position renew the deadline even before a callback or `drain` fires.
+  Later pongs cannot prolong a stalled send. Completing the close write
+  starts a fresh 30 s deadline for the closing handshake, independent of
+  ping traffic. An idle open socket has no WebSocket deadline.
   Teardown releases the request or socket, timers and queued data and resets
   `bufferedAmount`.
   Failure, abrupt disconnect and cancellation during setup emit `error`

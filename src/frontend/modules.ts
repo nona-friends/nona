@@ -132,6 +132,9 @@ export function builtinModuleRequests(
     const parents = new Map<A.Node, A.Node | undefined>();
     walk(ast.body, (node, parent) => parents.set(node, parent));
     const bindingIds = new Set<A.Identifier>();
+    // Defaults are expressions. Pair each one with its binding pattern even
+    // though the AST stores function parameters and defaults separately.
+    const defaultTargets = new Map<A.Node, A.BindingPattern>();
     const constantInitializers = new Map<A.Identifier, A.Expression>();
     const scopeBindings = new Map<
         A.Node | undefined,
@@ -196,8 +199,18 @@ export function builtinModuleRequests(
                     ? node
                     : enclosingScope(node),
             );
-            fn.parameters.forEach((parameter) => remember(parameter, node));
+            fn.parameters.forEach((parameter, index) => {
+                remember(parameter, node);
+                const init = fn.defaults?.[index];
+                if (init) defaultTargets.set(init, parameter);
+            });
             remember(fn.rest, node);
+        } else if (node.kind === "ObjectPattern") {
+            for (const { value } of (node as A.ObjectPattern).properties)
+                if (value.init) defaultTargets.set(value.init, value.id);
+        } else if (node.kind === "ArrayPattern") {
+            for (const element of (node as A.ArrayPattern).elements)
+                if (element?.init) defaultTargets.set(element.init, element.id);
         } else if (node.kind === "Try") {
             const clause = node as A.Try;
             remember(clause.parameter, clause.handler ?? undefined);
@@ -449,6 +462,9 @@ export function builtinModuleRequests(
                     }
                 }
             };
+            const target = defaultTargets.get(node);
+            if (target?.kind === "Identifier")
+                add(target, node as A.Expression);
             if (node.kind === "Var") {
                 for (const declaration of (node as A.Var).declarations)
                     if (declaration.id.kind === "Identifier") {
@@ -592,7 +608,9 @@ export function builtinModuleRequests(
                     (parent as A.Member).object === node) ||
                 (parent?.kind === "OptionalChain" &&
                     (parent as A.OptionalChain).base === node);
+            const target = defaultTargets.get(node);
             const local =
+                (target && localTarget(node as A.Expression, target)) ||
                 (parent?.kind === "Var" &&
                     (parent as A.Var).declarations.some(
                         (d) =>
@@ -605,9 +623,8 @@ export function builtinModuleRequests(
                         (parent as A.Assignment).left,
                     ));
             const declaration =
-                parent?.kind === "Import" ||
-                parent?.kind === "Function" ||
-                parent?.kind === "FunctionExpression";
+                node.kind === "Identifier" &&
+                bindingIds.has(node as A.Identifier);
             const scalar =
                 parent?.kind === "ExpressionStatement" ||
                 parent?.kind === "Unary" ||

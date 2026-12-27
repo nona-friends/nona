@@ -207,6 +207,37 @@ test("WebSocket and fetch discovery follows each binding and property independen
                 [],
                 source,
             );
+        for (const [source, expected] of [
+            [
+                "function connect({WebSocket: Client} = globalThis) { return new Client(url); }",
+                [ws],
+            ],
+            [
+                "const connect = (g = globalThis, {WebSocket: Client} = g) => new Client(url);",
+                [ws],
+            ],
+            [
+                "const root = globalThis; const f = function(g = root) { return g.fetch; };",
+                [fetch],
+            ],
+            [
+                "function f({g = globalThis}, [{WebSocket: C} = g]) { return C; }",
+                [ws],
+            ],
+            [
+                "const key = 'WebSocket'; function f({[key]: C} = globalThis) { var key; return C; }",
+                [ws],
+            ],
+            ["function f({Math} = globalThis) { return Math; }", []],
+            ["function f(globalThis, {WebSocket} = globalThis) {}", []],
+            ["function f(g = globalThis) { return g.Math; }", []],
+        ] as const)
+            for (const module of [false, true])
+                assert.deepEqual(
+                    builtinModuleRequests(parse(lex(source), { module }), host),
+                    expected,
+                    source,
+                );
         for (const source of [
             "globalThis[key]()",
             "Reflect.get(globalThis, key)",
@@ -217,6 +248,8 @@ test("WebSocket and fetch discovery follows each binding and property independen
             "const a = b, b = a; Object.hasOwn(globalThis, a)",
             "Object.getOwnPropertyDescriptor(globalThis, key)",
             "const {[key]: value} = globalThis;",
+            "function f({[key]: value} = globalThis) {}",
+            "function f({...rest} = globalThis) {}",
         ]) {
             const requests = builtinModuleRequests(parse(lex(source)), host);
             for (const path of [fetch, ws, "node:process"])

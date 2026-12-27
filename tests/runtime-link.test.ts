@@ -99,6 +99,17 @@ test("global WebSocket is available in scripts, CommonJS and ES modules without 
     assert.equal(run(source, { module: true }), expected);
 });
 
+test("WebSocket is discovered through a destructured parameter default in scripts and modules", () => {
+    const source = `
+        function connect({WebSocket: Client} = globalThis) {
+            return new Client('file:///unsupported');
+        }
+        try { connect(); } catch (e) { console.log(e.name); }
+    `;
+    assert.equal(run(source), "SyntaxError\n");
+    assert.equal(run(source, { module: true }), "SyntaxError\n");
+});
+
 test("script var WebSocket shares the lazy global with independent fetch access", () => {
     assert.equal(
         run(`
