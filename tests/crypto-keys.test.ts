@@ -264,3 +264,41 @@ crypto.hkdf('sha256', key, '', '', 12, (error, bytes) => {
 console.log('sync', calls);
 `);
 });
+
+test("crypto keys: callback HKDF snapshots mutable byte ranges before returning", () => {
+    agree(String.raw`
+const key = createSecretKey('secret');
+const bytes = new Uint8Array([99, 99, 1, 2, 3, 4, 5, 6, 7, 99]);
+const salt = new Uint16Array(bytes.buffer, 2, 2);
+const info = new DataView(bytes.buffer, 6, 3);
+crypto.hkdf('sha256', key, salt, info, 33, (error, result) => {
+  console.log('secret', error, Buffer.from(result).toString('hex'));
+  const input = Buffer.from([99, 1, 2, 3, 99]);
+  const context = new Uint8Array([4, 5, 6]);
+  crypto.hkdf('sha256', input.subarray(1, 4), '', context.buffer, 16, (err, raw) => {
+    console.log('raw', err, Buffer.from(raw).toString('hex'));
+  });
+  input.fill(0);
+  context.fill(0);
+});
+bytes.fill(0);
+console.log('returned');
+`);
+});
+
+test("crypto keys: zero-length HKDF fails at derivation in both APIs", () => {
+    agree(String.raw`
+const key = createSecretKey('secret');
+try {
+  crypto.hkdfSync('sha256', key, '', '', 0);
+  console.log('accepted');
+} catch (error) {
+  console.log('sync', error.name, error.code, error.message);
+}
+console.log('invalid callback', errorOf(() => crypto.hkdf('sha256', key, '', '', 0, null)));
+crypto.hkdf('sha256', key, '', '', 0, function (error, result) {
+  console.log('async', arguments.length, error?.name, error?.code, error?.message, result);
+});
+console.log('returned');
+`);
+});

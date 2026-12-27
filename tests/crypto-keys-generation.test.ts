@@ -12,9 +12,13 @@ const jwk = {format:'jwk'};
 `;
 
 function run(body: string, oracleSource?: string, timeoutMs?: number) {
+    runSource(imports + body, oracleSource, timeoutMs);
+}
+
+function runSource(source: string, oracleSource?: string, timeoutMs?: number) {
     const result = runModulesOnHost(
         {
-            "main.mjs": imports + body,
+            "main.mjs": source,
             "require.cjs":
                 "module.exports = [require('node:crypto'),require('crypto')];",
         },
@@ -237,7 +241,6 @@ test("crypto key pairs: aliases and deferred callback arguments match Node", () 
     run(String.raw`
 import * as bare from 'crypto';
 import required from './require.cjs';
-import { promisify } from 'node:util';
 for (const api of [crypto, bare, ...required])
   console.log(api.generateKeyPairSync === generateKeyPairSync,api.generateKeyPair === generateKeyPair);
 const first = required[0].generateKeyPairSync('ed25519');
@@ -249,11 +252,6 @@ const result = generateKeyPair('ed25519', function (err,pub,priv) {
   bare.generateKeyPair('ec',options,(error,point,key) => {
     console.log(error,point.kty,point.crv,'d' in point,key.type,key.asymmetricKeyDetails.namedCurve,
       createPublicKey({key:point,format:'jwk'}).equals(createPublicKey(key)));
-    const pair = promisify(generateKeyPair);
-    pair('ed25519').then(keys => {
-      console.log(Object.keys(keys).join(),keys.publicKey.equals(createPublicKey(keys.privateKey)));
-      return pair('rsa',{modulusLength:256});
-    }).catch(err => console.log('rejected',err.code));
   });
   encoding.format = 'pem';
   options.namedCurve = 'P-384';
@@ -261,6 +259,18 @@ const result = generateKeyPair('ed25519', function (err,pub,priv) {
 });
 console.log('first returned',result);
 queueMicrotask(() => console.log('microtask'));
+`);
+});
+
+test("crypto key pairs: named import keeps the custom promisify result", () => {
+    runSource(String.raw`
+import { generateKeyPair, createPublicKey } from 'node:crypto';
+import { promisify } from 'node:util';
+const pair = promisify(generateKeyPair);
+pair('ed25519').then(keys => {
+  console.log(Object.keys(keys).join(),keys.publicKey.equals(createPublicKey(keys.privateKey)));
+  return pair('rsa',{modulusLength:256});
+}).catch(err => console.log('rejected',err.code));
 `);
 });
 

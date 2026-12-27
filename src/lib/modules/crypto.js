@@ -1074,6 +1074,7 @@ export function generateKeyPair(type, options, callback) {
     });
 }
 // util.promisify normally collects multiple success values in an array.
+// Keep this next to generateKeyPair so built-in pruning can remove both.
 Object.defineProperty(
     generateKeyPair,
     Symbol.for("nodejs.util.promisify.custom"),
@@ -1545,15 +1546,17 @@ function hkdfArguments(digest, ikm, salt, info, keylen) {
         error.code = "ERR_CRYPTO_INVALID_KEYLEN";
         throw error;
     }
-    return [
+    return {
         spec,
         ikm,
-        salt.length ? salt : new Uint8Array(hashLength),
+        salt: salt.length ? salt : new Uint8Array(hashLength),
         info,
         keylen,
-    ];
+    };
 }
-function hkdfDerive(spec, ikm, salt, info, keylen) {
+function hkdfDerive({ spec, ikm, salt, info, keylen }) {
+    // Node reports zero as a derivation failure, after callback validation.
+    if (keylen === 0) throw new Error("HKDF derivation failed");
     const prk = hmacDigest(hmacPads(spec, salt), [ikm]);
     const pads = hmacPads(spec, prk);
     const out = new Uint8Array(keylen);
@@ -1566,7 +1569,7 @@ function hkdfDerive(spec, ikm, salt, info, keylen) {
     return out.buffer;
 }
 export function hkdfSync(digest, ikm, salt, info, keylen) {
-    return hkdfDerive(...hkdfArguments(digest, ikm, salt, info, keylen));
+    return hkdfDerive(hkdfArguments(digest, ikm, salt, info, keylen));
 }
 export function hkdf(digest, ikm, salt, info, keylen, callback) {
     const args = hkdfArguments(digest, ikm, salt, info, keylen);
@@ -1580,10 +1583,16 @@ export function hkdf(digest, ikm, salt, info, keylen, callback) {
         error.code = "ERR_INVALID_ARG_TYPE";
         throw error;
     }
+    // Copy validated byte ranges before returning control to the caller.
+    // String encodings and secret key records already own their bytes.
+    if (typeof ikm !== "string" && lookupKey(ikm) === undefined)
+        args.ikm = args.ikm.slice();
+    if (typeof salt !== "string") args.salt = args.salt.slice();
+    if (typeof info !== "string") args.info = args.info.slice();
     queueMicrotask(() => {
         let result;
         try {
-            result = hkdfDerive(...args);
+            result = hkdfDerive(args);
         } catch (error) {
             callback(error);
             return;

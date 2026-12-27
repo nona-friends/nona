@@ -569,8 +569,8 @@ startup. Each is available as `node:<name>` and `<name>`.
   read the operating system's random source (`BCryptGenRandom` on Windows,
   `/dev/urandom` elsewhere). `createHash` (`md5`, `sha1`, `sha256`, `sha384`,
   `sha512`, with `update`, `digest` in any Buffer encoding and `copy`),
-  `createHmac`, `hash`, `getHashes` and `timingSafeEqual`. `hkdf` and
-  `hkdfSync` derive keys with HKDF (RFC 5869) and return an `ArrayBuffer`.
+  `createHmac`, `hash`, `getHashes` and `timingSafeEqual`. `hkdfSync` returns
+  the derived key as an `ArrayBuffer` (RFC 5869). `hkdf` delivers it to a callback.
   [Secret keys](#secret-keys) work with HMAC and HKDF.
   [Asymmetric keys](#asymmetric-keys) support [key pair generation](#key-pair-generation),
   import and export in JSON Web
@@ -678,7 +678,11 @@ through named and default imports and CommonJS, under both `crypto` and
   bytes directly and never call a supplied `export` method. The module keeps
   key bytes and HMAC pads in weak maps, outside object inspection. Garbage
   collection reclaims them without a guarantee of immediate erasure.
-  See the [key tests](../tests/crypto-keys.test.ts).
+- `hkdf` snapshots mutable `ikm`, `salt` and `info` bytes before returning.
+  Callers may reuse the original buffers immediately. Both HKDF APIs require
+  a positive output length in bytes. For zero, `hkdfSync` throws
+  `Error("HKDF derivation failed")` and `hkdf` passes that error alone to
+  the callback asynchronously. See the [key tests](../tests/crypto-keys.test.ts).
 
 ### Asymmetric keys
 
@@ -942,7 +946,8 @@ once per request, including on read failure.
 **Targets and linking.** All eight native targets support key management.
 The [linkage tests](../tests/crypto-keys-linkage.test.ts) compile a standalone
 key program for each target. On Linux x64 and Windows x64 they also check
-that a Buffer-only program omits the providers and entropy calls. A global
+that a Buffer-only program and a program importing only `createHash` by
+name omit key provider functions and OS entropy calls. A global
 `crypto` reference, a transitive import or a dynamic built-in lookup can
 select the module even without an explicit import. The
 [check workflow](../.github/workflows/check.yml) runs native key fixtures

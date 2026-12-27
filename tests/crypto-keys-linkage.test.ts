@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { compile, compileModuleToIR } from "../src/compiler.js";
+import { collectBuiltinPruning } from "../src/frontend/builtin-pruning.js";
 import { supportedNativeTargets, type Target } from "../src/target.js";
 
 const fileName = "entry.mjs";
@@ -8,14 +9,18 @@ const plain = `
 import { Buffer } from 'node:buffer';
 console.log(Buffer.from('hello').length);
 `;
+const hashOnly = `
+import { createHash } from 'node:crypto';
+console.log(createHash('sha256').update('hello').digest('hex'));
+`;
 const keys = `
 import { generateKeyPairSync, generateKeySync } from 'node:crypto';
 console.log(generateKeySync('aes', {length:256}).type);
 console.log(generateKeyPairSync('ed25519').publicKey.type);
 `;
 
-// One emitted function from each provider. These names are absent from
-// the plain program and the internal names do not occur in either input.
+// One emitted function from each provider. The plain and hash-only
+// programs use none of these functions.
 const providers = {
     "node:crypto": "generateKeyPairSync",
     "nona:internal/crypto-jwk": "exportJwk",
@@ -43,15 +48,20 @@ function build(source: string, target: Target, printAsm = false) {
 
 for (const target of ["linux-x64", "win32-x64"] as const)
     test(`crypto keys: ${target} links key providers and OS entropy only on demand`, () => {
-        for (const source of [plain, keys]) {
+        for (const source of [plain, hashOnly, keys]) {
             const used = source === keys;
-            const ir = compileModuleToIR(
-                source,
-                fileName,
-                undefined,
-                "",
-                target,
+            const { result: ir, pruning } = collectBuiltinPruning(() =>
+                compileModuleToIR(source, fileName, undefined, "", target),
             );
+            // A named import can leave empty provider records in the graph.
+            // Check their initializers as well as the emitted functions.
+            assert.ok(!ir.functions.some((f) => f.name === "generateKeyPair"));
+            if (source === hashOnly) {
+                assert.ok(ir.functions.some((f) => f.name === "createHash"));
+                for (const { path, kept } of pruning)
+                    if (path.startsWith("nona:internal/crypto-"))
+                        assert.deepEqual(kept, [], path);
+            }
             const { image, imports, assembly } = build(source, target, true);
             const binary = Buffer.from(
                 image.buffer,
@@ -59,7 +69,8 @@ for (const target of ["linux-x64", "win32-x64"] as const)
                 image.byteLength,
             );
             for (const [path, name] of Object.entries(providers)) {
-                assert.equal(ir.scripts?.includes(path), used, path);
+                if (source !== hashOnly)
+                    assert.equal(ir.scripts?.includes(path), used, path);
                 const fn = ir.functions.find(
                     (f) => f.origin?.script === path && f.name === name,
                 );
@@ -89,7 +100,11 @@ for (const target of ["linux-x64", "win32-x64"] as const)
                     : imports,
                 used && windows ? [rng] : [],
             );
-            assert.equal(binary.includes("BCryptGenRandom"), used && windows);
+            // The original node:crypto source retained for Function#toString
+            // also spells the name. Only the PE import is NUL-terminated.
+            assert.equal(binary.includes("BCryptGenRandom\0"), used && windows);
+            if (source === plain)
+                assert.ok(!binary.includes("BCryptGenRandom"));
             assert.equal(
                 binary.includes(Buffer.from("/dev/urandom", "utf16le")),
                 used && !windows,

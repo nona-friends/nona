@@ -27,9 +27,18 @@ export function decodeKeyPem(bytes, requirePrivate) {
         .slice(newline + 1, -footer.length)
         .replace(/[ \t\r\n]+/g, "");
     const der = Buffer.from(body, "base64");
-    // Buffer.from alone ignores non-alphabet characters and bad padding.
-    if (!der.length || der.toString("base64") !== body) invalid();
+    try {
+        // Buffer.from alone ignores non-alphabet characters and bad padding.
+        if (!der.length || der.toString("base64") !== body) invalid();
+        return keyContainer(der, label, requirePrivate);
+    } catch (error) {
+        // The caller can only clear a buffer it received successfully.
+        der.fill(0);
+        throw error;
+    }
+}
 
+function keyContainer(der, label, requirePrivate) {
     if (label === "PRIVATE KEY" || label === "ENCRYPTED PRIVATE KEY")
         return {
             der,

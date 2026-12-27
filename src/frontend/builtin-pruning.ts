@@ -136,6 +136,16 @@ const reservedProperties = new Set([
     "constructor",
 ]);
 
+// These private providers only initialize their own tables, constants and
+// prototypes. Their setup is needed when any export is used, including by TLS.
+const providersWithPrivateSetup = new Set([
+    "nona:internal/crypto-aes",
+    "nona:internal/crypto-field",
+    "nona:internal/crypto-key-der",
+    "nona:internal/crypto-key-material",
+    "nona:internal/crypto-key-pbe",
+]);
+
 type Declaration =
     | { kind: "function"; node: A.FunctionDeclaration }
     | { kind: "class" | "var" | "let"; at: [number, number] }
@@ -660,8 +670,18 @@ function analyze(
             primitive(e.right));
     const arguments_ = (list: A.Argument[], context: Context): boolean =>
         list.every((a) => a.kind !== "SpreadElement" && pure(a, context));
-    const classPure = (c: A.ClassDeclaration | A.ClassExpression): boolean =>
-        c.superClass === null &&
+    const classPure = (
+        c: A.ClassDeclaration | A.ClassExpression,
+        context: Context,
+    ): boolean =>
+        // A previous, unreassigned class has a fixed prototype data property.
+        // Other heritage expressions can run code or throw.
+        (c.superClass === null ||
+            (c.kind === "Class" &&
+                c.superClass.kind === "Identifier" &&
+                declarations.get(c.superClass.name)?.kind === "class" &&
+                initialized(c.superClass.name, context) &&
+                !written.has(c.superClass.name))) &&
         c.methods.every(
             (m) =>
                 (!m.computed || m.key.kind === "Literal") &&
@@ -677,7 +697,7 @@ function analyze(
             case "Template":
                 return !e.expressions.length;
             case "ClassExpression":
-                return classPure(e);
+                return classPure(e, context);
             case "Identifier":
                 return initialized(e.name, context);
             case "ObjectLiteral":
@@ -917,6 +937,68 @@ function analyze(
         start: start.span.start,
         end: (end ?? start).span.end,
     });
+    const globalMember = (e: A.Argument, object: string, key: string) =>
+        e.kind === "Member" &&
+        e.object.kind === "Identifier" &&
+        e.object.name === object &&
+        !declarations.has(object) &&
+        literalString(e.property) === key;
+    // Keep symbol metadata with the function or class immediately preceding it.
+    // Restrict descriptors to plain data so evaluating them cannot call a getter.
+    const symbolInitializer = (
+        call: A.Call,
+        context: Context,
+    ): [string, string][] | undefined => {
+        if (
+            !globalMember(call.callee, "Object", "defineProperty") ||
+            call.arguments.length !== 3
+        )
+            return undefined;
+        const [target, key, descriptor] = call.arguments;
+        if (
+            !target ||
+            !key ||
+            descriptor?.kind !== "ObjectLiteral" ||
+            !plainLiteral(descriptor) ||
+            !pure(descriptor, context) ||
+            !descriptor.properties.every(
+                (p) =>
+                    !("spread" in p) &&
+                    (stringKey(p.key) === "value" ||
+                        stringKey(p.key) === "configurable"),
+            )
+        )
+            return undefined;
+        const previous = body[context.at[0] - 1];
+        const owner =
+            previous?.kind === "Export" ? previous.declaration : previous;
+        if (owner?.kind !== "Function" && owner?.kind !== "Class")
+            return undefined;
+        const name = owner.id.name;
+        if (written.has(name) || mutated.has(name)) return undefined;
+        if (
+            owner.kind === "Function" &&
+            target.kind === "Identifier" &&
+            target.name === name &&
+            key.kind === "Call" &&
+            globalMember(key.callee, "Symbol", "for") &&
+            key.arguments.length === 1 &&
+            key.arguments[0]?.kind === "Literal" &&
+            typeof key.arguments[0].value === "string"
+        )
+            return [[name, key.arguments[0].value]];
+        if (
+            owner.kind === "Class" &&
+            classPure(owner, context) &&
+            target.kind === "Member" &&
+            target.object.kind === "Identifier" &&
+            target.object.name === name &&
+            literalString(target.property) === "prototype" &&
+            globalMember(key, "Symbol", "toStringTag")
+        )
+            return [[name, "prototype.toStringTag"]];
+        return undefined;
+    };
     // A statement `a.p = b.q = value;` that only initializes properties of fresh local values.
     const initializer = (
         statement: A.ExpressionStatement,
@@ -924,6 +1006,7 @@ function analyze(
     ): [string, string][] | undefined => {
         const targets: [string, string][] = [];
         let e: A.Expression = statement.expression;
+        if (e.kind === "Call") return symbolInitializer(e, context);
         while (e.kind === "Assignment" && e.operator === "=") {
             const left = e.left;
             if (left.kind !== "Member" || left.object.kind !== "Identifier")
@@ -980,7 +1063,7 @@ function analyze(
                 statement,
                 names,
             );
-            emit.push(() => [statement]);
+            emit.push((kept) => (kept.has(unit) ? [statement] : []));
             return unit;
         };
         if (statement.kind === "Import") {
@@ -1117,7 +1200,7 @@ function analyze(
             return;
         }
         if (declaration?.kind === "Class") {
-            if (!classPure(declaration)) {
+            if (!classPure(declaration, context)) {
                 root();
                 if (exported)
                     exports.set(
@@ -1318,6 +1401,11 @@ export function pruneBuiltinModules(
         for (const unit of analysis.bindings.get(name) ?? [])
             keep(analysis, unit);
     };
+    const keepRoots = (analysis: Analysis) => {
+        analysis.units.forEach((unit, index) => {
+            if (unit.root) keep(analysis, index);
+        });
+    };
     const demand = (index: number, name: string) => {
         const analysis = analyses.get(index);
         if (!analysis || analysis.full) return;
@@ -1328,6 +1416,11 @@ export function pruneBuiltinModules(
         }
         const entry = analysis.exports.get(name);
         if (!entry) return;
+        if (
+            !analysis.kept.size &&
+            providersWithPrivateSetup.has(analysis.record.path)
+        )
+            keepRoots(analysis);
         if ("unit" in entry) keep(analysis, entry.unit);
         else keepBinding(analysis, entry.binding);
     };
@@ -1362,10 +1455,8 @@ export function pruneBuiltinModules(
         for (const index of record.dynamicRequests) demand(index, "*");
         const analysis = analyses.get(record.index);
         if (!analysis) whole(record);
-        else
-            analysis.units.forEach((unit, index) => {
-                if (unit.root) keep(analysis, index);
-            });
+        else if (!providersWithPrivateSetup.has(record.path))
+            keepRoots(analysis);
     }
     for (const index of options.fullDemand ?? []) demand(index, "*");
     while (pending.length) {
@@ -1410,6 +1501,7 @@ export function pruneBuiltinModules(
         });
         mergeSourceUsage(collected.usage, collected.reasons);
         const kept: string[] = [],
+            roots: string[] = [],
             removed: string[] = [];
         analysis.units.forEach((unit, index) => {
             if (!analysis.kept.has(index)) {
@@ -1417,6 +1509,7 @@ export function pruneBuiltinModules(
                 return;
             }
             kept.push(unit.label);
+            if (unit.root) roots.push(unit.label);
         });
         report.push({
             path: record.path,
@@ -1431,7 +1524,7 @@ export function pruneBuiltinModules(
             }),
             kept,
             removed,
-            roots: analysis.units.filter((u) => u.root).map((u) => u.label),
+            roots,
         });
     }
     pruningReport?.push(...report);

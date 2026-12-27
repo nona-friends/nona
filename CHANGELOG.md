@@ -7,7 +7,8 @@
   secret `KeyObject`s for HMAC and HKDF, and generate, compare and exchange
   RSA, EC (P-256 and P-384) and Ed25519 keys in JWK, PEM and DER. Private
   keys support encrypted PKCS#8. Derive a public key without retaining the
-  private bytes or extract one from a PEM certificate. See
+  private bytes or extract one from a PEM certificate. Callback HKDF snapshots
+  mutable inputs, and both HKDF APIs reject zero-length output. See
   [key lifetime and compatibility](docs/host-apis.md#key-lifetime-and-compatibility).
 
 - Add opt-in constructor capacity and backing storage diagnostics and a

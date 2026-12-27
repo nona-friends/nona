@@ -559,6 +559,31 @@ for (const pem of ${JSON.stringify([rsa, ec, ed].map((key) => key.export({ type:
     assert.ok(output.includes("ERR_CRYPTO_INCOMPATIBLE_KEY_OPTIONS"));
 });
 
+test("crypto keys: rejected PEM clears decoded bytes before returning an error", () => {
+    const stdout = run(
+        String.raw`
+const from = Buffer.from;
+let decoded;
+Buffer.from = function (...args) {
+  const bytes = from(...args);
+  if (args[1] === 'base64') decoded = bytes;
+  return bytes;
+};
+for (const [label, body] of [['PRIVATE KEY', 'AQID!'], ['UNKNOWN', 'AQID'], ['PUBLIC KEY', 'AQID']]) {
+  decoded = undefined;
+  try {
+    createPrivateKey('-----BEGIN ' + label + '-----\n' + body + '\n-----END ' + label + '-----');
+    console.log('accepted');
+  } catch (error) {
+    console.log(error.code, decoded.length, decoded.every(byte => byte === 0));
+  }
+}
+`,
+        false,
+    );
+    assert.equal(stdout, "ERR_NONA_DER 3 true\n".repeat(3));
+});
+
 test("crypto keys: reject malformed containers, inconsistent components and unsupported options without leaking inputs", () => {
     const cert = new X509Certificate(tls("ec-cert")).raw;
     const ecSpki = createPublicKey(ec).export(spki);
