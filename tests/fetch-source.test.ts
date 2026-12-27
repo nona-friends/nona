@@ -106,10 +106,18 @@ test("WebSocket and fetch discovery follows each binding and property independen
             { resolve: () => undefined, read: () => undefined },
             target,
         );
+        const open =
+            "function open(url) { const k = clientKey; return new globalThis[k](url); }";
         for (const [source, expected] of [
             ["new WebSocket(url)", [ws]],
             ["typeof globalThis.WebSocket", [ws]],
             ["const g = globalThis; g?.['Web' + 'Socket']", [ws]],
+            [`${open} const clientKey = 'WebSocket'; open(url)`, [ws]],
+            [`const clientKey = 'WebSocket'; ${open} open(url)`, [ws]],
+            [
+                "function f() { const k = prefix + 'ch'; return typeof globalThis[k]; } const prefix = 'fet'; f()",
+                [fetch],
+            ],
             [
                 "const key = 'Web'; const k = key + 'Socket'; typeof globalThis[k]",
                 [ws],
@@ -131,6 +139,23 @@ test("WebSocket and fetch discovery follows each binding and property independen
             ["Object.hasOwn(globalThis, 'WebSocket')", [ws]],
             ["Reflect.has(globalThis, 'WebSocket')", [ws]],
             ["Reflect.set(globalThis, 'WebSocket', replacement)", [ws]],
+            ["globalThis.hasOwnProperty('WebSocket')", [ws]],
+            ["const g = globalThis; g.hasOwnProperty('WebSocket')", [ws]],
+            ["const g = globalThis; g.propertyIsEnumerable('fetch')", [fetch]],
+            ["const g = globalThis; g?.hasOwnProperty('Web' + 'Socket')", [ws]],
+            [
+                "Object.prototype.hasOwnProperty.call(globalThis, 'fetch')",
+                [fetch],
+            ],
+            ["Object.hasOwn(globalThis, 'Math')", []],
+            ["Reflect.has(globalThis, 'Math')", []],
+            ["Object.hasOwn(globalThis, 'crypto')", ["node:crypto"]],
+            ["const g = globalThis; Reflect.set(g, 'other', value)", []],
+            ["globalThis.hasOwnProperty('Math')", []],
+            [
+                "function f(globalThis) { return globalThis.hasOwnProperty('WebSocket'); }",
+                [],
+            ],
             ["const {WebSocket: Client} = globalThis; new Client(url)", [ws]],
             ["const {WebSocket, URL} = globalThis;", [ws]],
             ["const {fetch, URL} = globalThis;", [fetch]],
@@ -185,6 +210,11 @@ test("WebSocket and fetch discovery follows each binding and property independen
         for (const source of [
             "globalThis[key]()",
             "Reflect.get(globalThis, key)",
+            "Reflect.has(globalThis, key)",
+            "globalThis.hasOwnProperty(key)",
+            "function f(Object) { return Object.hasOwn(globalThis, 'Math'); }",
+            "const obj = {hasOwnProperty() { return this.WebSocket; }}; obj.hasOwnProperty.call(globalThis, 'Math')",
+            "const a = b, b = a; Object.hasOwn(globalThis, a)",
             "Object.getOwnPropertyDescriptor(globalThis, key)",
             "const {[key]: value} = globalThis;",
         ]) {

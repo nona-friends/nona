@@ -180,6 +180,22 @@ async function trace(name, url, protocols, pending) {
 }
 `;
 const failed = 'error 3 true\nclose 3 1006 "" false\n';
+test("WebSocket: immediate close before socket assignment exits without a late lookup error", () => {
+    // Native .invalid lookups fail locally on the first deferred connect.
+    // Let the process exit naturally so an unhandled socket error fails the test.
+    const source = `
+const ws = new WebSocket('ws://test.invalid');
+ws.onerror = e => console.log(e.type, ws.readyState, e.target === ws);
+ws.onclose = e => console.log(e.type, ws.readyState, e.code, JSON.stringify(e.reason), e.wasClean);
+ws.close();
+console.log('returned', ws.readyState);
+`;
+    assert.equal(
+        output(runOnHost(source, { gcStress: false, timeoutMs: 20_000 })),
+        `${failed}returned 2\n`,
+    );
+});
+
 test("WebSocket: rejects HTTP failure, wrong accept and protocol, malformed frames, abrupt EOF and setup close", async () => {
     const paths = [
         "reject",

@@ -29,6 +29,7 @@ class Socket extends EventEmitter {
     destroyed = false;
     destroys = 0;
     ends = 0;
+    bytesWritten = 0;
     paused = false;
     writable = true;
     synchronous = false;
@@ -162,7 +163,7 @@ function boundary() {
         http: transport(false),
         https: transport(true),
         setTimeout(callback: () => void, ms: number) {
-            assert.ok(ms > 0 && Number.isFinite(ms));
+            assert.equal(ms, 30_000);
             timers.set(++next, callback);
             return next;
         },
@@ -576,6 +577,20 @@ test("setup cancellation, failure and timeout release the request and dispose la
     assert.equal(b.timers.size, 0);
 });
 
+test("setup cancellation disposes a dedicated socket even if its lookup error is pending", () => {
+    const b = boundary();
+    for (const lookupFailed of [false, true]) {
+        const { ws, request, events } = b.start(undefined, "wss://local/");
+        const offer = new Socket();
+        Object.assign(request, { _offeredSocket: offer });
+        if (lookupFailed) offer.destroy();
+        ws.close();
+        released(offer, b);
+        assert.equal(request.destroys, 1);
+        assert.deepEqual(events, failed);
+    }
+});
+
 test("close during a deferred request failure cannot dispatch twice", async () => {
     const b = boundary();
     b.failRequest();
@@ -683,6 +698,42 @@ test("backpressure gates data on drain independently of callbacks and coalesces 
         socket.emit("close");
         released(socket, b);
         assert.deepEqual(events, [opened, closed(1005)]);
+    }
+});
+
+test("a single frame can make partial TCP writes across multiple 30 s deadlines without drain", () => {
+    const b = boundary();
+    for (const stall of [false, true]) {
+        const { ws, request, events } = b.start();
+        const socket = request.upgrade();
+        socket.writable = false;
+        socket.bytesWritten = 256; // The upgrade request was already sent.
+        ws.send("x".repeat(65536));
+        for (let period = 0; period < 2; period++) {
+            // A 1 KiB/s reader has not finished the frame after a minute.
+            const expire = b.timer();
+            for (let second = 0; second < 30; second++)
+                socket.bytesWritten += 1024;
+            expire();
+            assert.equal(ws.readyState, ws.OPEN);
+            assert.equal(ws.bufferedAmount, 65536);
+            assert.deepEqual(events, [opened]);
+        }
+        if (stall) {
+            b.timer()();
+            assert.deepEqual(events, [opened, ...failed]);
+        } else {
+            socket.callbacks[0]!();
+            socket.writable = true;
+            socket.emit("drain");
+            assert.equal(b.timers.size, 0);
+            assert.equal(ws.bufferedAmount, 0);
+            socket.data("880203e8");
+            socket.callbacks[1]!();
+            socket.emit("close");
+            assert.deepEqual(events, [opened, closed()]);
+        }
+        released(socket, b);
     }
 });
 

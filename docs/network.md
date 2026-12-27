@@ -157,7 +157,11 @@ is the compatibility reference.
 
 The compiler selects the private provider for recognized global references,
 including `typeof WebSocket`, `globalThis.WebSocket` and computed keys known
-at compile time. The provider evaluates on first read. Lexical declarations
+at compile time. It follows immutable string keys by lexical binding, even
+when a function appears before the outer constant it uses. Property checks
+such as `globalThis.hasOwnProperty("WebSocket")` select the named provider.
+Checking `Math` with `Object.hasOwn` or `Reflect.has` selects neither networking
+provider. The provider evaluates on first read. Lexical declarations
 can shadow the global, and a script's top-level `var WebSocket` shares the
 global property. Computed global calls with unknown keys may select the
 builtin inventory. Under selective linking, programs that use no networking
@@ -224,13 +228,22 @@ The linker supplies the provider and wire codec as private module records.
   `code` and `reason` with `wasClean: true`. A peer close without a code is
   reported as `1005`.
 - The client uses a 30 s deadline for setup, stalled sends and the closing
-  handshake. An idle open socket has no WebSocket deadline. Teardown releases
-  the request or socket, timers and queued data and resets `bufferedAmount`.
+  handshake. At a deadline with a write in flight, the client checks the
+  transport's `bytesWritten` counter. TCP counts partial writes and TLS exposes
+  the underlying TCP count. If the count has increased, the client restarts
+  the timer even before the callback or `drain` fires. An idle open socket
+  has no WebSocket deadline.
+  Teardown releases the request or socket, timers and queued data and resets
+  `bufferedAmount`.
   Failure, abrupt disconnect and cancellation during setup emit `error`
   followed by one `close` with code `1006`, an empty reason and
   `wasClean: false`. Normal close and failure handlers see `CLOSED` (3).
   Closing during `CONNECTING` dispatches those failure events synchronously
   and exposes `CLOSING` on return, matching the pinned Node.js 26.9.0 trace.
+  Before socket assignment, `ClientRequest` holds the offer in `_offeredSocket`.
+  Because the upgrade uses a dedicated agent, cancellation can destroy that
+  socket immediately and handle any pending lookup error. Shared HTTP agents
+  retain control of their own offers.
 
 ### Differences from Node.js
 

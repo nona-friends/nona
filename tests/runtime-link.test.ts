@@ -116,6 +116,10 @@ test("shadowed network globals and unrelated programs do not link networking", (
         ["app.js", `console.log('hello');`],
         [
             "app.js",
+            `console.log(Object.hasOwn(globalThis, "Math"), Reflect.has(globalThis, "Math"));`,
+        ],
+        [
+            "app.js",
             `const fetch = () => 7; class WebSocket {} console.log(fetch(), new WebSocket());`,
         ],
         [

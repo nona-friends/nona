@@ -4,13 +4,16 @@ import { boundNames } from "./declarations.js";
 import { CompileError } from "../diagnostics.js";
 import { networkGlobalProviders } from "../global-builtins.js";
 import type * as A from "./ast.js";
+import { lex } from "./lexer.js";
 import {
     collectSourceUsage,
-    lex,
+    objectKeyMethods,
+    receiverKeyMethods,
+    reflectKeyMethods,
     requireRuntimePrelude,
     type LinkReasons,
     type SourceUsage,
-} from "./lexer.js";
+} from "./link-usage.js";
 import { parse } from "./parser.js";
 
 /** A parsed module in the statically known graph. Index 0 is the entry. */
@@ -129,6 +132,7 @@ export function builtinModuleRequests(
     const parents = new Map<A.Node, A.Node | undefined>();
     walk(ast.body, (node, parent) => parents.set(node, parent));
     const bindingIds = new Set<A.Identifier>();
+    const constantInitializers = new Map<A.Identifier, A.Expression>();
     const scopeBindings = new Map<
         A.Node | undefined,
         Map<string, A.Identifier>
@@ -169,10 +173,18 @@ export function builtinModuleRequests(
     walk(ast.body, (node) => {
         if (node.kind === "Var") {
             // Body vars are outside the parameter-default environment.
-            const vars = (node as A.Var).declarationKind === "var",
+            const declaration = node as A.Var,
+                vars = declaration.declarationKind === "var",
                 scope = enclosingScope(node, vars);
-            for (const d of (node as A.Var).declarations)
+            for (const d of declaration.declarations) {
                 remember(d.id, scope, vars && !scope && !ast.module);
+                if (
+                    declaration.declarationKind === "const" &&
+                    d.id.kind === "Identifier" &&
+                    d.init
+                )
+                    constantInitializers.set(d.id, d.init);
+            }
         } else if (
             node.kind === "Function" ||
             node.kind === "FunctionExpression"
@@ -234,11 +246,19 @@ export function builtinModuleRequests(
             !["Import", "Labeled", "Break", "Continue"].includes(parent.kind)
         );
     };
-    const constantStrings = new Map<A.Identifier, string>();
+    // A function may use a key declared later in an enclosing scope. Resolve
+    // immutable aliases by binding on demand, caching cycles as unknown.
+    const constantStrings = new Map<A.Identifier, string | undefined>();
     const text = (expression: A.Expression): string | undefined => {
         if (expression.kind === "Identifier") {
             const binding = bindingOf(expression);
-            return binding && constantStrings.get(binding);
+            if (!binding) return undefined;
+            const init = constantInitializers.get(binding);
+            if (init && !constantStrings.has(binding)) {
+                constantStrings.set(binding, undefined);
+                constantStrings.set(binding, text(init));
+            }
+            return constantStrings.get(binding);
         }
         if (
             expression.kind === "Literal" &&
@@ -254,18 +274,6 @@ export function builtinModuleRequests(
         }
         return undefined;
     };
-    // Resolve immutable string keys without selecting the entire builtin
-    // inventory for common computed global access, e.g. const key = 'fetch'.
-    walk(ast.body, (node) => {
-        if (node.kind !== "Var" || (node as A.Var).declarationKind !== "const")
-            return;
-        for (const declaration of (node as A.Var).declarations) {
-            if (declaration.id.kind !== "Identifier" || !declaration.init)
-                continue;
-            const value = text(declaration.init);
-            if (value !== undefined) constantStrings.set(declaration.id, value);
-        }
-    });
     for (const statement of ast.body)
         if (
             statement.kind === "Import" &&
@@ -472,14 +480,32 @@ export function builtinModuleRequests(
         "openStdin",
         "emitWarning",
     ]);
-    // Keep private paths separate from literal process.getBuiltinModule names.
+    // Web Crypto uses the public node:crypto record. Network globals use
+    // private providers outside the process.getBuiltinModule inventory.
     const selectGlobal = (key: string | undefined) => {
+        if (key === "crypto") literals.add("node:crypto");
         const path = key && networkGlobalProviders.get(key);
         if (path) requestedGlobals.add(path);
-        return !!path;
     };
-    const selectProperty = (object: A.Expression, key: string | undefined) => {
-        if (globalObject(object)) selectGlobal(key);
+    // A known key is handled even when it names no provider. Only a dynamic
+    // key needs the full inventory.
+    const selectReflectedKey = (argument: A.Argument | undefined) => {
+        if (!argument) return;
+        const key =
+            argument.kind === "SpreadElement" ? undefined : text(argument);
+        if (key === undefined && argument.kind !== "Literal") computed = true;
+        else selectGlobal(key);
+    };
+    const selectProperty = (
+        object: A.Expression,
+        key: string | undefined,
+        args?: A.Argument[],
+    ) => {
+        if (globalObject(object)) {
+            selectGlobal(key);
+            if (args && receiverKeyMethods.has(key ?? ""))
+                selectReflectedKey(args[0]);
+        }
         if (processObject(object) && key !== undefined && ioNames.has(key))
             requireRuntimePrelude("stream");
     };
@@ -493,36 +519,39 @@ export function builtinModuleRequests(
             const key = text(property.key);
             if (key === undefined || key === "globalThis" || key === "process")
                 return false;
-            if (key === "crypto") literals.add("node:crypto");
             selectGlobal(key);
         }
         return true;
     };
+    // A user-defined method with the same name can use an arbitrary property
+    // of its receiver when passed globalThis via .call().
+    const reflectionReceiver = (object: A.Expression) =>
+        globalObject(object) ||
+        (object.kind === "Member" &&
+            object.object.kind === "Identifier" &&
+            object.object.name === "Object" &&
+            globalReference(object.object) &&
+            text(object.property) === "prototype");
     const reflectedGlobal = (call: A.Call) => {
         const { callee } = call;
-        if (
-            callee.kind !== "Member" ||
-            callee.object.kind !== "Identifier" ||
-            !["Reflect", "Object"].includes(callee.object.name)
-        )
-            return false;
-        const method = text(callee.property);
-        // Reflected reads are handled with the other property reads below.
-        if (method === "get" || method === "getOwnPropertyDescriptor")
-            return true;
-        const key = call.arguments[1];
-        return (
-            [
-                "has",
-                "hasOwn",
-                "set",
-                "defineProperty",
-                "deleteProperty",
-            ].includes(method ?? "") &&
-            !!key &&
-            key.kind !== "SpreadElement" &&
-            selectGlobal(text(key))
-        );
+        if (callee.kind !== "Member") return false;
+        const { object } = callee,
+            method = text(callee.property) ?? "";
+        const recognized =
+            (object.kind === "Identifier" &&
+                globalReference(object) &&
+                ((object.name === "Reflect" && reflectKeyMethods.has(method)) ||
+                    (object.name === "Object" &&
+                        objectKeyMethods.has(method)))) ||
+            (method === "call" &&
+                object.kind === "Member" &&
+                reflectionReceiver(object.object) &&
+                receiverKeyMethods.has(text(object.property) ?? ""));
+        if (!recognized) return false;
+        // Reads also handle process and descriptor escapes below.
+        if (method !== "get" && method !== "getOwnPropertyDescriptor")
+            selectReflectedKey(call.arguments[1]);
+        return true;
     };
     const request = (arguments_: A.Argument[]) => {
         lookup = true;
@@ -534,18 +563,12 @@ export function builtinModuleRequests(
         else if (first.kind !== "Literal") computed = true;
     };
     walk(ast.body, (node, parent) => {
-        // The global crypto is node:crypto's webcrypto (module-records.js).
-        if (
-            (node.kind === "Identifier" &&
-                (node as A.Identifier).name === "crypto") ||
-            (node.kind === "Member" &&
-                globalObject((node as A.Member).object) &&
-                text((node as A.Member).property) === "crypto")
-        )
-            literals.add("node:crypto");
         if (node.kind === "Identifier") {
             const id = node as A.Identifier;
-            if (networkGlobalProviders.has(id.name) && globalReference(id))
+            if (
+                id.name === "crypto" ||
+                (networkGlobalProviders.has(id.name) && globalReference(id))
+            )
                 selectGlobal(id.name);
         } else if (node.kind === "Binary") {
             const binary = node as A.Binary;
@@ -603,15 +626,16 @@ export function builtinModuleRequests(
         }
         if (node.kind === "Member") {
             const member = node as A.Member,
-                key = text(member.property);
-            selectProperty(member.object, key);
-            if (key === "getBuiltinModule") {
-                lookup = true;
-                if (
+                key = text(member.property),
+                call =
                     parent?.kind === "Call" &&
                     (parent as A.Call).callee === member
-                )
-                    request((parent as A.Call).arguments);
+                        ? (parent as A.Call)
+                        : undefined;
+            selectProperty(member.object, key, call?.arguments);
+            if (key === "getBuiltinModule") {
+                lookup = true;
+                if (call) request(call.arguments);
                 else if (!getterDeclaration(parent, node)) computed = true;
             } else if (
                 key === undefined &&
@@ -678,19 +702,17 @@ export function builtinModuleRequests(
             const chain = node as A.OptionalChain;
             for (let i = 0; i < chain.links.length; i++) {
                 const link = chain.links[i]!;
-                if (i === 0 && link.kind === "property")
-                    selectProperty(chain.base, text(link.property));
-                if (
-                    link.kind === "property" &&
-                    text(link.property) === "getBuiltinModule"
-                ) {
+                if (link.kind !== "property") continue;
+                const key = text(link.property),
+                    next = chain.links[i + 1],
+                    args = next?.kind === "call" ? next.arguments : undefined;
+                if (i === 0) selectProperty(chain.base, key, args);
+                if (key === "getBuiltinModule") {
                     lookup = true;
-                    const next = chain.links[i + 1];
-                    if (next?.kind === "call") request(next.arguments);
+                    if (args) request(args);
                     else computed = true;
                 } else if (
-                    link.kind === "property" &&
-                    text(link.property) === undefined &&
+                    key === undefined &&
                     (processObject(chain.base) || globalObject(chain.base))
                 )
                     computed = true;

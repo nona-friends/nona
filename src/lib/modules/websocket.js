@@ -148,13 +148,12 @@ class CloseEvent extends Event {
 }
 
 function ignoreError() {}
-function discardResponse(response) {
-    response.on("error", ignoreError);
-    response.destroy();
+function discardStream(stream) {
+    stream.on("error", ignoreError);
+    if (!stream.destroyed) stream.destroy();
 }
 function discardUpgrade(response, socket) {
-    socket.on("error", ignoreError);
-    socket.destroy();
+    discardStream(socket);
 }
 
 class Connection {
@@ -183,7 +182,7 @@ class Connection {
         this.ending = false;
         this.onFailure = () => this.finish(false);
         this.onResponse = (response) => {
-            discardResponse(response);
+            discardStream(response);
             this.finish(false);
         };
         this.onData = (bytes) => this.receive(bytes);
@@ -203,8 +202,14 @@ class Connection {
     }
     armTimer() {
         this.clearTimer();
+        const written = this.socket?.bytesWritten;
         const timer = setTimeout(() => {
-            if (this.timer === timer) this.finish(false);
+            if (this.timer !== timer) return;
+            // TCP and TLS count partial sends before the frame callback or
+            // drain. Only an outstanding write can extend this deadline.
+            if (this.inFlight && this.socket.bytesWritten > written)
+                this.armTimer();
+            else this.finish(false);
         }, timeout);
         this.timer = timer;
     }
@@ -262,10 +267,12 @@ class Connection {
         this.onUpgrade = null;
         request.on("error", ignoreError);
         if (cancel) {
-            // A scheduled socket offer or response can race destruction. The
-            // late handlers own no references back to the WebSocket.
+            // With agent:false this offer belongs only to us. Stop the
+            // deferred connect before ClientRequest assigns its listeners,
+            // or consume a lookup error already queued on the socket.
+            if (request._offeredSocket) discardStream(request._offeredSocket);
             request.on("upgrade", discardUpgrade);
-            request.on("response", discardResponse);
+            request.on("response", discardStream);
             if (!request.destroyed) request.destroy();
         }
     }
@@ -518,8 +525,7 @@ class Connection {
             socket.removeListener("end", this.onEnd);
             socket.removeListener("close", this.onClose);
             socket.removeListener("error", this.onFailure);
-            socket.on("error", ignoreError);
-            if (!socket.destroyed) socket.destroy();
+            discardStream(socket);
         }
         if (!clean) this.target.dispatchEvent(new ErrorEvent());
         this.target.dispatchEvent(new CloseEvent(clean ? this.peer : null));
