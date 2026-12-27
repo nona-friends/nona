@@ -97,6 +97,104 @@ test("fetch discovery distinguishes globals from bindings and covers computed/op
         ),
     );
 });
+
+test("WebSocket and fetch discovery follows each binding and property independently", () => {
+    const ws = "nona:internal/websocket",
+        fetch = "nona:internal/fetch";
+    for (const target of ["win32-x64", "linux-x64"] as const) {
+        const host = withBuiltinModules(
+            { resolve: () => undefined, read: () => undefined },
+            target,
+        );
+        for (const [source, expected] of [
+            ["new WebSocket(url)", [ws]],
+            ["typeof globalThis.WebSocket", [ws]],
+            ["const g = globalThis; g?.['Web' + 'Socket']", [ws]],
+            [
+                "const key = 'Web'; const k = key + 'Socket'; typeof globalThis[k]",
+                [ws],
+            ],
+            [
+                "const k = 'fetch'; { const k = 'WebSocket'; Reflect.get(globalThis, k); }",
+                [ws],
+            ],
+            [
+                "const k = 'WebSocket'; function f(x=globalThis[k]) { var k; }",
+                [ws],
+            ],
+            [
+                "const k = 'WebSocket'; { const k = 'fetch'; typeof globalThis[k]; }",
+                [fetch],
+            ],
+            ["Object.getOwnPropertyDescriptor(globalThis, 'WebSocket')", [ws]],
+            ["'Web' + 'Socket' in globalThis", [ws]],
+            ["Object.hasOwn(globalThis, 'WebSocket')", [ws]],
+            ["Reflect.has(globalThis, 'WebSocket')", [ws]],
+            ["Reflect.set(globalThis, 'WebSocket', replacement)", [ws]],
+            ["const {WebSocket: Client} = globalThis; new Client(url)", [ws]],
+            ["const {WebSocket, URL} = globalThis;", [ws]],
+            ["const {fetch, URL} = globalThis;", [fetch]],
+            ["const obj = {WebSocket}; obj[WebSocket]", [ws]],
+            ["function f(x=WebSocket) { var WebSocket; return x; }", [ws]],
+            ["switch(WebSocket) { case 1: let WebSocket; }", [ws]],
+            ["var WebSocket = WebSocket; typeof WebSocket", [ws]],
+            ["typeof WebSocket; if (false) { var WebSocket = 1; }", [ws]],
+            ["WebSocket = replacement", [ws]],
+            ["function f(fetch) { return [fetch, WebSocket]; }", [ws]],
+            ["function f(WebSocket) { return [fetch, WebSocket]; }", [fetch]],
+            ["let WebSocket; typeof globalThis.WebSocket", [ws]],
+            [
+                "function f() { let WebSocket; } typeof WebSocket; typeof fetch",
+                [fetch, ws],
+            ],
+            ["const obj = {WebSocket: 1}; obj.WebSocket", []],
+            ["WebSocket: { break WebSocket; }", []],
+            ["const {WebSocket} = obj; typeof WebSocket", []],
+            [
+                "function f({WebSocket}, fetch) { return [WebSocket, fetch]; }",
+                [],
+            ],
+            ["function f(globalThis) { return globalThis.WebSocket; }", []],
+            ["const g = globalThis; function f(g) { return g.WebSocket; }", []],
+            ["try {} catch (WebSocket) { WebSocket(); }", []],
+            ["{ class WebSocket {} new WebSocket(); }", []],
+            ["const C = class WebSocket { f() { return WebSocket; } }", []],
+            ["const f = function WebSocket() { return WebSocket; }", []],
+            ["for (let WebSocket of list) { WebSocket(); }", []],
+            ["switch(0) { case 0: let WebSocket; case 1: WebSocket(); }", []],
+        ] as const) {
+            assert.deepEqual(
+                builtinModuleRequests(parse(lex(source)), host),
+                expected,
+                source,
+            );
+        }
+        for (const source of [
+            "var WebSocket; typeof WebSocket",
+            "import {Client as WebSocket} from './client.mjs'; new WebSocket(url)",
+            "export function WebSocket() {} WebSocket()",
+        ])
+            assert.deepEqual(
+                builtinModuleRequests(
+                    parse(lex(source), { module: true }),
+                    host,
+                ),
+                [],
+                source,
+            );
+        for (const source of [
+            "globalThis[key]()",
+            "Reflect.get(globalThis, key)",
+            "Object.getOwnPropertyDescriptor(globalThis, key)",
+            "const {[key]: value} = globalThis;",
+        ]) {
+            const requests = builtinModuleRequests(parse(lex(source)), host);
+            for (const path of [fetch, ws, "node:process"])
+                assert.ok(requests.includes(path), source);
+        }
+    }
+});
+
 const strip = (source: string) =>
     source
         .replace(/^import[\s\S]*?;\r?\n/gm, "")

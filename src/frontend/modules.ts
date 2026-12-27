@@ -1,7 +1,8 @@
 import { lowerDynamicFunctions } from "./dynamic-functions.js";
 import { lowerLiteralEval } from "./eval-aot.js";
-import { boundNames, collectDeclarations } from "./declarations.js";
+import { boundNames } from "./declarations.js";
 import { CompileError } from "../diagnostics.js";
+import { networkGlobalProviders } from "../global-builtins.js";
 import type * as A from "./ast.js";
 import {
     collectSourceUsage,
@@ -111,61 +112,23 @@ function walk(
 
 /** Plan only user AST requests; provider exports must not recursively select inventory. */
 export function builtinModuleRequests(
-    ast: Pick<A.Program, "body">,
+    ast: Pick<A.Program, "body" | "module">,
     host: ModuleHost,
 ): string[] {
     const literals = new Set<string>(),
+        requestedGlobals = new Set<string>(),
         processNames = new Set(["process"]),
-        globalNames = new Set(["globalThis"]),
+        globalAliases = new Map<string, Set<A.Identifier | undefined>>([
+            ["globalThis", new Set([undefined])],
+        ]),
         getterNames = new Set<string>();
     let computed = false,
         lookup = false;
-    // Discovery happens before binding. Track lexical/var scopes so a local
-    // fetch (or a property named fetch) cannot select the networking provider.
+    // Discovery precedes binding. Resolve global references, aliases and
+    // constant keys through the same lexical scopes.
     const parents = new Map<A.Node, A.Node | undefined>();
     walk(ast.body, (node, parent) => parents.set(node, parent));
-    const hasFetchIdentifier = [...parents.keys()].some(
-        (node) =>
-            node.kind === "Identifier" &&
-            (node as A.Identifier).name === "fetch",
-    );
-    const fetchShadows: A.Node[] = [];
-    const shadows = (pattern: A.BindingPattern | null | undefined) =>
-        !!pattern && boundNames(pattern).some((id) => id.name === "fetch");
-    const declaresFetch = (body: A.Statement[], vars: boolean) => {
-        if (!hasFetchIdentifier) return false;
-        const declarations = collectDeclarations(
-            body,
-            vars ? "var" : "lexical",
-        );
-        return (
-            declarations.lexicals.some((d) => d.name === "fetch") ||
-            (vars &&
-                (declarations.vars.some((id) => id.name === "fetch") ||
-                    declarations.bodyFunctions.some(
-                        (fn) => fn.id.name === "fetch",
-                    )))
-        );
-    };
-    const rootDeclarations = hasFetchIdentifier
-        ? collectDeclarations(ast.body, "var")
-        : { vars: [], lexicals: [], bodyFunctions: [] };
-    // Script var declarations share the global property: their initializers
-    // may read fetch before replacing it, or never execute (e.g. in a branch).
-    // Module vars, like function-local vars, really shadow the global instead.
-    const rootShadow =
-        ((ast as A.Program).module &&
-            rootDeclarations.vars.some((id) => id.name === "fetch")) ||
-        rootDeclarations.lexicals.some((d) => d.name === "fetch") ||
-        rootDeclarations.bodyFunctions.some((fn) => fn.id.name === "fetch") ||
-        ast.body.some(
-            (node) =>
-                node.kind === "Import" &&
-                node.specifiers.some((s) => s.local.name === "fetch"),
-        );
     const bindingIds = new Set<A.Identifier>();
-    // Resolve keys through the nearest declaration, not a file-wide name count.
-    // A nonconstant inner binding must also hide an outer constant.
     const scopeBindings = new Map<
         A.Node | undefined,
         Map<string, A.Identifier>
@@ -191,31 +154,29 @@ export function builtinModuleRequests(
     const remember = (
         pattern: A.BindingPattern | null | undefined,
         scope: A.Node | undefined,
+        scriptVar = false,
     ) => {
         if (!pattern) return;
         let bindings = scopeBindings.get(scope);
         if (!bindings) scopeBindings.set(scope, (bindings = new Map()));
         for (const id of boundNames(pattern)) {
             bindingIds.add(id);
-            bindings.set(id.name, id);
+            // Script var shares the global property. Its initializer may
+            // read the provider first, or never run. Module vars shadow it.
+            if (!scriptVar) bindings.set(id.name, id);
         }
     };
     walk(ast.body, (node) => {
-        if (node.kind === "Var")
+        if (node.kind === "Var") {
+            // Body vars are outside the parameter-default environment.
+            const vars = (node as A.Var).declarationKind === "var",
+                scope = enclosingScope(node, vars);
             for (const d of (node as A.Var).declarations)
-                remember(
-                    d.id,
-                    enclosingScope(
-                        node,
-                        (node as A.Var).declarationKind === "var",
-                    ),
-                );
-        if (
-            node.kind === "Block" &&
-            declaresFetch((node as A.Block).body, false)
-        )
-            fetchShadows.push(node);
-        if (node.kind === "Function" || node.kind === "FunctionExpression") {
+                remember(d.id, scope, vars && !scope && !ast.module);
+        } else if (
+            node.kind === "Function" ||
+            node.kind === "FunctionExpression"
+        ) {
             const fn = node as A.FunctionNode;
             remember(
                 fn.id,
@@ -225,61 +186,37 @@ export function builtinModuleRequests(
             );
             fn.parameters.forEach((parameter) => remember(parameter, node));
             remember(fn.rest, node);
-            if (
-                shadows(fn.id) ||
-                fn.parameters.some(shadows) ||
-                shadows(fn.rest)
-            )
-                fetchShadows.push(node);
-            // Body vars are outside the parameter-default environment.
-            if (declaresFetch(fn.body.body, true)) fetchShadows.push(fn.body);
         } else if (node.kind === "Try") {
             const clause = node as A.Try;
             remember(clause.parameter, clause.handler ?? undefined);
-            if (shadows(clause.parameter) && clause.handler)
-                fetchShadows.push(clause.handler);
-        } else if (node.kind === "Switch") {
-            if (
-                declaresFetch(
-                    (node as A.Switch).cases.flatMap((clause) => clause.body),
-                    false,
-                )
-            )
-                for (const clause of (node as A.Switch).cases) {
-                    if (clause.test) fetchShadows.push(clause.test);
-                    fetchShadows.push(...clause.body);
-                }
-        } else if (["For", "ForIn", "ForOf"].includes(node.kind)) {
-            const loop = node as A.For | A.ForIn | A.ForOf;
-            const declaration = loop.kind === "For" ? loop.init : loop.left;
-            if (
-                declaration?.kind === "Var" &&
-                declaration.declarationKind !== "var" &&
-                declaration.declarations.some((d) => shadows(d.id))
-            )
-                fetchShadows.push(node);
         } else if (node.kind === "ClassExpression" || node.kind === "Class") {
             remember(
                 (node as A.ClassExpression).id,
                 node.kind === "ClassExpression" ? node : enclosingScope(node),
             );
-            if (
-                node.kind === "ClassExpression" &&
-                shadows((node as A.ClassExpression).id)
-            )
-                fetchShadows.push(node);
         } else if (node.kind === "Import")
             for (const s of (node as A.ImportDeclaration).specifiers)
                 remember(s.local, undefined);
     });
-    const fetchReference = (node: A.Node) => {
-        if (rootShadow || bindingIds.has(node as A.Identifier)) return false;
+    const bindingOf = (id: A.Identifier): A.Identifier | undefined => {
         for (
-            let outer: A.Node | undefined = node;
-            outer;
-            outer = parents.get(outer)
-        )
-            if (fetchShadows.includes(outer)) return false;
+            let child: A.Node = id, outer = parents.get(child);
+            ;
+            child = outer!, outer = parents.get(outer!)
+        ) {
+            // The discriminant evaluates before the case lexical
+            // environment is created; case tests evaluate inside it.
+            if (
+                outer?.kind === "Switch" &&
+                (outer as A.Switch).discriminant === child
+            )
+                continue;
+            const binding = scopeBindings.get(outer)?.get(id.name);
+            if (binding || !outer) return binding;
+        }
+    };
+    const globalReference = (node: A.Identifier) => {
+        if (bindingIds.has(node) || bindingOf(node)) return false;
         const parent = parents.get(node);
         if (
             parent?.kind === "ObjectLiteral" &&
@@ -292,27 +229,16 @@ export function builtinModuleRequests(
             )
         )
             return false;
-        return parent?.kind !== "Import";
+        return (
+            !parent ||
+            !["Import", "Labeled", "Break", "Continue"].includes(parent.kind)
+        );
     };
     const constantStrings = new Map<A.Identifier, string>();
     const text = (expression: A.Expression): string | undefined => {
         if (expression.kind === "Identifier") {
-            for (
-                let child: A.Node = expression, outer = parents.get(child);
-                ;
-                child = outer!, outer = parents.get(outer!)
-            ) {
-                // The discriminant evaluates before the case lexical
-                // environment is created; case tests evaluate inside it.
-                if (
-                    outer?.kind === "Switch" &&
-                    (outer as A.Switch).discriminant === child
-                )
-                    continue;
-                const binding = scopeBindings.get(outer)?.get(expression.name);
-                if (binding) return constantStrings.get(binding);
-                if (!outer) return undefined;
-            }
+            const binding = bindingOf(expression);
+            return binding && constantStrings.get(binding);
         }
         if (
             expression.kind === "Literal" &&
@@ -360,7 +286,8 @@ export function builtinModuleRequests(
                     processNames.add(specifier.local.name);
             }
     const globalObject = (expression: A.Expression) =>
-        expression.kind === "Identifier" && globalNames.has(expression.name);
+        expression.kind === "Identifier" &&
+        !!globalAliases.get(expression.name)?.has(bindingOf(expression));
     const processObject = (expression: A.Expression): boolean => {
         if (expression.kind === "Identifier")
             return processNames.has(expression.name);
@@ -497,16 +424,22 @@ export function builtinModuleRequests(
     while (changed) {
         changed = false;
         walk(ast.body, (node) => {
-            const add = (id: A.Expression, init: A.Expression | null) => {
-                if (id.kind !== "Identifier" || !init) return;
-                for (const [matches, names] of [
-                    [processObject(init), processNames],
-                    [globalObject(init), globalNames],
-                ] as const)
-                    if (matches && !names.has(id.name)) {
-                        names.add(id.name);
+            const add = (id: A.Identifier, init: A.Expression | null) => {
+                if (!init) return;
+                if (processObject(init) && !processNames.has(id.name)) {
+                    processNames.add(id.name);
+                    changed = true;
+                }
+                if (globalObject(init)) {
+                    let aliases = globalAliases.get(id.name);
+                    if (!aliases)
+                        globalAliases.set(id.name, (aliases = new Set()));
+                    const binding = bindingOf(id);
+                    if (!aliases.has(binding)) {
+                        aliases.add(binding);
                         changed = true;
                     }
+                }
             };
             if (node.kind === "Var") {
                 for (const declaration of (node as A.Var).declarations)
@@ -539,9 +472,57 @@ export function builtinModuleRequests(
         "openStdin",
         "emitWarning",
     ]);
-    const selectIO = (object: A.Expression, key: string | undefined) => {
+    // Keep private paths separate from literal process.getBuiltinModule names.
+    const selectGlobal = (key: string | undefined) => {
+        const path = key && networkGlobalProviders.get(key);
+        if (path) requestedGlobals.add(path);
+        return !!path;
+    };
+    const selectProperty = (object: A.Expression, key: string | undefined) => {
+        if (globalObject(object)) selectGlobal(key);
         if (processObject(object) && key !== undefined && ioNames.has(key))
             requireRuntimePrelude("stream");
+    };
+    const localTarget = (object: A.Expression, id: A.BindingPattern) => {
+        if (id.kind === "Identifier") return true;
+        if (id.kind !== "ObjectPattern" || id.rest || !globalObject(object))
+            return false;
+        // Destructuring known properties is a series of individual reads.
+        // Keep the inventory if the global or process object itself escapes.
+        for (const property of id.properties) {
+            const key = text(property.key);
+            if (key === undefined || key === "globalThis" || key === "process")
+                return false;
+            if (key === "crypto") literals.add("node:crypto");
+            selectGlobal(key);
+        }
+        return true;
+    };
+    const reflectedGlobal = (call: A.Call) => {
+        const { callee } = call;
+        if (
+            callee.kind !== "Member" ||
+            callee.object.kind !== "Identifier" ||
+            !["Reflect", "Object"].includes(callee.object.name)
+        )
+            return false;
+        const method = text(callee.property);
+        // Reflected reads are handled with the other property reads below.
+        if (method === "get" || method === "getOwnPropertyDescriptor")
+            return true;
+        const key = call.arguments[1];
+        return (
+            [
+                "has",
+                "hasOwn",
+                "set",
+                "defineProperty",
+                "deleteProperty",
+            ].includes(method ?? "") &&
+            !!key &&
+            key.kind !== "SpreadElement" &&
+            selectGlobal(text(key))
+        );
     };
     const request = (arguments_: A.Argument[]) => {
         lookup = true;
@@ -562,16 +543,15 @@ export function builtinModuleRequests(
                 text((node as A.Member).property) === "crypto")
         )
             literals.add("node:crypto");
-        // Global fetch is a lazy provider over the native HTTP/TLS modules.
-        if (
-            (node.kind === "Identifier" &&
-                (node as A.Identifier).name === "fetch" &&
-                fetchReference(node)) ||
-            (node.kind === "Member" &&
-                globalObject((node as A.Member).object) &&
-                text((node as A.Member).property) === "fetch")
-        )
-            literals.add("nona:internal/fetch");
+        if (node.kind === "Identifier") {
+            const id = node as A.Identifier;
+            if (networkGlobalProviders.has(id.name) && globalReference(id))
+                selectGlobal(id.name);
+        } else if (node.kind === "Binary") {
+            const binary = node as A.Binary;
+            if (binary.operator === "in" && globalObject(binary.right))
+                selectGlobal(text(binary.left));
+        }
         if (
             ["Identifier", "Member", "Call"].includes(node.kind) &&
             processObject(node as A.Expression)
@@ -594,10 +574,13 @@ export function builtinModuleRequests(
                     (parent as A.Var).declarations.some(
                         (d) =>
                             d.id === node ||
-                            (d.id.kind === "Identifier" && d.init === node),
+                            (d.init === node && localTarget(d.init, d.id)),
                     )) ||
                 (parent?.kind === "Assignment" &&
-                    (parent as A.Assignment).left.kind === "Identifier");
+                    localTarget(
+                        node as A.Expression,
+                        (parent as A.Assignment).left,
+                    ));
             const declaration =
                 parent?.kind === "Import" ||
                 parent?.kind === "Function" ||
@@ -610,24 +593,18 @@ export function builtinModuleRequests(
                         (parent as A.Binary).operator,
                     ));
             const call =
-                    parent?.kind === "Call" ? (parent as A.Call) : undefined,
-                callee = call?.callee;
+                parent?.kind === "Call" ? (parent as A.Call) : undefined;
             const reflected =
                 globalObject(node as A.Expression) &&
                 call?.arguments[0] === node &&
-                callee?.kind === "Member" &&
-                callee.object.kind === "Identifier" &&
-                ["Reflect", "Object"].includes(callee.object.name) &&
-                ["get", "getOwnPropertyDescriptor"].includes(
-                    text(callee.property) ?? "",
-                );
+                reflectedGlobal(call);
             if (!receiver && !local && !declaration && !scalar && !reflected)
                 computed = true;
         }
         if (node.kind === "Member") {
             const member = node as A.Member,
                 key = text(member.property);
-            selectIO(member.object, key);
+            selectProperty(member.object, key);
             if (key === "getBuiltinModule") {
                 lookup = true;
                 if (
@@ -676,33 +653,23 @@ export function builtinModuleRequests(
                 object?.kind !== "SpreadElement" &&
                 object
             ) {
-                const key = call.arguments[1],
-                    unknown =
-                        !key ||
-                        key.kind === "SpreadElement" ||
-                        text(key) === undefined;
-                selectIO(
-                    object,
-                    unknown ? undefined : text(key as A.Expression),
-                );
-                if (
-                    globalObject(object) &&
-                    !unknown &&
-                    text(key as A.Expression) === "fetch"
-                )
-                    literals.add("nona:internal/fetch");
+                const argument = call.arguments[1],
+                    key =
+                        argument && argument.kind !== "SpreadElement"
+                            ? text(argument)
+                            : undefined;
+                selectProperty(object, key);
                 if (
                     processObject(object) &&
-                    (unknown ||
-                        text(key as A.Expression) === "getBuiltinModule")
+                    (key === undefined || key === "getBuiltinModule")
                 )
                     computed = true;
                 if (
                     globalObject(object) &&
-                    (unknown ||
+                    (key === undefined ||
                         (text(call.callee.property) ===
                             "getOwnPropertyDescriptor" &&
-                            text(key as A.Expression) === "process" &&
+                            key === "process" &&
                             !observedDescriptors.has(call)))
                 )
                     computed = true;
@@ -712,14 +679,7 @@ export function builtinModuleRequests(
             for (let i = 0; i < chain.links.length; i++) {
                 const link = chain.links[i]!;
                 if (i === 0 && link.kind === "property")
-                    selectIO(chain.base, text(link.property));
-                if (
-                    i === 0 &&
-                    link.kind === "property" &&
-                    globalObject(chain.base) &&
-                    text(link.property) === "fetch"
-                )
-                    literals.add("nona:internal/fetch");
+                    selectProperty(chain.base, text(link.property));
                 if (
                     link.kind === "property" &&
                     text(link.property) === "getBuiltinModule"
@@ -753,7 +713,10 @@ export function builtinModuleRequests(
                   ...globals,
               ]),
           ]
-        : [...requested, ...globals.filter((path) => literals.has(path))];
+        : [
+              ...requested,
+              ...globals.filter((path) => requestedGlobals.has(path)),
+          ];
 }
 
 /**

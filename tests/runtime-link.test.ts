@@ -21,7 +21,7 @@ function image(
     target: Target = hostTarget ?? requireHostTarget(),
 ): Uint8Array {
     const result = compile(source, {
-        fileName: options.module ? "/app.mjs" : "/app.js",
+        fileName: options.module ? "/app.mjs" : "app.js",
         target,
         ...options,
     });
@@ -56,7 +56,7 @@ test("global fetch is discovered without networking imports", () => {
     assert.equal(run(source), "function function function\n");
     assert.equal(run(source, { module: true }), "function function function\n");
     assert.equal(
-        run(source, { fileName: "/app.cjs" }),
+        run(source, { fileName: "app.cjs" }),
         "function function function\n",
     );
     assert.equal(
@@ -83,18 +83,65 @@ test("global fetch is discovered without networking imports", () => {
     );
 });
 
-test("shadowed fetch references and unrelated programs do not link networking", () => {
-    for (const source of [
-        `console.log('hello');`,
-        `const fetch = () => 7; console.log(fetch());`,
-        `function local(fetch) { return fetch(); } console.log(local(() => 7));`,
-        `{ let fetch = () => 7; console.log(fetch()); }`,
-        `const obj = { fetch: 7 }; console.log(obj.fetch);`,
-        `var fetch; console.log(typeof fetch);`,
-    ]) {
+test("global WebSocket is available in scripts, CommonJS and ES modules without imports", () => {
+    const source = `
+        const key = 'Web' + 'Socket';
+        const Client = globalThis?.[key];
+        console.log(typeof Client, Client === Reflect.get(globalThis, key), Client === WebSocket);
+        console.log(Client.CONNECTING, Client.OPEN, Client.CLOSING, Client.CLOSED);
+        try { new Client('file:///unsupported'); } catch (e) { console.log(e.name); }
+        WebSocket = function Replacement() {};
+        console.log(globalThis.WebSocket === WebSocket, Client !== WebSocket);
+    `;
+    const expected = "function true true\n0 1 2 3\nSyntaxError\ntrue true\n";
+    assert.equal(run(source), expected);
+    assert.equal(run(source, { fileName: "app.cjs" }), expected);
+    assert.equal(run(source, { module: true }), expected);
+});
+
+test("script var WebSocket shares the lazy global with independent fetch access", () => {
+    assert.equal(
+        run(`
+            var WebSocket = WebSocket;
+            console.log(typeof WebSocket, WebSocket === globalThis.WebSocket, typeof fetch);
+            globalThis.WebSocket = 7;
+            console.log(WebSocket, typeof fetch);
+        `),
+        "function true function\n7 function\n",
+    );
+});
+
+test("shadowed network globals and unrelated programs do not link networking", () => {
+    for (const [fileName, source] of [
+        ["app.js", `console.log('hello');`],
+        [
+            "app.js",
+            `const fetch = () => 7; class WebSocket {} console.log(fetch(), new WebSocket());`,
+        ],
+        [
+            "app.mjs",
+            `function local(fetch, WebSocket) { return [fetch(), new WebSocket()]; }`,
+        ],
+        [
+            "app.mjs",
+            `{ let fetch = () => 7; class WebSocket {} console.log(fetch(), new WebSocket()); }`,
+        ],
+        [
+            "app.mjs",
+            `const obj = { fetch: 7, WebSocket: 8 }; console.log(obj.fetch, obj.WebSocket);`,
+        ],
+        [
+            "app.mjs",
+            `var fetch, WebSocket; console.log(typeof fetch, typeof WebSocket);`,
+        ],
+        [
+            "app.cjs",
+            `var fetch, WebSocket; console.log(typeof fetch, typeof WebSocket);`,
+        ],
+    ] as const) {
         const result = compile(source, {
-            fileName: "/app.mjs",
-            module: true,
+            fileName,
+            module: fileName.endsWith(".mjs"),
             target: requireHostTarget(),
             reportLink: true,
         });
@@ -102,13 +149,20 @@ test("shadowed fetch references and unrelated programs do not link networking", 
             result.ok,
             result.ok ? "" : JSON.stringify(result.diagnostics),
         );
-        assert.ok(
-            !result.linked?.some((part) => part.part === "network"),
-            JSON.stringify(result.linked),
+        assert.equal(
+            result.linked?.some((part) => part.part === "network"),
+            false,
+            fileName + " " + source,
         );
     }
     assert.equal(run(`const fetch = () => 7; console.log(fetch());`), "7\n");
     assert.equal(run(`var fetch = () => 7; console.log(fetch());`), "7\n");
+    assert.equal(
+        run(`var WebSocket; console.log(typeof WebSocket);`, {
+            fileName: "app.cjs",
+        }),
+        "undefined\n",
+    );
 });
 
 test("programs that use RegExp and normalization behave as before", () => {

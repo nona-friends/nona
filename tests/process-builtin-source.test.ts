@@ -20,6 +20,7 @@ import {
     processBuiltinProbes,
 } from "./probes/process-builtin-probes.js";
 import { collectSourceUsage } from "../src/frontend/lexer.js";
+import { linkReport } from "../src/link.js";
 import { generate } from "../src/backend/x64/codegen.js";
 import { withNativeTarget } from "../src/backend/machine/context.js";
 
@@ -73,39 +74,131 @@ function boundary() {
     );
     return context;
 }
-test("private fetch provider installs a lazy global without a public builtin alias", () => {
+const networkProviders = ["nona:internal/fetch", "nona:internal/websocket"];
+test("private network globals have no public builtin aliases or literal lookup cost", () => {
     for (const target of ["win32-x64", "linux-x64"] as const) {
         const host = withBuiltinModules(emptyHost, target);
-        assert.deepEqual(host.builtinAliases!("nona:internal/fetch"), []);
-        assert.ok(!builtinSpecifiers(target).has("nona:internal/fetch"));
+        assert.deepEqual(host.builtinGlobalCandidates!(), networkProviders);
+        for (const path of networkProviders) {
+            assert.deepEqual(host.builtinAliases!(path), []);
+            assert.ok(!builtinSpecifiers(target).has(path));
+            assert.ok(!host.builtinCandidates!(true).includes(path));
+            assert.deepEqual(
+                compileToIR(
+                    `process.getBuiltinModule('${path}')`,
+                    "private.js",
+                    emptyHost,
+                    target,
+                ).scripts,
+                [""],
+            );
+        }
     }
+});
+test("private network globals instantiate and evaluate once, independently and on first read", () => {
     const context = boundary();
     runInContext(
-        `var made=0,ran=0,fetchFunction=function(){return 42};
- __nonaRegexpVm.registerModule(0,'nona:internal/fetch',function(){ran++},[],undefined,[],[],undefined,[],function(){made++;return __nonaRegexpVm.createNamespace(['default'],[function(){return fetchFunction}])});`,
+        `var log=[], fetchFunction=function(){return 42}, Client=class {};
+        function register(index, path, value) {
+            __nonaRegexpVm.registerModule(index, path, function(){log.push("run"+index)}, [], undefined, [], [], undefined, [], function(){
+                log.push("make"+index);
+                return __nonaRegexpVm.createNamespace(["default"], [function(){return value}]);
+            });
+        }
+        register(0, "nona:internal/fetch", fetchFunction);
+        register(1, "nona:internal/websocket", Client);`,
         context,
     );
-    assert.equal(runInContext("made+ran", context), 0);
+    for (const path of networkProviders)
+        assert.equal(
+            runInContext(`__nonaRegexpVm.getBuiltinModule("${path}")`, context),
+            undefined,
+        );
+    for (const name of ["fetch", "WebSocket"]) {
+        const descriptor = runInContext(
+            `Object.getOwnPropertyDescriptor(globalThis, "${name}")`,
+            context,
+        );
+        assert.equal(descriptor.enumerable, name === "fetch");
+        assert.equal(descriptor.configurable, true);
+        assert.equal(typeof descriptor.get, "function");
+        assert.equal(typeof descriptor.set, "function");
+    }
+    assert.equal(runInContext("log.length", context), 0);
     assert.equal(
         runInContext(
-            '__nonaRegexpVm.getBuiltinModule("nona:internal/fetch")',
+            "WebSocket === Client && globalThis.WebSocket === Client",
             context,
         ),
-        undefined,
+        true,
     );
+    assert.equal(runInContext("log.join()", context), "make1,run1");
     assert.equal(
         runInContext("fetch===fetchFunction&&fetch()===42", context),
         true,
     );
-    assert.equal(runInContext("made===1&&ran===1", context), true);
-    assert.equal(
-        runInContext("fetch===fetchFunction&&made===1&&ran===1", context),
-        true,
-    );
+    assert.equal(runInContext("log.join()", context), "make1,run1,make0,run0");
     assert.equal(
         runInContext("fetch=function(){return 7};fetch()", context),
         7,
     );
+    assert.equal(runInContext("WebSocket === Client", context), true);
+});
+test("replacing a lazy WebSocket does not initialize the provider or overwrite an existing global", () => {
+    const context = boundary();
+    runInContext(
+        `globalThis.fetch = 7;
+        function unused() { throw Error("unexpected initialization"); }
+        __nonaRegexpVm.registerModule(0,"nona:internal/websocket",unused,[],undefined,[],[],undefined,[],unused);
+        __nonaRegexpVm.registerModule(1,"nona:internal/fetch",unused,[],undefined,[],[],undefined,[],unused);
+        globalThis.WebSocket = 42;`,
+        context,
+    );
+    assert.equal(runInContext("fetch", context), 7);
+    assert.equal(runInContext("WebSocket", context), 42);
+    const descriptor = runInContext(
+        'Object.getOwnPropertyDescriptor(globalThis, "WebSocket")',
+        context,
+    );
+    assert.equal(descriptor.value, 42);
+    assert.equal(descriptor.enumerable, false);
+    assert.equal(descriptor.writable, true);
+    assert.equal(descriptor.configurable, true);
+});
+test("network globals select only their own provider graph on supported targets", () => {
+    for (const target of supportedNativeTargets) {
+        const supported = target === "win32-x64" || target === "linux-x64";
+        for (const name of ["WebSocket", "fetch"]) {
+            const { result, usage, reasons } = collectSourceUsage(() =>
+                compileToIR(`typeof ${name}`, "global.js", emptyHost, target),
+            );
+            const scripts = result.scripts!;
+            assert.equal(
+                linkReport(usage, reasons).some(
+                    ({ part }) => part === "network",
+                ),
+                supported,
+                target + " " + name,
+            );
+            assert.equal(
+                scripts.includes("nona:internal/websocket"),
+                supported && name === "WebSocket",
+                target,
+            );
+            assert.equal(
+                scripts.includes("nona:internal/websocket-wire"),
+                supported && name === "WebSocket",
+                target,
+            );
+            assert.equal(
+                scripts.includes("nona:internal/fetch"),
+                supported && name === "fetch",
+                target,
+            );
+            assert.equal(scripts.includes("node:http"), supported, target);
+            assert.equal(scripts.includes("node:tls"), supported, target);
+        }
+    }
 });
 test("scalar and constructor reads of unknown globals do not select builtin inventory", () => {
     for (const source of [
@@ -116,6 +209,8 @@ test("scalar and constructor reads of unknown globals do not select builtin inve
             compileToIR(source, "unrelated.js", emptyHost, "linux-x64"),
         );
         assert.ok(!selected.result.scripts?.includes("node:process"));
+        for (const path of networkProviders)
+            assert.ok(!selected.result.scripts?.includes(path));
         assert.equal(selected.usage.preludes.process, false);
         assert.equal(selected.usage.preludes.buffer, false);
     }
@@ -390,7 +485,8 @@ test("constant builtin keys select only the requested provider", () => {
     ]) {
         assert.ok(ir.scripts!.includes("node:process"));
         assert.ok(!ir.scripts!.includes("node:fs"));
-        assert.ok(!ir.scripts!.includes("nona:internal/fetch"));
+        for (const path of networkProviders)
+            assert.ok(!ir.scripts!.includes(path));
     }
 });
 
@@ -507,6 +603,11 @@ for (const target of supportedNativeTargets)
             target === "win32-x64" || target === "linux-x64",
         );
         assert.ok(!supported.some((path) => path.startsWith("nona:internal/")));
+        for (const path of networkProviders)
+            assert.equal(
+                ir.scripts!.includes(path),
+                supported.includes("node:http"),
+            );
         assert.ok(supported.includes("nona:ffi"));
         assert.ok(supported.includes("node:process"));
     });

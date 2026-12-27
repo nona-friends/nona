@@ -158,7 +158,10 @@
                 builtinModules[aliases[i]] = index;
                 if (aliases[i] === "node:crypto") installWebCrypto();
             }
-        if (path === "nona:internal/fetch") installFetch(index);
+        if (path === "nona:internal/fetch")
+            installNetworkGlobal(index, "fetch", true);
+        if (path === "nona:internal/websocket")
+            installNetworkGlobal(index, "WebSocket", false);
     };
     // The global crypto (Web Crypto) is node:crypto's webcrypto. The compiler
     // links node:crypto when a program names crypto (builtinModuleRequests),
@@ -177,29 +180,30 @@
         accessor.enumerable = true;
         defineProperty(globalThis, "crypto", accessor);
     }
-    function installFetch(index) {
-        if (hasOwn.call(globalThis, "fetch")) return;
+    // Resolve private providers by record index, without registering public aliases.
+    function installNetworkGlobal(index, name, enumerable) {
+        if (hasOwn.call(globalThis, name)) return;
         var accessor = reflectGetOwn(
             {
-                get fetch() {
+                get [name]() {
                     var failure = graphLinkError(index, objectCreate(null));
                     if (failure !== undefined) throw new SyntaxError(failure);
                     evaluateModule(index);
                     return moduleTable[index].namespace.default;
                 },
-                set fetch(value) {
-                    defineProperty(globalThis, "fetch", {
+                set [name](value) {
+                    defineProperty(globalThis, name, {
                         value: value,
                         writable: true,
-                        enumerable: true,
+                        enumerable: enumerable,
                         configurable: true,
                     });
                 },
             },
-            "fetch",
+            name,
         );
-        accessor.enumerable = true;
-        defineProperty(globalThis, "fetch", accessor);
+        accessor.enumerable = enumerable;
+        defineProperty(globalThis, name, accessor);
     }
     var scriptRecord;
     __nonaRegexpVm.registerScript = function (path, specifiers, targets) {
