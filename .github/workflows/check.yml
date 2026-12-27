@@ -52,6 +52,7 @@ jobs:
             - run: npm run build
             - run: node scripts/run-shard.mjs --shard ${{ matrix.shard }}/4 --exclude "program-corpus*" --timings-out work/test-timings-${{ matrix.shard }}.json
               env:
+                  RUNNER_ENVIRONMENT: ${{ runner.environment }}
                   # Pull requests: GC stress only for tests/gc-stress.json
                   # unless the gc-stress label is set; main: everything (#372).
                   NONA_GC_STRESS_SCOPE: ${{ github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'gc-stress') && 'marked' || 'all' }}
@@ -303,6 +304,12 @@ jobs:
               env:
                   RUNNER_ENVIRONMENT: ${{ runner.environment }}
               run: node --test --test-concurrency=1 dist/tests/fetch-source.test.js dist/tests/fetch.test.js
+            - name: WebSocket wire, lifecycle and native loopback measurements
+              env:
+                  RUNNER_ENVIRONMENT: ${{ runner.environment }}
+              run: |
+                  node --test --test-concurrency=1 dist/tests/websocket-wire.test.js dist/tests/websocket-source.test.js dist/tests/websocket.test.js
+                  node --test --test-concurrency=1 --test-name-pattern="WebSocket|network globals" dist/tests/runtime-link.test.js dist/tests/process-builtin-source.test.js
             - name: Verify native packaging with real archive tools
               env:
                   NONA_NATIVE_ARCHIVE_INTEGRATION: "1"

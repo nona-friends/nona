@@ -13,6 +13,7 @@
         "events",
         "gc",
         "http-backpressure",
+        "websocket",
         "uncaught-report",
         "gc-stress-roadmap",
         "runtime-roots",
