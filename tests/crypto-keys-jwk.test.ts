@@ -97,6 +97,70 @@ console.log(dump(unit).d === b64('00'.repeat(31) + '01'), unit.equals(other),
 `);
 });
 
+test("crypto keys: deep comparisons check key material and enumerable properties", () => {
+    run(String.raw`
+import { isDeepStrictEqual } from 'node:util';
+import assert from 'node:assert';
+const marker = 'key-material-marker';
+function compare(a, b) {
+  console.log(isDeepStrictEqual(a, b));
+  for (const check of [assert.deepEqual, assert.deepStrictEqual, assert.notDeepEqual, assert.notDeepStrictEqual]) {
+    try { check(a, b); console.log('accepted'); }
+    catch (error) {
+      console.log(error.code, error.message.includes(marker), error.message.includes(vectors[3].d));
+    }
+  }
+}
+const priv = createPrivateKey(jwk(vectors[3]));
+const pub = createPublicKey(priv);
+const other = crypto.generateKeyPairSync('ed25519');
+const secret = createSecretKey(marker);
+const copy = createSecretKey(marker);
+const isView = ArrayBuffer.isView;
+let observedBytes = false;
+ArrayBuffer.isView = value => {
+  if (isView(value)) observedBytes = true;
+  return isView(value);
+};
+console.log(secret.equals(copy), isDeepStrictEqual(secret, copy), observedBytes);
+ArrayBuffer.isView = isView;
+for (const [key, equal, different] of [
+  [secret, copy, createSecretKey(marker.toUpperCase())],
+  [priv, createPrivateKey(jwk(vectors[3])), other.privateKey],
+  [pub, createPublicKey(jwk(dump(pub))), other.publicKey],
+]) {
+  // Only the stored record is authoritative, even with shadowed methods.
+  for (const name of ['equals', 'export'])
+    Object.defineProperty(key, name, { value() { throw new Error('unexpected method call'); } });
+  compare(key, equal);
+  compare(key, different);
+  compare({nested: [key]}, {nested: [different]});
+}
+compare(priv, pub);
+compare(secret, Object.create(Object.getPrototypeOf(secret)));
+secret.extra = 1;
+copy.extra = '1';
+compare(secret, copy);
+`);
+});
+
+test("crypto keys: util.types and node:util/types recognize only genuine key objects", () => {
+    run(String.raw`
+import { types } from 'node:util';
+import { isKeyObject } from 'node:util/types';
+const priv = createPrivateKey(jwk(vectors[3]));
+console.log(isKeyObject === types.isKeyObject);
+for (const key of [createSecretKey('secret'), priv, createPublicKey(priv)]) {
+  for (const value of [key, Object.create(key), Object.create(Object.getPrototypeOf(key)), new Proxy(key, {})])
+    console.log(isKeyObject(value), types.isKeyObject(value));
+  console.log(isKeyObject(Object.setPrototypeOf(key, null)));
+}
+for (const value of [null, undefined, 0, {}, KeyObject.prototype, Object.create(KeyObject.prototype),
+  { [Symbol.toStringTag]: 'KeyObject', get type() { throw new Error('unexpected type read'); } }])
+  console.log(isKeyObject(value), types.isKeyObject(value));
+`);
+});
+
 test("crypto JWK: brands, public/private separation and wrong uses match Node", () => {
     run(String.raw`
 const priv = createPrivateKey(jwk(vectors[3]));
@@ -131,6 +195,8 @@ for (const value of [undefined, 1, {}, [], jwk(null), jwk([]), jwk({}), jwk({kty
 test("crypto JWK: reject noncanonical, inconsistent or unsupported material without disclosing it", () => {
     const stdout = run(
         String.raw`
+import { isDeepStrictEqual, types } from 'node:util';
+import { notDeepEqual } from 'node:assert';
 const [rsa, ec, p384, ed] = vectors;
 const {n, e} = rsa;
 const pub = {kty:'RSA', n, e};
@@ -199,6 +265,7 @@ if (reads !== 1 || !singleRead.equals(priv) || dump(singleRead).d !== ed.d)
   console.log('JWK read after validation');
 const get = WeakMap.prototype.get;
 const set = WeakMap.prototype.set;
+const has = WeakMap.prototype.has;
 let observed = 0;
 WeakMap.prototype.get = function (key) {
   if (key instanceof KeyObject) observed++;
@@ -208,10 +275,20 @@ WeakMap.prototype.set = function (key, value) {
   if (key instanceof KeyObject) observed++;
   return set.call(this, key, value);
 };
+WeakMap.prototype.has = function (key) {
+  if (key instanceof KeyObject) observed++;
+  return has.call(this, key);
+};
 const copy = createPublicKey(priv);
+if (!types.isKeyObject(copy) || !isDeepStrictEqual(copy, derived)) console.log('lost key record');
 WeakMap.prototype.get = get;
 WeakMap.prototype.set = set;
+WeakMap.prototype.has = has;
 if (observed || !copy.equals(derived)) console.log('key record exposed');
+// Reject an imitation in either position, even when it is the first operand.
+const imitation = Object.create(Object.getPrototypeOf(copy));
+notDeepEqual(imitation, copy);
+if (isDeepStrictEqual(imitation, copy)) console.log('accepted imitation');
 for (const options of [{type:'spki'}, {cipher:'aes'}, {extra:marker}, {[Symbol()]:true}]) {
   check('import option', () => createPrivateKey({...jwk(ed), ...options}), 'ERR_INVALID_ARG_VALUE');
   check('export option', () => derived.export({format:'jwk', ...options}), 'ERR_INVALID_ARG_VALUE');

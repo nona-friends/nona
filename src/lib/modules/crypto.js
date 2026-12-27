@@ -5,6 +5,7 @@
 // signatures and subtle are not provided. The module that
 // includes this text defines randomBytes(size) using OS entropy.
 import { isAnyArrayBuffer } from "node:util/types";
+import { installKeyChecks } from "nona:internal/key-object";
 import { importJwk, exportJwk } from "nona:internal/crypto-jwk";
 import {
     clearPrivateKey,
@@ -501,7 +502,31 @@ function output(bytes, encoding) {
 const keyRecords = new WeakMap();
 // Do not pass private records through later WeakMap prototype overrides.
 const lookupKey = keyRecords.get.bind(keyRecords);
-const storeKey = keyRecords.set.bind(keyRecords);
+const setKey = keyRecords.set.bind(keyRecords);
+const hasKey = keyRecords.has.bind(keyRecords);
+let checksInstalled = false;
+function storeKey(key, record) {
+    if (!checksInstalled) {
+        installKeyChecks(hasKey, keyObjectsDiffer);
+        checksInstalled = true;
+    }
+    setKey(key, record);
+}
+function keyObjectsDiffer(a, b) {
+    const x = lookupKey(a);
+    const y = lookupKey(b);
+    if (x === undefined || y === undefined) return x !== y;
+    return !equalKeyRecords(x, y);
+}
+function equalKeyRecords(record, other) {
+    if (record.type !== other.type) return false;
+    if (record.type !== "secret")
+        return samePublicKey(record.publicKey, other.publicKey);
+    return (
+        record.bytes.length === other.bytes.length &&
+        timingSafeEqualBytes(record.bytes, other.bytes)
+    );
+}
 function keyError(code, message) {
     const error = new TypeError(message);
     error.code = code;
@@ -560,13 +585,7 @@ export class KeyObject {
                 "ERR_INVALID_ARG_TYPE",
                 'The "otherKeyObject" argument must be an instance of KeyObject.',
             );
-        if (record.type !== other.type) return false;
-        if (record.type !== "secret")
-            return samePublicKey(record.publicKey, other.publicKey);
-        return (
-            record.bytes.length === other.bytes.length &&
-            timingSafeEqual(record.bytes, other.bytes)
-        );
+        return equalKeyRecords(record, other);
     }
 }
 Object.defineProperty(KeyObject.prototype, Symbol.toStringTag, {
@@ -1453,6 +1472,11 @@ export function timingSafeEqual(a, b) {
         error.code = "ERR_CRYPTO_TIMING_SAFE_EQUAL_LENGTH";
         throw error;
     }
+    return timingSafeEqualBytes(x, y);
+}
+// Key records already hold byte arrays. Keep them out of public input
+// conversion hooks such as ArrayBuffer.isView.
+function timingSafeEqualBytes(x, y) {
     let diff = 0;
     for (let i = 0; i < x.length; i++) diff |= x[i] ^ y[i];
     return diff === 0;
@@ -1589,7 +1613,7 @@ export function hkdf(digest, ikm, salt, info, keylen, callback) {
         args.ikm = args.ikm.slice();
     if (typeof salt !== "string") args.salt = args.salt.slice();
     if (typeof info !== "string") args.info = args.info.slice();
-    queueMicrotask(() => {
+    setImmediate(() => {
         let result;
         try {
             result = hkdfDerive(args);

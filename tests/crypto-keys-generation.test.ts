@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { modulesCrypto } from "../src/lib/sources.generated.js";
+import { isolatedCrypto } from "./fixtures/crypto-keys.js";
 import { runModulesOnHost } from "./helpers/host.js";
 
 const imports = String.raw`
@@ -354,7 +354,7 @@ function randomBytes(size) {
   }
   throw new Error('entropy unavailable');
 }
-` + modulesCrypto,
+` + isolatedCrypto,
             "main.mjs": String.raw`
 import { generateKeyPair, generateKeyPairSync, reset, count, cleared } from './crypto.mjs';
 import { Buffer } from 'node:buffer';

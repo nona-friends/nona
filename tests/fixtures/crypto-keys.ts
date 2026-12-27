@@ -1,3 +1,12 @@
+import { modulesCrypto } from "../../src/lib/sources.generated.js";
+
+// Entropy failure tests compile the crypto source as an application module.
+// Only the real built-in can install key checks in util and assert.
+export const isolatedCrypto = modulesCrypto.replace(
+    'import { installKeyChecks } from "nona:internal/key-object";',
+    "function installKeyChecks() {}",
+);
+
 // Published test material only. RSA and P-256 from RFC 7517 Appendix A.2,
 // P-384 from RFC 6979 Appendix A.2.6 (unsigned 48-byte x, Ux, Uy converted
 // to base64url) and Ed25519 from RFC 8037 Appendix A.1.

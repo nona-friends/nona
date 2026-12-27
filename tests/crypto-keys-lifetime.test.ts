@@ -3,12 +3,12 @@ import { test } from "node:test";
 import { generate } from "../src/backend/x64/codegen.js";
 import { compileModuleToIR } from "../src/compiler.js";
 import { collectSourceUsage } from "../src/frontend/lexer.js";
-import { cryptoModuleSource } from "../src/frontend/node-compat-modules.js";
 import { RuntimeBuilder, slot } from "../src/runtime/abi.js";
 import { prependFunctionBuiltin } from "../src/runtime/function-builtin.js";
 import { emitProcessMemory } from "../src/runtime/process-memory.js";
 import { rootedFn } from "../src/runtime/root-scope.js";
-import { vectors } from "./fixtures/crypto-keys.js";
+import { entropySource } from "../src/selfhost-adapters.js";
+import { isolatedCrypto, vectors } from "./fixtures/crypto-keys.js";
 import { runNative } from "./helpers/native.js";
 import { linkHost } from "./helpers/program.js";
 
@@ -59,6 +59,8 @@ test("crypto keys: secret copies and generated keys survive stress and release t
     // WeakRef keeps its target through the creating/dereferencing job.
     const output = runWithCollection(
         `
+import { isKeyObject } from 'node:util/types';
+import { isDeepStrictEqual } from 'node:util';
 import { createSecretKey, generateKeySync } from 'node:crypto';
 const baseline = globalThis.collectKeyBytes();
 function batch() {
@@ -73,7 +75,8 @@ const refs = kept.map(key => new WeakRef(key));
 setImmediate(() => {
     const bytes = globalThis.collectKeyBytes() - baseline;
     console.log(bytes, refs.every((ref, i) => ref.deref() === kept[i]),
-        kept[0].export().length, kept[1].export()[0], kept[2].equals(kept[4]));
+        kept[0].export().length, kept[1].export()[0], kept[2].equals(kept[4]),
+        kept.every(isKeyObject), isDeepStrictEqual(kept[2], kept[4]));
     kept = null;
     setImmediate(() => {
         console.log(globalThis.collectKeyBytes() - baseline,
@@ -83,7 +86,7 @@ setImmediate(() => {
 `,
         true,
     );
-    assert.equal(output, "288 true 32 42 true\n0 true 0\n");
+    assert.equal(output, "288 true 32 42 true true true\n0 true 0\n");
 });
 
 test("crypto keys: derived public keys outlive private components without retaining them", () => {
@@ -143,7 +146,7 @@ setImmediate(() => {
 // both adapters on either host without opening a real file or loading a DLL.
 for (const target of ["linux-x64", "win32-x64"] as const)
     test(`crypto keys: ${target} entropy ownership on success, failure and collection`, () => {
-        const provider = cryptoModuleSource(target).replace(
+        const provider = (entropySource(target) + isolatedCrypto).replace(
             "import {define} from 'nona:ffi';",
             `
 let request = 0, closed = [];

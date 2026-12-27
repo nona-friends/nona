@@ -11,9 +11,8 @@ import {
     type PrivateKeyExportType,
     type PublicKeyExportType,
 } from "node:crypto";
-import { modulesCrypto } from "../src/lib/sources.generated.js";
 import { runModulesOnHost } from "./helpers/host.js";
-import { vectors } from "./fixtures/crypto-keys.js";
+import { isolatedCrypto, vectors } from "./fixtures/crypto-keys.js";
 import { encrypted } from "./fixtures/crypto-keys-encrypted.js";
 
 function tls(name: string) {
@@ -346,7 +345,7 @@ function randomBytes(size) {
   if (++draws === 2) return new Uint8Array(size);
   throw new Error('entropy unavailable');
 }
-` + modulesCrypto,
+` + isolatedCrypto,
             "main.mjs": String.raw`
 import { createPrivateKey } from './crypto.mjs';
 import { Buffer } from 'node:buffer';

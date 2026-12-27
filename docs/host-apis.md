@@ -554,7 +554,8 @@ startup. Each is available as `node:<name>` and `<name>`.
   Maps, Sets, typed arrays, functions, classes, errors, dates, boxed values,
   getters and circular references are shown, but colors, `showHidden`,
   `sorted` are not
-  reproduced exactly. `node:util/types` is `util.types`.
+  reproduced exactly. `node:util/types` is `util.types`. Both expose
+  [`isKeyObject`](#key-lifetime-and-compatibility).
 - `node:url`: `URL`, `URLSearchParams`, `fileURLToPath`, `pathToFileURL`
   (Windows drive letters and UNC hosts on Windows), `urlToHttpOptions`,
   `domainToASCII`/`domainToUnicode` (ASCII only), and the legacy `parse`,
@@ -679,10 +680,11 @@ through named and default imports and CommonJS, under both `crypto` and
   key bytes and HMAC pads in weak maps, outside object inspection. Garbage
   collection reclaims them without a guarantee of immediate erasure.
 - `hkdf` snapshots mutable `ikm`, `salt` and `info` bytes before returning.
-  Callers may reuse the original buffers immediately. Both HKDF APIs require
-  a positive output length in bytes. For zero, `hkdfSync` throws
+  Callers may reuse the original buffers immediately. Nona runs the derivation
+  and callback on the event loop after pending microtasks. Argument errors
+  throw synchronously. For zero-length output, `hkdfSync` throws
   `Error("HKDF derivation failed")` and `hkdf` passes that error alone to
-  the callback asynchronously. See the [key tests](../tests/crypto-keys.test.ts).
+  the callback. See the [key tests](../tests/crypto-keys.test.ts).
 
 ### Asymmetric keys
 
@@ -924,6 +926,17 @@ and [RFC 8037 A.1](https://www.rfc-editor.org/rfc/rfc8037#appendix-A.1).
 
 ### Key lifetime and compatibility
 
+**Recognition and comparison.** `util.types.isKeyObject(value)` and the named
+`isKeyObject` export from `node:util/types` recognize secret, private and
+public keys by their stored records. Copying a key's prototype or wrapping
+the key in a proxy does not copy that record. `util.isDeepStrictEqual`,
+`assert.deepStrictEqual` and `assert.deepEqual` use the same key comparison
+as `key.equals` and also compare enumerable properties. They never call a
+key's own `equals` or `export` override. Nona rejects a prototype imitation
+on either side of a comparison with a real key. Node.js 26.9.0 can accept
+the imitation when it is the first argument. See the
+[Node.js comparison tests](../tests/crypto-keys-jwk.test.ts).
+
 **Disposal.** Release references to a key when finished. A derived public
 key can remain in use after the private key is collected. Each key owns
 managed data through a private weak map. There is no native key handle,
@@ -946,9 +959,9 @@ once per request, including on read failure.
 **Targets and linking.** All eight native targets support key management.
 The [linkage tests](../tests/crypto-keys-linkage.test.ts) compile a standalone
 key program for each target. On Linux x64 and Windows x64 they also check
-that a Buffer-only program and a program importing only `createHash` by
-name omit key provider functions and OS entropy calls. A global
-`crypto` reference, a transitive import or a dynamic built-in lookup can
+that programs using only Buffer, the utility and assertion checks above,
+or a named `createHash` import omit key provider functions and OS entropy
+calls. A global `crypto` reference, a transitive import or a dynamic built-in lookup can
 select the module even without an explicit import. The
 [check workflow](../.github/workflows/check.yml) runs native key fixtures
 against Node.js 26.9.0 on Linux x64 and Windows x64.

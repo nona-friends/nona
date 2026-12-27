@@ -1,3 +1,5 @@
+import { isKeyObject, keyObjectsDiffer } from "nona:internal/key-object";
+
 const isProxy = globalThis.__nonaIsProxy;
 delete globalThis.__nonaIsProxy;
 const customInspect = Symbol.for("nodejs.util.inspect.custom");
@@ -57,6 +59,7 @@ export const types = {
     isSet: (value) => brand(setHas, value, undefined),
     isWeakMap: (value) => brand(weakMapHas, value, {}),
     isWeakSet: (value) => brand(weakSetHas, value, {}),
+    isKeyObject,
     isPromise,
     // [[ErrorData]] is what gives an object the built-in "Error" tag.
     isNativeError: (value) =>
@@ -932,6 +935,7 @@ function deepEqual(a, b, seen) {
     )
         return false;
     if (Object.getPrototypeOf(a) !== Object.getPrototypeOf(b)) return false;
+    if (keyObjectsDiffer(a, b)) return false;
     for (const [x, y] of seen) if (x === a && y === b) return true;
     seen = seen.concat([[a, b]]);
     if (a instanceof Date) return a.getTime() === b.getTime();

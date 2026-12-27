@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { modulesCrypto } from "../src/lib/sources.generated.js";
+import { isolatedCrypto } from "./fixtures/crypto-keys.js";
 import { runModulesOnHost } from "./helpers/host.js";
 
 function agree(
@@ -187,7 +187,7 @@ test("crypto keys: reject unsupported options and report entropy errors once", (
         {
             "crypto.mjs":
                 'function randomBytes(size) { throw new Error("entropy " + size); }\n' +
-                modulesCrypto,
+                isolatedCrypto,
             "main.mjs": String.raw`
 import { createSecretKey, generateKey, generateKeySync, hkdfSync } from './crypto.mjs';
 const key = createSecretKey('key-material-marker');
@@ -282,6 +282,8 @@ crypto.hkdf('sha256', key, salt, info, 33, (error, result) => {
   context.fill(0);
 });
 bytes.fill(0);
+Promise.resolve().then(() => console.log('promise'));
+queueMicrotask(() => console.log('microtask'));
 console.log('returned');
 `);
 });
@@ -299,6 +301,8 @@ console.log('invalid callback', errorOf(() => crypto.hkdf('sha256', key, '', '',
 crypto.hkdf('sha256', key, '', '', 0, function (error, result) {
   console.log('async', arguments.length, error?.name, error?.code, error?.message, result);
 });
+Promise.resolve().then(() => console.log('promise'));
+queueMicrotask(() => console.log('microtask'));
 console.log('returned');
 `);
 });

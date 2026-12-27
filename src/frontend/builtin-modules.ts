@@ -48,6 +48,7 @@ import {
     modulesCryptoKeyPem,
     modulesCryptoKeyRsa,
     modulesDer,
+    modulesKeyObject,
     modulesX509Core,
 } from "../lib/sources.generated.js";
 import {
@@ -215,6 +216,7 @@ const sources = new Map<string, (target: Target) => string>([
     ["nona:internal/crypto-key-pem", () => modulesCryptoKeyPem],
     ["nona:internal/crypto-key-rsa", () => modulesCryptoKeyRsa],
     ["nona:internal/crypto-jwk", () => modulesCryptoJwk],
+    ["nona:internal/key-object", () => modulesKeyObject],
     ["nona:internal/der", () => modulesDer],
     ["nona:internal/x509-core", () => modulesX509Core],
     ["nona:internal/x509", () => x509ModuleSource],
@@ -325,11 +327,20 @@ export function withBuiltinModules(
             ),
         );
     return {
-        resolve: (specifier, referrer) =>
-            aliases.get(specifier)?.path ??
-            (sources.has(specifier)
-                ? specifier
-                : host.resolve(specifier, referrer)),
+        resolve: (specifier, referrer) => {
+            // Only built-ins may install the KeyObject brand and comparator.
+            if (
+                specifier === "nona:internal/key-object" &&
+                !sources.has(referrer)
+            )
+                return undefined;
+            return (
+                aliases.get(specifier)?.path ??
+                (sources.has(specifier)
+                    ? specifier
+                    : host.resolve(specifier, referrer))
+            );
+        },
         read: (path) =>
             aliases.get(path)?.source ??
             sources.get(path)?.(target) ??
