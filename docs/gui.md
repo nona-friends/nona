@@ -3793,6 +3793,9 @@ column and `clip-scroll` only on successful return. Both must arrive in order
 with increasing sequences, the application's PID and the expected `scrollY`.
 The driver checks liveness and monotonic time before accepting either receipt.
 It then verifies the live clipped peers, including removal at offsets 40 and 0.
+Removal requires an error-free AT-SPI `target-absent` result for the named
+peer in the application's nonempty tree. After an incomplete query, the driver
+keeps polling within the original peer-removal deadline.
 
 Delivery has a 12-second deadline from the start of input. Normal mode must
 also complete within those same 12 seconds. Under forced GC, timely delivery

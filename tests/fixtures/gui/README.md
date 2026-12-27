@@ -674,9 +674,12 @@ Each `clip-scroll` entry in `interaction.json` records the input time on the
 driver's monotonic clock, the sequence boundary and each accepted sequence.
 `delivery_ms` and `completion_ms` both measure elapsed time from input.
 `update_ms` copies the application's synchronous `updateMs` measurement.
-Only successful live AT-SPI checks set `clipped`. On failure, look for
-`failed_stage` (delivery, completion or clipping), `failed_monotonic_ms` and
-the original traceback in `FAIL.txt`. Later stdout cannot rescue a failed wait.
+Only successful live AT-SPI checks set `clipped`. At offsets 40 and 0,
+`interaction-accessibility.jsonl` must show an error-free `target-absent`
+observation for the fully clipped peer in the application's tree.
+On failure, check `failed_stage` (delivery, completion or clipping) and
+`failed_monotonic_ms` in `interaction.json`. The original driver traceback is
+in `driver.stderr.txt`. Later stdout cannot rescue a failed wait.
 
 Offline receipt negatives run with:
 

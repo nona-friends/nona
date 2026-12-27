@@ -33,6 +33,16 @@ def wait_for_reopen(wait, seen, after, *, forced_gc):
                 seconds=30 if forced_gc else 12)
 
 
+def named_peer_absent(root, name, *, pid, trace):
+    # find() also returns None for incomplete discovery. Keep polling within
+    # the existing wait until the owned tree proves this peer is gone.
+    node = find(root, name, pid=pid, trace=trace)
+    observation = trace.last_tree
+    return (node is None and observation is not None and observation["owned_pid"] == pid
+            and observation["target"] == name and observation["status"] == "target-absent"
+            and not observation["errors"])
+
+
 def scroll_clip(scroll_y, app, events, key, clipped_peers, receipts, *, forced_gc):
     description = f"scroll clip {scroll_y}"
     step = dict(type="clip-scroll", scrollY=scroll_y, pid=app.pid, forced_gc=forced_gc)
@@ -161,8 +171,8 @@ def drive(args):
             def accessible(name, role=None):
                 return wait(lambda: find(root,name,role,pid=app.pid,trace=trace), "AT-SPI " + (name or role))
 
-            def absent(name, role=None):
-                return find(root,name,role,pid=app.pid,trace=trace) is None
+            def absent(name):
+                return named_peer_absent(root, name, pid=app.pid, trace=trace)
 
             ready = wait(lambda: seen("ready"), "startup", 90)
             assert ready["pid"] == app.pid and ready["deadlineMs"] == args.deadline_ms, "scene application deadline mismatch"
@@ -374,7 +384,10 @@ def drive(args):
             rollback = snapshot("rollback-accessibility")
             assert sum(n["role"] == "status bar" for n in rollback["tree"]) == 1, "failed status candidate leaked"
             key("space"); wait(lambda: seen("activate",actions=3),"Space activation")
-            wait(lambda: absent("","status bar") and absent("Profiles") and absent("Local profile inactive"),"detached peers removed")
+            # Other GTK nodes share the status bar's empty name. Its lookup
+            # gates the snapshot, which checks the role across the whole frame.
+            wait(lambda: find(root, "", "status bar", pid=app.pid, trace=trace) is None
+                 and absent("Profiles") and absent("Local profile inactive"), "detached peers removed")
             detached = snapshot("detached-accessibility")
             assert not any(n["role"] == "status bar" or n["name"] in {"Profiles","Local profile inactive"}
                            for n in detached["tree"]), "detached peers remain in live tree"

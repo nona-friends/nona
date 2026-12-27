@@ -141,6 +141,34 @@ class ScrollShortcut(unittest.TestCase):
         self.assertEqual(self.receipts[0]["completion_seq"], 13)
         self.assertLessEqual(len(self.receipts[0]["error"]), 400)
 
+    def test_clipped_peer_removal_requires_complete_owned_discovery(self):
+        absent = self.driver["named_peer_absent"]
+        trace = access.Trace(None)
+        trace.emit = Mock()
+        visible = access_tests.Accessible(name="Tiny multiline")
+        for name in ("Scrolled first", "Scrolled second"):
+            peer = access_tests.Accessible(name=name)
+            stale = access_tests.Accessible(name=name)
+            stale.clear_cache_single = lambda: setattr(stale, "name", "renamed")
+            for status, pid, children in [
+                ("target-absent", 42, [visible]),
+                ("owned-pid-missing", 99, [visible]),
+                ("owned-tree-empty", 42, []),
+                ("accessibility-query-error", 42, [visible, LookupError("lost child")]),
+                ("deadline-exhausted", 42, [visible]),
+                ("candidate-unavailable", 42, [visible, stale]),
+                ("found", 42, [visible, peer]),
+            ]:
+                with self.subTest(name=name, status=status):
+                    owner = access_tests.Accessible(*children, role="application")
+                    owner.setCacheMask = Mock()
+                    root = access_tests.Accessible(owner)
+                    with patch.object(access, "process_id", return_value=pid), \
+                         access.budget(0 if status == "deadline-exhausted" else 8):
+                        removed = absent(root, name, pid=42, trace=trace)
+                    self.assertEqual(trace.last_tree["status"], status)
+                    self.assertEqual(removed, status == "target-absent")
+
     def test_driver_preserves_failure_when_diagnostics_and_cleanup_fail(self):
         drive = self.driver["drive"]
         primary = TimeoutError("original observation")
