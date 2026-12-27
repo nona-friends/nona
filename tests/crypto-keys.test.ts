@@ -87,6 +87,33 @@ console.log(expected.equals(createSecretKey('fbff0062', 'hex')),
 `);
 });
 
+test("crypto keys: published symmetric vectors round-trip as Buffer and oct JWK", () => {
+    // Use the same published key bytes as tls-crypto.test.ts.
+    const gcmKey = "feffe9928665731c6d6a8f9467308308";
+    const vectors = [
+        ["GCM AES-128", gcmKey],
+        ["GCM AES-256", gcmKey + gcmKey],
+        [
+            "RFC 8439 ChaCha20-Poly1305",
+            "808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9f",
+        ],
+        ["RFC 5869 HKDF IKM", "0b".repeat(22)],
+    ];
+    agree(String.raw`
+for (const [name, hex] of ${JSON.stringify(vectors)}) {
+  const key = createSecretKey(Buffer.from(hex, 'hex'));
+  const buffer = key.export({format: 'buffer'});
+  const jwk = key.export({format: 'jwk'});
+  const fromBuffer = createSecretKey(buffer);
+  const fromJwk = createSecretKey(jwk.k, 'base64url');
+  console.log(name, key.type, key.symmetricKeySize, Buffer.isBuffer(buffer),
+    buffer.toString('hex'), jwk.kty, jwk.k);
+  console.log(fromBuffer.equals(key), fromBuffer.export({format: 'jwk'}).k,
+    fromJwk.equals(key), fromJwk.export().toString('hex'));
+}
+`);
+});
+
 test("crypto keys: factory, receiver, argument and export option checks", () => {
     agree(String.raw`
 const key = createSecretKey('abc');

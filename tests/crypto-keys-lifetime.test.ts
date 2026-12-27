@@ -92,9 +92,13 @@ test("crypto keys: derived public keys outlive private components without retain
     function size(fields: string[]) {
         return vectors.reduce(
             (sum, key) =>
-                sum + Object.entries(key).reduce(
+                sum +
+                Object.entries(key).reduce(
                     (n, [name, value]) =>
-                        n + (fields.includes(name) ? Buffer.from(value, "base64url").length : 0),
+                        n +
+                        (fields.includes(name)
+                            ? Buffer.from(value, "base64url").length
+                            : 0),
                     0,
                 ),
             0,
