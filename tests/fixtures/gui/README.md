@@ -662,6 +662,22 @@ explicit heading, image, status, listbox and selected option roles.
 X11 capture uses the shared ownership/geometry/pointer-path checks and emits
 separate press/release actions, skipping stationary motion at both scales.
 
+For each scroll offset (39, 40, 0, 30), the driver records the last sequence
+and sends Ctrl+7 once. It must observe `clip-scroll-start` within 12 seconds
+of starting input and then `clip-scroll` after a successful `clipped.update()`.
+Both receipts must come from the live application with the requested `scrollY`
+and increasing sequences. Normal mode shares the 12 seconds across both.
+Forced GC allows 30 seconds from observed delivery for the scene update,
+as for reset and reopen. See the [scene fallback and deadlines](../../../docs/gui.md#scene-interaction-and-accessibility-receipts).
+
+Each `clip-scroll` entry in `interaction.json` records the input time on the
+driver's monotonic clock, the sequence boundary and each accepted sequence.
+`delivery_ms` and `completion_ms` both measure elapsed time from input.
+`update_ms` copies the application's synchronous `updateMs` measurement.
+Only successful live AT-SPI checks set `clipped`. On failure, look for
+`failed_stage` (delivery, completion or clipping), `failed_monotonic_ms` and
+the original traceback in `FAIL.txt`. Later stdout cannot rescue a failed wait.
+
 Offline receipt negatives run with:
 
 ```sh

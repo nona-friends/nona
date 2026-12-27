@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Distinguish Ctrl+7 delivery, scene update completion and live AT-SPI clipping
+  failures in the X11 and Wayland desktop checks
+  ([#851](https://github.com/nona-friends/nona/issues/851)).
+
 - Add opt-in constructor capacity and backing storage diagnostics and a
   [paired comparison](docs/constructor-capacity.md) of first and repeated
   overflow on retained objects and Acorn. Count instances across realms

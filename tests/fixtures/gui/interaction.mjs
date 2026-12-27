@@ -288,8 +288,11 @@ window.addShortcut(0x34, 4, reset);
 let clipStep = 0;
 window.addShortcut(0x37, 4, () => {
     const scrollY = [39, 40, 0, 30][clipStep++ % 4];
+    emit("clip-scroll-start", { scrollY });
+    const started = performance.now();
     clipped.update({ scrollY });
-    emit("clip-scroll", { scrollY });
+    const updateMs = performance.now() - started;
+    emit("clip-scroll", { scrollY, updateMs });
 });
 function stop() {
     clearTimeout(deadline);

@@ -88,8 +88,17 @@ test("scene accessibility rejects unsupported role/state combinations before nat
 
 test("desktop accessibility fixture commits overflowing containers and clipped text", () => {
     const deadlines: number[] = [];
+    const events: { seq: number; type: string; calls: number }[] = [];
+    const clock = { now: () => 0 };
     const m = managed({
+        console: {
+            log(line: string) {
+                events.push({ ...JSON.parse(line), calls: m.calls() });
+            },
+        },
+        performance: clock,
         process: {
+            pid: 42,
             execPath: "/opt/launcher/demo",
             env: { NONA_GUI_SCENE_DEADLINE_MS: "360000" },
         },
@@ -101,11 +110,15 @@ test("desktop accessibility fixture commits overflowing containers and clipped t
         clearTimeout() {},
         clearInterval() {},
     });
+    clock.now = () => 100 + m.calls() * 7.5;
     const fixture = readFileSync(
         "tests/fixtures/gui/interaction.mjs",
         "utf8",
     ).replace(/^import .*;\r?\n/gm, "");
-    const { window, clipped } = m.evaluate(fixture + "\n({window,clipped});");
+    const window = m.evaluate(fixture + "\nwindow;");
+    const scroll = m.evaluate(
+        "[...window._shortcuts.values()].find(s => s.keyval === 0x37 && s.modifiers === 4).listener",
+    );
     assert.deepEqual(deadlines, [360000]);
     const callsBeforeReset = m.calls();
     m.evaluate("reset();");
@@ -131,7 +144,39 @@ test("desktop accessibility fixture commits overflowing containers and clipped t
         peers(m.packet())
             .filter((p) => /Tiny multiline|Scrolled /.test(p.name))
             .map((p) => [p.name, p.x, p.y, p.width, p.height]);
-    for (const [scrollY, expected] of [
+    function shortcut(scrollY: number, fail = false) {
+        const before = events.length,
+            seq = events.at(-1)!.seq,
+            calls = m.calls();
+        assert.ok(window._scene.pointerCount > 0);
+        const start = {
+            type: "clip-scroll-start",
+            seq: seq + 1,
+            pid: 42,
+            scrollY,
+            calls,
+        };
+        if (fail) {
+            m.fail();
+            assert.throws(scroll, /scene update failed/);
+            assert.deepEqual(events.slice(before), [start]);
+        } else {
+            scroll();
+            assert.deepEqual(events.slice(before), [
+                start,
+                {
+                    type: "clip-scroll",
+                    seq: seq + 2,
+                    pid: 42,
+                    scrollY,
+                    calls: calls + 1,
+                    updateMs: 7.5,
+                },
+            ]);
+        }
+        assert.equal(m.calls(), calls + 1);
+    }
+    const clips = [
         [
             30,
             [
@@ -155,8 +200,9 @@ test("desktop accessibility fixture commits overflowing containers and clipped t
                 ["Scrolled second", 300, 110, 64, 10],
             ],
         ],
-    ] as const) {
-        clipped.update({ scrollY });
+    ] as const;
+    for (const [index, [scrollY, expected]] of clips.entries()) {
+        if (index > 0) shortcut(scrollY);
         assert.deepEqual(geometry(), [
             ["Tiny multiline", 300, 20, 1, 1],
             ...expected,
@@ -169,6 +215,9 @@ test("desktop accessibility fixture commits overflowing containers and clipped t
                 "clipping retains multiline text",
             );
     }
+    const committed = m.packet();
+    shortcut(39, true);
+    assert.equal(m.packet(), committed);
     window.dispose();
 });
 
