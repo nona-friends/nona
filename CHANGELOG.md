@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Add opt-in constructor capacity and backing storage diagnostics and a
+  [paired comparison](docs/constructor-capacity.md) of first and repeated
+  overflow on retained objects and Acorn. Count instances across realms
+  and exclude ambient shape counters from benchmark builds. Keep
+  first-overflow growth as the default
+  ([#747](https://github.com/nona-friends/nona/issues/747)).
+
 - Document the [Angular and Vue GTK results and native acceptance plan](docs/gui.md#angular-and-vue-integration-readiness)
   for [#772](https://github.com/nona-friends/nona/issues/772).
 
