@@ -4,6 +4,10 @@
 
 - Add sequential HTTP application benchmarks across Nona, Node.js, Bun and Deno. Validate sampled keep-alive responses, timer measurements and server shutdown. Check the loopback binding of the disposable PostgreSQL service before measuring queries ([#728](https://github.com/nona-friends/nona/issues/728)).
 
+- Stabilize the shared timer regression by checking native monotonic elapsed
+  time and wall-clock progress directly, while comparing argument validation
+  and cancellation with Node.js ([#816](https://github.com/nona-friends/nona/issues/816)).
+
 - Add opt-in constructor capacity and backing storage diagnostics and a
   [paired comparison](docs/constructor-capacity.md) of first and repeated
   overflow on retained objects and Acorn. Count instances across realms
