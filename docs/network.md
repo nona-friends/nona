@@ -162,11 +162,16 @@ and arrows that inherit it also refer to the global object. This rule stops
 at ordinary functions and does not apply to module-level `this`.
 In CommonJS, the loader supplies `global` as an alias of `globalThis` unless
 the file declares its own `global`. Inner bindings still shadow the alias.
-The compiler also follows assignments such as `g ??= globalThis`,
-`g ||= globalThis` and `g &&= globalThis`. A catch parameter default such as
+The compiler follows aliases obtained from `Reflect.get(globalThis, "globalThis")`
+and `Object.getOwnPropertyDescriptor(globalThis, "globalThis").value` as
+well as assignments such as `g ??= globalThis`, `g ||= globalThis` and
+`g &&= globalThis`. A catch parameter default such as
 `catch ({g = globalThis})` makes the same alias available to later defaults
-and the handler. Testing the global object as a condition, as in `if (this)`
-or `globalThis ? 1 : 0`, selects no networking provider.
+and the handler. A condition such as `if (this && this.Math)` or
+`globalThis ? 1 : 0` selects no networking provider. Reading process metadata
+with `const {env} = process` or `Reflect.get(process, "env")` also leaves
+networking out. A dynamic process key or a rest pattern can expose
+`getBuiltinModule`, so the compiler keeps the builtin inventory in those cases.
 
 The compiler follows immutable string keys by lexical binding, even when a
 function appears before the outer constant it uses. If it cannot resolve the
@@ -261,7 +266,9 @@ The linker supplies the provider and wire codec as private module records.
   On both TCP and established TLS sockets these counters describe the same
   TCP byte stream, including any TLS record overhead. Partial writes up to
   that position renew the deadline even before a callback or `drain` fires.
-  Later pongs cannot prolong a stalled send. Completing the close write
+  When only pongs are pending on an open socket, write callbacks and
+  `drain` renew the deadline. Incoming pings alone cannot renew it, and
+  pong traffic cannot prolong a stalled send. Completing the close write
   starts a fresh 30 s deadline for the closing handshake, independent of
   ping traffic. An idle open socket has no WebSocket deadline.
   Teardown releases the request or socket, timers and queued data and resets

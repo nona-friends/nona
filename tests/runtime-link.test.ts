@@ -114,6 +114,18 @@ test("script this, globalThis chains and parameter copies expose WebSocket", () 
         assert.equal(run(source), runOracle(source).stdout, source);
 });
 
+test("reflected globalThis aliases expose WebSocket in scripts and modules", () => {
+    for (const expression of [
+        "Reflect.get(globalThis, 'globalThis')",
+        "Object.getOwnPropertyDescriptor(globalThis, 'globalThis').value",
+    ]) {
+        const source = `const g = ${expression};
+            try { new g.WebSocket("file:///unsupported"); } catch (e) { console.log(e.name); }`;
+        assert.equal(run(source), "SyntaxError\n");
+        assert.equal(run(source, { module: true }), "SyntaxError\n");
+    }
+});
+
 test("WebSocket is discovered through a destructured parameter default in scripts and modules", () => {
     const source = `
         function connect({WebSocket: Client} = globalThis) {
@@ -141,6 +153,8 @@ test("shadowed network globals and unrelated programs do not link networking", (
     for (const [fileName, source] of [
         ["app.js", `console.log('hello');`],
         ["app.js", "if (this) console.log(1);"],
+        ["app.js", "if (this && this.Math) console.log(1);"],
+        ["app.js", "const {env} = process; console.log(env.PATH);"],
         [
             "app.js",
             `const g = globalThis;

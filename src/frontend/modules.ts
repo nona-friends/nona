@@ -328,6 +328,7 @@ export function builtinModuleRequests(
         };
     };
     const globalAliases = aliases("globalThis"),
+        globalDescriptorAliases = aliases(),
         processAliases = aliases("process"),
         getterAliases = aliases(),
         processModules = new Set(["process", "node:process", "nona:process"]);
@@ -385,6 +386,42 @@ export function builtinModuleRequests(
         )
             return expression.left;
     };
+    // Decode reflected reads once. Whether their receiver is the global
+    // object can change as the alias walk discovers more bindings.
+    const reflectedReads = new Map<
+        A.Call,
+        { object: A.Expression; key: string | undefined; method: string }
+    >();
+    for (const node of parents.keys()) {
+        if (node.kind !== "Call") continue;
+        const call = node as A.Call,
+            { callee } = call,
+            [object, argument] = call.arguments;
+        if (
+            callee.kind !== "Member" ||
+            !object ||
+            object.kind === "SpreadElement"
+        )
+            continue;
+        const method = text(callee.property);
+        if (method !== "get" && method !== "getOwnPropertyDescriptor") continue;
+        const key =
+            argument && argument.kind !== "SpreadElement"
+                ? text(argument)
+                : undefined;
+        reflectedReads.set(call, { object, key, method });
+    }
+    const globalDescriptor = (expression: A.Expression): boolean => {
+        const id = aliasIdentifier(expression);
+        if (id) return globalDescriptorAliases.has(id);
+        if (expression.kind !== "Call") return false;
+        const read = reflectedReads.get(expression);
+        return (
+            read?.method === "getOwnPropertyDescriptor" &&
+            read.key === "globalThis" &&
+            globalObject(read.object)
+        );
+    };
     const globalChain = (chain: A.OptionalChain, last: string) =>
         chain.links.every(
             (link, i, links) =>
@@ -398,12 +435,22 @@ export function builtinModuleRequests(
             expression.kind === "OptionalChain"
         ) {
             if (expression.kind === "Member") {
-                if (text(expression.property) !== "globalThis") return false;
+                const key = text(expression.property);
+                if (key === "value") return globalDescriptor(expression.object);
+                if (key !== "globalThis") return false;
                 expression = expression.object;
             } else {
                 if (!globalChain(expression, "globalThis")) return false;
                 expression = expression.base;
             }
+        }
+        if (expression.kind === "Call") {
+            const read = reflectedReads.get(expression);
+            return (
+                read?.method === "get" &&
+                read.key === "globalThis" &&
+                globalObject(read.object)
+            );
         }
         const id = aliasIdentifier(expression);
         if (id) return globalAliases.has(id);
@@ -448,17 +495,12 @@ export function builtinModuleRequests(
         }
         if (expression.kind === "Call") {
             const first = expression.arguments[0],
-                key = expression.arguments[1],
+                read = reflectedReads.get(expression),
                 callee = expression.callee;
             if (
-                callee.kind === "Member" &&
-                text(callee.property) === "get" &&
-                first?.kind !== "SpreadElement" &&
-                first &&
-                globalObject(first) &&
-                key?.kind !== "SpreadElement" &&
-                key &&
-                text(key) === "process"
+                read?.method === "get" &&
+                read.key === "process" &&
+                globalObject(read.object)
             )
                 return true;
             if (requestsProcess(first))
@@ -489,7 +531,7 @@ export function builtinModuleRequests(
                 (d.id === node || d.init === node),
         );
     // An immutable descriptor inspected only for identity or member types cannot
-    // invoke its getter. Any escape, reassignment or callable use stays conservative.
+    // invoke its getter. Check the receiver after alias discovery below.
     const observedDescriptors = new Set<A.Call>();
     walk(ast.body, (node) => {
         if (node.kind !== "Var" || (node as A.Var).declarationKind !== "const")
@@ -502,19 +544,13 @@ export function builtinModuleRequests(
                 continue;
             const call = declaration.init,
                 callee = call.callee,
-                object = call.arguments[0],
-                key = call.arguments[1];
+                read = reflectedReads.get(call);
             if (
                 callee.kind !== "Member" ||
                 callee.object.kind !== "Identifier" ||
                 callee.object.name !== "Object" ||
-                text(callee.property) !== "getOwnPropertyDescriptor" ||
-                !object ||
-                object.kind === "SpreadElement" ||
-                !globalObject(object) ||
-                !key ||
-                key.kind === "SpreadElement" ||
-                text(key) !== "process"
+                read?.method !== "getOwnPropertyDescriptor" ||
+                read.key !== "process"
             )
                 continue;
             let safe = true;
@@ -571,6 +607,8 @@ export function builtinModuleRequests(
                 if (processObject(init) && processAliases.add(id))
                     changed = true;
                 if (globalObject(init) && globalAliases.add(id)) changed = true;
+                if (globalDescriptor(init) && globalDescriptorAliases.add(id))
+                    changed = true;
             };
             const target = defaultTargets.get(node);
             if (target?.kind === "Identifier")
@@ -631,17 +669,47 @@ export function builtinModuleRequests(
         if (processObject(object) && key !== undefined && ioNames.has(key))
             requireRuntimePrelude("stream");
     };
+    // Logical operators can return either operand. Follow the result to its
+    // consumer before deciding whether the object can escape.
+    const scalarUse = (node: A.Node) => {
+        let value = node,
+            parent = parents.get(node);
+        while (parent?.kind === "Binary") {
+            const { operator } = parent as A.Binary;
+            if (!["&&", "||", "??"].includes(operator)) {
+                // Only a direct global receiver is handled by the 'in' check.
+                if (operator === "in") return value === node;
+                return operator !== ",";
+            }
+            value = parent;
+            parent = parents.get(value);
+        }
+        return (
+            parent?.kind === "ExpressionStatement" ||
+            parent?.kind === "Unary" ||
+            (parent && "test" in parent && parent.test === value)
+        );
+    };
+    // The process namespace's default export is the process object itself.
+    const exposesBuiltinGetter = (key: string | undefined) =>
+        key === undefined || key === "getBuiltinModule" || key === "default";
     const localTarget = (object: A.Expression, id: A.BindingPattern) => {
         if (id.kind === "Identifier") return true;
-        if (id.kind !== "ObjectPattern" || id.rest || !globalObject(object))
+        if (id.kind !== "ObjectPattern" || id.rest || globalDescriptor(object))
             return false;
+        const parent = parents.get(object);
+        if (parent?.kind === "Assignment" && !scalarUse(parent)) return false;
         // Destructuring known properties is a series of individual reads.
-        // Keep the inventory if the global or process object itself escapes.
         for (const property of id.properties) {
             const key = text(property.key);
-            if (key === undefined || key === "globalThis" || key === "process")
+            if (
+                key === undefined ||
+                key === "globalThis" ||
+                key === "process" ||
+                (processObject(object) && exposesBuiltinGetter(key))
+            )
                 return false;
-            selectGlobal(key);
+            selectProperty(object, key);
         }
         return true;
     };
@@ -654,7 +722,7 @@ export function builtinModuleRequests(
             object.object.name === "Object" &&
             globalReference(object.object) &&
             text(object.property) === "prototype");
-    const reflectedGlobal = (call: A.Call) => {
+    const reflectedAccess = (call: A.Call) => {
         const { callee } = call;
         if (callee.kind !== "Member") return false;
         const { object } = callee,
@@ -700,6 +768,7 @@ export function builtinModuleRequests(
                 for (const binding of boundNames(id))
                     if (
                         globalAliases.has(binding) ||
+                        globalDescriptorAliases.has(binding) ||
                         processAliases.has(binding) ||
                         getterAliases.has(binding)
                     )
@@ -715,15 +784,19 @@ export function builtinModuleRequests(
         }
         const isProcess = processObject(node as A.Expression);
         const isGlobal = globalObject(node as A.Expression);
+        const isDescriptor = globalDescriptor(node as A.Expression);
         if (isProcess) requireRuntimePrelude("process");
-        if (isProcess || isGlobal) {
+        if (isProcess || isGlobal || isDescriptor) {
             // Simple local aliases are tracked; other object escapes may invoke the API
             // through unknown parameters, returned objects or aggregate contents.
             const receiver =
                 (parent?.kind === "Member" &&
-                    (parent as A.Member).object === node) ||
+                    (parent as A.Member).object === node &&
+                    (!isDescriptor ||
+                        text((parent as A.Member).property) !== undefined)) ||
                 (parent?.kind === "OptionalChain" &&
-                    (parent as A.OptionalChain).base === node);
+                    (parent as A.OptionalChain).base === node &&
+                    !isDescriptor);
             const target = defaultTargets.get(node);
             const local =
                 (target && localTarget(node as A.Expression, target)) ||
@@ -736,21 +809,14 @@ export function builtinModuleRequests(
                         node as A.Expression,
                         (parent as A.Assignment).left,
                     ));
-            const scalar =
-                parent?.kind === "ExpressionStatement" ||
-                parent?.kind === "Unary" ||
-                (parent && "test" in parent && parent.test === node) ||
-                (parent?.kind === "Binary" &&
-                    !["&&", "||", "??", ","].includes(
-                        (parent as A.Binary).operator,
-                    ));
             const call =
                 parent?.kind === "Call" ? (parent as A.Call) : undefined;
             const reflected =
-                isGlobal &&
                 call?.arguments[0] === node &&
-                reflectedGlobal(call);
-            if (!receiver && !local && !scalar && !reflected) computed = true;
+                (isGlobal || (isProcess && reflectedReads.has(call))) &&
+                reflectedAccess(call);
+            if (!receiver && !local && !scalarUse(node) && !reflected)
+                computed = true;
         }
         if (node.kind === "Member") {
             const member = node as A.Member,
@@ -806,31 +872,16 @@ export function builtinModuleRequests(
             }
         } else if (node.kind === "Call") {
             const call = node as A.Call,
-                object = call.arguments[0];
-            if (
-                call.callee.kind === "Member" &&
-                ["get", "getOwnPropertyDescriptor"].includes(
-                    text(call.callee.property) ?? "",
-                ) &&
-                object?.kind !== "SpreadElement" &&
-                object
-            ) {
-                const argument = call.arguments[1],
-                    key =
-                        argument && argument.kind !== "SpreadElement"
-                            ? text(argument)
-                            : undefined;
+                read = reflectedReads.get(call);
+            if (read) {
+                const { object, key, method } = read;
                 selectProperty(object, key);
-                if (
-                    processObject(object) &&
-                    (key === undefined || key === "getBuiltinModule")
-                )
+                if (processObject(object) && exposesBuiltinGetter(key))
                     computed = true;
                 if (
                     globalObject(object) &&
                     (key === undefined ||
-                        (text(call.callee.property) ===
-                            "getOwnPropertyDescriptor" &&
+                        (method === "getOwnPropertyDescriptor" &&
                             key === "process" &&
                             !observedDescriptors.has(call)))
                 )

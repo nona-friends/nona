@@ -193,7 +193,7 @@ class Connection {
             const kind = this.blockedWrite;
             if (!kind) return;
             this.blockedWrite = null;
-            this.pump(kind === "data");
+            this.pump(kind);
         };
         this.onEnd = () => {
             if (!this.peer) this.finish(false);
@@ -427,7 +427,7 @@ class Connection {
             )
                 throw new TypeError("Invalid Blob data");
             entry.frame = wire.encodeFrame(2, new Uint8Array(buffer));
-            this.pump(true);
+            this.pump("data");
         } catch {
             if (this.queue[0] === entry) this.finish(false);
         }
@@ -454,7 +454,7 @@ class Connection {
                 this.closeWritten = true;
                 this.armTimer();
             }
-            this.pump(kind === "data");
+            this.pump(kind);
         });
         // TCP and upgraded TLS expose the bytes sent and still queued on
         // the same FIFO transport, including TLS record overhead.
@@ -465,7 +465,7 @@ class Connection {
         // regardless of which of the two notifications arrives first.
         if (accepted) this.blockedWrite = null;
     }
-    pump(dataProgress = false) {
+    pump(progress) {
         if (this.pumping || !this.socket || this.ending) return;
         this.pumping = true;
         try {
@@ -492,20 +492,28 @@ class Connection {
                 } else break;
             }
             if (!this.socket) return;
-            const writing = this.dataInFlight > 0 || this.pongInFlight;
-            if (this.peer && this.closeWritten && !writing) {
+            // A stream of Pongs can keep the writer busy indefinitely. Renew
+            // its deadline only while no send, Blob read or Close is waiting.
+            const controlOnly =
+                this.readyState === OPEN &&
+                !this.dataInFlight &&
+                !this.queue.length &&
+                this.blockedWrite !== "data";
+            if (
+                this.peer &&
+                this.closeWritten &&
+                !this.dataInFlight &&
+                !this.pongInFlight
+            ) {
                 this.ending = true;
                 this.socket.end();
-            } else if (
-                this.readyState === OPEN &&
-                !writing &&
-                !this.queue.length &&
-                !this.blockedWrite
-            )
+            } else if (controlOnly && !this.pongInFlight && !this.blockedWrite)
                 this.clearTimer();
             else if (
                 !this.closeWritten &&
-                (dataProgress || this.timer === null)
+                (this.timer === null ||
+                    progress === "data" ||
+                    (progress === "pong" && controlOnly))
             )
                 this.armTimer();
         } catch {

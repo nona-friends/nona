@@ -800,6 +800,41 @@ test("a local Close still permits masked Pongs until the peer closes", () => {
     assert.deepEqual(events, [opened, closed()]);
 });
 
+test("successive backpressured Pongs renew the write deadline while Pings keep arriving", () => {
+    const b = boundary();
+    for (const first of ["callback", "drain", "writable"]) {
+        const { ws, request, events } = b.start();
+        const socket = request.upgrade();
+        socket.writable = first === "writable";
+        socket.data("890141");
+        for (let period = 0; period < 2; period++) {
+            const expire = b.timer();
+            // Complete one write every six seconds, always with a Pong pending.
+            for (let i = 0; i < 5; i++) {
+                const deadline = b.timer();
+                const count = socket.frames.length;
+                socket.data("890141890142");
+                assert.equal(b.timer(), deadline);
+                socket.flush();
+                if (first === "drain") socket.emit("drain");
+                socket.callbacks.at(-1)!();
+                if (first === "callback") socket.emit("drain");
+                assert.equal(socket.frames.length, count + 1);
+                assert.deepEqual(socket.frames.at(-1), [138, "42"]);
+            }
+            expire();
+            assert.equal(ws.readyState, ws.OPEN, first);
+            assert.deepEqual(events, [opened]);
+        }
+        // More Pings alone cannot keep a stalled Pong alive.
+        const stalled = b.timer();
+        socket.data("8900");
+        stalled();
+        released(socket, b);
+        assert.deepEqual(events, [opened, ...failed]);
+    }
+});
+
 test("Pong callbacks, drains and wire bytes cannot extend a stalled Blob read or data callback", () => {
     const b = boundary();
     for (const stall of ["Blob", "Blob with backpressure", "callback"]) {
@@ -852,12 +887,15 @@ test("queued sends retain a write deadline and the completed Close gets a full h
     socket.callbacks[1]!();
     const writingClose = b.timer();
     assert.deepEqual(socket.frames.at(-1), [136, "03e8"]);
+    socket.data("8900");
+    socket.callbacks[3]!();
+    assert.equal(b.timer(), writingClose);
     socket.callbacks[2]!();
     writingClose();
     assert.equal(ws.readyState, ws.CLOSING);
     const handshake = b.timer();
     socket.data("8900");
-    socket.callbacks[3]!();
+    socket.callbacks[4]!();
     assert.equal(b.timer(), handshake);
     socket.data("880203e8");
     socket.emit("close");
