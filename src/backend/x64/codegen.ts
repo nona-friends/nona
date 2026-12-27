@@ -30,6 +30,7 @@ import {
     RuntimeBuilder,
     failIf,
     memoryDiagnosticsEnabled,
+    constructorCapacityOptions,
     jsonBufferOptions,
     jsonScannerOptions,
 } from "../../runtime/abi.js";
@@ -230,6 +231,7 @@ function generateImage(
         unicodeNormalization: link.unicodeNormalization,
         float16: link.float16,
         memoryDiagnostics: memoryDiagnosticsEnabled(),
+        constructorCapacity: constructorCapacityOptions(),
         jsonBuffers: jsonBufferOptions(),
         jsonScanner: jsonScannerOptions(),
         linked,
