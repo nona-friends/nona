@@ -1,0 +1,639 @@
+import * as http from "node:http";
+import * as https from "node:https";
+import { Blob, Buffer } from "node:buffer";
+import * as wire from "nona:internal/websocket-wire";
+
+const CONNECTING = 0;
+const OPEN = 1;
+const CLOSING = 2;
+const CLOSED = 3;
+const connections = new WeakMap();
+const token = /^[!#$%&'*+.^_\x60|~0-9A-Za-z-]+$/;
+// Bound outstanding messages independently of payload bytes (including empty
+// messages). Both limits include writes already handed to the transport.
+const maxPending = 1024;
+const timeout = 30000;
+
+function domString(value) {
+    if (typeof value === "symbol")
+        throw new TypeError("Cannot convert a Symbol value to a string");
+    return String(value);
+}
+
+function parseURL(input) {
+    const text = domString(input);
+    let url;
+    try {
+        url = new URL(text);
+    } catch (error) {
+        throw new DOMException(String(error), "SyntaxError");
+    }
+    if (url.protocol === "http:") url.protocol = "ws:";
+    if (url.protocol === "https:") url.protocol = "wss:";
+    if (url.protocol !== "ws:" && url.protocol !== "wss:")
+        throw new DOMException("expected a ws: or wss: url", "SyntaxError");
+    // URL.hash hides an explicitly empty fragment.
+    if (url.href.includes("#")) throw new DOMException("hash", "SyntaxError");
+    return url;
+}
+
+function parseProtocols(input) {
+    if (
+        input !== null &&
+        typeof input === "object" &&
+        input[Symbol.iterator] === undefined
+    )
+        input = input.protocols;
+    if (input === undefined) return [];
+    const list =
+        input !== null &&
+        typeof input === "object" &&
+        typeof input[Symbol.iterator] === "function"
+            ? Array.from(input, domString)
+            : [domString(input)];
+    const seen = new Set();
+    for (const name of list) {
+        const lower = name.toLowerCase();
+        if (!token.test(name) || seen.has(lower))
+            throw new DOMException(
+                "Invalid Sec-WebSocket-Protocol value",
+                "SyntaxError",
+            );
+        seen.add(lower);
+    }
+    return list;
+}
+
+// Never validate against the combined headers. Duplicate singleton fields,
+// even identical ones, must fail the handshake. We offer no extensions.
+function selectedProtocol(response, key, protocols) {
+    const raw = response.rawHeaders;
+    if (
+        response.statusCode !== 101 ||
+        response.httpVersion !== "1.1" ||
+        !Array.isArray(raw) ||
+        raw.length % 2
+    )
+        return null;
+    const fields = Object.create(null);
+    for (let i = 0; i < raw.length; i += 2) {
+        const name = raw[i].toLowerCase();
+        const value = raw[i + 1];
+        if (!token.test(name) || /[\x00-\x08\x0a-\x1f\x7f]/.test(value))
+            return null;
+        if (
+            name === "sec-websocket-extensions" ||
+            name === "content-length" ||
+            name === "transfer-encoding"
+        )
+            return null;
+        if (
+            name === "connection" ||
+            name === "upgrade" ||
+            name === "sec-websocket-accept" ||
+            name === "sec-websocket-protocol"
+        ) {
+            if (fields[name] !== undefined) return null;
+            fields[name] = value.replace(/^[ \t]+|[ \t]+$/g, "");
+        }
+    }
+    if (
+        (fields.connection || "").toLowerCase() !== "upgrade" ||
+        (fields.upgrade || "").toLowerCase() !== "websocket" ||
+        !wire.verifyAccept(key, fields["sec-websocket-accept"])
+    )
+        return null;
+    const protocol = fields["sec-websocket-protocol"];
+    if (protocol === undefined) return protocols.length ? null : "";
+    return protocols.includes(protocol) ? protocol : null;
+}
+
+// These event types belong to this provider. Dispatch, listener identity and
+// cancellation use the shared Event and EventTarget implementations.
+class MessageEvent extends Event {
+    constructor(data, origin) {
+        super("message");
+        Object.defineProperties(this, {
+            data: { value: data, enumerable: true },
+            origin: { value: origin, enumerable: true },
+            lastEventId: { value: "", enumerable: true },
+            source: { value: null, enumerable: true },
+            ports: { value: [], enumerable: true },
+        });
+    }
+}
+
+class ErrorEvent extends Event {
+    constructor() {
+        super("error");
+        Object.defineProperties(this, {
+            error: { value: new TypeError(), enumerable: true },
+            message: { value: "", enumerable: true },
+            filename: { value: "", enumerable: true },
+            lineno: { value: 0, enumerable: true },
+            colno: { value: 0, enumerable: true },
+        });
+    }
+}
+
+class CloseEvent extends Event {
+    constructor(peer) {
+        super("close");
+        Object.defineProperties(this, {
+            wasClean: { value: peer !== null, enumerable: true },
+            code: { value: peer ? peer.code : 1006, enumerable: true },
+            reason: { value: peer ? peer.reason : "", enumerable: true },
+        });
+    }
+}
+
+function ignoreError() {}
+function discardResponse(response) {
+    response.on("error", ignoreError);
+    response.destroy();
+}
+function discardUpgrade(response, socket) {
+    socket.on("error", ignoreError);
+    socket.destroy();
+}
+
+class Connection {
+    constructor(target, url) {
+        this.target = target;
+        this.url = url.href;
+        this.origin = url.origin;
+        this.protocol = "";
+        this.readyState = CONNECTING;
+        this.cancelledSetup = false;
+        this.binaryType = "blob";
+        this.bufferedAmount = 0;
+        this.handlers = Object.create(null);
+        this.request = null;
+        this.socket = null;
+        this.parser = null;
+        this.timer = null;
+        this.queue = [];
+        this.inFlight = 0;
+        this.blocked = false;
+        this.pumping = false;
+        this.pong = null;
+        this.closeFrame = null;
+        this.closeSent = false;
+        this.peer = null;
+        this.ending = false;
+        this.onFailure = () => this.finish(false);
+        this.onResponse = (response) => {
+            discardResponse(response);
+            this.finish(false);
+        };
+        this.onData = (bytes) => this.receive(bytes);
+        this.onDrain = () => {
+            if (!this.blocked) return;
+            this.blocked = false;
+            this.pump(true);
+        };
+        this.onEnd = () => {
+            if (!this.peer) this.finish(false);
+        };
+        this.onClose = (hadError) => this.finish(this.ending && !hadError);
+    }
+    clearTimer() {
+        if (this.timer !== null) clearTimeout(this.timer);
+        this.timer = null;
+    }
+    armTimer() {
+        this.clearTimer();
+        const timer = setTimeout(() => {
+            if (this.timer === timer) this.finish(false);
+        }, timeout);
+        this.timer = timer;
+    }
+    connect(url, protocols) {
+        // ClientRequest substitutes its default port for numeric zero. Never
+        // redirect an explicit port zero to a different service.
+        if (url.port === "0") {
+            queueMicrotask(this.onFailure);
+            return;
+        }
+        try {
+            const key = wire.createKey();
+            const headers = {
+                Connection: "Upgrade",
+                Upgrade: "websocket",
+                "Sec-WebSocket-Version": "13",
+                "Sec-WebSocket-Key": key,
+            };
+            if (protocols.length)
+                headers["Sec-WebSocket-Protocol"] = protocols.join(", ");
+            const secure = url.protocol === "wss:";
+            url.protocol = secure ? "https:" : "http:";
+            // Keep userinfo in the public URL, but never synthesize Basic
+            // authorization. HTTPS supplies its normal trust and identity checks.
+            url.username = "";
+            url.password = "";
+            const request = (secure ? https : http).request(url.href, {
+                method: "GET",
+                headers,
+                agent: false,
+            });
+            this.request = request;
+            this.onUpgrade = (response, socket, head) =>
+                this.upgrade(response, socket, head, key, protocols);
+            request.on("error", this.onFailure);
+            request.on("timeout", this.onFailure);
+            request.on("close", this.onFailure);
+            request.on("response", this.onResponse);
+            request.on("upgrade", this.onUpgrade);
+            this.armTimer();
+            request.end();
+        } catch {
+            // Transport errors must be observable by constructor callers.
+            queueMicrotask(this.onFailure);
+        }
+    }
+    releaseRequest(cancel) {
+        const request = this.request;
+        this.request = null;
+        request.removeListener("error", this.onFailure);
+        request.removeListener("timeout", this.onFailure);
+        request.removeListener("close", this.onFailure);
+        request.removeListener("response", this.onResponse);
+        request.removeListener("upgrade", this.onUpgrade);
+        this.onUpgrade = null;
+        request.on("error", ignoreError);
+        if (cancel) {
+            // A scheduled socket offer or response can race destruction. The
+            // late handlers own no references back to the WebSocket.
+            request.on("upgrade", discardUpgrade);
+            request.on("response", discardResponse);
+            if (!request.destroyed) request.destroy();
+        }
+    }
+    upgrade(response, socket, head, key, protocols) {
+        // ClientRequest emits close immediately after the upgrade event.
+        // From here on only the detached socket owns the connection lifetime.
+        this.releaseRequest(false);
+        this.clearTimer();
+        this.socket = socket;
+        socket.on("error", this.onFailure);
+        socket.on("close", this.onClose);
+        socket.on("end", this.onEnd);
+        socket.on("drain", this.onDrain);
+        try {
+            const protocol = selectedProtocol(response, key, protocols);
+            if (protocol === null || socket.destroyed) {
+                this.finish(false);
+                return;
+            }
+            this.protocol = protocol;
+            this.parser = new wire.FrameParser((frame) => this.frame(frame));
+            socket.pause();
+            this.readyState = OPEN;
+            this.target.dispatchEvent(new Event("open"));
+            if (head.length) this.receive(head);
+            if (this.socket) {
+                socket.on("data", this.onData);
+                socket.resume();
+            }
+        } catch {
+            this.finish(false);
+        }
+    }
+    receive(bytes) {
+        if (!this.parser) return;
+        try {
+            this.parser.push(bytes);
+        } catch (error) {
+            // Signal a wire error when possible, without waiting for a peer
+            // that can no longer complete a valid handshake.
+            if (error.closeCode && !this.blocked && !this.closeSent) {
+                try {
+                    this.socket.write(
+                        wire.encodeFrame(8, wire.closePayload(error.closeCode)),
+                        ignoreError,
+                    );
+                } catch {}
+            }
+            this.finish(false);
+        }
+    }
+    frame(frame) {
+        if (frame.opcode === 8) {
+            this.peer = frame;
+            this.beginClose();
+            // A peer close preempts unsent messages, including a pending Blob.
+            for (const entry of this.queue) this.bufferedAmount -= entry.size;
+            this.queue.length = 0;
+            this.pong = null;
+            if (!this.closeSent)
+                this.closeFrame = wire.closePayload(
+                    frame.code === 1005 ? undefined : frame.code,
+                );
+            this.pump();
+        } else if (frame.opcode === 9) {
+            // While backpressured only the most recent ping needs a reply.
+            if (!this.closeSent) {
+                this.pong = frame.data;
+                this.pump();
+            }
+        } else if (frame.opcode !== 10 && this.readyState === OPEN) {
+            const data =
+                frame.opcode === 1
+                    ? frame.data
+                    : this.binaryType === "arraybuffer"
+                      ? frame.data.buffer
+                      : new Blob([frame.data]);
+            this.target.dispatchEvent(new MessageEvent(data, this.origin));
+        }
+    }
+    send(data) {
+        const blob = data instanceof Blob;
+        if (data instanceof ArrayBuffer) data = new Uint8Array(data);
+        else if (ArrayBuffer.isView(data) && data.buffer instanceof ArrayBuffer)
+            data = new Uint8Array(
+                data.buffer,
+                data.byteOffset,
+                data.byteLength,
+            );
+        else if (!blob) data = domString(data);
+        if (this.readyState === CONNECTING)
+            throw new DOMException(
+                "Sent before connected.",
+                "InvalidStateError",
+            );
+        if (this.readyState !== OPEN) return;
+        const text = typeof data === "string";
+        let size;
+        if (blob) {
+            size = data.size;
+            // A Blob subclass can run application code in its size getter.
+            if (this.readyState !== OPEN) return;
+        } else if (text) {
+            // Reject oversized strings before encoding, even with the JS
+            // fallback for Buffer.byteLength.
+            size = data.length;
+            if (size <= wire.MAX_MESSAGE_BYTES - this.bufferedAmount)
+                size = Buffer.byteLength(data);
+        } else size = data.byteLength;
+        if (
+            !Number.isSafeInteger(size) ||
+            size < 0 ||
+            size > wire.MAX_MESSAGE_BYTES - this.bufferedAmount ||
+            this.queue.length + this.inFlight >= maxPending
+        ) {
+            this.finish(false);
+            return;
+        }
+        try {
+            // Masking snapshots views now, even behind a Blob or a slow write.
+            const frame = blob
+                ? null
+                : wire.encodeFrame(
+                      text ? 1 : 2,
+                      text ? Buffer.from(data) : data,
+                  );
+            this.queue.push({ size, frame, blob: blob ? data : null });
+            this.bufferedAmount += size;
+            this.pump();
+        } catch {
+            this.finish(false);
+        }
+    }
+    async readBlob(entry) {
+        const blob = entry.blob;
+        entry.blob = null;
+        try {
+            const buffer = await blob.arrayBuffer();
+            if (this.queue[0] !== entry) return;
+            if (
+                !(buffer instanceof ArrayBuffer) ||
+                buffer.byteLength !== entry.size
+            )
+                throw new TypeError("Invalid Blob data");
+            entry.frame = wire.encodeFrame(2, new Uint8Array(buffer));
+            this.pump(true);
+        } catch {
+            if (this.queue[0] === entry) this.finish(false);
+        }
+    }
+    write(frame, size) {
+        this.inFlight++;
+        this.blocked = true;
+        let called = false;
+        const accepted = this.socket.write(frame, (error) => {
+            if (called || !this.socket) return;
+            called = true;
+            if (error) {
+                this.finish(false);
+                return;
+            }
+            this.inFlight--;
+            this.bufferedAmount -= size;
+            this.pump(true);
+        });
+        // A callback releases bytes. Only drain reopens a blocked writer,
+        // regardless of which of the two notifications arrives first.
+        if (accepted) this.blocked = false;
+    }
+    pump(progress = false) {
+        if (this.pumping || !this.socket || this.ending) return;
+        this.pumping = true;
+        try {
+            while (
+                this.socket &&
+                !this.blocked &&
+                !this.closeSent &&
+                this.inFlight < maxPending
+            ) {
+                if (this.pong !== null) {
+                    const pong = this.pong;
+                    this.pong = null;
+                    this.write(wire.encodeFrame(10, pong), 0);
+                } else if (this.queue.length) {
+                    const entry = this.queue[0];
+                    if (!entry.frame) {
+                        if (entry.blob) this.readBlob(entry);
+                        break;
+                    }
+                    this.queue.shift();
+                    this.write(entry.frame, entry.size);
+                } else if (this.closeFrame !== null) {
+                    this.closeSent = true;
+                    this.write(wire.encodeFrame(8, this.closeFrame), 0);
+                    this.closeFrame = null;
+                } else break;
+            }
+            if (!this.socket) return;
+            if (this.peer && this.closeSent && this.inFlight === 0) {
+                this.ending = true;
+                this.socket.end();
+            } else if (this.readyState === OPEN) {
+                if (!this.inFlight && !this.queue.length && !this.blocked)
+                    this.clearTimer();
+                else if (progress || this.timer === null) this.armTimer();
+            }
+        } catch {
+            this.finish(false);
+        } finally {
+            this.pumping = false;
+        }
+    }
+    beginClose() {
+        if (this.readyState === CLOSING) return;
+        this.readyState = CLOSING;
+        this.armTimer();
+    }
+    close(code, reason) {
+        if (this.readyState === CONNECTING) {
+            this.finish(false);
+            // Node 26.9 dispatches both events synchronously with CLOSED, then
+            // exposes CLOSING on return. Keep the actual lifecycle terminal.
+            this.cancelledSetup = true;
+        } else if (this.readyState === OPEN) {
+            this.beginClose();
+            this.closeFrame = wire.closePayload(
+                code === undefined && reason ? 1000 : code,
+                reason,
+            );
+            this.pump();
+        }
+    }
+    finish(clean) {
+        if (this.readyState === CLOSED) return;
+        this.readyState = CLOSED;
+        this.clearTimer();
+        if (this.parser) this.parser.stop();
+        this.parser = null;
+        this.queue.length = 0;
+        this.bufferedAmount = 0;
+        this.inFlight = 0;
+        this.pong = null;
+        this.closeFrame = null;
+        if (this.request) this.releaseRequest(true);
+        const socket = this.socket;
+        this.socket = null;
+        if (socket) {
+            socket.removeListener("data", this.onData);
+            socket.removeListener("drain", this.onDrain);
+            socket.removeListener("end", this.onEnd);
+            socket.removeListener("close", this.onClose);
+            socket.removeListener("error", this.onFailure);
+            socket.on("error", ignoreError);
+            if (!socket.destroyed) socket.destroy();
+        }
+        if (!clean) this.target.dispatchEvent(new ErrorEvent());
+        this.target.dispatchEvent(new CloseEvent(clean ? this.peer : null));
+        this.peer = null;
+    }
+}
+
+function connection(target) {
+    const state = connections.get(target);
+    if (!state) throw new TypeError("Illegal invocation");
+    return state;
+}
+
+class WebSocket extends EventTarget {
+    constructor(input, protocols = []) {
+        super();
+        if (!arguments.length) throw new TypeError("WebSocket URL required");
+        const url = parseURL(input);
+        const list = parseProtocols(protocols);
+        const state = new Connection(this, url);
+        connections.set(this, state);
+        state.connect(url, list);
+    }
+    close(code = undefined, reason = "") {
+        const state = connection(this);
+        if (code !== undefined) {
+            code = Number(code);
+            // Node 26 converts a fractional close code to its even neighbour.
+            if (!Number.isInteger(code)) code = Math.round(code / 2) * 2;
+        }
+        reason = domString(reason);
+        if (
+            code !== undefined &&
+            code !== 1000 &&
+            !(code >= 3000 && code <= 4999)
+        )
+            throw new DOMException("invalid code", "InvalidAccessError");
+        const length = Buffer.byteLength(reason);
+        if (length > 123)
+            throw new DOMException(
+                "Reason must be less than 123 bytes; received " + length,
+                "SyntaxError",
+            );
+        state.close(code, reason);
+    }
+    send(data) {
+        if (!arguments.length) throw new TypeError("WebSocket data required");
+        connection(this).send(data);
+    }
+    get readyState() {
+        const state = connection(this);
+        return state.cancelledSetup ? CLOSING : state.readyState;
+    }
+    get bufferedAmount() {
+        return connection(this).bufferedAmount;
+    }
+    get url() {
+        return connection(this).url;
+    }
+    get extensions() {
+        connection(this);
+        return "";
+    }
+    get protocol() {
+        return connection(this).protocol;
+    }
+    get binaryType() {
+        return connection(this).binaryType;
+    }
+    set binaryType(value) {
+        connection(this).binaryType = value === "arraybuffer" ? value : "blob";
+    }
+}
+
+for (const type of ["open", "error", "close", "message"]) {
+    Object.defineProperty(WebSocket.prototype, "on" + type, {
+        enumerable: true,
+        configurable: true,
+        get() {
+            return connection(this).handlers[type] || null;
+        },
+        set(value) {
+            const handlers = connection(this).handlers;
+            const previous = handlers[type];
+            if (typeof previous === "function")
+                this.removeEventListener(type, previous);
+            handlers[type] =
+                typeof value === "function" || typeof value === "object"
+                    ? value
+                    : null;
+            if (typeof value === "function") this.addEventListener(type, value);
+        },
+    });
+}
+for (const name of [
+    "close",
+    "send",
+    "readyState",
+    "bufferedAmount",
+    "url",
+    "extensions",
+    "protocol",
+    "binaryType",
+])
+    Object.defineProperty(WebSocket.prototype, name, { enumerable: true });
+const states = { CONNECTING, OPEN, CLOSING, CLOSED };
+for (const name of Object.keys(states)) {
+    const descriptor = { value: states[name], enumerable: true };
+    Object.defineProperty(WebSocket, name, descriptor);
+    Object.defineProperty(WebSocket.prototype, name, descriptor);
+}
+for (const type of [WebSocket, MessageEvent, ErrorEvent, CloseEvent])
+    Object.defineProperty(type.prototype, Symbol.toStringTag, {
+        value: type.name,
+        configurable: true,
+    });
+export default WebSocket;
