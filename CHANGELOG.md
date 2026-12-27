@@ -9,6 +9,10 @@
   non-finite numbers and the 2^53 boundary with a compact exponent check
   ([#735](https://github.com/nona-friends/nona/issues/735)).
 
+- Stabilize the shared timer regression by checking native monotonic elapsed
+  time and wall-clock progress directly, while comparing argument validation
+  and cancellation with Node.js ([#816](https://github.com/nona-friends/nona/issues/816)).
+
 - Add opt-in constructor capacity and backing storage diagnostics and a
   [paired comparison](docs/constructor-capacity.md) of first and repeated
   overflow on retained objects and Acorn. Count instances across realms
