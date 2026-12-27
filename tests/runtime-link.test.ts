@@ -11,6 +11,7 @@ import {
     type CompileOptions,
     type Target,
 } from "../src/compiler.js";
+import { runOracle } from "./helpers/oracle.js";
 
 // The compiler links the RegExp engine, its Unicode property tables and the
 // normalization tables only when the program's sources can reach them (#62).
@@ -97,6 +98,15 @@ test("global WebSocket is available in scripts, CommonJS and ES modules without 
     assert.equal(run(source), expected);
     assert.equal(run(source, { fileName: "app.cjs" }), expected);
     assert.equal(run(source, { module: true }), expected);
+});
+
+test("script this, globalThis chains and parameter copies expose WebSocket", () => {
+    for (const source of [
+        "console.log(typeof this.WebSocket);",
+        "console.log(typeof globalThis.globalThis.WebSocket);",
+        "function read(g = globalThis) { var g; return typeof g.WebSocket; } console.log(read());",
+    ])
+        assert.equal(run(source), runOracle(source).stdout, source);
 });
 
 test("WebSocket is discovered through a destructured parameter default in scripts and modules", () => {

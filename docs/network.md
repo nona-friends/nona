@@ -156,11 +156,15 @@ client connection from a script, CommonJS module or ES module. The
 is the compatibility reference.
 
 The compiler selects the private provider for recognized global references,
-including `typeof WebSocket`, `globalThis.WebSocket` and computed keys known
-at compile time. It follows immutable string keys by lexical binding, even
-when a function appears before the outer constant it uses. Parameter defaults
-can alias or destructure the global object. For example,
-`function connect({WebSocket: Client} = globalThis) {}` selects only the
+including `typeof WebSocket`, `globalThis.WebSocket` and chains such as
+`globalThis.globalThis.WebSocket`. In a classic script, top-level `this`
+and arrows that inherit it also refer to the global object. This rule stops
+at ordinary functions and does not apply to module-level `this`.
+The compiler follows immutable string keys by lexical binding, even when a
+function appears before the outer constant it uses. Parameter defaults can
+alias or destructure the global object. Both
+`function connect(g = globalThis) { var g; return g.WebSocket; }` and
+`function connect({WebSocket: Client} = globalThis) {}` select only the
 WebSocket provider. Property checks such as
 `globalThis.hasOwnProperty("WebSocket")` select the named provider.
 Checking `Math` with `Object.hasOwn` or `Reflect.has` selects neither networking
@@ -200,6 +204,8 @@ The linker supplies the provider and wire codec as private module records.
   `open`. Any frames that arrived with the upgrade are delivered after
   `open`. Each complete text message yields a string in `event.data`.
   Reassembly precedes strict UTF-8 decoding, so a character can span fragments.
+  The decoder strips one leading UTF-8 byte order mark from each text
+  message and close reason. It preserves interior U+FEFF characters.
   Binary data arrives as a `Blob` by default or an `ArrayBuffer` when
   `binaryType` is `"arraybuffer"` at delivery. `event.origin` is the socket
   URL's origin.
@@ -274,9 +280,11 @@ of `Event`. Error events expose a generic `TypeError`.
   wrong-host TLS certificates, abrupt EOF and closing during setup. The
   successful TLS case adds only the fixture's CA in the test process and
   keeps identity checks enabled.
-- The [linking tests](../tests/runtime-link.test.ts) check availability in the
-  three source formats and the absence of the network runtime in programs
-  without a networking dependency. The
+- The [discovery tests](../tests/fetch-source.test.ts) check global references
+  and shadowing on both targets. The
+  [linking tests](../tests/runtime-link.test.ts) check availability in all
+  three source formats and verify that unrelated programs omit the network
+  runtime. The
   [builtin registry tests](../tests/process-builtin-source.test.ts) check
   target gating and the private provider boundary.
 

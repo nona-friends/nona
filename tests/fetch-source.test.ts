@@ -111,6 +111,21 @@ test("WebSocket and fetch discovery follows each binding and property independen
         for (const [source, expected] of [
             ["new WebSocket(url)", [ws]],
             ["typeof globalThis.WebSocket", [ws]],
+            ["typeof this.WebSocket", [ws]],
+            ["const read = () => this.WebSocket; read()", [ws]],
+            ["function read() { return () => this.WebSocket; }", []],
+            ["class C { field = this.WebSocket; }", []],
+            ["typeof globalThis.globalThis.WebSocket", [ws]],
+            [
+                "const key = 'global' + 'This'; const g = this[key].globalThis; typeof g.WebSocket",
+                [ws],
+            ],
+            ["globalThis?.globalThis?.WebSocket", [ws]],
+            ["globalThis?.other.globalThis.WebSocket", []],
+            [
+                "function f(globalThis) { return globalThis.globalThis.WebSocket; }",
+                [],
+            ],
             ["const g = globalThis; g?.['Web' + 'Socket']", [ws]],
             [`${open} const clientKey = 'WebSocket'; open(url)`, [ws]],
             [`const clientKey = 'WebSocket'; ${open} open(url)`, [ws]],
@@ -195,6 +210,8 @@ test("WebSocket and fetch discovery follows each binding and property independen
             );
         }
         for (const source of [
+            "typeof this.WebSocket",
+            "const read = () => this?.WebSocket;",
             "var WebSocket; typeof WebSocket",
             "import {Client as WebSocket} from './client.mjs'; new WebSocket(url)",
             "export function WebSocket() {} WebSocket()",
@@ -216,6 +233,15 @@ test("WebSocket and fetch discovery follows each binding and property independen
                 "const connect = (g = globalThis, {WebSocket: Client} = g) => new Client(url);",
                 [ws],
             ],
+            [
+                "function connect(g = globalThis) { var g; return new g.WebSocket(url); } connect();",
+                [ws],
+            ],
+            [
+                "function f({g = globalThis}) { var g; return g.fetch; }",
+                [fetch],
+            ],
+            ["function f(g, x = g.WebSocket) { var g = globalThis; }", []],
             [
                 "const root = globalThis; const f = function(g = root) { return g.fetch; };",
                 [fetch],
@@ -240,6 +266,9 @@ test("WebSocket and fetch discovery follows each binding and property independen
                 );
         for (const source of [
             "globalThis[key]()",
+            "const p = process; function local(p) { return p(1); } p[key]()",
+            "function run(p = process) { var p; return p[key](); }",
+            "const p = require('node:process'); const q = p; q.getBuiltinModule(key)",
             "Reflect.get(globalThis, key)",
             "Reflect.has(globalThis, key)",
             "globalThis.hasOwnProperty(key)",

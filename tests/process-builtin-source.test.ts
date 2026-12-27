@@ -75,6 +75,48 @@ function boundary() {
     return context;
 }
 const networkProviders = ["nona:internal/fetch", "nona:internal/websocket"];
+test("shadowed process bindings and aliases do not select network globals", () => {
+    for (const target of ["win32-x64", "linux-x64"] as const) {
+        for (const source of [
+            "const process = x => x * 2; console.log(process(21));",
+            "function run(process) { const local = process; return local(21); }",
+            "function run() { var process = {}; return process[key]; }",
+            "try {} catch (process) { report(process); }",
+            "const process = {getBuiltinModule(k) { return k; }}; process.getBuiltinModule(key);",
+            "const process = {}; const other = process; other.getBuiltinModule(key);",
+            "function run(process) { return process?.getBuiltinModule?.(key); }",
+            "const process = {}; const {getBuiltinModule: get} = process; get(key);",
+        ]) {
+            const { result, usage } = collectSourceUsage(() =>
+                compileToIR(source, "local.js", emptyHost, target),
+            );
+            assert.deepEqual(result.scripts, [""], source);
+            assert.equal(usage.preludes.process, false, source);
+        }
+        for (const source of [
+            "const p = process; function run(p) { return p(21); }",
+            "let p; p = process; { const p = {}; use(p); }",
+            "const get = process.getBuiltinModule; function run(get) { return get(key); }",
+        ])
+            assert.deepEqual(
+                compileToIR(source, "alias.js", emptyHost, target).scripts,
+                [""],
+                source,
+            );
+        const imported = compileModuleToIR(
+            `import p, {getBuiltinModule as get} from "node:process";
+             function run(p, get) { return [p(key), get(key)]; }
+             console.log(p.pid, get("fs"));`,
+            "alias.mjs",
+            emptyHost,
+            "",
+            target,
+        );
+        assert.ok(imported.scripts!.includes("node:fs"));
+        for (const path of networkProviders)
+            assert.ok(!imported.scripts!.includes(path), path);
+    }
+});
 test("private network globals have no public builtin aliases or literal lookup cost", () => {
     for (const target of ["win32-x64", "linux-x64"] as const) {
         const host = withBuiltinModules(emptyHost, target);

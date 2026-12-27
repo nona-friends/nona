@@ -16,7 +16,7 @@ export function verifyAccept(key, value) {
 export const MAX_MESSAGE_BYTES = 16 * 1024 * 1024;
 export const MAX_FRAGMENTS = 4096;
 const empty = new Uint8Array(0);
-const utf8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
+const utf8 = new TextDecoder("utf-8", { fatal: true });
 
 function fail(message, closeCode = 1002) {
     const error = new Error(message);

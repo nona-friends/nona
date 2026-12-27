@@ -1,6 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
+import { once } from "node:events";
+import { createServer } from "node:http";
 import { syncBuiltinESMExports } from "node:module";
 import { withBuiltinModules } from "../src/frontend/builtin-modules.js";
 import { modulesWebsocketWire } from "../src/lib/sources.generated.js";
@@ -270,10 +272,60 @@ test("strict UTF-8 covers whole text messages and close reasons but leaves binar
     }
     rejects("0101e2800241ac", 1007);
     rejects("0101c28000", 1007);
-    assert.deepEqual(parse(bytes("8106efbbbfefbfbd8202c080")), [
-        { opcode: 1, data: "\ufeff\ufffd" },
-        { opcode: 2, data: Uint8Array.of(192, 128) },
+    assert.deepEqual(parse(bytes("8103efbfbd8205efbbbfc080")), [
+        { opcode: 1, data: "\ufffd" },
+        { opcode: 2, data: Uint8Array.of(239, 187, 191, 192, 128) },
     ]);
+});
+
+const bomFrames =
+    "8104efbbbf41" + // BOM + A
+    "0101ef0001bb8002bf42" + // BOM split across three fragments, then B
+    "810541efbbbf42" + // Interior U+FEFF
+    "8106efbbbfefbfbd" + // BOM + encoded U+FFFD
+    "880603e8efbbbf41"; // Close 1000, BOM + A
+
+test("text messages and close reasons handle a leading BOM like Node WebSocket", async (t) => {
+    const server = createServer();
+    t.after(() => server.close());
+    server.on("upgrade", (request, socket) => {
+        t.after(() => socket.destroy());
+        const accept = crypto
+            .createHash("sha1")
+            .update(
+                request.headers["sec-websocket-key"] +
+                    "258EAFA5-E914-47DA-95CA-C5AB0DC85B11",
+            )
+            .digest("base64");
+        socket.write(
+            "HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\n" +
+                "Upgrade: websocket\r\nSec-WebSocket-Accept: " +
+                accept +
+                "\r\n\r\n",
+        );
+        socket.once("data", () => socket.end());
+        socket.write(bytes(bomFrames));
+    });
+    server.listen(0, "127.0.0.1");
+    await once(server, "listening");
+    const address = server.address();
+    assert.ok(address && typeof address === "object");
+    const ws = new WebSocket("ws://127.0.0.1:" + address.port);
+    const messages: string[] = [];
+    ws.onmessage = (event) => messages.push(event.data);
+    const [close] = await once(ws, "close", {
+        signal: AbortSignal.timeout(5000),
+    });
+    assert.deepEqual(messages, ["A", "B", "A\ufeffB", "\ufffd"]);
+    assert.equal(close.code, 1000);
+    assert.equal(close.reason, "A");
+    const frames = parse(
+        ...Array.from(bytes(bomFrames), (b) => Uint8Array.of(b)),
+    );
+    assert.deepEqual(
+        frames.map((f) => (f.opcode === 8 ? f.reason : f.data)),
+        [...messages, close.reason],
+    );
 });
 
 test("close payloads obey wire code ranges and the 123-byte UTF-8 limit", () => {
@@ -347,6 +399,8 @@ test("the private compiled codec agrees with Node on the same byte vectors", () 
         parser.push(new Uint8Array(126));
         for (const b of Buffer.from("0101e28901ff800282ac880403e86f6b", "hex"))
             parser.push(Uint8Array.of(b));
+        new FrameParser(f => console.log(f.opcode === 1 ? f.data : f.reason))
+            .push(Buffer.from("${bomFrames}", "hex"));
         for (const input of ["817e0000", "827f0000000100000000", "8101ff", "880503e8eda080"]) {
             try { new FrameParser(() => {}).push(Buffer.from(input, "hex")); }
             catch (error) { console.log(error.closeCode); }
