@@ -8,6 +8,8 @@
   inputs, native CLI/browser fallbacks and `NONA_CACHE=0`. Add atomic validated
   storage, bounded cleanup, stage-level JSON statistics, invalidation reasons and
   byte counts. Index emitted names once per image during fragment validation.
+  Extend the allocation fingerprint with newly added literals, sources and
+  realm tables to avoid rescanning them for every function.
   Optimized entries include effective target, ABI, flags, assumptions
   and future profile identity without implementing PGO. Add an independent
   10/100/256/1,000-module fresh-process benchmark protocol with byte/oracle checks,

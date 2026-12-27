@@ -21,6 +21,44 @@ export interface EmissionState {
     realmCodeTables: Set<string>;
     /** Private to one image while completed fragments are append-only. */
     prefix?: { indexed: number; names: Set<string> };
+    allocations?: ReturnType<typeof allocationLog>;
+}
+
+// Emission only appends to these private tables. A Map/Set iterator observes
+// later appends until next() reports done, so never probe past the known size.
+function additions<T>(table: Iterable<T> & { readonly size: number }) {
+    const cursor = table[Symbol.iterator]();
+    let indexed = 0;
+    return () => {
+        const entries: T[] = [];
+        while (indexed < table.size) {
+            const entry = cursor.next();
+            if (entry.done)
+                throw new Error("Incomplete emission allocation log");
+            entries.push(entry.value);
+            indexed++;
+        }
+        return entries;
+    };
+}
+
+function allocationLog(state: EmissionState) {
+    const readLiterals = additions(state.literals),
+        readSources = additions(state.sources),
+        readRealms = additions(state.realmCodeTables);
+    let prefix = "emission-allocations-v2";
+    return (cache: FrontendCache) => {
+        const literals = readLiterals(),
+            sources = readSources(),
+            realmCodeTables = readRealms();
+        // These are strings and ordered pairs of strings. Keep the previous
+        // digest so equal-sized tables with different contents stay distinct.
+        if (literals.length || sources.length || realmCodeTables.length)
+            prefix = cache.hash(
+                JSON.stringify([prefix, literals, sources, realmCodeTables]),
+            );
+        return { prefix, literals, sources, realmCodeTables };
+    };
 }
 
 function incomingNames(state: EmissionState): ReadonlySet<string> {
@@ -197,6 +235,9 @@ export function cachedEmission(
     context: EffectiveFlags,
     emit: () => void,
 ): void {
+    const allocations = (state.allocations ??= allocationLog(state));
+    // Includes the initial runtime tables and allocations replayed on hits.
+    const { prefix } = allocations(cache);
     const request: StageRequest<"emitted-fragments"> = {
         stage: "emitted-fragments",
         compiler: cache.compiler,
@@ -210,12 +251,7 @@ export function cachedEmission(
                 profileIdentity: identity.profileIdentity ?? null,
                 context,
                 allocation: cache.hash(
-                    encodeStageValue({
-                        fragments: state.fragments.length,
-                        literals: state.literals,
-                        sources: state.sources,
-                        realmCodeTables: state.realmCodeTables,
-                    }),
+                    JSON.stringify([state.fragments.length, prefix]),
                 ),
             },
         },
@@ -262,19 +298,15 @@ export function cachedEmission(
     }
     const fragments = state.fragments.length,
         functions = state.functions.length,
-        literals = state.literals.size,
-        sources = state.sources.size,
-        realms = new Set(state.realmCodeTables),
         first = assemblerSerial();
     emit();
+    const { literals, sources, realmCodeTables } = allocations(cache);
     const payload: ApplicationEmission = {
         fragments: state.fragments.slice(fragments),
         functions: state.functions.slice(functions),
-        literals: [...state.literals].slice(literals),
-        sources: [...state.sources].slice(sources),
-        realmCodeTables: [...state.realmCodeTables].filter(
-            (name) => !realms.has(name),
-        ),
+        literals,
+        sources,
+        realmCodeTables,
         labels: { first, next: assemblerSerial() },
     };
     cache.store.set(request, copy(payload));

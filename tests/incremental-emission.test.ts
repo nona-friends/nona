@@ -11,7 +11,11 @@ import {
     writeFileSync,
 } from "node:fs";
 import { join, resolve } from "node:path";
-import { compile, type CompileOptions } from "../src/compiler.js";
+import { compile, compileToIR, type CompileOptions } from "../src/compiler.js";
+import {
+    cachedEmission,
+    type EmissionState,
+} from "../src/backend/machine/emission-cache.js";
 import { baseImages } from "../src/backend/x64/base-image.js";
 import type { ApplicationEmission } from "../src/backend/machine/model.js";
 import { fileStageCache } from "../src/incremental-cache-store.js";
@@ -206,6 +210,60 @@ test("warm fragment validation indexes each relocated symbol table at most once 
             reads.every((n) => n <= 1),
             `repeated scans: ${Math.max(...reads)}`,
         );
+    }));
+
+test("fragment allocation keys consume new entries once and preserve their contents", () =>
+    fixture((root) => {
+        const fn = compileToIR("console.log(1)").functions[0]!;
+        const run = (replacement: string) => {
+            const cache = cacheAt(root);
+            const state: EmissionState = {
+                fragments: [],
+                functions: [],
+                sources: new Map(),
+                literals: new Map([["initial-sentinel", "literal.0"]]),
+                realmCodeTables: new Set(),
+            };
+            const keys: string[] = [];
+            let reads = 0;
+            const store: StageCache = {
+                ...cache.store,
+                get(request, validate) {
+                    keys.push(cache.store.entryPath(request));
+                    return cache.store.get(request, validate);
+                },
+                set: () => false,
+            };
+            for (let i = 0; i < 8; i++) {
+                cachedEmission(
+                    {
+                        ...cache,
+                        store,
+                        hash(input) {
+                            if (input.includes("initial-sentinel")) reads++;
+                            return sourceContentHash(input);
+                        },
+                    },
+                    { target: "win32-x64", runtimeABI: "test" },
+                    fn,
+                    state,
+                    {},
+                    () => {
+                        if (i === 1) state.sources.set(replacement, "source.0");
+                        if (i === 4) state.realmCodeTables.add("realm.0");
+                        if (i === 5) state.literals.set("next", "literal.1");
+                    },
+                );
+            }
+            assert.equal(reads, 1, "previous entries were hashed again");
+            assert.equal(new Set(keys).size, 4);
+            return keys;
+        };
+        const a = run("first");
+        assert.deepEqual(run("first"), a);
+        const b = run("other");
+        assert.deepEqual(a.slice(0, 2), b.slice(0, 2));
+        assert.ok(a.slice(2).every((key, i) => key !== b[i + 2]));
     }));
 
 test("fragment keys bound shared context size and partition source names", () =>

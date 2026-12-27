@@ -273,13 +273,18 @@ and source name. The compiler hashes the runtime-base key, global bindings,
 script list and source name once per generated image. Each function key stores
 that digest to avoid repeating project-sized tables in every cache entry.
 Reuse additionally requires an identical incoming fragment
-count and ordered literal/source/realm allocation tables. This conservative
-precondition prevents stale descriptor and literal IDs. A changed allocation
-prefix can invalidate later functions even when their optimized bodies did not
-change. The validator indexes completed fragments and their symbols once per
+count and ordered literal/source/realm allocation tables. A per-image digest
+starts with the incoming tables. Each group of additions extends that digest
+with the ordered keys and values from ordinary emission or a relocated cache
+hit. The tables are append-only during function emission. Each entry is read
+once for the digest. A change to the contents or grouping of additions can
+invalidate later functions even when their optimized bodies did not change.
+The new allocation key makes older fragment entries miss safely.
+
+The validator indexes completed fragments and their symbols once per
 image. Before checking each candidate it adds newly emitted fragments and
 relocated cache hits. A rejected candidate never contributes names to this
-index. Each image starts with its own index and the cache keys are unchanged.
+index. Each image starts with its own index.
 
 Assembler serials are relocatable: the payload records the consumed interval,
 and replay renames internal label definitions and symbolic references into a
