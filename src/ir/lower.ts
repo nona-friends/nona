@@ -16,6 +16,7 @@ import { EntryLowerer } from "./lower/entry.js";
 import {
     cachedLowering,
     cachedOptimization,
+    indexLoweringInputs,
     loweringContext,
     type OptimizationIdentity,
 } from "./stage-cache.js";
@@ -118,6 +119,7 @@ export function lower(
         ffi: [] as FfiDeclarationIR[],
     };
     const contexts = new Map<number | undefined, string>();
+    let inputs: ReturnType<typeof indexLoweringInputs> | undefined;
     const produce = (
         owner: number | undefined,
         id: string,
@@ -125,8 +127,13 @@ export function lower(
     ) => {
         if (options.cache?.store.enabled === false)
             options.cache.store.bypass?.("lowering", "disabled");
-        else if (options.cache && !contexts.has(owner))
-            contexts.set(owner, loweringContext(bound, owner, options.cache));
+        else if (options.cache && !contexts.has(owner)) {
+            inputs ??= indexLoweringInputs(bound);
+            contexts.set(
+                owner,
+                loweringContext(bound, owner, options.cache, inputs),
+            );
+        }
         return cachedLowering(
             options.cache,
             contexts.get(owner),

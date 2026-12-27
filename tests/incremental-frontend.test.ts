@@ -29,6 +29,9 @@ import { withBuiltinModules } from "../src/frontend/builtin-modules.js";
 import { pruneBuiltinModules } from "../src/frontend/builtin-pruning.js";
 import { bind } from "../src/frontend/binder.js";
 import type { BoundProgram } from "../src/frontend/bound.js";
+import { lower } from "../src/ir/lower.js";
+import { indexLoweringInputs, loweringContext } from "../src/ir/stage-cache.js";
+import { decodeStageValue } from "../src/incremental-cache-codec.js";
 
 const compiler = { version: "test", build: "frontend-test-build" };
 
@@ -297,6 +300,93 @@ function identities(bound: BoundProgram) {
         ]),
     );
 }
+
+test("lowering scans shared binding maps at most once per build on misses and hits", () =>
+    fixture((root, cache) => {
+        writeFileSync(
+            join(root, "leaf.mjs"),
+            "export function make(x){const n=x+1;return k=>n+k;}",
+        );
+        writeFileSync(
+            join(root, "bridge.mjs"),
+            'export {make as factory} from "./leaf.mjs";',
+        );
+        const source =
+            'import {factory} from "./bridge.mjs"; console.log(helper(factory(2)(3)));';
+        const graph = () =>
+            boundGraph(
+                root,
+                source,
+                cache,
+                [],
+                "function helper(x){return x+1;}",
+            );
+        const expected = lower(graph());
+        for (const pass of ["cold", "warm"]) {
+            const bound = graph();
+            const table = bound.bindings;
+            assert.ok(table.size > 0);
+            let visits = 0;
+            const entries = table.entries.bind(table);
+            Object.defineProperty(table, Symbol.iterator, {
+                value: function* () {
+                    for (const row of entries()) {
+                        visits++;
+                        yield row;
+                    }
+                },
+            });
+            const before = cache.store.statistics().lowering;
+            assert.deepEqual(lower(bound, { cache }), expected);
+            const after = cache.store.statistics().lowering;
+            if (pass === "cold") assert.ok(after.misses > before.misses);
+            else {
+                assert.equal(after.misses, before.misses);
+                assert.ok(after.hits > before.hits);
+            }
+            assert.ok(
+                visits <= table.size,
+                `${pass} visited ${visits} entries for ${table.size} bindings`,
+            );
+        }
+    }));
+
+test("lowering keys retain binder order and include shared nodes for each owner", () =>
+    fixture((root, cache) => {
+        writeFileSync(join(root, "other.mjs"), "export const x=1;");
+        const bound = boundGraph(root, 'import "./other.mjs";', cache);
+        assert.equal(bound.modules!.length, 2);
+        // The stack visits the last statement first. A shared statement
+        // must occur in both projections, in binder insertion order.
+        const body = parseSource("a; b; c;").body;
+        bound.modules![0]!.record.ast.body = [body[0]!, body[2]!];
+        bound.modules![1]!.record.ast.body = [body[1]!, body[2]!];
+        bound.bindings = new Map();
+        for (const [i, node] of body.entries())
+            bound.bindings.set(node, {
+                kind: "globalProperty",
+                name: "item" + i,
+            });
+        const index = indexLoweringInputs(bound);
+        for (const { record } of bound.modules!) {
+            const key = loweringContext(
+                bound,
+                record.index,
+                { ...cache, hash: (s) => s },
+                index,
+            );
+            const data = decodeStageValue(key) as {
+                ast: { body: object[] };
+                bindings: [object, { name: string }][];
+            };
+            const reachable = new Set<object>(record.ast.body);
+            const previous = [...bound.bindings].filter(([node]) =>
+                reachable.has(node),
+            );
+            assert.deepEqual(data.bindings, previous);
+            assert.equal(data.bindings[1]![0], data.ast.body[1]);
+        }
+    }));
 
 test("binding analysis survives shared and leaf edits while consumer manifests invalidate transitively", () =>
     fixture((root, cache) => {

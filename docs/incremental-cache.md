@@ -188,6 +188,12 @@ An unrelated module's body is not a universal key input. Conservative misses fro
 changed shared frame layout or transitive binding evidence are intentional;
 unchanged module-local binding analysis remains independently reusable.
 
+Each cached lowering pass groups functions and declarations by owner and
+indexes the binder's maps once. Each source unit selects only its reachable
+nodes, including shared nodes and generated getters, in the original map
+order. These indexes live for one compilation. A new graph builds its own
+indexes even when all lowering entries hit.
+
 Each lower producer uses a private template-slot counter and FFI table, rather
 than inheriting earlier producers' allocation state. Cache payloads retain local
 template relocations and local FFI declarations. Program assembly replays these

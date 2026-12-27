@@ -1,4 +1,7 @@
-import { setCallCounter } from "../src/backend/x64/assembler.js";
+import {
+    assemblerSerial,
+    setCallCounter,
+} from "../src/backend/x64/assembler.js";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
@@ -226,6 +229,22 @@ test("fragment allocation keys consume new entries once and preserve their conte
             };
             const keys: string[] = [];
             let reads = 0;
+            let visits = 0;
+            for (const table of [
+                state.literals,
+                state.sources,
+                state.realmCodeTables,
+            ]) {
+                const entries = table[Symbol.iterator].bind(table);
+                Object.defineProperty(table, Symbol.iterator, {
+                    value: function* () {
+                        for (const row of entries()) {
+                            visits++;
+                            yield row;
+                        }
+                    },
+                });
+            }
             const store: StageCache = {
                 ...cache.store,
                 get(request, validate) {
@@ -256,6 +275,7 @@ test("fragment allocation keys consume new entries once and preserve their conte
                 );
             }
             assert.equal(reads, 1, "previous entries were hashed again");
+            assert.equal(visits, 4, "each allocation must be consumed once");
             assert.equal(new Set(keys).size, 4);
             return keys;
         };
@@ -264,6 +284,54 @@ test("fragment allocation keys consume new entries once and preserve their conte
         const b = run("other");
         assert.deepEqual(a.slice(0, 2), b.slice(0, 2));
         assert.ok(a.slice(2).every((key, i) => key !== b[i + 2]));
+    }));
+
+test("a relocated fragment followed by a miss preserves the next allocation key", () =>
+    fixture((root) => {
+        const cache = cacheAt(root);
+        const name = "replayOnlyMarker740";
+        const program = source.replace(
+            "function add(",
+            "function " + name + "(",
+        );
+        const cold = image(program, { emissionCache: cache });
+        const empty = cacheAt(join(root, "empty"));
+        const events: string[] = [];
+        const added: string[] = [];
+        let relocated = false;
+        const reader: StageCache = {
+            ...cache.store,
+            get(request, validate) {
+                // Force just the second lookup to miss. Later hits must
+                // still match the allocation prefix of the original image.
+                const store = events.length === 1 ? empty.store : cache.store;
+                const found = store.get(request, validate);
+                if (!events.length && found.status === "hit") {
+                    const first = found.value as ApplicationEmission;
+                    relocated =
+                        first.labels.first !== assemblerSerial() &&
+                        first.literals.length > 0;
+                }
+                events.push(found.status);
+                return found;
+            },
+            set(_request, payload) {
+                const { literals } = payload as ApplicationEmission;
+                added.push(...literals.map(([key]) => key));
+                return false;
+            },
+        };
+        const mixed = image(program, {
+            emissionCache: { ...cache, store: reader, freshReader: reader.get },
+        });
+        assert.ok(relocated, "first hit must relocate and replay allocations");
+        assert.deepEqual(events, ["hit", "miss", "hit"]);
+        assert.deepEqual(
+            added,
+            [name],
+            "only the miss contributes its new literal",
+        );
+        assert.deepEqual(mixed, cold);
     }));
 
 test("fragment keys bound shared context size and partition source names", () =>

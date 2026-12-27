@@ -35,6 +35,49 @@ interface Lowered {
 /** Template slots are local relocations, disjoint from binding-owned globals. */
 const templateBase = -0x100000000;
 
+function byOwner(functions: BoundFunction[]) {
+    const groups = new Map<number | undefined, BoundFunction[]>();
+    for (const fn of functions) {
+        const group = groups.get(fn.module);
+        if (group) group.push(fn);
+        else groups.set(fn.module, [fn]);
+    }
+    return groups;
+}
+
+/** Keep binder insertion order in the serialized key. Reachability is local
+ * to each unit, so a shared node can still participate in several keys. */
+function byNode<T>(map: Map<A.Node, T> | undefined) {
+    type Row = { node: A.Node; value: T; order: number };
+    const index = new Map<object, Row>();
+    for (const [node, value] of map ?? [])
+        index.set(node, { node, value, order: index.size });
+    return (nodes: Set<object>, project: (value: T) => unknown) => {
+        if (!index.size) return [];
+        const rows: Row[] = [];
+        for (const node of nodes) {
+            const row = index.get(node);
+            if (row) rows.push(row);
+        }
+        rows.sort((a, b) => a.order - b.order);
+        return rows.map(({ node, value }) => [node, project(value)]);
+    };
+}
+
+/** Build once for the current linked program, never across compilations. */
+export function indexLoweringInputs(bound: BoundProgram) {
+    return {
+        functions: byOwner(bound.functions),
+        declarations: byOwner(bound.declarations),
+        bindings: byNode(bound.bindings),
+        functionNodes: byNode(bound.functionNodes),
+        withChains: byNode(bound.withChains),
+        lexicalScopes: byNode(bound.lexicalScopes),
+        scopeFunctions: byNode(bound.scopeFunctions),
+        annexBFunctions: byNode(bound.annexBFunctions),
+    };
+}
+
 /** Project exactly the binding data lowering can consume for this source unit.
  * Resolved storage and function indices intentionally participate: a layout
  * change rebuilds affected lowering rather than trusting stale graph identities.
@@ -44,10 +87,11 @@ export function loweringContext(
     bound: BoundProgram,
     owner: number | undefined,
     cache: FrontendCache,
+    index = indexLoweringInputs(bound),
 ): string {
     const module = owner === undefined ? undefined : bound.modules![owner]!;
     const ast = module?.record.ast ?? bound.ast;
-    const functions = bound.functions.filter((fn) => fn.module === owner);
+    const functions = index.functions.get(owner) ?? [];
     const nodes = new Set<object>();
     const pending: unknown[] = [ast, ...functions.map((fn) => fn.declaration)];
     while (pending.length) {
@@ -83,21 +127,12 @@ export function loweringContext(
         self: f.self && binding(f.self),
         argumentsBinding: f.argumentsBinding && binding(f.argumentsBinding),
     });
-    const entries = <T>(
-        map: Map<A.Node, T> | undefined,
-        project: (value: T) => unknown,
-    ) =>
-        [...(map ?? [])]
-            .filter(([node]) => nodes.has(node))
-            .map(([node, value]) => [node, project(value)]);
     return cache.hash(
         encodeStageValue({
             ast,
             computed: computedSyntax(ast),
             functions: functions.map(fn),
-            declarations: bound.declarations
-                .filter((f) => f.module === owner)
-                .map(label),
+            declarations: (index.declarations.get(owner) ?? []).map(label),
             // Module evaluation frames share the main frame's layout and prologue.
             mainLocals: bound.mainLocals.map(binding),
             script: {
@@ -105,16 +140,14 @@ export function loweringContext(
                 source: bound.ast.source,
                 module: bound.ast.module,
             },
-            bindings: entries(bound.bindings, binding),
-            functionNodes: entries(bound.functionNodes, fn),
-            withChains: entries(bound.withChains, (list) => list.map(binding)),
-            lexicalScopes: entries(bound.lexicalScopes, (list) =>
+            bindings: index.bindings(nodes, binding),
+            functionNodes: index.functionNodes(nodes, fn),
+            withChains: index.withChains(nodes, (list) => list.map(binding)),
+            lexicalScopes: index.lexicalScopes(nodes, (list) =>
                 list.map(binding),
             ),
-            scopeFunctions: entries(bound.scopeFunctions, (list) =>
-                list.map(fn),
-            ),
-            annexBFunctions: entries(bound.annexBFunctions, binding),
+            scopeFunctions: index.scopeFunctions(nodes, (list) => list.map(fn)),
+            annexBFunctions: index.annexBFunctions(nodes, binding),
             module: module && {
                 index: module.record.index,
                 path: module.record.path,

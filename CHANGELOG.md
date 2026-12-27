@@ -7,7 +7,8 @@
   CLI. Preserve deterministic graph reconstruction, whole-program optimization
   inputs, native CLI/browser fallbacks and `NONA_CACHE=0`. Add atomic validated
   storage, bounded cleanup, stage-level JSON statistics, invalidation reasons and
-  byte counts. Index emitted names once per image during fragment validation.
+  byte counts. Index shared binding maps once per compilation for lowering
+  and emitted names once per image during fragment validation.
   Extend the allocation fingerprint with newly added literals, sources and
   realm tables to avoid rescanning them for every function.
   Optimized entries include effective target, ABI, flags, assumptions
