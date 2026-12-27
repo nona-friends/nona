@@ -87,6 +87,21 @@ console.log(expected.equals(createSecretKey('fbff0062', 'hex')),
 `);
 });
 
+test("crypto keys: secret imports use intrinsic view bounds despite shadowed properties", () => {
+    agree(String.raw`
+const bytes = new Uint8Array([1, 2, 3, 4, 5, 6]);
+const slice = bytes.subarray(2, 4);
+Object.defineProperty(slice, 'byteOffset', {value: 0});
+console.log(createSecretKey(slice).export().toString('hex'));
+for (const view of [new Uint16Array(bytes.buffer, 2, 1), Buffer.from(bytes.buffer, 2, 2),
+                    new DataView(bytes.buffer, 2, 2)]) {
+  for (const name of ['buffer', 'byteOffset', 'byteLength'])
+    Object.defineProperty(view, name, { get() { throw new Error('read ' + name); } });
+  console.log(createSecretKey(view).export().toString('hex'));
+}
+`);
+});
+
 test("crypto keys: published symmetric vectors round-trip as Buffer and oct JWK", () => {
     // Use the same published key bytes as tls-crypto.test.ts.
     const gcmKey = "feffe9928665731c6d6a8f9467308308";

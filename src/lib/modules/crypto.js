@@ -33,13 +33,34 @@ import {
 const nativeRandomBytes = randomBytes;
 const encoder = new TextEncoder();
 
+// A view can shadow its buffer and bounds. Read the internal slots with
+// captured getters, including the typed array brand used to select them.
+const isView = ArrayBuffer.isView;
+const typedArrayPrototype = Object.getPrototypeOf(Uint8Array.prototype);
+const typedArrayTag = viewGetter(typedArrayPrototype, Symbol.toStringTag);
+const typedArrayBytes = byteViewReader(typedArrayPrototype);
+const dataViewBytes = byteViewReader(DataView.prototype);
+function viewGetter(prototype, name) {
+    return Function.prototype.call.bind(
+        Object.getOwnPropertyDescriptor(prototype, name).get,
+    );
+}
+function byteViewReader(prototype) {
+    const buffer = viewGetter(prototype, "buffer");
+    const offset = viewGetter(prototype, "byteOffset");
+    const length = viewGetter(prototype, "byteLength");
+    return (view) => new Uint8Array(buffer(view), offset(view), length(view));
+}
+
 function toBytes(value, encoding, name) {
     if (typeof value === "string")
         return encoding && encoding !== "utf8" && encoding !== "utf-8"
             ? new Uint8Array(Buffer.from(value, encoding))
             : encoder.encode(value);
-    if (ArrayBuffer.isView(value))
-        return new Uint8Array(value.buffer, value.byteOffset, value.byteLength);
+    if (isView(value))
+        return typedArrayTag(value) === undefined
+            ? dataViewBytes(value)
+            : typedArrayBytes(value);
     if (isAnyArrayBuffer(value)) return new Uint8Array(value);
     const error = new TypeError(
         'The "' +
@@ -672,7 +693,7 @@ function passphraseBytes(value, encoding) {
                 : encodedKeyBytes(value, encoding);
         if (bytes.length <= 1024) return bytes;
         bytes.fill(0);
-    } else if (Buffer.isBuffer(value) && ArrayBuffer.isView(value)) {
+    } else if (Buffer.isBuffer(value) && isView(value)) {
         const bytes = rawKeyBytes(value);
         if (bytes.length <= 1024) return bytes.slice();
     }
@@ -793,9 +814,7 @@ class PublicKeyObject extends AsymmetricKeyObject {
 
 function isEncodedKey(value) {
     return (
-        typeof value === "string" ||
-        ArrayBuffer.isView(value) ||
-        isAnyArrayBuffer(value)
+        typeof value === "string" || isView(value) || isAnyArrayBuffer(value)
     );
 }
 function keyDataError(encrypted) {
@@ -1513,7 +1532,7 @@ function hkdfKey(value, name) {
         return secretBytes(value);
     if (
         typeof value !== "string" &&
-        !ArrayBuffer.isView(value) &&
+        !isView(value) &&
         !isAnyArrayBuffer(value)
     ) {
         const error = new TypeError(

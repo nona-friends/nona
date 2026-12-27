@@ -926,16 +926,29 @@ and [RFC 8037 A.1](https://www.rfc-editor.org/rfc/rfc8037#appendix-A.1).
 
 ### Key lifetime and compatibility
 
+**Input views.** When a key comes from a `Buffer`, typed array or `DataView`,
+Nona copies the bytes within the view's actual bounds. Properties that
+shadow `buffer`, `byteOffset` or `byteLength` cannot redirect the import.
+See the [secret key](../tests/crypto-keys.test.ts) and
+[DER](../tests/crypto-keys-encoding.test.ts) tests.
+
 **Recognition and comparison.** `util.types.isKeyObject(value)` and the named
 `isKeyObject` export from `node:util/types` recognize secret, private and
 public keys by their stored records. Copying a key's prototype or wrapping
 the key in a proxy does not copy that record. `util.isDeepStrictEqual`,
 `assert.deepStrictEqual` and `assert.deepEqual` use the same key comparison
-as `key.equals` and also compare enumerable properties. They never call a
-key's own `equals` or `export` override. Nona rejects a prototype imitation
-on either side of a comparison with a real key. Node.js 26.9.0 can accept
-the imitation when it is the first argument. See the
-[Node.js comparison tests](../tests/crypto-keys-jwk.test.ts).
+as `key.equals` and also compare enumerable properties. Strict comparisons
+include enumerable own symbol keys, even when their values are `undefined`.
+These checks never call a key's own `equals` or `export` override. Nona
+rejects a prototype imitation on either side of a comparison with a real
+key. Node.js 26.9.0 can accept the imitation when it is the first argument.
+See the [Node.js comparison tests](../tests/crypto-keys-jwk.test.ts).
+
+**Structured cloning.** In Node.js 26.9.0, `structuredClone()` returns an
+equivalent `KeyObject` for secret, private and public keys.
+In Nona, [cloning a key](../tests/crypto-keys-jwk.test.ts) produces a plain
+object with the key's own enumerable string properties. The clone has no
+key material or key methods.
 
 **Disposal.** Release references to a key when finished. A derived public
 key can remain in use after the private key is collected. Each key owns

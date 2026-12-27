@@ -141,6 +141,15 @@ compare(secret, Object.create(Object.getPrototypeOf(secret)));
 secret.extra = 1;
 copy.extra = '1';
 compare(secret, copy);
+copy.extra = 1;
+const label = Symbol('label');
+secret[label] = copy[label] = undefined;
+compare(secret, copy);
+delete copy[label];
+copy[Symbol('label')] = undefined;
+compare(secret, copy);
+Object.defineProperty(copy, label, {value: undefined});
+compare(secret, copy);
 `);
 });
 
@@ -159,6 +168,26 @@ for (const value of [null, undefined, 0, {}, KeyObject.prototype, Object.create(
   { [Symbol.toStringTag]: 'KeyObject', get type() { throw new Error('unexpected type read'); } }])
   console.log(isKeyObject(value), types.isKeyObject(value));
 `);
+});
+
+test("crypto keys: structuredClone produces plain objects without key records", () => {
+    // Node 26 preserves the KeyObject brand and material for all three types.
+    const stdout = run(
+        String.raw`
+import { isKeyObject } from 'node:util/types';
+const priv = createPrivateKey(jwk(vectors[3]));
+for (const key of [createSecretKey('fixture'), priv, createPublicKey(priv)]) {
+  const clone = structuredClone(key);
+  console.log(key.type, Object.getPrototypeOf(clone) === Object.prototype,
+    isKeyObject(clone), Reflect.ownKeys(clone).length);
+}
+`,
+        false,
+    );
+    assert.equal(
+        stdout,
+        "secret true false 0\nprivate true false 0\npublic true false 0\n",
+    );
 });
 
 test("crypto JWK: brands, public/private separation and wrong uses match Node", () => {

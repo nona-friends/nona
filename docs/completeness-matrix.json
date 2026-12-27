@@ -138,6 +138,13 @@
                 "visibility": "internal",
                 "issue": 864,
                 "note": "Internal PEM import and export for keys, including certificate public-key import, on native targets."
+            },
+            {
+                "specifier": "nona:internal/key-object",
+                "aliases": [],
+                "visibility": "internal",
+                "issue": 864,
+                "note": "KeyObject recognition and comparison hooks for node:util and node:assert on native targets, without loading node:crypto."
             }
         ],
         "claim": {

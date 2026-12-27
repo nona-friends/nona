@@ -151,6 +151,28 @@ for (const {kind, type, pem, der, publicDer} of ${JSON.stringify(inputs)}) {
     }
 });
 
+test("crypto keys: DER imports use the actual DataView range despite shadowed properties", () => {
+    run(String.raw`
+for (const [load, options, base64] of [
+  [createPrivateKey, pkcs8, '${ed.export(pkcs8).toString("base64")}'],
+  [createPublicKey, spki, '${createPublicKey(ed).export(spki).toString("base64")}'],
+]) {
+  const der = Buffer.from(base64, 'base64');
+  const bytes = new Uint8Array(der.length + 2);
+  bytes.set(der, 1);
+  const view = new DataView(bytes.buffer, 1, der.length);
+  Object.defineProperties(view, {
+    buffer: {value: new ArrayBuffer(0)},
+    byteOffset: {value: 0},
+    byteLength: {value: 0},
+  });
+  const key = load({...options, key: view});
+  bytes.fill(0);
+  console.log(key.type, key.export(options).equals(der));
+}
+`);
+});
+
 test("crypto keys: encrypted PKCS#8 exchanges all families with Node in both directions", () => {
     const inputs = encrypted.map(({ password, cipher, der }, i) => {
         const passphrase = passwordBytes(password);

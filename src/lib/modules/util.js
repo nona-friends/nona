@@ -1010,7 +1010,12 @@ function deepEqual(a, b, seen) {
         Object.prototype.propertyIsEnumerable.call(b, s),
     );
     if (sa.length !== sb.length) return false;
-    for (const s of sa) if (!deepEqual(a[s], b[s], seen)) return false;
+    for (const s of sa)
+        if (
+            !Object.prototype.propertyIsEnumerable.call(b, s) ||
+            !deepEqual(a[s], b[s], seen)
+        )
+            return false;
     return true;
 }
 export function isDeepStrictEqual(a, b) {

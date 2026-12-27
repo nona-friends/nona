@@ -6,7 +6,8 @@
   ([#864](https://github.com/nona-friends/nona/issues/864)). Import or generate
   secret `KeyObject`s for HMAC and HKDF, and generate, compare and exchange
   RSA, EC (P-256 and P-384) and Ed25519 keys in JWK, PEM and DER. Private
-  keys support encrypted PKCS#8. Derive a public key without retaining the
+  keys support encrypted PKCS#8. Imports respect the original byte range of
+  a Buffer, typed array or DataView. Derive a public key without retaining the
   private bytes or extract one from a PEM certificate. `util.types.isKeyObject`
   recognizes keys, and deep comparisons in `util` and `assert` check their
   contents. Callback HKDF snapshots mutable inputs and runs after pending
