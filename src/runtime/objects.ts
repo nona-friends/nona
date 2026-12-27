@@ -1,5 +1,5 @@
 import { RuntimeBuilder, slot, failIf } from "./abi.js";
-import { ShapeLayout, emitSlotAddress } from "./shapes.js";
+import { emitSlotAddress } from "./shapes.js";
 import { emitShapeGuard } from "./shapes.js";
 import { bumpEpochIfPrototype } from "./property-cache.js";
 import { rootedFn } from "./root-scope.js";
@@ -14,7 +14,7 @@ import {
     keyFilterValid,
 } from "./object-layout.js";
 import { HeapLayout as H, HeapKind } from "./heap-layout.js";
-import { emitShapedObjectHeader } from "./object-header.js";
+import { emitNewShapedObject } from "./new-shaped-object.js";
 import { CellTag } from "./environment-layout.js";
 import { BoxLayout } from "./boxing.js";
 import { TypedArrayKind, TypedArrayLayout } from "./typed-array.js";
@@ -111,42 +111,7 @@ export function emitObjects(b: RuntimeBuilder): void {
         a.call("rt.newObject");
         a.label("rt.newObjectSlots.done");
     });
-    // RCX result Value*, RDX root shape -> a plain object with that shape and
-    // its inline slots, whose prototype is Object.prototype.
-    // The cell is not cleared by rt.alloc (rt.allocRaw): every header field
-    // and slot is written here, before anything can trigger a collection.
-    b.fn("rt.newShapedObject", 56, (a) => {
-        a.store(slot(40), "rcx");
-        a.store(slot(48), "rdx");
-        a.load("rcx", { base: "rdx", disp: ShapeLayout.capacity });
-        a.shl("rcx", 4);
-        a.add("rcx", O.size);
-        a.call("rt.allocRaw");
-        a.load("rdx", slot(48));
-        emitShapedObjectHeader(a, "rdx");
-        // Every inline slot undefined.
-        {
-            const loop = a.unique("slots"),
-                done = a.unique("slotsDone");
-            a.load("rdx", { base: "rdx", disp: ShapeLayout.capacity });
-            a.shl("rdx", 4);
-            a.lea("r10", { base: "rax", disp: O.size });
-            a.add("rdx", "r10");
-            a.mov("r11", 0);
-            a.label(loop);
-            a.cmp("r10", "rdx");
-            a.jcc("ae", done);
-            a.store({ base: "r10" }, "r11");
-            a.store({ base: "r10", disp: 8 }, "r11");
-            a.add("r10", 16);
-            a.jmp(loop);
-            a.label(done);
-        }
-        a.load("rcx", slot(40));
-        a.store({ base: "rcx", disp: 8 }, "rax");
-        a.mov("rax", 5);
-        a.store({ base: "rcx" }, "rax");
-    });
+    emitNewShapedObject(b);
     for (const withSlots of [false])
         b.fn("rt.newObject", 72, (a) => {
             a.store(slot(40), "rcx");

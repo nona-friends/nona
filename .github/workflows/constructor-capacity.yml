@@ -1,0 +1,83 @@
+name: Constructor capacity comparison
+on:
+    workflow_dispatch:
+    pull_request:
+        types: [opened, synchronize, reopened, ready_for_review]
+        paths:
+            - "src/**"
+            - "bench/constructor-capacity.mjs"
+            - "bench/lib/constructor-comparison.mjs"
+            - "bench/lib/windows-peak-rss.py"
+            - "bench/real/acorn.mjs"
+            - "bench/real/fetch.mjs"
+            - "tests/constructor-*.test.*"
+            - "package*.json"
+            - ".github/workflows/constructor-capacity.yml"
+permissions:
+    contents: read
+concurrency:
+    group: constructor-capacity-${{ github.event.pull_request.number || github.ref }}
+    cancel-in-progress: false
+jobs:
+    comparison:
+        if: github.event_name == 'workflow_dispatch' || contains(github.head_ref, 'issue-747')
+        strategy:
+            max-parallel: 1
+            fail-fast: false
+            matrix:
+                os: [ubuntu-24.04, windows-latest]
+        runs-on: ${{ matrix.os }}
+        timeout-minutes: 60
+        defaults:
+            run:
+                shell: pwsh
+        env:
+            NONA_DIAGNOSTIC_SOURCE: ${{ github.event.pull_request.head.sha || github.sha }}
+            NONA_TEST_CONCURRENCY: "1"
+        steps:
+            - uses: actions/checkout@v4
+              with:
+                  ref: ${{ env.NONA_DIAGNOSTIC_SOURCE }}
+                  persist-credentials: false
+            - uses: actions/setup-node@v4
+              with:
+                  node-version: "26.9.0"
+                  cache: npm
+            - name: Require the exact hosted checkout
+              env:
+                  HOST: ${{ runner.environment }}
+              run: |
+                  if ($env:HOST -ne 'github-hosted') { throw 'GitHub-hosted execution required' }
+                  if ((git rev-parse HEAD) -ne $env:NONA_DIAGNOSTIC_SOURCE) { throw 'Wrong source' }
+                  New-Item -ItemType Directory -Force work/capacity | Out-Null
+                  git show -s --format=fuller HEAD > work/capacity/source.txt
+            - run: npm ci
+            - run: npm run build
+            - name: Validate evidence handling
+              run: node --test --test-concurrency=1 tests/constructor-comparison.test.mjs
+            - name: Check both policies against Node in normal and stress builds
+              env:
+                  NONA_GC_STRESS: "on"
+                  NONA_EXECUTION_EVIDENCE: work/capacity/native
+              run: >-
+                  node --test --test-concurrency=1
+                  --test-reporter=tap --test-reporter-destination=stdout
+                  --test-reporter=tap --test-reporter-destination=work/capacity/native.tap
+                  dist/tests/constructor-capacity.test.js
+            - run: node bench/real/fetch.mjs
+            - name: Measure both policies in alternating order
+              run: |
+                  if (git status --porcelain) { throw 'Source changed before measurement' }
+                  node bench/constructor-capacity.mjs --paired
+                  if ($LASTEXITCODE -ne 0) { throw 'Incomplete comparison' }
+                  git diff --exit-code HEAD
+            - uses: actions/upload-artifact@v4
+              if: always()
+              with:
+                  name: constructor-capacity-${{ matrix.os }}-${{ env.NONA_DIAGNOSTIC_SOURCE }}-${{ github.run_id }}-${{ github.run_attempt }}
+                  path: |
+                      work/capacity
+                      bench/results/constructor-capacity-*
+                      bench/real/vendor/acorn
+                  retention-days: 90
+                  if-no-files-found: error
