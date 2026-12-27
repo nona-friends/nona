@@ -6,9 +6,15 @@
 // includes this text defines randomBytes(size) using OS entropy.
 import { isAnyArrayBuffer } from "node:util/types";
 import { installKeyChecks } from "nona:internal/key-object";
-import { importJwk, exportJwk } from "nona:internal/crypto-jwk";
+import {
+    importJwk,
+    exportJwk,
+    exportSecretJwk,
+} from "nona:internal/crypto-jwk";
 import {
     clearPrivateKey,
+    copyKeyBytes,
+    fillKeyBytes,
     generateKeyMaterial,
     samePublicKey,
 } from "nona:internal/crypto-key-material";
@@ -626,10 +632,9 @@ class SecretKeyObject extends KeyObject {
             options === undefined ? undefined : keyOption(options, "format");
         if (options && ("cipher" in options || "passphrase" in options))
             keyError("ERR_INVALID_ARG_VALUE", "Cannot encrypt a secret key");
-        if (format === "jwk")
-            return { kty: "oct", k: Buffer.from(bytes).toString("base64url") };
+        if (format === "jwk") return exportSecretJwk(bytes);
         if (format === undefined || format === "buffer")
-            return Buffer.from(bytes);
+            return copyKeyBytes(bytes);
         keyError(
             "ERR_INVALID_ARG_VALUE",
             'The "options.format" property must be "buffer" or "jwk".',
@@ -779,7 +784,7 @@ function encodeAsymmetric(record, encoding) {
             ? encrypted
             : encodeKeyPem(encrypted, type, "encrypted");
     } finally {
-        if (record.type === "private") der.fill(0);
+        if (record.type === "private") fillKeyBytes(der, 0);
     }
 }
 function exportAsymmetric(key, options) {
@@ -792,7 +797,7 @@ function exportAsymmetric(key, options) {
     try {
         return encodeAsymmetric(record, encoding);
     } finally {
-        encoding.password?.fill(0);
+        if (encoding.password) fillKeyBytes(encoding.password, 0);
     }
 }
 class PrivateKeyObject extends AsymmetricKeyObject {
@@ -1082,7 +1087,8 @@ function generatePair(job) {
         if (!job.privateEncoding) unclaimed = undefined;
         return result;
     } finally {
-        job.privateEncoding?.password?.fill(0);
+        if (job.privateEncoding?.password)
+            fillKeyBytes(job.privateEncoding.password, 0);
         if (unclaimed) clearPrivateKey(unclaimed);
     }
 }
@@ -1276,8 +1282,10 @@ function pbkdf2Sha256(password, salt, iterations) {
     }
 }
 const hmacStates = new WeakMap();
+const lookupHmac = hmacStates.get.bind(hmacStates);
+const setHmac = hmacStates.set.bind(hmacStates);
 function hmacState(mac) {
-    const state = hmacStates.get(mac);
+    const state = lookupHmac(mac);
     if (state === undefined)
         keyError("ERR_INVALID_THIS", 'Value of "this" must be of type Hmac');
     return state;
@@ -1295,7 +1303,7 @@ class Hmac {
             lookupKey(key) !== undefined
                 ? secretBytes(key)
                 : rawKeyBytes(key, encoding);
-        hmacStates.set(this, { pads: hmacPads(spec, bytes), chunks: [] });
+        setHmac(this, { pads: hmacPads(spec, bytes), chunks: [] });
     }
     update(data, encoding) {
         const state = hmacState(this);
@@ -1306,7 +1314,7 @@ class Hmac {
     digest(encoding) {
         const state = hmacState(this);
         if (state === null) return output(new Uint8Array(0), encoding);
-        hmacStates.set(this, null);
+        setHmac(this, null);
         return output(hmacDigest(state.pads, state.chunks), encoding);
     }
 }

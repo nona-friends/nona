@@ -3,8 +3,11 @@
 // is ever associated with a PublicKeyObject.
 import { Buffer } from "node:buffer";
 import {
+    copyKeyBytes,
     ecMaterial,
     ed25519Material,
+    fillKeyBytes,
+    keyBufferString,
     rsaMaterial,
 } from "nona:internal/crypto-key-material";
 
@@ -134,7 +137,16 @@ export function importJwk(jwk, requirePrivate, sha512) {
 }
 
 function encode(bytes) {
-    return Buffer.from(bytes).toString("base64url");
+    const copy = copyKeyBytes(bytes);
+    try {
+        return keyBufferString(copy, "base64url");
+    } finally {
+        fillKeyBytes(copy, 0);
+    }
+}
+
+export function exportSecretJwk(bytes) {
+    return { kty: "oct", k: encode(bytes) };
 }
 
 export function exportJwk(pub, priv) {

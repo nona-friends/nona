@@ -12,10 +12,15 @@ import {
 } from "nona:internal/der";
 import { equalBytes } from "nona:internal/x509-core";
 import {
-    rsaMaterial,
     ecMaterial,
     ed25519Material,
+    fillKeyBytes,
+    rsaMaterial,
+    setKeyBytes,
 } from "nona:internal/crypto-key-material";
+
+const alloc = Buffer.alloc;
+const from = Buffer.from;
 
 function invalid() {
     throw derError("invalid key");
@@ -24,8 +29,12 @@ function invalid() {
 // Even the largest supported two-prime RSA key has fewer than 2^16
 // content bytes (seven 2048-byte magnitudes and a short exponent).
 export function tlv(tag, ...parts) {
+    return encodeParts(tag, parts);
+}
+
+function encodeParts(tag, parts) {
     let n = 0;
-    for (const part of parts) n += part.length;
+    for (let i = 0; i < parts.length; i++) n += parts[i].length;
     if (n >= 65536) invalid();
     const header =
         n < 128
@@ -33,29 +42,38 @@ export function tlv(tag, ...parts) {
             : n < 256
               ? [tag, 0x81, n]
               : [tag, 0x82, n >> 8, n & 255];
-    return Buffer.concat([Buffer.from(header), ...parts], header.length + n);
+    // Parts can be live key components. Give each TLV its own storage
+    // without passing those components through Buffer.concat or an iterator.
+    const out = alloc(header.length + n);
+    setKeyBytes(out, header);
+    let offset = header.length;
+    for (let i = 0; i < parts.length; i++) {
+        setKeyBytes(out, parts[i], offset);
+        offset += parts[i].length;
+    }
+    return out;
 }
 
 // Compare the complete, canonical AlgorithmIdentifier encodings. This
 // checks the OID, its minimal encoding and all parameters in one step.
 // rsaEncryption requires NULL. Ed25519 (RFC 8410) omits parameters.
-const rsaId = Buffer.from("300d06092a864886f70d0101010500", "hex");
-const edId = Buffer.from("300506032b6570", "hex");
-const ecOid = Buffer.from("06072a8648ce3d0201", "hex");
-const p256 = Buffer.from("06082a8648ce3d030107", "hex");
-const p384 = Buffer.from("06052b81040022", "hex");
+const rsaId = from("300d06092a864886f70d0101010500", "hex");
+const edId = from("300506032b6570", "hex");
+const ecOid = from("06072a8648ce3d0201", "hex");
+const p256 = from("06082a8648ce3d030107", "hex");
+const p384 = from("06052b81040022", "hex");
 
 // X9.62 SpecifiedECDomain for the two supported prime curves. Include the
 // SEC 2 seeds and cofactor, as in Node's paramEncoding: "explicit" output.
 function ecParameters(crv, explicit) {
     if (!explicit) return crv === "P-256" ? p256 : p384;
     const params = nistParameters(crv);
-    const p = Buffer.from(params.p, "hex");
+    const p = from(params.p, "hex");
     const seed =
         crv === "P-256"
             ? "c49d360886e704936a6678e1139d26b7819f7e90"
             : "a335926aa319a27a1d00896a6773a4827acdac73";
-    const primeField = Buffer.from("06072a8648ce3d0101", "hex");
+    const primeField = from("06072a8648ce3d0101", "hex");
     return tlv(
         0x30,
         tlv(2, one),
@@ -63,11 +81,11 @@ function ecParameters(crv, explicit) {
         tlv(
             0x30,
             tlv(4, bytesMinus(p, 3)),
-            tlv(4, Buffer.from(params.b, "hex")),
-            tlv(3, zero, Buffer.from(seed, "hex")),
+            tlv(4, from(params.b, "hex")),
+            tlv(3, zero, from(seed, "hex")),
         ),
-        tlv(4, Buffer.from("04" + params.gx + params.gy, "hex")),
-        positive(Buffer.from(params.n, "hex")),
+        tlv(4, from("04" + params.gx + params.gy, "hex")),
+        positive(from(params.n, "hex")),
         tlv(2, one),
     );
 }
@@ -241,8 +259,8 @@ export function decodeKeyDer(bytes, type, kind, sha512, requirePrivate) {
     return record;
 }
 
-const zero = Buffer.from([0]);
-const one = Buffer.from([1]);
+const zero = [0];
+const one = [1];
 
 function positive(bytes) {
     return bytes[0] & 128 ? tlv(2, zero, bytes) : tlv(2, bytes);
@@ -252,12 +270,15 @@ function encodeRsa(pub, priv) {
     const n = positive(pub.n);
     const e = positive(pub.e);
     if (!priv) return tlv(0x30, n, e);
-    const parts = [];
+    const parts = [tlv(2, zero), n, e];
+    const firstPrivate = parts.length;
     try {
-        for (const name of rsaPrivateFields) parts.push(positive(priv[name]));
-        return tlv(0x30, tlv(2, zero), n, e, ...parts);
+        for (let i = 0; i < rsaPrivateFields.length; i++)
+            parts[firstPrivate + i] = positive(priv[rsaPrivateFields[i]]);
+        return encodeParts(0x30, parts);
     } finally {
-        for (const part of parts) part.fill(0);
+        for (let i = firstPrivate; i < parts.length; i++)
+            fillKeyBytes(parts[i], 0);
     }
 }
 
@@ -271,20 +292,17 @@ export function encodeKeyDer(pub, priv, type) {
     } else if (pub.algorithm === "ec") {
         const params = ecParameters(pub.crv, pub.explicit);
         id = tlv(0x30, ecOid, params);
-        key = Buffer.concat([Buffer.from([4]), pub.x, pub.y]);
-        if (priv) {
-            const scalar = tlv(4, priv.d);
-            try {
-                const parts = [tlv(2, one), scalar];
-                // PKCS#8 carries the curve in its outer AlgorithmIdentifier.
-                if (type === "sec1") parts.push(tlv(0xa0, params));
-                parts.push(tlv(0xa1, tlv(3, zero, key)));
-                key = tlv(0x30, ...parts);
-            } finally {
-                scalar.fill(0);
-            }
-            if (type === "sec1") return key;
+        const point = tlv(3, zero, [4], pub.x, pub.y);
+        if (!priv) return tlv(0x30, id, point);
+        const scalar = tlv(4, priv.d);
+        try {
+            // PKCS#8 carries the curve in its outer AlgorithmIdentifier.
+            const domain = type === "sec1" ? tlv(0xa0, params) : [];
+            key = tlv(0x30, tlv(2, one), scalar, domain, tlv(0xa1, point));
+        } finally {
+            fillKeyBytes(scalar, 0);
         }
+        if (type === "sec1") return key;
     } else {
         id = edId;
         key = priv ? tlv(4, priv.d) : pub.x;
@@ -295,7 +313,7 @@ export function encodeKeyDer(pub, priv, type) {
         wrapped = tlv(4, key);
         return tlv(0x30, tlv(2, zero), id, wrapped);
     } finally {
-        key.fill(0);
-        wrapped?.fill(0);
+        fillKeyBytes(key, 0);
+        if (wrapped) fillKeyBytes(wrapped, 0);
     }
 }

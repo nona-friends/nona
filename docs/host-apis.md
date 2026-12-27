@@ -932,13 +932,23 @@ shadow `buffer`, `byteOffset` or `byteLength` cannot redirect the import.
 See the [secret key](../tests/crypto-keys.test.ts) and
 [DER](../tests/crypto-keys-encoding.test.ts) tests.
 
+**Diagnostic hooks.** When `node:crypto` initializes, it captures the byte
+operations used for [key export](../tests/crypto-keys-encoding.test.ts).
+Later wrappers around `Buffer.from`, `Buffer.alloc` or `Buffer.concat` do
+not receive stored components or intermediate plaintext during export.
+The module also binds its private weak map methods so later overrides of
+`WeakMap.prototype.get` and `set` do not see
+[key records or HMAC state](../tests/crypto-keys-jwk.test.ts).
+
 **Recognition and comparison.** `util.types.isKeyObject(value)` and the named
 `isKeyObject` export from `node:util/types` recognize secret, private and
 public keys by their stored records. Copying a key's prototype or wrapping
 the key in a proxy does not copy that record. `util.isDeepStrictEqual`,
 `assert.deepStrictEqual` and `assert.deepEqual` use the same key comparison
 as `key.equals` and also compare enumerable properties. Strict comparisons
-include enumerable own symbol keys, even when their values are `undefined`.
+require matching enumerable own string and symbol keys, even when their
+values are `undefined`. Each Set or Map entry can match only once, including
+when distinct key objects contain the same material.
 These checks never call a key's own `equals` or `export` override. Nona
 rejects a prototype imitation on either side of a comparison with a real
 key. Node.js 26.9.0 can accept the imitation when it is the first argument.

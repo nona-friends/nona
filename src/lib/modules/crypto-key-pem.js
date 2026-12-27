@@ -2,6 +2,7 @@
 // intentionally tolerates other objects and surrounding text, so keep its
 // behavior separate from strict key import.
 import { Buffer } from "node:buffer";
+import { keyBufferString } from "nona:internal/crypto-key-material";
 import { derError } from "nona:internal/der";
 import { parseCertificate } from "nona:internal/x509-core";
 
@@ -69,7 +70,7 @@ export function encodeKeyPem(der, type, kind) {
     if (kind === "encrypted") label = "ENCRYPTED PRIVATE KEY";
     if (type === "pkcs1") label = "RSA " + label;
     if (type === "sec1") label = "EC " + label;
-    const base64 = der.toString("base64");
+    const base64 = keyBufferString(der, "base64");
     let text = "-----BEGIN " + label + "-----\n";
     for (let i = 0; i < base64.length; i += 64)
         text += base64.slice(i, i + 64) + "\n";

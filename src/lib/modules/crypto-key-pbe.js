@@ -9,6 +9,7 @@ import {
 } from "nona:internal/der";
 import { equalBytes } from "nona:internal/x509-core";
 import { fields, tlv } from "nona:internal/crypto-key-der";
+import { fillKeyBytes, setKeyBytes } from "nona:internal/crypto-key-material";
 import { aesCbc } from "nona:internal/crypto-aes";
 
 const pbes2 = Buffer.from("06092a864886f70d01050d", "hex");
@@ -112,7 +113,7 @@ function crypt(data, cipher, iv, key, decrypt) {
     try {
         aesCbc(key.subarray(0, cipher.size), iv, data, decrypt);
     } finally {
-        key.fill(0);
+        fillKeyBytes(key, 0);
     }
 }
 
@@ -136,7 +137,7 @@ export function encryptPkcs8(plain, cipher, password, derive, randomBytes) {
     const params = tlv(
         0x30,
         tlv(4, salt),
-        tlv(2, Buffer.from([iterations >> 8, iterations & 255])),
+        tlv(2, [iterations >> 8, iterations & 255]),
         hmacSha256,
     );
     const kdf = tlv(0x30, pbkdf2, params);
@@ -145,11 +146,11 @@ export function encryptPkcs8(plain, cipher, password, derive, randomBytes) {
     const padding = 16 - (plain.length % 16);
     const data = new Uint8Array(plain.length + padding);
     try {
-        data.set(plain);
-        data.fill(padding, plain.length);
+        setKeyBytes(data, plain);
+        fillKeyBytes(data, padding, plain.length);
         crypt(data, cipher, iv, derive(password, salt, iterations), false);
         return tlv(0x30, algorithm, tlv(4, data));
     } finally {
-        data.fill(0);
+        fillKeyBytes(data, 0);
     }
 }

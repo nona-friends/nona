@@ -139,6 +139,11 @@ for (const [key, equal, different] of [
 compare(priv, pub);
 compare(secret, Object.create(Object.getPrototypeOf(secret)));
 secret.extra = 1;
+const hidden = createSecretKey(marker);
+hidden.other = 1;
+Object.defineProperty(hidden, 'extra', {value: 1});
+compare(secret, hidden);
+compare(hidden, secret);
 copy.extra = '1';
 compare(secret, copy);
 copy.extra = 1;
@@ -150,6 +155,27 @@ copy[Symbol('label')] = undefined;
 compare(secret, copy);
 Object.defineProperty(copy, label, {value: undefined});
 compare(secret, copy);
+`);
+});
+
+test("crypto keys: deep comparisons match each equal Set or Map entry only once", () => {
+    run(String.raw`
+import { isDeepStrictEqual } from 'node:util';
+function compareBoth(a, b) {
+  console.log(isDeepStrictEqual(a, b), isDeepStrictEqual(b, a));
+}
+const shared = createSecretKey('same');
+const copy = createSecretKey('same');
+const another = createSecretKey('same');
+const different = createSecretKey('other');
+// Try identity first, value first and no shared identity.
+for (const pair of [[shared, copy], [copy, shared], [copy, another]]) {
+  compareBoth(new Set(pair), new Set([shared, different]));
+  compareBoth(new Map(pair.map(k => [k, 1])), new Map([[shared, 1], [different, 1]]));
+}
+// A consumed identity or a mismatched Map value can still have a valid alternative.
+compareBoth(new Set([copy, shared]), new Set([shared, another]));
+compareBoth(new Map([[copy, 1], [shared, 2]]), new Map([[shared, 1], [another, 2]]));
 `);
 });
 
@@ -297,11 +323,11 @@ const set = WeakMap.prototype.set;
 const has = WeakMap.prototype.has;
 let observed = 0;
 WeakMap.prototype.get = function (key) {
-  if (key instanceof KeyObject) observed++;
+  if (key instanceof KeyObject || key instanceof crypto.Hmac) observed++;
   return get.call(this, key);
 };
 WeakMap.prototype.set = function (key, value) {
-  if (key instanceof KeyObject) observed++;
+  if (key instanceof KeyObject || key instanceof crypto.Hmac) observed++;
   return set.call(this, key, value);
 };
 WeakMap.prototype.has = function (key) {
@@ -310,10 +336,15 @@ WeakMap.prototype.has = function (key) {
 };
 const copy = createPublicKey(priv);
 if (!types.isKeyObject(copy) || !isDeepStrictEqual(copy, derived)) console.log('lost key record');
+const mac = crypto.createHmac('sha256', createSecretKey(marker));
+const digest = mac.update('message').digest('hex');
+if (mac.digest('hex') !== '') console.log('HMAC not finalized');
 WeakMap.prototype.get = get;
 WeakMap.prototype.set = set;
 WeakMap.prototype.has = has;
-if (observed || !copy.equals(derived)) console.log('key record exposed');
+if (observed || !copy.equals(derived)) console.log('key or HMAC state exposed');
+if (digest !== crypto.createHmac('sha256', marker).update('message').digest('hex'))
+  console.log('wrong HMAC');
 // Reject an imitation in either position, even when it is the first operand.
 const imitation = Object.create(Object.getPrototypeOf(copy));
 notDeepEqual(imitation, copy);

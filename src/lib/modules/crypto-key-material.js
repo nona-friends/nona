@@ -16,6 +16,24 @@ import {
     validEd25519Point,
 } from "nona:internal/crypto-key-curves";
 
+// Buffer.from(view) can call the view's valueOf, even if Buffer.from itself
+// was captured. Copy directly into owned storage before encoding a component.
+const alloc = Buffer.alloc;
+export const setKeyBytes = Function.prototype.call.bind(
+    Uint8Array.prototype.set,
+);
+export const fillKeyBytes = Function.prototype.call.bind(
+    Uint8Array.prototype.fill,
+);
+export const keyBufferString = Function.prototype.call.bind(
+    Buffer.prototype.toString,
+);
+export function copyKeyBytes(bytes) {
+    const copy = alloc(bytes.length);
+    setKeyBytes(copy, bytes);
+    return copy;
+}
+
 export function rsaMaterial(n, e, privateKey) {
     const publicKey = { algorithm: "rsa", n, e, details: rsaDetails(n, e) };
     if (privateKey && !validRsaPrivateKey(publicKey, privateKey))
@@ -78,7 +96,7 @@ function ecScalar(crv, randomBytes) {
 const components = Object.values;
 export function clearPrivateKey(key) {
     const bytes = components(key);
-    for (let i = 0; i < bytes.length; i++) bytes[i].fill(0);
+    for (let i = 0; i < bytes.length; i++) fillKeyBytes(bytes[i], 0);
 }
 
 export function generateKeyMaterial(options, randomBytes, sha512) {

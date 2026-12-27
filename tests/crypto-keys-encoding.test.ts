@@ -266,6 +266,53 @@ for (const {password, cipher, der, pem, publicDer} of ${JSON.stringify(inputs)})
     }
 });
 
+test("crypto keys: Buffer instrumentation cannot observe or change stored components during export", () => {
+    const output = run(String.raw`
+import { createSecretKey } from 'node:crypto';
+const fixture = ${JSON.stringify(vectors[3])};
+const key = createPrivateKey({key: fixture, format: 'jwk'});
+const pub = createPublicKey(key);
+const secret = createSecretKey(fixture.d, 'base64url');
+const passphrase = Buffer.from('fixture-only');
+const encrypted = {...pkcs8, cipher: 'aes-256-cbc', passphrase};
+const jwk = {format: 'jwk'};
+const observed = [];
+function watch(target, name) {
+  const original = target[name];
+  target[name] = function (...args) {
+    const result = original.apply(this, args);
+    if (name === 'concat') observed.push(...args[0]);
+    else if (name === 'alloc') observed.push(result);
+    else if (name === 'from') {
+      if (ArrayBuffer.isView(args[0])) observed.push(args[0]);
+      if (args[0] instanceof ArrayBuffer) observed.push(new Uint8Array(args[0]));
+    } else observed.push(this);
+    return result;
+  };
+  return () => { target[name] = original; };
+}
+const restore = [watch(Buffer, 'from'), watch(Buffer, 'concat'), watch(Buffer, 'alloc'),
+  watch(Buffer.prototype, 'toString'), watch(Buffer.prototype, 'fill')];
+const first = key.export(encrypted);
+const second = key.export(encrypted);
+const pem = key.export({...pkcs8, format: 'pem'});
+const privJwk = key.export(jwk);
+const pubJwk = pub.export(jwk);
+const oct = secret.export(jwk);
+const raw = secret.export();
+for (const undo of restore) undo();
+// Overwriting any retained 32-byte views must not affect later exports.
+for (const bytes of observed) if (bytes.length === 32) bytes.fill(0);
+raw.fill(0);
+console.log(observed.length, privJwk.d === fixture.d, pubJwk.x === fixture.x, oct.k === fixture.d);
+console.log(key.export(jwk).d === fixture.d, pub.export(jwk).x === fixture.x,
+  secret.export(jwk).k === fixture.d, createPrivateKey(pem).equals(key));
+for (const bytes of [first, second])
+  console.log(createPrivateKey({...pkcs8, key: bytes, passphrase}).export(jwk).d === fixture.d);
+`);
+    assert.equal(output, "0 true true true\ntrue true true true\ntrue\ntrue\n");
+});
+
 test("crypto keys: encrypted PKCS#8 checks passphrase bytes, options and diagnostics", () => {
     const { password, der, cipher } = encrypted[0];
     const opts = { ...pkcs8, key: Buffer.from(der, "base64") };
