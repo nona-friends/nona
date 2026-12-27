@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Verify that POSIX benchmark descendants with detached stdio stop within a
+  bounded cleanup window after the execution deadline
+  ([#850](https://github.com/nona-friends/nona/issues/850)).
+
 - Add opt-in constructor capacity and backing storage diagnostics and a
   [paired comparison](docs/constructor-capacity.md) of first and repeated
   overflow on retained objects and Acorn. Count instances across realms

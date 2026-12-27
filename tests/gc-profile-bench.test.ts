@@ -2,7 +2,9 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { pathToFileURL } from "node:url";
 import { resolve } from "node:path";
-import { readFileSync, existsSync } from "node:fs";
+import { existsSync } from "node:fs";
+import { readFile } from "node:fs/promises";
+import { setTimeout as delay } from "node:timers/promises";
 import http from "node:http";
 import { EventEmitter } from "node:events";
 
@@ -527,25 +529,226 @@ test(
     },
 );
 
+async function linuxDescendantState(
+    pid: number,
+    readStat = (path: string) => readFile(path, "utf8"),
+): Promise<string> {
+    const path = `/proc/${pid}/stat`;
+    let stat: string;
+    try {
+        stat = await readStat(path);
+    } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === "ENOENT") return "absent";
+        throw error;
+    }
+    // The process name may itself contain spaces and closing parentheses.
+    const commandStart = `${pid} (`;
+    const commandEnd = stat.lastIndexOf(")");
+    const state = /^ ([RSDZTtXxKWPI]) \d+ \d+ /.exec(
+        stat.slice(commandEnd + 1),
+    )?.[1];
+    assert.ok(
+        stat.startsWith(commandStart) &&
+            commandEnd >= commandStart.length &&
+            state,
+        `Malformed ${path}`,
+    );
+    return state;
+}
+
+async function descendantState(pid: number): Promise<string> {
+    if (process.platform === "linux") return linuxDescendantState(pid);
+    try {
+        process.kill(pid, 0);
+        return "live";
+    } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === "ESRCH") return "absent";
+        throw error;
+    }
+}
+
+async function waitForDescendantExit(
+    pid: number,
+    deadline: number,
+    probe = descendantState,
+    { now = () => performance.now(), wait = (ms: number) => delay(ms) } = {},
+): Promise<void> {
+    let state = "unobserved";
+    while (now() <= deadline) {
+        state = await probe(pid);
+        const remaining = deadline - now();
+        if (remaining < 0) break;
+        if (state === "Z" || state === "absent") return;
+        if (remaining === 0) break;
+        await wait(Math.min(20, remaining));
+    }
+    assert.fail(
+        `Descendant PID ${pid} was not observed stopped by the cleanup deadline (last state: ${state})`,
+    );
+}
+
+function fakeDescendantClock() {
+    let time = 0;
+    const advance = (ms: number) => {
+        time += ms;
+    };
+    return {
+        now: () => time,
+        wait: async (ms: number) => advance(ms),
+        advance,
+    };
+}
+
+test("descendant exit observer polls immediately and allows delayed exit", async () => {
+    const clock = fakeDescendantClock();
+    const observations: number[] = [];
+    await waitForDescendantExit(
+        123,
+        50,
+        async () => {
+            observations.push(clock.now());
+            return observations.length === 1 ? "R" : "Z";
+        },
+        clock,
+    );
+    assert.deepEqual(observations, [0, 20]);
+});
+
+test("descendant exit observer fails on persistent liveness at the deadline", async () => {
+    const clock = fakeDescendantClock();
+    const observations: number[] = [];
+    await assert.rejects(
+        waitForDescendantExit(
+            123,
+            25,
+            async () => {
+                observations.push(clock.now());
+                return "R";
+            },
+            clock,
+        ),
+        /PID 123.*cleanup deadline.*last state: R/,
+    );
+    assert.deepEqual(observations, [0, 20, 25]);
+});
+
+test("descendant exit observer rejects an exit observed after the deadline", async () => {
+    const clock = fakeDescendantClock();
+    await assert.rejects(
+        waitForDescendantExit(
+            123,
+            25,
+            async () => {
+                clock.advance(26);
+                return "Z";
+            },
+            clock,
+        ),
+        /PID 123.*cleanup deadline.*last state: Z/,
+    );
+});
+
+test("descendant exit observer propagates unexpected procfs read errors", async () => {
+    const clock = fakeDescendantClock();
+    const denied = Object.assign(new Error("procfs access denied"), {
+        code: "EACCES",
+    });
+    await assert.rejects(
+        waitForDescendantExit(
+            123,
+            50,
+            (pid) =>
+                linuxDescendantState(pid, async () => {
+                    throw denied;
+                }),
+            clock,
+        ),
+        (error) => error === denied,
+    );
+    assert.equal(clock.now(), 0);
+});
+
+test("descendant exit observer checks the procfs state field and PID", async () => {
+    const readStat = async (path: string) => {
+        assert.equal(path, "/proc/123/stat");
+        return "123 (fixture) Z inside name) R 1 123 123 0 -1 0\n";
+    };
+    assert.equal(await linuxDescendantState(123, readStat), "R");
+    for (const stat of ["124 (fixture) Z 1 123 0", "123 (fixture) ? 1 123 0"]) {
+        await assert.rejects(
+            linuxDescendantState(123, async () => stat),
+            /Malformed \/proc\/123\/stat/,
+        );
+    }
+    assert.equal(
+        await linuxDescendantState(123, async () => {
+            throw Object.assign(new Error("process gone"), { code: "ENOENT" });
+        }),
+        "absent",
+    );
+});
+
 test(
     "POSIX timeout stops a descendant even when it detached stdio",
     { skip: process.platform === "win32", timeout: 10000 },
     async () => {
-        const r = await runBounded(
-            process.execPath,
-            [
-                "-e",
-                "const{spawn}=require('node:child_process');const c=spawn(process.execPath,['-e','setInterval(()=>{},1000)'],{stdio:'ignore'});console.log(c.pid);setInterval(()=>{},1000)",
-            ],
-            { timeoutMs: 500 },
-        );
-        assert.equal(r.timedOut, true);
-        const pid = Number(r.stdout.trim());
-        assert.ok(pid > 0);
+        const timeoutMs = 500;
+        const cleanupMs = 2000;
+        // Each process exits on its own if the test loses track of it.
+        const fixtureLifetimeMs = 5000;
+        const descendant = `
+            process.on("SIGTERM", () => {});
+            setTimeout(() => process.exit(0), ${fixtureLifetimeMs});
+            process.send(process.pid);
+        `;
+        const parent = `
+            const { spawn } = require("node:child_process");
+            setTimeout(() => process.exit(0), ${fixtureLifetimeMs});
+            const child = spawn(process.execPath, ["-e", ${JSON.stringify(descendant)}], {
+                detached: false,
+                stdio: ["ignore", "ignore", "ignore", "ipc"],
+            });
+            console.log("descendant " + child.pid);
+            child.once("message", (pid) => {
+                if (pid === child.pid) console.log("ready " + pid);
+            });
+        `;
+        let descendantPid: number | undefined;
         try {
-            assert.match(readFileSync(`/proc/${pid}/stat`, "utf8"), /\) Z /);
-        } catch (e) {
-            if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
+            const deadline = performance.now() + timeoutMs + cleanupMs;
+            const result = await runBounded(process.execPath, ["-e", parent], {
+                timeoutMs,
+            });
+            const pid = Number(
+                /^descendant ([1-9]\d*)$/m.exec(result.stdout)?.[1],
+            );
+            assert.ok(
+                Number.isSafeInteger(pid) &&
+                    pid <= 0x7fffffff &&
+                    pid !== process.pid,
+                `Missing or invalid descendant PID in ${JSON.stringify(result.stdout)}`,
+            );
+            descendantPid = pid;
+            assert.equal(
+                result.stdout,
+                `descendant ${pid}\nready ${pid}\n`,
+                `Descendant PID ${pid} did not report SIGTERM readiness`,
+            );
+            assert.equal(result.timedOut, true);
+            assert.equal(result.signal, "SIGTERM");
+            await waitForDescendantExit(pid, deadline);
+            descendantPid = undefined;
+        } finally {
+            // runBounded owns the direct child. Clean up its reported descendant
+            // if any assertion failed before we observed it stop.
+            if (descendantPid !== undefined) {
+                try {
+                    process.kill(descendantPid, "SIGKILL");
+                } catch (error) {
+                    if ((error as NodeJS.ErrnoException).code !== "ESRCH")
+                        throw error;
+                }
+            }
         }
     },
 );
