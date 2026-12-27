@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Add opt-in constructor capacity and backing storage diagnostics and a
+  [paired comparison](docs/constructor-capacity.md) of first and repeated
+  overflow on retained objects and Acorn. Count instances across realms
+  and exclude ambient shape counters from benchmark builds. Keep
+  first-overflow growth as the default
+  ([#747](https://github.com/nona-friends/nona/issues/747)).
+
 - Run pinned npm package compatibility probes on hosted Linux and Windows x64
   against Node.js 26.9.0. Publish JSON and Markdown evidence with cold compile
   times, executable sizes, expected limitations and regression results
