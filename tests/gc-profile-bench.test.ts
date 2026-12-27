@@ -538,7 +538,11 @@ async function linuxDescendantState(
     try {
         stat = await readStat(path);
     } catch (error) {
-        if ((error as NodeJS.ErrnoException).code === "ENOENT") return "absent";
+        const code = (error as NodeJS.ErrnoException).code;
+        if (code === "ENOENT") return "absent";
+        // Reaping between open and read can yield ESRCH. Let the next poll
+        // reopen stat to confirm that the process is gone.
+        if (code === "ESRCH") return code;
         throw error;
     }
     // The process name may itself contain spaces and closing parentheses.
@@ -612,6 +616,41 @@ test("descendant exit observer polls immediately and allows delayed exit", async
         clock,
     );
     assert.deepEqual(observations, [0, 20]);
+});
+
+test("descendant exit observer confirms disappearance after procfs reports ESRCH", async () => {
+    const clock = fakeDescendantClock();
+    let reads = 0;
+    const readStat = async () => {
+        reads++;
+        if (reads === 1) return "123 (fixture) R 1 123 0";
+        const code = reads === 2 ? "ESRCH" : "ENOENT";
+        throw Object.assign(new Error(code), { code });
+    };
+    await waitForDescendantExit(
+        123,
+        50,
+        (pid) => linuxDescendantState(pid, readStat),
+        clock,
+    );
+    assert.equal(reads, 3);
+});
+
+test("descendant exit observer fails on unconfirmed ESRCH at the deadline", async () => {
+    const clock = fakeDescendantClock();
+    const readStat = async () => {
+        throw Object.assign(new Error("process gone"), { code: "ESRCH" });
+    };
+    await assert.rejects(
+        waitForDescendantExit(
+            123,
+            25,
+            (pid) => linuxDescendantState(pid, readStat),
+            clock,
+        ),
+        /PID 123.*cleanup deadline.*last state: ESRCH/,
+    );
+    assert.equal(clock.now(), 25);
 });
 
 test("descendant exit observer fails on persistent liveness at the deadline", async () => {
