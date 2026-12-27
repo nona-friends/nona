@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Add the global [`WebSocket` client](docs/network.md#global-websocket) for
+  `ws:` and certificate-verified `wss:` on Windows x64 and Linux x64. It
+  links on demand and supports subprotocols, text and binary messages,
+  bounded buffering and closing handshakes
+  ([#875](https://github.com/nona-friends/nona/issues/875)).
+
 - Add opt-in constructor capacity and backing storage diagnostics and a
   [paired comparison](docs/constructor-capacity.md) of first and repeated
   overflow on retained objects and Acorn. Count instances across realms

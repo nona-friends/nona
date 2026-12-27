@@ -6,6 +6,10 @@
 
 Программы Nona работают без Node.js. Перечисленные ниже API хоста реализованы нативным runtime и небольшими JavaScript-прелюдиями, которые компилируются в каждый исполняемый файл.
 
+## Глобальный `WebSocket` {#global-websocket}
+
+Глобальный клиент `WebSocket` доступен без импортов в Windows x64 и Linux x64. Компилятор подключает его по требованию. Клиент поддерживает `ws:`, `wss:`, согласование подпротокола, текстовые и двоичные сообщения. Для `wss:` проверяются сертификат и имя узла. См. [API WebSocket, ограничения и тесты](/reference/network#global-websocket) (англ.).
+
 ## Paths (`node:path`)
 
 `node:path` / `path` implements Node.js 26 path utilities on all eight native targets.

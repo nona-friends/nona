@@ -6,6 +6,10 @@ Esta página es una traducción de la página en inglés [Host APIs](/reference/
 
 Los programas de Nona se ejecutan sin Node.js. Las APIs del host que se describen a continuación las implementan el runtime nativo y pequeños preludios de JavaScript compilados en cada ejecutable.
 
+## `WebSocket` global {#global-websocket}
+
+El cliente global `WebSocket` está disponible sin importaciones en Windows x64 y Linux x64. Se enlaza bajo demanda y admite `ws:`, `wss:`, negociación de subprotocolos y mensajes de texto y binarios. `wss:` verifica el certificado y el nombre de host. Consulte la [API de WebSocket, sus límites y sus pruebas](/reference/network#global-websocket) (en inglés).
+
 ## Paths (`node:path`)
 
 `node:path` / `path` implements Node.js 26 path utilities on all eight native targets.

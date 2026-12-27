@@ -1,4 +1,4 @@
-# Networking (`fetch`, `node:dns`, `node:http`, `node:net`, `node:tls`, `node:https`)
+# Networking (`fetch`, `WebSocket`, `node:dns`, `node:http`, `node:net`, `node:tls`, `node:https`)
 
 Nona compiles HTTP/1.1 servers and clients, plain TCP sockets and TLS 1.3
 clients into the executable. The modules follow the Node.js APIs and wire behaviour closely
@@ -147,6 +147,154 @@ content decompression. Other RequestInit fields have no effect. Fetch requests
 identity encoding by default; explicitly requested compressed bodies remain
 encoded. HTTPS retains the existing TLS certificate verification and TLS 1.3
 limits; no fetch option disables verification.
+
+## Global `WebSocket`
+
+On **win32-x64 and linux-x64**, `new WebSocket(url[, protocols])` opens a
+client connection from a script, CommonJS module or ES module. The
+[Node.js 26 global WebSocket](https://nodejs.org/download/release/latest-v26.x/docs/api/globals.html#class-websocket)
+is the compatibility reference.
+
+The compiler selects the private provider for recognized global references,
+including `typeof WebSocket`, `globalThis.WebSocket` and computed keys known
+at compile time. The provider evaluates on first read. Lexical declarations
+can shadow the global, and a script's top-level `var WebSocket` shares the
+global property. Computed global calls with unknown keys may select the
+builtin inventory. Under selective linking, programs that use no networking
+omit the network runtime. Fetch and WebSocket have independent lazy accessors.
+The linker supplies the provider and wire codec as private module records.
+`process.getBuiltinModule` only exposes public builtins.
+
+### Upgrade and event delivery
+
+- Use an absolute `ws:` or `wss:` URL as a string or `URL` object. The
+  constructor normalizes `http:` to `ws:` and `https:` to `wss:` and rejects
+  fragments. `url` exposes the normalized URL. URL credentials are stripped
+  from the upgrade request.
+- A subprotocol offer can be a string, an iterable of protocol names or the
+  `protocols` field of an options object. Names must be HTTP tokens and must
+  be unique under case-insensitive comparison. With an offer, the server must
+  select exactly one offered name, matched case-sensitively. With no offer,
+  `protocol` is the empty string and a server selection fails the upgrade.
+- The client uses an HTTP/1.1 upgrade over the native HTTP or HTTPS transport
+  with a dedicated socket. It requires status 101, single `Connection: Upgrade`
+  and `Upgrade: websocket` fields and a valid `Sec-WebSocket-Accept`. Duplicate
+  singleton fields, response body framing and extension headers fail validation.
+  Redirect responses also fail the upgrade.
+  A 101 response to [`fetch`](#global-fetch) rejects with `TypeError` and closes
+  the upgraded socket.
+- `wss:` uses the native TLS 1.3 client with certificate chain and hostname or
+  IP address checks. An untrusted certificate or a name mismatch fails before
+  `open`. See [trust anchors](#certificate-verification) and
+  [TLS limitations](#security-limitations).
+- A WebSocket is an `EventTarget`. Listen for `open`, `message`, `error` and
+  `close` with `addEventListener` or the corresponding `on*` properties.
+  `readyState` starts at `CONNECTING` (0) and changes to `OPEN` (1) before
+  `open`. Any frames that arrived with the upgrade are delivered after
+  `open`. Each complete text message yields a string in `event.data`.
+  Reassembly precedes strict UTF-8 decoding, so a character can span fragments.
+  Binary data arrives as a `Blob` by default or an `ArrayBuffer` when
+  `binaryType` is `"arraybuffer"` at delivery. `event.origin` is the socket
+  URL's origin.
+
+### Sends, backpressure and closing
+
+- `send` accepts strings, `Blob`, `ArrayBuffer` and views over ordinary
+  `ArrayBuffer` storage, including typed arrays and `DataView`. It throws
+  `InvalidStateError` in `CONNECTING` and discards sends in `CLOSING` or
+  `CLOSED`. The client masks outbound frames, snapshots views when queued and
+  preserves message order across asynchronous Blob reads.
+- `bufferedAmount` counts outstanding application payload bytes, including
+  UTF-8 bytes for strings and writes awaiting transport callbacks. Callbacks
+  release bytes when the local write completes. A backpressured write also
+  blocks further writes until `drain`. The send budget is **16 MiB total and
+  1,024 pending entries per connection**, including empty messages. Exceeding
+  either budget fails the connection. Framing and transport overhead are
+  outside the payload budget.
+- A received message is bounded to **16 MiB and 4,096 data frames**, counting
+  even empty fragments. Control frames may interleave with fragments. The
+  client answers pings automatically and retains at most the latest unsent
+  pong while writes are blocked. Invalid framing or UTF-8 fails the connection.
+- `close([code[, reason]])` accepts an omitted code, `1000` or `3000` through
+  `4999`. The reason can occupy at most 123 UTF-8 bytes. Providing a nonempty
+  reason with the code omitted sends `1000`. A local close changes
+  `readyState` to `CLOSING` (2) and sends the close frame after queued sends.
+  A peer-initiated close discards unsent data and replies with the peer's code
+  or an empty close frame. On clean completion, `close` reports the peer's
+  `code` and `reason` with `wasClean: true`. A peer close without a code is
+  reported as `1005`.
+- The client uses a 30 s deadline for setup, stalled sends and the closing
+  handshake. An idle open socket has no WebSocket deadline. Teardown releases
+  the request or socket, timers and queued data and resets `bufferedAmount`.
+  Failure, abrupt disconnect and cancellation during setup emit `error`
+  followed by one `close` with code `1006`, an empty reason and
+  `wasClean: false`. Normal close and failure handlers see `CLOSED` (3).
+  Closing during `CONNECTING` dispatches those failure events synchronously
+  and exposes `CLOSING` on return, matching the pinned Node.js 26.9.0 trace.
+
+### Differences from Node.js
+
+The constructor options only read `protocols`. Node's custom `headers` and
+`dispatcher` and extensions such as `permessage-deflate` are unsupported.
+`extensions` is always empty. TLS uses the operating system's trust roots
+and is limited to TLS 1.3. The byte, frame and time limits above are Nona
+policies. The message, error and close events are provider-local subclasses
+of `Event`. Error events expose a generic `TypeError`.
+
+### WebSocket validation
+
+- The [wire tests](../tests/websocket-wire.test.ts) cover masking, fragmented
+  messages, malformed frames, UTF-8 and the byte and fragment bounds. The
+  [lifecycle tests](../tests/websocket-source.test.ts) control the upgrade,
+  transport callbacks and timers to check backpressure and cleanup.
+- The [native suite](../tests/websocket.test.ts) starts a
+  [loopback peer](../tests/fixtures/websocket-server.mjs) and compares native
+  traces and peer counters with Node.js 26.9.0. Cases cover subprotocols,
+  text, Blob and ArrayBuffer delivery, failed upgrades, untrusted and
+  wrong-host TLS certificates, abrupt EOF and closing during setup. The
+  successful TLS case adds only the fixture's CA in the test process and
+  keeps identity checks enabled.
+- The [linking tests](../tests/runtime-link.test.ts) check availability in the
+  three source formats and the absence of the network runtime in programs
+  without a networking dependency. The
+  [builtin registry tests](../tests/process-builtin-source.test.ts) check
+  target gating and the private provider boundary.
+
+Use the [`check` workflow](../.github/workflows/check.yml) on the PR's tested
+commit. The `windows` shards exercise native Windows x64. The `linux-native`
+job runs the WebSocket and linking tests on native Linux x64. Both use Node.js
+26.9.0. Use these commands from the checked-out repository on either
+GitHub-hosted x64 runner.
+
+```sh
+node --version
+npm ci
+npm run build
+node --test --test-concurrency=1 dist/tests/websocket-wire.test.js dist/tests/websocket-source.test.js dist/tests/websocket.test.js
+node --test --test-concurrency=1 --test-name-pattern="WebSocket|network globals" dist/tests/runtime-link.test.js dist/tests/process-builtin-source.test.js
+```
+
+The workflow passes the actual `RUNNER_ENVIRONMENT` to the tests. The hosted
+cases require `GITHUB_ACTIONS=true` and `RUNNER_ENVIRONMENT=github-hosted`.
+Keep GC stress enabled for the hosted ownership case. Run full validation and
+`npm run compare` on hosted CI.
+
+Retain the test log together with the tested commit, runner target and exact
+Node version. The slow-reader case logs the send queue filling and draining,
+the 16 MiB overflow failure and peer counters. The short-cycle case runs
+six connections with two 16 KiB messages each, bracketed by warm-up and
+retry connections. It compares discard and retain-all runs, checks backing
+storage after collection, and requires zero active sockets and timers at exit.
+
+The sustained case runs only on GitHub-hosted Linux x64. It uses one native
+receiver image in fresh processes for three rounds of 8 MiB discard, 30 MiB
+discard and 30 MiB retain-all. It records sampled
+`process.memoryUsage().arrayBuffers` and the receiver's own peak RSS
+(`VmHWM` from `/proc/self/status`). Against the 8 MiB discard median, the
+30 MiB discard median may grow by at most 8 MiB and the retain-all median
+must grow by at least 11 MiB for each metric. Keep the per-round JSON
+diagnostics alongside the Windows and Linux compatibility and GC stress
+results.
 
 ## `node:dns`
 
@@ -711,7 +859,7 @@ Stated plainly, for the TLS client and the `https` module:
   allows unauthorized peers; replacing `checkServerIdentity` replaces the identity
   check and must explicitly compose with it when adding pinning.
 - **Client only.** `tls.createServer` and `https.createServer` throw. HTTPS
-  fetch uses the same client and certificate-verification rules.
+  fetch and `wss:` use the same client and certificate-verification rules.
 - **Platforms.** win32-x64 and linux-x64 only.
 
 ## Soak test

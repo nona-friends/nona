@@ -6,6 +6,10 @@
 
 تعمل برامج Nona دون Node.js. واجهات المضيف أدناه تنفّذها بيئة التشغيل الأصلية ومقدّمات JavaScript صغيرة تُترجَم في كل ملف تنفيذي.
 
+## `WebSocket` العام {#global-websocket}
+
+يتوفر العميل العام `WebSocket` دون استيراد على Windows x64 وLinux x64. يُربَط عند الحاجة ويدعم `ws:` و`wss:` والتفاوض على البروتوكول الفرعي والرسائل النصية والثنائية. يتحقق `wss:` من الشهادة واسم المضيف. راجع [واجهة WebSocket وحدودها واختباراتها](/reference/network#global-websocket) (بالإنجليزية).
+
 ## Paths (`node:path`)
 
 `node:path` / `path` implements Node.js 26 path utilities on all eight native targets.
