@@ -36,7 +36,7 @@ export function summarizeCoverage(catalog, baseline, entries) {
         [encoder, standalone],
     ]) {
         for (const method of Object.keys(declarations).sort()) {
-            const { kind, forms, sequence, line } = declarations[method];
+            const { kind, forms, sequence, line, notes } = declarations[method];
             const ref = { source, method, line };
             switch (kind) {
                 case "direct":
@@ -47,6 +47,7 @@ export function summarizeCoverage(catalog, baseline, entries) {
                         rows.get(id).directEncoders.push({
                             ...ref,
                             forms: operands,
+                            ...(notes && { notes }),
                         });
                     break;
                 case "macro":

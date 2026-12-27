@@ -359,6 +359,46 @@ for (const [flags, ids] of Object.entries(flagFamilies)) {
     for (const id of ids.split(" ")) expected.get(id).flags = flags;
 }
 
+// A family name alone cannot detect a changed description shared by many
+// instructions. Keep the expected wording independent of the catalog input.
+const flagEffects = {
+    preserve: "Preserve RFLAGS.",
+    arithmetic: "Write OF SF ZF AF PF CF.",
+    carry: "Read CF. Write OF SF ZF AF PF CF.",
+    increment: "Write OF SF ZF AF PF. Preserve CF.",
+    logic: "Write SF ZF PF. Clear OF CF. AF undefined.",
+    shift: "Masked count zero preserves flags. Otherwise write CF SF ZF PF. AF undefined. OF defined only for count one.",
+    rotate: "Masked count zero preserves flags. Otherwise write CF. OF defined only for count one.",
+    rotateCarry:
+        "Read CF. Masked count zero preserves flags. Otherwise write CF. OF defined only for count one.",
+    multiply: "Write OF CF. SF ZF AF PF undefined.",
+    divide: "OF SF ZF AF PF CF undefined.",
+    bit: "Write CF. Preserve ZF. OF SF AF PF undefined.",
+    scan: "Write ZF. OF SF AF PF CF undefined. Zero input leaves destination undefined.",
+    condition:
+        "Preserve RFLAGS. O/NO read OF, B/AE read CF, E/NE read ZF, BE/A read CF and ZF, S/NS read SF, P/NP read PF, L/GE read SF and OF, LE/G read ZF, SF and OF.",
+    equal: "Write ZF only.",
+    direction: "Read DF. Preserve RFLAGS.",
+    forward: "Clear DF.",
+    syscall:
+        "Save RFLAGS in R11 subject to architectural RF handling. Mask flags on entry. Returned flags depend on the OS ABI.",
+    andNot: "Write SF ZF. Clear OF CF. AF PF undefined.",
+    population: "Set ZF for zero input. Clear OF SF AF PF CF.",
+    count: "CF indicates zero input. ZF indicates zero result. OF SF AF PF undefined.",
+    extract: "Write ZF. Clear OF CF. SF AF PF undefined.",
+    isolate:
+        "CF indicates nonzero input. Write SF ZF. Clear OF. AF PF undefined.",
+    mask: "CF indicates zero input. Write SF. Clear OF ZF. AF PF undefined.",
+    reset: "CF indicates zero input. Write SF ZF. Clear OF. AF PF undefined.",
+    zeroHigh:
+        "CF indicates an out-of-range low index byte. Write SF ZF. Clear OF. AF PF undefined.",
+    cfChain: "Read and write only CF.",
+    ofChain: "Read and write only OF.",
+    compareFP:
+        "Write ZF PF CF including unordered. Clear OF SF AF on normal completion.",
+    testVector: "Write ZF CF. Clear OF SF AF PF.",
+};
+
 // Each family specifies the complete set of access-qualified effects.
 // A register name alone cannot distinguish inputs, outputs and clobbers.
 const implicitFamilies = {
@@ -584,9 +624,16 @@ export function validateCatalog(catalog) {
                 name + ": malformed operand form " + signature,
             );
     }
-    const flags = record(data.flags, "flags");
-    for (const [name, description] of Object.entries(flags))
-        check(nonempty(description), name + ": flag effects required");
+    const flags = record(data.flags, "flags", Object.keys(flagEffects));
+    for (const [name, effects] of Object.entries(flagEffects)) {
+        if (!nonempty(flags[name]))
+            problems.push(name + ": flag effects required");
+        else
+            check(
+                flags[name] === effects,
+                name + ": expected flag effects " + effects,
+            );
+    }
     const uses = record(data.uses, "uses");
     for (const [name, value] of Object.entries(uses)) {
         const use = record(value, name, ["consumer", "encoderOnly", "arm64"]);

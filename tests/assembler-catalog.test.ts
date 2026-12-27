@@ -245,6 +245,21 @@ test("implicit effects require the exact accesses in any order", () => {
     assert.deepEqual(validateCatalog(data), []);
 });
 
+test("shared flag descriptions must match the instruction effects", () => {
+    reject((d) => {
+        d.flags.arithmetic = d.flags.preserve;
+    }, /arithmetic: expected flag effects/);
+    reject((d) => {
+        d.flags.cfChain = d.flags.ofChain;
+    }, /cfChain: expected flag effects/);
+    reject((d) => {
+        delete d.flags.preserve;
+    }, /preserve: flag effects required/);
+    reject((d) => {
+        d.flags.extra = d.flags.logic;
+    }, /flags: unexpected field extra/);
+});
+
 test("malformed or missing contracts and feature downgrades fail validation", () => {
     reject((d) => {
         d.forms.alu = [];
@@ -675,6 +690,21 @@ test("coverage report reconciles all IDs and names each group's gaps", () => {
         status: "unavailable",
         count: null,
     });
+});
+
+test("direct encoder reports retain operand restrictions from the inventory", () => {
+    const rows = reportRows(coverageReport(readCatalog(), readBaseline()));
+    const notes = (id: string, method: string) =>
+        rows.get(id)?.directEncoders.find((e: Catalog) => e.method === method)
+            ?.notes;
+    assert.equal(
+        notes("PXOR", "vectorZero"),
+        "PXOR with identical operands only.",
+    );
+    assert.equal(
+        notes("SUB", "encodeSubRsp"),
+        "RSP only. Signed i32, shortened to i8 when possible.",
+    );
 });
 
 test("report folds aliases, forms and predicates without credit for sequences or raw bytes", () => {

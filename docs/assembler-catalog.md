@@ -71,6 +71,9 @@ comprise 73 direct methods, four macros and the `tailJump` helper.
   corresponding source. `forms` maps canonical IDs to concrete operand
   alternatives. For example, `load` selects MOVZX or MOV, and `mov` can
   select a zero-extended i32, a sign-extended i32 or an i64 under MOV.
+  Each `directEncoders` entry retains the inventory's `notes` when present.
+  Read them alongside the forms. For example, `vectorZero` needs identical
+  PXOR operands and `encodeSubRsp` only targets RSP.
   `calls` lists distinct source-level callees in order of appearance.
   A typed operation like `ret` fixes its own opcode even when it calls `emit`.
   The two standalone encoders in `exports` also map to existing IDs.
@@ -168,9 +171,11 @@ operand types in that order. The access markers describe effects.
 | `xmm`, `ymm`                  | 128- or 256-bit vector register, indices 0–15. Legacy writes preserve bits above XMM. VEX writes clear bits above the destination vector width.                                        |
 | `STi`, `ST0`, `newST0`, `TOP` | Live x87 stack slot 0–7, current top, pushed result and stack pointer. A push requires room. Pop destinations use pre-pop indices.                                                     |
 
-`flags` refers to RFLAGS effects on normal completion. `implicit` lists
-additional register and memory effects, including possible status changes
-to MXCSR and the x87 status word. The checker compares the complete set
+`flags` refers to RFLAGS effects on normal completion. The checker validates
+each instruction's family and the exact description shared by that family.
+Review any wording change together with the checker's `flagEffects` table.
+`implicit` lists additional register and memory effects, including possible
+changes to MXCSR and the x87 status word. The checker compares the complete set
 of effects for each ID, including access modes and `rep:` qualifiers.
 Order is immaterial. An empty list means no additional effects.
 Ordinary instruction fetch, sequential RIP updates, exception delivery and
