@@ -572,8 +572,9 @@ startup. Each is available as `node:<name>` and `<name>`.
   `createHmac`, `hash`, `getHashes` and `timingSafeEqual`. `hkdf` and
   `hkdfSync` derive keys with HKDF (RFC 5869) and return an `ArrayBuffer`.
   [Secret keys](#secret-keys) work with HMAC and HKDF.
-  [Asymmetric keys](#asymmetric-keys) support JSON Web Key (JWK)
-  import, export and public key derivation.
+  [Asymmetric keys](#asymmetric-keys) support import and export in JSON Web
+  Key (JWK), PEM and DER formats, public key derivation and extraction
+  from PEM certificates.
   `X509Certificate` provides a focused subset of
   [Node's certificate inspection API](https://nodejs.org/api/crypto.html#class-x509certificate):
   construction from PEM strings or PEM/DER `Buffer`, `TypedArray` and `DataView`
@@ -679,8 +680,9 @@ through named and default imports and CommonJS, under both `crypto` and
 ### Asymmetric keys
 
 All native targets expose `createPrivateKey` and `createPublicKey` through
-the same imports as [secret keys](#secret-keys). Supply an object containing
-the JWK and `format: "jwk"`. To share just the public key, derive a separate
+the same imports as [secret keys](#secret-keys). Pass PEM directly, specify
+`{ key, format: "der", type }` for binary DER or use `{ key, format: "jwk" }`
+for a JSON Web Key. To share just the public key, derive a separate
 `KeyObject` before exporting it.
 
 ```js
@@ -690,7 +692,56 @@ function publicJwk(privateJwk) {
     const key = createPrivateKey({ key: privateJwk, format: "jwk" });
     return createPublicKey(key).export({ format: "jwk" });
 }
+
+function matchesCertificate(privatePem, certificatePem) {
+    const key = createPrivateKey(privatePem);
+    return createPublicKey(key).equals(createPublicKey(certificatePem));
+}
 ```
+
+#### PEM and DER
+
+Both formats support the following `type` values for import and export.
+
+| Key family           | Private key      | Public key      |
+| -------------------- | ---------------- | --------------- |
+| RSA                  | `pkcs8`, `pkcs1` | `spki`, `pkcs1` |
+| EC (P-256 and P-384) | `pkcs8`, `sec1`  | `spki`          |
+| Ed25519              | `pkcs8`          | `spki`          |
+
+- PEM is the default for strings, Buffers, ArrayBuffers, typed arrays and
+  DataViews. The factories copy only the supplied byte range. The PEM label
+  selects the type. DER requires an explicit type. For strings, the
+  `encoding` option defaults to UTF-8. Use canonical input when passing
+  hex, base64 or base64url strings.
+- `createPublicKey` also accepts any supported private encoding or a PEM
+  `CERTIFICATE`. It validates the embedded SubjectPublicKeyInfo (SPKI)
+  using the same rules as standalone keys. Matching the keys in the example
+  above says nothing about certificate trust, signature or validity.
+- Specify both options for export. For example,
+  `publicKey.export({ format: "der", type: "spki" })` returns a fresh Buffer.
+  PEM export returns a string with 64-column base64 and a final newline.
+- Nona accepts one complete container with canonical DER lengths and integers
+  and, for PEM, matching labels and canonical base64. Extra objects, trailing
+  DER bytes and malformed key data throw `ERR_NONA_DER`. Certificate
+  inspection through `X509Certificate` retains its first-certificate behavior.
+- Use unencrypted PKCS#8 version 0 without attributes. RSA private keys
+  must have two primes. RSA in PKCS#8 and SPKI requires the `rsaEncryption`
+  identifier with NULL parameters. EC uses
+  named curves and uncompressed points. Standalone SEC1 requires curve
+  parameters. Inside PKCS#8 the outer curve suffices and any inner curve
+  must agree. Nona derives the EC public point if absent and checks it
+  when supplied. Ed25519 uses absent algorithm parameters and a nested
+  32-byte seed OCTET STRING in PKCS#8.
+
+The [native interoperability tests](../tests/crypto-keys-encoding.test.ts)
+use the [TLS fixtures](../tests/fixtures/tls/README.md) and published P-384
+and Ed25519 keys. Windows x64 and Linux x64 CI compare the encoded bytes,
+key metadata and canonical SPKI with Node.js 26.9.0. On Windows this Node
+build can import an RSA public PKCS#1 key and export its SPKI, but re-export
+as PKCS#1 can fail. Nona supports that round trip.
+
+#### JSON Web Keys
 
 | JWK family | Required public fields                | Additional private fields       | `asymmetricKeyType` and `asymmetricKeyDetails`                  |
 | ---------- | ------------------------------------- | ------------------------------- | --------------------------------------------------------------- |
@@ -699,9 +750,13 @@ function publicJwk(privateJwk) {
 | `OKP`      | `crv: "Ed25519"`, `x`                 | `d` (32-byte seed)              | `ed25519`, with an empty details object                         |
 
 The `kty` member selects the family. `createPublicKey` accepts public or
-private JWK input, a private `KeyObject`, or `{ key: privateKeyObject }`.
-It rejects public and secret `KeyObject` inputs. `createPrivateKey` requires
-a complete private JWK. Asymmetric keys cannot be used as HMAC or HKDF keys.
+private JWK input. `createPrivateKey` requires a complete private JWK.
+
+#### Ownership and validation
+
+`createPublicKey` also accepts a private `KeyObject` or
+`{ key: privateKeyObject }`. It rejects public and secret `KeyObject` inputs.
+Asymmetric keys cannot be used as HMAC or HKDF keys.
 
 The factories copy decoded components into module-private records in a weak
 map. A public key retains only the validated public components and metadata.
@@ -716,7 +771,7 @@ Nona applies stricter input checks than
 [Node.js 26.9.0](https://nodejs.org/download/release/v26.9.0/docs/api/crypto.html#class-keyobject)
 in the following cases.
 
-- Use canonical unpadded base64url. RSA integers use minimal unsigned
+- In a JWK, use canonical unpadded base64url. RSA JWK integers use minimal unsigned
   big-endian encodings. The modulus must be odd and 512 to 16,384 bits long.
   The public exponent must be odd and between 3 and 2,147,483,647. Nona
   checks the product, private exponent, CRT values and factor separation for
@@ -725,7 +780,7 @@ in the following cases.
   points and scalar ranges. Ed25519 requires a canonical 32-byte encoding
   of a nonidentity point in the prime-order subgroup. Both families require
   the supplied public key to match the one computed from the private input.
-  Nona also checks private fields when importing a JWK for public use.
+  Nona also checks private fields when importing a private key for public use.
 - Nona rejects mixed families, partial private keys, unsupported curves and
   extra factory or export options. An optional `alg` must match the key.
   RSA accepts `RS` or `PS` with 256, 384 or 512, `RSA1_5`, `RSA-OAEP` and
@@ -734,8 +789,8 @@ in the following cases.
   accepts `EdDSA` or `Ed25519`. Nona discards metadata including `kid`,
   `alg`, `use` and `key_ops`. Applications must enforce usage policy separately.
 
-Only JWK encoding is available for these keys. PEM, DER, encrypted keys,
-raw formats and key pair generation are unsupported.
+Encrypted keys, raw formats and key pair generation are unsupported.
+Nona rejects `cipher` and `passphrase` options on export.
 
 The generated JavaScript sources use the RSA validation subset of Go 1.24.6
 (BSD-3-Clause) and point operations from `@noble/curves` 1.6.0 (MIT).

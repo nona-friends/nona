@@ -6,7 +6,10 @@
 // nona:internal/tls-crypto). The module that includes this text defines
 // randomBytes(size) on top of the OS entropy source (entropySource).
 import { isAnyArrayBuffer } from "node:util/types";
-import { importJwk, exportJwk, samePublicKey } from "nona:internal/crypto-jwk";
+import { importJwk, exportJwk } from "nona:internal/crypto-jwk";
+import { samePublicKey } from "nona:internal/crypto-key-material";
+import { decodeKeyDer, encodeKeyDer } from "nona:internal/crypto-key-der";
+import { decodeKeyPem, encodeKeyPem } from "nona:internal/crypto-key-pem";
 import {
     parseCertificate,
     certificateList,
@@ -492,7 +495,7 @@ function secretBytes(key) {
         keyError("ERR_CRYPTO_INVALID_KEY_OBJECT_TYPE", "Expected a secret key");
     return record.bytes;
 }
-function keyOption(options, name, extra) {
+function keyOption(options, name, ...extra) {
     if (
         options === null ||
         typeof options !== "object" ||
@@ -503,7 +506,7 @@ function keyOption(options, name, extra) {
             'The "options" argument must be of type object.',
         );
     for (const property of Reflect.ownKeys(options))
-        if (property !== name && property !== extra)
+        if (property !== name && !extra.includes(property))
             keyError("ERR_INVALID_ARG_VALUE", "Unsupported key option");
     return options[name];
 }
@@ -591,20 +594,44 @@ class AsymmetricKeyObject extends KeyObject {
         return { ...asymmetricRecord(this).publicKey.details };
     }
 }
+function privateKeyType(type) {
+    return type === "pkcs8" || type === "sec1" || type === "pkcs1";
+}
+function publicKeyType(type) {
+    return type === "spki" || type === "pkcs1";
+}
 function exportAsymmetric(key, options) {
     const record = asymmetricRecord(key);
+    const isPrivate = record.type === "private";
     if (
-        record.type === "private" &&
+        isPrivate &&
         options &&
-        Object.hasOwn(options, "passphrase")
+        typeof options === "object" &&
+        ("passphrase" in options || "cipher" in options)
     ) {
-        const error = new Error("JWK does not support encryption");
+        const error = new Error("Key encryption is unsupported");
         error.code = "ERR_CRYPTO_INCOMPATIBLE_KEY_OPTIONS";
         throw error;
     }
-    if (keyOption(options, "format") !== "jwk")
-        keyError("ERR_INVALID_ARG_VALUE", "Expected JWK export format");
-    return exportJwk(record.publicKey, record.privateKey);
+    const format = keyOption(options, "format", "type");
+    if (format === "jwk" && !Object.hasOwn(options, "type"))
+        return exportJwk(record.publicKey, record.privateKey);
+    if (format !== "der" && format !== "pem")
+        keyError("ERR_INVALID_ARG_VALUE", "Unsupported key export format");
+    const type = options.type;
+    if (isPrivate ? !privateKeyType(type) : !publicKeyType(type))
+        keyError("ERR_INVALID_ARG_VALUE", "Invalid key export type");
+    const algorithm = record.publicKey.algorithm;
+    if (
+        (type === "pkcs1" && algorithm !== "rsa") ||
+        (type === "sec1" && algorithm !== "ec")
+    ) {
+        const error = new Error("Incompatible key export type");
+        error.code = "ERR_CRYPTO_INCOMPATIBLE_KEY_OPTIONS";
+        throw error;
+    }
+    const der = encodeKeyDer(record.publicKey, record.privateKey, type);
+    return format === "der" ? der : encodeKeyPem(der, type, isPrivate);
 }
 class PrivateKeyObject extends AsymmetricKeyObject {
     constructor() {
@@ -623,9 +650,68 @@ class PublicKeyObject extends AsymmetricKeyObject {
     }
 }
 
+function isEncodedKey(value) {
+    return (
+        typeof value === "string" ||
+        ArrayBuffer.isView(value) ||
+        isAnyArrayBuffer(value)
+    );
+}
+function importEncodedKey(key, options, requirePrivate) {
+    const { format = "pem", type, encoding } = options;
+    if (format !== "pem" && format !== "der")
+        keyError("ERR_INVALID_ARG_VALUE", "Unsupported key import format");
+    if (
+        (format === "der" || type !== undefined) &&
+        !privateKeyType(type) &&
+        (requirePrivate || !publicKeyType(type))
+    )
+        keyError("ERR_INVALID_ARG_VALUE", "Invalid key import type");
+    if (encoding !== undefined && !Buffer.isEncoding(encoding))
+        keyError("ERR_INVALID_ARG_VALUE", "Unsupported key encoding");
+    try {
+        let bytes;
+        if (typeof key === "string") {
+            bytes = Buffer.from(key, encoding);
+            // Reject truncated hex, ignored base64 characters and lossy conversions.
+            const text =
+                encoding?.toLowerCase() === "hex" ? key.toLowerCase() : key;
+            if (bytes.toString(encoding) !== text)
+                throw new Error("Invalid key encoding");
+        } else {
+            bytes = rawKeyBytes(key).slice();
+        }
+        const sha512 = algorithms.sha512.hash;
+        // As in Node, a PEM label determines its type. DER is never sniffed.
+        if (format === "pem")
+            return decodeKeyPem(bytes, requirePrivate, sha512);
+        return decodeKeyDer(
+            bytes,
+            type,
+            requirePrivate ? "private" : undefined,
+            sha512,
+        );
+    } catch {
+        // Do not propagate provider errors or include any of the input.
+        const error = new Error("Invalid or unsupported key data");
+        error.code = "ERR_NONA_DER";
+        throw error;
+    }
+}
 function asymmetricInput(options, requirePrivate) {
+    if (isEncodedKey(options))
+        return importEncodedKey(options, {}, requirePrivate);
     const direct = lookupKey(options);
-    const key = direct ? options : keyOption(options, "key", "format");
+    const key = direct
+        ? options
+        : keyOption(options, "key", "format", "type", "encoding");
+    if (isEncodedKey(key))
+        return importEncodedKey(key, options, requirePrivate);
+    if (
+        !direct &&
+        (Object.hasOwn(options, "type") || Object.hasOwn(options, "encoding"))
+    )
+        keyError("ERR_INVALID_ARG_VALUE", "Unsupported key option");
     const record = direct ?? lookupKey(key);
     if (record !== undefined) {
         if (requirePrivate)
@@ -646,8 +732,6 @@ function asymmetricInput(options, requirePrivate) {
         key === null ||
         typeof key !== "object" ||
         Array.isArray(key) ||
-        ArrayBuffer.isView(key) ||
-        isAnyArrayBuffer(key) ||
         options.format !== "jwk"
     )
         keyError("ERR_INVALID_ARG_TYPE", "Expected a JWK and format");
@@ -660,7 +744,7 @@ export function createPrivateKey(options) {
     return key;
 }
 export function createPublicKey(options) {
-    // Keep only the independent public record, even for a private JWK.
+    // Keep only the independent public record, even for private input.
     // Never call key.export or retain a back-reference to its owner.
     const { publicKey } = asymmetricInput(options, false);
     const key = Object.create(PublicKeyObject.prototype);

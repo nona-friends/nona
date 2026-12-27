@@ -2,14 +2,11 @@
 // 8037. The key factories own the returned records. Only the public part
 // is ever associated with a PublicKeyObject.
 import { Buffer } from "node:buffer";
-import { equalBytes } from "nona:internal/x509-core";
-import { rsaDetails, validRsaPrivateKey } from "nona:internal/crypto-key-rsa";
 import {
-    ecPublicKey,
-    ed25519PublicKey,
-    validEcPoint,
-    validEd25519Point,
-} from "nona:internal/crypto-key-curves";
+    ecMaterial,
+    ed25519Material,
+    rsaMaterial,
+} from "nona:internal/crypto-key-material";
 
 function invalid() {
     const error = new TypeError("Invalid JSON Web Key");
@@ -71,18 +68,15 @@ function rsaKey(jwk, hasPrivate) {
     ]);
     const n = unsignedInteger(jwk, "n", 2048);
     const e = unsignedInteger(jwk, "e", 4);
-    const publicKey = { algorithm: "rsa", n, e, details: rsaDetails(n, e) };
-    if (!hasPrivate) return { publicKey, privateKey: undefined };
-    const privateKey = {
+    if (!hasPrivate) return rsaMaterial(n, e);
+    return rsaMaterial(n, e, {
         d: unsignedInteger(jwk, "d", n.length),
         p: unsignedInteger(jwk, "p", n.length),
         q: unsignedInteger(jwk, "q", n.length),
         dp: unsignedInteger(jwk, "dp", n.length),
         dq: unsignedInteger(jwk, "dq", n.length),
         qi: unsignedInteger(jwk, "qi", n.length),
-    };
-    if (!validRsaPrivateKey(publicKey, privateKey)) invalid();
-    return { publicKey, privateKey };
+    });
 }
 
 function ecKey(jwk, crv, hasPrivate) {
@@ -97,30 +91,16 @@ function ecKey(jwk, crv, hasPrivate) {
     const size = p256 ? 32 : 48;
     const x = fixedBytes(jwk, "x", size);
     const y = fixedBytes(jwk, "y", size);
-    const details = { namedCurve: p256 ? "prime256v1" : "secp384r1" };
-    const publicKey = { algorithm: "ec", crv, x, y, details };
-    if (!hasPrivate) {
-        if (!validEcPoint(crv, x, y)) invalid();
-        return { publicKey, privateKey: undefined };
-    }
-    const d = fixedBytes(jwk, "d", size);
-    const derived = ecPublicKey(crv, d);
-    if (!equalBytes(derived.x, x) || !equalBytes(derived.y, y)) invalid();
-    return { publicKey, privateKey: { d } };
+    const d = hasPrivate ? fixedBytes(jwk, "d", size) : undefined;
+    return ecMaterial(crv, { x, y }, d);
 }
 
 function edKey(jwk, crv, hasPrivate, sha512) {
     if (crv !== "Ed25519" || Object.hasOwn(jwk, "y")) invalid();
     checkAlgorithm(jwk, ["EdDSA", "Ed25519"]);
     const x = fixedBytes(jwk, "x", 32);
-    const publicKey = { algorithm: "ed25519", crv, x, details: {} };
-    if (!hasPrivate) {
-        if (!validEd25519Point(x)) invalid();
-        return { publicKey, privateKey: undefined };
-    }
-    const d = fixedBytes(jwk, "d", 32);
-    if (!equalBytes(ed25519PublicKey(d, sha512), x)) invalid();
-    return { publicKey, privateKey: { d } };
+    const d = hasPrivate ? fixedBytes(jwk, "d", 32) : undefined;
+    return ed25519Material(x, d, sha512);
 }
 
 export function importJwk(jwk, requirePrivate, sha512) {
@@ -185,15 +165,4 @@ export function exportJwk(pub, priv) {
     return priv
         ? { crv, d: encode(priv.d), x, kty: "OKP" }
         : { crv, x, kty: "OKP" };
-}
-
-export function samePublicKey(a, b) {
-    if (a.algorithm !== b.algorithm) return false;
-    if (a.algorithm === "rsa")
-        return equalBytes(a.n, b.n) && equalBytes(a.e, b.e);
-    return (
-        a.crv === b.crv &&
-        equalBytes(a.x, b.x) &&
-        (a.algorithm === "ed25519" || equalBytes(a.y, b.y))
-    );
 }

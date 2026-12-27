@@ -1,0 +1,334 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import {
+    createPrivateKey,
+    createPublicKey,
+    X509Certificate,
+    type KeyObject,
+    type PrivateKeyExportType,
+    type PublicKeyExportType,
+} from "node:crypto";
+import { runModulesOnHost } from "./helpers/host.js";
+import { vectors } from "./fixtures/crypto-keys.js";
+
+function tls(name: string) {
+    return readFileSync(
+        new URL("../../tests/fixtures/tls/" + name + ".pem", import.meta.url),
+        "utf8",
+    );
+}
+
+// All keys are public test material. The P-384 and Ed25519 examples are
+// from RFC 6979 A.2.6 and RFC 8037 A.1, respectively.
+const rsa = createPrivateKey(tls("rsa-key"));
+const ec = createPrivateKey(tls("ec-key"));
+const p384 = createPrivateKey({ key: vectors[2], format: "jwk" });
+const ed = createPrivateKey({ key: vectors[3], format: "jwk" });
+const spki = { format: "der", type: "spki" } as const;
+const pkcs8 = { format: "der", type: "pkcs8" } as const;
+
+function run(body: string, compare = true) {
+    const result = runModulesOnHost(
+        {
+            "main.mjs":
+                `
+import { createPrivateKey, createPublicKey, X509Certificate } from 'node:crypto';
+import { Buffer } from 'node:buffer';
+const spki = { format: 'der', type: 'spki' };
+const pkcs8 = { format: 'der', type: 'pkcs8' };
+` + body,
+        },
+        "main.mjs",
+        // Like the JWK tests, avoid collecting on every field operation.
+        { gcStress: false, oracleSource: compare ? undefined : "" },
+    );
+    assert.equal(result.oracleStatus, 0, result.oracleStderr);
+    assert.equal(result.native.error, undefined);
+    assert.equal(result.native.status, 0, result.native.stderr);
+    if (compare) assert.equal(result.native.stdout, result.oracle);
+    return result.native.stdout;
+}
+
+function sample(
+    key: KeyObject,
+    type: PublicKeyExportType | PrivateKeyExportType,
+) {
+    const publicKey = key.type === "private" ? createPublicKey(key) : key;
+    const info = key.asymmetricKeyDetails!;
+    return {
+        kind: key.type,
+        type,
+        pem: key.export({ type, format: "pem" }),
+        der: key.export({ type, format: "der" }).toString("base64"),
+        publicDer: publicKey.export(spki).toString("base64"),
+        metadata: [
+            key.asymmetricKeyType,
+            info.namedCurve ?? null,
+            info.modulusLength ?? null,
+            String(info.publicExponent),
+        ],
+    };
+}
+
+test("crypto keys: Node PEM to native DER and Node DER to native PEM for every supported encoding", () => {
+    const inputs = [rsa, ec, p384, ed].flatMap((key) => {
+        const pub = createPublicKey(key);
+        const cases = [sample(key, "pkcs8"), sample(pub, "spki")];
+        if (key.asymmetricKeyType === "rsa")
+            cases.push(sample(key, "pkcs1"), sample(pub, "pkcs1"));
+        if (key.asymmetricKeyType === "ec") cases.push(sample(key, "sec1"));
+        return cases;
+    });
+    // Node 26.9.0 can read an RSA public PKCS#1 key and export its SPKI,
+    // but fails to re-export it as PKCS#1 on Windows. Use the original
+    // Node exports above as the oracle for both formats.
+    const output = run(
+        String.raw`
+for (const {kind, type, pem, der, publicDer} of ${JSON.stringify(inputs)}) {
+  const load = kind === 'private' ? createPrivateKey : createPublicKey;
+  const fromPem = load(pem);
+  const data = Buffer.from(der, 'base64');
+  const store = new Uint8Array(data.length + 16).fill(0xa5);
+  store.set(data, 8);
+  const opts = {key: new DataView(store.buffer, 8, data.length), type, format: 'der'};
+  const fromDer = load(opts);
+  const pub = createPublicKey(opts);
+  store.fill(0);
+  if (!fromPem.equals(fromDer) || fromDer.type !== kind || pub.type !== 'public' ||
+      !pub.equals(kind === 'private' ? createPublicKey(fromPem) : fromPem) ||
+      pub.export(spki).toString('base64') !== publicDer || 'd' in pub.export({format:'jwk'}))
+    throw new Error('wrong key or shared input: ' + kind + ' ' + type);
+  const out = fromPem.export({type, format:'der'});
+  const wrapped = fromDer.export({type, format:'pem'});
+  if (!Buffer.isBuffer(out) || typeof wrapped !== 'string') throw new Error('wrong return type');
+  const info = fromDer.asymmetricKeyDetails;
+  console.log(JSON.stringify([out.toString('base64'), wrapped, fromDer.asymmetricKeyType,
+    info.namedCurve, info.modulusLength, String(info.publicExponent)]));
+}
+`,
+        false,
+    );
+    const lines = output.trimEnd().split("\n");
+    assert.equal(lines.length, inputs.length);
+    for (const [i, input] of inputs.entries()) {
+        const { kind, type, publicDer } = input;
+        const [base64, pem, ...metadata] = JSON.parse(lines[i]!) as [
+            string,
+            string,
+            ...unknown[],
+        ];
+        assert.deepEqual(metadata, input.metadata);
+        assert.ok(input.der === base64, kind + " " + type + " DER");
+        assert.ok(input.pem === pem, kind + " " + type + " PEM");
+        const key = Buffer.from(base64, "base64");
+        // Re-import both native encodings in Node, independently of the
+        // byte-for-byte oracle comparison above.
+        const decoded =
+            type === "pkcs8" ||
+            type === "sec1" ||
+            (type === "pkcs1" && kind === "private")
+                ? [
+                      createPrivateKey(pem),
+                      createPrivateKey({ key, type, format: "der" }),
+                  ]
+                : [
+                      createPublicKey(pem),
+                      createPublicKey({ key, type, format: "der" }),
+                  ];
+        for (const parsed of decoded) {
+            assert.equal(parsed.type, kind);
+            const pub = kind === "private" ? createPublicKey(parsed) : parsed;
+            assert.equal(pub.export(spki).toString("base64"), publicDer);
+        }
+    }
+});
+
+test("crypto keys: certificate SPKI, offset views, string encodings and optional SEC1 public point", () => {
+    const pairs = ["rsa", "ec"].map((name) => [
+        tls(name + "-key"),
+        tls(name + "-cert"),
+    ]);
+    const scalar = Buffer.from(
+        ec.export({ format: "jwk" }).d!,
+        "base64url",
+    ).toString("hex");
+    const noPoint = "30250201010420" + scalar;
+    const sec1 = "3031" + noPoint.slice(4) + "a00a06082a8648ce3d030107";
+    const nested =
+        "3041020100301306072a8648ce3d020106082a8648ce3d0301070427" + noPoint;
+    const repeated =
+        "304d020100301306072a8648ce3d020106082a8648ce3d0301070433" + sec1;
+    const stdout = run(String.raw`
+for (const [key, cert] of ${JSON.stringify(pairs)}) {
+  const priv = createPrivateKey({key: Buffer.from(key), format: 'pem'});
+  const pub = createPublicKey(priv);
+  const der = priv.export(pkcs8);
+  const fromHex = createPrivateKey({...pkcs8, key:der.toString('hex'), encoding:'hex'});
+  const fromB64 = createPublicKey({...pkcs8, key:der.toString('base64'), encoding:'base64'});
+  const fromCert = createPublicKey(cert.trim().replace(/\r?\n/g,'\r\n'));
+  const raw = Buffer.from(cert);
+  const data = new Uint8Array(raw.length + 12).fill(0x21);
+  data.set(raw, 4);
+  const view = createPublicKey({key:Buffer.from(data.buffer,4,raw.length)});
+  data.fill(0);
+  der.fill(0);
+  const out = view.export(spki);
+  out.fill(0);
+  console.log(priv.equals(fromHex), pub.equals(fromB64), pub.equals(fromCert), pub.equals(view),
+    fromHex.export(pkcs8).equals(priv.export(pkcs8)), view.export(spki).equals(pub.export(spki)));
+}
+const ec = createPublicKey(${JSON.stringify(tls("ec-cert"))});
+for (const [type,hex] of [['sec1','${sec1}'], ['pkcs8','${nested}'], ['pkcs8','${repeated}']]) {
+  const key = createPrivateKey({key:Buffer.from(hex,'hex'),format:'der',type});
+  console.log(ec.equals(createPublicKey(key)));
+}
+const der = Buffer.from('${ed.export(pkcs8).toString("base64")}', 'base64');
+const padded = new Uint8Array(der.length+16).fill(77);
+padded.set(der,8);
+const key = createPrivateKey({...pkcs8, key:new Uint32Array(padded.buffer,8,der.length/4)});
+const pem = new TextEncoder().encode(key.export({type:'pkcs8',format:'pem'}));
+const direct = createPrivateKey(pem.buffer);
+padded.fill(0);
+pem.fill(0);
+const fromJwk = createPrivateKey({key:${JSON.stringify(vectors[3])},format:'jwk'});
+console.log(direct.equals(key), key.export(pkcs8).equals(der), fromJwk.export(pkcs8).equals(der),
+  key.export({format:'jwk'}).d === fromJwk.export({format:'jwk'}).d);
+`);
+    assert.ok(!stdout.includes("false"));
+});
+
+test("crypto keys: encoding and type options respect key kind and algorithm like Node", () => {
+    const output = run(String.raw`
+function outcome(fn) {
+  try { fn(); return 'accepted'; }
+  catch (err) { return err.name + ':' + err.code; }
+}
+for (const pem of ${JSON.stringify([rsa, ec, ed].map((key) => key.export({ type: "pkcs8", format: "pem" })))}) {
+  const priv = createPrivateKey(pem);
+  const pub = createPublicKey(priv);
+  for (const format of ['pem','der']) {
+    for (const type of [undefined, 'spki', 'pkcs8', 'sec1', 'pkcs1', 'unknown']) {
+      console.log(outcome(() => priv.export({type,format})), outcome(() => pub.export({type,format})));
+    }
+  }
+  for (const opts of [{format:'der'}, {format:'der',type:'pkcs7'}, {format:'PEM'}, {type:'unknown'}])
+    console.log(outcome(() => createPrivateKey({...opts,key:pem})), outcome(() => createPublicKey({...opts,key:pem})));
+  console.log(outcome(() => createPrivateKey({...spki, key:pub.export(spki)})));
+}
+`);
+    assert.ok(output.includes("ERR_CRYPTO_INCOMPATIBLE_KEY_OPTIONS"));
+});
+
+test("crypto keys: reject malformed containers, inconsistent components and unsupported options without leaking inputs", () => {
+    const cert = new X509Certificate(tls("ec-cert")).raw;
+    const ecSpki = createPublicKey(ec).export(spki);
+    const at = cert.indexOf(ecSpki);
+    assert.ok(at > 0);
+    const stdout = run(
+        String.raw`
+const marker = 'key-material-marker';
+function reject(label, fn, code = 'ERR_NONA_DER') {
+  try { fn(); console.log(label, 'accepted'); }
+  catch (error) {
+    if (error.code !== code || error.message.includes(marker) || error.message.includes('PRIVATE KEY'))
+      console.log(label, 'unexpected diagnostic', error.code);
+  }
+}
+function bad(label, type, key) {
+  const opts = {key, format:'der', type};
+  reject(label + ' public', () => createPublicKey(opts));
+  if (type !== 'spki') reject(label + ' private', () => createPrivateKey(opts));
+}
+function changed(bytes, index, value) {
+  const copy = Buffer.from(bytes);
+  copy[index] = value;
+  return copy;
+}
+function pem(label, bytes) {
+  return '-----BEGIN ' + label + '-----\n' + bytes.toString('base64') + '\n-----END ' + label + '-----\n';
+}
+const hex = text => Buffer.from(text, 'hex');
+const rsa = hex('${rsa.export({ format: "der", type: "pkcs1" }).toString("hex")}');
+const rsaPub = hex('${createPublicKey(rsa).export({ format: "der", type: "pkcs1" }).toString("hex")}');
+const rsaSpki = hex('${createPublicKey(rsa).export(spki).toString("hex")}');
+const ec = hex('${ec.export({ format: "der", type: "sec1" }).toString("hex")}');
+const point = hex('${ecSpki.toString("hex")}');
+const seed = hex('${ed.export(pkcs8).toString("hex")}');
+const ed = hex('${createPublicKey(ed).export(spki).toString("hex")}');
+const cert = hex('${cert.toString("hex")}');
+for (const [type, key] of [['pkcs8',seed], ['spki',point], ['sec1',ec], ['pkcs1',rsa]]) {
+  bad(type+' truncated', type, key.subarray(0,key.length-1));
+  bad(type+' trailing', type, Buffer.concat([key,hex('00')]));
+  bad(type+' wrong tag', type, changed(key,0,0x31));
+  for (const other of ['pkcs1','pkcs8','spki','sec1'])
+    if (type !== other) bad(type+' as '+other, other, key);
+}
+bad('empty', 'spki', hex(''));
+bad('nonminimal length', 'spki', Buffer.concat([hex('30812a'),ed.subarray(2)]));
+bad('indefinite length', 'pkcs8', changed(seed,1,128));
+bad('extra field', 'spki', Buffer.concat([changed(ed,1,44),hex('0500')]));
+bad('PKCS8 version', 'pkcs8', changed(seed,4,1));
+bad('Ed25519 nested tag', 'pkcs8', changed(seed,14,3));
+bad('Ed25519 nested tail', 'pkcs8', changed(seed,15,31));
+bad('Ed25519 unexpected parameters', 'spki',
+    Buffer.concat([hex('302c300706032b65700500'),ed.subarray(9)]));
+bad('nonminimal OID', 'spki', Buffer.concat([hex('302b300606042b806570'),ed.subarray(9)]));
+bad('unsupported algorithm', 'spki', changed(ed,8,0x6e));
+bad('unused bits', 'spki', changed(ed,11,1));
+bad('invalid Ed25519 point', 'spki', Buffer.concat([ed.subarray(0,12),Buffer.alloc(32)]));
+bad('short Ed25519 point', 'spki', Buffer.concat([hex('3029300506032b6570032000'),ed.subarray(13)]));
+bad('RSA parameters', 'spki', changed(rsaSpki,17,4));
+bad('RSA negative modulus', 'pkcs1', changed(rsaPub,8,0x80));
+bad('RSA redundant sign', 'pkcs1', changed(rsaPub,9,0x7f));
+bad('RSA nonminimal exponent', 'pkcs1', changed(rsaPub,rsaPub.length-3,0));
+bad('RSA zero exponent', 'pkcs1', Buffer.concat([hex('30820108'),rsaPub.subarray(4,-5),hex('020100')]));
+bad('RSA wrong CRT', 'pkcs1', changed(rsa,rsa.length-1,rsa[rsa.length-1]^1));
+bad('RSA multiprime', 'pkcs1', changed(rsa,6,1));
+reject('public PKCS1 as private', () => createPrivateKey({key:rsaPub,type:'pkcs1',format:'der'}));
+bad('unknown curve', 'spki', changed(point,22,8));
+bad('EC point prefix', 'spki', changed(point,26,2));
+bad('off curve', 'spki', changed(point,90,point[90]^1));
+bad('SEC1 wrong version', 'sec1', changed(ec,4,0));
+bad('SEC1 point inconsistent', 'sec1', changed(ec,38,ec[38]^1));
+bad('SEC1 wrong curve', 'sec1', changed(ec,50,8));
+bad('SEC1 missing parameters', 'sec1', Buffer.concat([hex('3025'),ec.subarray(2,39)]));
+bad('SEC1 bad optional field', 'sec1', changed(ec,51,0xa0));
+bad('SEC1 public unused bits', 'sec1', changed(ec,55,1));
+bad('SEC1 scalar length', 'sec1', Buffer.concat([hex('3030020101041f'),ec.subarray(8,51)]));
+bad('SEC1 zero scalar', 'sec1', Buffer.concat([hex('30310201010420'),Buffer.alloc(32),ec.subarray(39,51)]));
+bad('mismatched PKCS8 and SEC1 curves', 'pkcs8',
+    Buffer.concat([hex('304a020100301006072a8648ce3d020106052b8104002204333031'),ec.subarray(2,51)]));
+const text = pem('PRIVATE KEY', seed);
+for (const key of [text, pem('RSA PRIVATE KEY',rsa), pem('EC PRIVATE KEY',ec)])
+  reject('private input marked public', () => createPublicKey(key.replaceAll('PRIVATE','PUBLIC')));
+for (const key of [pem('CERTIFICATE',cert),pem('PUBLIC KEY',ed),pem('RSA PUBLIC KEY',rsaPub)])
+  reject('public input as private', () => createPrivateKey(key));
+for (const key of [text + marker, marker + text, text + text, text.replace('BEGIN','END'),
+    Buffer.concat([hex('a0'),Buffer.from(text)]), pem('PUBLIC KEY',ed).replace('=',''),
+    text.replace('END PRIVATE','END RSA PRIVATE'), text.replace('MC4', '!MC4'),
+    text.replaceAll('PRIVATE KEY','ENCRYPTED PRIVATE KEY'), pem('RSA PRIVATE KEY',rsaPub),
+    pem('PUBLIC KEY',seed), pem('CERTIFICATE',point), pem('PRIVATE KEY',ed),
+    pem('CERTIFICATE',changed(cert,${at + 26},0)), pem('CERTIFICATE',Buffer.concat([cert,hex('00')]))])
+  reject('invalid PEM', () => createPublicKey(key));
+const inspected = new X509Certificate(Buffer.concat([cert,hex('00')]));
+if (!inspected.raw.equals(cert)) console.log('certificate inspection changed');
+const priv = createPrivateKey(text);
+const pub = createPublicKey(priv);
+for (const opt of [{passphrase:marker}, {cipher:'aes-256-cbc'}]) {
+  reject('encrypted import', () => createPrivateKey({key:text,...opt}), 'ERR_INVALID_ARG_VALUE');
+  reject('encrypted export', () => priv.export({...pkcs8,...opt}), 'ERR_CRYPTO_INCOMPATIBLE_KEY_OPTIONS');
+  reject('inherited encryption', () => priv.export(Object.assign(Object.create(opt),pkcs8)), 'ERR_CRYPTO_INCOMPATIBLE_KEY_OPTIONS');
+  reject('public option', () => pub.export({...spki,...opt}), 'ERR_INVALID_ARG_VALUE');
+}
+for (const options of [{format:'raw-private'}, {encoding:marker}, {unknown:marker}, {[Symbol()]:true}])
+  reject('unsupported option', () => createPrivateKey({key:text,...options}), 'ERR_INVALID_ARG_VALUE');
+for (const encoding of ['hex','base64'])
+  reject('bad encoded string', () => createPrivateKey({...pkcs8,key:seed.toString(encoding)+'!',encoding}));
+Object.defineProperty(pub,'type',{value:'private'});
+reject('shadowed key type', () => priv.export.call(pub,pkcs8), 'ERR_INVALID_ARG_VALUE');
+`,
+        false,
+    );
+    assert.equal(stdout, "");
+});

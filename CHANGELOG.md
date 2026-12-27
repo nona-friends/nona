@@ -2,9 +2,10 @@
 
 ## Unreleased
 
-- Import and export RSA, P-256, P-384 and Ed25519 JSON Web Keys with
-  `node:crypto`. Derive a public `KeyObject`, inspect its parameters and
-  compare keys without exporting private material
+- Import and export RSA, P-256, P-384 and Ed25519 keys in JWK, PEM and
+  DER formats with `node:crypto`. Derive a public `KeyObject` from a
+  private key or extract it from a PEM certificate, inspect its parameters
+  and compare keys without exporting private material
   ([#864](https://github.com/nona-friends/nona/issues/864)).
 
 - Add secret `KeyObject` support to `node:crypto`. Import or generate AES
