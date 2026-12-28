@@ -489,6 +489,35 @@ test("process property-existence checks select neither inventory nor network glo
             ["Object.hasOwn(process, 'env')", []],
             ["Reflect.has(globalThis.process, 'pid')", []],
             ["Object.hasOwn(globalThis.process ?? {}, 'pid')", []],
+            ["const p = globalThis.process ?? {}; Object.hasOwn(p, 'pid')", []],
+            [
+                "const p = typeof process !== 'undefined' ? process : {}; Reflect.has(p, key)",
+                [],
+            ],
+            [
+                "const p = (flag && (fallback ?? globalThis?.process)) || {}; const q = other ? {} : p; 'WebSocket' in q",
+                [],
+            ],
+            [
+                "let p; p = flag ? process || {} : {}; Object.hasOwn?.(p, 'fetch'); function f(p) { use(p); }",
+                [],
+            ],
+            [
+                "function f(process, globalThis) { const p = process ?? globalThis.process; use(p); }",
+                [],
+            ],
+            [
+                "const p = flag ? process : globalThis; Reflect.has(p, 'WebSocket')",
+                [ws],
+            ],
+            [
+                "const p = (flag && globalThis) || process; 'fetch' in p",
+                [fetch],
+            ],
+            [
+                "const p = flag ? globalThis.process : {}; p.getBuiltinModule('path')",
+                ["node:path"],
+            ],
             ["'env' in (globalThis.process ?? {})", []],
             [
                 "Object.hasOwn(typeof process !== 'undefined' ? process : {}, 'env')",
@@ -613,6 +642,13 @@ test("process property-existence checks select neither inventory nor network glo
             "Reflect?.get(globalThis, 'process')[key](name)",
             "const obj = {hasOwnProperty() { return this.getBuiltinModule(name); }}; obj.hasOwnProperty.call(process, 'env')",
             "const p = process; Object.hasOwn(p, 'env'); use(p)",
+            "const p = globalThis.process ?? {}; Object.hasOwn(p, 'pid'); use(p)",
+            "const p = (flag && process) || {}; const q = other ? {} : p; q[key](name)",
+            "const p = flag ? process : globalThis; typeof p[key]",
+            "const p = flag ? process : use(process); Object.hasOwn(p, 'env')",
+            "const p = flag ? {} : process; function read() { return p; }",
+            "let p; use(p = process ?? {})",
+            "box.p = process || {}",
             "Reflect.set(process, name, value)",
             "Reflect.get(process, name)(moduleName)",
             "process.getBuiltinModule(moduleName)",

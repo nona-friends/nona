@@ -9,10 +9,20 @@ implemented builtin, with shared identity for bare and `node:` aliases.
 `getBuiltinModule('process') === process`. Unknown names return `undefined`;
 non-string arguments, including boxed strings, throw `ERR_INVALID_ARG_TYPE`.
 Nona modules without a default export return their actual module namespace
-through the explicit `nona:` name. The compiler links literal requests or the
-target-supported inventory for computed requests; evaluation remains lazy.
-The compiler tracks `process` and its aliases by lexical binding. With
-`import * as ns from "node:process"`, `ns.default` is the process object.
+through the explicit `nona:` name. Literal calls link the requested providers
+and their dependencies. Evaluation stays lazy.
+
+The compiler tracks `process` by lexical binding, including aliases initialized
+with nested `??`, `||`, `&&` and conditional expressions. For example,
+`const p = globalThis.process ?? {}` followed by `Object.hasOwn(p, "pid")`
+keeps the process prelude without requesting any modules. The same holds for
+a `typeof` or truthiness check on `p.getBuiltinModule` or an immutable local
+copy. With `const get = p?.getBuiltinModule`,
+`if (typeof get === "function") get?.("path")` requests only `node:path`.
+Passing the getter to another function or calling it with a computed module
+name selects the target's builtin inventory.
+
+With `import * as ns from "node:process"`, `ns.default` is the process object.
 Passing it, `globalThis?.process` or `process?.getBuiltinModule("process")`
 to a function selects the target's builtin inventory so that the function
 can look up modules through its parameter. Calling a local function named

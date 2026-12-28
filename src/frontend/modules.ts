@@ -415,32 +415,59 @@ export function builtinModuleRequests(
                         processNamespaces.add(specifier.local);
                 }
             }
+    // Enumerate the operands that can supply a truthy object or function.
+    // A conditional test and the left operand of && only act as guards.
+    const nextValue = (pending: A.Expression[]) => {
+        let value = pending.pop()!;
+        while (value.kind === "Conditional" || value.kind === "Binary") {
+            if (value.kind === "Conditional") {
+                pending.push(value.alternate);
+                value = value.consequent;
+            } else if (value.operator === "??" || value.operator === "||") {
+                pending.push(value.right);
+                value = value.left;
+            } else if (value.operator === "&&") value = value.right;
+            else break;
+        }
+        return value;
+    };
     // Keep the conservative method-name fallback for opaque receivers.
     // A parameter can receive process through a tracked default or an
     // argument escape, both handled separately.
     const mayHaveBuiltinGetter = (object: A.Expression) => {
-        const seen = new Set<A.Identifier>();
-        while (object.kind === "Identifier") {
-            if (processAliases.has(object)) return true;
-            const binding = bindingOf(object);
-            if (!binding || seen.has(binding)) return true;
+        const pending = [object],
+            seen = new Set<A.Identifier>();
+        while (pending.length) {
+            const value = nextValue(pending);
+            if (value.kind !== "Identifier") {
+                if (
+                    ![
+                        "ObjectLiteral",
+                        "FunctionExpression",
+                        "ClassExpression",
+                        "Literal",
+                    ].includes(value.kind)
+                )
+                    return true;
+                continue;
+            }
+            if (processAliases.has(value)) return true;
+            const binding = bindingOf(value);
+            if (!binding) return true;
+            // Both branches can reach the same local initializer.
+            if (seen.has(binding)) continue;
             const owner = parents.get(binding);
             if (
                 owner?.kind === "Function" ||
                 owner?.kind === "FunctionExpression"
             )
-                return false;
+                continue;
             const init = constantInitializers.get(binding);
             if (!init) return true;
             seen.add(binding);
-            object = init;
+            pending.push(init);
         }
-        return ![
-            "ObjectLiteral",
-            "FunctionExpression",
-            "ClassExpression",
-            "Literal",
-        ].includes(object.kind);
+        return false;
     };
     // Simple and logical assignments can both store and return the alias.
     // Arithmetic compound assignments coerce their operands instead.
@@ -641,32 +668,24 @@ export function builtinModuleRequests(
             if (first && requireFunction(callee))
                 return name === undefined || processModules.has(name);
             if (name && processModules.has(name))
-                return (
-                    (callee.kind === "Member" &&
-                        text(callee.property) === "getBuiltinModule" &&
-                        mayHaveBuiltinGetter(callee.object)) ||
-                    (callee.kind === "Identifier" && getterAliases.has(callee))
-                );
+                return getterObject(callee, mayHaveBuiltinGetter);
         }
         return false;
     };
-    const getterObject = (expression: A.Expression): boolean =>
-        (expression.kind === "Identifier" && getterAliases.has(expression)) ||
-        (expression.kind === "Member" &&
-            processObject(expression.object) &&
-            text(expression.property) === "getBuiltinModule");
-    const getterDeclaration = (
-        parent: A.Node | undefined,
-        node: A.Node,
-    ): boolean =>
-        parent?.kind === "Var" &&
-        (parent as A.Var).declarationKind === "const" &&
-        (parent as A.Var).declarations.some(
-            (d) =>
-                d.id.kind === "Identifier" &&
-                getterAliases.has(d.id) &&
-                (d.id === node || d.init === node),
+    const getterObject = (
+        expression: A.Expression,
+        matchesReceiver = processObject,
+    ): boolean => {
+        if (expression.kind === "OptionalChain")
+            expression = stepsOf(expression).at(-1)!;
+        return (
+            (expression.kind === "Identifier" &&
+                getterAliases.has(expression)) ||
+            (expression.kind === "Member" &&
+                text(expression.property) === "getBuiltinModule" &&
+                matchesReceiver(expression.object))
         );
+    };
     // An immutable descriptor inspected only for identity or member types
     // cannot expose the process object or invoke its getter.
     const observedDescriptors = new Set<A.Call>();
@@ -795,6 +814,8 @@ export function builtinModuleRequests(
                 const { operator, left, right } = parent as A.Binary;
                 // A tracked object is truthy, so && cannot return it from the left.
                 if (operator === "&&" && left === value) return;
+                // A custom Symbol.hasInstance receives the left operand.
+                if (operator === "instanceof" && left === value) return value;
                 // 'in' only returns a boolean. Each possible global receiver
                 // still needs the provider named by the left operand.
                 if (operator === "in" && right === value && isGlobal) {
@@ -894,11 +915,27 @@ export function builtinModuleRequests(
     // Both sides of a tracked binding are local uses. In particular, an
     // identifier written by a destructuring assignment is not an escape.
     const localValues = new Set<A.Node>();
+    const localGetters = new Set<A.Node>();
     let changed = true;
     const trackTarget = (id: A.BindingPattern, init: A.Expression | null) => {
         if (!init) return;
+        // Record each contributing operand separately so a different branch
+        // can still escape, or give the binding both global and process roles.
+        const pending = [init];
+        while (pending.length)
+            trackValue(id, nextValue(pending), parents.get(init));
+    };
+    const trackValue = (
+        id: A.BindingPattern,
+        init: A.Expression,
+        parent?: A.Node,
+    ) => {
         if (id.kind === "Identifier") {
             if (!bindingIds.has(id)) localValues.add(id);
+            if (constantInitializers.has(id) && getterObject(init)) {
+                localGetters.add(init);
+                if (getterAliases.add(id)) changed = true;
+            }
             if (requireFunction(init)) {
                 localValues.add(init);
                 if (requireAliases.add(id)) changed = true;
@@ -936,7 +973,6 @@ export function builtinModuleRequests(
             if (isDescriptor && globalDescriptorAliases.add(id)) changed = true;
             return;
         }
-        const parent = parents.get(init);
         if (
             id.kind !== "ObjectPattern" ||
             id.rest ||
@@ -967,17 +1003,8 @@ export function builtinModuleRequests(
             const target = defaultTargets.get(node);
             if (target) trackTarget(target, node as A.Expression);
             if (node.kind === "Var") {
-                for (const { id, init } of (node as A.Var).declarations) {
+                for (const { id, init } of (node as A.Var).declarations)
                     trackTarget(id, init);
-                    if (
-                        (node as A.Var).declarationKind === "const" &&
-                        id.kind === "Identifier" &&
-                        init &&
-                        getterObject(init) &&
-                        getterAliases.add(id)
-                    )
-                        changed = true;
-                }
             } else if (node.kind === "Assignment") {
                 const assignment = node as A.Assignment;
                 if (assignment.operator === "=" || aliasIdentifier(assignment))
@@ -1127,9 +1154,22 @@ export function builtinModuleRequests(
             selectReflectedKey(call.arguments[1]);
         return true;
     };
-    const request = (arguments_: A.Argument[]) => {
+    const directCall = (value: A.Node, parent?: A.Node) => {
+        if (parent?.kind === "OptionalChain")
+            parent = stepsOf(parent as A.OptionalChain)[0];
+        if (parent?.kind === "Call" && (parent as A.Call).callee === value)
+            return parent as A.Call;
+    };
+    const selectGetter = (value: A.Node, call?: A.Call) => {
         lookup = true;
-        const first = arguments_[0];
+        if (!call) {
+            // A feature check needs the getter, but cannot invoke it. Follow
+            // immutable copies at their uses and retain unknown consumers.
+            if (!localGetters.has(value) && escapingValue(value))
+                computed = true;
+            return;
+        }
+        const first = call.arguments[0];
         if (!first) return;
         const literal =
             first.kind === "SpreadElement" ? undefined : text(first);
@@ -1142,10 +1182,7 @@ export function builtinModuleRequests(
         value: A.Node = member,
     ) => {
         const key = text(member.property),
-            call =
-                parent?.kind === "Call" && (parent as A.Call).callee === value
-                    ? (parent as A.Call)
-                    : undefined;
+            call = directCall(value, parent);
         selectProperty(member.object, key, call?.arguments);
         // Indirect invocation can return any entry in the require table.
         if (
@@ -1156,11 +1193,9 @@ export function builtinModuleRequests(
                 key === "bind")
         )
             computed = true;
-        if (key === "getBuiltinModule" && mayHaveBuiltinGetter(member.object)) {
-            lookup = true;
-            if (call) request(call.arguments);
-            else if (!getterDeclaration(parent, value)) computed = true;
-        } else if (
+        if (key === "getBuiltinModule" && mayHaveBuiltinGetter(member.object))
+            selectGetter(value, call);
+        else if (
             key === undefined &&
             (processObject(member.object) || globalObject(member.object))
         ) {
@@ -1168,6 +1203,7 @@ export function builtinModuleRequests(
             // Keep inventory selection for escaping values and nested API lookups.
             const scalarGlobal =
                 globalObject(member.object) &&
+                !processObject(member.object) &&
                 (parent?.kind === "Unary" ||
                     (parent?.kind === "New" &&
                         (parent as A.New).callee === value));
@@ -1241,12 +1277,9 @@ export function builtinModuleRequests(
         } else if (
             node.kind === "Identifier" &&
             getterAliases.has(node as A.Identifier)
-        ) {
-            lookup = true;
-            if (parent?.kind === "Call" && (parent as A.Call).callee === node)
-                request((parent as A.Call).arguments);
-            else if (!getterDeclaration(parent, node)) computed = true;
-        } else if (node.kind === "ObjectPattern") {
+        )
+            selectGetter(node, directCall(node, parent));
+        else if (node.kind === "ObjectPattern") {
             if (
                 (node as A.ObjectPattern).properties.some(
                     (property) => text(property.key) === "getBuiltinModule",

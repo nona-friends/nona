@@ -261,6 +261,21 @@ test("guarded process and global reads omit network globals on both x64 targets"
         assertNoNetwork("guard.js", source, target);
 });
 
+test("guarded process aliases and builtin getter checks omit networking on both x64 targets", () => {
+    const source = `
+        const p = globalThis.process ?? {};
+        const q = typeof process !== 'undefined' ? (p && process) || {} : {};
+        console.log(Object.hasOwn(p, 'pid'), Reflect.has(q, 'env'));
+        const get = q?.getBuiltinModule;
+        console.log(typeof process.getBuiltinModule === 'function', !!get);
+        if (typeof get === 'function') console.log(get?.('path').sep);
+        console.log(p.getBuiltinModule && p.getBuiltinModule('path').sep);
+    `;
+    for (const target of ["win32-x64", "linux-x64"] as const)
+        assertNoNetwork("guarded-builtin.js", source, target);
+    assert.equal(run(source), runOracle(source).stdout);
+});
+
 test("CommonJS process property checks omit networking on both x64 targets", () => {
     const source = `
         console.log(Object.hasOwn(require('node:process'), 'env'));

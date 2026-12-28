@@ -26,7 +26,8 @@ import {
     processBuiltinProbeCases,
     processBuiltinProbes,
 } from "./probes/process-builtin-probes.js";
-import { collectSourceUsage } from "../src/frontend/lexer.js";
+import { collectSourceUsage, lex } from "../src/frontend/lexer.js";
+import { parse } from "../src/frontend/parser.js";
 import { linkReport } from "../src/link.js";
 import { generate } from "../src/backend/x64/codegen.js";
 import { withNativeTarget } from "../src/backend/machine/context.js";
@@ -155,6 +156,10 @@ test("shadowed process bindings and aliases do not select network globals", () =
             "const process = {getBuiltinModule(k) { return k; }}; process.getBuiltinModule(key);",
             "const process = {}; const other = process; other.getBuiltinModule(key);",
             "function run(process) { return process?.getBuiltinModule?.(key); }",
+            "function run(process) { const p = process ?? {}; return p.getBuiltinModule(key); }",
+            "function run(process) { const p = flag ? process : {}; const get = p?.getBuiltinModule; return typeof get; }",
+            "const process = {}; const p = (flag && process) || {}; p.getBuiltinModule(key);",
+            "const process = {}; const p = flag ? process : (process ?? {}); p.getBuiltinModule(key);",
             "const process = {}; const {getBuiltinModule: get} = process; get(key);",
         ]) {
             const { result, usage } = collectSourceUsage(() =>
@@ -967,6 +972,74 @@ test("folded process stdio access selects streams while metadata stays trimmed",
     );
     assert.equal(usage.preludes.process, true);
     assert.equal(usage.preludes.stream, false);
+});
+
+test("builtin getter checks retain the process prelude and only request literal providers", () => {
+    for (const target of ["win32-x64", "linux-x64"] as const) {
+        const host = withBuiltinModules(emptyHost, target);
+        for (const [source, expected] of [
+            ["typeof process.getBuiltinModule === 'function'", []],
+            ["if (globalThis?.process?.getBuiltinModule) check()", []],
+            [
+                "const get = process?.getBuiltinModule; console.log(!!get, typeof get)",
+                [],
+            ],
+            ["process.getBuiltinModule ? 1 : 0", []],
+            [
+                "if (typeof process.getBuiltinModule === 'function') process.getBuiltinModule('path')",
+                ["node:path"],
+            ],
+            [
+                "const p = globalThis.process ?? {}; p.getBuiltinModule && p.getBuiltinModule('path')",
+                ["node:path"],
+            ],
+            [
+                "const get = process?.getBuiltinModule; const load = get; if (load) load?.('node:path')",
+                ["node:path"],
+            ],
+            [
+                "const get = process && process.getBuiltinModule; typeof get === 'function' && get('path')",
+                ["node:path"],
+            ],
+            [
+                "import {getBuiltinModule as get} from 'node:process'; get && get?.('path')",
+                ["node:path"],
+            ],
+        ] as const) {
+            const ast = parse(lex(source), { module: true });
+            const { result, usage } = collectSourceUsage(() =>
+                builtinModuleRequests(ast, host),
+            );
+            assert.deepEqual(result, expected, target + " " + source);
+            assert.equal(usage.preludes.process, true, source);
+        }
+    }
+});
+
+test("escaped builtin getters and computed calls still request the full target inventory", () => {
+    for (const target of ["win32-x64", "linux-x64"] as const) {
+        const host = withBuiltinModules(emptyHost, target);
+        for (const source of [
+            "use(process.getBuiltinModule)",
+            "use(process?.getBuiltinModule || fallback)",
+            "const get = process?.getBuiltinModule; if (get) use(get)",
+            "const get = process.getBuiltinModule; use(flag && get)",
+            "const get = process?.getBuiltinModule; get instanceof { [Symbol.hasInstance](fn) { return !!fn(name); } }",
+            "function load() { return process.getBuiltinModule; }",
+            "export const get = process?.getBuiltinModule",
+            "if (typeof process.getBuiltinModule === 'function') process.getBuiltinModule(name)",
+            "const get = process?.getBuiltinModule; get?.(name)",
+            "const get = process.getBuiltinModule; get.call(null, 'path')",
+        ])
+            assert.deepEqual(
+                builtinModuleRequests(
+                    parse(lex(source), { module: true }),
+                    host,
+                ),
+                [...host.builtinCandidates!(), ...networkProviders],
+                target + " " + source,
+            );
+    }
 });
 
 test("immutable local builtin getters with literal calls omit unrelated inventory", () => {

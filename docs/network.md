@@ -43,9 +43,17 @@ leave the builtin inventory and private network providers unselected, even for
 computed keys or keys named `fetch` and `WebSocket`. This also holds for
 guarded operands such as `"env" in (globalThis.process ?? {})` and
 `Object.hasOwn(typeof process !== "undefined" ? process : {}, "env")`.
+Storing the guarded value in a local binding preserves this behavior.
+For example, after `const p = globalThis.process ?? {}`, both
+`Object.hasOwn(p, "pid")` and `typeof p.getBuiltinModule === "function"`
+leave fetch, WebSocket and the network runtime out of the executable.
+A guarded literal call such as `p.getBuiltinModule && p.getBuiltinModule("path")`
+still requests only `node:path`.
 If a branch can supply the global object, the key still selects its provider.
-Passing the process object to an unknown function or making a computed builtin
-lookup still selects the inventory.
+For example, `const p = flag ? process : globalThis` followed by
+`Reflect.has(p, "WebSocket")` selects WebSocket alone.
+Passing the process object or its builtin getter to an unknown function or
+making a computed builtin lookup selects the inventory and both providers.
 The module host supplies the private fetch provider separately from public
 builtin candidates. Module registration installs its global accessor by record
 index, so lazy fetch discovery does not expose `nona:internal/fetch` through
