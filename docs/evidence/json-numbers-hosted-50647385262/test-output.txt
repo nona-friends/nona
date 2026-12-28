@@ -1,0 +1,25 @@
+✔ numeric diagnostics separate selection, emission and managed copies (11463.841807ms)
+✔ JSON both sinks: 100000 deterministic bit patterns and boundaries (contiguous) (7349.842988ms)
+✔ JSON both sinks: 100000 deterministic bit patterns and boundaries (segmented) (4098.356734ms)
+✔ String(number) of zeros through every conversion (8735.203293ms)
+✔ String(number) at integer digit-count and sign boundaries (2994.836706ms)
+✔ String(number) of non-integers and specials is unchanged (2793.209089ms)
+✔ shared finite formatter preserves notation, ties and exact string lengths (2821.498047ms)
+✔ String(number) of 300 pseudo-random integers below 2^53 (gcStress) (5623.484439ms)
+✔ String(number) of 3000 pseudo-random integers below 2^53 (3710.148537ms)
+✔ Number.prototype.toString radices and toFixed/toPrecision around integers (2744.325358ms)
+✔ String(number) of 300 random double bit patterns (seed 1) (gcStress) (20226.104403ms)
+✔ String(number) of 100000 random double bit patterns (seed 2) (647.97589ms)
+✔ String(number) of 100000 random double bit patterns (seed 3) (565.452732ms)
+✔ String(number) of 100000 random double bit patterns (seed 4) (552.443289ms)
+✔ String(number) of 50000 random fractions and products (652.746988ms)
+✔ String(number) at binary and decimal boundaries (545.490732ms)
+✔ JSON.stringify and template literals of doubles (3313.808009ms)
+ℹ tests 17
+ℹ suites 0
+ℹ pass 17
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 79909.057596
