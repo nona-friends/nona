@@ -11,10 +11,9 @@ import { resolve, relative, isAbsolute, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { cpus, totalmem, release } from "node:os";
 import {
-    diagnosticSource,
+    compilerDiagnosticSource,
     sampleProcess,
     sha256,
-    validateDiagnosticFields,
 } from "./lib/json-memory.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
@@ -84,6 +83,7 @@ if (resolve(git("rev-parse", "--show-toplevel")) !== resolve(compilerRoot))
     throw new Error(
         "Compiler root must be its own Git checkout, not an unversioned copy",
     );
+const compilerCommit = git("rev-parse", "HEAD");
 const compilerFields = (
     await import(
         pathToFileURL(
@@ -91,7 +91,11 @@ const compilerFields = (
         ).href
     )
 ).memoryDiagnosticFields;
-validateDiagnosticFields(compilerFields);
+const makeDiagnosticSource = compilerDiagnosticSource(
+    source,
+    compilerFields,
+    compilerCommit,
+);
 const compilerFixtureHash = sha256(
     readFileSync(join(compilerRoot, "bench/real/json-big.mjs")),
 );
@@ -127,7 +131,7 @@ save("identity.json", {
     smoke,
     scale,
     runs,
-    commit: git("rev-parse", "HEAD"),
+    commit: compilerCommit,
     sourceTree: git("rev-parse", "HEAD^{tree}"),
     status: git("status", "--porcelain"),
     fixtureSha256: fixtureHash,
@@ -332,7 +336,7 @@ save("baseline-summary.json", summaries);
 const diagnostics = [];
 for (const mode of ["events", "census", "collect", "verify"]) {
     const input = join(out, `json-big-${mode}.mjs`);
-    writeFileSync(input, diagnosticSource(source, mode, compilerFields).source);
+    writeFileSync(input, makeDiagnosticSource(mode));
     const binary = input + extension + ".bin";
     build(input, binary, true);
     // Node verifies marker-derived output hashes; native accounts storage.

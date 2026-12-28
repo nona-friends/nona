@@ -1,13 +1,15 @@
 import { createHash } from "node:crypto";
 import { spawn } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
+import { isDeepStrictEqual } from "node:util";
 
 export const sha256 = (bytes) =>
     createHash("sha256").update(bytes).digest("hex");
 
-// #718's event, census and collection evidence requires these counters.
-// Only the measured compiler determines their offsets and the buffer length.
-const requiredFields = [
+const baselineCommit = "ef9583026ca2e8d3a7711ebc92959e4f84ad934b";
+// Pin the baseline's positional ABI. Other measured revisions supply their own
+// field order and buffer length, with these counters required for comparison.
+const legacyFields = [
     "managedAccounted",
     "nativeRequested",
     "mapped",
@@ -48,9 +50,21 @@ export function validateDiagnosticFields(fields) {
     const names = new Set(fields);
     if (names.size !== fields.length)
         throw new Error("Duplicate compiler diagnostic fields");
-    for (const field of requiredFields)
+    for (const field of legacyFields)
         if (!names.has(field))
             throw new Error("Missing compiler diagnostic field: " + field);
+}
+
+export function compilerDiagnosticSource(source, fields, compilerCommit) {
+    if (
+        compilerCommit === baselineCommit &&
+        !isDeepStrictEqual(fields, legacyFields)
+    )
+        throw new Error(
+            "Compiler diagnostic field ABI differs from the pinned baseline",
+        );
+    validateDiagnosticFields(fields);
+    return (mode) => diagnosticSource(source, mode, fields).source;
 }
 
 /** Insert statements only; never wrap the fixture in a function or rewrite its

@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { runInNewContext } from "node:vm";
 import {
+    compilerDiagnosticSource,
     diagnosticSource,
     sampleProcess,
     sha256,
@@ -130,6 +131,67 @@ test("all four depth checkpoints and storage must succeed for each candidate", (
         () => validateCandidateDepths(depths),
         /storage.*alternating.*crash/,
     );
+});
+
+test("JSON memory snapshots pin the baseline and support compiler-declared layouts", () => {
+    const baseline = JSON.parse(
+        readFileSync(
+            new URL(
+                "../docs/evidence/json-buffers-step2-smoke.json",
+                import.meta.url,
+            ),
+            "utf8",
+        ),
+    );
+    assert.equal(
+        baseline.sourceCommit,
+        "ef9583026ca2e8d3a7711ebc92959e4f84ad934b",
+    );
+    const legacy = Object.keys(baseline.rows[0].phases[0].before);
+    assert.equal(legacy.length, 29);
+    const numbers = [
+        ...legacy,
+        "numberSelections",
+        "numberSelectionTicks",
+        "numberEmissionTicks",
+        "numberEmittedBytes",
+        "numberTemporaryStrings",
+        "numberTemporaryCopied",
+        "numberBuilderCopied",
+        "numberClockFrequency",
+    ];
+    const traversal = smoke.identity.variants[1].fields;
+    const combined = [...numbers, ...traversal.slice(legacy.length)];
+    const candidateCommit = smoke.identity.variants[1].commit;
+    for (const [fields, commit] of [
+        [legacy, baseline.sourceCommit],
+        [numbers, candidateCommit],
+        [traversal, candidateCommit],
+        [combined, candidateCommit],
+        [combined.toReversed(), candidateCommit],
+    ]) {
+        const generate = compilerDiagnosticSource(source, [...fields], commit);
+        const storage = `new Uint32Array(${fields.length * 2})`;
+        const names = `const names = ${JSON.stringify(fields)};`;
+        for (const mode of ["events", "census", "collect", "verify"]) {
+            const program = generate(mode);
+            assert.ok(program.includes(storage));
+            assert.ok(program.includes(names));
+        }
+    }
+    for (const fields of [
+        undefined,
+        legacy.slice(0, -1),
+        [legacy[1], legacy[0], ...legacy.slice(2)],
+        legacy.with(7, "unknown"),
+        numbers,
+        combined,
+    ])
+        assert.throws(
+            () =>
+                compilerDiagnosticSource(source, fields, baseline.sourceCommit),
+            /diagnostic field ABI/,
+        );
 });
 
 test("JSON diagnostics only insert markers and preserve every fixture byte", () => {
