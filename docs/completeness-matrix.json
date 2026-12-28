@@ -84,6 +84,13 @@
                 "note": "Portable field arithmetic shared by TLS and asymmetric keys on native targets."
             },
             {
+                "specifier": "nona:internal/crypto-key-bytes",
+                "aliases": [],
+                "visibility": "internal",
+                "issue": 864,
+                "note": "Shared internal key-byte conversion and copying helpers for node:crypto on native targets."
+            },
+            {
                 "specifier": "nona:internal/crypto-key-curves",
                 "aliases": [],
                 "visibility": "internal",
