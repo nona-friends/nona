@@ -1,5 +1,66 @@
 # Benchmarks
 
+## JSON number formatting (#733)
+
+Run `node bench/json-numbers.mjs --smoke --out work/json-number-smoke` after
+`npm run build` for a small, sequential tooling check. Full measurements require
+a GitHub-hosted Linux x64 runner; omit `--smoke`. The
+[hosted workflow](../.github/workflows/json-numbers.yml) runs the same protocol
+on issue-733 PR updates and retains raw samples, generated sources, binaries,
+build logs, source identity/patch and the Markdown report for 90 days. It also
+retains independent differential and Number conversion test evidence. The
+[retained hosted comparison](../docs/evidence/json-numbers-hosted-50647385262/README.md)
+now supplies the complete archive, verified SHA-256, source/dispatch provenance,
+all measurement rows and the 17-test passing summary for clean source
+`8be709bc907f3a6ecf9eee1ffb04bd597f2b71e0` (`smoke=false`). The diagnostic
+dispatch head differs from its explicitly pinned checkout; the retained
+workflow and checkout log establish which source was measured. This supersedes
+the earlier pending-hosted statements in the local smoke record.
+
+The equivalent baseline uses the same compiler source with
+`NONA_JSON_NUMBER_OUTPUT=managed`, restoring numeric temporary-string allocation
+and copying into the builder. `direct` is the default. This isolates output
+staging from algorithm changes, preserves integer dispatch and avoids depending
+on the unfinished #731 suite. Both variants use contiguous/adaptive buffers;
+this benchmark does not claim comparative segmented-buffer performance.
+
+Integer arrays, deterministic floating-point arrays and mixed numeric objects
+run through both UTF-16 `JSON.stringify` and UTF-8 `stringifyToBuffer`. Each
+production binary runs in seven fresh processes; report the median. The
+variants use matched inputs, with consecutive samples per mode and mode order
+reversed between sinks. This is not interleaved sampling; account for temporal
+drift when interpreting the results. Separate
+diagnostic binaries run once with `NONA_MEMORY_DIAGNOSTICS=1`, reset counters
+after input construction and snapshot immediately after serialization. Report
+managed allocations, temporary numeric strings, shortest-digit selections,
+selection/emission ticks converted using the host counter frequency, emitted
+bytes, numeric temporary/builder copy bytes, growth copies and final copies.
+Selection ends before trailing-zero stripping, reversed-digit extraction and
+notation layout. Timings include timer-call overhead; treat them as upper
+bounds rather than subtracting them from uninstrumented elapsed time. The
+integer control should have zero selections and zero numeric staging copies.
+JSON handles non-finite values before the formatter; ordinary Number semantics
+remain covered separately. A zero frequency means no timed formatter call.
+
+Both variants and sinks must agree on output length and digest. The fixtures
+share their generator with the 100,000-pattern differential test. Mixed objects
+include both neighbours of notation boundaries, safe-integer/subnormal edges
+and known tie cases. Smoke results are tooling evidence only; complete hosted
+results are required before making performance or bottleneck claims. The
+[full hosted report](../docs/evidence/json-numbers-hosted-50647385262/report.md)
+records all integer, float and mixed rows for both encodings, including
+allocation, selection/emission and copy columns. Float medians changed from
+22.367 to 15.994 ms (UTF-16) and 20.494 to 11.780 ms (UTF-8); mixed objects
+changed from 60.026 to 44.945 ms and 54.926 to 34.579 ms. Direct numeric
+temporary strings/copies are zero; integer controls retain zero selections
+and numeric staging copies. These are seven-sample, single-machine production
+medians with separate one-sample diagnostic costs, not evidence that selection
+is the remaining bottleneck. The complete archive is committed beyond its
+remote expiration. Production code is unchanged by evidence integration;
+fresh hosted execution is required if it changes. The coordinator must verify
+`enhancement`, milestone `v0.40.0`, and PR `full-ci`/`gc-stress`
+before relevant CI-triggering pushes, respecting the harness claim protocol.
+
 [`regexp-capture/`](regexp-capture/README.md) provides the opt-in hosted Linux x64
 capture-cost profile for #713: pinned baseline/candidate/Node comparisons, the
 unchanged log-scan loop, isolated diagnostic phases and native allocation counts.
@@ -376,6 +437,119 @@ Every program prints or produces something that is compared between runtimes (th
 
 Third-party code is not kept in the repository: `real/fetch.mjs` unpacks pinned npm packages into `real/vendor/`, `awfy/fetch.mjs` makes a sparse, shallow clone of [smarr/are-we-fast-yet](https://github.com/smarr/are-we-fast-yet) at a pinned commit into `awfy/vendor/` together with its `LICENSE.md` (MIT for the SOM-derived benchmarks, Sun's terms for Richards and DeltaBlue, Apache 2.0 for Havlak). The `game/` programs were written for this repository after the problem descriptions of the [Computer Language Benchmarks Game](https://benchmarksgame-team.pages.debian.net/benchmarksgame/) and are MIT like the rest of Nona; their outputs match the game's expected outputs for the sizes it publishes (n-body 1000, fannkuch-redux 7, spectral-norm 100, binary-trees 10, k-nucleotide and regex-redux on fasta 1000). N and INPUT come from the environment because Nona's `process.argv` has no script path.
 
+## Constructor capacity
+
+Use [constructor-capacity.mjs](constructor-capacity.mjs) for
+[#747](https://github.com/nona-friends/nona/issues/747). Run from the root on
+Linux x64 with GNU time or Windows x64 with CPython 3 on PATH as `python`.
+
+```sh
+npm run build
+node bench/real/fetch.mjs
+node bench/constructor-capacity.mjs --smoke
+node bench/constructor-capacity.mjs --paired --smoke
+node bench/constructor-capacity.mjs --paired # full comparison on hosted runners only
+```
+
+Use `--synthetic` to skip Acorn and the fetch step, or `--acorn` to run only
+the application. Each invocation prints a fresh directory under `bench/results`.
+Keep `report.json`, the emitted sources, binaries, raw streams and RSS files
+together. Compare clean builds at recorded commits with the same target,
+driver, pinned module, adaptive read cache and other layout options. Repeat
+both measurements if the shared shape layout changes.
+
+Set `NONA_CONSTRUCTOR_CAPACITY` to `current` (default) or `repeated` before
+invoking the runner. The report records the compiler policy and shape
+threshold under `constructorCapacity`. Leave `NONA_CONSTRUCTOR_SHAPE_LIMIT`
+unset for comparisons. See the [growth and metadata limits](../docs/object-model.md#experimental-constructor-capacity).
+In paired mode the driver sets the policy per build, records both options
+under `builds` and requires the complete matrix. It writes `comparison.md`
+and `comparison.json` alongside the raw report. Smoke uses one pair.
+
+Each case runs serially in a fresh process per build and trial. Synthetic
+cases retain 100,000 instances plus a 10,000-instance tail. The two widths
+are 4 and 24 named fields. Fixed-width and alternating sequences continue
+through the tail. The inherited case alternates on a derived class whose
+base constructor sets the first two fields. Single outliers occur at position
+1 or 100,000. The rare case widens every thousandth instance through 100,000.
+All three outlier cases end with a narrow tail. Each sequence starts cold,
+after eight narrow then eight wide allocations, and in the opposite warm-up
+order. The warm-up objects fall out of scope. A checksum reads every retained
+object's payload and last optional field after timing.
+
+Three builds separate the measurements. The driver clears `NONA_SHAPE_STATS`
+before every compilation so shape counters cannot accumulate across builds
+or affect timed binaries.
+
+- **Census.** With `NONA_MEMORY_DIAGNOSTICS=1`, mode 4 of
+  `__nonaMemoryDiagnostic` collects before and after the cohort. The report
+  keeps both snapshots, including counts by inline capacity and property
+  count, and the changes in scalar counters. Only reachable private-root
+  shaped instances and their current lists enter the managed storage total.
+  Literals, materialized dictionaries, the retaining array and field referents
+  are outside that total. Divide the change in object plus list bytes by the
+  change in live instances. These are actual allocator classes including
+  the 40-byte heap header and the 72-byte object or 8-byte list header.
+  Unused slots (16 bytes each) are already included. Allocation traffic
+  includes dead objects and replaced lists. Reallocations exclude initial
+  lists. Promotions count successor installations. Report process-wide
+  shape and current transition table requests separately, including roots
+  and literal shapes but excluding freed tables, key strings, instrumentation
+  prefixes and OS heap overhead. Include warm-up metadata from the absolute
+  snapshots when comparing total footprints.
+- **Cache.** Enable only `propertyCache.diagnostics`. Sum the existing
+  `reads` and `misses` exit counters across payload sites for the synthetic
+  program (including warm-up and the final liveness read) and across all
+  reported sites for Acorn. Keep this run free of census collections.
+- **Production.** Both diagnostics are off. Record seven fresh trials for
+  a single policy or twelve pairs in alternating order for a comparison.
+  Use medians of instances per second (including the loop and array push)
+  or parses per second, and whole-process peak resident bytes from GNU time
+  or the Windows peak working set. Report the individual samples as well.
+
+[Acorn 8.18.0](real/acorn.mjs) parses its own source. The census retains the
+first tree and measures it before enumeration can materialize properties.
+The change includes all other surviving constructor objects from that parse.
+Cache and production use the unmodified fixture. Node counts 32,757 nodes.
+Throughput covers the following ten parses and peak memory covers the entire
+process.
+
+### Unchanged-policy smoke baseline
+
+Measured 2026-12-20 UTC on Windows x64 10.0.26300, Ryzen 9 9950X3D, Node
+26.9.0, base `4fdcedcc` with this instrumentation. Smoke uses 1,000 plus
+100 instances, one production trial and one timed Acorn parse. The rare
+and wide-last sequences therefore coincide. These short timings verify the
+protocol only. Policy selection needs repeated hosted measurements.
+
+Cold results below give managed bytes per additional instance, total unused
+inline slots, retained list bytes, new shapes, payload misses out of 1,101
+reads, millions of instances per second and peak working set in MiB.
+
+| Case        | B/instance | Unused | List B | Shapes | Misses |  M/s |  MiB |
+| ----------- | ---------: | -----: | -----: | -----: | -----: | ---: | ---: |
+| Narrow      |     176.00 |      0 |      0 |      5 |      2 | 5.68 | 7.80 |
+| Wide        |     498.24 |      0 |   5824 |    525 |     22 | 2.41 | 7.73 |
+| Wide first  |     192.49 |   1099 |    560 |     30 |      3 | 5.26 | 7.36 |
+| Wide last   |     177.96 |    100 |    560 |     30 |      4 | 5.69 | 7.33 |
+| Rare        |     177.96 |    100 |    560 |     30 |      4 | 5.33 | 7.32 |
+| Alternating |     495.48 |  10810 |   5824 |    525 |     42 | 2.63 | 7.71 |
+| Inherited   |     495.48 |  10810 |   5824 |    525 |     42 | 1.98 | 7.78 |
+
+One cold outlier promoted the root from four to five slots. Its four list
+allocations totaled 1,152 bytes, with three replacements and 12 unused
+slots in the surviving list. Its 30 shapes cost 2,880 bytes. Either warm-up
+order left the fixed narrow cohort at 304 bytes per instance with eight
+unused slots each. The narrow-first order created four additional shapes
+during measurement and the wide-first order created zero.
+
+Acorn added 108,108 live shaped instances at 204.50 bytes each, 278,694
+unused inline slots, 672 list bytes (11 unused slots), 264 shapes (25,344
+bytes) and 1,032 transition table bytes. It allocated 158,673 instances and
+14 lists, replaced five lists and promoted nine roots. The cache run saw
+2,312,799 misses in 16,262,689 reads. Production measured 2.82 parses/s
+and 72.87 MiB peak working set.
+
 ## JSON memory attribution (#718, opt-in)
 
 The [focused acceptance record](../docs/issue-718-json-memory.md) identifies
@@ -389,6 +563,10 @@ opens the PR, both compiler revisions run **sequentially in one hosted job**.
 The before compiler is pinned to `ef9583026ca2e8d3a7711ebc92959e4f84ad934b`,
 with diagnostics compiled out of production. The after compiler is the exact PR
 head, using its production defaults. Both use the current measurement tooling.
+The runner accepts only the current diagnostic layout or the exact 29 fields
+in the [recorded baseline](../docs/evidence/json-buffers-step2-smoke.json),
+in order. Each pass sizes and decodes snapshots using that compiler's fields,
+so the baseline omits the eight newer number counters.
 
 ```
 # Hosted workflow: work/json-before is an independent checkout of the pinned SHA.
@@ -827,6 +1005,6 @@ bounded startup sampling is always labelled and cannot establish full-run surviv
 
 - `12_fs.mjs` writes to `/tmp` and fails on Windows.
 - `01_hello.js` is measured by the startup table (`report.mjs --suite startup`, hyperfine), not by `run.mjs`.
-- Peak RSS is only available on Linux, where it is read from `/usr/bin/time` (GNU time).
+- The main report reads peak RSS on Linux via `/usr/bin/time` (GNU time). The separate constructor capacity runner also records Windows peak working set.
 - Nona executables cannot run under valgrind (the frame prologue probes the pages of a large frame before moving RSP); `profile` uses QEMU for Nona and callgrind for Node.js.
 - Deno cannot import lodash's CommonJS `lodash.js` (no default export without a `"type"` in its package.json): the lodash rows have no Deno column.

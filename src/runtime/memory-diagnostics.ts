@@ -11,6 +11,10 @@ import { BuilderLayout as B } from "./string-builder.js";
 import { rootedFn } from "./root-scope.js";
 import { emitDiagnosticHeapSnapshot } from "./process-memory.js";
 import { emitViewCheck } from "./view-bounds.js";
+import {
+    constructorDiagnosticBytes,
+    emitConstructorDiagnostics,
+} from "./constructor-diagnostics.js";
 
 /** Private binary protocol for bench/json-memory.mjs. All values are uint64 bytes/counts.
  * Subsets (builder, final, strings) must never be added to their owning totals. */
@@ -44,6 +48,14 @@ export const memoryDiagnosticFields = [
     "unreachableRounded",
     "nativePrefixBytes",
     "peakPrefixBytes",
+    "numberSelections",
+    "numberSelectionTicks",
+    "numberEmissionTicks",
+    "numberEmittedBytes",
+    "numberTemporaryStrings",
+    "numberTemporaryCopied",
+    "numberBuilderCopied",
+    "numberClockFrequency",
 ] as const;
 const D = "rt.memdiag.";
 const saved = ["rax", "rcx", "rdx", "r8", "r9", "r10", "r11"] as const;
@@ -74,6 +86,7 @@ function maximum(a: Assembler, name: string, reg: "r10" | "r8") {
 }
 
 export function emitMemoryDiagnostics(b: RuntimeBuilder): void {
+    emitConstructorDiagnostics(b);
     emitDiagnosticHeapSnapshot(b);
     for (const name of [
         ...memoryDiagnosticFields,
@@ -81,8 +94,51 @@ export function emitMemoryDiagnostics(b: RuntimeBuilder): void {
         "saved",
         "savedCount",
         "savedLimit",
+        "numberStart",
     ])
         b.data(D + name, new Uint8Array(8), ".data");
+    // Selection/emission are allocation-free and cannot re-enter JavaScript.
+    // Preserve all volatile integer registers; no XMM value is live at these
+    // integer-only formatter boundaries. Timings include timer-call overhead.
+    b.fn(D + "numberBegin", 104, (a) => {
+        saved.forEach((r, i) => a.store(slot(40 + i * 8), r));
+        a.lea("rcx", { rip: D + "numberStart" });
+        a.callImport("QueryPerformanceCounter");
+        saved.forEach((r, i) => a.load(r, slot(40 + i * 8)));
+    });
+    for (const phase of ["Selection", "Emission"]) {
+        b.fn(D + "number" + phase + "End", 120, (a) => {
+            saved.forEach((r, i) => a.store(slot(40 + i * 8), r));
+            a.lea("rcx", slot(96));
+            a.callImport("QueryPerformanceCounter");
+            a.load("r10", slot(96));
+            a.load("r11", { rip: D + "numberStart" });
+            a.sub("r10", "r11");
+            add(a, "number" + phase + "Ticks", "r10");
+            if (phase === "Selection") {
+                a.mov("r10", 1);
+                add(a, "numberSelections", "r10");
+            }
+            a.lea("rcx", { rip: D + "numberClockFrequency" });
+            a.callImport("QueryPerformanceFrequency");
+            saved.forEach((r, i) => a.load(r, slot(40 + i * 8)));
+        });
+    }
+    preserving(b, "numberEmitted", (a) => {
+        a.mov("r10", "r15");
+        add(a, "numberEmittedBytes", "r10");
+    });
+    preserving(b, "numberTemporary", (a) => {
+        a.mov("r10", "r13");
+        a.shl("r10", 1);
+        add(a, "numberTemporaryCopied", "r10");
+        a.mov("r10", 1);
+        add(a, "numberTemporaryStrings", "r10");
+    });
+    preserving(b, "numberBuilderCopy", (a) => {
+        // R8 = output bytes copied from a managed numeric string.
+        add(a, "numberBuilderCopied", "r8");
+    });
     preserving(b, "event", (a) => {
         a.load("r10", { rip: "rt.liveBytes" });
         a.store({ rip: D + "managedAccounted" }, "r10");
@@ -186,10 +242,21 @@ export function emitMemoryDiagnostics(b: RuntimeBuilder): void {
         maximum(a, "builderFinalOverlapPeak", "r10");
         a.call(D + "event");
     });
-    // Save marks before the collector's ordinary deduplicating traversal. Only
-    // the private mark-only entry enables this. Restored before returning to JS.
+    // The first-mark hook counts constructor survivors during a full collection
+    // or saves marks for restoration during a reversible JSON traversal.
     preserving(b, "remember", (a) => {
         const done = a.unique("inactive");
+        const ordinary = a.unique("ordinary");
+        a.load("r10", { rip: D + "constructorOutput" });
+        a.test("r10", "r10");
+        a.jcc("e", ordinary);
+        a.load("r10", { base: "rax", disp: H.kind });
+        a.cmp("r10", HeapKind.object);
+        a.jcc("ne", done);
+        a.lea("rcx", { base: "rax", disp: H.size });
+        a.call(D + "liveInstance");
+        a.jmp(done);
+        a.label(ordinary);
         a.load("r10", { rip: D + "census" });
         a.test("r10", "r10");
         a.jcc("e", done);
@@ -251,7 +318,8 @@ export function emitMemoryDiagnostics(b: RuntimeBuilder): void {
         a.label(done);
     });
     // (Uint32Array output, mode, root). Modes: 0 snapshot; 1 reset phase
-    // counters; 2 reversible JSON graph census; 3 full collection (separate pass).
+    // counters; 2 reversible JSON graph census; 3 full collection (separate pass);
+    // 4 constructor census with its own output layout and cumulative counters.
     rootedFn(
         b,
         D + "snapshot.code",
@@ -282,6 +350,7 @@ export function emitMemoryDiagnostics(b: RuntimeBuilder): void {
             a.load("r10", { base: "rax", disp: T.byteLength });
             a.cmp("r10", memoryDiagnosticFields.length * 8);
             failIf(a, "b", "rt.throwRangeError");
+            a.store(slot(104), "r10");
             a.load("r10", { base: "rax", disp: T.byteOffset });
             a.load("rax", { base: "rax", disp: T.buffer });
             a.load("rax", { base: "rax", disp: AB.bytes });
@@ -289,9 +358,20 @@ export function emitMemoryDiagnostics(b: RuntimeBuilder): void {
             a.store(slot(48), "rax");
             a.movsd("xmm0", { base: "r8", disp: 24 });
             a.cvttsd2si("rax", "xmm0");
-            const census = a.unique("census"),
+            const finished = a.unique("finished"),
+                other = a.unique("other"),
+                census = a.unique("census"),
                 collect = a.unique("collect"),
                 output = a.unique("output");
+            a.cmp("rax", 4);
+            a.jcc("ne", other);
+            a.load("rcx", slot(104));
+            a.cmp("rcx", constructorDiagnosticBytes);
+            failIf(a, "b", "rt.throwRangeError");
+            a.load("rcx", slot(48));
+            a.call(D + "constructors");
+            a.jmp(finished);
+            a.label(other);
             a.cmp("rax", 2);
             a.jcc("e", census);
             a.cmp("rax", 3);
@@ -310,6 +390,14 @@ export function emitMemoryDiagnostics(b: RuntimeBuilder): void {
                 "finalCopied",
                 "accountedPeak",
                 "mappedPeak",
+                "numberSelections",
+                "numberSelectionTicks",
+                "numberEmissionTicks",
+                "numberEmittedBytes",
+                "numberTemporaryStrings",
+                "numberTemporaryCopied",
+                "numberBuilderCopied",
+                "numberClockFrequency",
             ])
                 a.store({ rip: D + name }, "r10");
             a.jmp(output);
@@ -409,6 +497,7 @@ export function emitMemoryDiagnostics(b: RuntimeBuilder): void {
                 a.load("rax", { rip: D + name });
                 a.store({ base: "rcx", disp: i * 8 }, "rax");
             }
+            a.label(finished);
         },
     );
 }
