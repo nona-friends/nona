@@ -103,17 +103,31 @@ build. Caches never cross revision, compiler host, workload or repetition.
 Bootstrap, oracle and execution caches are separate. The controlled environment
 removes inherited profiling, cache-disable flags and `NODE_OPTIONS`.
 
-Every attempt records actual before/after cache inventories and population;
-`retained` alone is not proof of a hit. After each successful retained build,
-a separate bounded `strace -f -yy -s 0 -e trace=openat,read,close` probe runs the
-same binary, entry and flags with a separate output. Positive reads from that
-pair's `.bin` cache files are listed in `cacheAudit.cacheReadFiles`; EOF,
-failed reads and other cache namespaces do not count. The probe has its own raw
-trace and supervisor receipt, and checks that cache contents stayed unchanged.
-`acceptedHits: null` explicitly records that successful decoding/acceptance
-cannot be observed through syscalls alone. Never infer accepted hits or an
-optimization from populated caches. The probe is excluded from all speed and RSS
-samples; it executes an unmodified compiler but incurs tracing overhead.
+Every attempt records before/after cache inventories and population. In both
+matched comparisons and release reports, every retained sample must start with
+`cachePopulatedBefore: true` and at least one nonempty `.bin` file. A temporary
+file, zero-byte entry or cache first populated by the retained build cannot
+qualify that sample. The raw attempt remains available for inspection.
+
+Only matched comparisons run a separate bounded
+`strace -f -yy -s 0 -e trace=openat,read,close` probe after each successful
+retained build. It uses the same binary, entry and flags with a separate output.
+`cacheAudit.cacheReadFiles` lists positive reads from that pair's `.bin` files.
+EOF, failed reads and other cache namespaces do not count. A missing trace
+yields `null` and a trace without qualifying reads yields `[]`. Both fail the
+audit. The probe must succeed, leave the cache unchanged and read at least one
+nonempty entry with the same path, size and SHA-256 before and after the timed
+build. This excludes files created or replaced with different contents during
+that build. A failed audit sets `completion.ok` to false and withholds comparison
+medians and ratios even when all planned attempts were recorded. The raw report
+shows cache evidence separately from the build and output validation result.
+
+The probe has its own trace and supervisor receipt outside the timed and RSS
+samples. It establishes reads by the probe alone. It cannot show whether the
+timed build read those files or whether either invocation decoded and accepted
+the cached data. `acceptedHits: null` records this limitation. Release, diagnostic
+and historical runs have no such syscall audit. Historical retained-empty
+attempts and censored timeouts keep their original classifications.
 
 Compilation and executable execution have separate elapsed/peak-RSS receipts.
 The existing Linux supervisor enforces deadlines, drains/reaps descendants and
@@ -163,16 +177,20 @@ runner rechecks these receipts after measurement. The release plan uses the five
 pinned workloads above, both compiler hosts, three repetitions and isolated
 empty/retained cache pairs: **60 timed builds**, with a 300 s per-build deadline.
 Oracles and executable checks run separately at `SCALE=1`. These builds use no
-profiling. Retained-cache labels describe inventory reuse, not proven cache hits;
-the separate syscall probes remain specific to matched-revision comparisons.
+profiling. The release report checks the starting inventory of every retained
+build. Read evidence and accepted hit counts are unavailable. A retained time
+alone cannot establish a cache speedup.
 
 `compiler.json`/`compiler.md` join the runtime report suites without contributing
 to runtime speed ratios. `compiler-raw/release.json` retains source revision,
 compiler/input hashes, build medians, maximum compiler peak RSS across repetitions
 in KiB (the largest individual process high-water mark from `wait4`, not
-simultaneous process-tree RSS), cold/warm separation, strict cold native targets (<0.5/<5/<5 s), target
-status and measured-time/target ratios. A missed target is a valid measurement;
-incomplete or incorrect builds fail report completeness. The raw directory also
+simultaneous process-tree RSS), empty/retained separation, strict cold native
+targets (<0.5/<5/<5 s), target status and measured-time/target ratios. A missed
+target is a valid measurement. Each row needs all three planned samples for its
+own compiler, workload and cache state. Missing samples, failed builds or
+executions, invalid measurements or insufficient retained data invalidate the
+row and withhold the release summary. The raw directory also
 retains every command, environment, cache inventory, executable hash and process
 receipt. Machine/tool versions and bootstrap logs are retained alongside it by
 [release-benchmark.yml](../.github/workflows/release-benchmark.yml). This workflow
@@ -191,6 +209,8 @@ with Node, stage 1 and stage 2: two independent empty/retained pairs per host.
 All twelve outputs per graph must be byte-identical and execute with the expected
 stdout, empty stderr and exit zero. This covers CommonJS cycles/shared modules and
 ES module exports/live-binding cycles/JSON attributes from the pinned graph plan.
+The verifier imports `bench/compiler/fixture.mjs` directly. Changes to that file
+select the self-hosting PR route, which still requires `full-ci`.
 
 Only after all CLI, regression, relocation and graph checks succeed does the
 verifier write `work/selfhost-cli/verification.json`: source revision, target,

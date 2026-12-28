@@ -32,6 +32,7 @@ import {
     validateWorkload,
     summarizeComparison,
     hasCompilerMeasurements,
+    hasComparisonCacheEvidence,
     renderComparison,
     renderProfile,
     diagnosticPairs,
@@ -175,12 +176,16 @@ export function comparisonForPublication(attempts, config, completion) {
         completion?.inputsVerified !== true ||
         completion.complete !== true ||
         completion.ok !== true ||
+        !Array.isArray(attempts) ||
+        attempts.length === 0 ||
         completion.planned !== attempts.length ||
         completion.recorded !== attempts.length ||
-        !attempts.every(hasCompilerMeasurements)
+        !attempts.every(hasCompilerMeasurements) ||
+        !attempts.every(hasComparisonCacheEvidence)
     )
         return null;
-    return summarizeComparison(attempts, config);
+    const summary = summarizeComparison(attempts, config);
+    return summary.determinism.ok ? summary : null;
 }
 
 function inputIdentities(config) {
@@ -193,6 +198,12 @@ function inputIdentities(config) {
 }
 
 export function cacheReadEvidence(trace, cache) {
+    if (trace == null)
+        return {
+            cacheReadFiles: null,
+            acceptedHits: null,
+            meaning: "No syscall trace available for the untimed probe",
+        };
     const files = new Set();
     for (const line of trace.split("\n")) {
         const match = line.match(/\bread\(\d+<([^>]+)>.*\)\s+=\s+([0-9]+)\s*$/);
@@ -368,7 +379,7 @@ export async function runSuite(config, outputDirectory) {
         };
     };
     const report = (comparison = null, release = null) =>
-        renderReport(attempts) +
+        renderReport(attempts, config) +
         renderDeterminism(summarizeDeterminism(attempts, config)) +
         (config.release ? renderRelease(release) : "") +
         (config.comparison ? renderComparison(comparison) : "") +
@@ -575,15 +586,21 @@ export async function runSuite(config, outputDirectory) {
                 timeoutSeconds: attempt.timeoutSeconds,
             });
             record.cacheAudit = {
-                ...cacheReadEvidence(readFileSync(auditTrace, "utf8"), cache),
+                ...cacheReadEvidence(
+                    existsSync(auditTrace)
+                        ? readFileSync(auditTrace, "utf8")
+                        : null,
+                    cache,
+                ),
                 successful: successful(probe),
                 receipt: join(auditDir, "result.json"),
                 cacheUnchanged:
-                    (existsSync(cache) ? hashTree(cache).sha256 : undefined) ===
-                    record.cacheAfter.sha256,
+                    existsSync(cache) &&
+                    hashTree(cache).sha256 === record.cacheAfter.sha256,
             };
             save(join(directory, "attempt.json"), record);
             save(join(out, "attempts.json"), attempts);
+            writeFileSync(join(out, "report.md"), report());
             if (shouldStop(probe)) break;
         }
     }
@@ -615,13 +632,7 @@ export async function runSuite(config, outputDirectory) {
         (!diagnostics || diagnostics.every((p) => p.valid)) &&
         (!(config.comparison || config.release) ||
             attempts.every(hasCompilerMeasurements)) &&
-        (!config.comparison ||
-            attempts.every(
-                (a) =>
-                    a.cacheState !== "retained" ||
-                    !successful(a) ||
-                    (a.cacheAudit?.successful && a.cacheAudit?.cacheUnchanged),
-            ));
+        (!config.comparison || attempts.every(hasComparisonCacheEvidence));
     const observed = observation();
     const evidenceOk = observed
         ? complete &&

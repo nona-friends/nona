@@ -86,7 +86,7 @@ export function summarizeDeterminism(attempts, config) {
             });
         }
     return {
-        scope: "Uninstrumented executable bytes within each revision across hosts, repetitions and cold/warm caches; never across revisions",
+        scope: "Uninstrumented executable bytes within each revision across hosts, repetitions and empty/retained cache attempts, never across revisions",
         ok: groups.length > 0 && groups.every((g) => g.valid),
         groups,
     };
@@ -109,9 +109,51 @@ export function renderDeterminism(summary) {
 // Each build and its executed program need their own usable receipts.
 export function hasCompilerMeasurements(attempt) {
     const positive = (n) => Number.isFinite(n) && n > 0;
-    return [attempt, attempt.execution].every(
+    return [attempt, attempt?.execution].every(
         (sample) =>
-            positive(sample?.elapsedSeconds) && positive(sample?.peakRssKiB),
+            successful(sample) &&
+            positive(sample.elapsedSeconds) &&
+            positive(sample.peakRssKiB),
+    );
+}
+
+// A retained directory may contain only temporary files or empty entries.
+function retainedEntries(attempt) {
+    const files = attempt.cacheBefore?.files;
+    if (attempt.cachePopulatedBefore !== true || !Array.isArray(files))
+        return [];
+    return files.filter(
+        (file) =>
+            typeof file?.path === "string" &&
+            file.path.endsWith(".bin") &&
+            Number.isSafeInteger(file.bytes) &&
+            file.bytes > 0,
+    );
+}
+
+export function hasComparisonCacheEvidence(attempt) {
+    if (attempt.cacheState === "empty") return true;
+    const audit = attempt.cacheAudit;
+    const after = attempt.cacheAfter?.files;
+    // The later probe could read a file created or replaced by the timed
+    // build. Match at least one read to the same entry in both inventories.
+    return (
+        attempt.cacheState === "retained" &&
+        audit?.successful === true &&
+        audit.cacheUnchanged === true &&
+        Array.isArray(audit.cacheReadFiles) &&
+        Array.isArray(after) &&
+        retainedEntries(attempt).some(
+            (entry) =>
+                audit.cacheReadFiles.includes(entry.path) &&
+                /^[0-9a-f]{64}$/.test(entry.sha256) &&
+                after.some(
+                    (file) =>
+                        file?.path === entry.path &&
+                        file.bytes === entry.bytes &&
+                        file.sha256 === entry.sha256,
+                ),
+        )
     );
 }
 
@@ -127,12 +169,18 @@ export function summarizeRelease(attempts, config, identities) {
                         a.cacheState === cacheState,
                 );
                 const valid =
+                    samples.length > 0 &&
+                    samples.length === config.repetitions &&
                     determinism.groups.some(
                         (g) =>
                             g.revision === compiler.revision &&
                             g.caseName === input.name &&
+                            g.compilers.includes(compiler.name) &&
                             g.valid,
-                    ) && samples.every(hasCompilerMeasurements);
+                    ) &&
+                    samples.every(hasCompilerMeasurements) &&
+                    (cacheState === "empty" ||
+                        samples.every((a) => retainedEntries(a).length > 0));
                 const times = samples
                     .map((a) => a.elapsedSeconds)
                     .sort((a, b) => a - b);
@@ -193,7 +241,7 @@ export function renderRelease(summary) {
             (r) =>
                 `| ${r.caseName} | ${r.host} | ${r.cacheState} | ${r.buildMedianSeconds?.toFixed(3) ?? "—"} | ${r.peakRssKiB ?? "—"} | ${r.targetSeconds === null ? "—" : `${r.targetSeconds} (${r.targetMet === null ? "unassessed" : r.targetMet ? "met" : "missed"})`} | ${r.targetRatio?.toFixed(3) ?? "—"} |`,
         ),
-        "\nEmpty/retained refer to isolated compiler caches; filesystem caches are uncontrolled. Peak RSS is the maximum individual build process high-water mark (wait4) across repetitions, not simultaneous tree RSS or executable RSS. Targets apply to the new pinned inputs, not the unidentified original applications. Compiler/input hashes, commands and raw samples remain in compiler-raw/.\n",
+        "\nEach retained build started with a nonempty .bin cache entry. Release runs do not audit reads or establish cache hits. Filesystem caches are uncontrolled. Peak RSS is the maximum individual build process high-water mark (wait4) across repetitions, not simultaneous tree RSS or executable RSS. Targets apply to the new pinned inputs, not the unidentified original applications. Compiler/input hashes, commands and raw samples remain in compiler-raw/.\n",
     ].join("\n");
 }
 
@@ -244,12 +292,13 @@ export function summarizeComparison(attempts, config) {
                             a.cacheState === cacheState,
                     );
                     const valid =
+                        samples.length > 0 &&
                         samples.length === config.repetitions &&
                         samples.every(
                             (a) =>
-                                successful(a) &&
                                 a.validated &&
-                                hasCompilerMeasurements(a),
+                                hasCompilerMeasurements(a) &&
+                                hasComparisonCacheEvidence(a),
                         ) &&
                         determinism.groups.some(
                             (g) =>
@@ -344,7 +393,7 @@ export function renderComparison(summary) {
             `| ${r.caseName} | ${r.host} | ${r.cacheState} | ${number(r.baseline.buildMedianSeconds)} | ${number(r.candidate.buildMedianSeconds)} | ${number(r.candidateOverBaseline)} | ${number(r.candidate.executionMedianSeconds)} | ${r.candidate.peakRssKiB ?? "—"} | ${r.targetSeconds === null ? "—" : `${r.targetSeconds} (${r.targetMet === null ? "unassessed" : r.targetMet ? "met" : "missed"})`} |`,
         );
     lines.push(
-        "\nOnly complete, semantically validated groups have medians or ratios. Targets apply to these new workloads, not the unknown original applications. Raw comparison.json retains baseline and candidate execution times, RSS, cache population and separate untimed cache-read audits. File reads establish observed cache use, not successful cache decoding; accepted cache hits are unavailable without compiler instrumentation.\n",
+        "\nOnly complete, semantically validated groups have medians or ratios. Targets apply to these new workloads, not the unknown original applications. Raw comparison.json retains baseline and candidate execution times, RSS, cache population and read evidence. Retained medians require a separate untimed probe to read a nonempty .bin entry present before and after each build. These reads cannot establish a read by the timed build or an accepted cache hit.\n",
     );
     return lines.join("\n");
 }
@@ -931,12 +980,26 @@ export function renderDiagnostics(rows) {
     ].join("\n");
 }
 
-export function renderReport(attempts) {
+export function renderReport(attempts, config = {}) {
     const rows = [
         "| Compiler | Case | Budget, s | Cache | Attempt | Elapsed, s | Peak RSS, KiB | Outcome |",
         "| --- | --- | ---: | --- | ---: | ---: | ---: | --- |",
     ];
     for (const a of attempts) {
+        let cache = a.cacheState;
+        if (cache === "retained") {
+            if (!a.cachePopulatedBefore) cache += " (empty)";
+            else if (
+                (config.comparison || config.release) &&
+                !retainedEntries(a).length
+            )
+                cache += " (no cache data)";
+            else if (config.comparison && successful(a)) {
+                if (!a.cacheAudit) cache += " (audit unavailable)";
+                else if (!hasComparisonCacheEvidence(a))
+                    cache += " (audit failed)";
+            }
+        }
         const time =
             Number.isFinite(a.elapsedSeconds) && a.elapsedSeconds > 0
                 ? a.elapsedSeconds.toFixed(3)
@@ -946,7 +1009,7 @@ export function renderReport(attempts) {
                 ? a.peakRssKiB
                 : "—";
         rows.push(
-            `| ${a.compiler} | ${a.caseName} | ${a.timeoutSeconds} | ${a.cacheState}${a.cacheState === "retained" && !a.cachePopulatedBefore ? " (empty)" : ""} | ${a.repetition} | ${time} | ${rss} | ${a.timedOut ? "timeout (censored)" : !successful(a) ? `failure ${a.status ?? a.signal ?? a.error}` : time === "—" || rss === "—" ? "invalid measurement" : a.validated ? "verified" : "unverified output"} |`,
+            `| ${a.compiler} | ${a.caseName} | ${a.timeoutSeconds} | ${cache} | ${a.repetition} | ${time} | ${rss} | ${a.timedOut ? "timeout (censored)" : !successful(a) ? `failure ${a.status ?? a.signal ?? a.error}` : time === "—" || rss === "—" ? "invalid measurement" : a.validated ? "verified" : "unverified output"} |`,
         );
     }
     return (

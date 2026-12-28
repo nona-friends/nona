@@ -354,13 +354,33 @@ test("comparison pairs isolate all revisions and hosts; cache receipts distingui
     assert.deepEqual(observed.cacheReadFiles, ["a.bin"]);
     assert.equal(observed.acceptedHits, null);
     assert.deepEqual(cacheReadEvidence("", "/cache/pair").cacheReadFiles, []);
+    assert.equal(cacheReadEvidence(null, "/cache/pair").cacheReadFiles, null);
 });
+
+const populatedCache = {
+    sha256: "c".repeat(64),
+    files: [{ path: "base.bin", bytes: 42, sha256: "d".repeat(64) }],
+};
+const retainedCache = {
+    cachePopulatedBefore: true,
+    cacheBefore: populatedCache,
+    cacheAfter: populatedCache,
+};
+const auditedCache = {
+    ...retainedCache,
+    cacheAudit: {
+        successful: true,
+        cacheUnchanged: true,
+        cacheReadFiles: ["base.bin"],
+        acceptedHits: null,
+    },
+};
 
 test("comparison reporting separates build and execution times and rejects partial or invalid speed ratios", async () => {
     const { summarizeComparison, renderComparison } =
         await moduleAt("report.mjs");
     const config = {
-        comparison: { baseline: "a", candidate: "b" },
+        comparison: { baseline: "a", candidate: "b", cacheAudit: true },
         provenance: { scope: "new workloads" },
         cases: [{ name: "hello", targetSeconds: 0.5 }],
         repetitions: 3,
@@ -376,6 +396,7 @@ test("comparison reporting separates build and execution times and rejects parti
                 compiler: role + "-native",
                 caseName: "hello",
                 cacheState,
+                ...(cacheState === "retained" ? auditedCache : {}),
                 timeoutSeconds: 300,
                 outputSha256: (role === "baseline" ? "a" : "b").repeat(64),
                 repetition,
@@ -384,7 +405,7 @@ test("comparison reporting separates build and execution times and rejects parti
                 elapsedSeconds:
                     role === "baseline" ? repetition : repetition / 2,
                 peakRssKiB: 100,
-                execution: { elapsedSeconds: 9, peakRssKiB: 80 },
+                execution: { status: 0, elapsedSeconds: 9, peakRssKiB: 80 },
             })),
         ),
     );
@@ -397,6 +418,7 @@ test("comparison reporting separates build and execution times and rejects parti
     assert.equal(row.targetSeconds, 0.5);
     assert.equal(row.targetMet, false);
     assert.match(renderComparison(summary), /Baseline: a; candidate: b/);
+    assert.match(renderComparison(summary), /untimed probe/);
     const { comparisonForPublication } = await moduleAt("run.mjs");
     const receipt = {
         complete: true,
@@ -461,6 +483,46 @@ test("comparison reporting separates build and execution times and rejects parti
     }
 });
 
+test("raw reports distinguish retained cache evidence from build and execution outcomes", async () => {
+    const { renderReport } = await moduleAt("report.mjs");
+    const { attempts, config } = await comparisonSamples();
+    const { cacheAudit, ...sample } = attempts.at(-1);
+    assert.match(
+        renderReport([sample], config),
+        /retained \(audit unavailable\)/,
+    );
+    const noReads = {
+        ...sample,
+        cacheAudit: { ...cacheAudit, cacheReadFiles: [] },
+    };
+    assert.match(
+        renderReport([noReads], config),
+        /retained \(audit failed\).*verified/,
+    );
+    const noEntry = {
+        ...sample,
+        cacheBefore: { files: [{ path: "base.bin", bytes: 0 }] },
+        status: 7,
+        validated: false,
+    };
+    assert.match(
+        renderReport([noEntry], { release: {} }),
+        /retained \(no cache data\).*failure 7/,
+    );
+    const censored = {
+        ...sample,
+        cachePopulatedBefore: false,
+        cacheBefore: { files: [] },
+        timedOut: true,
+        status: null,
+        validated: false,
+    };
+    assert.match(
+        renderReport([censored], { observation: {} }),
+        /retained \(empty\).*timeout \(censored\)/,
+    );
+});
+
 test("incremental reports retain malformed measurement rows without inventing times", async () => {
     const { renderReport } = await moduleAt("report.mjs");
     const sample = {
@@ -486,10 +548,8 @@ test("incremental reports retain malformed measurement rows without inventing ti
     );
 });
 
-test("deterministic output checks reject host, repetition and cache drift within revisions only", async () => {
+async function comparisonSamples() {
     const { planAttempts } = await moduleAt("run.mjs");
-    const { summarizeDeterminism, summarizeComparison, renderDeterminism } =
-        await moduleAt("report.mjs");
     const compilers = ["baseline", "candidate"].flatMap((role) =>
         ["source", "native"].map((host) => ({
             name: `${role}-${host}`,
@@ -501,16 +561,17 @@ test("deterministic output checks reject host, repetition and cache drift within
         cases: [{ name: "hello" }],
         budgets: [300],
         repetitions: 3,
-        comparison: { baseline: "a", candidate: "b" },
+        comparison: { baseline: "a", candidate: "b", cacheAudit: true },
         provenance: { scope: "test" },
     };
     const attempts = planAttempts(
-        compilers.map((c: any) => c.name),
+        compilers.map((c) => c.name),
         ["hello"],
         [300],
         3,
     ).map((a: any) => ({
         ...a,
+        ...(a.cacheState === "retained" ? auditedCache : {}),
         status: 0,
         validated: true,
         outputSha256: (a.compiler.startsWith("baseline") ? "a" : "b").repeat(
@@ -518,8 +579,70 @@ test("deterministic output checks reject host, repetition and cache drift within
         ),
         elapsedSeconds: 1,
         peakRssKiB: 100,
-        execution: { elapsedSeconds: 1, peakRssKiB: 80 },
+        execution: { status: 0, elapsedSeconds: 1, peakRssKiB: 80 },
     }));
+    return { attempts, config };
+}
+
+test("retained comparisons require reads of populated cache entries in every untimed probe", async () => {
+    const { comparisonForPublication } = await moduleAt("run.mjs");
+    const { summarizeComparison } = await moduleAt("report.mjs");
+    const { attempts, config } = await comparisonSamples();
+    const publish = (samples: any[]) =>
+        comparisonForPublication(samples, config, {
+            complete: true,
+            ok: true,
+            inputsVerified: true,
+            recorded: samples.length,
+            planned: samples.length,
+        });
+    assert.ok(
+        publish(attempts).rows.every((r: any) => r.candidateOverBaseline === 1),
+    );
+    const audit = auditedCache.cacheAudit;
+    for (const change of [
+        { cacheAfter: undefined },
+        { cacheAfter: { files: [] } },
+        {
+            cacheAfter: {
+                files: [{ ...populatedCache.files[0], sha256: "e".repeat(64) }],
+            },
+        },
+        ...[[], undefined, "base.bin", [""], ["other.bin"]].map(
+            (cacheReadFiles) => ({ cacheAudit: { ...audit, cacheReadFiles } }),
+        ),
+        { cachePopulatedBefore: false },
+        { cachePopulatedBefore: undefined },
+        { cacheBefore: undefined },
+        { cacheBefore: { files: [] } },
+        { cacheBefore: { files: [{ path: "base.bin", bytes: 0 }] } },
+        { cacheAudit: undefined },
+        { cacheAudit: { ...audit, successful: false } },
+        { cacheAudit: { ...audit, cacheUnchanged: false } },
+    ]) {
+        const bad = [...attempts];
+        bad[bad.length - 1] = { ...bad.at(-1), ...change };
+        const row = summarizeComparison(bad, config).rows.find(
+            (r: any) => r.cacheState === "retained" && r.host === "native",
+        );
+        assert.equal(row.candidate.valid, false);
+        assert.equal(row.candidate.buildMedianSeconds, null);
+        assert.equal(row.candidate.executionMedianSeconds, null);
+        assert.equal(row.candidate.nativeOverSourceBuildMedian, null);
+        assert.equal(row.candidateOverBaseline, null);
+        assert.equal(publish(bad), null);
+    }
+    assert.equal(publish([]), null);
+    assert.equal(
+        publish(attempts.filter((a: any) => a.cacheState === "empty")),
+        null,
+    );
+});
+
+test("deterministic output checks reject host, repetition and cache drift within revisions only", async () => {
+    const { summarizeDeterminism, summarizeComparison, renderDeterminism } =
+        await moduleAt("report.mjs");
+    const { attempts, config } = await comparisonSamples();
     const summarize = (samples: any[]) => summarizeDeterminism(samples, config);
     assert.equal(summarize(attempts).ok, true);
     assert.equal(summarize(attempts).groups.length, 2);
@@ -629,9 +752,8 @@ test(
     },
 );
 
-test("release compiler reporting retains provenance, RSS, cache separation and strict cold target progress", async () => {
+async function releaseSamples() {
     const { planAttempts } = await moduleAt("run.mjs");
-    const { summarizeRelease, renderRelease } = await moduleAt("report.mjs");
     const compilers = ["source", "native"].map((host) => ({
         name: `candidate-${host}`,
         host,
@@ -659,6 +781,7 @@ test("release compiler reporting retains provenance, RSS, cache separation and s
         3,
     ).map((a: any) => ({
         ...a,
+        ...(a.cacheState === "retained" ? retainedCache : {}),
         status: 0,
         validated: true,
         outputSha256: "a".repeat(64),
@@ -671,12 +794,18 @@ test("release compiler reporting retains provenance, RSS, cache separation and s
                     ? 4
                     : 6,
         peakRssKiB: a.repetition * 100,
-        execution: { peakRssKiB: 40, elapsedSeconds: 0.001 },
+        execution: { status: 0, peakRssKiB: 40, elapsedSeconds: 0.001 },
     }));
     const identities = {
         compilerHashes: { test: "compiler" },
         inputHashes: { test: "input" },
     };
+    return { attempts, config, identities };
+}
+
+test("release compiler reporting retains provenance, RSS, cache separation and strict cold target progress", async () => {
+    const { summarizeRelease, renderRelease } = await moduleAt("report.mjs");
+    const { attempts, config, identities } = await releaseSamples();
     const report = summarizeRelease(attempts, config, identities);
     assert.equal(report.ok, true);
     assert.equal(attempts.length, 60);
@@ -705,10 +834,15 @@ test("release compiler reporting retains provenance, RSS, cache separation and s
         true,
     );
     assert.match(renderRelease(report), /unidentified original applications/);
+    assert.match(renderRelease(report), /do not audit reads/);
     assert.match(renderRelease(null), /targets withheld/i);
     assert.doesNotMatch(renderRelease(null), /\bmet\b|\bmissed\b/);
     for (const bad of [
+        [],
         attempts.slice(1),
+        [...attempts.slice(1), attempts[1]],
+        attempts.map((a: any) => ({ ...a, timedOut: true })),
+        attempts.map((a: any) => ({ ...a, validated: false })),
         attempts.map((a: any) => ({ ...a, peakRssKiB: 0 })),
         attempts.map((a: any) => ({ ...a, elapsedSeconds: NaN })),
         attempts.map((a: any) => ({ ...a, execution: undefined })),
@@ -724,6 +858,51 @@ test("release compiler reporting retains provenance, RSS, cache separation and s
         const invalid = summarizeRelease(bad, config, identities);
         assert.equal(invalid.ok, false);
         assert.match(renderRelease(invalid), /targets withheld/i);
+    }
+});
+
+test("release rows require populated retained caches without comparison probes", async () => {
+    const { summarizeRelease, renderRelease } = await moduleAt("report.mjs");
+    const { attempts, config, identities } = await releaseSamples();
+    for (const change of [
+        { cachePopulatedBefore: false },
+        { cachePopulatedBefore: undefined },
+        { cacheBefore: undefined },
+        { cacheBefore: { files: [] } },
+        { cacheBefore: { files: [{ path: "base.bin", bytes: 0 }] } },
+        { cacheBefore: { files: [{ path: "leftover.tmp", bytes: 42 }] } },
+        { execution: { ...attempts[1].execution, status: 1 } },
+    ]) {
+        const bad = [...attempts];
+        bad[1] = { ...bad[1], ...change };
+        const report = summarizeRelease(bad, config, identities);
+        assert.equal(report.ok, false);
+        assert.equal(report.rows[1].valid, false);
+        assert.equal(report.rows[1].buildMedianSeconds, null);
+        assert.equal(report.rows[1].peakRssKiB, null);
+        assert.match(renderRelease(report), /targets withheld/i);
+    }
+});
+
+test("release rows cannot borrow a valid revision group for empty or incomplete samples", async () => {
+    const { summarizeRelease } = await moduleAt("report.mjs");
+    const { attempts, config, identities } = await releaseSamples();
+    const extra = { ...config.compilers[0], name: "profile", profile: true };
+    for (const count of [0, 1]) {
+        const report = summarizeRelease(
+            [
+                ...attempts,
+                ...attempts.slice(0, count).map((a: any) => ({
+                    ...a,
+                    compiler: extra.name,
+                })),
+            ],
+            { ...config, compilers: [...config.compilers, extra] },
+            identities,
+        );
+        assert.equal(report.ok, false);
+        assert.equal(report.rows[4].buildMedianSeconds, null);
+        assert.equal(report.rows[4].peakRssKiB, null);
     }
 });
 
