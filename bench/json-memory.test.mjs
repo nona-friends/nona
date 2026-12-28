@@ -4,7 +4,12 @@ import { execFileSync } from "node:child_process";
 import { readFileSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { diagnosticSource, sampleProcess, sha256 } from "./lib/json-memory.mjs";
+import {
+    compilerDiagnosticSource,
+    diagnosticSource,
+    sampleProcess,
+    sha256,
+} from "./lib/json-memory.mjs";
 import { median, validatePair } from "./lib/json-memory-report.mjs";
 import {
     compareLayoutPairs,
@@ -95,6 +100,59 @@ const source = readFileSync(
     new URL("real/json-big.mjs", import.meta.url),
     "utf8",
 );
+test("JSON memory snapshots accept only the ef958302 and current field layouts", () => {
+    const baseline = JSON.parse(
+        readFileSync(
+            new URL(
+                "../docs/evidence/json-buffers-step2-smoke.json",
+                import.meta.url,
+            ),
+            "utf8",
+        ),
+    );
+    assert.equal(
+        baseline.sourceCommit,
+        "ef9583026ca2e8d3a7711ebc92959e4f84ad934b",
+    );
+    const legacy = Object.keys(baseline.rows[0].phases[0].before);
+    assert.equal(legacy.length, 29);
+    const current = [
+        ...legacy,
+        "numberSelections",
+        "numberSelectionTicks",
+        "numberEmissionTicks",
+        "numberEmittedBytes",
+        "numberTemporaryStrings",
+        "numberTemporaryCopied",
+        "numberBuilderCopied",
+        "numberClockFrequency",
+    ];
+    for (const fields of [legacy, current]) {
+        const generate = compilerDiagnosticSource(source, [...fields], current);
+        const storage = `new Uint32Array(${fields.length * 2})`;
+        const names = `const names = ${JSON.stringify(fields)};`;
+        for (const mode of ["events", "census", "collect", "verify"]) {
+            const program = generate(mode);
+            assert.ok(program.includes(storage));
+            assert.ok(program.includes(names));
+        }
+    }
+    for (const fields of [
+        undefined,
+        legacy.slice(0, -1),
+        [legacy[1], legacy[0], ...legacy.slice(2)],
+        legacy.with(7, "unknown"),
+        current.toSpliced(7, 1),
+        current.slice(0, -1),
+        current.with(-1, "unknown"),
+        [...current, "extra"],
+    ])
+        assert.throws(
+            () => compilerDiagnosticSource(source, fields, current),
+            /diagnostic field ABI/,
+        );
+});
+
 test("JSON diagnostics only insert markers and preserve every fixture byte", () => {
     for (const mode of ["events", "census", "collect", "verify"]) {
         const derived = diagnosticSource(source, mode, []);

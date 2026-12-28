@@ -1,0 +1,302 @@
+﻿2026-12-20T16:00:49.4469461Z Current runner version: '2.338.2'
+2026-12-20T16:00:49.4494191Z ##[group]Runner Image Provisioner
+2026-12-20T16:00:49.4495118Z Hosted Compute Agent
+2026-12-20T16:00:49.4495677Z Version: 20261111.635
+2026-12-20T16:00:49.4499240Z Commit: b8a594ea514ff44cadb5342986c68b1eac6e22ed
+2026-12-20T16:00:49.4500229Z Build Date: 2026-11-11T01:49:01Z
+2026-12-20T16:00:49.4500874Z Worker ID: {5bfae695-95cc-46b7-a62b-dfb374d1dfdb}
+2026-12-20T16:00:49.4501823Z Region: centralus
+2026-12-20T16:00:49.4502349Z Cloud: Azure
+2026-12-20T16:00:49.4502901Z ##[endgroup]
+2026-12-20T16:00:49.4504875Z ##[group]Operating System
+2026-12-20T16:00:49.4505539Z Ubuntu
+2026-12-20T16:00:49.4506130Z 24.04.5
+2026-12-20T16:00:49.4506638Z LTS
+2026-12-20T16:00:49.4507183Z ##[endgroup]
+2026-12-20T16:00:49.4507765Z ##[group]Runner Image
+2026-12-20T16:00:49.4508359Z Image: ubuntu-24.04
+2026-12-20T16:00:49.4508962Z Version: 20261129.29.1
+2026-12-20T16:00:49.4510543Z Included Software: https://github.com/actions/runner-images/blob/ubuntu24/20261129.29/images/ubuntu/Ubuntu2404-Readme.md
+2026-12-20T16:00:49.4512282Z Image Release: https://github.com/actions/runner-images/releases/tag/ubuntu24%2F20261129.29
+2026-12-20T16:00:49.4513297Z ##[endgroup]
+2026-12-20T16:00:49.4514564Z ##[group]GITHUB_TOKEN Permissions
+2026-12-20T16:00:49.4516706Z Contents: read
+2026-12-20T16:00:49.4518158Z Metadata: read
+2026-12-20T16:00:49.4518631Z ##[endgroup]
+2026-12-20T16:00:49.4521112Z Secret source: Actions
+2026-12-20T16:00:49.4521977Z Cache mode: write
+2026-12-20T16:00:49.4522612Z Prepare workflow directory
+2026-12-20T16:00:49.4847423Z Prepare all required actions
+2026-12-20T16:00:49.4902212Z Getting action download info
+2026-12-20T16:00:49.9038472Z Download action repository 'actions/checkout@v4' (SHA:11d5960a326750d5838078e36cf38b85af677262)
+2026-12-20T16:00:50.0233996Z Download action repository 'actions/setup-node@v4' (SHA:49933ea5288caeca8642d1e84afbd3f7d6820020)
+2026-12-20T16:00:50.1866405Z Download action repository 'actions/upload-artifact@v4' (SHA:ea165f8d65b6e75b540449e92b4886f43607fa02)
+2026-12-20T16:00:50.4360018Z Complete job name: comparison
+2026-12-20T16:00:50.5215214Z ##[group]Run actions/checkout@v4
+2026-12-20T16:00:50.5216442Z with:
+2026-12-20T16:00:50.5217685Z   ref: 8be709bc907f3a6ecf9eee1ffb04bd597f2b71e0
+2026-12-20T16:00:50.5218767Z   persist-credentials: false
+2026-12-20T16:00:50.5219898Z   repository: nona-friends/nona
+2026-12-20T16:00:50.5227523Z   token: ***
+2026-12-20T16:00:50.5228253Z   ssh-strict: true
+2026-12-20T16:00:50.5229147Z   ssh-user: git
+2026-12-20T16:00:50.5230195Z   clean: true
+2026-12-20T16:00:50.5231003Z   sparse-checkout-cone-mode: true
+2026-12-20T16:00:50.5231930Z   fetch-depth: 1
+2026-12-20T16:00:50.5232733Z   fetch-tags: false
+2026-12-20T16:00:50.5233537Z   show-progress: true
+2026-12-20T16:00:50.5234321Z   lfs: false
+2026-12-20T16:00:50.5235043Z   submodules: false
+2026-12-20T16:00:50.5235872Z   set-safe-directory: true
+2026-12-20T16:00:50.5236761Z   allow-unsafe-pr-checkout: false
+2026-12-20T16:00:50.5238016Z ##[endgroup]
+2026-12-20T16:00:50.7865893Z Syncing repository: nona-friends/nona
+2026-12-20T16:00:50.7868483Z ##[group]Getting Git version info
+2026-12-20T16:00:50.7869485Z Working directory is '/home/runner/work/nona/nona'
+2026-12-20T16:00:50.7871395Z [command]/usr/bin/git version
+2026-12-20T16:00:50.7940066Z git version 2.56.1
+2026-12-20T16:00:50.7957719Z ##[endgroup]
+2026-12-20T16:00:50.7971728Z Temporarily overriding HOME='/home/runner/work/_temp/66512120-350d-4fb9-9d82-0d5fe094aecb' before making global git config changes
+2026-12-20T16:00:50.7975071Z Adding repository directory to the temporary git global config as a safe directory
+2026-12-20T16:00:50.7977490Z [command]/usr/bin/git config --global --add safe.directory /home/runner/work/nona/nona
+2026-12-20T16:00:50.8024005Z Deleting the contents of '/home/runner/work/nona/nona'
+2026-12-20T16:00:50.8033147Z ##[group]Initializing the repository
+2026-12-20T16:00:50.8038899Z [command]/usr/bin/git init /home/runner/work/nona/nona
+2026-12-20T16:00:50.8136737Z hint: Using 'master' as the name for the initial branch. This default branch name
+2026-12-20T16:00:50.8139085Z hint: will change to "main" in Git 3.0. To configure the initial branch name
+2026-12-20T16:00:50.8141396Z hint: to use in all of your new repositories, which will suppress this warning,
+2026-12-20T16:00:50.8143004Z hint: call:
+2026-12-20T16:00:50.8143945Z hint:
+2026-12-20T16:00:50.8145058Z hint: 	git config --global init.defaultBranch <name>
+2026-12-20T16:00:50.8146423Z hint:
+2026-12-20T16:00:50.8147720Z hint: Names commonly chosen instead of 'master' are 'main', 'trunk' and
+2026-12-20T16:00:50.8149958Z hint: 'development'. The just-created branch can be renamed via this command:
+2026-12-20T16:00:50.8151598Z hint:
+2026-12-20T16:00:50.8152513Z hint: 	git branch -m <name>
+2026-12-20T16:00:50.8153631Z hint:
+2026-12-20T16:00:50.8154964Z hint: Disable this message with "git config set advice.defaultBranchName false"
+2026-12-20T16:00:50.8157245Z Initialized empty Git repository in /home/runner/work/nona/nona/.git/
+2026-12-20T16:00:50.8163453Z [command]/usr/bin/git remote add origin https://github.com/nona-friends/nona
+2026-12-20T16:00:50.8230943Z ##[endgroup]
+2026-12-20T16:00:50.8233494Z ##[group]Disabling automatic garbage collection
+2026-12-20T16:00:50.8236306Z [command]/usr/bin/git config --local gc.auto 0
+2026-12-20T16:00:50.8265786Z ##[endgroup]
+2026-12-20T16:00:50.8267680Z ##[group]Setting up auth
+2026-12-20T16:00:50.8277305Z [command]/usr/bin/git config --local --name-only --get-regexp core\.sshCommand
+2026-12-20T16:00:50.8322271Z [command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'core\.sshCommand' && git config --local --unset-all 'core.sshCommand' || :"
+2026-12-20T16:00:50.8739359Z [command]/usr/bin/git config --local --name-only --get-regexp http\.https\:\/\/github\.com\/\.extraheader
+2026-12-20T16:00:50.8773756Z [command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'http\.https\:\/\/github\.com\/\.extraheader' && git config --local --unset-all 'http.https://github.com/.extraheader' || :"
+2026-12-20T16:00:50.8949939Z [command]/usr/bin/git config --local --name-only --get-regexp ^includeIf\.gitdir:
+2026-12-20T16:00:50.8979886Z [command]/usr/bin/git submodule foreach --recursive git config --local --show-origin --name-only --get-regexp remote.origin.url
+2026-12-20T16:00:50.9151651Z [command]/usr/bin/git config --local http.https://github.com/.extraheader AUTHORIZATION: basic ***
+2026-12-20T16:00:50.9188960Z ##[endgroup]
+2026-12-20T16:00:50.9190714Z ##[group]Fetching the repository
+2026-12-20T16:00:50.9201648Z [command]/usr/bin/git -c protocol.version=2 fetch --no-tags --prune --no-recurse-submodules --depth=1 origin 8be709bc907f3a6ecf9eee1ffb04bd597f2b71e0
+2026-12-20T16:00:52.2711402Z From https://github.com/nona-friends/nona
+2026-12-20T16:00:52.2712278Z  * branch            8be709bc907f3a6ecf9eee1ffb04bd597f2b71e0 -> FETCH_HEAD
+2026-12-20T16:00:52.2716224Z ##[endgroup]
+2026-12-20T16:00:52.2716929Z ##[group]Determining the checkout info
+2026-12-20T16:00:52.2720016Z ##[endgroup]
+2026-12-20T16:00:52.2727795Z [command]/usr/bin/git sparse-checkout disable
+2026-12-20T16:00:52.2793317Z [command]/usr/bin/git config --local --unset-all extensions.worktreeConfig
+2026-12-20T16:00:52.2823415Z ##[group]Checking out the ref
+2026-12-20T16:00:52.2827292Z [command]/usr/bin/git checkout --progress --force 8be709bc907f3a6ecf9eee1ffb04bd597f2b71e0
+2026-12-20T16:00:52.4923258Z Note: switching to '8be709bc907f3a6ecf9eee1ffb04bd597f2b71e0'.
+2026-12-20T16:00:52.4924087Z 
+2026-12-20T16:00:52.4924720Z You are in 'detached HEAD' state. You can look around, make experimental
+2026-12-20T16:00:52.4925600Z changes and commit them, and you can discard any commits you make in this
+2026-12-20T16:00:52.4926448Z state without impacting any branches by switching back to a branch.
+2026-12-20T16:00:52.4926935Z 
+2026-12-20T16:00:52.4927572Z If you want to create a new branch to retain commits you create, you may
+2026-12-20T16:00:52.4928332Z do so (now or later) by using -c with the switch command. Example:
+2026-12-20T16:00:52.4929146Z 
+2026-12-20T16:00:52.4929345Z   git switch -c <new-branch-name>
+2026-12-20T16:00:52.4929770Z 
+2026-12-20T16:00:52.4929927Z Or undo this operation with:
+2026-12-20T16:00:52.4930159Z 
+2026-12-20T16:00:52.4930322Z   git switch -
+2026-12-20T16:00:52.4930608Z 
+2026-12-20T16:00:52.4930925Z Turn off this advice by setting config variable advice.detachedHead to false
+2026-12-20T16:00:52.4931301Z 
+2026-12-20T16:00:52.4931524Z HEAD is now at 8be709b nona: #733 address review (round 5)
+2026-12-20T16:00:52.4939817Z ##[endgroup]
+2026-12-20T16:00:52.4980578Z [command]/usr/bin/git log -1 --format=%H
+2026-12-20T16:00:52.5002470Z 8be709bc907f3a6ecf9eee1ffb04bd597f2b71e0
+2026-12-20T16:00:52.5011715Z ##[group]Removing auth
+2026-12-20T16:00:52.5015160Z [command]/usr/bin/git config --local --name-only --get-regexp core\.sshCommand
+2026-12-20T16:00:52.5043180Z [command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'core\.sshCommand' && git config --local --unset-all 'core.sshCommand' || :"
+2026-12-20T16:00:52.5221869Z [command]/usr/bin/git config --local --name-only --get-regexp http\.https\:\/\/github\.com\/\.extraheader
+2026-12-20T16:00:52.5244755Z http.https://github.com/.extraheader
+2026-12-20T16:00:52.5250741Z [command]/usr/bin/git config --local --unset-all http.https://github.com/.extraheader
+2026-12-20T16:00:52.5279540Z [command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'http\.https\:\/\/github\.com\/\.extraheader' && git config --local --unset-all 'http.https://github.com/.extraheader' || :"
+2026-12-20T16:00:52.5456153Z [command]/usr/bin/git config --local --name-only --get-regexp ^includeIf\.gitdir:
+2026-12-20T16:00:52.5482660Z [command]/usr/bin/git submodule foreach --recursive git config --local --show-origin --name-only --get-regexp remote.origin.url
+2026-12-20T16:00:52.5650178Z ##[endgroup]
+2026-12-20T16:00:52.5881800Z ##[group]Run actions/setup-node@v4
+2026-12-20T16:00:52.5882152Z with:
+2026-12-20T16:00:52.5882399Z   node-version: 26.9.0
+2026-12-20T16:00:52.5882642Z   cache: npm
+2026-12-20T16:00:52.5882985Z   always-auth: false
+2026-12-20T16:00:52.5883243Z   check-latest: false
+2026-12-20T16:00:52.5885466Z   token: ***
+2026-12-20T16:00:52.5885703Z ##[endgroup]
+2026-12-20T16:00:52.7127175Z Attempting to download 26.9.0...
+2026-12-20T16:00:52.7267098Z (node:2128) [DEP0040] DeprecationWarning: The `punycode` module is deprecated. Please use a userland alternative instead.
+2026-12-20T16:00:52.7267875Z (Use `node --trace-deprecation ...` to show where the warning was created)
+2026-12-20T16:00:53.5085195Z Acquiring 26.9.0 - x64 from https://github.com/actions/node-versions/releases/download/26.9.0-35174947414/node-26.9.0-linux-x64.tar.gz
+2026-12-20T16:00:54.1093242Z Extracting ...
+2026-12-20T16:00:54.1186065Z [command]/usr/bin/tar xz --strip 1 --warning=no-unknown-keyword --overwrite -C /home/runner/work/_temp/3a57e417-ca41-487c-b068-077ec71921d7 -f /home/runner/work/_temp/dd7f2d36-7c0d-4bdc-b978-8f199706b531
+2026-12-20T16:00:55.3923679Z Adding to the cache ...
+2026-12-20T16:00:57.5547498Z ##[group]Environment details
+2026-12-20T16:00:57.7505416Z node: v26.9.0
+2026-12-20T16:00:57.7505836Z npm: 11.19.1
+2026-12-20T16:00:57.7506346Z yarn: 1.22.22
+2026-12-20T16:00:57.7507101Z ##[endgroup]
+2026-12-20T16:00:57.7526742Z [command]/opt/hostedtoolcache/node/26.9.0/x64/bin/npm config get cache
+2026-12-20T16:00:57.8343629Z /home/runner/.npm
+2026-12-20T16:00:58.0334337Z Cache hit for: node-cache-Linux-x64-npm-a4fb93207f57f52f9066696667b29c9d665f8981e23adb6c2aa9b24ff6af67cf
+2026-12-20T16:00:58.0430302Z (node:2128) [DEP0169] DeprecationWarning: `url.parse()` behavior is not standardized and prone to errors that have security implications. Use the WHATWG URL API instead. CVEs are not issued for `url.parse()` vulnerabilities.
+2026-12-20T16:00:58.6838231Z Received 13336622 of 13336622 (100.0%), 27.5 MBs/sec
+2026-12-20T16:00:58.6839192Z Cache Size: ~13 MB (13336622 B)
+2026-12-20T16:00:58.6859931Z [command]/usr/bin/tar -xf /home/runner/work/_temp/f766439c-8106-4f33-b97c-d8f85caa91aa/cache.tzst -P -C /home/runner/work/nona/nona --use-compress-program unzstd
+2026-12-20T16:00:58.7080445Z Cache restored successfully
+2026-12-20T16:00:58.7088618Z Cache restored from key: node-cache-Linux-x64-npm-a4fb93207f57f52f9066696667b29c9d665f8981e23adb6c2aa9b24ff6af67cf
+2026-12-20T16:00:58.7255827Z ##[group]Run npm ci
+2026-12-20T16:00:58.7256205Z [36;1mnpm ci[0m
+2026-12-20T16:00:58.7292372Z shell: /usr/bin/bash -e {0}
+2026-12-20T16:00:58.7292704Z ##[endgroup]
+2026-12-20T16:00:59.3528918Z 
+2026-12-20T16:00:59.3535691Z added 5 packages, and audited 6 packages in 571ms
+2026-12-20T16:00:59.3536308Z 
+2026-12-20T16:00:59.3536557Z 1 package is looking for funding
+2026-12-20T16:00:59.3537009Z   run `npm fund` for details
+2026-12-20T16:00:59.3537208Z 
+2026-12-20T16:00:59.3537575Z found 0 vulnerabilities
+2026-12-20T16:00:59.3762896Z ##[group]Run npm run build
+2026-12-20T16:00:59.3763238Z [36;1mnpm run build[0m
+2026-12-20T16:00:59.3790658Z shell: /usr/bin/bash -e {0}
+2026-12-20T16:00:59.3791074Z ##[endgroup]
+2026-12-20T16:00:59.4603908Z 
+2026-12-20T16:00:59.4604740Z > nona@0.38.0 build
+2026-12-20T16:00:59.4605284Z > node scripts/build.mjs
+2026-12-20T16:00:59.4605517Z 
+2026-12-20T16:01:01.4694067Z ##[group]Run mkdir -p work
+2026-12-20T16:01:01.4694426Z [36;1mmkdir -p work[0m
+2026-12-20T16:01:01.4694721Z [36;1mset -o pipefail[0m
+2026-12-20T16:01:01.4695485Z [36;1mnode --test --test-concurrency=1 dist/tests/json-number-patterns.test.js dist/tests/json-number-diagnostics.test.js dist/tests/number-to-string.test.js 2>&1 | tee work/json-number-tests.log[0m
+2026-12-20T16:01:01.4723367Z shell: /usr/bin/bash -e {0}
+2026-12-20T16:01:01.4723703Z env:
+2026-12-20T16:01:01.4724038Z   NONA_TEST_CONCURRENCY: 1
+2026-12-20T16:01:01.4724383Z   NONA_EXECUTION_EVIDENCE: work/json-number-tests
+2026-12-20T16:01:01.4724715Z ##[endgroup]
+2026-12-20T16:01:13.1812109Z ✔ numeric diagnostics separate selection, emission and managed copies (11463.841807ms)
+2026-12-20T16:01:24.9381768Z ✔ JSON both sinks: 100000 deterministic bit patterns and boundaries (contiguous) (7349.842988ms)
+2026-12-20T16:01:24.9383150Z ✔ JSON both sinks: 100000 deterministic bit patterns and boundaries (segmented) (4098.356734ms)
+2026-12-20T16:02:21.1844284Z ✔ String(number) of zeros through every conversion (8735.203293ms)
+2026-12-20T16:02:21.1845671Z ✔ String(number) at integer digit-count and sign boundaries (2994.836706ms)
+2026-12-20T16:02:21.1846539Z ✔ String(number) of non-integers and specials is unchanged (2793.209089ms)
+2026-12-20T16:02:21.1853270Z ✔ shared finite formatter preserves notation, ties and exact string lengths (2821.498047ms)
+2026-12-20T16:02:21.1854236Z ✔ String(number) of 300 pseudo-random integers below 2^53 (gcStress) (5623.484439ms)
+2026-12-20T16:02:21.1855704Z ✔ String(number) of 3000 pseudo-random integers below 2^53 (3710.148537ms)
+2026-12-20T16:02:21.1856674Z ✔ Number.prototype.toString radices and toFixed/toPrecision around integers (2744.325358ms)
+2026-12-20T16:02:21.1857624Z ✔ String(number) of 300 random double bit patterns (seed 1) (gcStress) (20226.104403ms)
+2026-12-20T16:02:21.1858535Z ✔ String(number) of 100000 random double bit patterns (seed 2) (647.97589ms)
+2026-12-20T16:02:21.1859220Z ✔ String(number) of 100000 random double bit patterns (seed 3) (565.452732ms)
+2026-12-20T16:02:21.1871081Z ✔ String(number) of 100000 random double bit patterns (seed 4) (552.443289ms)
+2026-12-20T16:02:21.1872218Z ✔ String(number) of 50000 random fractions and products (652.746988ms)
+2026-12-20T16:02:21.1873232Z ✔ String(number) at binary and decimal boundaries (545.490732ms)
+2026-12-20T16:02:21.1874076Z ✔ JSON.stringify and template literals of doubles (3313.808009ms)
+2026-12-20T16:02:21.4140332Z ℹ tests 17
+2026-12-20T16:02:21.4140727Z ℹ suites 0
+2026-12-20T16:02:21.4140997Z ℹ pass 17
+2026-12-20T16:02:21.4141566Z ℹ fail 0
+2026-12-20T16:02:21.4142219Z ℹ cancelled 0
+2026-12-20T16:02:21.4142533Z ℹ skipped 0
+2026-12-20T16:02:21.4142812Z ℹ todo 0
+2026-12-20T16:02:21.4143548Z ℹ duration_ms 79909.057596
+2026-12-20T16:02:21.4246915Z ##[group]Run node bench/json-numbers.mjs --out work/json-number-comparison
+2026-12-20T16:02:21.4247790Z [36;1mnode bench/json-numbers.mjs --out work/json-number-comparison[0m
+2026-12-20T16:02:21.4282577Z shell: /usr/bin/bash -e {0}
+2026-12-20T16:02:21.4282906Z ##[endgroup]
+2026-12-20T16:02:59.9706688Z # JSON numeric direct-output comparison
+2026-12-20T16:02:59.9707163Z 
+2026-12-20T16:02:59.9707731Z Hosted paired comparison; raw samples and identity accompany this report.
+2026-12-20T16:02:59.9708224Z 
+2026-12-20T16:02:59.9710354Z Baseline restores managed string staging using the identical shared formatter. Production timing and instrumented counts are separate processes. Tick measurements include timer overhead and are upper bounds, not cycle-accurate attribution. Selection and emission costs use the same deterministic corpus, including notation neighbours and tie cases in mixed objects. Non-finite JSON values bypass the formatter. Integer arrays are the control.
+2026-12-20T16:02:59.9712329Z 
+2026-12-20T16:02:59.9713231Z | Workload | Sink | Mode | Median ms | Managed allocations | Temporary numeric strings | Digit selections | Selection ms | Emission ms | Emitted bytes | Temporary copy bytes | Builder numeric copy bytes | Growth copy bytes | Final copy bytes |
+2026-12-20T16:02:59.9714354Z |---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+2026-12-20T16:02:59.9714964Z | integers | utf16 | managed | 3.910 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 2096550 | 1177782 |
+2026-12-20T16:02:59.9715664Z | integers | utf16 | direct | 3.926 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 2096550 | 1177782 |
+2026-12-20T16:02:59.9716412Z | integers | utf8 | direct | 3.079 | 5 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1048275 | 588891 |
+2026-12-20T16:02:59.9717025Z | integers | utf8 | managed | 3.185 | 5 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1048275 | 588891 |
+2026-12-20T16:02:59.9717846Z | floats | utf16 | managed | 22.367 | 99842 | 99841 | 99841 | 18.593 | 22.618 | 4481302 | 4481302 | 4481302 | 8388120 | 4685332 |
+2026-12-20T16:02:59.9718620Z | floats | utf16 | direct | 15.994 | 1 | 0 | 99841 | 18.063 | 22.994 | 4481302 | 0 | 0 | 8387984 | 4685332 |
+2026-12-20T16:02:59.9719230Z | floats | utf8 | direct | 11.780 | 5 | 0 | 99841 | 18.325 | 23.076 | 2240651 | 0 | 0 | 4193992 | 2342666 |
+2026-12-20T16:02:59.9720187Z | floats | utf8 | managed | 20.494 | 99846 | 99841 | 99841 | 18.265 | 21.752 | 4481302 | 4481302 | 2240651 | 4193356 | 2342666 |
+2026-12-20T16:02:59.9721030Z | mixed | utf16 | managed | 60.026 | 198350 | 198349 | 198349 | 36.572 | 43.283 | 7756892 | 7756892 | 7756892 | 16776626 | 12965158 |
+2026-12-20T16:02:59.9721830Z | mixed | utf16 | direct | 44.945 | 1 | 0 | 198349 | 35.987 | 45.224 | 7756892 | 0 | 0 | 16776482 | 12965158 |
+2026-12-20T16:02:59.9722609Z | mixed | utf8 | direct | 34.579 | 5 | 0 | 198349 | 37.262 | 46.016 | 3878446 | 0 | 0 | 8388241 | 6482579 |
+2026-12-20T16:02:59.9723856Z | mixed | utf8 | managed | 54.926 | 198354 | 198349 | 198349 | 36.200 | 43.125 | 7756892 | 7756892 | 3878446 | 8387775 | 6482579 |
+2026-12-20T16:02:59.9724307Z 
+2026-12-20T16:02:59.9793098Z ##[group]Run cat work/json-number-comparison/report.md >> "$GITHUB_STEP_SUMMARY"
+2026-12-20T16:02:59.9793920Z [36;1mcat work/json-number-comparison/report.md >> "$GITHUB_STEP_SUMMARY"[0m
+2026-12-20T16:02:59.9827475Z shell: /usr/bin/bash -e {0}
+2026-12-20T16:02:59.9827901Z ##[endgroup]
+2026-12-20T16:02:59.9986219Z ##[group]Run actions/upload-artifact@v4
+2026-12-20T16:02:59.9986554Z with:
+2026-12-20T16:02:59.9986907Z   name: json-numbers-8be709bc907f3a6ecf9eee1ffb04bd597f2b71e0-1
+2026-12-20T16:02:59.9987483Z   path: work/json-number-comparison/
+work/json-number-tests/
+work/json-number-tests.log
+
+2026-12-20T16:02:59.9987914Z   retention-days: 90
+2026-12-20T16:02:59.9988190Z   if-no-files-found: error
+2026-12-20T16:02:59.9988469Z   compression-level: 6
+2026-12-20T16:02:59.9988771Z   overwrite: false
+2026-12-20T16:02:59.9989053Z   include-hidden-files: false
+2026-12-20T16:02:59.9989334Z ##[endgroup]
+2026-12-20T16:03:00.1432603Z (node:2735) [DEP0040] DeprecationWarning: The `punycode` module is deprecated. Please use a userland alternative instead.
+2026-12-20T16:03:00.1433709Z (Use `node --trace-deprecation ...` to show where the warning was created)
+2026-12-20T16:03:00.2164750Z Multiple search paths detected. Calculating the least common ancestor of all paths
+2026-12-20T16:03:00.2166723Z The least common ancestor is /home/runner/work/nona/nona/work. This will be the root directory of the artifact
+2026-12-20T16:03:00.2167588Z With the provided path, there will be 447 files uploaded
+2026-12-20T16:03:00.2168422Z Artifact name is valid!
+2026-12-20T16:03:00.2168838Z Root directory input is valid!
+2026-12-20T16:03:00.5241322Z Beginning upload of artifact content to blob storage
+2026-12-20T16:03:01.5032408Z (node:2735) [DEP0169] DeprecationWarning: `url.parse()` behavior is not standardized and prone to errors that have security implications. Use the WHATWG URL API instead. CVEs are not issued for `url.parse()` vulnerabilities.
+2026-12-20T16:03:02.0653809Z Uploaded bytes 8388608
+2026-12-20T16:03:02.6717894Z Uploaded bytes 16777216
+2026-12-20T16:03:03.6499014Z Uploaded bytes 25165824
+2026-12-20T16:03:04.6129530Z Uploaded bytes 33554432
+2026-12-20T16:03:05.4686068Z Uploaded bytes 41943040
+2026-12-20T16:03:06.4491873Z Uploaded bytes 50331648
+2026-12-20T16:03:07.3041320Z Uploaded bytes 58720256
+2026-12-20T16:03:08.1546088Z Uploaded bytes 67108864
+2026-12-20T16:03:09.0488757Z Uploaded bytes 75497472
+2026-12-20T16:03:10.0505287Z Uploaded bytes 83886080
+2026-12-20T16:03:10.4164721Z Uploaded bytes 88166061
+2026-12-20T16:03:10.4841870Z Finished uploading artifact content to blob storage!
+2026-12-20T16:03:10.4844883Z SHA256 digest of uploaded artifact zip is ce71cd9d8f62dc3a64e0ddfe630eeafd0348c74639247f00a65ad5e3fb508a37
+2026-12-20T16:03:10.4846968Z Finalizing artifact upload
+2026-12-20T16:03:10.8813230Z Artifact json-numbers-8be709bc907f3a6ecf9eee1ffb04bd597f2b71e0-1.zip successfully finalized. Artifact ID 17375195803
+2026-12-20T16:03:10.8814693Z Artifact json-numbers-8be709bc907f3a6ecf9eee1ffb04bd597f2b71e0-1 has been successfully uploaded! Final size is 88166061 bytes. Artifact ID is 17375195803
+2026-12-20T16:03:10.8821593Z Artifact download URL: https://github.com/nona-friends/nona/actions/runs/50647385262/artifacts/17375195803
+2026-12-20T16:03:10.9046972Z Post job cleanup.
+2026-12-20T16:03:11.0198821Z (node:2749) [DEP0040] DeprecationWarning: The `punycode` module is deprecated. Please use a userland alternative instead.
+2026-12-20T16:03:11.0199946Z (Use `node --trace-deprecation ...` to show where the warning was created)
+2026-12-20T16:03:11.0201423Z Cache hit occurred on the primary key node-cache-Linux-x64-npm-a4fb93207f57f52f9066696667b29c9d665f8981e23adb6c2aa9b24ff6af67cf, not saving cache.
+2026-12-20T16:03:11.0334425Z Post job cleanup.
+2026-12-20T16:03:11.1100549Z [command]/usr/bin/git version
+2026-12-20T16:03:11.1141528Z git version 2.56.1
+2026-12-20T16:03:11.1180368Z Temporarily overriding HOME='/home/runner/work/_temp/9dc474ee-ebd5-435f-8180-1c91cc816fea' before making global git config changes
+2026-12-20T16:03:11.1181453Z Adding repository directory to the temporary git global config as a safe directory
+2026-12-20T16:03:11.1182877Z [command]/usr/bin/git config --global --add safe.directory /home/runner/work/nona/nona
+2026-12-20T16:03:11.1220425Z [command]/usr/bin/git config --local --name-only --get-regexp core\.sshCommand
+2026-12-20T16:03:11.1254038Z [command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'core\.sshCommand' && git config --local --unset-all 'core.sshCommand' || :"
+2026-12-20T16:03:11.1491446Z [command]/usr/bin/git config --local --name-only --get-regexp http\.https\:\/\/github\.com\/\.extraheader
+2026-12-20T16:03:11.1511643Z [command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'http\.https\:\/\/github\.com\/\.extraheader' && git config --local --unset-all 'http.https://github.com/.extraheader' || :"
+2026-12-20T16:03:11.1724231Z [command]/usr/bin/git config --local --name-only --get-regexp ^includeIf\.gitdir:
+2026-12-20T16:03:11.1756779Z [command]/usr/bin/git submodule foreach --recursive git config --local --show-origin --name-only --get-regexp remote.origin.url
+2026-12-20T16:03:11.2083281Z Cleaning up orphan processes
+2026-12-20T16:03:11.2384393Z ##[warning]Node.js 20 is deprecated. The following actions target Node.js 20 but are being forced to run on Node.js 24: actions/checkout@v4, actions/setup-node@v4, actions/upload-artifact@v4. For more information see: https://github.blog/changelog/2025-09-19-deprecation-of-node-20-on-github-actions-runners/

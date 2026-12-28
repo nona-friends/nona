@@ -11,7 +11,11 @@ import {
 import { resolve, relative, isAbsolute, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { cpus, totalmem, release } from "node:os";
-import { diagnosticSource, sampleProcess, sha256 } from "./lib/json-memory.mjs";
+import {
+    compilerDiagnosticSource,
+    sampleProcess,
+    sha256,
+} from "./lib/json-memory.mjs";
 import {
     memoryDiagnosticFields,
     jsonParseDiagnosticFields,
@@ -106,19 +110,25 @@ if (resolve(git("rev-parse", "--show-toplevel")) !== resolve(compilerRoot))
     throw new Error(
         "Compiler root must be its own Git checkout, not an unversioned copy",
     );
-const compilerDiagnostics = await import(
+const {
+    memoryDiagnosticFields: compilerFields,
+    jsonParseDiagnosticFields: compilerParserFields,
+} = await import(
     pathToFileURL(join(compilerRoot, "dist/src/runtime/memory-diagnostics.js"))
         .href
 );
+const diagnosticSource = compilerDiagnosticSource(
+    source,
+    compilerFields,
+    memoryDiagnosticFields,
+);
 if (
-    JSON.stringify(compilerDiagnostics.memoryDiagnosticFields) !==
-        JSON.stringify(memoryDiagnosticFields) ||
-    (layouts &&
-        JSON.stringify(compilerDiagnostics.jsonParseDiagnosticFields) !==
-            JSON.stringify(jsonParseDiagnosticFields))
+    layouts &&
+    JSON.stringify(compilerParserFields) !==
+        JSON.stringify(jsonParseDiagnosticFields)
 )
     throw new Error(
-        "Compiler diagnostic field ABI differs from the measurement tooling",
+        "Compiler parser diagnostic field ABI differs from the measurement tooling",
     );
 const compilerFixtureHash = layouts
     ? undefined
@@ -311,7 +321,7 @@ if (layouts) {
         build,
         layoutBase,
         productionEnv,
-        memoryDiagnosticFields,
+        memoryDiagnosticFields: compilerFields,
         jsonParseDiagnosticFields,
     });
     process.exit(0);
@@ -405,10 +415,7 @@ save("baseline-summary.json", summaries);
 const diagnostics = [];
 for (const mode of ["events", "census", "collect", "verify"]) {
     const input = join(out, `json-big-${mode}.mjs`);
-    writeFileSync(
-        input,
-        diagnosticSource(source, mode, memoryDiagnosticFields).source,
-    );
+    writeFileSync(input, diagnosticSource(mode));
     const binary = input + extension + ".bin";
     build(input, binary, true);
     // Node verifies marker-derived output hashes; native accounts storage.
