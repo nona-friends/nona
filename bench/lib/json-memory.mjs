@@ -1,9 +1,58 @@
 import { createHash } from "node:crypto";
 import { spawn } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
+import { isDeepStrictEqual } from "node:util";
 
 export const sha256 = (bytes) =>
     createHash("sha256").update(bytes).digest("hex");
+
+// Pin the complete ef958302 layout independently of future compiler changes.
+// The native snapshot writes positional uint64s without names or a version.
+const legacyFields = [
+    "managedAccounted",
+    "nativeRequested",
+    "mapped",
+    "managedAllocations",
+    "managedRequestedTotal",
+    "nativeAllocations",
+    "builderGrowths",
+    "builderCopied",
+    "builderCurrent",
+    "builderOldNewPeak",
+    "builderFinalOverlapPeak",
+    "finalCopied",
+    "accountedPeak",
+    "peakManaged",
+    "peakNative",
+    "peakBuilder",
+    "mappedPeak",
+    "graphManaged",
+    "graphNative",
+    "graphStrings",
+    "censusScratch",
+    "allocatedRequested",
+    "allocatedRounded",
+    "largeCacheBytes",
+    "staleUnsweptRequested",
+    "unreachableRequested",
+    "unreachableRounded",
+    "nativePrefixBytes",
+    "peakPrefixBytes",
+];
+
+export function compilerDiagnosticSource(source, fields, currentFields) {
+    const legacyCount = legacyFields.length;
+    if (
+        !Array.isArray(fields) ||
+        !isDeepStrictEqual(fields.slice(0, legacyCount), legacyFields) ||
+        (fields.length !== legacyCount &&
+            !isDeepStrictEqual(fields, currentFields))
+    )
+        throw new Error(
+            "Compiler diagnostic field ABI differs from the measurement tooling",
+        );
+    return (mode) => diagnosticSource(source, mode, fields).source;
+}
 
 /** Insert statements only; never wrap the fixture in a function or rewrite its
  * declarations. Failing anchors are intentional protection against fixture drift. */
