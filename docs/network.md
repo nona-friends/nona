@@ -54,6 +54,8 @@ still requests only `node:path`.
 This also applies to [statically re-exported getters](process.md#process-api).
 For example, `if (globalThis.Boolean?.(get)) get("path")` leaves networking
 out when `get` is the imported getter and `Boolean` is the original global.
+If a module re-exports the getter as `get` and `p` is its namespace,
+`Boolean((p ?? {}).get)` also leaves networking out.
 The same rule applies to `Boolean(globalThis.process)` and `Boolean(globalThis)`.
 A shadowed or replaced `Boolean` can inspect the object or call the getter
 with any module name, so the compiler includes the inventory and both
@@ -297,7 +299,9 @@ and `Reflect.apply`. For example, `install.call(Reflect)` can replace
 enclosing receiver. For object and array literal arguments, the compiler
 follows named properties and array positions through nested parameter
 patterns. Passing `{r: Reflect}` to `function install({r})` lets a write
-to `r.has` change the check. Passing `{r: {}, other: Reflect}` leaves it
+to `r.has` change the check. With `const args = [{r: Reflect}]`, both
+`install(...args)` and `install.apply(null, args)` pass that same object
+to the pattern. Passing `{r: {}, other: Reflect}` leaves the check
 selective. The [discovery tests](../tests/process-builtin-source.test.ts)
 cover these cases across modules.
 
@@ -334,6 +338,10 @@ The linker supplies the provider and wire codec as private module records.
   fragments. Both `url` and the upgrade request use `/` for an empty path,
   so `ws://localhost?token=abc` becomes `ws://localhost/?token=abc`.
   The client strips URL credentials from the upgrade request.
+- The client checks the port against Node.js 26.9.0's restricted port list
+  before creating an HTTP or HTTPS request. For example, `ws://localhost:25/`
+  and `wss://localhost:22/` asynchronously emit `error` followed by `close`
+  with code `1006`.
 - A subprotocol offer can be a string, an iterable of protocol names or the
   `protocols` field of an options object. The constructor reads an iterable's
   `Symbol.iterator` method once and throws `TypeError` if it is not callable.
@@ -428,6 +436,8 @@ The linker supplies the provider and wire codec as private module records.
 WebSocket URLs require an ASCII hostname. Nona's URL parser does not perform
 IDNA conversion. Supply the Punycode form of an internationalized hostname,
 for example `ws://xn--mnich-kva.de/` for `ws://münich.de/`.
+Nona also rejects explicit port zero before dispatch because its HTTP client
+would otherwise substitute the default port.
 
 The constructor options only read `protocols`. Node's custom `headers` and
 `dispatcher` and extensions such as `permessage-deflate` are unsupported.

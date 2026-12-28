@@ -624,6 +624,20 @@ test("imported helpers track reflection writes through explicit receivers and ag
             ],
             [object, "install({r: Reflect})"],
             [array, "install([Reflect])"],
+            [object, "const args = [{r: Reflect}]; install(...args)"],
+            [object, "const args = [{r: Reflect}]; install.apply(null, args)"],
+            [
+                object,
+                "const args = [null, {r: Reflect}]; install.call(...args)",
+            ],
+            [
+                "export function install(_, {r}) { r.has = g => g.WebSocket }",
+                "const args = [{r: Reflect}]; install(null, ...args)",
+            ],
+            [
+                array,
+                "const args = [[Reflect]]; Reflect.apply(install, null, args)",
+            ],
             [object, "const r = Reflect; const args = {r}; install(args)"],
             [object, "const args = {r: Reflect}; install({...args})"],
             [object, "install({[key]: Reflect})"],
@@ -665,6 +679,18 @@ test("imported helpers track reflection writes through explicit receivers and ag
                 "install.call(Reflect)",
             ],
             [object, "install({r: {}, other: Reflect})"],
+            [
+                object,
+                "const args = [{r: {}, other: Reflect}]; install(...args)",
+            ],
+            [
+                object,
+                "const args = [{r: {}}, {r: Reflect}]; install.apply(null, args)",
+            ],
+            [
+                object,
+                "const args = [{r: Reflect}, {r: {}}]; install.call(...args)",
+            ],
             [array, "install([{}, Reflect])"],
             [
                 "export function install({r, ...rest}) { if (rest.r) rest.r.has = custom }",
@@ -905,6 +931,7 @@ test("re-exported builtin getters select providers at the importing call site", 
             prefix + "console.log(get('path').sep)",
             "import {get as load} from './barrel.mjs'; load?.('node:path')",
             "import * as p from './patch.mjs'; p.get('path')",
+            "import * as p from './patch.mjs'; (p ?? {}).get('path')",
             "import load from './alias.mjs'; if (Boolean(load)) load('path')",
             "import {api} from './namespace.mjs'; const get = api?.get; if (globalThis?.Boolean?.(get)) get('path')",
             "import * as ns from './namespace.mjs'; ns?.api?.get?.('path')",
@@ -937,6 +964,23 @@ test("re-exported builtin getters select providers at the importing call site", 
         assert.deepEqual(providers(graph(prefix + "Boolean?.(get)")), [
             "node:process",
         ]);
+        for (const source of [
+            "import * as p from './patch.mjs'; Boolean((p ?? {}).get)",
+            "import * as p from './patch.mjs'; Boolean((flag ? p : {})?.get)",
+            "import * as p from './namespace.mjs'; Boolean((p.api || {}).get)",
+        ]) {
+            const records = graph(source);
+            assert.deepEqual(
+                providers(records),
+                ["node:process"],
+                target + " " + source,
+            );
+            for (const path of networkProviders)
+                assert.ok(
+                    !records.some((r) => r.path === path),
+                    target + " " + source,
+                );
+        }
         assert.deepEqual(
             providers(graph("import get from './guard.mjs'; Boolean(get)")),
             ["node:process"],
@@ -976,6 +1020,8 @@ test("re-exported builtin getters select providers at the importing call site", 
             "import get from './conditional.mjs'; use(get)",
             "import * as p from './patch.mjs'; use(p.get)",
             "import * as p from './patch.mjs'; p[key]('path')",
+            "import * as p from './patch.mjs'; Boolean((p ?? {})[key])",
+            "import * as p from './patch.mjs'; use(p ?? {})",
             "import * as p from './namespace.mjs'; use(p)",
             "import * as ns from './nested.mjs'; const {api: {getBuiltinModule: get}} = ns; get(name)",
             "import * as ns from './nested.mjs'; const {api: {...rest}} = ns; use(rest)",

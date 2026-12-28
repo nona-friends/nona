@@ -317,6 +317,47 @@ test("WebSocket validation matches Node 26 before any HTTP work", () => {
     assert.equal(b.timers.size, 0);
 });
 
+test("WebSocket rejects restricted ports before dispatch like Node 26", async () => {
+    const b = boundary();
+    for (const url of [
+        "ws://localhost:25/",
+        "wss://localhost:22/",
+        "http://localhost:00025/",
+        "https://localhost:10080/",
+        "ws://localhost:6667/",
+        "ws://localhost:26/",
+        "wss://localhost:8443/",
+        "ws://localhost:80/",
+        "wss://localhost:443/",
+    ]) {
+        // Stop permitted upgrades at Node's dispatcher, before any socket opens.
+        let dispatched = false;
+        const dispatcher = {
+            dispatch() {
+                dispatched = true;
+                throw new Error("stop before connecting");
+            },
+        };
+        const oracle = Reflect.construct(WebSocket, [url, { dispatcher }]);
+        const before = b.requests.length;
+        const { ws, events, request } = b.start(undefined, url);
+        assert.equal(ws.readyState, ws.CONNECTING, url);
+        assert.deepEqual(events, [], url);
+        await tick();
+        assert.equal(oracle.readyState, oracle.CLOSED, url);
+        assert.equal(b.requests.length - before, Number(dispatched), url);
+        if (dispatched) {
+            assert.deepEqual(events, [], url);
+            assert.equal(request.secure, url.startsWith("wss:"), url);
+            ws.close();
+        } else {
+            assert.deepEqual(events, failed, url);
+            assert.equal(ws.readyState, ws.CLOSED, url);
+        }
+        assert.equal(b.timers.size, 0, url);
+    }
+});
+
 test("WebSocket query-only URLs include the root path in the public URL and upgrade", () => {
     const b = boundary();
     for (const scheme of ["ws", "wss"]) {

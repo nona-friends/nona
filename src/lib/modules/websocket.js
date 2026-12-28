@@ -13,6 +13,16 @@ const token = /^[!#$%&'*+.^_\x60|~0-9A-Za-z-]+$/;
 // messages). Both limits include writes already handed to the transport.
 const maxPending = 1024;
 const timeout = 30000;
+// Node 26.9.0 applies the Fetch bad port check to WebSocket upgrades.
+// Also reject zero because ClientRequest would substitute the default port.
+const restrictedPorts = new Set([
+    0, 1, 7, 9, 11, 13, 15, 17, 19, 20, 21, 22, 23, 25, 37, 42, 43, 53, 69, 77,
+    79, 87, 95, 101, 102, 103, 104, 109, 110, 111, 113, 115, 117, 119, 123, 135,
+    137, 139, 143, 161, 179, 389, 427, 465, 512, 513, 514, 515, 526, 530, 531,
+    532, 540, 548, 554, 556, 563, 587, 601, 636, 989, 990, 993, 995, 1719, 1720,
+    1723, 2049, 3659, 4045, 4190, 5060, 5061, 6000, 6566, 6665, 6666, 6667,
+    6668, 6669, 6679, 6697, 10080,
+]);
 
 function domString(value) {
     if (typeof value === "symbol")
@@ -235,9 +245,7 @@ class Connection {
         this.timer = timer;
     }
     connect(url, protocols) {
-        // ClientRequest substitutes its default port for numeric zero. Never
-        // redirect an explicit port zero to a different service.
-        if (url.port === "0") {
+        if (url.port !== "" && restrictedPorts.has(Number(url.port))) {
             queueMicrotask(this.onFailure);
             return;
         }

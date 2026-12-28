@@ -279,7 +279,8 @@ test("an imported helper receives Reflect through nested patterns and an explici
             `,
             "main.mjs": `
                 import {install} from './patch.mjs';
-                install({targets: [Reflect]});
+                const args = [{targets: [Reflect]}];
+                install(...args);
                 console.log(typeof Reflect.has(globalThis, 'env'));
             `,
         },
@@ -466,6 +467,7 @@ test("re-exported builtin getters and Boolean checks omit networking on both x64
             const {getBuiltinModule: lookup} = ns;
             const {api: {getBuiltinModule: nested}} = barrel;
             console.log(Boolean(lookup), lookup === get, Boolean(nested));
+            console.log(Boolean((ns ?? {}).get));
             console.log(Boolean?.(load), globalThis?.Boolean?.(get), read === load);
             if (Boolean(read)) console.log(read('path').basename('/test/data'));
             console.log(get?.('node:path') === load('path'));
@@ -483,7 +485,7 @@ test("re-exported builtin getters and Boolean checks omit networking on both x64
         { gcStress: false },
     );
     assert.equal(oracleStatus, 0, oracleStderr);
-    assert.equal(oracle, "true true true\ntrue true true\ndata\ntrue\n");
+    assert.equal(oracle, "true true true\ntrue\ntrue true true\ndata\ntrue\n");
     assert.equal(native.status, 0, native.stderr);
     assert.equal(native.stdout, oracle);
 });
