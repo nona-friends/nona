@@ -44,6 +44,24 @@ test("String(number) of non-integers and specials is unchanged", () => {
     `);
 });
 
+test("shared finite formatter preserves notation, ties and exact string lengths", () => {
+    expectOracle(`
+        const values = [0, -0, NaN, Infinity, -Infinity, Number.MIN_VALUE,
+            -Number.MIN_VALUE, Number.MAX_VALUE, -Number.MAX_VALUE,
+            2.225073858507201e-308, 2.2250738585072014e-308,
+            0.000001, 0.0000009999999999999997, 0.0000010000000000000002,
+            1e-7, 999999999999999900000, 1e21, 1.0000000000000001e21,
+            9007199254740991, 9007199254740992, 9007199254740994,
+            1000000000000000100, 1000000000000000300,
+            1.2345678901234567, -0.0000012345678901234567];
+        for (const value of values) {
+            const s = value.toString();
+            console.log(s, s.length, s.charCodeAt(s.length - 1),
+                '<' + s + '>', String(value), value.toString(10));
+        }
+    `);
+});
+
 // Collecting on every allocation makes thousands of conversions slow; the
 // loop runs once under gcStress with a few hundred values and once without.
 for (const [count, gcStress] of [

@@ -2,12 +2,32 @@
 
 ## Unreleased
 
+- Append finite floating-point JSON values directly into UTF-16, UTF-8 and
+  Latin-1 output storage, including segmented builders, without managed
+  temporary number strings. Preserve integer fast paths and non-finite `null`
+  handling. Keep memory comparisons compatible with the pinned compiler and
+  avoid copying the segment prefix in the managed UTF-8 benchmark path
+  ([#733](https://github.com/nona-friends/nona/issues/733)).
+
+- Expose a shared allocation-free finite-double formatter for caller-owned
+  ASCII/UTF-8 and UTF-16 buffers, retaining Schubfach selection and ordinary
+  Number conversion semantics
+  ([#733](https://github.com/nona-friends/nona/issues/733)).
+
+- Stabilize the shared timer regression by checking native monotonic elapsed
+  time and wall-clock progress directly, while comparing argument validation
+  and cancellation with Node.js ([#816](https://github.com/nona-friends/nona/issues/816)).
+
 - Add opt-in constructor capacity and backing storage diagnostics and a
   [paired comparison](docs/constructor-capacity.md) of first and repeated
   overflow on retained objects and Acorn. Count instances across realms
   and exclude ambient shape counters from benchmark builds. Keep
   first-overflow growth as the default
   ([#747](https://github.com/nona-friends/nona/issues/747)).
+
+- Keep GC profiling and timer storage tests under GC stress in the default
+  Windows pull request shards
+  ([#856](https://github.com/nona-friends/nona/issues/856)).
 
 - Run pinned npm package compatibility probes on hosted Linux and Windows x64
   against Node.js 26.9.0. Publish JSON and Markdown evidence with cold compile

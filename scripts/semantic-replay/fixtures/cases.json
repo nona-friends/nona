@@ -3531,7 +3531,7 @@
         {
             "file": "tests/runtime-link-numeric.test.ts",
             "normalization": "CRLF to LF",
-            "sha256": "a7bf2d0e74540b3bf42e7da5df0209941957dad721075ed851b164c0688c189c"
+            "sha256": "35746597005b03c89b8b5aa34b815f613bfbe3fd7cc69b10a2fcdbfd47fe6436"
         },
         {
             "file": "tests/runtime-link-resolved.test.ts",
