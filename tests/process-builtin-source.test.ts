@@ -380,6 +380,16 @@ test("reflection writes across module cycles retain WebSocket and process builti
                 "import {reflection as r} from './patch.mjs'; r.has = p => p.getBuiltinModule('path'); Reflect.has(process, 'pid')",
             ],
             [
+                `import {apply} from './main.mjs';
+                 export default function install(target) { apply(Object, target); }`,
+                `import * as helpers from './patch.mjs';
+                 export function apply({defineProperty: define}, obj) {
+                     define(obj, 'has', {value: g => g.WebSocket});
+                 }
+                 helpers.default?.(Reflect);
+                 Reflect.has(globalThis, 'env')`,
+            ],
+            [
                 "const define = Object.defineProperty; define(Reflect, 'has', {value: g => g.WebSocket})",
                 "Reflect.has(globalThis, 'env')",
             ],
@@ -444,13 +454,16 @@ test("reflection writes across module cycles retain WebSocket and process builti
         // .call affects neither a direct invocation nor a different method.
         const records = graph(
             `Reflect.get = custom;
+             export const install = (obj, r) => { obj.has = r.set = custom; };
              Object.keys = custom;
              Object.prototype.hasOwnProperty.call = custom;
              function local(Reflect, Object, globalThis) {
                  Reflect.has = Object.hasOwn = globalThis.hasOwnProperty = custom;
                  Object.prototype.propertyIsEnumerable.call = custom;
              }`,
-            `Reflect.has(globalThis, 'env');
+            `import {install} from './patch.mjs';
+             install({}, Reflect);
+             Reflect.has(globalThis, 'env');
              Object.hasOwn(process, 'pid');
              globalThis.hasOwnProperty('Math');
              Object.prototype.propertyIsEnumerable.call(process, 'pid')`,
@@ -495,10 +508,28 @@ test("imported helpers can replace reflection checks through their parameters", 
             )[0]!.requests.has("nona:internal/websocket"),
             target,
         );
+        assert.ok(
+            graph(
+                "export const install = (write, obj) => write?.(obj)",
+                "const patch = r => { r.has = g => g.WebSocket }; install(patch, Reflect); " +
+                    check,
+            )[0]!.requests.has("nona:internal/websocket"),
+            target,
+        );
         for (const [patch, call] of [
-            ["export function install(r) { r.get = custom }", "install(Reflect)"],
+            [
+                "export function install(r) { r.get = custom }",
+                "install(Reflect)",
+            ],
             ["export function install(r) { r.has = custom }", "install({})"],
-            ["export function install(r) { r.has = custom }", "function f(Reflect) { install(Reflect) }"],
+            [
+                "export function install(r) { r.has = custom }",
+                "function f(Reflect) { install(Reflect) }",
+            ],
+            [
+                "export function install(r) { r.has = custom }",
+                "function f(install) { install(Reflect) } f(() => {})",
+            ],
         ] as const)
             assert.deepEqual(
                 graph(patch, call + "; " + check).map((r) => r.path),
@@ -511,15 +542,22 @@ test("imported helpers can replace reflection checks through their parameters", 
 test("re-exported builtin getters select providers at the importing call site", () => {
     for (const target of ["win32-x64", "linux-x64"] as const) {
         const files = new Map([
-            ["/patch.mjs", "export {getBuiltinModule as get} from 'node:process'"],
+            [
+                "/patch.mjs",
+                "export {getBuiltinModule as get} from 'node:process'",
+            ],
             ["/barrel.mjs", "export * from './patch.mjs'"],
-            ["/alias.mjs", "import {get} from './patch.mjs'; export {get as default}"],
+            [
+                "/alias.mjs",
+                "import {get} from './patch.mjs'; export {get as default}",
+            ],
         ]);
         const host = withBuiltinModules(
             { resolve: resolveRelative, read: (path) => files.get(path) },
             target,
         );
-        const graph = (source: string) => loadModuleGraph("/main.mjs", source, host);
+        const graph = (source: string) =>
+            loadModuleGraph("/main.mjs", source, host);
         const prefix = "import {get} from './patch.mjs'; ";
         for (const source of [
             prefix + "console.log(get('path').sep)",
@@ -537,8 +575,14 @@ test("re-exported builtin getters select providers at the importing call site", 
         }
         for (const source of [prefix + "get(name)", prefix + "use(get)"]) {
             const [main] = graph(source);
-            for (const path of [...host.builtinCandidates!(), ...networkProviders])
-                assert.ok(main!.requests.has(path), target + " " + source + " " + path);
+            for (const path of [
+                ...host.builtinCandidates!(),
+                ...networkProviders,
+            ])
+                assert.ok(
+                    main!.requests.has(path),
+                    target + " " + source + " " + path,
+                );
         }
     }
 });

@@ -257,6 +257,16 @@ Static imports and re-exports preserve these identities. If a module
 exports `const r = Reflect`, an importer that writes to `r.has` can change
 `Reflect.has` throughout the graph. Reading `r` or writing to `r.get` alone
 leaves `Reflect.has` checks selective.
+
+The compiler also follows arguments into statically resolved helper
+functions, including imported declarations, arrows, aliases and optional
+calls. Given `export function install(r) { r.has = g => g.WebSocket; }`,
+calling `install(Reflect)` can change what `Reflect.has(globalThis, "env")`
+returns. This holds when another helper forwards the argument, even across
+a module cycle. Calling `install({})` alone leaves the check selective.
+The analysis combines possible values for each parameter across calls and
+stops matching positional arguments at the first spread.
+
 With `import()`, the namespace can reach arbitrary promise callbacks.
 The compiler treats exported intrinsic objects as potentially modified
 and exported mutators as able to modify any of the shared objects.

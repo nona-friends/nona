@@ -240,6 +240,36 @@ test("imported reflection objects and aliased mutators expose the same providers
     assert.equal(native.stdout, oracle);
 });
 
+test("imported helpers can replace Reflect.has to read WebSocket and process builtins like Node", () => {
+    const { native, oracle, oracleStatus, oracleStderr } = runModulesOnHost(
+        {
+            "patch.mjs": `
+                export function install(target) {
+                    target.has = (obj, key) => key === 'env'
+                        ? obj.WebSocket : obj.getBuiltinModule('path');
+                }
+            `,
+            "forward.mjs": `
+                import {install as patch} from './patch.mjs';
+                export const forward = (_, target) => patch(target);
+            `,
+            "main.mjs": `
+                import {forward} from './forward.mjs';
+                const install = forward, r = Reflect;
+                install?.(0, r);
+                console.log(typeof Reflect.has(globalThis, 'env'));
+                console.log(typeof Reflect.has(process, 'pid').join);
+            `,
+        },
+        "main.mjs",
+        { gcStress: false },
+    );
+    assert.equal(oracleStatus, 0, oracleStderr);
+    assert.equal(oracle, "function\nfunction\n");
+    assert.equal(native.status, 0, native.stderr);
+    assert.equal(native.stdout, oracle);
+});
+
 test("WebSocket is discovered through a destructured parameter default in scripts and modules", () => {
     const source = `
         function connect({WebSocket: Client} = globalThis) {

@@ -127,9 +127,9 @@ export function builtinModuleRequests(
     );
 }
 
-// Only intrinsic identities cross module boundaries. Namespace imports
-// refer to the same export table, including through cyclic re-exports.
-type Intrinsic = string | IntrinsicExports;
+// Follow reflection objects, mutators and the helpers they can flow through.
+// AST nodes and namespace tables keep their identity across graph passes.
+type Intrinsic = string | IntrinsicExports | A.FunctionNode;
 interface IntrinsicExports {
     bindings: Map<string, Set<Intrinsic>>;
     readers: Set<ModuleRecord>;
@@ -138,6 +138,8 @@ interface IntrinsicLinks {
     record: ModuleRecord;
     source(specifier: string): IntrinsicExports | undefined;
     publish(name: string, values: Iterable<Intrinsic>): void;
+    registerParameter(parameter: A.BindingPattern): Set<Intrinsic> | undefined;
+    pass(parameter: A.BindingPattern, value: Intrinsic): void;
 }
 
 function addIntrinsic<K>(
@@ -182,6 +184,7 @@ function readIntrinsic(
     links?: IntrinsicLinks,
 ) {
     if (typeof owner !== "string") {
+        if (!("bindings" in owner)) return;
         // A re-exported namespace may be read beyond its direct importers.
         if (links) owner.readers.add(links.record);
         const bindings =
@@ -223,6 +226,7 @@ function collectBuiltinUsage(
     // though the AST stores function parameters and defaults separately.
     const defaultTargets = new Map<A.Node, A.BindingPattern>();
     const parameterCopies = new Map<A.Identifier, A.Identifier>();
+    const functions: A.FunctionNode[] = [];
     let wrapperBindings: Map<string, A.Identifier> | undefined;
     const constantInitializers = new Map<A.Identifier, A.Expression>();
     const scopeBindings = new Map<
@@ -298,6 +302,7 @@ function collectBuiltinUsage(
                     node.kind === "FunctionExpression"
                         ? node
                         : enclosingScope(node);
+            functions.push(fn);
             remember(fn.id, scope);
             // A script function declaration also replaces the global property.
             if (fn.id && !scope && !ast.module) replaced.add(fn.id.name);
@@ -971,6 +976,10 @@ function collectBuiltinUsage(
                 continue;
             }
             if (value.kind === "OptionalChain") value = stepsOf(value).at(-1)!;
+            if (value.kind === "FunctionExpression") {
+                values.add(value);
+                continue;
+            }
             const id = aliasIdentifier(value);
             if (id) {
                 const binding = bindingOf(id) ?? id.name;
@@ -1044,6 +1053,21 @@ function collectBuiltinUsage(
     const localValues = new Set<A.Node>();
     const localGetters = new Set<A.Node>();
     let changed = true;
+    const bindIntrinsic = (id: A.BindingPattern, value: Intrinsic) => {
+        if (id.kind === "Identifier") {
+            const binding = bindingOf(id);
+            if (addIntrinsic(intrinsicAliases, binding ?? id.name, value))
+                changed = true;
+            const copy = binding && parameterCopies.get(binding);
+            if (copy) addIntrinsic(intrinsicAliases, copy, value);
+        } else if (id.kind === "ObjectPattern") {
+            for (const { key, value: target } of id.properties) {
+                const items = new Set<Intrinsic>();
+                readIntrinsic(items, value, text(key), links);
+                for (const item of items) bindIntrinsic(target.id, item);
+            }
+        }
+    };
     const trackTarget = (id: A.BindingPattern, init: A.Expression | null) => {
         if (!init) return;
         // Record each contributing operand separately so a different branch
@@ -1067,24 +1091,13 @@ function collectBuiltinUsage(
                 localValues.add(init);
                 if (requireAliases.add(id)) changed = true;
             }
-            for (const value of intrinsicValues(init)) {
-                const binding = bindingOf(id);
-                if (addIntrinsic(intrinsicAliases, binding ?? id.name, value))
-                    changed = true;
-                const copy = binding && parameterCopies.get(binding);
-                if (copy) addIntrinsic(intrinsicAliases, copy, value);
-            }
         }
+        if (id.kind === "Identifier" || id.kind === "ObjectPattern")
+            for (const value of intrinsicValues(init)) bindIntrinsic(id, value);
         const isProcess = processObject(init),
             isGlobal = globalObject(init),
             isDescriptor = globalDescriptor(init);
-        if (!isProcess && !isGlobal && !isDescriptor) {
-            // A destructured method has the same identity as a member read.
-            if (id.kind === "ObjectPattern" && intrinsicValues(init).size)
-                for (const { key, value } of id.properties)
-                    trackTarget(value.id, patternRead(init, key));
-            return;
-        }
+        if (!isProcess && !isGlobal && !isDescriptor) return;
         // Synthesized pattern reads are never visited by the AST walk.
         if (parents.has(init)) localValues.add(init);
         if (isProcess) requireRuntimePrelude("process");
@@ -1120,6 +1133,25 @@ function collectBuiltinUsage(
             trackTarget(value.id, patternRead(init, key));
         }
     };
+    // Resolve each argument in the caller, but bind patterns and parameter
+    // copies in the declaring function's lexical scope.
+    for (const fn of functions) {
+        if (fn.id) addIntrinsic(intrinsicAliases, fn.id, fn);
+        if (links)
+            for (const parameter of fn.parameters)
+                for (const value of links.registerParameter(parameter) ?? [])
+                    bindIntrinsic(parameter, value);
+    }
+    const passArguments = (call: A.Call, fn: A.FunctionNode) => {
+        for (const [index, parameter] of fn.parameters.entries()) {
+            const argument = call.arguments[index];
+            if (!argument || argument.kind === "SpreadElement") break;
+            for (const value of intrinsicValues(argument)) {
+                if (parents.has(fn)) bindIntrinsic(parameter, value);
+                else links?.pass(parameter, value);
+            }
+        }
+    };
     while (changed) {
         changed = false;
         resolved.clear();
@@ -1140,6 +1172,10 @@ function collectBuiltinUsage(
                 }
             }
         });
+        for (const call of callsWithTarget.keys())
+            for (const fn of intrinsicValues(call.callee))
+                if (typeof fn !== "string" && "kind" in fn)
+                    passArguments(call, fn);
     }
     // Export live bindings only after all of their local aliases are known.
     if (links)
@@ -1154,6 +1190,13 @@ function collectBuiltinUsage(
                 for (const { id } of statement.declaration.declarations)
                     for (const binding of boundNames(id))
                         links.publish(binding.name, intrinsicValues(binding));
+            if (statement.declaration?.kind === "Function") {
+                const { id } = statement.declaration;
+                links.publish(
+                    statement.isDefault ? "default" : id.name,
+                    intrinsicAliases.get(id)!,
+                );
+            }
             const source =
                 statement.source !== undefined
                     ? links.source(statement.source)
@@ -1508,9 +1551,9 @@ function collectBuiltinUsage(
     return { literals, requestedGlobals, intrinsics, lookup, computed };
 }
 
-// Keep lexical bindings local. A new exported identity only requires another
-// pass over modules that already read the affected export table. Each table
-// can gain only known intrinsics and graph namespaces, even in a cycle.
+// Revisit readers of a changed export table and owners of changed parameters.
+// Both sets grow only by known intrinsics, namespaces and functions, even
+// through recursive calls and cyclic re-exports.
 function collectGraphBuiltinUsage(
     users: ModuleRecord[],
     replaced: Set<string>,
@@ -1524,11 +1567,21 @@ function collectGraphBuiltinUsage(
         ReturnType<typeof collectBuiltinUsage>
     >();
     const pending = new Set([...users].reverse());
+    const parameters = new Map<A.BindingPattern, Set<Intrinsic>>();
+    const owners = new Map<A.BindingPattern, ModuleRecord>();
     for (const record of pending) {
         pending.delete(record);
         const table = tables.get(record.index)!;
         const usage = collectBuiltinUsage(record.ast, replaced, {
             record,
+            registerParameter(parameter) {
+                owners.set(parameter, record);
+                return parameters.get(parameter);
+            },
+            pass(parameter, value) {
+                if (addIntrinsic(parameters, parameter, value))
+                    pending.add(owners.get(parameter)!);
+            },
             source(specifier) {
                 const source = tables.get(record.requests.get(specifier)!);
                 source?.readers.add(record);
@@ -1555,8 +1608,9 @@ function collectGraphBuiltinUsage(
     for (const table of escaped)
         for (const values of table.bindings.values())
             for (const value of values) {
-                if (typeof value !== "string") escaped.add(value);
-                else if (mutators.has(value)) {
+                if (typeof value !== "string") {
+                    if ("bindings" in value) escaped.add(value);
+                } else if (mutators.has(value)) {
                     replaced.add("Object");
                     replaced.add("Reflect");
                     replaced.add("globalThis");
