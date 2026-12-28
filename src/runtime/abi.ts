@@ -1,4 +1,5 @@
 import type { ReadCacheOptions } from "./read-cache-layout.js";
+import { maxInlineCapacity, maxShapes } from "../shape-limits.js";
 import {
     createAssembler,
     currentNativeTarget,
@@ -35,20 +36,42 @@ export function memoryDiagnosticsEnabled(): boolean {
     return true;
 }
 /** Compiler-side experiment switches; no process environment lookup in native code. */
+export function constructorCapacityOptions() {
+    const env = globalThis.process?.env;
+    const policy = env?.NONA_CONSTRUCTOR_CAPACITY ?? "current";
+    const limit = env?.NONA_CONSTRUCTOR_SHAPE_LIMIT;
+    if (policy === "current" && limit === undefined)
+        return { policy, shapeLimit: maxShapes };
+    // Reserve a root for every possible literal capacity even at exhaustion.
+    const ceiling = maxShapes - (maxInlineCapacity + 1);
+    const shapeLimit = Number(limit ?? ceiling);
+    if (
+        policy !== "repeated" ||
+        !Number.isInteger(shapeLimit) ||
+        shapeLimit < 1 ||
+        shapeLimit > ceiling
+    )
+        throw new Error("Invalid constructor capacity experiment options");
+    return { policy, shapeLimit };
+}
+
 export function jsonBufferOptions() {
     const env = globalThis.process?.env;
     const growth = env?.NONA_JSON_BUFFER ?? "contiguous";
     const reservation = env?.NONA_JSON_RESERVATION ?? "adaptive";
+    const numberOutput = env?.NONA_JSON_NUMBER_OUTPUT ?? "direct";
     const segmentBytes = Number(env?.NONA_JSON_SEGMENT_BYTES ?? 16384);
     if (
         !["contiguous", "segmented"].includes(growth) ||
         !["current", "adaptive"].includes(reservation) ||
+        !["direct", "managed"].includes(numberOutput) ||
         ![4096, 16384, 65536, 262144].includes(segmentBytes)
     )
         throw new Error("Invalid JSON buffer experiment options");
     return {
         segmented: growth === "segmented",
         adaptive: reservation === "adaptive",
+        managedNumbers: numberOutput === "managed",
         segmentBytes,
     };
 }
@@ -75,6 +98,7 @@ export class RuntimeBuilder {
     }
     /** Private benchmark build; absent from production machine code. */
     memoryDiagnostics = memoryDiagnosticsEnabled();
+    constructorCapacity = constructorCapacityOptions();
     private assembler(name: string): Assembler {
         const a = createAssembler(name);
         this.profileAssembler(a, name);
