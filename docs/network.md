@@ -206,7 +206,13 @@ Parameter defaults can alias or destructure the global object. Both
 WebSocket provider. Property checks such as
 `globalThis.hasOwnProperty("WebSocket")` select the named provider.
 Checking `Math` with `Object.hasOwn` or `Reflect.has` selects neither networking
-provider. The provider evaluates on first read. Lexical declarations
+provider. The same holds for checks on `process`, including optional calls
+such as `Object.hasOwn?.(process, "env")` and `Reflect?.has(process, "pid")`.
+If the source reassigns the global binding or the method, the compiler
+keeps the builtin inventory because the replacement can call
+`process.getBuiltinModule`.
+
+The provider evaluates on first read. Lexical declarations
 can shadow the global, and a script's top-level `var WebSocket` shares the
 global property. A module's local `WebSocket` binding does not shadow the
 global constructor inside `Function` or indirect `eval` code.
@@ -296,10 +302,12 @@ The linker supplies the provider and wire codec as private module records.
   TCP byte stream, including any TLS record overhead. Partial writes up to
   that position renew the deadline even before a callback or `drain` fires.
   When only pongs are pending on an open socket, write callbacks and
-  `drain` renew the deadline. Incoming pings alone cannot renew it, and
-  pong traffic cannot prolong a stalled send. Completing the close write
-  starts a fresh 30 s deadline for the closing handshake, independent of
-  ping traffic. An idle open socket has no WebSocket deadline.
+  `drain` renew the deadline. The first application send queued behind a
+  pong gets a full 30 s interval, including time spent reading a Blob.
+  Queueing more sends or exchanging pings and pongs cannot prolong a
+  stalled send. Completing the close write starts a fresh 30 s deadline
+  for the closing handshake, independent of ping traffic. An idle open
+  socket has no WebSocket deadline.
   Teardown releases the request or socket, timers and queued data and resets
   `bufferedAmount`.
   Failure, abrupt disconnect and cancellation during setup emit `error`

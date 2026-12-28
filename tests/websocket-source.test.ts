@@ -891,6 +891,47 @@ test("successive backpressured Pongs renew the write deadline while Pings keep a
     }
 });
 
+test("the first Blob queued behind a Pong gets a fresh send deadline", async () => {
+    const b = boundary();
+    for (const writable of [true, false]) {
+        const { ws, request, events } = b.start();
+        const socket = await request.upgrade();
+        socket.writable = writable;
+        socket.data("890141");
+        const pongDeadline = b.timer();
+        const read = delayedRead();
+        const blob = new b.Blob(["x"]);
+        blob.arrayBuffer = () => read.promise;
+        ws.send(blob);
+        const sendDeadline = b.timer();
+        assert.notEqual(sendDeadline, pongDeadline);
+        socket.flush();
+        socket.callbacks[0]!();
+        socket.writable = true;
+        if (!writable) socket.emit("drain");
+        pongDeadline();
+        assert.equal(ws.readyState, ws.OPEN);
+        ws.send("queued");
+        socket.data("8900");
+        socket.callbacks[1]!();
+        assert.equal(b.timer(), sendDeadline);
+        read.resolve(b.Buffer.from("x").buffer);
+        await tick();
+        assert.deepEqual(socket.frames.slice(2), [
+            [130, "78"],
+            [129, "717565756564"],
+        ]);
+        socket.callbacks[2]!();
+        socket.callbacks[3]!();
+        assert.equal(b.timers.size, 0);
+        socket.data("880203e8");
+        socket.callbacks[4]!();
+        socket.emit("close");
+        released(socket, b);
+        assert.deepEqual(events, [opened, closed()]);
+    }
+});
+
 test("Pong callbacks, drains and wire bytes cannot extend a stalled Blob read or data callback", async () => {
     const b = boundary();
     for (const stall of ["Blob", "Blob with backpressure", "callback"]) {

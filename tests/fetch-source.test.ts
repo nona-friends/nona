@@ -445,6 +445,23 @@ test("process property-existence checks select neither inventory nor network glo
         for (const [source, expected] of [
             ["Object.hasOwn(process, 'env')", []],
             ["Reflect.has(globalThis.process, 'pid')", []],
+            ["Object.hasOwn?.(process, 'env')", []],
+            ["Reflect?.has(process, 'pid')", []],
+            ["const p = process; Reflect?.['has']?.(p, name)", []],
+            ["Object.prototype?.hasOwnProperty.call(process, 'pid')", []],
+            ["Reflect.get?.(process, 'env').PATH", []],
+            ["Reflect?.get(globalThis, 'WebSocket')", [ws]],
+            ["Object.hasOwn?.(globalThis, 'fetch')", [fetch]],
+            [
+                "function local(Reflect) { Reflect.has = custom; } Reflect.has(process, 'pid')",
+                [],
+            ],
+            ["Object.keys = custom; Object.hasOwn(process, 'env')", []],
+            [
+                "Object.assign(Reflect, {get: custom}); Reflect.has(process, 'pid')",
+                [],
+            ],
+            ["cache.set(Reflect, value); Reflect.has(process, 'pid')", []],
             ["Object.prototype.hasOwnProperty.call(process, 'platform')", []],
             [
                 "const p = globalThis.process; Object.prototype.propertyIsEnumerable.call(p, name)",
@@ -472,7 +489,10 @@ test("process property-existence checks select neither inventory nor network glo
             "function check(Object) { return Object.hasOwn(process, 'env'); }",
             "function check(Reflect) { return Reflect.has(globalThis.process, 'pid'); }",
             "function check(Object) { return Object.prototype.hasOwnProperty.call(process, 'env'); }",
+            "function check(Reflect) { return Reflect?.has(process, 'pid'); }",
             "var Object = replacement; Object.hasOwn(process, 'env')",
+            "Reflect.get?.(process, 'getBuiltinModule')('path')",
+            "Reflect?.get(globalThis, 'process')[key](name)",
             "const obj = {hasOwnProperty() { return this.getBuiltinModule(name); }}; obj.hasOwnProperty.call(process, 'env')",
             "const p = process; Object.hasOwn(p, 'env'); use(p)",
             "Reflect.set(process, name, value)",
@@ -483,6 +503,39 @@ test("process property-existence checks select neither inventory nor network glo
             for (const path of ["node:path", fetch, ws])
                 assert.ok(requests.includes(path), source);
         }
+    }
+});
+
+test("reassigned reflection methods can load builtins through process", () => {
+    for (const target of ["win32-x64", "linux-x64"] as const) {
+        const host = withBuiltinModules(
+            { resolve: () => undefined, read: () => undefined },
+            target,
+        );
+        for (const source of [
+            "Reflect.has = p => !!p.getBuiltinModule('path'); Reflect.has(process, 'pid')",
+            "Object = {hasOwn: p => p.getBuiltinModule('path')}; Object.hasOwn(process, 'env')",
+            "globalThis.Reflect = replacement; Reflect?.has(process, 'pid')",
+            "const k = 'has' + 'Own'; Object[k] = replacement; Object.hasOwn?.(process, 'env')",
+            "Reflect[key] = replacement; Reflect.get(process, 'env')",
+            "let r = Reflect; r.has = replacement; Reflect.has(process, 'pid')",
+            "({check: Reflect.has} = methods); Reflect.has(process, 'pid')",
+            "Object.defineProperty(Reflect, 'has', {value: replacement}); Reflect.has(process, 'pid')",
+            "Reflect.set(Object, 'hasOwn', replacement); Object.hasOwn(process, 'env')",
+            "Object.assign(Reflect, methods); Reflect.has(process, 'pid')",
+            "Object.prototype.hasOwnProperty = replacement; Object.prototype.hasOwnProperty.call(process, 'pid')",
+            "const proto = Object.prototype; proto.propertyIsEnumerable = replacement; Object.prototype.propertyIsEnumerable.call(process, 'pid')",
+            "Object.prototype.hasOwnProperty.call = replacement; Object.prototype.hasOwnProperty.call(process, 'pid')",
+            "function check() { return Reflect.has(process, 'pid'); } Reflect.has = replacement; check()",
+        ])
+            for (const module of [false, true])
+                assert.ok(
+                    builtinModuleRequests(
+                        parse(lex(source), { module }),
+                        host,
+                    ).includes("node:path"),
+                    source,
+                );
     }
 });
 

@@ -188,7 +188,7 @@ function assertNoNetwork(
         assert.ok(!result.imports.some((name) => /^ws2_32\.dll!/i.test(name)));
 }
 
-test("nested process reads omit networking on both x64 targets", () => {
+test("nested process reads omit network globals on both x64 targets", () => {
     const source = `
         const {process: {pid}} = globalThis;
         const {process: p} = globalThis;
@@ -209,11 +209,13 @@ test("guarded process and global reads omit network globals on both x64 targets"
         assertNoNetwork("guard.js", source, target);
 });
 
-test("process property-existence checks omit networking on both x64 targets", () => {
+test("process property-existence checks omit network globals on both x64 targets", () => {
     const source = `
         const p = globalThis.process;
         const key = ['p', 'id'].join('');
         console.log(Object.hasOwn(process, 'env'), Reflect.has(p, key));
+        console.log(Object.hasOwn?.(process, 'env'), Reflect?.has(process, 'pid'));
+        console.log(Reflect?.has?.(p, key), Object.prototype.hasOwnProperty.call?.(p, key));
         console.log(Object.prototype.hasOwnProperty.call(p, 'platform'));
         console.log(Object.hasOwn(p, 'WebSocket'), Reflect.has(p, 'fetch'));
     `;

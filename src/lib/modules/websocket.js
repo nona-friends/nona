@@ -435,9 +435,12 @@ class Connection {
                       text ? 1 : 2,
                       text ? Buffer.from(data) : data,
                   );
+            // The first send gets a full interval even if a Pong is about
+            // to time out. Queueing more data cannot renew a stalled send.
+            const firstSend = this.controlOnly();
             this.queue.push({ size, frame, blob: blob ? data : null });
             this.bufferedAmount += size;
-            this.pump();
+            this.pump(firstSend ? "data" : undefined);
         } catch {
             this.finish(false);
         }
@@ -492,6 +495,14 @@ class Connection {
         // regardless of which of the two notifications arrives first.
         if (accepted) this.blockedWrite = null;
     }
+    controlOnly() {
+        return (
+            this.readyState === OPEN &&
+            !this.dataInFlight &&
+            !this.queue.length &&
+            this.blockedWrite !== "data"
+        );
+    }
     pump(progress) {
         if (this.pumping || !this.socket || this.ending) return;
         this.pumping = true;
@@ -521,11 +532,7 @@ class Connection {
             if (!this.socket) return;
             // A stream of Pongs can keep the writer busy indefinitely. Renew
             // its deadline only while no send, Blob read or Close is waiting.
-            const controlOnly =
-                this.readyState === OPEN &&
-                !this.dataInFlight &&
-                !this.queue.length &&
-                this.blockedWrite !== "data";
+            const controlOnly = this.controlOnly();
             if (
                 this.peer &&
                 this.closeWritten &&
