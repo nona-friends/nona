@@ -9,6 +9,7 @@ import { linkHost } from "./helpers/program.js";
 import { runOnHost } from "./helpers/host.js";
 import {
     jsonBufferStrategies,
+    jsonNumberSource,
     withJsonBuffers,
 } from "./helpers/json-buffers.js";
 
@@ -349,4 +350,22 @@ test("JSON.parse SyntaxError messages name the token and position", () => {
             "",
         ].join("\n"),
     );
+});
+
+for (const [growth, reservation] of jsonBufferStrategies)
+    test(`JSON direct floating-point ${growth}/${reservation} matches Node`, () =>
+        withJsonBuffers(growth, reservation, () => {
+            const source =
+                "const serialize=JSON.stringify;\n" + jsonNumberSource;
+            const result = runOnHost(source, { gcStress: false });
+            assert.equal(result.status, 0, result.stderr);
+            assert.equal(result.stdout, runOracle(source).stdout);
+        }));
+
+test("JSON direct floating-point GC-stress smoke", () => {
+    const source = `const a=[-0,5e-324,-5e-324,1e21,NaN,Infinity];
+        console.log(JSON.stringify({a:a,b:new Number(1.005),c:'中'}));`;
+    const result = runOnHost(source, { gcStress: true });
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(result.stdout, runOracle(source).stdout);
 });
