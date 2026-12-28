@@ -11,10 +11,7 @@ import {
     exportJwk,
     exportSecretJwk,
 } from "nona:internal/crypto-jwk";
-import {
-    copyKeyBytes,
-    keyBufferString,
-} from "nona:internal/crypto-key-bytes";
+import { copyKeyBytes, keyBufferString } from "nona:internal/crypto-key-bytes";
 import {
     clearPrivateKey,
     generateKeyMaterial,
@@ -41,11 +38,19 @@ import {
 const nativeRandomBytes = randomBytes;
 const encodeUtf8 = TextEncoder.prototype.encode.bind(new TextEncoder());
 const bufferFrom = Buffer.from;
-// Hash-only programs prune the key providers. Capture the shared hash and
-// HMAC byte operations here so wrappers cannot retain keys, pads or digests.
+// Hash-only programs prune the key providers. Capture byte and word operations
+// here so wrappers cannot retain keys, pads, schedules or intermediate digests.
 const setBytes = Function.prototype.call.bind(Uint8Array.prototype.set);
 const fillBytes = Function.prototype.call.bind(Uint8Array.prototype.fill);
 const subarray = Function.prototype.call.bind(Uint8Array.prototype.subarray);
+const getInt32 = Function.prototype.call.bind(DataView.prototype.getInt32);
+const setInt32 = Function.prototype.call.bind(DataView.prototype.setInt32);
+const getUint32 = Function.prototype.call.bind(DataView.prototype.getUint32);
+const setUint32 = Function.prototype.call.bind(DataView.prototype.setUint32);
+const fillWords = Function.prototype.call.bind(Int32Array.prototype.fill);
+const fillArray = Function.prototype.call.bind(Array.prototype.fill);
+const sliceArray = Function.prototype.call.bind(Array.prototype.slice);
+const floor = Math.floor;
 
 // A view can shadow its buffer and bounds. Read the internal slots with
 // captured getters, including the typed array brand used to select them.
@@ -109,14 +114,14 @@ function pad(input, littleEndian, block) {
     out[input.length] = 0x80;
     const bits = input.length * 8,
         low = bits >>> 0,
-        high = Math.floor(bits / 0x100000000) >>> 0;
+        high = floor(bits / 0x100000000) >>> 0;
     const view = new DataView(out.buffer);
     if (littleEndian) {
-        view.setUint32(total - 8, low, true);
-        view.setUint32(total - 4, high, true);
+        setUint32(view, total - 8, low, true);
+        setUint32(view, total - 4, high, true);
     } else {
-        view.setUint32(total - 8, high);
-        view.setUint32(total - 4, low);
+        setUint32(view, total - 8, high);
+        setUint32(view, total - 4, low);
     }
     return out;
 }
@@ -140,7 +145,7 @@ function md5(input) {
     const m = new Array(16);
     for (let offset = 0; offset < data.length; offset += 64) {
         for (let i = 0; i < 16; i++)
-            m[i] = view.getUint32(offset + i * 4, true);
+            m[i] = getUint32(view, offset + i * 4, true);
         let a = a0,
             b = b0,
             c = c0,
@@ -174,10 +179,16 @@ function md5(input) {
     }
     const out = new Uint8Array(16),
         outView = new DataView(out.buffer);
-    outView.setUint32(0, a0, true);
-    outView.setUint32(4, b0, true);
-    outView.setUint32(8, c0, true);
-    outView.setUint32(12, d0, true);
+    setUint32(outView, 0, a0, true);
+    setUint32(outView, 4, b0, true);
+    setUint32(outView, 8, c0, true);
+    setUint32(outView, 12, d0, true);
+    return out;
+}
+function shaOutput(words, length) {
+    const out = new Uint8Array(length),
+        view = new DataView(out.buffer);
+    for (let i = 0; i < length; i += 4) setInt32(view, i, words[i / 4]);
     return out;
 }
 function sha1(input) {
@@ -190,7 +201,7 @@ function sha1(input) {
         h4 = 0xc3d2e1f0;
     const w = new Int32Array(80);
     for (let offset = 0; offset < data.length; offset += 64) {
-        for (let i = 0; i < 16; i++) w[i] = view.getInt32(offset + i * 4);
+        for (let i = 0; i < 16; i++) w[i] = getInt32(view, offset + i * 4);
         for (let i = 16; i < 80; i++) {
             const x = w[i - 3] ^ w[i - 8] ^ w[i - 14] ^ w[i - 16];
             w[i] = (x << 1) | (x >>> 31);
@@ -230,10 +241,7 @@ function sha1(input) {
         h3 = (h3 + d) | 0;
         h4 = (h4 + e) | 0;
     }
-    const out = new Uint8Array(20),
-        outView = new DataView(out.buffer);
-    [h0, h1, h2, h3, h4].forEach((h, i) => outView.setInt32(i * 4, h));
-    return out;
+    return shaOutput([h0, h1, h2, h3, h4], 20);
 }
 const sha256K = [
     0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1,
@@ -259,15 +267,15 @@ function sha256(input) {
         return sha256Blocks(data, h, w);
     } finally {
         fillBytes(data, 0);
-        w.fill(0);
-        h.fill(0);
+        fillWords(w, 0);
+        fillArray(h, 0);
     }
 }
 function sha256Blocks(data, h, w) {
     const view = new DataView(data.buffer);
     const rotr = (x, n) => (x >>> n) | (x << (32 - n));
     for (let offset = 0; offset < data.length; offset += 64) {
-        for (let i = 0; i < 16; i++) w[i] = view.getInt32(offset + i * 4);
+        for (let i = 0; i < 16; i++) w[i] = getInt32(view, offset + i * 4);
         for (let i = 16; i < 64; i++) {
             const s0 =
                     rotr(w[i - 15], 7) ^
@@ -277,7 +285,15 @@ function sha256Blocks(data, h, w) {
                     rotr(w[i - 2], 17) ^ rotr(w[i - 2], 19) ^ (w[i - 2] >>> 10);
             w[i] = (w[i - 16] + s0 + w[i - 7] + s1) | 0;
         }
-        let [a, b, c, d, e, f, g, hh] = h;
+        // Destructuring would pass the running state to the array iterator.
+        let a = h[0],
+            b = h[1],
+            c = h[2],
+            d = h[3],
+            e = h[4],
+            f = h[5],
+            g = h[6],
+            hh = h[7];
         for (let i = 0; i < 64; i++) {
             const t1 =
                 (hh +
@@ -308,10 +324,7 @@ function sha256Blocks(data, h, w) {
         h[6] = (h[6] + g) | 0;
         h[7] = (h[7] + hh) | 0;
     }
-    const out = new Uint8Array(32),
-        outView = new DataView(out.buffer);
-    h.forEach((value, i) => outView.setInt32(i * 4, value));
-    return out;
+    return shaOutput(h, 32);
 }
 // SHA-512 on pairs of 32-bit halves (hi, lo).
 const sha512K = [
@@ -345,14 +358,14 @@ const sha512K = [
 ];
 function sha512Like(input, initial, outputLength) {
     const data = pad(input, false, 128);
-    const h = initial.slice();
+    const h = sliceArray(initial);
     const w = new Int32Array(160);
     try {
         return sha512Blocks(data, h, w, outputLength);
     } finally {
         fillBytes(data, 0);
-        w.fill(0);
-        h.fill(0);
+        fillWords(w, 0);
+        fillArray(h, 0);
     }
 }
 function sha512Blocks(data, h, w, outputLength) {
@@ -362,7 +375,7 @@ function sha512Blocks(data, h, w, outputLength) {
         rl = 0;
     function add(ah, al, bh, bl) {
         const l = (al >>> 0) + (bl >>> 0);
-        rh = (ah + bh + Math.floor(l / 0x100000000)) | 0;
+        rh = (ah + bh + floor(l / 0x100000000)) | 0;
         rl = l | 0;
     }
     function rotrH(h, l, n) {
@@ -376,7 +389,7 @@ function sha512Blocks(data, h, w, outputLength) {
             : (h >>> (n - 32)) | (l << (64 - n));
     }
     for (let offset = 0; offset < data.length; offset += 128) {
-        for (let i = 0; i < 32; i++) w[i] = view.getInt32(offset + i * 4);
+        for (let i = 0; i < 32; i++) w[i] = getInt32(view, offset + i * 4);
         for (let i = 16; i < 80; i++) {
             const xh = w[(i - 15) * 2],
                 xl = w[(i - 15) * 2 + 1],
@@ -477,10 +490,7 @@ function sha512Blocks(data, h, w, outputLength) {
             h[i + 1] = rl;
         }
     }
-    const out = new Uint8Array(outputLength),
-        outView = new DataView(out.buffer);
-    for (let i = 0; i < outputLength; i += 4) outView.setInt32(i, h[i / 4]);
-    return out;
+    return shaOutput(h, outputLength);
 }
 const sha512Initial = [
     0x6a09e667, 0xf3bcc908, 0xbb67ae85, 0x84caa73b, 0x3c6ef372, 0xfe94f82b,
@@ -663,7 +673,9 @@ function rawKeyBytes(key, encoding) {
 }
 export function createSecretKey(key, encoding) {
     const bytes = rawKeyBytes(key, encoding);
-    return makeSecretKey(typeof key === "string" ? bytes : new Uint8Array(bytes));
+    return makeSecretKey(
+        typeof key === "string" ? bytes : new Uint8Array(bytes),
+    );
 }
 
 function asymmetricRecord(key) {
@@ -1187,7 +1199,7 @@ function keyByteLength(type, options) {
     return Math.floor(length / 8);
 }
 export function generateKeySync(type, options) {
-    return makeSecretKey(nativeRandomBytes(keyByteLength(type, options)));
+    return makeSecretKey(keyRandomBytes(keyByteLength(type, options)));
 }
 export function generateKey(type, options, callback) {
     if (typeof callback !== "function")
@@ -1199,7 +1211,7 @@ export function generateKey(type, options, callback) {
     setImmediate(() => {
         let key;
         try {
-            key = makeSecretKey(nativeRandomBytes(size));
+            key = makeSecretKey(keyRandomBytes(size));
         } catch (error) {
             callback(error);
             return;
@@ -1628,7 +1640,11 @@ function hkdfDerive({ spec, ikm, salt, info, keylen }) {
     let block = new Uint8Array(0);
     for (let at = 0, i = 1; at < keylen; i++) {
         block = hmacDigest(pads, [block, info, new Uint8Array([i])]);
-        setBytes(out, subarray(block, 0, Math.min(block.length, keylen - at)), at);
+        setBytes(
+            out,
+            subarray(block, 0, Math.min(block.length, keylen - at)),
+            at,
+        );
         at += block.length;
     }
     return out.buffer;

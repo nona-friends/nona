@@ -7,6 +7,24 @@ export const isolatedCrypto = modulesCrypto.replace(
     "function installKeyChecks() {}",
 );
 
+// Install after crypto initializes. Fail on the first intercepted operation
+// without retaining plaintext or collecting a view for every PBKDF2 round.
+export const guardCryptoWords = String.raw`
+const restoreWords = [];
+function guardMethods(type, names) {
+  const proto = type.prototype;
+  for (const name of names) {
+    const original = proto[name];
+    proto[name] = function () {
+      throw new Error('Unexpected call to ' + type.name + '.prototype.' + name);
+    };
+    restoreWords.push(() => { proto[name] = original; });
+  }
+}
+guardMethods(DataView, ['getInt32', 'setInt32', 'getUint32', 'setUint32']);
+guardMethods(Int32Array, ['set', 'fill']);
+`;
+
 // Published test material only. RSA and P-256 from RFC 7517 Appendix A.2,
 // P-384 from RFC 6979 Appendix A.2.6 (unsigned 48-byte x, Ux, Uy converted
 // to base64url) and Ed25519 from RFC 8037 Appendix A.1.

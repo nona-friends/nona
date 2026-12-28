@@ -2,6 +2,13 @@
 // Decryption and CBC adapted from Go 1.24.6 aes_generic.go and cbc.go.
 // Copyright 2009 The Go Authors. See THIRD_PARTY_NOTICES.md.
 
+// CBC views contain private plaintext. Keep them and the round keys out of
+// application wrappers, including when copying and clearing the working state.
+const getInt32 = Function.prototype.call.bind(DataView.prototype.getInt32);
+const setInt32 = Function.prototype.call.bind(DataView.prototype.setInt32);
+const setWords = Function.prototype.call.bind(Int32Array.prototype.set);
+const fillWords = Function.prototype.call.bind(Int32Array.prototype.fill);
+
 // Compute the forward and inverse tables from the same S-box.
 const aesSbox = new Uint8Array(256);
 const inverseSbox = new Uint8Array(256);
@@ -180,7 +187,7 @@ function aesDecryptBlock(words, state, tmp) {
     const last = words.length - 4;
     for (let j = 0; j < 4; j++) state[j] ^= words[last + j];
     for (let k = last - 4; k >= 0; k -= 4) {
-        tmp.set(state);
+        setWords(tmp, state);
         for (let j = 0; j < 4; j++) {
             const a = tmp[j] >>> 24,
                 b = (tmp[(j + 3) & 3] >>> 16) & 255,
@@ -212,19 +219,19 @@ export function aesCbc(key, iv, bytes, decrypt) {
         if (decrypt) inverseKeys(schedule.words);
         for (let i = 0; i < bytes.length; i += 16) {
             const at = decrypt ? bytes.length - i - 16 : i;
-            for (let j = 0; j < 4; j++) state[j] = data.getInt32(at + 4 * j);
+            for (let j = 0; j < 4; j++) state[j] = getInt32(data, at + 4 * j);
             if (decrypt) aesDecryptBlock(schedule.words, state, tmp);
             for (let j = 0; j < 4; j++)
                 state[j] ^=
                     at === 0
-                        ? initial.getInt32(4 * j)
-                        : data.getInt32(at - 16 + 4 * j);
+                        ? getInt32(initial, 4 * j)
+                        : getInt32(data, at - 16 + 4 * j);
             if (!decrypt) aesEncryptBlock(schedule, state);
-            for (let j = 0; j < 4; j++) data.setInt32(at + 4 * j, state[j]);
+            for (let j = 0; j < 4; j++) setInt32(data, at + 4 * j, state[j]);
         }
     } finally {
-        schedule.words.fill(0);
-        state.fill(0);
-        tmp.fill(0);
+        fillWords(schedule.words, 0);
+        fillWords(state, 0);
+        fillWords(tmp, 0);
     }
 }

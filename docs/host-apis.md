@@ -663,7 +663,8 @@ through named and default imports and CommonJS, under both `crypto` and
 - `generateKeySync(type, { length })` and `generateKey(type, { length }, callback)`
   use the OS random source above. Lengths are in bits. For `'aes'` choose
   128, 192 or 256. For `'hmac'` use an integer from 8 to 2147483647.
-  Any partial byte is discarded. Argument errors throw synchronously.
+  Any partial byte is discarded. Both factories [reject short entropy reads](../tests/crypto-keys.test.ts)
+  before creating a key. Argument errors throw synchronously.
   Nona runs the callback form on the event loop after pending microtasks,
   so an entropy read can block that loop. The callback receives
   `(null, key)` on success or the error on failure.
@@ -945,6 +946,10 @@ retain views into private components or generated keys.
 [HMAC and HKDF](../tests/crypto-keys.test.ts)
 use the original `Uint8Array.prototype.set` so later wrappers cannot retain
 or overwrite the secret key's storage.
+AES-CBC and the hashes use captured `DataView` methods for 32-bit reads
+and writes. They also capture the `Int32Array` methods used to copy and
+clear working state. Later wrappers cannot observe private PKCS#8 plaintext,
+AES round keys or hash inputs through those methods.
 The module also binds its private weak map methods so later overrides of
 `WeakMap.prototype.get` and `set` do not see
 [key records or HMAC state](../tests/crypto-keys-jwk.test.ts).

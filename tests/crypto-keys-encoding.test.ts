@@ -12,7 +12,11 @@ import {
     type PublicKeyExportType,
 } from "node:crypto";
 import { runModulesOnHost } from "./helpers/host.js";
-import { isolatedCrypto, vectors } from "./fixtures/crypto-keys.js";
+import {
+    guardCryptoWords,
+    isolatedCrypto,
+    vectors,
+} from "./fixtures/crypto-keys.js";
 import { encrypted } from "./fixtures/crypto-keys-encrypted.js";
 
 function tls(name: string) {
@@ -267,6 +271,7 @@ for (const {password, cipher, der, pem, publicDer} of ${JSON.stringify(inputs)})
 });
 
 const watchKeyConversions = String.raw`
+${guardCryptoWords}
 const observed = [];
 function watch(target, name) {
   const original = target[name];
@@ -284,6 +289,7 @@ const restore = [watch(Buffer, 'from'), watch(Buffer, 'concat'), watch(Buffer, '
   watch(BigInt.prototype, 'toString'), watch(Uint8Array.prototype, 'reverse'),
   watch(Uint8Array.prototype, 'subarray')];
 function stopWatching() {
+  for (const undo of restoreWords) undo();
   for (const undo of restore) undo();
   // Corrupt retained views before checking the keys again, without logging any bytes.
   for (const bytes of observed) if (ArrayBuffer.isView(bytes)) bytes.fill(0);
@@ -294,7 +300,7 @@ function samePrivateComponents(key, expected) {
 }
 `;
 
-test("crypto keys: Buffer instrumentation cannot observe or change stored components during export", () => {
+test("crypto keys: Buffer and word instrumentation cannot observe or change stored components during export", () => {
     const output = run(String.raw`
 import { createSecretKey } from 'node:crypto';
 const fixture = ${JSON.stringify(vectors[3])};
@@ -323,7 +329,7 @@ for (const bytes of [first, second])
     assert.equal(output, "0 true true true\ntrue true true true\ntrue\ntrue\n");
 });
 
-test("crypto keys: Buffer instrumentation cannot observe private components during import", () => {
+test("crypto keys: Buffer and word instrumentation cannot observe private components during import", () => {
     const output = run(
         String.raw`
 const fixtures = ${JSON.stringify(vectors)};
@@ -347,7 +353,7 @@ for (const keys of [decrypted, imported])
     assert.equal(output, "0 true\ntrue\ntrue\n");
 });
 
-test("crypto keys: Buffer instrumentation cannot observe or change generated private components", () => {
+test("crypto keys: Buffer and word instrumentation cannot observe or change generated private components", () => {
     const output = run(
         String.raw`
 import { generateKeyPairSync } from 'node:crypto';

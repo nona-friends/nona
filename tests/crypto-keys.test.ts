@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { isolatedCrypto } from "./fixtures/crypto-keys.js";
+import { guardCryptoWords, isolatedCrypto } from "./fixtures/crypto-keys.js";
 import { runModulesOnHost } from "./helpers/host.js";
 
 function agree(
@@ -196,13 +196,17 @@ console.log('return', result);
 });
 
 test("crypto keys: reject unsupported options and report entropy errors once", () => {
-    // Substitute just the OS adapter to exercise a failed read, including the
-    // largest valid HMAC bit count, without making a large allocation.
+    // Simulate short reads for AES-128 and the smallest HMAC key. Throw for
+    // larger requests so the maximum HMAC bit count needs no large allocation.
     const { native } = runModulesOnHost(
         {
             "crypto.mjs":
-                'function randomBytes(size) { throw new Error("entropy " + size); }\n' +
-                isolatedCrypto,
+                String.raw`
+function randomBytes(size) {
+  if (size === 16 || size === 1) return new Uint8Array(size - 1);
+  throw new Error('entropy ' + size);
+}
+` + isolatedCrypto,
             "main.mjs": String.raw`
 import { createSecretKey, generateKey, generateKeySync, hkdfSync } from './crypto.mjs';
 const key = createSecretKey('key-material-marker');
@@ -220,6 +224,12 @@ for (const operation of [
 }
 try { generateKeySync('aes', {length: 256}); } catch (error) { console.log(error.message); }
 generateKey('hmac', {length: 2147483647}, (error, key) => console.log(error.message, key));
+for (const [type, length] of [['aes', 128], ['hmac', 8]]) {
+  try { generateKeySync(type, {length}); } catch (error) { console.log(type, error.message); }
+  generateKey(type, {length}, function (error, key) {
+    console.log(type, error?.message, arguments.length, key === undefined);
+  });
+}
 console.log('returned');
 `,
         },
@@ -232,7 +242,9 @@ console.log('returned');
         native.stdout,
         "ERR_INVALID_ARG_TYPE false\n" +
             "ERR_INVALID_ARG_VALUE false\n".repeat(4) +
-            "entropy 32\nreturned\nentropy 268435455 undefined\n",
+            "entropy 32\naes Cannot obtain OS entropy\nhmac Cannot obtain OS entropy\n" +
+            "returned\nentropy 268435455 undefined\n" +
+            "aes Cannot obtain OS entropy 1 true\nhmac Cannot obtain OS entropy 1 true\n",
     );
 });
 
@@ -280,21 +292,26 @@ console.log('sync', calls);
 `);
 });
 
-test("crypto keys: byte-copy instrumentation cannot retain secret keys through HMAC or HKDF", () => {
+test("crypto keys: byte and word instrumentation cannot retain secrets through HMAC or HKDF", () => {
     agree(String.raw`
 // Exercise direct padding, hashing an oversized key and HKDF extraction.
-const inputs = [Buffer.alloc(23, 42), Buffer.alloc(97, 71)];
+const inputs = [Buffer.alloc(23, 42), Buffer.alloc(150, 71)];
 const keys = inputs.map(bytes => createSecretKey(bytes));
+${guardCryptoWords}
+guardMethods(Array, ['fill', 'forEach', 'slice']);
 const retained = [];
 const set = Uint8Array.prototype.set;
 Uint8Array.prototype.set = function (source, offset) {
   retained.push(source);
   return set.call(this, source, offset);
 };
-const macs = keys.map(key => crypto.createHmac('sha256', key).digest('hex'));
+const macs = [];
+for (const digest of ['md5', 'sha1', 'sha256', 'sha384', 'sha512'])
+  for (const key of keys) macs.push(crypto.createHmac(digest, key).digest('hex'));
 const sync = crypto.hkdfSync('sha256', keys[0], '', '', 33);
 crypto.hkdf('sha256', keys[1], '', '', 33, (err, asyncBytes) => {
   Uint8Array.prototype.set = set;
+  for (const undo of restoreWords) undo();
   if (err) throw err;
   for (const bytes of retained) bytes.fill(0);
   console.log(retained.length === 0, keys.every((key,i) => key.export().equals(inputs[i])));

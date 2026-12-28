@@ -11,8 +11,9 @@
   private bytes or extract one from a PEM certificate. `util.types.isKeyObject`
   recognizes keys, and deep comparisons in `util` and `assert` check their
   contents and enumerable properties. Exports use independent buffers.
-  Key conversion and byte copies use captured methods so later diagnostic
-  wrappers cannot retain private components or HMAC and HKDF input keys.
+  Key conversion, AES-CBC and hashing use captured methods so later diagnostic
+  wrappers cannot retain private components, round keys or HMAC and HKDF input keys.
+  Secret key generation rejects incomplete reads from the OS random source.
   Later overrides of `WeakMap` methods cannot inspect HMAC state. Callback
   HKDF snapshots mutable inputs and runs after pending microtasks. Both
   HKDF APIs reject zero-length output. See
