@@ -1,4 +1,5 @@
 import { RuntimeBuilder, slot, failIf, jsonBufferOptions } from "./abi.js";
+import { FORMAT_FINITE_CAPACITY } from "./numeric/format.js";
 import { BuilderLayout as B, ifByteBuilder } from "./string-builder.js";
 
 // The shared 32-byte builder remains the active segment. Completed segments
@@ -25,7 +26,7 @@ const N = {
 const maxUnits = 0x1ffffffffffffffn;
 
 export function emitJsonBuilder(b: RuntimeBuilder): void {
-    const { segmented, segmentBytes } = jsonBufferOptions();
+    const { segmented, segmentBytes, managedNumbers } = jsonBufferOptions();
     // RCX builder -> RAX logical length. No Values or safepoints in this module.
     b.fn("rt.jsonBuilderLength", 40, (a) => {
         a.load("rax", { base: "rcx", disp: B.length });
@@ -160,9 +161,16 @@ export function emitJsonBuilder(b: RuntimeBuilder): void {
     for (const [name, count] of [
         ["AppendUnit", 1],
         ["AppendInteger", 17],
+        ["AppendNumber", FORMAT_FINITE_CAPACITY],
         ["Append", 0],
     ] as const) {
         b.fn("rt.jsonBuilder" + name, 56, (a) => {
+            if (name === "AppendNumber" && managedNumbers) {
+                // The formatted string determines the reservation, including
+                // builderAppendUtf8's three bytes per UTF-16 unit.
+                a.call("rt.builderAppendNumber");
+                return;
+            }
             a.store(slot(40), "rcx");
             a.store(slot(48), "rdx");
             if (count) a.mov("rdx", count);

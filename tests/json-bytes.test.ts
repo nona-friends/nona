@@ -6,6 +6,7 @@ import { jsonKeyPlanSource } from "./helpers/json-key-plans.js";
 import { requireHostTarget } from "../src/target.js";
 import {
     jsonBufferStrategies,
+    jsonNumberSource,
     withJsonBuffers,
 } from "./helpers/json-buffers.js";
 
@@ -208,4 +209,20 @@ for(const f of [JSON.stringify,toBytes]){
         /^TypeError: circular\nTypeError: circular\nTypeError: Do not know how to serialize a BigInt\n/,
     );
     assert.equal(native.stdout, expected);
+});
+
+for (const [growth, reservation] of jsonBufferStrategies)
+    test(`JSON bytes direct floating-point ${growth}/${reservation} matches Node`, () =>
+        withJsonBuffers(growth, reservation, () =>
+            expectSameAsNode(
+                "const serialize=(...args)=>show(toBytes(...args));\n" +
+                    jsonNumberSource,
+                false,
+            ),
+        ));
+
+test("JSON bytes direct floating-point GC-stress smoke", () => {
+    expectSameAsNode(
+        `run({a:[-0,5e-324,-5e-324,1e21,NaN,Infinity],b:new Number(1.005),c:'中'});`,
+    );
 });
