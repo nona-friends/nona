@@ -209,6 +209,35 @@ test("guarded process and global reads omit network globals on both x64 targets"
         assertNoNetwork("guard.js", source, target);
 });
 
+test("process property-existence checks omit networking on both x64 targets", () => {
+    const source = `
+        const p = globalThis.process;
+        const key = ['p', 'id'].join('');
+        console.log(Object.hasOwn(process, 'env'), Reflect.has(p, key));
+        console.log(Object.prototype.hasOwnProperty.call(p, 'platform'));
+        console.log(Object.hasOwn(p, 'WebSocket'), Reflect.has(p, 'fetch'));
+    `;
+    for (const target of ["win32-x64", "linux-x64"] as const) {
+        assertNoNetwork("metadata.js", source, target);
+        for (const name of ["WebSocket", "fetch"]) {
+            const result = compile(`${source}\nconsole.log(typeof ${name});`, {
+                fileName: "network.js",
+                target,
+                reportLink: true,
+            });
+            assert.ok(
+                result.ok,
+                result.ok ? "" : JSON.stringify(result.diagnostics),
+            );
+            assert.ok(
+                result.linked?.some((part) => part.part === "network"),
+                `${target} ${name}`,
+            );
+        }
+    }
+    assert.equal(run(source), runOracle(source).stdout);
+});
+
 test("shadowed network globals and unrelated programs do not link networking", () => {
     for (const [fileName, source] of [
         ["app.js", `console.log('hello');`],

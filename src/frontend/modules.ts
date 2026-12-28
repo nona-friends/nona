@@ -128,6 +128,7 @@ export function builtinModuleRequests(
     const parents = new Map<A.Node, A.Node | undefined>();
     walk(ast.body, (node, parent) => parents.set(node, parent));
     const bindingIds = new Set<A.Identifier>();
+    const scriptVars = new Set<string>();
     // Defaults are expressions. Pair each one with its binding pattern even
     // though the AST stores function parameters and defaults separately.
     const defaultTargets = new Map<A.Node, A.BindingPattern>();
@@ -168,7 +169,10 @@ export function builtinModuleRequests(
             bindingIds.add(id);
             // Script var shares the global property. Its initializer may
             // read the provider first, or never run. Module vars shadow it.
-            if (variable && !scope && !ast.module) continue;
+            if (variable && !scope && !ast.module) {
+                scriptVars.add(id.name);
+                continue;
+            }
             bindings.set(id.name, id);
             if (variable && scope) {
                 // Body vars start with the corresponding parameter value.
@@ -283,8 +287,9 @@ export function builtinModuleRequests(
             !["Import", "Labeled", "Break", "Continue"].includes(parent.kind)
         );
     };
-    const globalReference = (id: A.Identifier) =>
-        isReference(id) && !bindingOf(id);
+    // A script var can replace the intrinsic without introducing a local binding.
+    const intrinsicReference = (id: A.Identifier) =>
+        isReference(id) && !bindingOf(id) && !scriptVars.has(id.name);
     // A function may use a key declared later in an enclosing scope. Resolve
     // immutable aliases by binding on demand, caching cycles as unknown.
     const constantStrings = new Map<A.Identifier, string | undefined>();
@@ -786,29 +791,51 @@ export function builtinModuleRequests(
     walk(ast.body, observeDescriptor);
     // A user-defined method with the same name can use an arbitrary property
     // of its receiver when passed globalThis via .call().
-    const reflectionReceiver = (object: A.Expression) =>
-        globalObject(object) ||
-        (object.kind === "Member" &&
-            object.object.kind === "Identifier" &&
-            object.object.name === "Object" &&
-            globalReference(object.object) &&
-            text(object.property) === "prototype");
-    const reflectedAccess = (call: A.Call) => {
+    const objectPrototype = (object: A.Expression) =>
+        object.kind === "Member" &&
+        object.object.kind === "Identifier" &&
+        object.object.name === "Object" &&
+        intrinsicReference(object.object) &&
+        text(object.property) === "prototype";
+    const reflectedAccess = (call: A.Call, isGlobal: boolean) => {
         const { callee } = call;
         if (callee.kind !== "Member") return false;
         const { object } = callee,
             method = text(callee.property) ?? "";
-        const recognized =
-            (object.kind === "Identifier" &&
-                globalReference(object) &&
-                ((object.name === "Reflect" && reflectKeyMethods.has(method)) ||
-                    (object.name === "Object" &&
-                        objectKeyMethods.has(method)))) ||
-            (method === "call" &&
-                object.kind === "Member" &&
-                reflectionReceiver(object.object) &&
-                receiverKeyMethods.has(text(object.property) ?? ""));
-        if (!recognized) return false;
+        // Only the global receiver path can select global providers. A
+        // process existence check returns a boolean even for an unknown key.
+        if (method === "call" && object.kind === "Member") {
+            const receiverMethod = text(object.property) ?? "",
+                prototype = objectPrototype(object.object);
+            if (!isGlobal)
+                return (
+                    prototype &&
+                    (receiverMethod === "hasOwnProperty" ||
+                        receiverMethod === "propertyIsEnumerable")
+                );
+            if (
+                !receiverKeyMethods.has(receiverMethod) ||
+                (!prototype && !globalObject(object.object))
+            )
+                return false;
+        } else {
+            if (
+                object.kind !== "Identifier" ||
+                !intrinsicReference(object) ||
+                !(
+                    (object.name === "Reflect" &&
+                        reflectKeyMethods.has(method)) ||
+                    (object.name === "Object" && objectKeyMethods.has(method))
+                )
+            )
+                return false;
+            if (!isGlobal)
+                return (
+                    method === "has" ||
+                    method === "hasOwn" ||
+                    reflectedReads.has(call)
+                );
+        }
         // Reads also handle process and descriptor escapes below.
         if (method !== "get" && method !== "getOwnPropertyDescriptor")
             selectReflectedKey(call.arguments[1]);
@@ -900,8 +927,8 @@ export function builtinModuleRequests(
                 parent?.kind === "Call" ? (parent as A.Call) : undefined;
             const reflected =
                 call?.arguments[0] === node &&
-                (isGlobal || (isProcess && reflectedReads.has(call))) &&
-                reflectedAccess(call);
+                (isGlobal || isProcess) &&
+                reflectedAccess(call, isGlobal);
             if (!receiver && !local && !scalarUse(node) && !reflected)
                 computed = true;
         }

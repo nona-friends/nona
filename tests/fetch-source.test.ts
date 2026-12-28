@@ -434,6 +434,58 @@ test("WebSocket and fetch discovery follows each binding and property independen
     }
 });
 
+test("process property-existence checks select neither inventory nor network globals", () => {
+    const fetch = "nona:internal/fetch",
+        ws = "nona:internal/websocket";
+    for (const target of ["win32-x64", "linux-x64"] as const) {
+        const host = withBuiltinModules(
+            { resolve: () => undefined, read: () => undefined },
+            target,
+        );
+        for (const [source, expected] of [
+            ["Object.hasOwn(process, 'env')", []],
+            ["Reflect.has(globalThis.process, 'pid')", []],
+            ["Object.prototype.hasOwnProperty.call(process, 'platform')", []],
+            [
+                "const p = globalThis.process; Object.prototype.propertyIsEnumerable.call(p, name)",
+                [],
+            ],
+            [
+                "const {process: p} = globalThis; Reflect.has(p, name); Object.hasOwn(p, 'getBuiltinModule')",
+                [],
+            ],
+            [
+                "Object.hasOwn(process, 'fetch'); Reflect.has(process, 'WebSocket'); Object.prototype.hasOwnProperty.call(process, 'crypto')",
+                [],
+            ],
+            ["Object.hasOwn(process, 'fetch'); typeof WebSocket", [ws]],
+            ["Reflect.has(process, 'WebSocket'); typeof fetch", [fetch]],
+        ] as const)
+            for (const module of [false, true])
+                assert.deepEqual(
+                    builtinModuleRequests(parse(lex(source), { module }), host),
+                    expected,
+                    source,
+                );
+
+        for (const source of [
+            "function check(Object) { return Object.hasOwn(process, 'env'); }",
+            "function check(Reflect) { return Reflect.has(globalThis.process, 'pid'); }",
+            "function check(Object) { return Object.prototype.hasOwnProperty.call(process, 'env'); }",
+            "var Object = replacement; Object.hasOwn(process, 'env')",
+            "const obj = {hasOwnProperty() { return this.getBuiltinModule(name); }}; obj.hasOwnProperty.call(process, 'env')",
+            "const p = process; Object.hasOwn(p, 'env'); use(p)",
+            "Reflect.set(process, name, value)",
+            "Reflect.get(process, name)(moduleName)",
+            "process.getBuiltinModule(moduleName)",
+        ]) {
+            const requests = builtinModuleRequests(parse(lex(source)), host);
+            for (const path of ["node:path", fetch, ws])
+                assert.ok(requests.includes(path), source);
+        }
+    }
+});
+
 const strip = (source: string) =>
     source
         .replace(/^import[\s\S]*?;\r?\n/gm, "")

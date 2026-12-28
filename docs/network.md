@@ -34,6 +34,14 @@ not link networking. A script's top-level `var fetch` shares the global property
 and can read the native function
 before assigning its replacement; module and function vars shadow it. Unknown
 computed callable global access conservatively selects the builtin inventory.
+The compiler also recognizes property-existence checks on `process`,
+`globalThis.process` and tracked process aliases. The recognized checks include
+unshadowed `Object.hasOwn`, `Reflect.has` and `Object.prototype` methods
+`hasOwnProperty` and `propertyIsEnumerable` invoked through `.call`. These checks
+leave the builtin inventory and private network providers unselected, even for
+computed keys or keys named `fetch` and `WebSocket`. Passing the process object
+to an unknown function or making a computed builtin lookup still selects the
+inventory.
 The module host supplies the private fetch provider separately from public
 builtin candidates. Module registration installs its global accessor by record
 index, so lazy fetch discovery does not expose `nona:internal/fetch` through
