@@ -52,7 +52,10 @@ export function validRsaPrivateKey(pub, key) {
 
     const diff = p > q ? p - q : q - p;
     const half = Math.floor(modulusLength / 2);
-    return bigIntString(diff, 2).length > half - 100 && bytesBitLength(key.d) > half;
+    return (
+        bigIntString(diff, 2).length > half - 100 &&
+        bytesBitLength(key.d) > half
+    );
 }
 
 function generationError(code, message) {
