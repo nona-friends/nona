@@ -293,6 +293,16 @@ fixed parameters. For example, in `function install(_, ...args)`, both
 argument list can supply any shared reflection object or mutator from
 the first unknown position onward.
 
+Discovery keeps arguments after a named spread, including later spreads.
+With `const prefix = [null]` and `const targets = [{r: Reflect}]`,
+`install(...prefix, ...targets)` passes the object to `args[0]` in
+`install(_, ...args)`. The compiler uses the length of a local constant
+array literal without spreads when its only uses are spreads. If a spread
+can change length, later values can reach any position from their earliest
+possible index. The same argument tracking follows a receiver and a nested
+list through `install.apply(...invocation)` and
+`Reflect.apply(install, ...invocation)`.
+
 The compiler also tracks explicit receivers passed by `.call`, `.apply`
 and `Reflect.apply`. For example, `install.call(Reflect)` can replace
 `Reflect.has` when `install` writes to `this.has`. An arrow inherits the

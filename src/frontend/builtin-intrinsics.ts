@@ -1,14 +1,14 @@
 import type * as A from "./ast.js";
 import {
     aliasIdentifier,
-    appliedInvocation,
     argumentAt,
+    flattenArguments,
+    forwardedInvocation,
     nextValue,
-    normalizeArguments,
     objectWrites,
-    type ArgumentList,
     type BuiltinCalls,
     type Invocation,
+    type Operand,
 } from "./builtin-calls.js";
 import { receiverKeyMethods } from "./link-usage.js";
 import { ownsThis, walkModule, type BuiltinScopes } from "./module-scopes.js";
@@ -136,6 +136,7 @@ function readIntrinsic(
     owner: Intrinsic,
     key: string | undefined,
     links?: IntrinsicLinks,
+    includeOpaque = true,
 ) {
     if (typeof owner !== "string") {
         if ("slots" in owner) {
@@ -149,7 +150,11 @@ function readIntrinsic(
                 for (const item of items ?? []) values.add(item);
             if (key === undefined || indexKey.test(key)) {
                 const index = key === undefined ? Infinity : Number(key);
-                if (owner.opaqueFrom < Infinity && index >= owner.opaqueFrom)
+                if (
+                    includeOpaque &&
+                    owner.opaqueFrom < Infinity &&
+                    index >= owner.opaqueFrom
+                )
                     for (const item of unknownArguments) values.add(item);
                 for (const [item, start] of owner.suffixes ?? [])
                     if (index >= start) values.add(item);
@@ -180,6 +185,20 @@ function readIntrinsic(
     }
 }
 
+// Resolve a forwarded function, receiver or nested list by following its
+// indexed reads. Only the final parameter can receive the opaque fallback.
+function operandValues(
+    operand: Operand,
+    readValues: ReadIntrinsics,
+    links?: IntrinsicLinks,
+): ReadonlySet<Intrinsic> {
+    if (operand.kind !== "ArgumentSlot") return readValues(operand);
+    const values = new Set<Intrinsic>();
+    for (const owner of operandValues(operand.source, readValues, links))
+        readIntrinsic(values, owner, String(operand.index), links, false);
+    return values;
+}
+
 // A write in any reachable user source can precede a call. Invalidate
 // only the affected intrinsic, or its owner for an unresolved key.
 // An unknown target from an opaque argument list may be any owner.
@@ -191,10 +210,8 @@ export function invalidateWrites(
 ) {
     const { parents, bindingOf, text } = scopes;
     const { calls, globalReceiver } = callInfo;
-    const invalidateProperty = (
-        object: A.Expression | undefined,
-        key?: string,
-    ) => {
+    const invalidateProperty = (target: Operand, key?: string) => {
+        const object = target.kind === "ArgumentSlot" ? undefined : target;
         if (!object || globalReceiver(object)) {
             if (key === undefined || key === "globalThis")
                 replaced.add("globalThis");
@@ -226,7 +243,16 @@ export function invalidateWrites(
     const invalidateCall = (site: Invocation) => {
         const object = argumentAt(site, 0);
         if (object === null) return;
-        const methods = intrinsicValues(site.callee);
+        const methods = operandValues(site.callee, intrinsicValues);
+        // An unresolved Reflect.apply target can hide a mutator, including
+        // another level of forwarding through an opaque list.
+        if (
+            methods.has(reflectApply) &&
+            (site.callee.kind === "ArgumentSlot" ||
+                (object.kind === "ArgumentSlot" &&
+                    !operandValues(object, intrinsicValues).size))
+        )
+            invalidateUnknownMutation(replaced);
         if (!methods.size) return;
         const argument = site.args[1];
         const key = argument ? text(argument) : undefined;
@@ -279,7 +305,6 @@ export function invalidateWrites(
 export function createIntrinsicTracker(
     scopes: BuiltinScopes,
     callInfo: BuiltinCalls,
-    replaced: Set<string>,
     links?: IntrinsicLinks,
 ) {
     const {
@@ -294,6 +319,7 @@ export function createIntrinsicTracker(
     } = scopes;
     const {
         calls,
+        spreadArray,
         stepsOf,
         intrinsicKey,
         propertyRead,
@@ -311,16 +337,22 @@ export function createIntrinsicTracker(
         readValues: ReadIntrinsics,
     ) => {
         const argument = index === -1 ? site.receiver : argumentAt(site, index);
-        if (argument === null) return none;
-        if (argument) return readValues(argument);
-        // A named list can be mutated, so keep the opaque fallback. Also
-        // pass its known slot identities to nested patterns in the callee.
-        const tail = site.opaque;
-        if (!tail?.source || index < tail.start) return unknownArguments;
-        const values = new Set(unknownArguments);
-        for (const owner of readValues(tail.source))
-            readIntrinsic(values, owner, String(index - tail.start), links);
-        return values;
+        if (!argument) return none;
+        const values = operandValues(argument, readValues, links);
+        if (argument.kind !== "ArgumentSlot") return values;
+        if (!values.size) return unknownArguments;
+        // A named helper in a spread-only array can be forwarded without
+        // treating it as every mutator. Expressions with unresolved branches
+        // still need the fallback even when some identities are known.
+        const slot = spreadArray(argument.source)?.elements[argument.index];
+        if (
+            slot?.kind === "Identifier" &&
+            [...values].every(
+                (value) => typeof value !== "string" && "kind" in value,
+            )
+        )
+            return values;
+        return new Set([...values, ...unknownArguments]);
     };
     const resolveIntrinsics = (
         expression: A.Expression,
@@ -381,7 +413,11 @@ export function createIntrinsicTracker(
                 // Only Object's mutators return the target. In particular
                 // Reflect.defineProperty returns a boolean.
                 for (const site of calls.get(value) ?? []) {
-                    const callees = readValues(site.callee);
+                    const callees = operandValues(
+                        site.callee,
+                        readValues,
+                        links,
+                    );
                     if (
                         !objectWrites.some((key) =>
                             callees.has("Object." + key),
@@ -475,26 +511,6 @@ export function createIntrinsicTracker(
         aggregate.opaqueFrom = index;
         revisitReaders(aggregate);
     };
-    const addElements = (
-        aggregate: Aggregate,
-        { args, opaque }: ArgumentList,
-        offset: number,
-        readValues: ReadIntrinsics,
-    ) => {
-        for (let i = offset; i < args.length; i++) {
-            const argument = args[i];
-            if (argument)
-                addSlot(aggregate, String(i - offset), readValues(argument));
-        }
-        if (!opaque) return;
-        addOpaqueTail(aggregate, Math.max(0, args.length - offset));
-        // Keep known positions alongside the fallback, accounting for fixed
-        // parameters, a leading argument prefix and .call's receiver.
-        if (opaque.source)
-            for (const source of readValues(opaque.source))
-                if (typeof source !== "string" && "slots" in source)
-                    copyMembers(aggregate, source, offset - opaque.start);
-    };
     const addSuffix = (target: Aggregate, value: Intrinsic, start: number) => {
         const suffixes = (target.suffixes ??= new Map());
         const previous = suffixes.get(value);
@@ -526,6 +542,7 @@ export function createIntrinsicTracker(
         source: Aggregate,
         offset?: number,
         excluded?: Set<string | undefined>,
+        uncertain = false,
     ) => {
         if (links) source.readers.add(links.record);
         for (const [key, items] of source.slots) {
@@ -538,7 +555,10 @@ export function createIntrinsicTracker(
                     addSuffix(target, item, Math.max(0, -offset));
             } else if (indexKey.test(key)) {
                 const index = Number(key) - offset;
-                if (!offset) addSlot(target, key, items);
+                if (uncertain) {
+                    for (const item of items)
+                        addSuffix(target, item, Math.max(0, index));
+                } else if (!offset) addSlot(target, key, items);
                 else if (index >= 0) shiftSlot(target, index, items);
             }
         }
@@ -546,6 +566,40 @@ export function createIntrinsicTracker(
         for (const [item, start] of source.suffixes ?? [])
             addSuffix(target, item, Math.max(0, start - shift));
         addOpaqueTail(target, Math.max(0, source.opaqueFrom - shift));
+    };
+    const addElements = (
+        aggregate: Aggregate,
+        elements: (A.Argument | null)[],
+        readValues: ReadIntrinsics,
+        offset = 0,
+        opaque?: Invocation["opaque"],
+    ) => {
+        // After a variable-length spread, later elements can move right by
+        // an unknown amount. Explicit elements still take a slot.
+        let uncertain = false;
+        const spread = (source: Operand, start: number) => {
+            addOpaqueTail(aggregate, Math.max(0, start));
+            for (const value of operandValues(source, readValues, links))
+                if (typeof value !== "string" && "slots" in value)
+                    copyMembers(aggregate, value, -start, undefined, uncertain);
+        };
+        let index = -offset;
+        for (const item of elements) {
+            if (item?.kind === "SpreadElement") {
+                spread(item.argument, index);
+                const length = spreadArray(item.argument)?.elements.length;
+                if (length === undefined) uncertain = true;
+                else index += length;
+                continue;
+            }
+            if (item && uncertain) {
+                for (const value of readValues(item))
+                    addSuffix(aggregate, value, Math.max(0, index));
+            } else if (item && index >= 0)
+                addSlot(aggregate, String(index), readValues(item));
+            index++;
+        }
+        if (opaque) spread(opaque.source, opaque.start - offset);
     };
     const literalMembers = (
         literal: A.ObjectLiteral | A.ArrayLiteral,
@@ -555,8 +609,7 @@ export function createIntrinsicTracker(
         if (literal.kind === "ArrayLiteral") {
             addElements(
                 aggregate,
-                normalizeArguments(literal.elements),
-                0,
+                flattenArguments(literal.elements),
                 readValues,
             );
             return aggregate;
@@ -628,23 +681,25 @@ export function createIntrinsicTracker(
             bindIntrinsic(id.rest, tail);
         }
     };
-    const forwarded = new Set<Invocation>();
+    // A member can denote a helper method and also resolve to Reflect.apply
+    // on a later pass. Follow each interpretation once.
+    const methods = new Set<Invocation>(),
+        reflects = new Set<Invocation>();
     const passArguments = (site: Invocation, sites?: Invocation[]) => {
-        const callees = intrinsicValues(site.callee);
-        if (sites && callees.has(reflectApply) && !forwarded.has(site)) {
+        const callees = operandValues(site.callee, intrinsicValues, links);
+        const forward = (reflect: boolean) => {
+            const forwarded = reflect ? reflects : methods;
+            if (!sites || forwarded.has(site)) return;
             forwarded.add(site);
-            const fn = argumentAt(site, 0);
-            // Reflect.apply(...args) may hide the mutator itself.
-            if (fn === undefined) invalidateUnknownMutation(replaced);
-            else if (fn) {
-                const applied = appliedInvocation(site, fn, 2);
-                if (applied) {
-                    sites.push(applied);
-                    // A previously resolved result may now alias the target.
-                    changed = true;
-                }
+            const applied = forwardedInvocation(site, reflect, text);
+            if (applied) {
+                sites.push(applied);
+                // A previously resolved result may now alias the target.
+                changed = true;
             }
-        }
+        };
+        if (site.callee.kind === "Member") forward(false);
+        if (callees.has(reflectApply)) forward(true);
         for (const fn of callees) {
             if (typeof fn === "string" || !("kind" in fn)) continue;
             const pass = (parameter: Parameter, index: number) => {
@@ -663,9 +718,10 @@ export function createIntrinsicTracker(
             if (fn.rest)
                 addElements(
                     aggregateFor(fn.rest),
-                    site,
-                    fn.parameters.length,
+                    site.args,
                     intrinsicValues,
+                    fn.parameters.length,
+                    site.opaque,
                 );
         }
     };

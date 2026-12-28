@@ -825,6 +825,108 @@ test("rest parameters preserve reflection argument positions for WebSocket and f
     }
 });
 
+test("WebSocket and fetch discovery follows imported helpers through multiple spreads and forwarded lists", () => {
+    for (const target of ["win32-x64", "linux-x64"] as const) {
+        const check = (
+            call: string,
+            expected: boolean,
+            parameters = "_, ...args",
+            owner = "args[0].r",
+        ) => {
+            const patch = `export function install(${parameters}) {
+                ${owner}.has = g => [typeof g.WebSocket, typeof g.fetch];
+            }`;
+            const records = loadModuleGraph(
+                "/main.mjs",
+                `import {install} from './patch.mjs';
+                 const prefix = [null], targets = [{r: Reflect}];
+                 ${call}; console.log(Reflect.has(globalThis, 'env'))`,
+                withBuiltinModules(
+                    {
+                        resolve: resolveRelative,
+                        read: (path) =>
+                            path === "/patch.mjs" ? patch : undefined,
+                    },
+                    target,
+                ),
+            );
+            const { requests } = records[0]!;
+            assert.equal(
+                records[requests.get("./patch.mjs")!]?.path,
+                "/patch.mjs",
+            );
+            for (const provider of networkProviders)
+                assert.equal(
+                    records[requests.get(provider)!]?.path,
+                    expected ? provider : undefined,
+                    target + " " + owner + " " + provider + " " + call,
+                );
+            if (!expected) assert.equal(records.length, 2, call);
+        };
+        for (const call of [
+            "install(...prefix, ...targets)",
+            "install(...prefix, {r: Reflect})",
+            "function forward(...a) { install(...a, ...targets) } forward(null)",
+            "const fns = [install]; forward(...fns); function forward(fn) { fn.apply(null, [null, ...targets]) }",
+            "install.call(null, ...prefix, ...targets)",
+            "install.call(...prefix, null, ...targets)",
+            "const invocation = [null, [null, {r: Reflect}]]; install.apply(...invocation)",
+            "const a = [null, [null, {r: Reflect}]]; install.apply.call(install, ...a)",
+            "const lists = [[...prefix, ...targets]]; install.apply(...prefix, ...lists)",
+            "const invocation = [null, [null, {r: Reflect}]]; Reflect.apply(install, ...invocation)",
+            "const lists = [[null, ...targets]]; Reflect.apply(install, ...prefix, ...lists)",
+            "const invocation = [install, null, [null, {r: Reflect}]]; Reflect.apply(...invocation)",
+            "const fns = [install], a = [null, [null, {r: Reflect}]]; Reflect.apply(...fns, ...a)",
+            "const a = [null, [null, {r: Reflect}]]; Reflect.apply(install.apply, install, a)",
+            "Reflect.apply(install.call, install, [null, ...prefix, ...targets])",
+        ])
+            check(call, true);
+        check("install(...prefix, ...targets)", true, "_, box", "box.r");
+        check("install(...prefix, ...targets)", false, "...args", "args[0].r");
+        check("install(...prefix, ...targets)", false, "...args", "args[2].r");
+        check(
+            "const alias = prefix; alias.pop(); install(...prefix, ...targets)",
+            true,
+            "...args",
+            "args[0].r",
+        );
+        check(
+            "const a = [{r: Reflect}, []]; install.apply(...a)",
+            true,
+            "",
+            "this.r",
+        );
+        check("install.apply(...getArguments())", true, "", "this");
+        check(
+            "const get = () => Reflect, a = [get()]; install(...a)",
+            true,
+            "r",
+            "r",
+        );
+        check(
+            "const get = () => Reflect, a = [true ? get() : Object]; install(...a)",
+            true,
+            "r",
+            "r",
+        );
+        for (const call of [
+            "install(null, {}, ...prefix, ...targets)",
+            "install(...prefix, null, null, ...targets)",
+            "const a = [{r: {}}, {r: Reflect}]; install(...prefix, ...a)",
+            "install.call({r: Reflect}, ...prefix, {r: {}, other: Reflect})",
+            "const a = [{r: Reflect}, [null, {r: {}}]]; install.apply(...a)",
+            "const a = [null, [null, {}, {r: Reflect}]]; install.apply(...a)",
+            "const a = [null, [null, {r: {}}]]; install.apply.call(install, ...a)",
+            "const a = [null, [null, {r: {}, other: Reflect}]]; Reflect.apply(install, ...a)",
+            "const a = [install, null, [null, {r: {}}]]; Reflect.apply(...a)",
+            "const fns = [install], a = [null, [null, {r: {}}]]; Reflect.apply(...fns, ...a)",
+            "const a = [null, install, null, [null, {r: {}}]]; Reflect.apply.call(...a)",
+            "const fns = [install], a = [null, [null, {r: {}}]]; forward(...fns); function forward(fn) { fn.apply(...a) }",
+        ])
+            check(call, false);
+    }
+});
+
 test("forwarded intrinsic writes in imported helpers invalidate only the affected reflection checks", () => {
     for (const target of ["win32-x64", "linux-x64"] as const) {
         const graph = (write: string) =>

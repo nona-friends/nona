@@ -88,7 +88,7 @@ export function collectBuiltinUsage(
         bindIntrinsic,
         markChanged,
         propagate,
-    } = createIntrinsicTracker(scopes, callInfo, replaced, links);
+    } = createIntrinsicTracker(scopes, callInfo, links);
     const commonJsGlobal = wrapperBindings?.get("global"),
         commonJsRequire = wrapperBindings?.get("require"),
         commonJsModule = wrapperBindings?.get("module"),

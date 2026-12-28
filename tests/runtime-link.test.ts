@@ -343,6 +343,41 @@ test("a named spread into a rest parameter lets a replaced Reflect.has read WebS
     }
 });
 
+for (const [call, expected] of [
+    ["install(...prefix, ...targets)", "function function"],
+    ["install.call(null, ...prefix, ...targets)", "function function"],
+    ["install.apply(...invocation)", "function function"],
+    ["Reflect.apply(install, ...invocation)", "function function"],
+    ["install(...prefix, {r: {}}, ...targets)", "false"],
+    ["install.apply(...unrelated)", "false"],
+] as const) {
+    test(`WebSocket and fetch match Node for ${call}`, () => {
+        const { native, oracle, oracleStatus, oracleStderr } = runModulesOnHost(
+            {
+                "patch.mjs": `
+                    export function install(_, ...args) {
+                        args[0].r.has = g => typeof g.WebSocket + " " + typeof g.fetch;
+                    }
+                `,
+                "main.mjs": `
+                    import {install} from './patch.mjs';
+                    const prefix = [null], targets = [{r: Reflect}];
+                    const invocation = [null, [null, {r: Reflect}]];
+                    const unrelated = [{r: Reflect}, [null, {r: {}}]];
+                    ${call};
+                    console.log(Reflect.has(globalThis, 'env'));
+                `,
+            },
+            "main.mjs",
+            { gcStress: false },
+        );
+        assert.equal(oracleStatus, 0, oracleStderr);
+        assert.equal(oracle, expected + "\n");
+        assert.equal(native.status, 0, native.stderr);
+        assert.equal(native.stdout, oracle);
+    });
+}
+
 test("a dynamically imported helper can expose WebSocket and process builtins through apply", () => {
     const { native, oracle, oracleStatus, oracleStderr } = runModulesOnHost(
         {

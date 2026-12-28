@@ -4,51 +4,98 @@ import type { BuiltinScopes } from "./module-scopes.js";
 
 export const objectWrites = ["assign", "defineProperty", "defineProperties"];
 
+// Keep an indexed read from a forwarded argument list in the caller's scope.
+export type Operand =
+    A.Expression | { kind: "ArgumentSlot"; source: Operand; index: number };
+
 // Keep array holes as positional arguments. After an opaque spread, any
 // remaining parameter can receive a shared intrinsic, even past the last
 // syntactic argument.
-export interface ArgumentList {
+export interface Invocation {
+    callee: Operand;
+    receiver: Operand | null;
     args: (A.Expression | null)[];
     // The length can be unknown even when we can read individual slots.
     // start is -1 when .call consumes the first slot as the receiver.
-    opaque?: { source: A.Expression | undefined; start: number };
+    opaque?: { source: Operand; start: number };
 }
-export interface Invocation extends ArgumentList {
-    callee: A.Expression;
-    receiver: A.Expression | null | undefined;
-}
-export function normalizeArguments(list: (A.Argument | null)[]): ArgumentList {
-    if (list.every((item) => item?.kind !== "SpreadElement"))
-        return { args: list };
-    const args: (A.Expression | null)[] = [];
+export function flattenArguments(list: (A.Argument | null)[]) {
+    if (list.every((item) => item?.kind !== "SpreadElement")) return list;
+    const flat: (A.Argument | null)[] = [];
     const pending = list.slice().reverse();
     while (pending.length) {
         const item = pending.pop() ?? null;
-        if (item?.kind !== "SpreadElement") args.push(item);
-        else if (item.argument.kind === "ArrayLiteral") {
+        if (
+            item?.kind === "SpreadElement" &&
+            item.argument.kind === "ArrayLiteral"
+        ) {
             const { elements } = item.argument;
             for (let i = elements.length - 1; i >= 0; i--)
                 pending.push(elements[i]!);
-        } else
-            return {
-                args,
-                opaque: { source: item.argument, start: args.length },
-            };
+        } else flat.push(item);
+    }
+    return flat;
+}
+
+function normalizeArguments(list: (A.Argument | null)[]) {
+    if (list.every((item) => item?.kind !== "SpreadElement"))
+        return { args: list };
+    const flat = flattenArguments(list);
+    const args: (A.Expression | null)[] = [];
+    for (const item of flat) {
+        if (item?.kind !== "SpreadElement") {
+            args.push(item);
+            continue;
+        }
+        // Model the entire remaining sequence as one array. A single
+        // spread can use its source directly, without copying any slots.
+        const start = args.length;
+        const source: A.Expression =
+            start + 1 === flat.length
+                ? item.argument
+                : {
+                      kind: "ArrayLiteral",
+                      elements: flat.slice(start),
+                      span: item.span,
+                  };
+        return { args, opaque: { source, start } };
     }
     return { args };
 }
 
-// null denotes a hole or missing argument, undefined an unknown value.
-export function argumentAt(site: Invocation, index: number) {
-    if (site.opaque && index >= site.args.length) return undefined;
-    return site.args[index] ?? null;
+// A hole or missing argument has no identity. An opaque position can still
+// be read through a named array, including a nested list supplied to apply.
+export function argumentAt(site: Invocation, index: number): Operand | null {
+    if (!site.opaque || index < site.args.length)
+        return site.args[index] ?? null;
+    const { source, start } = site.opaque;
+    return { kind: "ArgumentSlot", source, index: index - start };
 }
 
-export function appliedInvocation(
+// Each step consumes the receiver or a nested list. An indirect target can
+// still be a helper, but projecting further through it could form a cycle.
+export function forwardedInvocation(
     site: Invocation,
-    fn: A.Expression,
-    index: 1 | 2,
+    reflect: boolean,
+    text: BuiltinScopes["text"],
 ): Invocation | undefined {
+    const { callee, receiver, args, opaque } = site;
+    if (callee.kind === "ArgumentSlot") return;
+    if (!reflect) {
+        if (callee.kind !== "Member" || !receiver) return;
+        const method = text(callee.property);
+        if (method === "call")
+            return {
+                callee: receiver,
+                receiver: argumentAt(site, 0),
+                args: args.slice(1),
+                opaque: opaque && { ...opaque, start: opaque.start - 1 },
+            };
+        if (method !== "apply") return;
+    }
+    const fn = reflect ? argumentAt(site, 0) : receiver;
+    if (!fn) return;
+    const index = reflect ? 2 : 1;
     const list = argumentAt(site, index);
     // Function.prototype.apply accepts a missing or null argument list.
     const empty =
@@ -134,30 +181,13 @@ export function collectBuiltinCalls(scopes: BuiltinScopes) {
         recordGlobalResult(call);
         if (!call.arguments.length && call.callee.kind !== "Member") return;
         // Keep the direct call (the method itself may be a user helper).
-        // Reflect.apply forwarding depends on the resolved callee below.
         const { callee } = call;
         const direct: Invocation = {
             callee,
             receiver: callee.kind === "Member" ? callee.object : null,
             ...normalizeArguments(call.arguments),
         };
-        const sites = [direct];
-        calls.set(call, sites);
-        if (callee.kind === "Member") {
-            const method = text(callee.property);
-            const { args, opaque } = direct;
-            if (method === "call")
-                sites.push({
-                    callee: callee.object,
-                    receiver: argumentAt(direct, 0),
-                    args: args.slice(1),
-                    opaque: opaque && { ...opaque, start: opaque.start - 1 },
-                });
-            else if (method === "apply") {
-                const applied = appliedInvocation(direct, callee.object, 1);
-                if (applied) sites.push(applied);
-            }
-        }
+        calls.set(call, [direct]);
         // Trust only direct arguments for reflection and scalar checks.
         const [object, argument] = call.arguments;
         if (!object || object.kind === "SpreadElement") return;
@@ -286,11 +316,30 @@ export function collectBuiltinCalls(scopes: BuiltinScopes) {
                 globalResults.add(call);
             }
     };
-    for (const node of parents.keys()) {
+    // A local const array used only as a spread cannot be resized through
+    // an alias. Its length fixes the start of the following argument.
+    const spreadArrays = new Map<A.Identifier, A.ArrayLiteral>();
+    for (const [id, init] of scopes.constantInitializers)
+        if (
+            init.kind === "ArrayLiteral" &&
+            parents.get(parents.get(id)!)?.kind !== "Export" &&
+            init.elements.every((item) => item?.kind !== "SpreadElement")
+        )
+            spreadArrays.set(id, init);
+    for (const [node, parent] of parents) {
         if (node.kind === "Call") recordCall(node as A.Call);
         else if (node.kind === "OptionalChain")
             for (const step of stepsOf(node as A.OptionalChain))
                 if (step.kind === "Call") recordCall(step);
+        if (
+            spreadArrays.size &&
+            node.kind === "Identifier" &&
+            parent?.kind !== "SpreadElement" &&
+            scopes.isReference(node as A.Identifier)
+        ) {
+            const binding = bindingOf(node as A.Identifier);
+            if (binding) spreadArrays.delete(binding);
+        }
     }
     const globalReceiver = (expression: A.Expression): boolean =>
         someReceiver(expression, globalObject);
@@ -329,8 +378,14 @@ export function collectBuiltinCalls(scopes: BuiltinScopes) {
             ? owner.kind === "FunctionExpression" && !!dynamicReceiver(owner)
             : !scopes.ast.module;
     };
+    const spreadArray = (source: Operand) => {
+        if (source.kind !== "Identifier") return;
+        const binding = bindingOf(source);
+        return binding && spreadArrays.get(binding);
+    };
     return {
         calls,
+        spreadArray,
         stepsOf,
         booleanChecks,
         reflectionsByTarget,
