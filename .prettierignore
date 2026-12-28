@@ -25,6 +25,15 @@ bench/awfy/vendor/
 bench/results/
 # Generated #721 measurement evidence: retain the driver's exact report bytes.
 bench/promise-evidence/*.json
+# Hosted #733 evidence: preserve the downloaded/extracted bytes exactly.
+docs/evidence/json-numbers-hosted-50647385262/identity.json
+docs/evidence/json-numbers-hosted-50647385262/rows.json
+docs/evidence/json-numbers-hosted-50647385262/report.md
+docs/evidence/json-numbers-hosted-50647385262/run.json
+docs/evidence/json-numbers-hosted-50647385262/artifact.json
+docs/evidence/json-numbers-hosted-50647385262/jobs.json
+docs/evidence/json-numbers-hosted-50647385262/archive-contents.json
+docs/evidence/json-numbers-hosted-50647385262/workflow.yml
 # Exact #726 benchmark reports and compiled fixture (hashes in the reports).
 docs/evidence/http-timeouts-726/
 # Written by scripts/snapshot-program-corpus.mjs
