@@ -286,6 +286,246 @@ test("fragment allocation keys consume new entries once and preserve their conte
         assert.ok(a.slice(2).every((key, i) => key !== b[i + 2]));
     }));
 
+function tracedProject(root: string) {
+    const cache = cacheAt(root);
+    const fileName = join(root, "entry.mjs");
+    return (
+        target: "win32-x64" | "linux-x64" = "win32-x64",
+        propertyCache?: CompileOptions["propertyCache"],
+    ) => {
+        const units = new Map<string, { ir: string; status: string }>();
+        const store: StageCache = {
+            ...cache.store,
+            get(request, validate) {
+                const found = cache.store.get(request, validate);
+                if (request.stage === "emitted-fragments")
+                    units.set(String(request.inputs.flags.unit), {
+                        ir: request.inputs.optimizationKey,
+                        status: found.status,
+                    });
+                return found;
+            },
+        };
+        const entry = readFileSync(fileName, "utf8");
+        const options = { fileName, target, propertyCache };
+        const bytes = image(entry, {
+            ...options,
+            frontendCache: cache,
+            emissionCache: { ...cache, store, freshReader: store.get },
+        });
+        assert.deepEqual(bytes, image(entry, options));
+        return units;
+    };
+}
+
+for (const [before, after] of [
+    ["+NaN", "-NaN"],
+    ["-NaN", "+NaN"],
+] as const)
+    test(`folded ${before} to ${after} matches clean PE and ELF emission`, () =>
+        fixture((root) => {
+            const build = tracedProject(root);
+            for (const target of ["win32-x64", "linux-x64"] as const) {
+                const edit = (value: string) => {
+                    // f embeds an immediate. The unchanged function reuses
+                    // optimized IR with a NaN in the read-only constant pool.
+                    writeFileSync(
+                        join(root, "entry.mjs"),
+                        `function f(x){if(x)x=${value};return x}` +
+                            "function stable(){return -NaN}",
+                    );
+                    return build(target);
+                };
+                const cold = edit(before);
+                const edited = edit(after);
+                const f = edited.get("js.fn.0")!;
+                assert.notEqual(f.ir, cold.get("js.fn.0")!.ir);
+                assert.equal(f.status, "miss");
+                assert.equal(edited.get("js.fn.1")!.status, "hit");
+                for (const unit of build(target).values())
+                    assert.equal(unit.status, "hit");
+            }
+        }));
+
+test("warm optimization restores NaN immediates and read-only constants without emission caching", () =>
+    fixture((root) => {
+        const cache = cacheAt(root);
+        const text =
+            "function f(x){if(x)x=-NaN;return x}function g(){return -NaN}";
+        const clean = image(text);
+        const frontendCache = { ...cache, freshReader: cache.store.get };
+        const build = () => image(text, { frontendCache });
+        assert.deepEqual(build(), clean);
+        const cold = cache.store.statistics();
+        assert.deepEqual(build(), clean);
+        const warm = cache.store.statistics();
+        for (const stage of ["lowering", "optimization"] as const) {
+            assert.ok(warm[stage].hits > cold[stage].hits);
+            assert.equal(warm[stage].misses, cold[stage].misses);
+        }
+    }));
+
+test("a leaf edit reuses unrelated later namespaces and functions on PE and ELF", () =>
+    fixture((root) => {
+        const write = (name: string, text: string) =>
+            writeFileSync(join(root, name + ".mjs"), text);
+        const names = ["a", "b", "c", "d", "e"];
+        write(
+            "entry",
+            names.map((n) => `import {${n}} from './${n}.mjs';`).join("\n") +
+                "\nconsole.log(" +
+                names.map((n) => n + "()").join("+") +
+                ");",
+        );
+        write("shared", "export function shared(){return 3;}");
+        for (const [i, n] of names.entries())
+            write(
+                n,
+                "import {shared} from './shared.mjs';\n" +
+                    (i ? "" : "import {leaf} from './leaf.mjs';\n") +
+                    `export function ${n}(){return shared()+${i}${i ? "" : "+leaf()"};}`,
+            );
+        const build = tracedProject(root);
+        for (const target of ["win32-x64", "linux-x64"] as const) {
+            write("leaf", "export function leaf(){return 7;}");
+            const cold = build(target);
+            for (const unit of cold.values()) assert.equal(unit.status, "miss");
+            for (const unit of build(target).values())
+                assert.equal(unit.status, "hit");
+            write("leaf", "export function leaf(){return 11;}");
+            const edited = build(target);
+            assert.equal(edited.get("js.namespace.3")?.status, "miss");
+            assert.equal(edited.get("js.namespace.4")?.status, "hit");
+            assert.equal(edited.get("js.fn.3")?.status, "hit");
+            for (const [id, unit] of edited)
+                assert.equal(
+                    unit.status,
+                    cold.get(id)?.ir === unit.ir ? "hit" : "miss",
+                    id,
+                );
+        }
+    }));
+
+test("source deduplication tracks the actual symbol, absence and subsequent numbering", () =>
+    fixture((root) => {
+        const names = ["a", "b", "c", "d"];
+        writeFileSync(
+            join(root, "entry.mjs"),
+            names
+                .map((n) => `import {value as ${n}} from './${n}.mjs';`)
+                .join("\n") + "\nconsole.log(a(), b(), c(), d());",
+        );
+        const build = tracedProject(root);
+        const edit = (a: string, b: string) => {
+            for (const [i, value] of [a, b, "7", "5"].entries())
+                writeFileSync(
+                    join(root, names[i] + ".mjs"),
+                    `export function value(){return ${value};}`,
+                );
+            return build();
+        };
+        const first = edit("7", "8");
+        // c shares a's text. Swapping a and b preserves the allocation
+        // counts and names, but c must now reference b's source symbol.
+        const swapped = edit("8", "7");
+        const unique = edit("8", "9");
+        for (const units of [swapped, unique]) {
+            const c = units.get("js.namespace.3")!;
+            assert.equal(c.ir, first.get("js.namespace.3")!.ir);
+            assert.equal(c.status, "miss");
+        }
+        assert.equal(swapped.get("js.namespace.4")!.status, "hit");
+        // c now needs its own text record, shifting d's descriptors.
+        assert.equal(unique.get("js.namespace.4")!.status, "miss");
+    }));
+
+test("literal order, contents, source offsets and codegen settings still invalidate emission", () =>
+    fixture((root) => {
+        const build = tracedProject(root);
+        const edit = (a: string, b: string, gap = "") => {
+            writeFileSync(
+                join(root, "entry.mjs"),
+                `export function early(){return ["unique${a}740","unique${b}740"];}` +
+                    gap +
+                    'export function stable(){return "uniqueA740";}',
+            );
+            return build().get("js.fn.1")!;
+        };
+        const first = edit("A", "B");
+        // Same number of incoming records. A moves to a different literal
+        // slot, then disappears and must be allocated by stable itself.
+        for (const next of [edit("B", "A"), edit("B", "C")]) {
+            assert.equal(next.ir, first.ir);
+            assert.equal(next.status, "miss");
+        }
+        const shifted = edit("B", "C", " ");
+        assert.notEqual(shifted.ir, first.ir);
+        assert.equal(shifted.status, "miss");
+        for (const unit of build("win32-x64", { strategy: 2 }).values())
+            assert.equal(unit.status, "miss");
+    }));
+
+test("an undeclared source lookup cannot publish a projected fragment", () =>
+    fixture((root) => {
+        const cache = cacheAt(root);
+        let writes = 0;
+        const store: StageCache = {
+            ...cache.store,
+            set() {
+                writes++;
+                return false;
+            },
+        };
+        cachedEmission(
+            { ...cache, store },
+            { target: "win32-x64", runtimeABI: "test" },
+            compileToIR("console.log(1)").functions[0]!,
+            {
+                fragments: [],
+                functions: [],
+                sources: new Map(),
+                literals: new Map(),
+                realmCodeTables: new Set(),
+                sourceRange: () => "sourceRange.1",
+            },
+            {},
+            (resolveSource) => {
+                assert.equal(
+                    resolveSource!({ source: "other", start: 0, end: 5 }),
+                    "sourceRange.1",
+                );
+            },
+        );
+        assert.equal(writes, 0);
+    }));
+
+test("replay rejects foreign source contributions, colliding symbols and empty label intervals", () =>
+    fixture((root) => {
+        const cache = cacheAt(root);
+        const writer: StageCache = {
+            ...cache.store,
+            set(request, value) {
+                // Store malformed transactions with valid envelope hashes.
+                const p = value as ApplicationEmission;
+                if (p.sources.length) p.sources[0]![0] += "foreign";
+                else if (p.functions[0]!.begin === "js.fn.0")
+                    p.fragments[0]!.symbols["js.globals"] = 0;
+                else p.labels.next = p.labels.first;
+                return cache.store.set(request, p);
+            },
+        };
+        const clean = image(source);
+        assert.deepEqual(
+            image(source, { emissionCache: { ...cache, store: writer } }),
+            clean,
+        );
+        assert.deepEqual(image(source, { emissionCache: cache }), clean);
+        const stats = () => cache.store.statistics()["emitted-fragments"];
+        assert.equal(stats().reasons["payload-invalid"], 3);
+        assert.deepEqual(image(source, { emissionCache: cache }), clean);
+        assert.equal(stats().hits, 3);
+    }));
+
 test("a relocated fragment followed by a miss preserves the next allocation key", () =>
     fixture((root) => {
         const cache = cacheAt(root);

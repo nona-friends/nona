@@ -56,7 +56,8 @@ export interface NativeProgram {
 
 /** One application function's complete emission transaction. Relocations stay
  * symbolic until final linking; shared tables are appended in emission order.
- * Reuse requires an identical incoming allocation context, except label serials.
+ * Reuse checks allocation order and the source bindings read by the function.
+ * Assembler label serials are relocatable.
  */
 export interface ApplicationEmission {
     fragments: NamedFragment[];

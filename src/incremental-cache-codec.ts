@@ -1,5 +1,6 @@
 /** Versioned data-only graph codec; no executable revivers or class constructors. */
-const codecVersion = 1;
+const baseVersion = 1;
+const nanBitsVersion = 2;
 const maxNodes = 1_000_000;
 type Value = null | boolean | string | number | unknown[];
 type Node = unknown[];
@@ -21,6 +22,8 @@ function properties(value: object): [string, unknown][] {
 
 /** Preserves cycles, aliases, sparse arrays, Map keys and shared byte buffers. */
 export function encodeStageValue(root: unknown): string {
+    // Keep the original encoding and hashes for graphs without NaNs.
+    let version = baseVersion;
     const nodes: Node[] = [],
         pending: object[] = [],
         seen = new Map<object, number>();
@@ -32,7 +35,14 @@ export function encodeStageValue(root: unknown): string {
         )
             return item;
         if (typeof item === "number") {
-            if (Number.isNaN(item)) return ["number", "NaN"];
+            if (Number.isNaN(item)) {
+                // Codegen writes the exact float64 bits into immediates and
+                // constant records. Both IR keys and stored IR must agree.
+                version = nanBitsVersion;
+                const view = new DataView(new ArrayBuffer(8));
+                view.setFloat64(0, item, true);
+                return ["nan", view.getBigUint64(0, true).toString(16)];
+            }
             if (item === Infinity) return ["number", "Infinity"];
             if (item === -Infinity) return ["number", "-Infinity"];
             if (Object.is(item, -0)) return ["number", "-0"];
@@ -94,14 +104,14 @@ export function encodeStageValue(root: unknown): string {
             ]);
         } else fail();
     }
-    return JSON.stringify({ version: codecVersion, root: encodedRoot, nodes });
+    return JSON.stringify({ version, root: encodedRoot, nodes });
 }
 
 export function decodeStageValue(text: string): unknown {
     const graph = JSON.parse(text);
     if (
         !graph ||
-        graph.version !== codecVersion ||
+        (graph.version !== baseVersion && graph.version !== nanBitsVersion) ||
         !Array.isArray(graph.nodes) ||
         graph.nodes.length > maxNodes ||
         Object.keys(graph).sort().join() !== "nodes,root,version"
@@ -180,10 +190,21 @@ export function decodeStageValue(text: string): unknown {
             /^(0|-?[1-9][0-9]*)$/.test(item[1])
         )
             return BigInt(item[1]);
+        // The old ["number", "NaN"] tag lost the sign and payload. Reject
+        // it so a hit can never substitute a different constant.
+        if (
+            graph.version === nanBitsVersion &&
+            item[0] === "nan" &&
+            typeof item[1] === "string" &&
+            /^[0-9a-f]{16}$/.test(item[1])
+        ) {
+            const view = new DataView(new ArrayBuffer(8));
+            view.setBigUint64(0, BigInt("0x" + item[1]), true);
+            const number = view.getFloat64(0, true);
+            if (Number.isNaN(number)) return number;
+        }
         if (item[0] === "number") {
             switch (item[1]) {
-                case "NaN":
-                    return NaN;
                 case "Infinity":
                     return Infinity;
                 case "-Infinity":

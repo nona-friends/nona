@@ -4,9 +4,9 @@ export const stageSchemas = {
     parsing: 1,
     resolution: 1,
     binding: 2,
-    lowering: 2,
-    optimization: 2,
-    "emitted-fragments": 2,
+    lowering: 3,
+    optimization: 3,
+    "emitted-fragments": 3,
 } as const;
 export type CacheStage = keyof typeof stageSchemas;
 export type KeyValue =

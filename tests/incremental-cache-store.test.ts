@@ -120,6 +120,30 @@ test("graph round trips preserve primitives, holes, Map keys, cycles and shared 
     assert.equal(decodeStageValue(encodeStageValue(undefined)), undefined);
 });
 
+test("graph keys and decoded constants preserve NaN sign and payload bits", () => {
+    const bytes = Buffer.alloc(8);
+    const keys = new Set<string>();
+    for (const bits of [
+        0x7ff8000000000000n,
+        0xfff8000000000000n,
+        0x7ff8000000000001n,
+        0xfff8123456789abcn,
+    ]) {
+        bytes.writeBigUInt64LE(bits);
+        const encoded = encodeStageValue({ value: bytes.readDoubleLE() });
+        assert.equal(JSON.parse(encoded).version, 2);
+        assert.ok(!keys.has(encoded), bits.toString(16));
+        keys.add(encoded);
+        const restored = decodeStageValue(encoded) as { value: number };
+        bytes.writeDoubleLE(restored.value);
+        assert.equal(bytes.readBigUInt64LE(), bits);
+    }
+    // NaN-free graphs keep their original bytes for hashing and replay.
+    const previous = '{"version":1,"root":["number","-0"],"nodes":[]}';
+    assert.equal(encodeStageValue(-0), previous);
+    assert.equal(decodeStageValue(previous), -0);
+});
+
 test("codec rejects unsupported values and malformed graph structures", () => {
     for (const value of [
         () => 1,
@@ -142,6 +166,12 @@ test("codec rejects unsupported values and malformed graph structures", () => {
         { version: 1, root: ["ref", 1], nodes: [] },
         { version: 1, root: ["bigint", "01"], nodes: [] },
         { version: 1, root: ["number", "other"], nodes: [] },
+        { version: 1, root: ["number", "NaN"], nodes: [] },
+        { version: 1, root: ["nan", "7ff8000000000000"], nodes: [] },
+        { version: 2, root: ["nan", "7ff80000000000000"], nodes: [] },
+        { version: 2, root: ["nan", "7ff800000000000z"], nodes: [] },
+        { version: 2, root: ["nan", "7ff0000000000000"], nodes: [] },
+        { version: 2, root: ["nan", "3ff0000000000000"], nodes: [] },
         {
             version: 1,
             root: ["ref", 0],

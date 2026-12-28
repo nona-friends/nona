@@ -12,12 +12,15 @@ import type {
     UnwindFunction,
 } from "./model.js";
 import { assemblerSerial, reserveAssemblerSerial } from "../x64/assembler.js";
+import type { EmitContext } from "../x64/operations.js";
 
 export interface EmissionState {
     fragments: NamedFragment[];
     functions: UnwindFunction[];
     literals: Map<string, string>;
     sources: Map<string, string>;
+    /** When set, the emitter must use the resolver passed to it for all source reads. */
+    readonly sourceRange?: EmitContext["sourceRange"];
     realmCodeTables: Set<string>;
     /** Private to one image while completed fragments are append-only. */
     prefix?: { indexed: number; names: Set<string> };
@@ -46,19 +49,41 @@ function allocationLog(state: EmissionState) {
     const readLiterals = additions(state.literals),
         readSources = additions(state.sources),
         readRealms = additions(state.realmCodeTables);
-    let prefix = "emission-allocations-v2";
+    let prefix = "emission-allocations-v3";
     return (cache: FrontendCache) => {
         const literals = readLiterals(),
             sources = readSources(),
             realmCodeTables = readRealms();
-        // These are strings and ordered pairs of strings. Keep the previous
-        // digest so equal-sized tables with different contents stay distinct.
+        // Keep source allocation order and grouping. With the checked resolver
+        // the function key below covers the contents of every possible lookup.
         if (literals.length || sources.length || realmCodeTables.length)
             prefix = cache.hash(
-                JSON.stringify([prefix, literals, sources, realmCodeTables]),
+                JSON.stringify([
+                    prefix,
+                    literals,
+                    state.sourceRange
+                        ? sources.map(([, name]) => name)
+                        : sources,
+                    realmCodeTables,
+                ]),
             );
         return { prefix, literals, sources, realmCodeTables };
     };
+}
+
+// newFunction is the only operation that requests a source range. The full
+// optimized IR already keys the texts and spans in traversal order. Pair each
+// distinct text with its incoming symbol, including absence (a new record).
+function sourceBindings(fn: FunctionIR, sources: ReadonlyMap<string, string>) {
+    const bindings = new Map<string, string | null>();
+    for (const block of fn.blocks)
+        for (const op of block.operations)
+            if (op.kind === "newFunction" && op.sourceRange) {
+                const { source } = op.sourceRange;
+                if (!bindings.has(source))
+                    bindings.set(source, sources.get(source) ?? null);
+            }
+    return bindings;
 }
 
 function incomingNames(state: EmissionState): ReadonlySet<string> {
@@ -108,6 +133,7 @@ function validEmission(
     value: unknown,
     state: EmissionState,
     id: string,
+    bindings: ReadonlyMap<string, string | null> | undefined,
 ): value is ApplicationEmission {
     const p = value as ApplicationEmission | null;
     if (
@@ -190,6 +216,11 @@ function validEmission(
     return (
         pairs(p.literals, state.literals) &&
         pairs(p.sources, state.sources) &&
+        (!bindings ||
+            p.sources.every(
+                ([source, name]) =>
+                    bindings.get(source) === null && names.has(name),
+            )) &&
         p.functions.length > 0 &&
         p.functions.every(
             (fn) =>
@@ -233,11 +264,15 @@ export function cachedEmission(
     fn: FunctionIR,
     state: EmissionState,
     context: EffectiveFlags,
-    emit: () => void,
+    emit: (resolveSource?: EmitContext["sourceRange"]) => void,
 ): void {
     const allocations = (state.allocations ??= allocationLog(state));
     // Includes the initial runtime tables and allocations replayed on hits.
     const { prefix } = allocations(cache);
+    const { sourceRange } = state;
+    const bindings = sourceRange
+        ? sourceBindings(fn, state.sources)
+        : undefined;
     const request: StageRequest<"emitted-fragments"> = {
         stage: "emitted-fragments",
         compiler: cache.compiler,
@@ -251,14 +286,18 @@ export function cachedEmission(
                 profileIdentity: identity.profileIdentity ?? null,
                 context,
                 allocation: cache.hash(
-                    JSON.stringify([state.fragments.length, prefix]),
+                    JSON.stringify([
+                        state.fragments.length,
+                        prefix,
+                        bindings ? [...bindings.values()] : null,
+                    ]),
                 ),
             },
         },
         dependencies: { version: 1, entries: [] },
     };
     const found = cache.store.get(request, (v): v is ApplicationEmission =>
-        validEmission(v, state, fn.id),
+        validEmission(v, state, fn.id, bindings),
     );
     if (found.status === "hit") {
         // Relocation mutates labels. Only a private decode can be relocated in place.
@@ -299,8 +338,17 @@ export function cachedEmission(
     const fragments = state.fragments.length,
         functions = state.functions.length,
         first = assemblerSerial();
-    emit();
+    // A future emitter reading a source outside the projection must never
+    // publish a transaction with an incomplete key.
+    let complete = true;
+    if (sourceRange && bindings)
+        emit((range) => {
+            if (!bindings.has(range.source)) complete = false;
+            return sourceRange(range);
+        });
+    else emit();
     const { literals, sources, realmCodeTables } = allocations(cache);
+    if (!complete) return;
     const payload: ApplicationEmission = {
         fragments: state.fragments.slice(fragments),
         functions: state.functions.slice(functions),

@@ -558,13 +558,13 @@ function generateImage(
         // evaluation, after evaluation, or in programs without these modules.
         const body = /^js\.module\.(\d+)$/.exec(fn.id),
             path = body && module.scripts?.[Number(body[1]) + 1];
-        const emit = () =>
+        const emit = (resolveSource = sourceRange) =>
             emitFunctionCode(
                 {
                     fragments,
                     literal,
                     constantValue,
-                    sourceRange,
+                    sourceRange: resolveSource,
                     gcProfileSite:
                         options.gcProfile !== undefined
                             ? profileIndex >= 0 && profileIndex < 2048
@@ -650,6 +650,7 @@ function generateImage(
                 functions,
                 literals,
                 sources,
+                sourceRange,
                 realmCodeTables,
             }),
             {

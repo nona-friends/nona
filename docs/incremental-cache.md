@@ -233,7 +233,8 @@ effective inputs of the embedding backend; they do not enable a transformation.
 There is no profile loading or PGO. Changing profile identity partitions optimized
 entries while leaving parsing, binding and lowering reusable.
 
-Lowering and optimization payload schemas are version 2. Validation checks
+Lowering and optimization use schema 3 so older IR entries that could lose
+NaN bits miss even with a fixed compiler fingerprint. Validation checks
 function identity, counts, block identities/edges, required operation fields,
 operand bounds, source metadata, representation facts and local template/FFI
 relocations. Graph optimization payloads must preserve assembly metadata and
@@ -278,14 +279,25 @@ GC-stress policy, effective pinned-local threshold, register-loop switch, global
 and source name. The compiler hashes the runtime-base key, global bindings,
 script list and source name once per generated image. Each function key stores
 that digest to avoid repeating project-sized tables in every cache entry.
-Reuse additionally requires an identical incoming fragment
-count and ordered literal/source/realm allocation tables. A per-image digest
-starts with the incoming tables. Each group of additions extends that digest
-with the ordered keys and values from ordinary emission or a relocated cache
-hit. The tables are append-only during function emission. Each entry is read
-once for the digest. A change to the contents or grouping of additions can
-invalidate later functions even when their optimized bodies did not change.
-The new allocation key makes older fragment entries miss safely.
+
+Emission schema 3 retains the incoming fragment count and a rolling digest
+of ordered literal and constant bindings, realm entries and source symbol
+names. Each group of additions extends the digest once, in the same order
+for ordinary emission and replay. These tables are append-only. A change in
+fragment numbering, literal bindings or allocation order can still invalidate
+later functions. Older emission entries miss under the new schema.
+
+The x64 emitter reads module text through the source range resolver for
+`newFunction` operations. The optimized function hash covers the full texts,
+spans and operation order. For each distinct range text in first occurrence
+order, the allocation key includes the existing symbol or an explicit absence.
+Two modules with identical text can share a record. If the record moves or
+the text becomes unique, a reader must rebuild its descriptor. An unrelated
+text change that preserves allocation order and names leaves other readers
+reusable. The resolver checks each lookup during emission and suppresses
+publication for an undeclared read. Replay checks that new source bindings
+belong to the function and name local definitions. Callers without the checked
+resolver retain the complete ordered source table in the digest.
 
 The validator indexes completed fragments and their symbols once per
 image. Before checking each candidate it adds newly emitted fragments and
@@ -326,7 +338,8 @@ byte equality on every hosted native CLI platform.
 
 [`tests/incremental-emission.test.ts`](../tests/incremental-emission.test.ts)
 checks cached/clean PE and ELF bytes, fresh-process and same-process reuse,
-label relocation, source text, closures, exceptions, GC stress, ABI/profile
+edits between `+NaN` and `-NaN` in both directions, label relocation,
+source text, closures, exceptions, GC stress, ABI/profile
 separation, mixed hits/misses, disabled/unwritable storage and repair of corrupt,
 incompatible and malformed stage entries. It runs two actual compiler writers
 only on CI; local runs keep one compiler active.
@@ -441,6 +454,13 @@ identity and shared byte-view backing buffers survive a round trip. Property and
 Map insertion order are retained. Functions, symbols, accessors, custom classes,
 other typed arrays and nonenumerable/custom collection properties are rejected
 rather than silently lost. Property descriptor flags are not persisted.
+
+Graphs without NaNs retain their version 1 encoding. For graphs containing
+NaNs, version 2 stores all 64 bits of each NaN, including its sign and
+payload. The same encoding feeds optimization and emission keys and restores
+persisted IR. The x64 emitter can write those bits directly into an instruction
+or a read-only constant. The decoder rejects the ambiguous version 1 NaN tag
+and any new NaN record that does not encode a binary64 NaN.
 
 Reads validate the envelope, storage/stage schema, exact requested descriptor,
 payload checksum and graph structure. A mandatory consumer predicate additionally
