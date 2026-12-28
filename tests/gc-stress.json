@@ -12,6 +12,8 @@
         "gui-desktop",
         "events",
         "gc",
+        "gc-profile",
+        "timers",
         "http-backpressure",
         "websocket",
         "uncaught-report",
