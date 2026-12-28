@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { runOnHost } from "./helpers/host.js";
+import { runOnHost, runModulesOnHost } from "./helpers/host.js";
 import { memoryDiagnosticFields as fields } from "../src/runtime/memory-diagnostics.js";
 import { runOracle } from "./helpers/oracle.js";
 import {
@@ -326,3 +326,62 @@ diagnosticTest(
         }
     },
 );
+
+for (const [growth, reservation] of jsonBufferStrategies)
+    diagnosticTest(
+        `JSON direct floating-point allocation counts ${growth}/${reservation}`,
+        () => {
+            const previous = process.env.NONA_MEMORY_DIAGNOSTICS;
+            configureDiagnostics();
+            try {
+                withJsonBuffers(growth, reservation, () => {
+                    const allocated = fields.indexOf("managedAllocations") * 2;
+                    const current = fields.indexOf("builderCurrent") * 2;
+                    const source = `
+                    import {stringifyToBuffer} from 'nona:json';
+                    const snap=globalThis.__nonaMemoryDiagnostic;
+                    const out=new Uint32Array(${fields.length * 2});
+                    for(const serialize of [JSON.stringify,stringifyToBuffer]){
+                    const counts=[];
+                    for(const size of [8,800]){
+                        const values=[];
+                        for(let i=0;i<size;i++)values.push(i%2?1.2345678901234567:-5e-324);
+                        snap(out,1);
+                        const text=serialize(values);
+                        snap(out,0);
+                        counts.push(out[${allocated}]);
+                        if(out[${current}]!==0)throw new Error('builder leak');
+                        if(text.length<10)throw new Error('missing output');
+                    }
+                    console.log(counts[0],counts[1]);
+                    }
+                `;
+                    const { native: result } = runModulesOnHost(
+                        { "main.mjs": source },
+                        "main.mjs",
+                        { gcStress: false, oracleSource: "" },
+                    );
+                    assert.equal(result.status, 0, result.stderr);
+                    const rows = result.stdout.trim().split("\n");
+                    assert.equal(rows.length, 2);
+                    for (const row of rows) {
+                        const counts = row.split(" ").map(Number);
+                        assert.equal(counts.length, 2);
+                        assert.ok(
+                            counts[0]! > 0,
+                            "counts include the managed result",
+                        );
+                        assert.equal(
+                            counts[1],
+                            counts[0],
+                            "no managed allocation per number",
+                        );
+                    }
+                });
+            } finally {
+                if (previous === undefined)
+                    delete process.env.NONA_MEMORY_DIAGNOSTICS;
+                else process.env.NONA_MEMORY_DIAGNOSTICS = previous;
+            }
+        },
+    );
