@@ -9,7 +9,11 @@ import {
 } from "nona:internal/der";
 import { equalBytes } from "nona:internal/x509-core";
 import { fields, tlv } from "nona:internal/crypto-key-der";
-import { fillKeyBytes, setKeyBytes } from "nona:internal/crypto-key-bytes";
+import {
+    fillKeyBytes,
+    keySubarray,
+    setKeyBytes,
+} from "nona:internal/crypto-key-bytes";
 import { aesCbc } from "nona:internal/crypto-aes";
 
 const pbes2 = Buffer.from("06092a864886f70d01050d", "hex");
@@ -111,7 +115,7 @@ export function encryptedKeyParameters(bytes) {
 
 function crypt(data, cipher, iv, key, decrypt) {
     try {
-        aesCbc(key.subarray(0, cipher.size), iv, data, decrypt);
+        aesCbc(keySubarray(key, 0, cipher.size), iv, data, decrypt);
     } finally {
         fillKeyBytes(key, 0);
     }
@@ -127,7 +131,7 @@ export function decryptPkcs8(params, password, derive) {
     for (let i = 0; i < 16; i++)
         bad |= ((i - padding) >> 31) & (data[data.length - 1 - i] ^ padding);
     if (bad !== 0) invalid();
-    return data.subarray(0, data.length - padding);
+    return keySubarray(data, 0, data.length - padding);
 }
 
 export function encryptPkcs8(plain, cipher, password, derive, randomBytes) {

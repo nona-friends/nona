@@ -11,7 +11,11 @@ import {
     derError,
 } from "nona:internal/der";
 import { equalBytes } from "nona:internal/x509-core";
-import { fillKeyBytes, setKeyBytes } from "nona:internal/crypto-key-bytes";
+import {
+    fillKeyBytes,
+    keySubarray,
+    setKeyBytes,
+} from "nona:internal/crypto-key-bytes";
 import {
     ecMaterial,
     ed25519Material,
@@ -174,8 +178,8 @@ function ecPoint(bytes, crv) {
     const size = crv === "P-256" ? 32 : 48;
     if (bytes.length !== 1 + 2 * size || bytes[0] !== 4) invalid();
     return {
-        x: new Uint8Array(bytes.subarray(1, 1 + size)),
-        y: new Uint8Array(bytes.subarray(1 + size)),
+        x: new Uint8Array(keySubarray(bytes, 1, 1 + size)),
+        y: new Uint8Array(keySubarray(bytes, 1 + size)),
     };
 }
 

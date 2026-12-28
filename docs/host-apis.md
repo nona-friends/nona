@@ -938,7 +938,11 @@ See the [secret key](../tests/crypto-keys.test.ts) and
 and integer conversions used for [key import, generation and export](../tests/crypto-keys-encoding.test.ts).
 Later wrappers around `Buffer.from`, `Buffer.alloc`, `Buffer.concat`,
 `Buffer.prototype.toString` and `BigInt.prototype.toString` do not receive
-private components or intermediate plaintext. [HMAC and HKDF](../tests/crypto-keys.test.ts)
+private components or intermediate plaintext. RSA validation, DER and PKCS#8
+processing and [partial entropy reads](../tests/crypto-keys-lifetime.test.ts)
+use the original `Uint8Array.prototype.subarray` so later wrappers cannot
+retain views into private components or generated keys.
+[HMAC and HKDF](../tests/crypto-keys.test.ts)
 use the original `Uint8Array.prototype.set` so later wrappers cannot retain
 or overwrite the secret key's storage.
 The module also binds its private weak map methods so later overrides of

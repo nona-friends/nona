@@ -59,11 +59,16 @@ function limbsAdd(a, b, out, n) {
     }
     return carry;
 }
+
+// RSA validation passes the private exponent to stripZeros. Capture the
+// method before application code can wrap it and retain the input.
+const subarray = Function.prototype.call.bind(Uint8Array.prototype.subarray);
+
 /** The big-endian bytes without leading zeros. */
 function stripZeros(bytes) {
     let i = 0;
     while (i < bytes.length - 1 && bytes[i] === 0) i++;
-    return bytes.subarray(i);
+    return subarray(bytes, i);
 }
 function bytesBitLength(bytes) {
     bytes = stripZeros(bytes);

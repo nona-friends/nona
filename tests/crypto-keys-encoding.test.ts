@@ -281,11 +281,16 @@ function watch(target, name) {
 }
 const restore = [watch(Buffer, 'from'), watch(Buffer, 'concat'), watch(Buffer, 'alloc'),
   watch(Buffer.prototype, 'toString'), watch(Buffer.prototype, 'fill'),
-  watch(BigInt.prototype, 'toString'), watch(Uint8Array.prototype, 'reverse')];
+  watch(BigInt.prototype, 'toString'), watch(Uint8Array.prototype, 'reverse'),
+  watch(Uint8Array.prototype, 'subarray')];
 function stopWatching() {
   for (const undo of restore) undo();
   // Corrupt retained views before checking the keys again, without logging any bytes.
   for (const bytes of observed) if (ArrayBuffer.isView(bytes)) bytes.fill(0);
+}
+function samePrivateComponents(key, expected) {
+  const actual = key.export({format:'jwk'});
+  return ['d', 'p', 'q', 'dp', 'dq', 'qi'].every(name => actual[name] === expected[name]);
 }
 `;
 
@@ -335,7 +340,7 @@ const plain = createPrivateKey(pem);
 stopWatching();
 console.log(observed.length, plain.equals(imported[3]));
 for (const keys of [decrypted, imported])
-  console.log(keys.every((key, i) => key.export(jwk).d === fixtures[i].d));
+  console.log(keys.every((key, i) => samePrivateComponents(key, fixtures[i])));
 `,
         false,
     );
@@ -352,8 +357,9 @@ ${watchKeyConversions}
 const pairs = [generateKeyPairSync('rsa', {modulusLength:512}),
   generateKeyPairSync('ec', {namedCurve:'P-256'}), generateKeyPairSync('ed25519')];
 const wrapped = generateKeyPairSync('rsa', {modulusLength:512, privateKeyEncoding});
+const rsaJwk = pairs[0].privateKey.export({format:'jwk'});
 stopWatching();
-console.log(observed.length);
+console.log(observed.length, samePrivateComponents(pairs[0].privateKey, rsaJwk));
 for (const {publicKey, privateKey} of pairs) {
   const key = privateKey.export(pkcs8);
   console.log(createPublicKey({...pkcs8, key}).equals(publicKey));
@@ -362,7 +368,7 @@ console.log(createPublicKey({...pkcs8, key:wrapped.privateKey, passphrase}).equa
 `,
         false,
     );
-    assert.equal(output, "0\ntrue\ntrue\ntrue\ntrue\n");
+    assert.equal(output, "0 true\ntrue\ntrue\ntrue\ntrue\n");
 });
 
 test("crypto keys: undefined encryption options behave like omitted options in Node", () => {

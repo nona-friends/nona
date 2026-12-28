@@ -4,6 +4,9 @@ import { Buffer } from "node:buffer";
 
 const alloc = Buffer.alloc;
 export const keyBufferFrom = Buffer.from;
+export const keySubarray = Function.prototype.call.bind(
+    Uint8Array.prototype.subarray,
+);
 export const setKeyBytes = Function.prototype.call.bind(
     Uint8Array.prototype.set,
 );
@@ -31,6 +34,10 @@ export function copyKeyBytes(bytes) {
 
 // Borrow exactly the component's range so the caller can erase it in place.
 export function keyInteger(bytes) {
-    const view = keyBufferFrom(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    const view = keyBufferFrom(
+        bytes.buffer,
+        bytes.byteOffset,
+        bytes.byteLength,
+    );
     return toBigInt("0x" + keyBufferString(view, "hex"));
 }

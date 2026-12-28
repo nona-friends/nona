@@ -155,13 +155,19 @@ function define(library, name) {
         return (handle, bytes, size, flags) => {
             if (handle !== null || flags !== 2) throw new Error('expected system RNG');
             globalThis.collectKeyBytes();
-            return ++request === 1 ? 0 : -1;
+            if (++request !== 1) return -1;
+            bytes.fill(42);
+            return 0;
         };
     if (library !== 'syscall') throw new Error('unexpected library');
     if (name === '2') return () => ++request === 3 ? -1 : 40 + request;
     if (name === '0') return (fd, bytes, size) => {
         globalThis.collectKeyBytes();
-        if (fd === 41) return size;
+        if (fd === 41) {
+            const count = Math.min(8, size);
+            bytes.fill(42, 0, count);
+            return count;
+        }
         return size === 16 ? 8 : -1; // failed read after partial success
     };
     if (name === '3') return fd => { closed.push(fd); return 0; };
@@ -174,8 +180,18 @@ function define(library, name) {
                 `
 const baseline = globalThis.collectKeyBytes();
 function exercise() {
+    // The successful read takes two calls on Linux. Neither view may escape.
+    const retained = [];
+    const original = Uint8Array.prototype.subarray;
+    Uint8Array.prototype.subarray = function (start, end) {
+        const view = original.call(this, start, end);
+        retained.push(view);
+        return view;
+    };
     const key = generateKeySync('aes', {length:128});
-    console.log(key.symmetricKeySize, closed.join());
+    Uint8Array.prototype.subarray = original;
+    for (const view of retained) view.fill(0);
+    console.log(key.symmetricKeySize, retained.length, key.export().every(b => b === 42), closed.join());
     for (let i = 0; i < 2; i++) {
         try { generateKeySync('aes', {length:128}); }
         catch (err) { console.log(err.message, closed.join()); }
@@ -190,7 +206,7 @@ console.log(request, globalThis.collectKeyBytes() - baseline, closed.join());
         assert.equal(
             output,
             target === "linux-x64"
-                ? "16 41\nCannot read OS entropy 41,42\nCannot open OS entropy source 41,42\n3 0 41,42\n"
-                : "16 \nCannot obtain OS entropy \nCannot obtain OS entropy \n3 0 \n",
+                ? "16 0 true 41\nCannot read OS entropy 41,42\nCannot open OS entropy source 41,42\n3 0 41,42\n"
+                : "16 0 true \nCannot obtain OS entropy \nCannot obtain OS entropy \n3 0 \n",
         );
     });
