@@ -140,6 +140,18 @@ console.log(JSON.stringify(holder),Object.keys(holder).length);
 console.log(JSON.stringify(nested,null,2),JSON.stringify('\\ud800é🎉'),JSON.stringify(undefined));
 `));
 
+test("nested JSON calls keep UTF-8 output separate from Latin-1 string storage", () =>
+    expectSameAsNode(`
+// The large array and ASCII gap select Latin-1 for strings before toJSON
+// runs. Keep the actual output short and nest a call to the other entry point.
+const values = new Array(4096);
+const hook = {toJSON() { return JSON.stringify('é'); }};
+values.toJSON = () => ['é', hook];
+console.log(show(toBytes(values, null, 1)));
+hook.toJSON = () => toBytes('é').toString();
+console.log(JSON.stringify(values, null, 1));
+`));
+
 test("nona:json stringifyToBuffer grows past 64 KiB and nests as deep as JSON.stringify", () =>
     expectSameAsNode(
         `

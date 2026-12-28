@@ -225,16 +225,18 @@ between requests.
 
 ## JSON output ownership and reservation
 
-`JSON.stringify` and `nona:json` byte serialization own their native output
-buffers in a per-invocation stack record. They publish a cleanup-chain entry
-before any user callback. An ordinary cleanup entry is `[next, object, flags mask]` and
-applies its saved mask to the object's flags; a JSON owner entry is `[next, null, builder, stack...]`
-and releases native buffers and traversal blocks. `rt.throw` processes entries only as far as the
+`JSON.stringify` and `nona:json` byte serialization share `rt.jsonStringify`.
+Each invocation owns its native buffers through a stack record that holds
+the builder mode. It publishes a cleanup-chain entry before any user callback.
+An ordinary cleanup entry `[next, object, flags mask]` applies its saved mask
+to the object's flags. A JSON owner entry `[next, null, builder, stack...]`
+releases native buffers and traversal blocks. `rt.throw` processes entries up to the
 selected handler's saved boundary. A nested callback that catches its own
 exception therefore keeps the outer serializer's storage and guards intact.
 Disposal does not allocate managed objects, call JS or reach a safepoint.
 
-The contiguous builder can store Latin-1 code units in single bytes when
+Byte output always uses UTF-8. Nested calls select their own output mode.
+For strings, the contiguous builder can use one byte per Latin-1 code unit when
 pretty printing large arrays with a nonempty ASCII gap. In that mode plain
 appends are ASCII punctuation, indentation or number text. Quote checks
 each input string and promotes the builder to UTF-16 before emitting a
