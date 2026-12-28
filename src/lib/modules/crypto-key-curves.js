@@ -1,7 +1,12 @@
 // Public key derivation and validation from @noble/curves 1.6.0.
 // Copyright (c) 2022 Paul Miller (MIT). See THIRD_PARTY_NOTICES.md for
 // source files, review scope and adaptations. This port is variable time.
-import { Buffer } from "node:buffer";
+import {
+    fillKeyBytes,
+    keyBufferFrom,
+    keyInteger,
+    reverseKeyBytes,
+} from "nona:internal/crypto-key-bytes";
 import {
     MontgomeryField,
     limbsCompare,
@@ -13,7 +18,7 @@ import {
 // to the same portable limb arithmetic as TLS. Each operation returns a
 // fresh element. No field or multiplication table outlives an import.
 function field(prime) {
-    const F = new MontgomeryField(Buffer.from(prime, "hex"));
+    const F = new MontgomeryField(keyBufferFrom(prime, "hex"));
     function fromBytes(bytes) {
         const value = F.fromBytes(bytes);
         if (value === null) throw new Error("Invalid field element");
@@ -23,7 +28,7 @@ function field(prime) {
         ONE: F.one,
         ZERO: F.element(),
         fromBytes,
-        fromHex: (hex) => fromBytes(Buffer.from(hex, "hex")),
+        fromHex: (hex) => fromBytes(keyBufferFrom(hex, "hex")),
         toBytes: (x) => F.toBytes(F.fromMont(x)),
         eql: (x, y) => limbsCompare(x, y, F.n) === 0,
         add: (x, y) => F.add(x, y, F.element()),
@@ -177,12 +182,7 @@ function nist(name) {
         return Fp.eql(Fp.sqr(y), right);
     }
     function derive(bytes) {
-        const view = Buffer.from(
-            bytes.buffer,
-            bytes.byteOffset,
-            bytes.byteLength,
-        );
-        const scalar = BigInt("0x" + view.toString("hex"));
+        const scalar = keyInteger(bytes);
         if (scalar < 1n || scalar >= BigInt("0x" + params.n))
             throw new Error("Invalid EC scalar");
         const base = new Point(
@@ -280,7 +280,7 @@ function ed25519() {
         const v7 = Fp.mul(Fp.sqr(v3), v);
         const pow = Fp.pow(
             Fp.mul(u, v7),
-            Buffer.from(
+            keyBufferFrom(
                 "0ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffd",
                 "hex",
             ),
@@ -298,7 +298,7 @@ function ed25519() {
     // Point.fromHex with ZIP215 disabled. Exclude the identity and require
     // isTorsionFree, using unsafeLadder only with the public group order.
     function valid(bytes) {
-        const normed = new Uint8Array(bytes).reverse();
+        const normed = reverseKeyBytes(new Uint8Array(bytes));
         const sign = normed[0] >> 7;
         normed[0] &= 127;
         const y = Fp.fromBytes(normed);
@@ -321,13 +321,13 @@ function ed25519() {
         const digest = sha512(seed);
         let scalar;
         try {
-            const head = Buffer.from(digest.buffer, digest.byteOffset, 32);
+            const head = new Uint8Array(digest.buffer, digest.byteOffset, 32);
             head[0] &= 248;
             head[31] &= 127;
             head[31] |= 64;
-            scalar = BigInt("0x" + head.reverse().toString("hex")) % order;
+            scalar = keyInteger(reverseKeyBytes(head)) % order;
         } finally {
-            digest.fill(0);
+            fillKeyBytes(digest, 0);
         }
         if (scalar === 0n) throw new Error("Invalid Ed25519 scalar");
         const base = fromAffine(
@@ -339,7 +339,7 @@ function ed25519() {
             ),
         );
         const { x, y } = multiplyBase(Fp, base, zero, 256, scalar);
-        const bytes = Fp.toBytes(y).reverse();
+        const bytes = reverseKeyBytes(Fp.toBytes(y));
         bytes[31] |= (Fp.toBytes(x)[31] & 1) << 7;
         return bytes;
     }

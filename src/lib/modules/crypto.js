@@ -12,9 +12,11 @@ import {
     exportSecretJwk,
 } from "nona:internal/crypto-jwk";
 import {
-    clearPrivateKey,
     copyKeyBytes,
-    fillKeyBytes,
+    keyBufferString,
+} from "nona:internal/crypto-key-bytes";
+import {
+    clearPrivateKey,
     generateKeyMaterial,
     samePublicKey,
 } from "nona:internal/crypto-key-material";
@@ -37,7 +39,13 @@ import {
 } from "nona:internal/x509-core";
 
 const nativeRandomBytes = randomBytes;
-const encoder = new TextEncoder();
+const encodeUtf8 = TextEncoder.prototype.encode.bind(new TextEncoder());
+const bufferFrom = Buffer.from;
+// Hash-only programs prune the key providers. Capture the shared hash and
+// HMAC byte operations here so wrappers cannot retain keys, pads or digests.
+const setBytes = Function.prototype.call.bind(Uint8Array.prototype.set);
+const fillBytes = Function.prototype.call.bind(Uint8Array.prototype.fill);
+const subarray = Function.prototype.call.bind(Uint8Array.prototype.subarray);
 
 // A view can shadow its buffer and bounds. Read the internal slots with
 // captured getters, including the typed array brand used to select them.
@@ -61,8 +69,8 @@ function byteViewReader(prototype) {
 function toBytes(value, encoding, name) {
     if (typeof value === "string")
         return encoding && encoding !== "utf8" && encoding !== "utf-8"
-            ? new Uint8Array(Buffer.from(value, encoding))
-            : encoder.encode(value);
+            ? new Uint8Array(bufferFrom(value, encoding))
+            : encodeUtf8(value);
     if (isView(value))
         return typedArrayTag(value) === undefined
             ? dataViewBytes(value)
@@ -76,15 +84,19 @@ function toBytes(value, encoding, name) {
     error.code = "ERR_INVALID_ARG_TYPE";
     throw error;
 }
-function concat(chunks, length) {
+function concat(chunks, length, prefix) {
     if (length === undefined) {
         length = 0;
-        for (const chunk of chunks) length += chunk.length;
+        for (let i = 0; i < chunks.length; i++) length += chunks[i].length;
     }
-    const out = new Uint8Array(length);
-    let at = 0;
-    for (const chunk of chunks) {
-        out.set(chunk, at);
+    // A chunk can be the stored HKDF input. Avoid array iterators as well
+    // as replaceable byte-copy methods when prepending the HMAC pad.
+    let at = prefix ? prefix.length : 0;
+    const out = new Uint8Array(at + length);
+    if (prefix) setBytes(out, prefix);
+    for (let i = 0; i < chunks.length; i++) {
+        const chunk = chunks[i];
+        setBytes(out, chunk, at);
         at += chunk.length;
     }
     return out;
@@ -93,7 +105,7 @@ function pad(input, littleEndian, block) {
     const lengthBytes = block === 128 ? 16 : 8;
     const total = Math.ceil((input.length + 1 + lengthBytes) / block) * block;
     const out = new Uint8Array(total);
-    out.set(input);
+    setBytes(out, input);
     out[input.length] = 0x80;
     const bits = input.length * 8,
         low = bits >>> 0,
@@ -246,7 +258,7 @@ function sha256(input) {
     try {
         return sha256Blocks(data, h, w);
     } finally {
-        data.fill(0);
+        fillBytes(data, 0);
         w.fill(0);
         h.fill(0);
     }
@@ -338,7 +350,7 @@ function sha512Like(input, initial, outputLength) {
     try {
         return sha512Blocks(data, h, w, outputLength);
     } finally {
-        data.fill(0);
+        fillBytes(data, 0);
         w.fill(0);
         h.fill(0);
     }
@@ -651,7 +663,7 @@ function rawKeyBytes(key, encoding) {
 }
 export function createSecretKey(key, encoding) {
     const bytes = rawKeyBytes(key, encoding);
-    return makeSecretKey(typeof key === "string" ? bytes : bytes.slice());
+    return makeSecretKey(typeof key === "string" ? bytes : new Uint8Array(bytes));
 }
 
 function asymmetricRecord(key) {
@@ -678,12 +690,12 @@ function publicKeyType(type) {
     return type === "spki" || type === "pkcs1";
 }
 function encodedKeyBytes(text, encoding) {
-    const bytes = Buffer.from(text, encoding);
+    const bytes = bufferFrom(text, encoding);
     // Reject truncated hex, ignored base64 characters and lossy conversions.
     const canonical =
         encoding?.toLowerCase() === "hex" ? text.toLowerCase() : text;
-    if (bytes.toString(encoding) !== canonical) {
-        bytes.fill(0);
+    if (keyBufferString(bytes, encoding) !== canonical) {
+        fillBytes(bytes, 0);
         keyError("ERR_INVALID_ARG_VALUE", "Invalid key encoding");
     }
     return bytes;
@@ -694,13 +706,13 @@ function passphraseBytes(value, encoding) {
     if (typeof value === "string" && value.length <= 2048) {
         const bytes =
             encoding === undefined
-                ? encoder.encode(value)
+                ? encodeUtf8(value)
                 : encodedKeyBytes(value, encoding);
         if (bytes.length <= 1024) return bytes;
-        bytes.fill(0);
+        fillBytes(bytes, 0);
     } else if (Buffer.isBuffer(value) && isView(value)) {
         const bytes = rawKeyBytes(value);
-        if (bytes.length <= 1024) return bytes.slice();
+        if (bytes.length <= 1024) return new Uint8Array(bytes);
     }
     keyError(
         "ERR_INVALID_ARG_VALUE",
@@ -711,10 +723,10 @@ function passphraseBytes(value, encoding) {
 // job. The caller owns the password copy even when generation itself fails.
 function keyEncoding(algorithm, isPrivate, options, generation = false) {
     const format = keyOption(options, "format", "type", "cipher", "passphrase");
-    const type = options.type;
+    const { type, cipher, passphrase } = options;
     const encoding = { format, type, cipher: undefined, password: undefined };
-    const hasPassword = "passphrase" in options;
-    const hasCipher = "cipher" in options;
+    const hasPassword = passphrase !== undefined;
+    const hasCipher = cipher !== undefined;
     if (hasPassword || hasCipher) {
         if (!isPrivate)
             keyError("ERR_INVALID_ARG_VALUE", "Cannot encrypt a public key");
@@ -726,6 +738,8 @@ function keyEncoding(algorithm, isPrivate, options, generation = false) {
         if (
             type !== "pkcs8" ||
             (format !== "pem" && format !== "der") ||
+            !hasPassword ||
+            !hasCipher ||
             !Object.hasOwn(options, "passphrase") ||
             !Object.hasOwn(options, "cipher")
         ) {
@@ -735,11 +749,10 @@ function keyEncoding(algorithm, isPrivate, options, generation = false) {
             error.code = "ERR_CRYPTO_INCOMPATIBLE_KEY_OPTIONS";
             throw error;
         }
-        const name = options.cipher;
-        if (typeof name !== "string")
+        if (typeof cipher !== "string")
             keyError("ERR_INVALID_ARG_VALUE", "Expected a cipher name");
-        encoding.cipher = keyCipher(name);
-        encoding.password = passphraseBytes(options.passphrase);
+        encoding.cipher = keyCipher(cipher);
+        encoding.password = passphraseBytes(passphrase);
         return encoding;
     }
     // Node generation allows a redundant, compatible type on a JWK.
@@ -784,7 +797,7 @@ function encodeAsymmetric(record, encoding) {
             ? encrypted
             : encodeKeyPem(encrypted, type, "encrypted");
     } finally {
-        if (record.type === "private") fillKeyBytes(der, 0);
+        if (record.type === "private") fillBytes(der, 0);
     }
 }
 function exportAsymmetric(key, options) {
@@ -797,7 +810,7 @@ function exportAsymmetric(key, options) {
     try {
         return encodeAsymmetric(record, encoding);
     } finally {
-        if (encoding.password) fillKeyBytes(encoding.password, 0);
+        if (encoding.password) fillBytes(encoding.password, 0);
     }
 }
 class PrivateKeyObject extends AsymmetricKeyObject {
@@ -838,7 +851,7 @@ function readKeyContainer(key, format, type, encoding, requirePrivate) {
         bytes =
             typeof key === "string"
                 ? encodedKeyBytes(key, encoding)
-                : rawKeyBytes(key).slice();
+                : new Uint8Array(rawKeyBytes(key));
         container =
             format === "pem"
                 ? decodeKeyPem(bytes, requirePrivate)
@@ -860,10 +873,10 @@ function readKeyContainer(key, format, type, encoding, requirePrivate) {
             throw new Error("Incorrect PKCS#8 PEM label");
         return { ...container, params };
     } catch {
-        container?.der.fill(0);
+        if (container) fillBytes(container.der, 0);
         keyDataError(false);
     } finally {
-        if (format === "pem") bytes?.fill(0);
+        if (format === "pem" && bytes) fillBytes(bytes, 0);
     }
 }
 function importEncodedKey(key, options, requirePrivate) {
@@ -878,10 +891,11 @@ function importEncodedKey(key, options, requirePrivate) {
         keyError("ERR_INVALID_ARG_VALUE", "Invalid key import type");
     if (encoding !== undefined && !Buffer.isEncoding(encoding))
         keyError("ERR_INVALID_ARG_VALUE", "Unsupported key encoding");
-    const hasPassword = Object.hasOwn(options, "passphrase");
+    const passphrase = options.passphrase;
+    const hasPassword = passphrase !== undefined;
     if (
         "cipher" in options ||
-        ("passphrase" in options && !hasPassword) ||
+        (hasPassword && !Object.hasOwn(options, "passphrase")) ||
         (hasPassword && type !== undefined && type !== "pkcs8")
     )
         keyError(
@@ -908,7 +922,7 @@ function importEncodedKey(key, options, requirePrivate) {
                 "ERR_MISSING_PASSPHRASE",
                 "Passphrase required for encrypted key",
             );
-        if (params) password = passphraseBytes(options.passphrase, encoding);
+        if (params) password = passphraseBytes(passphrase, encoding);
         try {
             const plain = params
                 ? decryptPkcs8(params, password, pbkdf2Sha256)
@@ -924,8 +938,8 @@ function importEncodedKey(key, options, requirePrivate) {
             keyDataError(!!params);
         }
     } finally {
-        password?.fill(0);
-        der.fill(0);
+        if (password) fillBytes(password, 0);
+        fillBytes(der, 0);
     }
 }
 function asymmetricInput(options, requirePrivate) {
@@ -941,7 +955,7 @@ function asymmetricInput(options, requirePrivate) {
         !direct &&
         (Object.hasOwn(options, "type") ||
             Object.hasOwn(options, "encoding") ||
-            "passphrase" in options ||
+            options.passphrase !== undefined ||
             "cipher" in options)
     )
         keyError("ERR_INVALID_ARG_VALUE", "Unsupported key option");
@@ -1088,7 +1102,7 @@ function generatePair(job) {
         return result;
     } finally {
         if (job.privateEncoding?.password)
-            fillKeyBytes(job.privateEncoding.password, 0);
+            fillBytes(job.privateEncoding.password, 0);
         if (unclaimed) clearPrivateKey(unclaimed);
     }
 }
@@ -1227,31 +1241,31 @@ class Hash {
 // Keep key-derived pads private. HKDF, PBKDF2 and HMAC share helpers so public
 // Hash and Hmac methods never receive secret bytes or pads as internal updates.
 function hmacPads(spec, key) {
-    const padded = new Uint8Array(spec.block);
+    const inner = new Uint8Array(spec.block);
+    const outer = new Uint8Array(spec.block);
     const digest = key.length > spec.block ? spec.hash(key) : undefined;
     try {
-        padded.set(digest ?? key);
-        return {
-            hash: spec.hash,
-            inner: padded.map((b) => b ^ 0x36),
-            outer: padded.map((b) => b ^ 0x5c),
-        };
+        setBytes(inner, digest ?? key);
+        for (let i = 0; i < inner.length; i++) {
+            outer[i] = inner[i] ^ 0x5c;
+            inner[i] ^= 0x36;
+        }
+        return { hash: spec.hash, inner, outer };
     } finally {
-        padded.fill(0);
-        digest?.fill(0);
+        if (digest) fillBytes(digest, 0);
     }
 }
 function hmacDigest(pads, chunks) {
-    const input = concat([pads.inner, ...chunks]);
+    const input = concat(chunks, undefined, pads.inner);
     let inner, outer;
     try {
         inner = pads.hash(input);
         outer = concat([pads.outer, inner]);
         return pads.hash(outer);
     } finally {
-        input.fill(0);
-        inner?.fill(0);
-        outer?.fill(0);
+        fillBytes(input, 0);
+        if (inner) fillBytes(inner, 0);
+        if (outer) fillBytes(outer, 0);
     }
 }
 
@@ -1264,21 +1278,21 @@ function pbkdf2Sha256(password, salt, iterations) {
     let u;
     try {
         u = hmacDigest(pads, [salt, new Uint8Array([0, 0, 0, 1])]);
-        block.set(u);
+        setBytes(block, u);
         for (let n = 1; n < iterations; n++) {
             const previous = u;
             u = hmacDigest(pads, [previous]);
-            previous.fill(0);
+            fillBytes(previous, 0);
             for (let i = 0; i < 32; i++) block[i] ^= u[i];
         }
         return block;
     } catch (error) {
-        block.fill(0);
+        fillBytes(block, 0);
         throw error;
     } finally {
-        u?.fill(0);
-        pads.inner.fill(0);
-        pads.outer.fill(0);
+        if (u) fillBytes(u, 0);
+        fillBytes(pads.inner, 0);
+        fillBytes(pads.outer, 0);
     }
 }
 const hmacStates = new WeakMap();
@@ -1614,7 +1628,7 @@ function hkdfDerive({ spec, ikm, salt, info, keylen }) {
     let block = new Uint8Array(0);
     for (let at = 0, i = 1; at < keylen; i++) {
         block = hmacDigest(pads, [block, info, new Uint8Array([i])]);
-        out.set(block.subarray(0, Math.min(block.length, keylen - at)), at);
+        setBytes(out, subarray(block, 0, Math.min(block.length, keylen - at)), at);
         at += block.length;
     }
     return out.buffer;

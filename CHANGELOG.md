@@ -10,8 +10,10 @@
   a Buffer, typed array or DataView. Derive a public key without retaining the
   private bytes or extract one from a PEM certificate. `util.types.isKeyObject`
   recognizes keys, and deep comparisons in `util` and `assert` check their
-  contents and enumerable properties. Exports use independent buffers, and
-  later overrides of `WeakMap` methods cannot inspect HMAC state. Callback
+  contents and enumerable properties. Exports use independent buffers.
+  Key conversion and byte copies use captured methods so later diagnostic
+  wrappers cannot retain private components or HMAC and HKDF input keys.
+  Later overrides of `WeakMap` methods cannot inspect HMAC state. Callback
   HKDF snapshots mutable inputs and runs after pending microtasks. Both
   HKDF APIs reject zero-length output. See
   [key lifetime and compatibility](docs/host-apis.md#key-lifetime-and-compatibility).

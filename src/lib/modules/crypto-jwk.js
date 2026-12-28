@@ -1,13 +1,15 @@
 // Decoder and encoder for the asymmetric subset of RFC 7517, 7518 and
 // 8037. The key factories own the returned records. Only the public part
 // is ever associated with a PublicKeyObject.
-import { Buffer } from "node:buffer";
 import {
     copyKeyBytes,
+    fillKeyBytes,
+    keyBufferFrom,
+    keyBufferString,
+} from "nona:internal/crypto-key-bytes";
+import {
     ecMaterial,
     ed25519Material,
-    fillKeyBytes,
-    keyBufferString,
     rsaMaterial,
 } from "nona:internal/crypto-key-material";
 
@@ -29,9 +31,13 @@ function component(jwk, name, max) {
         text.length > Math.ceil((max * 4) / 3)
     )
         invalid();
-    const bytes = Buffer.from(text, "base64url");
-    if (bytes.toString("base64url") !== text) invalid();
-    return new Uint8Array(bytes);
+    const bytes = keyBufferFrom(text, "base64url");
+    try {
+        if (keyBufferString(bytes, "base64url") !== text) invalid();
+        return new Uint8Array(bytes);
+    } finally {
+        fillKeyBytes(bytes, 0);
+    }
 }
 function fixedBytes(jwk, name, size) {
     const bytes = component(jwk, name, size);

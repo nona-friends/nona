@@ -33,6 +33,7 @@ const providers = {
     "nona:internal/crypto-jwk": "exportJwk",
     "nona:internal/crypto-field": "nistParameters",
     "nona:internal/crypto-aes": "aesCbc",
+    "nona:internal/crypto-key-bytes": "keyInteger",
     "nona:internal/crypto-key-material": "generateKeyMaterial",
     "nona:internal/crypto-key-rsa": "generateRsa",
     "nona:internal/crypto-key-curves": "ed25519PublicKey",

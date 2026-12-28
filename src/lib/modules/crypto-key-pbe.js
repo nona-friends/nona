@@ -9,7 +9,7 @@ import {
 } from "nona:internal/der";
 import { equalBytes } from "nona:internal/x509-core";
 import { fields, tlv } from "nona:internal/crypto-key-der";
-import { fillKeyBytes, setKeyBytes } from "nona:internal/crypto-key-material";
+import { fillKeyBytes, setKeyBytes } from "nona:internal/crypto-key-bytes";
 import { aesCbc } from "nona:internal/crypto-aes";
 
 const pbes2 = Buffer.from("06092a864886f70d01050d", "hex");

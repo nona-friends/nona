@@ -141,6 +141,7 @@ const reservedProperties = new Set([
 const providersWithPrivateSetup = new Set([
     "nona:internal/crypto-aes",
     "nona:internal/crypto-field",
+    "nona:internal/crypto-key-bytes",
     "nona:internal/crypto-key-der",
     "nona:internal/crypto-key-material",
     "nona:internal/crypto-key-pbe",

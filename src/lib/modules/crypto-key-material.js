@@ -4,6 +4,7 @@
 import { Buffer } from "node:buffer";
 import { equalBytes } from "nona:internal/x509-core";
 import { limbsIsZero, nistParameters } from "nona:internal/crypto-field";
+import { fillKeyBytes, keyBufferFrom } from "nona:internal/crypto-key-bytes";
 import {
     generateRsa,
     rsaDetails,
@@ -15,24 +16,6 @@ import {
     validEcPoint,
     validEd25519Point,
 } from "nona:internal/crypto-key-curves";
-
-// Buffer.from(view) can call the view's valueOf, even if Buffer.from itself
-// was captured. Copy directly into owned storage before encoding a component.
-const alloc = Buffer.alloc;
-export const setKeyBytes = Function.prototype.call.bind(
-    Uint8Array.prototype.set,
-);
-export const fillKeyBytes = Function.prototype.call.bind(
-    Uint8Array.prototype.fill,
-);
-export const keyBufferString = Function.prototype.call.bind(
-    Buffer.prototype.toString,
-);
-export function copyKeyBytes(bytes) {
-    const copy = alloc(bytes.length);
-    setKeyBytes(copy, bytes);
-    return copy;
-}
 
 export function rsaMaterial(n, e, privateKey) {
     const publicKey = { algorithm: "rsa", n, e, details: rsaDetails(n, e) };
@@ -84,11 +67,11 @@ export function ed25519Material(x, d, sha512) {
 // byte-aligned. Reject zero and values >= n without reducing modulo n.
 const compareBytes = Buffer.compare;
 function ecScalar(crv, randomBytes) {
-    const order = Buffer.from(nistParameters(crv).n, "hex");
+    const order = keyBufferFrom(nistParameters(crv).n, "hex");
     for (let tries = 0; tries < 128; tries++) {
         const d = randomBytes(order.length);
         if (!limbsIsZero(d) && compareBytes(d, order) < 0) return d;
-        d.fill(0);
+        fillKeyBytes(d, 0);
     }
     throw new Error("Cannot sample EC private key");
 }

@@ -1,8 +1,11 @@
 // A key input names a single PEM object. The certificate bundle reader
 // intentionally tolerates other objects and surrounding text, so keep its
 // behavior separate from strict key import.
-import { Buffer } from "node:buffer";
-import { keyBufferString } from "nona:internal/crypto-key-material";
+import {
+    fillKeyBytes,
+    keyBufferFrom,
+    keyBufferString,
+} from "nona:internal/crypto-key-bytes";
 import { derError } from "nona:internal/der";
 import { parseCertificate } from "nona:internal/x509-core";
 
@@ -13,9 +16,8 @@ function invalid() {
 export function decodeKeyPem(bytes, requirePrivate) {
     // Latin-1 preserves high bits, but trim() would discard 0xa0.
     for (let i = 0; i < bytes.length; i++) if (bytes[i] > 127) invalid();
-    const text = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.length)
-        .toString("latin1")
-        .trim();
+    const view = keyBufferFrom(bytes.buffer, bytes.byteOffset, bytes.length);
+    const text = keyBufferString(view, "latin1").trim();
     const newline = text.indexOf("\n");
     if (newline < 0) invalid();
     const header = text.slice(0, newline).trimEnd();
@@ -27,14 +29,14 @@ export function decodeKeyPem(bytes, requirePrivate) {
     const body = text
         .slice(newline + 1, -footer.length)
         .replace(/[ \t\r\n]+/g, "");
-    const der = Buffer.from(body, "base64");
+    const der = keyBufferFrom(body, "base64");
     try {
         // Buffer.from alone ignores non-alphabet characters and bad padding.
-        if (!der.length || der.toString("base64") !== body) invalid();
+        if (!der.length || keyBufferString(der, "base64") !== body) invalid();
         return keyContainer(der, label, requirePrivate);
     } catch (error) {
         // The caller can only clear a buffer it received successfully.
-        der.fill(0);
+        fillKeyBytes(der, 0);
         throw error;
     }
 }

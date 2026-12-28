@@ -842,6 +842,8 @@ function rewrap(pem, oldPassphrase, newPassphrase) {
   `key.export()` returns a Buffer for DER and an `ENCRYPTED PRIVATE KEY`
   string for PEM when encrypting a private key.
   Use `aes-128-cbc`, `aes-192-cbc` or `aes-256-cbc` (case insensitive).
+  An `undefined` import passphrase, export cipher or export passphrase
+  counts as omitted. This also applies to generation output options.
   Import reads the cipher from the container. Nona rejects a supplied
   import cipher, passphrases on plain keys, and encryption options for
   public keys, JWK, PKCS#1 and SEC1. Legacy PEM encryption is unsupported.
@@ -933,9 +935,12 @@ See the [secret key](../tests/crypto-keys.test.ts) and
 [DER](../tests/crypto-keys-encoding.test.ts) tests.
 
 **Diagnostic hooks.** When `node:crypto` initializes, it captures the byte
-operations used for [key export](../tests/crypto-keys-encoding.test.ts).
-Later wrappers around `Buffer.from`, `Buffer.alloc` or `Buffer.concat` do
-not receive stored components or intermediate plaintext during export.
+and integer conversions used for [key import, generation and export](../tests/crypto-keys-encoding.test.ts).
+Later wrappers around `Buffer.from`, `Buffer.alloc`, `Buffer.concat`,
+`Buffer.prototype.toString` and `BigInt.prototype.toString` do not receive
+private components or intermediate plaintext. [HMAC and HKDF](../tests/crypto-keys.test.ts)
+use the original `Uint8Array.prototype.set` so later wrappers cannot retain
+or overwrite the secret key's storage.
 The module also binds its private weak map methods so later overrides of
 `WeakMap.prototype.get` and `set` do not see
 [key records or HMAC state](../tests/crypto-keys-jwk.test.ts).

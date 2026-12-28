@@ -280,6 +280,29 @@ console.log('sync', calls);
 `);
 });
 
+test("crypto keys: byte-copy instrumentation cannot retain secret keys through HMAC or HKDF", () => {
+    agree(String.raw`
+// Exercise direct padding, hashing an oversized key and HKDF extraction.
+const inputs = [Buffer.alloc(23, 42), Buffer.alloc(97, 71)];
+const keys = inputs.map(bytes => createSecretKey(bytes));
+const retained = [];
+const set = Uint8Array.prototype.set;
+Uint8Array.prototype.set = function (source, offset) {
+  retained.push(source);
+  return set.call(this, source, offset);
+};
+const macs = keys.map(key => crypto.createHmac('sha256', key).digest('hex'));
+const sync = crypto.hkdfSync('sha256', keys[0], '', '', 33);
+crypto.hkdf('sha256', keys[1], '', '', 33, (err, asyncBytes) => {
+  Uint8Array.prototype.set = set;
+  if (err) throw err;
+  for (const bytes of retained) bytes.fill(0);
+  console.log(retained.length === 0, keys.every((key,i) => key.export().equals(inputs[i])));
+  console.log(macs.join(), Buffer.from(sync).toString('hex'), Buffer.from(asyncBytes).toString('hex'));
+});
+`);
+});
+
 test("crypto keys: callback HKDF snapshots mutable byte ranges before returning", () => {
     agree(String.raw`
 const key = createSecretKey('secret');

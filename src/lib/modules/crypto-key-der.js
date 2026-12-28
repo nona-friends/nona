@@ -11,12 +11,11 @@ import {
     derError,
 } from "nona:internal/der";
 import { equalBytes } from "nona:internal/x509-core";
+import { fillKeyBytes, setKeyBytes } from "nona:internal/crypto-key-bytes";
 import {
     ecMaterial,
     ed25519Material,
-    fillKeyBytes,
     rsaMaterial,
-    setKeyBytes,
 } from "nona:internal/crypto-key-material";
 
 const alloc = Buffer.alloc;

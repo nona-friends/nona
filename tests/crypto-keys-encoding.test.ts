@@ -266,6 +266,29 @@ for (const {password, cipher, der, pem, publicDer} of ${JSON.stringify(inputs)})
     }
 });
 
+const watchKeyConversions = String.raw`
+const observed = [];
+function watch(target, name) {
+  const original = target[name];
+  target[name] = function (...args) {
+    const result = original.apply(this, args);
+    if (name === 'concat') observed.push(...args[0]);
+    else if (name === 'alloc' || name === 'from') observed.push(result);
+    else observed.push(this);
+    return result;
+  };
+  return () => { target[name] = original; };
+}
+const restore = [watch(Buffer, 'from'), watch(Buffer, 'concat'), watch(Buffer, 'alloc'),
+  watch(Buffer.prototype, 'toString'), watch(Buffer.prototype, 'fill'),
+  watch(BigInt.prototype, 'toString'), watch(Uint8Array.prototype, 'reverse')];
+function stopWatching() {
+  for (const undo of restore) undo();
+  // Corrupt retained views before checking the keys again, without logging any bytes.
+  for (const bytes of observed) if (ArrayBuffer.isView(bytes)) bytes.fill(0);
+}
+`;
+
 test("crypto keys: Buffer instrumentation cannot observe or change stored components during export", () => {
     const output = run(String.raw`
 import { createSecretKey } from 'node:crypto';
@@ -276,23 +299,7 @@ const secret = createSecretKey(fixture.d, 'base64url');
 const passphrase = Buffer.from('fixture-only');
 const encrypted = {...pkcs8, cipher: 'aes-256-cbc', passphrase};
 const jwk = {format: 'jwk'};
-const observed = [];
-function watch(target, name) {
-  const original = target[name];
-  target[name] = function (...args) {
-    const result = original.apply(this, args);
-    if (name === 'concat') observed.push(...args[0]);
-    else if (name === 'alloc') observed.push(result);
-    else if (name === 'from') {
-      if (ArrayBuffer.isView(args[0])) observed.push(args[0]);
-      if (args[0] instanceof ArrayBuffer) observed.push(new Uint8Array(args[0]));
-    } else observed.push(this);
-    return result;
-  };
-  return () => { target[name] = original; };
-}
-const restore = [watch(Buffer, 'from'), watch(Buffer, 'concat'), watch(Buffer, 'alloc'),
-  watch(Buffer.prototype, 'toString'), watch(Buffer.prototype, 'fill')];
+${watchKeyConversions}
 const first = key.export(encrypted);
 const second = key.export(encrypted);
 const pem = key.export({...pkcs8, format: 'pem'});
@@ -300,9 +307,7 @@ const privJwk = key.export(jwk);
 const pubJwk = pub.export(jwk);
 const oct = secret.export(jwk);
 const raw = secret.export();
-for (const undo of restore) undo();
-// Overwriting any retained 32-byte views must not affect later exports.
-for (const bytes of observed) if (bytes.length === 32) bytes.fill(0);
+stopWatching();
 raw.fill(0);
 console.log(observed.length, privJwk.d === fixture.d, pubJwk.x === fixture.x, oct.k === fixture.d);
 console.log(key.export(jwk).d === fixture.d, pub.export(jwk).x === fixture.x,
@@ -311,6 +316,72 @@ for (const bytes of [first, second])
   console.log(createPrivateKey({...pkcs8, key: bytes, passphrase}).export(jwk).d === fixture.d);
 `);
     assert.equal(output, "0 true true true\ntrue true true true\ntrue\ntrue\n");
+});
+
+test("crypto keys: Buffer instrumentation cannot observe private components during import", () => {
+    const output = run(
+        String.raw`
+const fixtures = ${JSON.stringify(vectors)};
+const inputs = ${JSON.stringify(encrypted)}.map(({der, password}) => ({
+  ...pkcs8, key: Buffer.from(der, 'base64'),
+  passphrase: typeof password === 'string' ? password : Buffer.from(password),
+}));
+const pem = ${JSON.stringify(ed.export({ type: "pkcs8", format: "pem" }))};
+const jwk = {format: 'jwk'};
+${watchKeyConversions}
+const decrypted = inputs.map(input => createPrivateKey(input));
+const imported = fixtures.map(key => createPrivateKey({...jwk, key}));
+const plain = createPrivateKey(pem);
+stopWatching();
+console.log(observed.length, plain.equals(imported[3]));
+for (const keys of [decrypted, imported])
+  console.log(keys.every((key, i) => key.export(jwk).d === fixtures[i].d));
+`,
+        false,
+    );
+    assert.equal(output, "0 true\ntrue\ntrue\n");
+});
+
+test("crypto keys: Buffer instrumentation cannot observe or change generated private components", () => {
+    const output = run(
+        String.raw`
+import { generateKeyPairSync } from 'node:crypto';
+const passphrase = 'fixture-only';
+const privateKeyEncoding = {...pkcs8, cipher:'aes-256-cbc', passphrase};
+${watchKeyConversions}
+const pairs = [generateKeyPairSync('rsa', {modulusLength:512}),
+  generateKeyPairSync('ec', {namedCurve:'P-256'}), generateKeyPairSync('ed25519')];
+const wrapped = generateKeyPairSync('rsa', {modulusLength:512, privateKeyEncoding});
+stopWatching();
+console.log(observed.length);
+for (const {publicKey, privateKey} of pairs) {
+  const key = privateKey.export(pkcs8);
+  console.log(createPublicKey({...pkcs8, key}).equals(publicKey));
+}
+console.log(createPublicKey({...pkcs8, key:wrapped.privateKey, passphrase}).equals(wrapped.publicKey));
+`,
+        false,
+    );
+    assert.equal(output, "0\ntrue\ntrue\ntrue\ntrue\n");
+});
+
+test("crypto keys: undefined encryption options behave like omitted options in Node", () => {
+    run(String.raw`
+import { generateKeyPairSync } from 'node:crypto';
+const pem = ${JSON.stringify(ed.export({ type: "pkcs8", format: "pem" }))};
+const priv = createPrivateKey({key:pem, passphrase:undefined});
+const pub = createPublicKey({key:pem, passphrase:undefined});
+for (const optional of [{cipher:undefined}, {passphrase:undefined}, {cipher:undefined,passphrase:undefined}]) {
+  const key = priv.export({...pkcs8, ...optional});
+  console.log(priv.export({...pkcs8, format:'pem', ...optional}) === pem,
+    createPrivateKey({...pkcs8, key, passphrase:undefined}).equals(priv),
+    pub.export({...spki, ...optional}).equals(pub.export(spki)));
+}
+const pair = generateKeyPairSync('ed25519', {
+  privateKeyEncoding:{...pkcs8, cipher:undefined, passphrase:undefined},
+});
+console.log(createPublicKey({...pkcs8, key:pair.privateKey}).equals(pair.publicKey));
+`);
 });
 
 test("crypto keys: encrypted PKCS#8 checks passphrase bytes, options and diagnostics", () => {
@@ -628,28 +699,44 @@ for (const pem of ${JSON.stringify([rsa, ec, ed].map((key) => key.export({ type:
 });
 
 test("crypto keys: rejected PEM clears decoded bytes before returning an error", () => {
-    const stdout = run(
-        String.raw`
+    // Install the probe before crypto captures its conversion operations.
+    const { native } = runModulesOnHost(
+        {
+            "probe.mjs": String.raw`
+import { Buffer } from 'node:buffer';
 const from = Buffer.from;
 let decoded;
+export function takeDecoded() {
+  const bytes = decoded;
+  decoded = undefined;
+  return bytes;
+}
 Buffer.from = function (...args) {
   const bytes = from(...args);
   if (args[1] === 'base64') decoded = bytes;
   return bytes;
 };
+`,
+            "main.mjs": String.raw`
+import { takeDecoded } from './probe.mjs';
+import { createPrivateKey } from 'node:crypto';
 for (const [label, body] of [['PRIVATE KEY', 'AQID!'], ['UNKNOWN', 'AQID'], ['PUBLIC KEY', 'AQID']]) {
-  decoded = undefined;
   try {
     createPrivateKey('-----BEGIN ' + label + '-----\n' + body + '\n-----END ' + label + '-----');
     console.log('accepted');
   } catch (error) {
+    const decoded = takeDecoded();
     console.log(error.code, decoded.length, decoded.every(byte => byte === 0));
   }
 }
 `,
-        false,
+        },
+        "main.mjs",
+        { gcStress: false, oracleSource: "" },
     );
-    assert.equal(stdout, "ERR_NONA_DER 3 true\n".repeat(3));
+    assert.equal(native.error, undefined);
+    assert.equal(native.status, 0, native.stderr);
+    assert.equal(native.stdout, "ERR_NONA_DER 3 true\n".repeat(3));
 });
 
 test("crypto keys: reject malformed containers, inconsistent components and unsupported options without leaking inputs", () => {

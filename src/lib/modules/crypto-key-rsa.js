@@ -2,19 +2,18 @@
 // Two-prime checks and generation adapted from Go crypto/internal/fips140/rsa,
 // rsa.go and keygen.go. See THIRD_PARTY_NOTICES.md for license and scope.
 // Both BigInt and the shared Montgomery field are variable time.
-import { Buffer } from "node:buffer";
+import {
+    bigIntString,
+    fillKeyBytes,
+    keyBufferFrom,
+    keyInteger as integer,
+} from "nona:internal/crypto-key-bytes";
 import {
     bytesBitLength,
     limbsCompare,
     limbsIsZero,
     MontgomeryField,
 } from "nona:internal/crypto-field";
-
-function integer(bytes) {
-    // Keep the bytes in the decoder's buffer so it can erase them in place.
-    const view = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-    return BigInt("0x" + view.toString("hex"));
-}
 
 // checkPublicKey, with bounded input sizes enforced by the decoder.
 export function rsaDetails(n, e) {
@@ -53,7 +52,7 @@ export function validRsaPrivateKey(pub, key) {
 
     const diff = p > q ? p - q : q - p;
     const half = Math.floor(modulusLength / 2);
-    return diff.toString(2).length > half - 100 && bytesBitLength(key.d) > half;
+    return bigIntString(diff, 2).length > half - 100 && bytesBitLength(key.d) > half;
 }
 
 function generationError(code, message) {
@@ -124,7 +123,7 @@ function probablyPrime(bytes, bits, randomBytes) {
             const sample = randomBytes(bytes.length);
             sample[0] &= 255 >> (sample.length * 8 - bits);
             const b = field.fromBytes(sample);
-            sample.fill(0);
+            fillKeyBytes(sample, 0);
             if (!b || limbsIsZero(b) || !limbsCompare(b, field.unit, n))
                 continue;
             const base = field.toMont(b);
@@ -143,7 +142,7 @@ function probablyPrime(bytes, bits, randomBytes) {
         }
         throw new Error("Cannot sample RSA primality test bases");
     } finally {
-        odd.fill(0);
+        fillKeyBytes(odd, 0);
     }
 }
 
@@ -173,8 +172,14 @@ function inverse(value, modulus) {
     return x < 0n ? x + modulus : x;
 }
 function magnitude(value) {
-    const hex = value.toString(16);
-    return Buffer.from(hex.length % 2 ? "0" + hex : hex, "hex");
+    const hex = bigIntString(value, 16);
+    const bytes = keyBufferFrom(hex.length % 2 ? "0" + hex : hex, "hex");
+    try {
+        // Public and private records must never share a Buffer allocation.
+        return new Uint8Array(bytes);
+    } finally {
+        fillKeyBytes(bytes, 0);
+    }
 }
 
 // randomPrime, FIPS 186-5 A.1.3. Check coprimality before Miller-Rabin
@@ -194,7 +199,7 @@ function randomPrime(bits, e, primes, randomBytes) {
             if (gcd(candidate - 1n, e) !== 1n) continue;
             if (probablyPrime(bytes, bits, randomBytes)) return candidate;
         } finally {
-            bytes.fill(0);
+            fillKeyBytes(bytes, 0);
         }
     }
     throw new Error("Cannot generate RSA prime");
