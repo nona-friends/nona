@@ -216,6 +216,30 @@ test("reflection replacements in another module expose WebSocket and process bui
     }
 });
 
+test("imported reflection objects and aliased mutators expose the same providers as Node", () => {
+    const { native, oracle, oracleStatus, oracleStderr } = runModulesOnHost(
+        {
+            "patch.mjs": `
+                export const r = Reflect;
+                const {defineProperty: define} = Object;
+                define(Object, 'hasOwn', {value: p => p.getBuiltinModule('path')});
+            `,
+            "main.mjs": `
+                import {r} from './patch.mjs';
+                r.has = g => g.WebSocket;
+                console.log(typeof Reflect.has(globalThis, 'env'));
+                console.log(typeof Object.hasOwn(process, 'pid').join);
+            `,
+        },
+        "main.mjs",
+        { gcStress: false },
+    );
+    assert.equal(oracleStatus, 0, oracleStderr);
+    assert.equal(oracle, "function\nfunction\n");
+    assert.equal(native.status, 0, native.stderr);
+    assert.equal(native.stdout, oracle);
+});
+
 test("WebSocket is discovered through a destructured parameter default in scripts and modules", () => {
     const source = `
         function connect({WebSocket: Client} = globalThis) {
@@ -296,6 +320,8 @@ test("guarded process aliases and builtin getter checks omit networking on both 
         console.log(Object.hasOwn(p, 'pid'), Reflect.has(q, 'env'));
         const get = q?.getBuiltinModule;
         console.log(typeof process.getBuiltinModule === 'function', !!get);
+        if (typeof (globalThis.process ?? {}).getBuiltinModule === 'function')
+            console.log((process || {}).getBuiltinModule('path').sep);
         if (typeof get === 'function') console.log(get?.('path').sep);
         console.log(p.getBuiltinModule && p.getBuiltinModule('path').sep);
     `;

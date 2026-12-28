@@ -43,7 +43,9 @@ leave the builtin inventory and private network providers unselected, even for
 computed keys or keys named `fetch` and `WebSocket`. This also holds for
 guarded operands such as `"env" in (globalThis.process ?? {})` and
 `Object.hasOwn(typeof process !== "undefined" ? process : {}, "env")`.
-Storing the guarded value in a local binding preserves this behavior.
+An inline check such as `typeof (globalThis.process ?? {}).getBuiltinModule`
+also leaves networking out. Storing the guarded value in a local binding
+preserves this behavior.
 For example, after `const p = globalThis.process ?? {}`, both
 `Object.hasOwn(p, "pid")` and `typeof p.getBuiltinModule === "function"`
 leave fetch, WebSocket and the network runtime out of the executable.
@@ -247,7 +249,17 @@ intrinsic `Reflect.has` check selective.
 The compiler tracks writes to the global object, `Object`, `Reflect` and
 `Object.prototype`, including writes through the fourth argument of
 `Reflect.set` and aliases returned by `Object.assign`, `Object.defineProperty`
-and `Object.defineProperties`.
+and `Object.defineProperties`. It follows aliases of these mutators and
+`Reflect.defineProperty`, including destructured bindings. For example,
+after `const {defineProperty: define} = Object`, a call to
+`define(Reflect, "has", descriptor)` affects checks in other modules.
+Static imports and re-exports preserve these identities. If a module
+exports `const r = Reflect`, an importer that writes to `r.has` can change
+`Reflect.has` throughout the graph. Reading `r` or writing to `r.get` alone
+leaves `Reflect.has` checks selective.
+With `import()`, the namespace can reach arbitrary promise callbacks.
+The compiler treats exported intrinsic objects as potentially modified
+and exported mutators as able to modify any of the shared objects.
 It also tracks writes to `.call` through aliases of property-check methods.
 For example, after `const check = Object.prototype.hasOwnProperty`, assigning
 to `check.call` affects `Object.prototype.hasOwnProperty.call` in other modules

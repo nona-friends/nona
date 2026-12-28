@@ -127,11 +127,86 @@ export function builtinModuleRequests(
     );
 }
 
-// Keep bindings and aliases local to the source. Only writes to shared
-// intrinsics and the names each source relies on need to survive discovery.
+// Only intrinsic identities cross module boundaries. Namespace imports
+// refer to the same export table, including through cyclic re-exports.
+type Intrinsic = string | IntrinsicExports;
+interface IntrinsicExports {
+    bindings: Map<string, Set<Intrinsic>>;
+    readers: Set<ModuleRecord>;
+}
+interface IntrinsicLinks {
+    record: ModuleRecord;
+    source(specifier: string): IntrinsicExports | undefined;
+    publish(name: string, values: Iterable<Intrinsic>): void;
+}
+
+function addIntrinsic<K>(
+    table: Map<K, Set<Intrinsic>>,
+    key: K,
+    value: Intrinsic,
+): boolean {
+    let values = table.get(key);
+    if (!values) table.set(key, (values = new Set()));
+    if (values.has(value)) return false;
+    values.add(value);
+    return true;
+}
+
+const objectWrites = ["assign", "defineProperty", "defineProperties"];
+const reflectWrites = ["defineProperty", "set"];
+const mutators = new Set([
+    ...objectWrites.map((key) => "Object." + key),
+    ...reflectWrites.map((key) => "Reflect." + key),
+]);
+
+function invalidateIntrinsic(
+    replaced: Set<string>,
+    owner: string,
+    key?: string,
+) {
+    if (
+        owner === "Object" ||
+        owner === "Reflect" ||
+        owner === "Object.prototype"
+    )
+        replaced.add(key === undefined ? owner : owner + "." + key);
+    // Replacing .call leaves direct invocations intact.
+    if ((key === "call" || key === undefined) && receiverKeyMethods.has(owner))
+        replaced.add(owner + ".call");
+}
+
+function readIntrinsic(
+    values: Set<Intrinsic>,
+    owner: Intrinsic,
+    key: string | undefined,
+    links?: IntrinsicLinks,
+) {
+    if (typeof owner !== "string") {
+        // A re-exported namespace may be read beyond its direct importers.
+        if (links) owner.readers.add(links.record);
+        const bindings =
+            key === undefined
+                ? owner.bindings.values()
+                : [owner.bindings.get(key)];
+        for (const items of bindings)
+            for (const item of items ?? []) values.add(item);
+    } else if (owner === "Object.prototype") {
+        for (const method of receiverKeyMethods)
+            if (key === undefined || key === method) values.add(method);
+    } else if (owner === "Object" || owner === "Reflect") {
+        if (owner === "Object" && key === "prototype")
+            values.add("Object.prototype");
+        const methods = owner === "Object" ? objectWrites : reflectWrites;
+        for (const method of methods)
+            if (key === undefined || key === method)
+                values.add(owner + "." + method);
+    }
+}
+
 function collectBuiltinUsage(
     ast: Pick<A.Program, "body" | "module" | "source">,
     replaced: Set<string>,
+    links?: IntrinsicLinks,
 ) {
     const literals = new Set<string>(),
         requestedGlobals = new Set<string>(),
@@ -518,15 +593,15 @@ function collectBuiltinUsage(
     const reflectionsByTarget = new Map<A.Node, Reflection>();
     const reflectedReads = new Map<A.Call, Reflection>();
     const objectMutators = new Map<A.Call, Reflection>();
+    const callsWithTarget = new Map<A.Call, A.Expression>();
     const recordCall = (call: A.Call) => {
         const { callee } = call,
             [object, argument] = call.arguments;
-        if (
-            callee.kind !== "Member" ||
-            !object ||
-            object.kind === "SpreadElement"
-        )
-            return;
+        if (!object || object.kind === "SpreadElement") return;
+        // A mutator can be invoked through an alias. Resolve its identity
+        // after local bindings settle, without trusting aliases as checks.
+        callsWithTarget.set(call, object);
+        if (callee.kind !== "Member") return;
         const method = text(callee.property);
         if (!method) return;
         if (
@@ -547,12 +622,7 @@ function collectBuiltinUsage(
             reflectedReads.set(call, access);
         // These Object methods return their target. Check the owner at the
         // point of use: Reflect.defineProperty returns a boolean instead.
-        if (
-            method === "defineProperty" ||
-            method === "defineProperties" ||
-            method === "assign"
-        )
-            objectMutators.set(call, access);
+        if (objectWrites.includes(method)) objectMutators.set(call, access);
     };
     const propertyRead = (expression: A.Expression) => {
         if (expression.kind === "Member")
@@ -686,9 +756,20 @@ function collectBuiltinUsage(
         }
         return false;
     };
+    // A guarded receiver has the same possible process values as a local
+    // initialized from that expression. Do not treat the guard as an alias
+    // itself when visiting its operands for escapes.
+    const processReceiver = (expression: A.Expression) => {
+        if (expression.kind !== "Conditional" && expression.kind !== "Binary")
+            return processObject(expression);
+        const pending: A.Expression[] = [expression];
+        while (pending.length)
+            if (processObject(nextValue(pending))) return true;
+        return false;
+    };
     const getterObject = (
         expression: A.Expression,
-        matchesReceiver = processObject,
+        matchesReceiver = processReceiver,
     ): boolean => {
         if (expression.kind === "OptionalChain")
             expression = stepsOf(expression).at(-1)!;
@@ -814,7 +895,7 @@ function collectBuiltinUsage(
                 selectReflectedKey(args[0]);
             }
         }
-        if (processObject(object) && key !== undefined && ioNames.has(key))
+        if (key !== undefined && ioNames.has(key) && processReceiver(object))
             requireRuntimePrelude("stream");
     };
     // Return the expression that can pass this object on to its consumer.
@@ -858,61 +939,96 @@ function collectBuiltinUsage(
         key === undefined || key === "getBuiltinModule" || key === "default";
     // Track aliases for writes only. A call through an arbitrary alias
     // still has to be treated as an escape.
-    const objectAliases = aliases("Object"),
-        reflectAliases = aliases("Reflect"),
-        prototypeAliases = aliases();
-    const intrinsicOwners = [
-        ["Object", objectAliases],
-        ["Reflect", reflectAliases],
-        ["Object.prototype", prototypeAliases],
-    ] as const;
-    // The .call invocation can be in another module. Track the shared
-    // function separately so a write to .call leaves direct invocations intact.
-    const receiverAliases = new Map<string, typeof objectAliases>();
-    for (const key of receiverKeyMethods)
-        receiverAliases.set(key, aliases(key));
-    const refersTo = (
-        value: A.Expression,
-        names: typeof objectAliases,
-        receiverMethod?: string,
-    ): boolean => {
-        // A write can reach either possible value of a guarded alias.
-        // Walk left-associated fallback chains without growing the stack.
-        while (value.kind === "Binary") {
-            if (value.operator === "&&" || value.operator === ",")
-                value = value.right;
-            else if (value.operator === "||" || value.operator === "??") {
-                if (refersTo(value.right, names, receiverMethod)) return true;
-                value = value.left;
-            } else return false;
+    const intrinsicAliases = new Map<A.Identifier | string, Set<Intrinsic>>();
+    for (const name of ["Object", "Reflect", ...receiverKeyMethods])
+        addIntrinsic(intrinsicAliases, name, name);
+    if (links)
+        for (const statement of ast.body) {
+            if (statement.kind !== "Import") continue;
+            const source = links.source(statement.source);
+            if (!source) continue;
+            for (const specifier of statement.specifiers) {
+                const { local, imported, kind } = specifier;
+                if (kind === "namespace")
+                    addIntrinsic(intrinsicAliases, local, source);
+                else
+                    for (const value of source.bindings.get(
+                        imported ?? "default",
+                    ) ?? [])
+                        addIntrinsic(intrinsicAliases, local, value);
+            }
         }
-        if (value.kind === "Conditional")
-            return (
-                refersTo(value.consequent, names, receiverMethod) ||
-                refersTo(value.alternate, names, receiverMethod)
-            );
-        if (value.kind === "OptionalChain") value = stepsOf(value).at(-1)!;
-        const id = aliasIdentifier(value);
-        if (id) return names.has(id);
-        if (value.kind === "Call") {
-            const mutation = objectMutators.get(value);
-            if (mutation && refersTo(mutation.owner, objectAliases))
-                return refersTo(mutation.object, names, receiverMethod);
+    const resolveIntrinsics = (
+        expression: A.Expression,
+        readValues: (input: A.Expression) => ReadonlySet<Intrinsic>,
+    ) => {
+        const values = new Set<Intrinsic>(),
+            pending = [expression];
+        while (pending.length) {
+            let value = nextValue(pending);
+            if (value.kind === "Binary" && value.operator === ",") {
+                pending.push(value.right);
+                continue;
+            }
+            if (value.kind === "OptionalChain") value = stepsOf(value).at(-1)!;
+            const id = aliasIdentifier(value);
+            if (id) {
+                const binding = bindingOf(id) ?? id.name;
+                for (const item of intrinsicAliases.get(binding) ?? [])
+                    values.add(item);
+                continue;
+            }
+            if (value.kind === "Call") {
+                // Only Object's mutators return the target. In particular
+                // Reflect.defineProperty returns a boolean.
+                const target = callsWithTarget.get(value);
+                if (target) {
+                    const callees = readValues(value.callee);
+                    if (
+                        objectWrites.some((key) => callees.has("Object." + key))
+                    )
+                        for (const item of readValues(target)) values.add(item);
+                }
+            }
+            const read = propertyRead(value);
+            if (!read) continue;
+            const { object, key } = read;
+            if (globalObject(object)) {
+                if (key === "__proto__") values.add("Object.prototype");
+                if (key === undefined) {
+                    for (const method of receiverKeyMethods) values.add(method);
+                } else
+                    for (const item of intrinsicAliases.get(key) ?? [])
+                        values.add(item);
+            }
+            for (const owner of readValues(object))
+                readIntrinsic(values, owner, key, links);
         }
-        const read = propertyRead(value);
-        if (!read) return false;
-        const { object, key } = read;
-        if (names.hasGlobal(key) && globalObject(object)) return true;
-        if (receiverMethod)
-            return (
-                (key === undefined || key === receiverMethod) &&
-                (refersTo(object, prototypeAliases) || globalObject(object))
-            );
-        if (names !== prototypeAliases) return false;
-        return (
-            (key === "prototype" && refersTo(object, objectAliases)) ||
-            (key === "__proto__" && globalObject(object))
-        );
+        return values;
+    };
+    // Resolve callees and receivers bottom up, without recursively walking
+    // long member/call chains. New bindings can change these results on the
+    // next pass, even for references earlier in the file.
+    const resolved = new Map<A.Expression, Set<Intrinsic>>();
+    const none = new Set<Intrinsic>();
+    const intrinsicValues = (expression: A.Expression) => {
+        const pending = [expression];
+        const readValues = (input: A.Expression) => {
+            const known = resolved.get(input);
+            if (known) return known;
+            pending.push(input);
+            return none;
+        };
+        while (pending.length) {
+            const node = pending.at(-1)!;
+            if (!resolved.has(node)) {
+                const values = resolveIntrinsics(node, readValues);
+                if (pending.at(-1) !== node) continue;
+                resolved.set(node, values);
+            }
+            pending.pop();
+        }
+        return resolved.get(expression)!;
     };
     const patternRead = (
         object: A.Expression,
@@ -951,23 +1067,20 @@ function collectBuiltinUsage(
                 localValues.add(init);
                 if (requireAliases.add(id)) changed = true;
             }
-            for (const [, names] of intrinsicOwners)
-                if (refersTo(init, names) && names.add(id)) changed = true;
-            for (const [method, names] of receiverAliases)
-                if (refersTo(init, names, method) && names.add(id))
+            for (const value of intrinsicValues(init)) {
+                const binding = bindingOf(id);
+                if (addIntrinsic(intrinsicAliases, binding ?? id.name, value))
                     changed = true;
+                const copy = binding && parameterCopies.get(binding);
+                if (copy) addIntrinsic(intrinsicAliases, copy, value);
+            }
         }
         const isProcess = processObject(init),
             isGlobal = globalObject(init),
             isDescriptor = globalDescriptor(init);
         if (!isProcess && !isGlobal && !isDescriptor) {
-            // Destructuring Object.prototype can also alias a property-check
-            // method, without exposing process or the global object.
-            if (
-                id.kind === "ObjectPattern" &&
-                (refersTo(init, prototypeAliases) ||
-                    refersTo(init, objectAliases))
-            )
+            // A destructured method has the same identity as a member read.
+            if (id.kind === "ObjectPattern" && intrinsicValues(init).size)
                 for (const { key, value } of id.properties)
                     trackTarget(value.id, patternRead(init, key));
             return;
@@ -1009,6 +1122,7 @@ function collectBuiltinUsage(
     };
     while (changed) {
         changed = false;
+        resolved.clear();
         walk(ast.body, (node) => {
             const target = defaultTargets.get(node);
             if (target) trackTarget(target, node as A.Expression);
@@ -1027,6 +1141,39 @@ function collectBuiltinUsage(
             }
         });
     }
+    // Export live bindings only after all of their local aliases are known.
+    if (links)
+        for (const statement of ast.body) {
+            if (statement.kind !== "Export") continue;
+            if (statement.defaultExpression)
+                links.publish(
+                    "default",
+                    intrinsicValues(statement.defaultExpression),
+                );
+            if (statement.declaration?.kind === "Var")
+                for (const { id } of statement.declaration.declarations)
+                    for (const binding of boundNames(id))
+                        links.publish(binding.name, intrinsicValues(binding));
+            const source =
+                statement.source !== undefined
+                    ? links.source(statement.source)
+                    : undefined;
+            for (const { local, localId, exported } of statement.specifiers ??
+                [])
+                links.publish(
+                    exported,
+                    localId
+                        ? intrinsicValues(localId)
+                        : (source?.bindings.get(local) ?? []),
+                );
+            if (source && statement.star) {
+                if (statement.namespace !== undefined)
+                    links.publish(statement.namespace, [source]);
+                else
+                    for (const [name, values] of source.bindings)
+                        if (name !== "default") links.publish(name, values);
+            }
+        }
     // A write in any reachable user source can precede a call. Invalidate
     // only the affected intrinsic, or its owner for an unresolved key.
     const invalidateProperty = (object: A.Expression, key?: string) => {
@@ -1038,13 +1185,9 @@ function collectBuiltinUsage(
             if (key && (key === "__proto__" || receiverKeyMethods.has(key)))
                 replaced.add(key);
         }
-        for (const [owner, names] of intrinsicOwners)
-            if (refersTo(object, names))
-                replaced.add(key === undefined ? owner : owner + "." + key);
-        if (key === "call" || key === undefined)
-            for (const [method, names] of receiverAliases)
-                if (refersTo(object, names, method))
-                    replaced.add(method + ".call");
+        for (const owner of intrinsicValues(object))
+            if (typeof owner === "string")
+                invalidateIntrinsic(replaced, owner, key);
     };
     const invalidateTarget = (target: A.BindingPattern) => {
         if (target.kind === "Identifier") {
@@ -1061,22 +1204,29 @@ function collectBuiltinUsage(
             if (target.rest) invalidateTarget(target.rest);
         }
     };
-    for (const access of reflectionsByTarget.values()) {
-        const { call, owner, method, object, key } = access;
-        if (method === "set" && refersTo(owner, reflectAliases)) {
+    for (const [call, object] of callsWithTarget) {
+        const methods = intrinsicValues(call.callee);
+        if (!methods.size) continue;
+        const argument = call.arguments[1];
+        const key =
+            argument && argument.kind !== "SpreadElement"
+                ? text(argument)
+                : undefined;
+        if (methods.has("Reflect.set")) {
             invalidateProperty(object, key);
             // Reflect.set can create the property on its explicit receiver.
             const receiver = call.arguments[3];
             if (receiver && receiver.kind !== "SpreadElement")
                 invalidateProperty(receiver, key);
-        } else if (
-            method === "defineProperty" &&
-            (refersTo(owner, objectAliases) || refersTo(owner, reflectAliases))
+        }
+        if (
+            methods.has("Object.defineProperty") ||
+            methods.has("Reflect.defineProperty")
         )
             invalidateProperty(object, key);
-        else if (
-            (method === "assign" || method === "defineProperties") &&
-            refersTo(owner, objectAliases)
+        if (
+            methods.has("Object.assign") ||
+            methods.has("Object.defineProperties")
         ) {
             for (const source of call.arguments.slice(1)) {
                 if (source.kind !== "ObjectLiteral") invalidateProperty(object);
@@ -1161,6 +1311,23 @@ function collectBuiltinUsage(
         if (parent?.kind === "Call" && (parent as A.Call).callee === value)
             return parent as A.Call;
     };
+    // For (process ?? fallback).key, selectMember handles the getter,
+    // dynamic keys and calls. A namespace default can forward the process
+    // object itself, so keep that escape conservative.
+    const guardedProcessMember = (node: A.Node, value: A.Node) => {
+        let consumer = parents.get(value);
+        if (consumer?.kind === "OptionalChain")
+            consumer = stepsOf(consumer as A.OptionalChain)[0];
+        if (consumer?.kind !== "Member") return false;
+        const { object, property } = consumer as A.Member;
+        return (
+            object === value &&
+            !(
+                processNamespace(node as A.Expression) &&
+                text(property) === "default"
+            )
+        );
+    };
     const selectGetter = (value: A.Node, call?: A.Call) => {
         lookup = true;
         if (!call) {
@@ -1198,13 +1365,13 @@ function collectBuiltinUsage(
             selectGetter(value, call);
         else if (
             key === undefined &&
-            (processObject(member.object) || globalObject(member.object))
+            (processReceiver(member.object) || globalObject(member.object))
         ) {
             // A scalar global read or constructor call cannot use the process object.
             // Keep inventory selection for escaping values and nested API lookups.
             const scalarGlobal =
                 globalObject(member.object) &&
-                !processObject(member.object) &&
+                !processReceiver(member.object) &&
                 (parent?.kind === "Unary" ||
                     (parent?.kind === "New" &&
                         (parent as A.New).callee === value));
@@ -1244,6 +1411,7 @@ function collectBuiltinUsage(
         if (isProcess || isGlobal || isDescriptor || isRequire) {
             // Simple local aliases are tracked; other object escapes may invoke the API
             // through unknown parameters, returned objects or aggregate contents.
+            const value = escapingValue(node, isGlobal);
             const receiver =
                 (isRequire &&
                     parent?.kind === "Call" &&
@@ -1254,9 +1422,15 @@ function collectBuiltinUsage(
                         text((parent as A.Member).property) !== undefined)) ||
                 (parent?.kind === "OptionalChain" &&
                     (parent as A.OptionalChain).base === node &&
-                    !isDescriptor);
+                    !isDescriptor) ||
+                (isProcess &&
+                    !isGlobal &&
+                    !isDescriptor &&
+                    !isRequire &&
+                    value &&
+                    value !== node &&
+                    guardedProcessMember(node, value));
             const local = localValues.has(node);
-            const value = escapingValue(node, isGlobal);
             const access = value && reflectionsByTarget.get(value);
             const reflected =
                 access &&
@@ -1332,6 +1506,63 @@ function collectBuiltinUsage(
             requestedGlobals.add(path);
         }
     return { literals, requestedGlobals, intrinsics, lookup, computed };
+}
+
+// Keep lexical bindings local. A new exported identity only requires another
+// pass over modules that already read the affected export table. Each table
+// can gain only known intrinsics and graph namespaces, even in a cycle.
+function collectGraphBuiltinUsage(
+    users: ModuleRecord[],
+    replaced: Set<string>,
+    scriptTargets: Iterable<number>,
+) {
+    const tables = new Map<number, IntrinsicExports>();
+    for (const record of users)
+        tables.set(record.index, { bindings: new Map(), readers: new Set() });
+    const plans = new Map<
+        ModuleRecord,
+        ReturnType<typeof collectBuiltinUsage>
+    >();
+    const pending = new Set([...users].reverse());
+    for (const record of pending) {
+        pending.delete(record);
+        const table = tables.get(record.index)!;
+        const usage = collectBuiltinUsage(record.ast, replaced, {
+            record,
+            source(specifier) {
+                const source = tables.get(record.requests.get(specifier)!);
+                source?.readers.add(record);
+                return source;
+            },
+            publish(name, values) {
+                for (const value of values)
+                    if (addIntrinsic(table.bindings, name, value))
+                        for (const reader of table.readers) pending.add(reader);
+            },
+        });
+        plans.set(record, usage);
+    }
+    // An import() namespace escapes through a promise. Its consumers need
+    // not have local import bindings, so any exposed owner may be written
+    // and an exposed mutator may be applied to any of the shared objects.
+    const escaped = new Set<IntrinsicExports>();
+    const expose = (index: number) => {
+        const table = tables.get(index);
+        if (table) escaped.add(table);
+    };
+    for (const index of scriptTargets) expose(index);
+    for (const record of users) record.dynamicRequests.forEach(expose);
+    for (const table of escaped)
+        for (const values of table.bindings.values())
+            for (const value of values) {
+                if (typeof value !== "string") escaped.add(value);
+                else if (mutators.has(value)) {
+                    replaced.add("Object");
+                    replaced.add("Reflect");
+                    replaced.add("globalThis");
+                } else invalidateIntrinsic(replaced, value);
+            }
+    return plans;
 }
 
 function selectBuiltinModules(
@@ -1614,16 +1845,20 @@ export function loadModuleGraph(
     // scripts and cycles. Trusted providers neither invalidate intrinsics
     // nor recursively request the inventory through their own exports.
     const replaced = new Set<string>();
-    const plans = records
-        .filter((record) => !record.builtinAliases)
-        .map((record) => ({
-            record,
-            usage: collectBuiltinUsage(record.ast, replaced),
-        }));
+    const users = records.filter((record) => !record.builtinAliases);
+    const plans = collectGraphBuiltinUsage(
+        users,
+        replaced,
+        scriptTargets.values(),
+    );
     const script =
         options.script && collectBuiltinUsage(options.script, replaced);
-    for (const { record, usage } of plans)
-        for (const specifier of selectBuiltinModules(usage, replaced, host))
+    for (const record of users)
+        for (const specifier of selectBuiltinModules(
+            plans.get(record)!,
+            replaced,
+            host,
+        ))
             request(specifier, record);
     if (script && options.script) {
         for (const specifier of selectBuiltinModules(script, replaced, host))
