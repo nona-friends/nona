@@ -114,13 +114,28 @@ function walk(
     }
 }
 
-/** Plan only user AST requests; provider exports must not recursively select inventory. */
+/** Standalone discovery uses the same rules as a graph with one user source. */
 export function builtinModuleRequests(
     ast: Pick<A.Program, "body" | "module" | "source">,
     host: ModuleHost,
 ): string[] {
+    const replaced = new Set<string>();
+    return selectBuiltinModules(
+        collectBuiltinUsage(ast, replaced),
+        replaced,
+        host,
+    );
+}
+
+// Keep bindings and aliases local to the source. Only writes to shared
+// intrinsics and the names each source relies on need to survive discovery.
+function collectBuiltinUsage(
+    ast: Pick<A.Program, "body" | "module" | "source">,
+    replaced: Set<string>,
+) {
     const literals = new Set<string>(),
-        requestedGlobals = new Set<string>();
+        requestedGlobals = new Set<string>(),
+        intrinsics = new Set<string>();
     let computed = false,
         dynamicGlobalKey = false,
         lookup = false;
@@ -129,7 +144,6 @@ export function builtinModuleRequests(
     const parents = new Map<A.Node, A.Node | undefined>();
     walk(ast.body, (node, parent) => parents.set(node, parent));
     const bindingIds = new Set<A.Identifier>();
-    const replaced = new Set<string>();
     // Defaults are expressions. Pair each one with its binding pattern even
     // though the AST stores function parameters and defaults separately.
     const defaultTargets = new Map<A.Node, A.BindingPattern>();
@@ -781,12 +795,13 @@ export function builtinModuleRequests(
     };
     // A global receiver can have an own override or inherit a replacement
     // from Object.prototype. Either can inspect arbitrary properties of this.
-    const intactGlobalMethod = (key: string) =>
-        !replaced.has("globalThis") &&
-        !replaced.has("__proto__") &&
-        !replaced.has(key) &&
-        !replaced.has("Object.prototype") &&
-        !replaced.has("Object.prototype." + key);
+    const useGlobalMethod = (key: string) => {
+        intrinsics.add("globalThis");
+        intrinsics.add("__proto__");
+        intrinsics.add(key);
+        intrinsics.add("Object.prototype");
+        intrinsics.add("Object.prototype." + key);
+    };
     const selectProperty = (
         object: A.Expression,
         key: string | undefined,
@@ -795,8 +810,8 @@ export function builtinModuleRequests(
         if (globalObject(object)) {
             selectGlobal(key);
             if (args && key && receiverKeyMethods.has(key)) {
-                if (intactGlobalMethod(key)) selectReflectedKey(args[0]);
-                else computed = true;
+                useGlobalMethod(key);
+                selectReflectedKey(args[0]);
             }
         }
         if (processObject(object) && key !== undefined && ioNames.has(key))
@@ -851,15 +866,11 @@ export function builtinModuleRequests(
         ["Reflect", reflectAliases],
         ["Object.prototype", prototypeAliases],
     ] as const;
-    // Track the shared function object only for methods invoked via .call.
-    // A write to that function's .call leaves direct invocations intact.
+    // The .call invocation can be in another module. Track the shared
+    // function separately so a write to .call leaves direct invocations intact.
     const receiverAliases = new Map<string, typeof objectAliases>();
-    for (const { method, owner } of reflectionsByTarget.values()) {
-        if (method !== "call" || owner.kind !== "Member") continue;
-        const key = text(owner.property);
-        if (key && receiverKeyMethods.has(key) && !receiverAliases.has(key))
-            receiverAliases.set(key, aliases(key));
-    }
+    for (const key of receiverKeyMethods)
+        receiverAliases.set(key, aliases(key));
     const refersTo = (
         value: A.Expression,
         names: typeof objectAliases,
@@ -954,7 +965,6 @@ export function builtinModuleRequests(
             // method, without exposing process or the global object.
             if (
                 id.kind === "ObjectPattern" &&
-                receiverAliases.size &&
                 (refersTo(init, prototypeAliases) ||
                     refersTo(init, objectAliases))
             )
@@ -1017,10 +1027,8 @@ export function builtinModuleRequests(
             }
         });
     }
-    // A write anywhere in this source can precede a call in a function
-    // body. Invalidate only the affected intrinsic, or its entire receiver
-    // for a computed write whose key we cannot resolve.
-    const replacedReceiverCalls = new Set<string>();
+    // A write in any reachable user source can precede a call. Invalidate
+    // only the affected intrinsic, or its owner for an unresolved key.
     const invalidateProperty = (object: A.Expression, key?: string) => {
         if (globalObject(object)) {
             if (key === undefined || key === "globalThis")
@@ -1036,7 +1044,7 @@ export function builtinModuleRequests(
         if (key === "call" || key === undefined)
             for (const [method, names] of receiverAliases)
                 if (refersTo(object, names, method))
-                    replacedReceiverCalls.add(method);
+                    replaced.add(method + ".call");
     };
     const invalidateTarget = (target: A.BindingPattern) => {
         if (target.kind === "Identifier") {
@@ -1092,24 +1100,15 @@ export function builtinModuleRequests(
             if (left.kind !== "Var") invalidateTarget(left);
         }
     }
-    const intrinsicReference = (owner: A.Expression, method: string) => {
-        const name = globalName(owner);
-        if (
-            !name ||
-            (owner.kind === "Member" && replaced.has("globalThis")) ||
-            replaced.has(name) ||
-            replaced.has(name + "." + method)
-        )
-            return undefined;
-        return name;
+    const useIntrinsic = (
+        owner: A.Expression,
+        name: string,
+        method: string,
+    ) => {
+        if (owner.kind === "Member") intrinsics.add("globalThis");
+        intrinsics.add(name);
+        intrinsics.add(name + "." + method);
     };
-    // A user-defined method with the same name can use an arbitrary property
-    // of its receiver when passed globalThis via .call().
-    const objectPrototype = (object: A.Expression, method: string) =>
-        object.kind === "Member" &&
-        intrinsicReference(object.object, "prototype") === "Object" &&
-        !replaced.has("Object.prototype." + method) &&
-        text(object.property) === "prototype";
     const reflectedAccess = (
         { call, owner, method }: Reflection,
         isGlobal: boolean,
@@ -1119,30 +1118,32 @@ export function builtinModuleRequests(
         // process existence check returns a boolean even for an unknown key.
         if (method === "call" && owner.kind === "Member") {
             const receiverMethod = text(owner.property) ?? "",
-                prototype = objectPrototype(owner.object, receiverMethod),
+                receiver = owner.object,
                 check =
                     receiverMethod === "hasOwnProperty" ||
                     receiverMethod === "propertyIsEnumerable";
-            if (
-                replacedReceiverCalls.has(receiverMethod) ||
-                (guarded && !check)
-            )
+            if (!receiverKeyMethods.has(receiverMethod) || (guarded && !check))
                 return false;
-            if (!isGlobal) return prototype && check;
             if (
-                !receiverKeyMethods.has(receiverMethod) ||
-                (!prototype &&
-                    (!globalObject(owner.object) ||
-                        !intactGlobalMethod(receiverMethod)))
-            )
-                return false;
+                receiver.kind === "Member" &&
+                text(receiver.property) === "prototype" &&
+                globalName(receiver.object) === "Object"
+            ) {
+                useIntrinsic(receiver.object, "Object", "prototype");
+                intrinsics.add("Object.prototype." + receiverMethod);
+            } else if (isGlobal && globalObject(receiver))
+                useGlobalMethod(receiverMethod);
+            else return false;
+            intrinsics.add(receiverMethod + ".call");
+            if (!isGlobal) return check;
         } else {
-            const name = intrinsicReference(owner, method);
+            const name = globalName(owner);
             if (
                 !(name === "Reflect" && reflectKeyMethods.has(method)) &&
                 !(name === "Object" && objectKeyMethods.has(method))
             )
                 return false;
+            useIntrinsic(owner, name, method);
             // Only existence checks return a boolean without exposing the
             // target or a property read through the logical expression.
             const check = method === "has" || method === "hasOwn";
@@ -1330,6 +1331,19 @@ export function builtinModuleRequests(
                 continue;
             requestedGlobals.add(path);
         }
+    return { literals, requestedGlobals, intrinsics, lookup, computed };
+}
+
+function selectBuiltinModules(
+    usage: ReturnType<typeof collectBuiltinUsage>,
+    replaced: ReadonlySet<string>,
+    host: ModuleHost,
+): string[] {
+    const { literals, requestedGlobals, intrinsics, lookup } = usage;
+    // A replaced method can inspect arbitrary globals or invoke the builtin
+    // getter on its argument, even when the original key was a literal.
+    const computed =
+        usage.computed || [...intrinsics].some((key) => replaced.has(key));
     if (lookup || computed) requireRuntimePrelude("process");
     const candidates = host.builtinCandidates?.(true) ?? [],
         globals = host.builtinGlobalCandidates?.() ?? [];
@@ -1478,19 +1492,57 @@ export function moduleRequests(ast: Pick<A.Program, "body">): {
 }
 
 /**
- * Load the module graph reachable from the entry through static imports and
- * string-literal dynamic imports and planned builtin lookups. A missing static dependency is a compile error;
- * a missing dynamic one rejects at run time.
+ * Load static and dynamic imports before finalizing builtin lookups. A missing
+ * static dependency is a compile error; a missing dynamic one rejects at run time.
  */
 export function loadModuleGraph(
     entryPath: string,
     entrySource: string | null,
     host: ModuleHost,
     scriptRequests: string[] = [],
-    options: { deferBuiltinUsage?: boolean } = {},
+    options: {
+        deferBuiltinUsage?: boolean;
+        /** Also plan this script's builtins and record its resolved scriptRequests. */
+        script?: A.Program;
+    } = {},
 ): ModuleRecord[] {
     const records: ModuleRecord[] = [],
-        byPath = new Map<string, ModuleRecord>();
+        byPath = new Map<string, ModuleRecord>(),
+        scriptTargets = new Map<string, number>();
+    const request = (
+        specifier: string,
+        record?: ModuleRecord,
+        isStatic = false,
+    ) => {
+        const path = record?.path ?? entryPath;
+        const resolved = host.resolve(specifier, path);
+        if (resolved === undefined) {
+            if (isStatic) fail(`Cannot resolve module '${specifier}'`, path);
+            return;
+        }
+        let target = byPath.get(resolved);
+        if (!target) {
+            const text = host.read(resolved);
+            if (text === undefined) {
+                if (isStatic)
+                    fail(
+                        `Cannot read module '${specifier}' (${resolved})`,
+                        path,
+                    );
+                return;
+            }
+            target = load(resolved, text, !isStatic);
+        }
+        if (!record) {
+            scriptTargets.set(specifier, target.index);
+            return;
+        }
+        record.requests.set(specifier, target.index);
+        const indices = isStatic
+            ? record.staticRequests
+            : record.dynamicRequests;
+        if (!indices.includes(target.index)) indices.push(target.index);
+    };
     const load = (
         path: string,
         source: string,
@@ -1546,49 +1598,37 @@ export function loadModuleGraph(
         records.push(record);
         byPath.set(path, record);
         const requests = moduleRequests(ast);
-        const dynamics = [
+        for (const specifier of requests.static)
+            request(specifier, record, true);
+        const dynamics = new Set([
             ...requests.dynamic,
             ...(requests.computed ? (host.candidates?.(path) ?? []) : []),
-            ...(builtinAliases ? [] : builtinModuleRequests(ast, host)),
-        ].filter((s, i, all) => all.indexOf(s) === i);
-        for (const [specifier, isStatic] of [
-            ...requests.static.map((s) => [s, true] as const),
-            ...dynamics.map((s) => [s, false] as const),
-        ]) {
-            const resolved = host.resolve(specifier, path);
-            if (resolved === undefined) {
-                if (isStatic)
-                    fail(`Cannot resolve module '${specifier}'`, path);
-                continue;
-            }
-            let target = byPath.get(resolved);
-            if (!target) {
-                const text = host.read(resolved);
-                if (text === undefined) {
-                    if (isStatic)
-                        fail(
-                            `Cannot read module '${specifier}' (${resolved})`,
-                            path,
-                        );
-                    continue;
-                }
-                target = load(resolved, text, !isStatic);
-            }
-            record.requests.set(specifier, target.index);
-            if (isStatic && !record.staticRequests.includes(target.index))
-                record.staticRequests.push(target.index);
-            if (!isStatic && !record.dynamicRequests.includes(target.index))
-                record.dynamicRequests.push(target.index);
-        }
+        ]);
+        for (const specifier of dynamics) request(specifier, record);
         return record;
     };
     if (entrySource !== null) load(entryPath, entrySource);
-    // Supplemental targets for a classic script or module harness stay lazy.
-    for (const specifier of scriptRequests) {
-        const resolved = host.resolve(specifier, entryPath);
-        if (resolved === undefined || byPath.has(resolved)) continue;
-        const text = host.read(resolved);
-        if (text !== undefined) load(resolved, text, true);
+    for (const specifier of scriptRequests) request(specifier);
+
+    // Every reachable user source shares the same intrinsics, including
+    // scripts and cycles. Trusted providers neither invalidate intrinsics
+    // nor recursively request the inventory through their own exports.
+    const replaced = new Set<string>();
+    const plans = records
+        .filter((record) => !record.builtinAliases)
+        .map((record) => ({
+            record,
+            usage: collectBuiltinUsage(record.ast, replaced),
+        }));
+    const script =
+        options.script && collectBuiltinUsage(options.script, replaced);
+    for (const { record, usage } of plans)
+        for (const specifier of selectBuiltinModules(usage, replaced, host))
+            request(specifier, record);
+    if (script && options.script) {
+        for (const specifier of selectBuiltinModules(script, replaced, host))
+            request(specifier);
+        options.script.scriptRequests = [...scriptTargets];
     }
     return records;
 }

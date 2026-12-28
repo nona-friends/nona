@@ -12,6 +12,7 @@ import {
     type Target,
 } from "../src/compiler.js";
 import { runOracle } from "./helpers/oracle.js";
+import { runModulesOnHost } from "./helpers/host.js";
 
 // The compiler links the RegExp engine, its Unicode property tables and the
 // normalization tables only when the program's sources can reach them (#62).
@@ -185,6 +186,33 @@ test("replaced property checks retain WebSocket and process builtins", () => {
         const expected = runOracle(source).stdout;
         assert.equal(expected, "function\n");
         assert.equal(run(source), expected, source);
+    }
+});
+
+test("reflection replacements in another module expose WebSocket and process builtins like Node", () => {
+    for (const [patch, expression] of [
+        ["Reflect.has = g => g.WebSocket", "Reflect.has(globalThis, 'env')"],
+        [
+            "Reflect.has = p => p.getBuiltinModule('path')",
+            "Reflect.has(process, 'pid').join",
+        ],
+        [
+            "const check = Object.prototype.hasOwnProperty; check.call = g => g.WebSocket",
+            "Object.prototype.hasOwnProperty.call(globalThis, 'env')",
+        ],
+    ] as const) {
+        const { native, oracle, oracleStatus, oracleStderr } = runModulesOnHost(
+            {
+                "patch.mjs": patch,
+                "main.mjs": `import './patch.mjs'; console.log(typeof ${expression});`,
+            },
+            "main.mjs",
+            { gcStress: false },
+        );
+        assert.equal(oracleStatus, 0, oracleStderr);
+        assert.equal(oracle, "function\n", patch);
+        assert.equal(native.status, 0, native.stderr);
+        assert.equal(native.stdout, oracle, patch);
     }
 });
 

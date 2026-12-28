@@ -232,15 +232,26 @@ The compiler tracks the process object returned by CommonJS `require` and
 by loaders made with `createRequire`. The generated table alone does not
 expose the object to user code. Checking
 `Object.hasOwn(require("node:process"), "env")` leaves networking out.
-If the source replaces a global binding or a property-check method, the
-compiler keeps the builtin inventory and both networking providers. A
-replacement can read arbitrary globals or call `process.getBuiltinModule`.
-The compiler checks for writes on the global object and `Object.prototype`,
-through the fourth argument of `Reflect.set` and through aliases returned by
-`Object.assign`, `Object.defineProperty` and `Object.defineProperties`.
+
+The compiler checks for replacements across the entry script, any script
+prelude and all reachable user modules, including dynamic import targets
+and cycles. It excludes trusted builtin sources. A call that relies on a
+replaced global binding or property-check method keeps the builtin inventory
+and both networking providers. For example,
+if `patch.mjs` assigns `Reflect.has = g => g.WebSocket`, then
+`Reflect.has(globalThis, "env")` in its importer can read the constructor.
+A replacement that receives `process` can call `process.getBuiltinModule`.
+Writing to `Reflect.get` or to a locally shadowed `Reflect` leaves the
+intrinsic `Reflect.has` check selective.
+
+The compiler tracks writes to the global object, `Object`, `Reflect` and
+`Object.prototype`, including writes through the fourth argument of
+`Reflect.set` and aliases returned by `Object.assign`, `Object.defineProperty`
+and `Object.defineProperties`.
 It also tracks writes to `.call` through aliases of property-check methods.
 For example, after `const check = Object.prototype.hasOwnProperty`, assigning
-to `check.call` affects `Object.prototype.hasOwnProperty.call`. The module
+to `check.call` affects `Object.prototype.hasOwnProperty.call` in other modules
+but leaves direct calls to `globalThis.hasOwnProperty` intact. The module
 loader captures its own property check before user code runs so these writes
 cannot redirect lookups of lazy globals or builtins.
 

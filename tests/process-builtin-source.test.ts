@@ -12,7 +12,12 @@ import {
     nodeModuleHost,
 } from "../src/compiler.js";
 import { factorySuffix } from "../src/frontend/commonjs.js";
-import { builtinModuleRequests } from "../src/frontend/modules.js";
+import {
+    builtinModuleRequests,
+    loadModuleGraph,
+    resolveRelative,
+} from "../src/frontend/modules.js";
+import { collectBuiltinPruning } from "../src/frontend/builtin-pruning.js";
 import {
     builtinSpecifiers,
     withBuiltinModules,
@@ -338,6 +343,149 @@ test("WebSocket is discovered through a global alias exported by another module"
         assert.ok(ir.scripts!.includes("nona:internal/websocket-wire"), target);
     }
 });
+test("reflection writes across module cycles retain WebSocket and process builtins in either traversal order", () => {
+    for (const target of ["win32-x64", "linux-x64"] as const) {
+        const graph = (patch: string, check: string, entry = "/main.mjs") => {
+            const files = new Map([
+                ["/main.mjs", `import './patch.mjs'; ${check}`],
+                ["/patch.mjs", `import './main.mjs'; ${patch}`],
+            ]);
+            return loadModuleGraph(
+                entry,
+                files.get(entry)!,
+                withBuiltinModules(
+                    {
+                        resolve: resolveRelative,
+                        read: (path) => files.get(path),
+                    },
+                    target,
+                ),
+            );
+        };
+        for (const [patch, check] of [
+            [
+                "Reflect.has = g => g.WebSocket",
+                "Reflect.has(globalThis, 'env')",
+            ],
+            [
+                "const r = Reflect; r.has = p => p.getBuiltinModule('path')",
+                "Reflect.has(process, 'pid')",
+            ],
+            [
+                "const {hasOwnProperty: check} = Object.prototype; check.call = g => g.WebSocket",
+                "Object.prototype.hasOwnProperty.call(globalThis, 'env')",
+            ],
+            [
+                "Reflect.set({}, 'hasOwn', g => g.WebSocket, Object)",
+                "globalThis.Object.hasOwn(globalThis, 'env')",
+            ],
+            [
+                "Object.prototype.hasOwnProperty = function() { return this.WebSocket; }",
+                "globalThis.hasOwnProperty('Math')",
+            ],
+            [
+                "globalThis.Reflect = {has: g => g.WebSocket}",
+                "Reflect.has(globalThis, 'env')",
+            ],
+        ] as const)
+            for (const entry of ["/main.mjs", "/patch.mjs"]) {
+                const records = graph(patch, check, entry);
+                const main = records.find((r) => r.path === "/main.mjs")!;
+                assert.deepEqual(records[0]!.staticRequests, [1]);
+                assert.deepEqual(records[1]!.staticRequests, [0]);
+                for (const path of ["node:path", ...networkProviders]) {
+                    const index = main.requests.get(path);
+                    assert.ok(
+                        index !== undefined,
+                        [target, entry, patch, path].join(" "),
+                    );
+                    assert.equal(records[index]!.path, path);
+                    assert.ok(main.dynamicRequests.includes(index));
+                }
+                assert.ok(
+                    records.some(
+                        (r) => r.path === "nona:internal/websocket-wire",
+                    ),
+                );
+            }
+        // A fresh graph must still trust the untouched methods. Replacing
+        // .call affects neither a direct invocation nor a different method.
+        const records = graph(
+            `Reflect.get = custom;
+             Object.keys = custom;
+             Object.prototype.hasOwnProperty.call = custom;
+             function local(Reflect, Object, globalThis) {
+                 Reflect.has = Object.hasOwn = globalThis.hasOwnProperty = custom;
+                 Object.prototype.propertyIsEnumerable.call = custom;
+             }`,
+            `Reflect.has(globalThis, 'env');
+             Object.hasOwn(process, 'pid');
+             globalThis.hasOwnProperty('Math');
+             Object.prototype.propertyIsEnumerable.call(process, 'pid')`,
+        );
+        assert.deepEqual(
+            records.map((r) => r.path),
+            ["/main.mjs", "/patch.mjs"],
+        );
+    }
+});
+
+test("trusted builtin sources cannot invalidate WebSocket discovery in user modules", () => {
+    const host = withBuiltinModules(emptyHost, "linux-x64");
+    const records = loadModuleGraph(
+        "/main.mjs",
+        `import "node:path"; Reflect.has(globalThis, "env");`,
+        {
+            ...host,
+            read: (path) =>
+                path === "node:path"
+                    ? "Reflect.has = g => g.WebSocket; use(process);"
+                    : host.read(path),
+        },
+        [],
+        { deferBuiltinUsage: true },
+    );
+    assert.deepEqual(
+        records.map((r) => r.path),
+        ["/main.mjs", "node:path"],
+    );
+    assert.ok(records[1]!.deferredUsage);
+});
+
+test("WebSocket discovery shares reflection writes with dynamic imports and script preludes", () => {
+    const patch = "Reflect.has = p => p.getBuiltinModule('path');";
+    const check = "Reflect.has(process, 'pid')";
+    const host = {
+        resolve: resolveRelative,
+        read: (path: string) =>
+            path.endsWith("/patch.mjs") ? patch : undefined,
+    };
+    const { result, pruning } = collectBuiltinPruning(() =>
+        compileToIR(
+            `import('./patch.mjs').then(() => ${check})`,
+            "main.js",
+            host,
+            "linux-x64",
+        ),
+    );
+    assert.ok(result.scripts!.includes("nona:internal/websocket"));
+    assert.ok(pruning.find((record) => record.path === "node:path")?.full);
+    for (const [main, prelude] of [
+        [patch, `function read() { return ${check}; }`],
+        [check, patch],
+    ] as const) {
+        const ir = compileModuleToIR(
+            main,
+            "main.mjs",
+            host,
+            prelude,
+            "win32-x64",
+        );
+        assert.ok(ir.scripts!.includes("node:path"));
+        assert.ok(ir.scripts!.includes("nona:internal/websocket"));
+    }
+});
+
 test("dynamic functions and indirect eval isolate WebSocket from module bindings", () => {
     for (const target of ["win32-x64", "linux-x64"] as const)
         for (const [expression, usesGlobal] of [
