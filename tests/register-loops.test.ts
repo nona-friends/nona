@@ -64,6 +64,21 @@ console.log(JSON.stringify({ iterations, elapsedMs, check }));`;
     }
 });
 
+test("782: guarded scalar inputs remove per-iteration arithmetic and comparison tag checks", () => {
+    const loop = registerCopy(
+        "function relax(a,n,d,v){for(let j=n;j>=d;j--){const x=a[j-d]+v;if(x>a[j])a[j]=x}}",
+    );
+    // The conditional store can still need a boxed source when locals are
+    // pinned. The two comparisons and arithmetic precede that branch.
+    const decision = loop.search(/\bja .*\.block\.\d+\.r\n/);
+    assert.ok(decision > 0);
+    const hot = loop.slice(0, decision);
+    assert.match(hot, /ucomisd [\s\S]*subsd [\s\S]*addsd [\s\S]*ucomisd /);
+    assert.equal(hot.match(/movsd xmm0, \[r11\+rax\*8\]/g)?.length, 2);
+    assert.doesNotMatch(hot, /cmp rax, 3\n|\$ropeCheck\$/);
+    assert.doesNotMatch(loop, /\$generic\$|\$branchSlow\$|ymm\d/);
+});
+
 test("782: word loads, exact products and low-word stores stay in GPRs", () => {
     for (const factor of [3, 11]) {
         const name = "words" + factor;

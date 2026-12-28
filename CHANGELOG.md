@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Reuse checked bounds and affine inputs in typed-array loops and test
+  invariant arithmetic operands once on entry. This removes repeated
+  Number tag checks from eligible scalar updates while retaining the
+  original loop for failed checks
+  ([#782](https://github.com/nona-friends/nona/issues/782)).
+
 - Append finite floating-point JSON values directly into UTF-16, UTF-8 and
   Latin-1 output storage, including segmented builders, without managed
   temporary number strings. Preserve integer fast paths and non-finite `null`

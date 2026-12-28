@@ -232,6 +232,8 @@ interface Plan {
     receivers: Source[];
     /** Slots and bindings that must hold primitives on entry. */
     primitives: Source[];
+    /** Invariant slots combined directly with an element load. */
+    scalarInputs: Set<number>;
     unchecked: Set<Operation>;
     renamed: number[];
 }
@@ -552,7 +554,14 @@ function analyzeLoop(
             parent.set(id, parent.has(id) ? null : block);
     // Element accesses and length reads; the operands that must be primitives.
     const unchecked = new Set<Operation>(),
-        needed = new Set<number>();
+        needed = new Set<number>(),
+        scalarInputs = new Set<number>();
+    const considerScalar = (slot: number, other: number) => {
+        if (defs.has(slot)) return;
+        const writes = defs.get(other);
+        if (writes?.length === 1 && elementGet(writes[0]!) && !live(other))
+            scalarInputs.add(slot);
+    };
     for (const block of loop) {
         let checked = checkedIn.get(block.id)!;
         const facts = new Map<number, AffineIndex>();
@@ -625,6 +634,10 @@ function analyzeLoop(
             } else if (op.kind === "binary" && coercing.has(op.operator)) {
                 needed.add(op.left);
                 needed.add(op.right);
+                if (!op.numeric && ["+", "-", "*", "/"].includes(op.operator)) {
+                    considerScalar(op.left, op.right);
+                    considerScalar(op.right, op.left);
+                }
             } else if (op.kind === "unary" && unaryCoercing.has(op.operator))
                 needed.add(op.argument);
             if ("dest" in op) {
@@ -748,6 +761,7 @@ function analyzeLoop(
         extended,
         receivers: ordered,
         primitives,
+        scalarInputs,
         unchecked,
         renamed,
     };
@@ -912,12 +926,18 @@ function version(fn: FunctionIR, plan: Plan): FunctionIR {
         plan.lengthBound ? receivers[0]! : materialize(plan.bound!),
         ...receivers,
     ];
+    // The guard tests start and explicit bound tags. For a length bound,
+    // argument 2 is the view itself. Only record dynamic descriptor inputs
+    // where emitRanges actually checks the Number tag.
+    const typedNumberArguments = plan.lengthBound ? [1] : [1, 2];
     if (plan.extended) {
         const constant = (constant: number) => materialize({ constant });
-        args.push(
-            constant(Math.abs(plan.delta)),
-            plan.subtractSlot ?? constant(plan.boundOffset),
-        );
+        const invariant = (slot: number | undefined, fallback = 0) => {
+            if (slot !== undefined) typedNumberArguments.push(args.length);
+            args.push(slot ?? constant(fallback));
+        };
+        args.push(constant(Math.abs(plan.delta)));
+        invariant(plan.subtractSlot, plan.boundOffset);
         for (const x of plan.accesses) {
             const receiver = plan.receivers.findIndex(
                 (r) => sourceKey(r) === x.receiver,
@@ -926,16 +946,14 @@ function version(fn: FunctionIR, plan: Plan): FunctionIR {
                 receivers[receiver]!,
                 constant(x.strideSlot !== undefined ? 0x7fffffff : x.slope),
                 constant(x.offset),
-                x.invariant ?? constant(0),
-                constant(x.factor),
-                constant(Number(x.write)),
             );
-            if (wide)
-                args.push(
-                    x.second ?? constant(0),
-                    constant(x.sign ?? 0),
-                    x.strideSlot ?? constant(0),
-                );
+            invariant(x.invariant);
+            args.push(constant(x.factor), constant(Number(x.write)));
+            if (wide) {
+                invariant(x.second);
+                args.push(constant(x.sign ?? 0));
+                invariant(x.strideSlot);
+            }
         }
     }
     args.push(...plan.primitives.map(materialize));
@@ -945,6 +963,7 @@ function version(fn: FunctionIR, plan: Plan): FunctionIR {
         dest: passed,
         target: "rt.typedLoopGuard",
         arguments: args,
+        typedNumberArguments,
     });
     // Only the successful guard proves both inputs are invariant
     // primitive Numbers. Leave repeated coercions in the fallback.
@@ -970,10 +989,31 @@ function version(fn: FunctionIR, plan: Plan): FunctionIR {
             no: plan.header,
         },
     };
-    const entry = (id: number) => (id === plan.header ? guard : id);
+    // A primitive can still concatenate, coerce or throw. Test each other
+    // invariant scalar once, without conversion, before the view guard.
+    // Both failures enter the unchanged header before any iteration runs.
+    const admission = [guardBlock];
+    const checked = new Set(typedNumberArguments.map((i) => args[i]!));
+    for (const argument of plan.scalarInputs) {
+        if (checked.has(argument)) continue;
+        const dest = slotCount++;
+        admission.unshift({
+            id: nextBlock++,
+            operations: [
+                { kind: "unary", operator: "typeofIs:number", argument, dest },
+            ],
+            terminator: {
+                kind: "branch",
+                condition: dest,
+                yes: admission[0]!.id,
+                no: plan.header,
+            },
+        });
+    }
+    const entry = (id: number) => (id === plan.header ? admission[0]!.id : id);
     const blocks: BlockIR[] = [];
     for (const block of fn.blocks) {
-        if (block.id === plan.header) blocks.push(guardBlock, ...clones);
+        if (block.id === plan.header) blocks.push(...admission, ...clones);
         blocks.push(
             plan.original.has(block.id)
                 ? block

@@ -320,7 +320,15 @@ export type Operation =
           yes: number;
           no: number;
       }
-    | { kind: "call"; dest: number; target: string; arguments: number[] };
+    | {
+          kind: "call";
+          dest: number;
+          target: string;
+          arguments: number[];
+          /** Argument positions checked as Numbers on rt.typedLoopGuard's true edge.
+           * Positions survive slot renaming when the call is inlined. */
+          typedNumberArguments?: number[];
+      };
 export type Terminator =
     | { kind: "throw"; value: number }
     | { kind: "jump"; target: number }

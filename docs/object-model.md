@@ -347,28 +347,26 @@ takes a loop when
   Calls, other property accesses, `in`, `instanceof`, allocation, `yield` /
   `await` and exception handlers inside the loop disqualify it.
 
-Every entry edge of such a loop goes through a guard block that calls
-`rt.typedLoopGuard` (`src/runtime/typed-loop-guard.ts`). It passes when every
-receiver is a typed array over a fixed-length, attached, non-shared
-`ArrayBuffer` whose `length` is the intrinsic getter (no own `length`, no
-shadowing accessor), the start of `i` is an integer Number >= 0, the bound is
-a Number (not NaN) no greater than every receiver's length, and the operands
-of the loop's conversions (and the stored values) are primitives, so no
-`valueOf` can run. Then control enters a copy of the loop whose element
-accesses are marked `unchecked` and whose `length` reads `typedLength`: the code
-generator reads and writes the element without receiver, attachment or range
-tests and reads `length` from the view. Element types other than `Float64`
-still branch to the out-of-line path, and non-Number stored values and BigInt
-and clamped elements still call the stub there, out of the loop body. When the
-guard fails the original loop runs unchanged. Temporaries that live only in
-the loop get fresh slots in the copy; all other slots are shared, so liveness
-and the stack maps need nothing special.
+The [scalar input tests](architecture.md#guarded-scalar-arithmetic-and-selection-782),
+when present, precede `rt.typedLoopGuard` (`src/runtime/typed-loop-guard.ts`).
+For this direct ascending case, the guard requires a nonnegative integral
+start and a Number bound no greater than every receiver's length. Each
+receiver must be a Number typed array with the intrinsic `length` getter
+and a fixed view over an attached, fixed-length, non-shared `ArrayBuffer`.
+The operands of conversions and stored values must be primitives, so no
+`valueOf` can run. Failure of any check enters the original loop.
 
-Limitations: only `<` with an increasing induction variable, only keys equal
-to `i` (not `i + 1`), at most eight loops per function and 16 guard
-arguments; a loop that calls any function, even one that cannot touch a
-buffer, keeps the per-access checks of the inline path. Prelude code and
-generators are not versioned.
+The checked copy marks element accesses `unchecked` and length reads
+`typedLength`. The code generator skips receiver, attachment and range
+tests and reads `length` from the view. Individual sites still handle
+element formats and store conversions. Temporaries local to the loop get
+fresh slots in the copy. Both versions share all other slots and use
+ordinary liveness analysis and stack maps.
+
+The [affine loop rules](architecture.md#affine-typed-array-loops-782)
+extend this case to other steps, directions and keys. A loop that calls
+a function keeps the per-access checks of the inline path. Prelude code
+and generators are not versioned.
 
 ## Development aids
 

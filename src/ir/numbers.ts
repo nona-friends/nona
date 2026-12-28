@@ -223,9 +223,10 @@ export function numberStates(fn: FunctionIR): (Set<number> | null)[] {
     const guards = fn.blocks.map(numberGuard);
     return solveForwardMust(fn, stepNumbers, (i, target, state) => {
         const guard = guards[i];
-        return guard?.target !== target || state.has(guard.slot)
+        return guard?.target !== target ||
+            guard.slots.every((n) => state.has(n))
             ? state
-            : new Set([...state, guard.slot]);
+            : new Set([...state, ...guard.slots]);
     });
 }
 
@@ -279,14 +280,15 @@ export function markNumericOperations(fn: FunctionIR): FunctionIR {
 }
 
 /**
- * A successful typed loop guard proves its starting counter is a Number.
+ * A successful typed loop guard proves the Number inputs recorded by
+ * versioning. The remaining primitive checks alone do not rule out strings.
  * A branch on `typeof x === 'number'` (or `!==`) proves the same for x
  * when x has not changed since the test.
  * (When both targets are the same block, nothing is known there.)
  */
 function numberGuard(
     block: BlockIR,
-): { slot: number; target: number } | undefined {
+): { slots: number[]; target: number } | undefined {
     const t = block.terminator;
     if (t.kind !== "branch" || t.yes === t.no) return undefined;
     const ops = block.operations;
@@ -296,9 +298,10 @@ function numberGuard(
         last.target === "rt.typedLoopGuard" &&
         last.dest === t.condition
     ) {
-        const start = last.arguments[1];
-        if (start !== undefined && start !== last.dest)
-            return { slot: start, target: t.yes };
+        const slots = (last.typedNumberArguments ?? [1])
+            .map((i) => last.arguments[i])
+            .filter((n): n is number => n !== undefined && n !== last.dest);
+        return { slots, target: t.yes };
     }
     for (let i = ops.length - 1; i >= 0; i--) {
         const op = ops[i]!;
@@ -317,7 +320,7 @@ function numberGuard(
         )
             return undefined;
         return {
-            slot: op.argument,
+            slots: [op.argument],
             target: op.operator === "typeofIs:number" ? t.yes : t.no,
         };
     }

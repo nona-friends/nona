@@ -465,7 +465,17 @@ The compiler inspects the normalized loop body. A compound assignment
 reduced to a single block and a comparison that can become a packed
 selection retain the ordinary span check and AVX2 dispatch.
 
-The successful guard edge proves the starting counter is a Number.
+When building the call to `rt.typedLoopGuard`, versioning records the
+argument positions whose Number tags the runtime checks in
+`typedNumberArguments`. These include the starting counter, an explicit
+bound, a dynamic subtrahend and the invariant inputs of affine descriptors
+(including the second base and dynamic stride). For a length bound,
+argument 2 holds the receiver and supplies no Number fact. Positions
+survive slot renaming during inlining. [Number inference](#numeric-ir-guarantee)
+reads the current argument slots only on the successful branch and drops
+facts on redefinition or a join with an unproved path. This proves no
+integer range. The direct bound can still be fractional.
+
 The analysis follows a local ToNumeric, decrement and copy back to the
 tested counter just as it does for increment. It still rejects a second
 update after the same test. The fallback keeps the original conversions
@@ -538,6 +548,18 @@ assembly, guard decisions, allocation counts and Node results under GC
 stress. [Encoding tests](../tests/simd.test.ts) cover both architectures.
 
 ### Guarded scalar arithmetic and selection (#782)
+
+An invariant slot used directly with a typed element load in `+`, `-`,
+`*` or `/` can get a noncoercing `typeof` test once per loop entry.
+The compiler looks for a single element definition with no incoming value
+and skips the extra test for inputs already checked by the view guard.
+The ordinary primitive check alone permits strings and BigInts.
+If the scalar test fails, control enters the original loop before the first
+iteration. On success the view guard still checks bounds and aliases.
+For example, in the [descending update probe](../tests/register-loops.test.ts)
+the checked bound makes `j >= d` and `j - d` numeric. Checking the addend
+also lets `a[j - d] + v` feed an ordered comparison directly. The store
+stays conditional and each access still uses the view's actual byte offset.
 
 After the view and alias guard succeeds, the register planner may add an
 entry check for invariant views read by a loop with bitwise operations.
