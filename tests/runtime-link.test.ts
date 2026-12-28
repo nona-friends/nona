@@ -370,6 +370,17 @@ test("guarded process and global reads omit network globals on both x64 targets"
         assertNoNetwork("guard.js", source, target);
 });
 
+test("Boolean checks on process and global objects omit networking on both x64 targets", () => {
+    const source = `
+        if (Boolean(globalThis.process)) console.log(process.pid);
+        const p = process, g = globalThis;
+        console.log(Boolean(globalThis), Boolean?.(p), globalThis.Boolean?.(g));
+        console.log(Boolean(p ?? {}), Boolean(g && process));
+    `;
+    for (const target of ["win32-x64", "linux-x64"] as const)
+        assertNoNetwork("boolean.js", source, target);
+});
+
 test("guarded process aliases and builtin getter checks omit networking on both x64 targets", () => {
     const source = `
         const p = globalThis.process ?? {};

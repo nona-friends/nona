@@ -317,6 +317,17 @@ test("WebSocket validation matches Node 26 before any HTTP work", () => {
     assert.equal(b.timers.size, 0);
 });
 
+test("WebSocket query-only URLs include the root path in the public URL and upgrade", () => {
+    const b = boundary();
+    for (const scheme of ["ws", "wss"]) {
+        const input = scheme + "://localhost?token=abc";
+        const { ws, request } = b.start(undefined, input);
+        assert.equal(ws.url, new URL(input).href);
+        assert.equal(request.url, new URL(input.replace("ws", "http")).href);
+        ws.close();
+    }
+});
+
 test("protocol iteration reads and calls the iterator method once with its receiver", () => {
     const b = boundary();
     for (const options of [false, true]) {

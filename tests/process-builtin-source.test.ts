@@ -489,10 +489,19 @@ test("imported helpers can replace reflection checks to read WebSocket through t
         const check = "console.log(typeof Reflect.has(globalThis, 'env'))";
         for (const call of [
             "install(Reflect)",
+            "install(...[Reflect])",
+            "install?.(...[Reflect])",
+            "const args = [Reflect]; install(...args)",
             "install.call(null, Reflect)",
+            "install.call(...[null, Reflect])",
+            "const args = [null, Reflect]; install.call(...args)",
             "install.apply(null, [Reflect])",
+            "install.apply(...[null, [...[Reflect]]])",
             "const args = [Reflect]; install.apply(null, args)",
             "Reflect.apply(install, null, [Reflect])",
+            "Reflect.apply(...[install, null, [Reflect]])",
+            "const args = [install, null, [Reflect]]; Reflect.apply(...args)",
+            "const forward = r => install(...[r]); forward(Reflect)",
         ])
             assert.ok(
                 graph(
@@ -531,6 +540,22 @@ test("imported helpers can replace reflection checks to read WebSocket through t
             ["export function install(r) { r.has = custom }", "install({})"],
             [
                 "export function install(r) { r.has = custom }",
+                "install(...[{}, Reflect])",
+            ],
+            [
+                "export function install(r) { r.has = custom }",
+                "const rest = [Reflect]; install({}, ...rest)",
+            ],
+            [
+                "export function install(r) { r.has = custom }",
+                "install.call(...[Reflect, {}])",
+            ],
+            [
+                "export function install(r) { r.has = custom }",
+                "install.apply(null, [...[, Reflect]])",
+            ],
+            [
+                "export function install(r) { r.has = custom }",
                 "install.call(Reflect, {})",
             ],
             [
@@ -550,6 +575,46 @@ test("imported helpers can replace reflection checks to read WebSocket through t
                 graph(patch, call + "; " + check).map((r) => r.path),
                 ["/main.mjs", "/patch.mjs"],
                 target + " " + call,
+            );
+    }
+});
+
+test("forwarded intrinsic writes in imported helpers invalidate only the affected reflection checks", () => {
+    for (const target of ["win32-x64", "linux-x64"] as const) {
+        const graph = (write: string) =>
+            loadModuleGraph(
+                "/main.mjs",
+                `import {install} from './patch.mjs';
+                 install(Reflect); console.log(typeof Reflect.has(globalThis, 'env'))`,
+                withBuiltinModules(
+                    {
+                        resolve: resolveRelative,
+                        read: () => `export function install(r) { ${write} }`,
+                    },
+                    target,
+                ),
+            );
+        for (const write of [
+            "Object.defineProperty.call(null, r, 'has', {value: g => g.WebSocket})",
+            "Object.assign.apply(null, [r, {has: g => g.WebSocket}])",
+            "Object.assign.call(null, r, {}).has = g => g.WebSocket",
+            "Reflect.apply(Reflect.set, null, [{}, 'has', g => g.WebSocket, r])",
+            "const assign = Object.assign; assign(...[r, {has: g => g.WebSocket}])",
+            "const args = [r, {has: g => g.WebSocket}]; Object.assign.apply(null, args)",
+        ])
+            assert.ok(
+                graph(write)[0]!.requests.has("nona:internal/websocket"),
+                target + " " + write,
+            );
+        for (const write of [
+            "Object.defineProperty.call(null, r, 'get', {value: custom})",
+            "Object.assign.apply(null, [r, {get: custom}])",
+            "Object.assign.call(r, {}, {has: custom})",
+        ])
+            assert.deepEqual(
+                graph(write).map((r) => r.path),
+                ["/main.mjs", "/patch.mjs"],
+                target + " " + write,
             );
     }
 });
@@ -1614,6 +1679,10 @@ test("escaped builtin getters and computed calls still request the full target i
         const host = withBuiltinModules(emptyHost, target);
         for (const source of [
             "use(process.getBuiltinModule)",
+            "function check(Boolean) { Boolean(globalThis.process) }",
+            "function check(globalThis) { globalThis.Boolean?.(process) }",
+            "Boolean = use; Boolean(globalThis)",
+            "globalThis.Boolean = use; Boolean(globalThis.process)",
             "function check(Boolean) { Boolean(process.getBuiltinModule) }",
             "function check(globalThis) { globalThis.Boolean?.(process.getBuiltinModule) }",
             "function check(Boolean) { Boolean?.(process.getBuiltinModule) }",

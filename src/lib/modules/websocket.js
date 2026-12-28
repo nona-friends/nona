@@ -34,6 +34,7 @@ function parseURL(input) {
         throw new DOMException("expected a ws: or wss: url", "SyntaxError");
     // URL.hash hides an explicitly empty fragment.
     if (url.href.includes("#")) throw new DOMException("hash", "SyntaxError");
+    if (url.pathname === "") url.pathname = "/";
     return url;
 }
 

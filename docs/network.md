@@ -54,8 +54,10 @@ still requests only `node:path`.
 This also applies to [statically re-exported getters](process.md#process-api).
 For example, `if (globalThis.Boolean?.(get)) get("path")` leaves networking
 out when `get` is the imported getter and `Boolean` is the original global.
-A shadowed or replaced `Boolean` can call the getter with any module name,
-so the compiler includes the inventory and both networking providers.
+The same rule applies to `Boolean(globalThis.process)` and `Boolean(globalThis)`.
+A shadowed or replaced `Boolean` can inspect the object or call the getter
+with any module name, so the compiler includes the inventory and both
+networking providers.
 If a branch can supply the global object, the key still selects its provider.
 For example, `const p = flag ? process : globalThis` followed by
 `Reflect.has(p, "WebSocket")` selects WebSocket alone.
@@ -261,19 +263,22 @@ after `const {defineProperty: define} = Object`, a call to
 Static imports and re-exports preserve these identities. If a module
 exports `const r = Reflect`, an importer that writes to `r.has` can change
 `Reflect.has` throughout the graph. Reading `r` or writing to `r.get` alone
-leaves `Reflect.has` checks selective.
+leaves `Reflect.has` checks selective. The compiler also tracks writes
+through `.call`, `.apply` and `Reflect.apply`. For example,
+`Object.assign.apply(null, [r, {has: custom}])` replaces the same check
+as `Object.assign(r, {has: custom})`.
 
 The compiler also follows arguments into statically resolved helper
 functions, including imported declarations, arrows, aliases and optional
 calls. Given `export function install(r) { r.has = g => g.WebSocket; }`,
-each of `install(Reflect)`, `install.call(null, Reflect)` and
+each of `install(Reflect)`, `install(...[Reflect])`, `install.call(null, Reflect)` and
 `install.apply(null, [Reflect])` can change what
 `Reflect.has(globalThis, "env")` returns. This holds when another helper
 forwards the argument, even across a module cycle. Calling `install({})`
 alone leaves the check selective. The analysis combines possible values
-for each parameter across calls. It matches array elements by position
-for `apply` and assumes an opaque argument list can supply any shared
-reflection object or mutator.
+for each parameter across calls. It matches array literals by position
+for spreads and `apply`. An opaque argument list can supply any shared
+reflection object or mutator from the first unknown position onward.
 
 The compiler follows helper exports through `await import("./patch.mjs")`
 and the first parameter of an import promise's `.then()` callback.
@@ -305,8 +310,9 @@ The linker supplies the provider and wire codec as private module records.
 
 - Use an absolute `ws:` or `wss:` URL as a string or `URL` object. The
   constructor normalizes `http:` to `ws:` and `https:` to `wss:` and rejects
-  fragments. `url` exposes the normalized URL. URL credentials are stripped
-  from the upgrade request.
+  fragments. Both `url` and the upgrade request use `/` for an empty path,
+  so `ws://localhost?token=abc` becomes `ws://localhost/?token=abc`.
+  The client strips URL credentials from the upgrade request.
 - A subprotocol offer can be a string, an iterable of protocol names or the
   `protocols` field of an options object. The constructor reads an iterable's
   `Symbol.iterator` method once and throws `TypeError` if it is not callable.

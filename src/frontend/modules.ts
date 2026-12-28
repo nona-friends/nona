@@ -194,6 +194,49 @@ const unknownArguments = new Set<Intrinsic>([
     ...mutators,
 ]);
 
+// Keep array holes as positional arguments. After an opaque spread, any
+// remaining parameter can receive a shared intrinsic, even past the last
+// syntactic argument.
+interface Invocation {
+    callee: A.Expression;
+    args: (A.Expression | null)[];
+    opaque: boolean;
+}
+
+function normalizeInvocation(
+    callee: A.Expression,
+    list: (A.Argument | null)[] | undefined,
+): Invocation {
+    if (!list) return { callee, args: [], opaque: true };
+    if (list.every((item) => item?.kind !== "SpreadElement"))
+        return { callee, args: list, opaque: false };
+    const args: (A.Expression | null)[] = [];
+    const pending = list.slice().reverse();
+    while (pending.length) {
+        const item = pending.pop() ?? null;
+        if (item?.kind !== "SpreadElement") args.push(item);
+        else if (item.argument.kind === "ArrayLiteral") {
+            const { elements } = item.argument;
+            for (let i = elements.length - 1; i >= 0; i--)
+                pending.push(elements[i]!);
+        } else return { callee, args, opaque: true };
+    }
+    return { callee, args, opaque: false };
+}
+
+// null denotes a hole or missing argument, undefined an unknown value.
+function argumentAt(site: Invocation, index: number) {
+    if (site.opaque && index >= site.args.length) return undefined;
+    return site.args[index] ?? null;
+}
+
+function invalidateUnknownMutation(replaced: Set<string>) {
+    replaced.add("Object");
+    replaced.add("Reflect");
+    replaced.add("globalThis");
+    replaced.add("Boolean");
+}
+
 function invalidateIntrinsic(
     replaced: Set<string>,
     owner: string,
@@ -634,15 +677,45 @@ function collectBuiltinUsage(
     const reflectionsByTarget = new Map<A.Node, Reflection>();
     const reflectedReads = new Map<A.Call, Reflection>();
     const objectMutators = new Map<A.Call, Reflection>();
-    const callsWithTarget = new Map<A.Call, A.Expression>();
+    const calls = new Map<A.Call, Invocation[]>();
     const booleanChecks = new Map<A.Node, A.Expression>();
     const recordCall = (call: A.Call) => {
-        const { callee } = call,
-            [object, argument] = call.arguments;
+        if (!call.arguments.length) return;
+        // Keep the direct call (the method itself may be a user helper)
+        // and decode forwarding once for parameter, return and write analysis.
+        const { callee } = call;
+        const direct = normalizeInvocation(callee, call.arguments);
+        const sites = [direct];
+        calls.set(call, sites);
+        if (callee.kind === "Member") {
+            const method = text(callee.property);
+            const { args, opaque } = direct;
+            if (method === "call")
+                sites.push({
+                    callee: callee.object,
+                    args: args.slice(1),
+                    opaque,
+                });
+            else if (method === "apply") {
+                const reflect = globalName(callee.object) === "Reflect";
+                const fn = reflect ? argumentAt(direct, 0) : callee.object;
+                const list = argumentAt(direct, reflect ? 2 : 1);
+                // Reflect.apply(...args) may hide the mutator itself.
+                if (fn === undefined) invalidateUnknownMutation(replaced);
+                else if (fn && list !== null)
+                    sites.push(
+                        normalizeInvocation(
+                            fn,
+                            list?.kind === "ArrayLiteral"
+                                ? list.elements
+                                : undefined,
+                        ),
+                    );
+            }
+        }
+        // Trust only direct arguments for reflection and scalar checks.
+        const [object, argument] = call.arguments;
         if (!object || object.kind === "SpreadElement") return;
-        // A mutator can be invoked through an alias. Resolve its identity
-        // after local bindings settle, without trusting aliases as checks.
-        callsWithTarget.set(call, object);
         const check =
             callee.kind === "OptionalChain" ? stepsOf(callee).at(-1)! : callee;
         if (globalName(check) === "Boolean") booleanChecks.set(object, check);
@@ -983,6 +1056,14 @@ function collectBuiltinUsage(
             (parent && "test" in parent && parent.test === value)
         )
             return;
+        // The original Boolean only observes truthiness. A replacement in
+        // any reachable source can instead inspect the object or call a getter.
+        const check = booleanChecks.get(value);
+        if (check) {
+            intrinsics.add("Boolean");
+            if (check.kind === "Member") intrinsics.add("globalThis");
+            return;
+        }
         return value;
     };
     // The process namespace's default export is the process object itself.
@@ -1054,13 +1135,20 @@ function collectBuiltinUsage(
             if (value.kind === "Call") {
                 // Only Object's mutators return the target. In particular
                 // Reflect.defineProperty returns a boolean.
-                const target = callsWithTarget.get(value);
-                if (target) {
-                    const callees = readValues(value.callee);
+                for (const site of calls.get(value) ?? []) {
+                    const callees = readValues(site.callee);
                     if (
-                        objectWrites.some((key) => callees.has("Object." + key))
+                        !objectWrites.some((key) =>
+                            callees.has("Object." + key),
+                        )
                     )
-                        for (const item of readValues(target)) values.add(item);
+                        continue;
+                    const target = argumentAt(site, 0);
+                    if (target === null) continue;
+                    for (const item of target
+                        ? readValues(target)
+                        : unknownArguments)
+                        values.add(item);
                 }
             }
             const read = propertyRead(value);
@@ -1245,21 +1333,15 @@ function collectBuiltinUsage(
                 for (const value of links.registerParameter(parameter) ?? [])
                     bindIntrinsic(parameter, value);
     }
-    const passArguments = (
-        callee: A.Expression,
-        args: (A.Argument | null)[] | undefined,
-    ) => {
-        for (const fn of intrinsicValues(callee)) {
+    const passArguments = (site: Invocation) => {
+        for (const fn of intrinsicValues(site.callee)) {
             if (typeof fn === "string" || !("kind" in fn)) continue;
-            let unknown = args === undefined;
             for (const [index, parameter] of fn.parameters.entries()) {
-                let values = unknownArguments;
-                if (!unknown) {
-                    const argument = args?.[index];
-                    if (!argument) continue;
-                    if (argument.kind === "SpreadElement") unknown = true;
-                    else values = intrinsicValues(argument);
-                }
+                const argument = argumentAt(site, index);
+                if (argument === null) continue;
+                const values = argument
+                    ? intrinsicValues(argument)
+                    : unknownArguments;
                 for (const value of values) {
                     if (parents.has(fn)) bindIntrinsic(parameter, value);
                     else links?.pass(parameter, value);
@@ -1287,30 +1369,29 @@ function collectBuiltinUsage(
                 }
             }
         });
-        for (const [call, first] of callsWithTarget) {
-            const { callee, arguments: args } = call;
-            passArguments(callee, args);
-            if (callee.kind !== "Member") continue;
-            // Function.prototype.call and apply consume the receiver before
-            // forwarding positional arguments to the underlying function.
-            const method = text(callee.property);
-            if (method === "call") passArguments(callee.object, args.slice(1));
-            else if (method === "apply") {
-                const reflect = globalName(callee.object) === "Reflect";
-                const list = args[reflect ? 2 : 1];
-                if (list)
-                    passArguments(
-                        reflect ? first : callee.object,
-                        list.kind === "ArrayLiteral"
-                            ? list.elements
-                            : undefined,
-                    );
-            } else if (method === "then" && links) {
+        for (const [call, sites] of calls) {
+            for (const site of sites) passArguments(site);
+            const { callee } = call;
+            const first = sites[0]!.args[0];
+            if (
+                links &&
+                first &&
+                callee.kind === "Member" &&
+                text(callee.property) === "then"
+            ) {
                 // The fulfillment callback receives the same namespace as
                 // await, including when its first parameter is a pattern.
-                passArguments(first, [
-                    { kind: "Await", argument: callee.object, span: call.span },
-                ]);
+                passArguments({
+                    callee: first,
+                    args: [
+                        {
+                            kind: "Await",
+                            argument: callee.object,
+                            span: call.span,
+                        },
+                    ],
+                    opaque: false,
+                });
             }
         }
     }
@@ -1361,8 +1442,12 @@ function collectBuiltinUsage(
         }
     // A write in any reachable user source can precede a call. Invalidate
     // only the affected intrinsic, or its owner for an unresolved key.
-    const invalidateProperty = (object: A.Expression, key?: string) => {
-        if (globalObject(object)) {
+    // An unknown target from an opaque argument list may be any owner.
+    const invalidateProperty = (
+        object: A.Expression | undefined,
+        key?: string,
+    ) => {
+        if (!object || globalObject(object)) {
             if (key === undefined || key === "globalThis")
                 replaced.add("globalThis");
             if (key === undefined || key === "Boolean") replaced.add("Boolean");
@@ -1371,7 +1456,7 @@ function collectBuiltinUsage(
             if (key && (key === "__proto__" || receiverKeyMethods.has(key)))
                 replaced.add(key);
         }
-        for (const owner of intrinsicValues(object))
+        for (const owner of object ? intrinsicValues(object) : unknownArguments)
             if (typeof owner === "string")
                 invalidateIntrinsic(replaced, owner, key);
     };
@@ -1390,20 +1475,18 @@ function collectBuiltinUsage(
             if (target.rest) invalidateTarget(target.rest);
         }
     };
-    for (const [call, object] of callsWithTarget) {
-        const methods = intrinsicValues(call.callee);
-        if (!methods.size) continue;
-        const argument = call.arguments[1];
-        const key =
-            argument && argument.kind !== "SpreadElement"
-                ? text(argument)
-                : undefined;
+    const invalidateCall = (site: Invocation) => {
+        const object = argumentAt(site, 0);
+        if (object === null) return;
+        const methods = intrinsicValues(site.callee);
+        if (!methods.size) return;
+        const argument = site.args[1];
+        const key = argument ? text(argument) : undefined;
         if (methods.has("Reflect.set")) {
             invalidateProperty(object, key);
             // Reflect.set can create the property on its explicit receiver.
-            const receiver = call.arguments[3];
-            if (receiver && receiver.kind !== "SpreadElement")
-                invalidateProperty(receiver, key);
+            const receiver = argumentAt(site, 3);
+            if (receiver !== null) invalidateProperty(receiver, key);
         }
         if (
             methods.has("Object.defineProperty") ||
@@ -1414,7 +1497,9 @@ function collectBuiltinUsage(
             methods.has("Object.assign") ||
             methods.has("Object.defineProperties")
         ) {
-            for (const source of call.arguments.slice(1)) {
+            if (site.opaque) invalidateProperty(object);
+            for (const source of site.args.slice(1)) {
+                if (!source) continue;
                 if (source.kind !== "ObjectLiteral") invalidateProperty(object);
                 else
                     for (const property of source.properties)
@@ -1424,7 +1509,9 @@ function collectBuiltinUsage(
                         );
             }
         }
-    }
+    };
+    for (const sites of calls.values())
+        for (const site of sites) invalidateCall(site);
     for (const node of parents.keys()) {
         observeDescriptor(node);
         if (
@@ -1519,15 +1606,8 @@ function collectBuiltinUsage(
         if (!call) {
             // A feature check needs the getter, but cannot invoke it. Follow
             // immutable copies at their uses and retain unknown consumers.
-            if (localGetters.has(value)) return;
-            const escaped = escapingValue(value);
-            if (!escaped) return;
-            const check = booleanChecks.get(escaped);
-            if (!check) computed = true;
-            else {
-                intrinsics.add("Boolean");
-                if (check.kind === "Member") intrinsics.add("globalThis");
-            }
+            if (!localGetters.has(value) && escapingValue(value))
+                computed = true;
             return;
         }
         const first = call.arguments[0];
@@ -1851,12 +1931,8 @@ function collectGraphBuiltinUsage(
     for (const record of users)
         expose(record.dynamicRequests, plans.get(record));
     for (const name of namespaceIntrinsics(escaped)) {
-        if (mutators.has(name)) {
-            replaced.add("Object");
-            replaced.add("Reflect");
-            replaced.add("globalThis");
-            replaced.add("Boolean");
-        } else invalidateIntrinsic(replaced, name);
+        if (mutators.has(name)) invalidateUnknownMutation(replaced);
+        else invalidateIntrinsic(replaced, name);
     }
     return {
         modules: users.map((record) => [record, plans.get(record)!] as const),
