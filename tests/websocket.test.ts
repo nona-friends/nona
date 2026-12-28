@@ -257,31 +257,48 @@ ${failed}returned 2
     assert.equal(stats.closes, 2);
 });
 
-test("WebSocket: wss trusts only the test root, checks identity and acknowledges a peer close", async () => {
+test("WebSocket: wss checks trust and identity, acknowledges Close and delivers the head before TLS shutdown", async () => {
     const root = fileURLToPath(new URL("tls/chain/root.pem", fixtures));
-    // agent:false creates a fresh Agent. Supply only the CA in this native
+    // agent:false creates a fresh Agent. Supply the test CA in this native
     // child, leaving the original TLS connection and identity checks intact.
     const trust = `import https from 'node:https';
 const connect = https.Agent.prototype.createConnection;
+let coalesced = false;
 https.Agent.prototype.createConnection = function(options, callback) {
-  return connect.call(this, {...options, ca: ${JSON.stringify(readFileSync(root, "utf8"))}}, callback);
+  const socket = connect.call(this, {...options, ca: ${JSON.stringify(readFileSync(root, "utf8"))}}, callback);
+  if (options.pathname === '/secure-abrupt') socket.once('secureConnect', () => {
+    // Deliver the decrypted response and close_notify in the same turn,
+    // as in a single TCP read, regardless of loopback packet boundaries.
+    const engine = socket._engine;
+    const {onData, onCloseNotify} = engine;
+    const chunks = [];
+    engine.onData = bytes => chunks.push(bytes);
+    engine.onCloseNotify = () => {
+      onData(Buffer.concat(chunks));
+      coalesced = socket.isPaused();
+      onCloseNotify();
+    };
+  });
+  return socket;
 };
 `;
-    const source = program(
+    const body =
         trace +
-            `
+        `
 await trace('untrusted', 'wss://127.0.0.1:${ports.untrusted}/secure', []);
 await trace('wrong-host', 'wss://127.0.0.1:${ports.wrong}/secure', []);
 await trace('trusted', 'wss://127.0.0.1:${ports.https}/secure', []);
-`,
-    );
+await trace('shutdown', 'wss://127.0.0.1:${ports.https}/secure-abrupt', []);
+`;
+    const check =
+        "if (!coalesced) throw new Error('missing coalesced shutdown');";
     const previous = process.env.NODE_EXTRA_CA_CERTS;
     process.env.NODE_EXTRA_CA_CERTS = root;
     try {
         const { native, oracleRun } = runModulesOnHost(
-            { "main.mjs": trust + source },
+            { "main.mjs": trust + program(body + check) },
             "main.mjs",
-            { gcStress: false, oracleSource: source },
+            { gcStress: false, oracleSource: program(body) },
         );
         assert.equal(
             output(oracleRun),
@@ -291,7 +308,10 @@ ${failed}trusted 0
 open 1
 message 1 secure
 close 3 1000 "ok" true
-`,
+shutdown 0
+open 1
+message 1 last
+${failed}`,
         );
         assert.equal(output(native), oracleRun.stdout);
     } finally {
@@ -299,8 +319,13 @@ close 3 1000 "ok" true
         else process.env.NODE_EXTRA_CA_CERTS = previous;
     }
     const stats = await report();
-    assert.deepEqual(stats.connections, { untrusted: 2, wrong: 2, https: 2 });
-    assert.deepEqual(stats.upgrades, ["/secure", "/secure"]);
+    assert.deepEqual(stats.connections, { untrusted: 2, wrong: 2, https: 4 });
+    assert.deepEqual(stats.upgrades, [
+        "/secure",
+        "/secure-abrupt",
+        "/secure",
+        "/secure-abrupt",
+    ]);
     assert.equal(stats.closes, 2);
 });
 
@@ -313,17 +338,39 @@ test("WebSocket: slow reader drains in order, gets a Pong after Close and releas
             String.raw`
 await new Promise(resolve => {
   const ws = new WebSocket(base + '/slow');
+  let blocked = false, drained = false;
   ws.onopen = () => {
     const bytes = new Uint8Array(65536);
-    for (let i = 1; i <= 4; i++) {
-      ws.send(bytes.fill(i));
-      console.log('queued', ws.bufferedAmount);
+    // Observe the actual transport only during this synchronous burst.
+    // The peer stays paused until we send a separate HTTP request.
+    const proto = process.getBuiltinModule('node:net').Socket.prototype;
+    const write = proto.write;
+    proto.write = function(data, encoding, callback) {
+      const ok = write.call(this, data, encoding, callback);
+      if (ok === false && this.writableNeedDrain) {
+        blocked = true;
+        this.once('drain', () => { drained = true; });
+      }
+      return ok;
+    };
+    let count = 0;
+    try {
+      while (count < 4 || (!blocked && count < 255)) {
+        ws.send(bytes.fill(++count));
+        if (count <= 4) console.log('queued', ws.bufferedAmount);
+      }
+      // Queue one more frame behind the blocked write, within 16 MiB.
+      ws.send(bytes.fill(++count));
+    } finally {
+      proto.write = write;
     }
     bytes.fill(0);
-    console.log('writing', timers());
+    console.log('writing', timers(), blocked, ws.bufferedAmount);
+    process.getBuiltinModule('node:http').get(
+      'http://127.0.0.1:${ports.http}/resume/' + count, {agent:false}, res => res.resume());
   };
   ws.onmessage = e => {
-    console.log(e.data, ws.bufferedAmount, timers());
+    console.log(e.data, drained, ws.bufferedAmount, timers());
     ws.close(1000);
     console.log('closing', timers());
   };
@@ -355,8 +402,8 @@ ws.onopen = () => {
 queued 131072
 queued 196608
 queued 262144
-writing 1
-drained 0 0
+writing 1 true ${(stats.frames - 2) * 65536}
+drained true 0 0
 closing 1
 closed 1000 true 0 0
 limit 1 16777216 1
@@ -366,7 +413,7 @@ closed 1006 false 0 0
     );
     assert.deepEqual(stats.upgrades, ["/slow", "/overflow"]);
     assert.ok(stats.pauses > 1);
-    assert.equal(stats.frames, 6);
+    assert.ok(stats.frames >= 7); // At least five data frames, Close and Pong.
     assert.equal(stats.closes, 1);
     t.diagnostic(JSON.stringify({ trace: native.stdout, stats }));
 });

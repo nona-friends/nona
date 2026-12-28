@@ -303,6 +303,10 @@ class Connection {
             }
             this.protocol = protocol;
             this.parser = new wire.FrameParser((frame) => this.frame(frame));
+            // A TLS close_notify can follow the upgrade in the same read.
+            // Keep the write side open until we drain the head and queued
+            // data, then handle EOF or finish the WebSocket close handshake.
+            socket.allowHalfOpen = true;
             socket.pause();
             this.readyState = OPEN;
             // Let callers awaiting open install listeners and choose binaryType

@@ -23,7 +23,17 @@ let stats = counters();
 // Synchronize cancellation with an actual outstanding upgrade, even if the
 // separate HTTP probe reaches the server first.
 let stalled = Promise.withResolvers();
+let slowSocket;
 const httpPeer = http.createServer(async (req, res) => {
+    if (req.url.startsWith("/resume/")) {
+        const count = Number(req.url.slice("/resume/".length));
+        assert.ok(Number.isInteger(count) && count >= 5 && count <= 256);
+        slow(slowSocket, count);
+        slowSocket = undefined;
+        res.setHeader("Connection", "close");
+        res.end();
+        return;
+    }
     assert.equal(req.url, "/pending");
     await stalled.promise;
     stalled = Promise.withResolvers();
@@ -146,8 +156,8 @@ function stream(socket, count) {
     write();
 }
 
-function slow(socket) {
-    // Delay reads, including the first one, independently of the client.
+function slow(socket, count) {
+    // Keep throttling even after the initial pause is released.
     let timer;
     function pause() {
         stats.pauses++;
@@ -160,10 +170,10 @@ function slow(socket) {
     let received = 0;
     let closing = false;
     readFrames(socket, (opcode, data) => {
-        if (received < 4) {
+        if (received < count) {
             assert.equal(opcode, 2);
             assert.ok(data.equals(Buffer.alloc(65536, ++received)));
-            if (received === 4) socket.write(frame(1, "drained"));
+            if (received === count) socket.write(frame(1, "drained"));
         } else if (!closing) {
             assert.deepEqual([opcode, data], [8, Buffer.from([3, 232])]);
             // Withhold the peer Close until the client answers our Ping.
@@ -223,6 +233,11 @@ function upgrade(req, socket, head) {
             );
     }
     const response = Buffer.from(headers.join("\r\n") + "\r\n\r\n");
+    if (path === "/secure-abrupt") {
+        // TLS close_notify follows the upgrade head without a WebSocket Close.
+        socket.end(Buffer.concat([response, frame(1, "last")]));
+        return;
+    }
     if (path === "/exchange") {
         // Place the first message in the same write as the upgrade headers.
         socket.write(Buffer.concat([response, frame(1, "head")]));
@@ -284,7 +299,10 @@ function upgrade(req, socket, head) {
             );
             break;
         case "/slow":
-            slow(socket);
+            // Wait for a separate HTTP request so the client's masking speed
+            // and the kernel send buffer cannot race a fixed resume timer.
+            socket.pause();
+            slowSocket = socket;
             break;
         case "/overflow":
             readFrames(socket, () => assert.fail("queued Blob reached wire"));

@@ -149,6 +149,35 @@ test("script var WebSocket shares the lazy global with independent fetch access"
     );
 });
 
+function assertNoNetwork(
+    fileName: string,
+    source: string,
+    target: Target = requireHostTarget(),
+) {
+    const result = compile(source, {
+        fileName,
+        module: fileName.endsWith(".mjs"),
+        target,
+        reportLink: true,
+    });
+    assert.ok(result.ok, result.ok ? "" : JSON.stringify(result.diagnostics));
+    assert.equal(
+        result.linked?.some((part) => part.part === "network"),
+        false,
+        target + " " + fileName + " " + source,
+    );
+}
+
+test("guarded process and global reads omit network globals on both x64 targets", () => {
+    const source = `
+        const env = process && process.env;
+        console.log(env.PATH);
+        console.log(globalThis && globalThis.Math);
+    `;
+    for (const target of ["win32-x64", "linux-x64"] as const)
+        assertNoNetwork("guard.js", source, target);
+});
+
 test("shadowed network globals and unrelated programs do not link networking", () => {
     for (const [fileName, source] of [
         ["app.js", `console.log('hello');`],
@@ -198,23 +227,8 @@ test("shadowed network globals and unrelated programs do not link networking", (
         ],
         ["app.cjs", "const global = {}; console.log(typeof global.WebSocket);"],
         ["app.cjs", "var global = {}; console.log(typeof global.WebSocket);"],
-    ] as const) {
-        const result = compile(source, {
-            fileName,
-            module: fileName.endsWith(".mjs"),
-            target: requireHostTarget(),
-            reportLink: true,
-        });
-        assert.ok(
-            result.ok,
-            result.ok ? "" : JSON.stringify(result.diagnostics),
-        );
-        assert.equal(
-            result.linked?.some((part) => part.part === "network"),
-            false,
-            fileName + " " + source,
-        );
-    }
+    ] as const)
+        assertNoNetwork(fileName, source);
     assert.equal(run(`const fetch = () => 7; console.log(fetch());`), "7\n");
     assert.equal(run(`var fetch = () => 7; console.log(fetch());`), "7\n");
     assert.equal(

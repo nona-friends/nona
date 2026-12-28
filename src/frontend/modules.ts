@@ -697,13 +697,15 @@ export function builtinModuleRequests(
         if (processObject(object) && key !== undefined && ioNames.has(key))
             requireRuntimePrelude("stream");
     };
-    // Logical operators can return either operand. Follow the result to its
-    // consumer before deciding whether the object can escape.
+    // Follow logical expressions to the consumer of a possible object result.
     const scalarUse = (node: A.Node) => {
         let value = node,
             parent = parents.get(node);
         while (parent?.kind === "Binary") {
-            const { operator } = parent as A.Binary;
+            const { operator, left } = parent as A.Binary;
+            // Only a falsy left operand can be returned by &&. A tracked
+            // object here is just a guard, even in a chain of logical reads.
+            if (operator === "&&" && left === value) return true;
             if (!["&&", "||", "??"].includes(operator)) {
                 // Only a direct global receiver is handled by the 'in' check.
                 if (operator === "in") return value === node;

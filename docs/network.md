@@ -168,7 +168,9 @@ well as assignments such as `g ??= globalThis`, `g ||= globalThis` and
 `g &&= globalThis`. A catch parameter default such as
 `catch ({g = globalThis})` makes the same alias available to later defaults
 and the handler. A condition such as `if (this && this.Math)` or
-`globalThis ? 1 : 0` selects no networking provider. Reading process metadata
+`globalThis ? 1 : 0` selects no networking provider. The same holds for
+guarded reads such as `const env = process && process.env` and
+`console.log(globalThis && globalThis.Math)`. Reading process metadata
 with `const {env} = process`, `Reflect.get(process, "env")` or
 `process.env?.[name]` also leaves networking out. In the last example the
 computed key applies to the environment. A dynamic key on `process` itself
@@ -230,7 +232,9 @@ The linker supplies the provider and wire codec as private module records.
   have run. Code awaiting `open` can install a `message` listener and set
   `binaryType` before the first message, even when the server sent it with
   the upgrade response. The client processes those bytes before resuming
-  socket reads. Each complete text message yields a string in `event.data`.
+  socket reads. If TLS `close_notify` arrives in the same read as the
+  upgrade, the client delivers complete messages before reporting the
+  disconnect. Each complete text message yields a string in `event.data`.
   Reassembly precedes strict UTF-8 decoding, so a character can span fragments.
   The decoder strips one leading UTF-8 byte order mark from each text
   message and close reason. It preserves interior U+FEFF characters.
@@ -340,8 +344,10 @@ Keep GC stress enabled for the hosted ownership case. Run full validation and
 `npm run compare` on hosted CI.
 
 Retain the test log together with the tested commit, runner target and exact
-Node version. The slow-reader case logs the send queue filling and draining,
-the 16 MiB overflow failure and peer counters. The short-cycle case runs
+Node version. The slow-reader case keeps the peer paused until a native socket
+write returns `false`, then resumes it over a separate HTTP connection. It
+checks for `drain` on that socket, ordered delivery, the 16 MiB overflow
+failure and peer counters. The short-cycle case runs
 six connections with two 16 KiB messages each, bracketed by warm-up and
 retry connections. It compares discard and retain-all runs, checks backing
 storage after collection, and requires zero active sockets and timers at exit.
