@@ -551,6 +551,20 @@ test("re-exported builtin getters select providers at the importing call site", 
                 "/alias.mjs",
                 "import {get} from './patch.mjs'; export {get as default}",
             ],
+            ["/namespace.mjs", "export * as api from './barrel.mjs'"],
+            [
+                "/direct.mjs",
+                "export {getBuiltinModule as default} from 'process'",
+            ],
+            ["/star.mjs", "export * from 'nona:process'"],
+            [
+                "/process.mjs",
+                "import * as p from 'node:process'; export {p}; export {default} from 'node:process'",
+            ],
+            [
+                "/local.mjs",
+                "import {get as read} from './patch.mjs'; export const load = read; export default load",
+            ],
         ]);
         const host = withBuiltinModules(
             { resolve: resolveRelative, read: (path) => files.get(path) },
@@ -558,22 +572,59 @@ test("re-exported builtin getters select providers at the importing call site", 
         );
         const graph = (source: string) =>
             loadModuleGraph("/main.mjs", source, host);
+        const providers = (records: ReturnType<typeof graph>) =>
+            records.filter((r) => r.builtinAliases).map((r) => r.path);
+        const direct = providers(
+            graph(
+                "import {getBuiltinModule} from 'node:process'; getBuiltinModule('path')",
+            ),
+        );
         const prefix = "import {get} from './patch.mjs'; ";
         for (const source of [
             prefix + "console.log(get('path').sep)",
             "import {get as load} from './barrel.mjs'; load?.('node:path')",
             "import * as p from './patch.mjs'; p.get('path')",
             "import load from './alias.mjs'; if (Boolean(load)) load('path')",
+            "import {api} from './namespace.mjs'; const get = api?.get; if (globalThis?.Boolean?.(get)) get('path')",
+            "import * as ns from './namespace.mjs'; ns?.api?.get?.('path')",
+            "import * as ns from './patch.mjs'; const {get: read} = ns; read('path')",
+            "import p, {p as ns} from './process.mjs'; const get = p.getBuiltinModule; get('path'); ns.getBuiltinModule('path')",
+            "import load from './direct.mjs'; Boolean?.(load) && load('path')",
+            "import {getBuiltinModule as load} from './star.mjs'; load('path')",
+            "import get, {load} from './local.mjs'; get('path'); load('node:path')",
         ]) {
             const records = graph(source);
             assert.ok(records[0]!.requests.has("node:path"), source);
+            // Count requests made by user code separately from node:path's
+            // own static dependencies (path-core and its FFI adapter).
+            const requested = new Set(
+                records
+                    .filter((r) => !r.builtinAliases)
+                    .flatMap((r) => [...r.requests.values()]),
+            );
             assert.deepEqual(
-                records.filter((r) => r.builtinAliases).map((r) => r.path),
+                providers(records.filter((r) => requested.has(r.index))),
                 ["node:process", "node:path"],
                 target + " " + source,
             );
+            assert.deepEqual(providers(records), direct, source);
         }
-        for (const source of [prefix + "get(name)", prefix + "use(get)"]) {
+        assert.deepEqual(providers(graph(prefix + "Boolean?.(get)")), [
+            "node:process",
+        ]);
+        assert.deepEqual(
+            providers(graph(prefix + "function f(get) { get(name) }")),
+            ["node:process"],
+        );
+        for (const source of [
+            prefix + "get(name)",
+            prefix + "use(get)",
+            "import * as p from './patch.mjs'; use(p.get)",
+            "import * as p from './patch.mjs'; p[key]('path')",
+            "import * as p from './namespace.mjs'; use(p)",
+            "import p from './process.mjs'; use(p)",
+            "import('./namespace.mjs').then(p => p.api.get(name))",
+        ]) {
             const [main] = graph(source);
             for (const path of [
                 ...host.builtinCandidates!(),
@@ -585,6 +636,49 @@ test("re-exported builtin getters select providers at the importing call site", 
                 );
         }
     }
+});
+
+test("builtin getter checks respect Boolean replacements across reachable sources", () => {
+    const files = new Map([
+        ["/getter.mjs", "export {getBuiltinModule as get} from 'node:process'"],
+        ["/write.mjs", "export const write = Reflect.set"],
+    ]);
+    const host = withBuiltinModules(
+        { resolve: resolveRelative, read: (path) => files.get(path) },
+        "linux-x64",
+    );
+    const check =
+        "import {get} from './getter.mjs'; globalThis.Boolean?.(get);";
+    for (const patch of [
+        "Boolean = use",
+        "globalThis.Boolean = use",
+        "import {write} from './write.mjs'; write(globalThis, 'Boolean', use)",
+        "Object.assign(globalThis, {Boolean: use})",
+    ]) {
+        files.set("/patch.mjs", patch);
+        for (const load of ["import './patch.mjs'", "import('./patch.mjs')"]) {
+            const [main] = loadModuleGraph("/main.mjs", check + load, host);
+            for (const path of ["node:path", ...networkProviders])
+                assert.ok(main!.requests.has(path), patch);
+        }
+    }
+    files.set(
+        "/patch.mjs",
+        "let Boolean = use; function f(globalThis) { globalThis.Boolean = use }",
+    );
+    const records = loadModuleGraph(
+        "/main.mjs",
+        check + "import './patch.mjs'",
+        host,
+    );
+    assert.deepEqual(
+        records.filter((r) => r.builtinAliases).map((r) => r.path),
+        ["node:process"],
+    );
+    const [main] = loadModuleGraph("/main.mjs", check, host, [], {
+        script: parse(lex("globalThis.Boolean = use")),
+    });
+    assert.ok(main!.requests.has("node:path"));
 });
 
 test("re-exported intrinsic aliases distinguish writes from unrelated and shadowed methods", () => {
@@ -1392,6 +1486,9 @@ test("builtin getter checks retain the process prelude and only request literal 
             ],
             ["process.getBuiltinModule ? 1 : 0", []],
             ["Boolean(process.getBuiltinModule)", []],
+            ["Boolean?.(process?.getBuiltinModule)", []],
+            ["globalThis?.Boolean?.(process.getBuiltinModule)", []],
+            ["(globalThis?.Boolean)?.(process.getBuiltinModule)", []],
             [
                 "if (Boolean(process.getBuiltinModule)) process.getBuiltinModule('path')",
                 ["node:path"],
@@ -1437,6 +1534,8 @@ test("escaped builtin getters and computed calls still request the full target i
         for (const source of [
             "use(process.getBuiltinModule)",
             "function check(Boolean) { Boolean(process.getBuiltinModule) }",
+            "function check(globalThis) { globalThis.Boolean?.(process.getBuiltinModule) }",
+            "function check(Boolean) { Boolean?.(process.getBuiltinModule) }",
             "Boolean = use; Boolean(process.getBuiltinModule)",
             "globalThis.Boolean = use; Boolean(process.getBuiltinModule)",
             "Object.defineProperty(globalThis, 'Boolean', {value: use}); Boolean(process.getBuiltinModule)",

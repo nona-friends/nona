@@ -17,10 +17,21 @@ with nested `??`, `||`, `&&` and conditional expressions. For example,
 `const p = globalThis.process ?? {}` followed by `Object.hasOwn(p, "pid")`
 keeps the process prelude without requesting any modules. The same holds for
 a `typeof` or truthiness check on `p.getBuiltinModule` or an immutable local
-copy. With `const get = p?.getBuiltinModule`,
-`if (typeof get === "function") get?.("path")` requests only `node:path`.
-Passing the getter to another function or calling it with a computed module
-name selects the target's builtin inventory.
+copy. With `const get = p?.getBuiltinModule`, both `Boolean(get)` and
+`globalThis.Boolean?.(get)` check availability without calling the getter.
+This assumes the call resolves to the original `Boolean`. A shadowing
+parameter or a replacement in any reachable user source can invoke the
+getter and therefore requires the target's builtin inventory.
+
+Static ES module imports preserve the getter through named, renamed, star,
+namespace and default re-exports. For example, a module can write
+`export {getBuiltinModule as get} from "node:process"`. An importer that
+uses `if (Boolean(get)) get?.("path")` requests only `node:path` and its
+dependencies in addition to the static imports. Passing the getter or a
+namespace containing it to an unknown function, exposing it through
+`import()`, or calling it with a computed module name selects the inventory.
+The [discovery tests](../tests/process-builtin-source.test.ts) check the
+requests at the importing call site.
 
 With `import * as ns from "node:process"`, `ns.default` is the process object.
 Passing it, `globalThis?.process` or `process?.getBuiltinModule("process")`

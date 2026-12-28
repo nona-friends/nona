@@ -309,7 +309,7 @@ jobs:
                   RUNNER_ENVIRONMENT: ${{ runner.environment }}
               run: |
                   node --test --test-concurrency=1 dist/tests/websocket-wire.test.js dist/tests/websocket-source.test.js dist/tests/websocket.test.js
-                  node --test --test-concurrency=1 --test-name-pattern="WebSocket|network globals" dist/tests/runtime-link.test.js dist/tests/process-builtin-source.test.js
+                  node --test --test-concurrency=1 --test-name-pattern="WebSocket|network globals|builtin getter" dist/tests/runtime-link.test.js dist/tests/process-builtin-source.test.js
             - name: Verify native packaging with real archive tools
               env:
                   NONA_NATIVE_ARCHIVE_INTEGRATION: "1"

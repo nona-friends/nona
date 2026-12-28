@@ -51,6 +51,11 @@ For example, after `const p = globalThis.process ?? {}`, both
 leave fetch, WebSocket and the network runtime out of the executable.
 A guarded literal call such as `p.getBuiltinModule && p.getBuiltinModule("path")`
 still requests only `node:path`.
+This also applies to [statically re-exported getters](process.md#process-api).
+For example, `if (globalThis.Boolean?.(get)) get("path")` leaves networking
+out when `get` is the imported getter and `Boolean` is the original global.
+A shadowed or replaced `Boolean` can call the getter with any module name,
+so the compiler includes the inventory and both networking providers.
 If a branch can supply the global object, the key still selects its provider.
 For example, `const p = flag ? process : globalThis` followed by
 `Reflect.has(p, "WebSocket")` selects WebSocket alone.
@@ -414,8 +419,9 @@ of `Event`. Error events expose a generic `TypeError`.
 - The [discovery tests](../tests/fetch-source.test.ts) check global references
   and shadowing on both targets. The
   [linking tests](../tests/runtime-link.test.ts) check availability in all
-  three source formats and verify that unrelated programs omit the network
-  runtime. The
+  three source formats and verify that programs using only getter checks
+  and literal path lookups omit the network runtime on both x64 targets
+  and `ws2_32.dll` imports on Windows. The
   [builtin registry tests](../tests/process-builtin-source.test.ts) check
   target gating and the private provider boundary.
 
@@ -430,7 +436,7 @@ node --version
 npm ci
 npm run build
 node --test --test-concurrency=1 dist/tests/websocket-wire.test.js dist/tests/websocket-source.test.js dist/tests/websocket.test.js
-node --test --test-concurrency=1 --test-name-pattern="WebSocket|network globals" dist/tests/runtime-link.test.js dist/tests/process-builtin-source.test.js
+node --test --test-concurrency=1 --test-name-pattern="WebSocket|network globals|builtin getter" dist/tests/runtime-link.test.js dist/tests/process-builtin-source.test.js
 ```
 
 The workflow passes the actual `RUNNER_ENVIRONMENT` to the tests. The hosted

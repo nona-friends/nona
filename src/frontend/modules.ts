@@ -127,8 +127,11 @@ export function builtinModuleRequests(
     );
 }
 
-// Follow reflection objects, mutators and the helpers they can flow through.
+// Follow the builtin getter, reflection objects, mutators and their helpers.
 // AST nodes and namespace tables keep their identity across graph passes.
+const processModules = new Set(["process", "node:process", "nona:process"]);
+const builtinGetter = "process.getBuiltinModule";
+const processDefault = "node:process.default";
 type Intrinsic = string | IntrinsicExports | A.FunctionNode;
 interface IntrinsicExports {
     bindings: Map<string, Set<Intrinsic>>;
@@ -152,6 +155,19 @@ function addIntrinsic<K>(
     if (values.has(value)) return false;
     values.add(value);
     return true;
+}
+
+// Inspect namespace escapes after the graph settles. A Set visits nested
+// export * as namespaces once even if they refer back to the importer.
+function namespaceIntrinsics(tables: Set<IntrinsicExports>) {
+    const names = new Set<string>();
+    for (const table of tables)
+        for (const values of table.bindings.values())
+            for (const value of values) {
+                if (typeof value === "string") names.add(value);
+                else if ("bindings" in value) tables.add(value);
+            }
+    return names;
 }
 
 const objectWrites = ["assign", "defineProperty", "defineProperties"];
@@ -451,9 +467,8 @@ function collectBuiltinUsage(
         globalDescriptorAliases = aliases(),
         processAliases = aliases("process"),
         processNamespaces = aliases(),
-        requireAliases = aliases(),
-        getterAliases = aliases(),
-        processModules = new Set(["process", "node:process", "nona:process"]);
+        requireAliases = aliases();
+    const intrinsicAliases = new Map<A.Identifier | string, Set<Intrinsic>>();
     const commonJsGlobal = wrapperBindings?.get("global"),
         commonJsRequire = wrapperBindings?.get("require"),
         commonJsModule = wrapperBindings?.get("module"),
@@ -498,7 +513,11 @@ function collectBuiltinUsage(
                     specifier.kind === "named" &&
                     specifier.imported === "getBuiltinModule"
                 )
-                    getterAliases.add(specifier.local);
+                    addIntrinsic(
+                        intrinsicAliases,
+                        specifier.local,
+                        builtinGetter,
+                    );
                 else if (
                     specifier.kind === "default" ||
                     specifier.kind === "namespace" ||
@@ -599,6 +618,7 @@ function collectBuiltinUsage(
     const reflectedReads = new Map<A.Call, Reflection>();
     const objectMutators = new Map<A.Call, Reflection>();
     const callsWithTarget = new Map<A.Call, A.Expression>();
+    const booleanChecks = new Map<A.Node, A.Expression>();
     const recordCall = (call: A.Call) => {
         const { callee } = call,
             [object, argument] = call.arguments;
@@ -606,6 +626,9 @@ function collectBuiltinUsage(
         // A mutator can be invoked through an alias. Resolve its identity
         // after local bindings settle, without trusting aliases as checks.
         callsWithTarget.set(call, object);
+        const check =
+            callee.kind === "OptionalChain" ? stepsOf(callee).at(-1)! : callee;
+        if (globalName(check) === "Boolean") booleanChecks.set(object, check);
         if (callee.kind !== "Member") return;
         const method = text(callee.property);
         if (!method) return;
@@ -740,12 +763,17 @@ function collectBuiltinUsage(
         if (expression.kind === "OptionalChain")
             expression = stepsOf(expression).at(-1)!;
         const id = aliasIdentifier(expression);
-        if (id) return processAliases.has(id);
+        if (id)
+            return (
+                processAliases.has(id) ||
+                (!!links && intrinsicValues(id).has(processDefault))
+            );
         if (globalProperty(expression, processAliases)) return true;
         if (expression.kind === "Member")
             return (
-                text(expression.property) === "default" &&
-                processNamespace(expression.object)
+                (text(expression.property) === "default" &&
+                    processNamespace(expression.object)) ||
+                (!!links && intrinsicValues(expression).has(processDefault))
             );
         if (expression.kind === "Call") {
             const first = expression.arguments[0],
@@ -779,11 +807,12 @@ function collectBuiltinUsage(
         if (expression.kind === "OptionalChain")
             expression = stepsOf(expression).at(-1)!;
         return (
-            (expression.kind === "Identifier" &&
-                getterAliases.has(expression)) ||
             (expression.kind === "Member" &&
                 text(expression.property) === "getBuiltinModule" &&
-                matchesReceiver(expression.object))
+                matchesReceiver(expression.object)) ||
+            ((expression.kind === "Identifier" ||
+                (!!links && expression.kind === "Member")) &&
+                intrinsicValues(expression).has(builtinGetter))
         );
     };
     // An immutable descriptor inspected only for identity or member types
@@ -942,14 +971,17 @@ function collectBuiltinUsage(
     // The process namespace's default export is the process object itself.
     const exposesBuiltinGetter = (key: string | undefined) =>
         key === undefined || key === "getBuiltinModule" || key === "default";
-    // Track aliases for writes only. A call through an arbitrary alias
-    // still has to be treated as an escape.
-    const intrinsicAliases = new Map<A.Identifier | string, Set<Intrinsic>>();
+    // Reflection aliases can invalidate checks, but only direct calls to
+    // intact intrinsics are trusted. Getter aliases carry literal requests.
     for (const name of ["Object", "Reflect", ...receiverKeyMethods])
         addIntrinsic(intrinsicAliases, name, name);
     if (links)
         for (const statement of ast.body) {
-            if (statement.kind !== "Import") continue;
+            if (
+                statement.kind !== "Import" ||
+                (statement.requireTable && processModules.has(statement.source))
+            )
+                continue;
             const source = links.source(statement.source);
             if (!source) continue;
             for (const specifier of statement.specifiers) {
@@ -1021,7 +1053,13 @@ function collectBuiltinUsage(
     const resolved = new Map<A.Expression, Set<Intrinsic>>();
     const none = new Set<Intrinsic>();
     const intrinsicValues = (expression: A.Expression) => {
-        const pending = [expression];
+        if (expression.kind === "Identifier")
+            return (
+                intrinsicAliases.get(
+                    bindingOf(expression) ?? expression.name,
+                ) ?? none
+            );
+        const pending: A.Expression[] = [expression];
         const readValues = (input: A.Expression) => {
             const known = resolved.get(input);
             if (known) return known;
@@ -1052,6 +1090,8 @@ function collectBuiltinUsage(
     // identifier written by a destructuring assignment is not an escape.
     const localValues = new Set<A.Node>();
     const localGetters = new Set<A.Node>();
+    const localNamespaces = new Set<A.Node>();
+    const escapedNamespaces = new Set<IntrinsicExports>();
     let changed = true;
     const bindIntrinsic = (id: A.BindingPattern, value: Intrinsic) => {
         if (id.kind === "Identifier") {
@@ -1085,15 +1125,33 @@ function collectBuiltinUsage(
             if (!bindingIds.has(id)) localValues.add(id);
             if (constantInitializers.has(id) && getterObject(init)) {
                 localGetters.add(init);
-                if (getterAliases.add(id)) changed = true;
+                bindIntrinsic(id, builtinGetter);
             }
             if (requireFunction(init)) {
                 localValues.add(init);
                 if (requireAliases.add(id)) changed = true;
             }
         }
-        if (id.kind === "Identifier" || id.kind === "ObjectPattern")
-            for (const value of intrinsicValues(init)) bindIntrinsic(id, value);
+        if (id.kind === "Identifier" || id.kind === "ObjectPattern") {
+            for (const value of intrinsicValues(init)) {
+                bindIntrinsic(id, value);
+                if (typeof value === "string" || !("bindings" in value))
+                    continue;
+                // A rest binding or unknown key can expose any export.
+                if (
+                    id.kind === "Identifier"
+                        ? constantInitializers.has(id)
+                        : parent?.kind === "Var" &&
+                          !id.rest &&
+                          id.properties.every(
+                              ({ key, value }) =>
+                                  text(key) !== undefined &&
+                                  value.id.kind === "Identifier",
+                          )
+                )
+                    localNamespaces.add(init);
+            }
+        }
         const isProcess = processObject(init),
             isGlobal = globalObject(init),
             isDescriptor = globalDescriptor(init);
@@ -1181,11 +1239,14 @@ function collectBuiltinUsage(
     if (links)
         for (const statement of ast.body) {
             if (statement.kind !== "Export") continue;
-            if (statement.defaultExpression)
-                links.publish(
-                    "default",
-                    intrinsicValues(statement.defaultExpression),
-                );
+            if (statement.defaultExpression) {
+                const value = statement.defaultExpression;
+                links.publish("default", intrinsicValues(value));
+                if (getterObject(value)) {
+                    localGetters.add(value);
+                    links.publish("default", [builtinGetter]);
+                }
+            }
             if (statement.declaration?.kind === "Var")
                 for (const { id } of statement.declaration.declarations)
                     for (const binding of boundNames(id))
@@ -1202,13 +1263,15 @@ function collectBuiltinUsage(
                     ? links.source(statement.source)
                     : undefined;
             for (const { local, localId, exported } of statement.specifiers ??
-                [])
+                []) {
+                if (localId) localGetters.add(localId);
                 links.publish(
                     exported,
                     localId
                         ? intrinsicValues(localId)
                         : (source?.bindings.get(local) ?? []),
                 );
+            }
             if (source && statement.star) {
                 if (statement.namespace !== undefined)
                     links.publish(statement.namespace, [source]);
@@ -1223,6 +1286,7 @@ function collectBuiltinUsage(
         if (globalObject(object)) {
             if (key === undefined || key === "globalThis")
                 replaced.add("globalThis");
+            if (key === undefined || key === "Boolean") replaced.add("Boolean");
             if (key === undefined || key === "Object") replaced.add("Object");
             if (key === undefined || key === "Reflect") replaced.add("Reflect");
             if (key && (key === "__proto__" || receiverKeyMethods.has(key)))
@@ -1376,8 +1440,15 @@ function collectBuiltinUsage(
         if (!call) {
             // A feature check needs the getter, but cannot invoke it. Follow
             // immutable copies at their uses and retain unknown consumers.
-            if (!localGetters.has(value) && escapingValue(value))
-                computed = true;
+            if (localGetters.has(value)) return;
+            const escaped = escapingValue(value);
+            if (!escaped) return;
+            const check = booleanChecks.get(escaped);
+            if (!check) computed = true;
+            else {
+                intrinsics.add("Boolean");
+                if (check.kind === "Member") intrinsics.add("globalThis");
+            }
             return;
         }
         const first = call.arguments[0];
@@ -1387,6 +1458,31 @@ function collectBuiltinUsage(
         if (literal !== undefined) literals.add(literal);
         else if (first.kind !== "Literal") computed = true;
     };
+    // A named read is tracked at the member. Passing the whole namespace
+    // elsewhere can expose even a getter inside a nested export * as.
+    const observeNamespace = (
+        expression: A.Identifier | A.Member,
+        parent?: A.Node,
+        value: A.Node = expression,
+    ) => {
+        if (!links || localNamespaces.has(value) || parent?.kind === "Export")
+            return;
+        if (parent?.kind === "OptionalChain")
+            parent = stepsOf(parent as A.OptionalChain)[0];
+        if (
+            parent?.kind === "Member" &&
+            (parent as A.Member).object === value &&
+            text((parent as A.Member).property) !== undefined
+        )
+            return;
+        for (const item of intrinsicValues(expression))
+            if (
+                typeof item !== "string" &&
+                "bindings" in item &&
+                escapingValue(value)
+            )
+                escapedNamespaces.add(item);
+    };
     const selectMember = (
         member: A.Member,
         parent?: A.Node,
@@ -1394,6 +1490,7 @@ function collectBuiltinUsage(
     ) => {
         const key = text(member.property),
             call = directCall(value, parent);
+        observeNamespace(member, parent, value);
         selectProperty(member.object, key, call?.arguments);
         // Indirect invocation can return any entry in the require table.
         if (
@@ -1406,7 +1503,10 @@ function collectBuiltinUsage(
             computed = true;
         if (key === "getBuiltinModule" && mayHaveBuiltinGetter(member.object))
             selectGetter(value, call);
-        else if (
+        else if (links && intrinsicValues(member).has(builtinGetter)) {
+            if (key === undefined) computed = true;
+            else selectGetter(value, call);
+        } else if (
             key === undefined &&
             (processReceiver(member.object) || globalObject(member.object))
         ) {
@@ -1423,10 +1523,17 @@ function collectBuiltinUsage(
                 dynamicGlobalKey = true;
         }
     };
+    // Forward only process bindings published in the graph's export tables.
+    // An arbitrary local process object still escapes when exported.
+    const forwardsProcess = (expression: A.Expression) =>
+        links &&
+        (processNamespace(expression) ||
+            intrinsicValues(expression).has(processDefault));
     walk(ast.body, (node, parent) => {
         if (node.kind === "Identifier") {
             const id = node as A.Identifier;
             if (!isReference(id)) return;
+            observeNamespace(id, parent);
             if (
                 id.name === "crypto" ||
                 (networkGlobalProviders.has(id.name) && !bindingOf(id))
@@ -1440,9 +1547,10 @@ function collectBuiltinUsage(
                     if (
                         globalAliases.has(binding) ||
                         globalDescriptorAliases.has(binding) ||
-                        processAliases.has(binding) ||
+                        (processAliases.has(binding) &&
+                            !forwardsProcess(binding)) ||
                         requireFunction(binding) ||
-                        getterAliases.has(binding)
+                        (!links && getterObject(binding))
                     )
                         computed = true;
         }
@@ -1473,7 +1581,11 @@ function collectBuiltinUsage(
                     value &&
                     value !== node &&
                     guardedProcessMember(node, value));
-            const local = localValues.has(node);
+            const local =
+                localValues.has(node) ||
+                (parent?.kind === "Export" &&
+                    isProcess &&
+                    forwardsProcess(node as A.Expression));
             const access = value && reflectionsByTarget.get(value);
             const reflected =
                 access &&
@@ -1494,7 +1606,7 @@ function collectBuiltinUsage(
             }
         } else if (
             node.kind === "Identifier" &&
-            getterAliases.has(node as A.Identifier)
+            getterObject(node as A.Identifier)
         )
             selectGetter(node, directCall(node, parent));
         else if (node.kind === "ObjectPattern") {
@@ -1548,20 +1660,38 @@ function collectBuiltinUsage(
                 continue;
             requestedGlobals.add(path);
         }
-    return { literals, requestedGlobals, intrinsics, lookup, computed };
+    return {
+        literals,
+        requestedGlobals,
+        intrinsics,
+        lookup,
+        computed,
+        escapedNamespaces,
+    };
 }
 
 // Revisit readers of a changed export table and owners of changed parameters.
 // Both sets grow only by known intrinsics, namespaces and functions, even
 // through recursive calls and cyclic re-exports.
 function collectGraphBuiltinUsage(
-    users: ModuleRecord[],
+    records: ModuleRecord[],
     replaced: Set<string>,
     scriptTargets: Iterable<number>,
+    script?: ReturnType<typeof collectBuiltinUsage>,
 ) {
     const tables = new Map<number, IntrinsicExports>();
-    for (const record of users)
-        tables.set(record.index, { bindings: new Map(), readers: new Set() });
+    const users: ModuleRecord[] = [];
+    for (const record of records) {
+        // Trusted providers skip discovery. Seed the two process exports
+        // that give a static or dynamic importer access to the getter.
+        const bindings = new Map<string, Set<Intrinsic>>();
+        if (!record.builtinAliases) users.push(record);
+        else if (record.builtinAliases.includes("node:process")) {
+            addIntrinsic(bindings, "getBuiltinModule", builtinGetter);
+            addIntrinsic(bindings, "default", processDefault);
+        } else continue;
+        tables.set(record.index, { bindings, readers: new Set() });
+    }
     const plans = new Map<
         ModuleRecord,
         ReturnType<typeof collectBuiltinUsage>
@@ -1599,24 +1729,30 @@ function collectGraphBuiltinUsage(
     // not have local import bindings, so any exposed owner may be written
     // and an exposed mutator may be applied to any of the shared objects.
     const escaped = new Set<IntrinsicExports>();
-    const expose = (index: number) => {
-        const table = tables.get(index);
-        if (table) escaped.add(table);
-    };
-    for (const index of scriptTargets) expose(index);
-    for (const record of users) record.dynamicRequests.forEach(expose);
-    for (const table of escaped)
-        for (const values of table.bindings.values())
-            for (const value of values) {
-                if (typeof value !== "string") {
-                    if ("bindings" in value) escaped.add(value);
-                } else if (mutators.has(value)) {
-                    replaced.add("Object");
-                    replaced.add("Reflect");
-                    replaced.add("globalThis");
-                } else invalidateIntrinsic(replaced, value);
+    const expose = (
+        indices: Iterable<number>,
+        usage?: ReturnType<typeof collectBuiltinUsage>,
+    ) => {
+        for (const index of indices) {
+            const table = tables.get(index);
+            if (table) {
+                escaped.add(table);
+                usage?.escapedNamespaces.add(table);
             }
-    return plans;
+        }
+    };
+    expose(scriptTargets, script);
+    for (const record of users)
+        expose(record.dynamicRequests, plans.get(record));
+    for (const name of namespaceIntrinsics(escaped)) {
+        if (mutators.has(name)) {
+            replaced.add("Object");
+            replaced.add("Reflect");
+            replaced.add("globalThis");
+            replaced.add("Boolean");
+        } else invalidateIntrinsic(replaced, name);
+    }
+    return users.map((record) => [record, plans.get(record)!] as const);
 }
 
 function selectBuiltinModules(
@@ -1625,10 +1761,14 @@ function selectBuiltinModules(
     host: ModuleHost,
 ): string[] {
     const { literals, requestedGlobals, intrinsics, lookup } = usage;
+    const exposed = namespaceIntrinsics(usage.escapedNamespaces);
     // A replaced method can inspect arbitrary globals or invoke the builtin
     // getter on its argument, even when the original key was a literal.
     const computed =
-        usage.computed || [...intrinsics].some((key) => replaced.has(key));
+        usage.computed ||
+        exposed.has(builtinGetter) ||
+        exposed.has(processDefault) ||
+        [...intrinsics].some((key) => replaced.has(key));
     if (lookup || computed) requireRuntimePrelude("process");
     const candidates = host.builtinCandidates?.(true) ?? [],
         globals = host.builtinGlobalCandidates?.() ?? [];
@@ -1899,20 +2039,16 @@ export function loadModuleGraph(
     // scripts and cycles. Trusted providers neither invalidate intrinsics
     // nor recursively request the inventory through their own exports.
     const replaced = new Set<string>();
-    const users = records.filter((record) => !record.builtinAliases);
-    const plans = collectGraphBuiltinUsage(
-        users,
-        replaced,
-        scriptTargets.values(),
-    );
     const script =
         options.script && collectBuiltinUsage(options.script, replaced);
-    for (const record of users)
-        for (const specifier of selectBuiltinModules(
-            plans.get(record)!,
-            replaced,
-            host,
-        ))
+    const plans = collectGraphBuiltinUsage(
+        records,
+        replaced,
+        scriptTargets.values(),
+        script,
+    );
+    for (const [record, usage] of plans)
+        for (const specifier of selectBuiltinModules(usage, replaced, host))
             request(specifier, record);
     if (script && options.script) {
         for (const specifier of selectBuiltinModules(script, replaced, host))

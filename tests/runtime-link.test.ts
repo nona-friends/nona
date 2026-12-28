@@ -297,11 +297,13 @@ function assertNoNetwork(
     fileName: string,
     source: string,
     target: Target = requireHostTarget(),
+    moduleHost?: CompileOptions["moduleHost"],
 ) {
     const result = compile(source, {
         fileName,
         module: fileName.endsWith(".mjs"),
         target,
+        moduleHost,
         reportLink: true,
     });
     assert.ok(result.ok, result.ok ? "" : JSON.stringify(result.diagnostics));
@@ -350,6 +352,7 @@ test("guarded process aliases and builtin getter checks omit networking on both 
         console.log(Object.hasOwn(p, 'pid'), Reflect.has(q, 'env'));
         const get = q?.getBuiltinModule;
         console.log(typeof process.getBuiltinModule === 'function', !!get);
+        console.log(Boolean(process.getBuiltinModule), globalThis.Boolean?.(get));
         if (typeof (globalThis.process ?? {}).getBuiltinModule === 'function')
             console.log((process || {}).getBuiltinModule('path').sep);
         if (typeof get === 'function') console.log(get?.('path').sep);
@@ -358,6 +361,59 @@ test("guarded process aliases and builtin getter checks omit networking on both 
     for (const target of ["win32-x64", "linux-x64"] as const)
         assertNoNetwork("guarded-builtin.js", source, target);
     assert.equal(run(source), runOracle(source).stdout);
+});
+
+test("re-exported builtin getters and Boolean checks omit networking on both x64 targets", () => {
+    const files: Record<string, string> = {
+        "getter.mjs": "export {getBuiltinModule as get} from 'node:process'",
+        "barrel.mjs":
+            "export * from './getter.mjs'; export * as api from './getter.mjs'",
+        "alias.mjs": "import {get} from './barrel.mjs'; export default get",
+        "main.mjs": `
+            import {get as load, api} from './barrel.mjs';
+            import read from './alias.mjs';
+            const get = api?.get;
+            console.log(Boolean?.(load), globalThis?.Boolean?.(get), read === load);
+            if (Boolean(read)) console.log(read('path').basename('/test/data'));
+            console.log(get?.('node:path') === load('path'));
+        `,
+    };
+    const moduleHost = {
+        resolve: (name: string) => name.slice(2),
+        read: (path: string) => files[path],
+    };
+    for (const target of ["win32-x64", "linux-x64"] as const)
+        assertNoNetwork("main.mjs", files["main.mjs"]!, target, moduleHost);
+    const { native, oracle, oracleStatus, oracleStderr } = runModulesOnHost(
+        files,
+        "main.mjs",
+        { gcStress: false },
+    );
+    assert.equal(oracleStatus, 0, oracleStderr);
+    assert.equal(oracle, "true true true\ndata\ntrue\n");
+    assert.equal(native.status, 0, native.stderr);
+    assert.equal(native.stdout, oracle);
+});
+
+test("a replaced Boolean can call a re-exported builtin getter like Node", () => {
+    const { native, oracle, oracleStatus, oracleStderr } = runModulesOnHost(
+        {
+            "patch.mjs": `
+                export {getBuiltinModule as default} from 'node:process';
+                globalThis.Boolean = get => get('path').basename('/test/data');
+            `,
+            "main.mjs": `
+                import load from './patch.mjs';
+                console.log(Boolean(load), globalThis.Boolean?.(load));
+            `,
+        },
+        "main.mjs",
+        { gcStress: false },
+    );
+    assert.equal(oracleStatus, 0, oracleStderr);
+    assert.equal(oracle, "data data\n");
+    assert.equal(native.status, 0, native.stderr);
+    assert.equal(native.stdout, oracle);
 });
 
 test("CommonJS process property checks omit networking on both x64 targets", () => {
