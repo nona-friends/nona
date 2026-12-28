@@ -177,22 +177,30 @@ reuse its entry body too. Registration of the current module graph, static and
 dynamic dependency tables, deferred link errors and initial evaluation order
 remain deterministic program assembly and always run again.
 
-The lowering context projects the current source unit's AST, computed syntax,
-binding/scope maps, declarations, functions, capture owners, script strictness
-and source text, namespace/meta storage and shared main-frame layout. Module
-entries additionally use the binder's dependency-aware identity. Resolved global
-slots, frame indices and function labels are explicit inputs. Inserting a module
-or changing export layout therefore invalidates affected lowering entries; this
-step does not attempt symbolic relocation of binding-owned storage or labels.
-An unrelated module's body is not a universal key input. Conservative misses from
-changed shared frame layout or transitive binding evidence are intentional;
-unchanged module-local binding analysis remains independently reusable.
+Module lowering uses the binder's `localIdentity` together with the current
+linked context. The binder still computes the full transitive identity and
+relinks imports on every build. The context includes direct request specifiers
+and resolved paths, plus the actual storage slots, lexical checks and FFI
+annotations of reachable bindings, including targets reached through re-exports.
+A dependency body edit or a change to resolver evidence alone can therefore
+leave consumer lowering reusable. A changed resolution path or a different
+linked binding invalidates the affected context. Whole-program optimization
+still sees every changed body.
+
+The context also covers the unit's AST, computed syntax, scope maps, declarations,
+functions, capture owners, script strictness and source text, namespace/meta
+storage and shared main-frame layout. All producers in a module share this
+context. An edit can invalidate the whole module, and layout changes can affect
+other modules because lowering embeds storage indices and function labels.
 
 Each cached lowering pass groups functions and declarations by owner and
-indexes the binder's maps once. Each source unit selects only its reachable
-nodes, including shared nodes and generated getters, in the original map
-order. These indexes live for one compilation. A new graph builds its own
-indexes even when all lowering entries hit.
+indexes the binder's maps once. Each source unit selects its reachable nodes
+in the original map order. Generated namespace getters keep their script
+source attribution, but the cache groups each getter and its synthetic
+`#export` reference with the exporting module. A change to one getter's span
+therefore leaves getters in unrelated modules reusable. These indexes live
+for one compilation. A new graph builds its own indexes even when all lowering
+entries hit.
 
 Each lower producer uses a private template-slot counter and FFI table, rather
 than inheriting earlier producers' allocation state. Cache payloads retain local
@@ -425,7 +433,7 @@ fields, duplicate dependency identities and unsupported key values are rejected.
 | `parsing`           | Source content hash, language mode, parser flags                                                                                           |
 | `resolution`        | Requester, specifier, ordered resolution conditions, resolver flags                                                                        |
 | `binding`           | Effective module AST identity, module-local mode, symbolic script scope; linked metadata separately includes validated resolution evidence |
-| `lowering`          | Binding key, lowering flags                                                                                                                |
+| `lowering`          | Local binding key, linked lowering context, producer ID                                                                                    |
 | `optimization`      | Lowering key, target, runtime ABI, flags, whole-program/code-generation assumptions, effective profile identity                            |
 | `emitted-fragments` | Optimization key, target, runtime ABI, flags, code-generation assumptions                                                                  |
 

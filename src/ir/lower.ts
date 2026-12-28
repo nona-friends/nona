@@ -119,7 +119,10 @@ export function lower(
         ffi: [] as FfiDeclarationIR[],
     };
     const contexts = new Map<number | undefined, string>();
-    let inputs: ReturnType<typeof indexLoweringInputs> | undefined;
+    const inputs =
+        options.cache && options.cache.store.enabled !== false
+            ? indexLoweringInputs(bound)
+            : undefined;
     const produce = (
         owner: number | undefined,
         id: string,
@@ -128,7 +131,6 @@ export function lower(
         if (options.cache?.store.enabled === false)
             options.cache.store.bypass?.("lowering", "disabled");
         else if (options.cache && !contexts.has(owner)) {
-            inputs ??= indexLoweringInputs(bound);
             contexts.set(
                 owner,
                 loweringContext(bound, owner, options.cache, inputs),
@@ -137,9 +139,11 @@ export function lower(
         return cachedLowering(
             options.cache,
             contexts.get(owner),
+            // The context covers freshly linked imports and re-exports.
+            // Dependency bodies enter whole-program optimization separately.
             owner === undefined
                 ? undefined
-                : bound.modules![owner]!.binding?.identity,
+                : bound.modules![owner]!.binding?.localIdentity,
             id,
             bound.globals.length,
             templateCaches,
@@ -202,7 +206,7 @@ export function lower(
     });
     for (const f of bound.functions) {
         const lowered = produce(
-            f.module,
+            inputs?.ownerOf(f),
             `${f.realmLocal ? "js.rfn" : "js.fn"}.${f.index}`,
             (allocation) =>
                 new Lowerer(bound, f, allocation).run(f.declaration.body.body),

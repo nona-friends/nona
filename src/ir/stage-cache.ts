@@ -35,12 +35,16 @@ interface Lowered {
 /** Template slots are local relocations, disjoint from binding-owned globals. */
 const templateBase = -0x100000000;
 
-function byOwner(functions: BoundFunction[]) {
+function byOwner(
+    functions: BoundFunction[],
+    ownerOf: (fn: BoundFunction) => number | undefined,
+) {
     const groups = new Map<number | undefined, BoundFunction[]>();
     for (const fn of functions) {
-        const group = groups.get(fn.module);
+        const owner = ownerOf(fn);
+        const group = groups.get(owner);
         if (group) group.push(fn);
-        else groups.set(fn.module, [fn]);
+        else groups.set(owner, [fn]);
     }
     return groups;
 }
@@ -66,9 +70,18 @@ function byNode<T>(map: Map<A.Node, T> | undefined) {
 
 /** Build once for the current linked program, never across compilations. */
 export function indexLoweringInputs(bound: BoundProgram) {
+    // Generated getters have script source attribution. Group them with the
+    // exporting module for caching only, so its projection visits the getter's
+    // synthetic #export reference and includes the current resolved binding.
+    const getterOwners = new Map<BoundFunction, number>();
+    for (const module of bound.modules ?? [])
+        for (const getter of module.getters)
+            getterOwners.set(getter, module.record.index);
+    const ownerOf = (fn: BoundFunction) => fn.module ?? getterOwners.get(fn);
     return {
-        functions: byOwner(bound.functions),
-        declarations: byOwner(bound.declarations),
+        ownerOf,
+        functions: byOwner(bound.functions, ownerOf),
+        declarations: byOwner(bound.declarations, ownerOf),
         bindings: byNode(bound.bindings),
         functionNodes: byNode(bound.functionNodes),
         withChains: byNode(bound.withChains),
@@ -151,10 +164,15 @@ export function loweringContext(
             module: module && {
                 index: module.record.index,
                 path: module.record.path,
+                // A different resolution can occupy the same global slots.
+                requests: [...module.record.requests].map(([name, target]) => [
+                    name,
+                    bound.modules![target]!.record.path,
+                ]),
                 namespace: binding(module.namespace),
                 meta: binding(module.meta),
                 exportNames: module.exportNames,
-                getters: module.getters.map(fn),
+                getters: module.getters.map(label),
             },
         }),
     );

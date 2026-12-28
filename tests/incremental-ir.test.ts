@@ -226,6 +226,102 @@ test("fresh processes reuse lowering and optimization through leaf, shared, expo
         assert.equal(compareClean(root).behavior, exports.behavior);
     }));
 
+test("lowering reuses unchanged consumers and getters across body edits and condition changes", () =>
+    fixture((root, cache) => {
+        const write = (name: string, text: string) =>
+            writeFileSync(join(root, name), text);
+        write(
+            "package.json",
+            '{"imports":{"#selected":{"alternate":"./leaf.mjs","default":"./shared.mjs"}}}',
+        );
+        write(
+            "a.mjs",
+            'import {value as shared} from "./shared.mjs"; import {value as leaf} from "./leaf.mjs"; export function a(){return shared()+leaf();}',
+        );
+        write(
+            "b.mjs",
+            'import {value as shared} from "./shared.mjs"; export function b(){return shared()+1;}',
+        );
+        const source =
+            'import {a} from "./a.mjs"; import {b} from "./b.mjs"; import {value} from "#selected"; console.log(a(),b(),value());';
+        const build = (conditions?: string[]) => {
+            const options = {
+                fileName: join(root, "entry.mjs"),
+                module: true,
+                target: "linux-x64" as const,
+                conditions,
+            };
+            const before = cache.store.statistics().lowering;
+            const cached = compile(source, {
+                ...options,
+                frontendCache: cache,
+                emissionCache: cache,
+            });
+            const clean = compile(source, options);
+            assert.ok(cached.ok && clean.ok);
+            assert.deepEqual(cached.image, clean.image);
+            const after = cache.store.statistics().lowering;
+            const misses = after.misses - before.misses;
+            assert.equal(after.hits - before.hits + misses, 18);
+            return misses;
+        };
+        const leaf = "export function value(){return 7;}";
+        const shared = "export function value(){return 3;}";
+        write("leaf.mjs", leaf);
+        write("shared.mjs", shared);
+        assert.equal(build(), 18);
+        assert.equal(build(), 0);
+        // A wider literal also changes the span of the generated leaf getter.
+        write("leaf.mjs", "export function value(){return 11;}");
+        const leafEdit = build();
+        write("leaf.mjs", leaf);
+        write("shared.mjs", "export function value(){return 5;}");
+        const sharedEdit = build();
+        write("shared.mjs", shared);
+        const conditions = build(["alternate"]);
+        // Each exporter has a body, namespace, function and getter. Only
+        // the entry's body and namespace see a different resolved import.
+        assert.deepEqual(
+            { leafEdit, sharedEdit, conditions },
+            { leafEdit: 4, sharedEdit: 4, conditions: 2 },
+        );
+    }));
+
+test("lowering tracks a re-export's slot, initialization check and resolved path", () =>
+    fixture((root, cache) => {
+        writeFileSync(join(root, "bridge.mjs"), 'export {value} from "#dep";');
+        const run = (frontendCache?: FrontendCache) =>
+            compileModuleToIR(
+                'import {value} from "./bridge.mjs"; import * as ns from "./bridge.mjs"; console.log(read(value),ns.value);',
+                join(root, "entry.mjs"),
+                undefined,
+                "function read(x){return x;}",
+                "linux-x64",
+                { inline: true },
+                frontendCache,
+            );
+        const edit = (declaration: string, file = "dep.mjs") => {
+            writeFileSync(
+                join(root, "package.json"),
+                JSON.stringify({ imports: { "#dep": "./" + file } }),
+            );
+            writeFileSync(join(root, file), declaration);
+            const before = cache.store.statistics().lowering;
+            assert.deepEqual(run(cache), run());
+            return cache.store.statistics().lowering.hits - before.hits;
+        };
+        edit("var x=1,y=2; export {x as value};");
+        // The named import and both synthetic getters must follow y.
+        // Only the real script function can keep its old lowering.
+        assert.equal(edit("var x=1,y=2; export {y as value};"), 1);
+        // Keep the slot and require a temporal dead zone check.
+        const lexical = "let x=1,y=2; export {y as value};";
+        edit(lexical);
+        // The direct resolution changes even though the slots stay the
+        // same. The script function and the two entry producers still hit.
+        assert.equal(edit(lexical, "other.mjs"), 3);
+    }));
+
 test("actual inlining, liveness and target assumptions partition optimized IR while parsing and lowering survive", () =>
     fixture((root) => {
         writeFileSync(
