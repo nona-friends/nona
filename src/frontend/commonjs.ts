@@ -306,16 +306,8 @@ export function analyzeCommonJs(program: A.Program): CommonJsAnalysis {
     };
 }
 
-/**
- * The literal `require('x')` and `require.resolve('x')` calls of a module
- * through the functions `module.createRequire` makes: `const require =
- * createRequire(import.meta.url)` (also through `module.createRequire`, an
- * imported alias or `const { createRequire: alias } = require('module')`) and
- * `createRequire(...)('x')`.
- */
-export function analyzeCreateRequire(
-    program: A.Program,
-): Pick<CommonJsAnalysis, "requires" | "resolves"> {
+/** Match the same require factories during table construction and builtin discovery. */
+export function createRequireMatcher(program: Pick<A.Program, "body">) {
     const factories = new Set(["createRequire"]);
     for (const statement of program.body)
         if (
@@ -354,6 +346,20 @@ export function analyzeCreateRequire(
                     factories.add(property.value.id.name);
         }
     });
+    return makesRequire;
+}
+
+/**
+ * The literal `require('x')` and `require.resolve('x')` calls of a module
+ * through the functions `module.createRequire` makes: `const require =
+ * createRequire(import.meta.url)` (also through `module.createRequire`, an
+ * imported alias or `const { createRequire: alias } = require('module')`) and
+ * `createRequire(...)('x')`.
+ */
+export function analyzeCreateRequire(
+    program: Pick<A.Program, "body">,
+    makesRequire = createRequireMatcher(program),
+): Pick<CommonJsAnalysis, "requires" | "resolves"> {
     const names = new Set<string>();
     walk(program.body, (node) => {
         if (node.kind === "Var")
@@ -795,6 +801,13 @@ export class NodeModuleHost implements ModuleHost {
         return { imports, entries };
     }
 
+    private parseRequireTable(source: string): A.Program {
+        const program = parse(lex(source, { module: true }), { module: true });
+        for (const statement of program.body)
+            if (statement.kind === "Import") statement.requireTable = true;
+        return program;
+    }
+
     /** The record that registers an ES module's createRequire table. */
     private requireTableProgram(path: string): A.Program {
         const analysis = this.moduleRequires.get(path) ?? {
@@ -806,7 +819,7 @@ export class NodeModuleHost implements ModuleHost {
             `import {defineRequire as __nona_cjs_define_require} from 'nona:internal/commonjs';\n` +
             imports.join("\n") +
             `\n__nona_cjs_define_require(${JSON.stringify(nativePath(path))}, new Map([${entries.join(", ")}]));\n`;
-        return parse(lex(source, { module: true }), { module: true });
+        return this.parseRequireTable(source);
     }
 
     private factoryProgram(path: string): A.Program {
@@ -819,7 +832,7 @@ export class NodeModuleHost implements ModuleHost {
         const header =
             imports.join("\n") +
             `\nexport default __nona_cjs_define(${JSON.stringify(nativePath(path))}, ${JSON.stringify(nativeDirname(path))}, null, new Map([${entries.join(", ")}]));\n`;
-        const program = parse(lex(header, { module: true }), { module: true });
+        const program = this.parseRequireTable(header);
         // The wrapper's own Function(...) and eval(...) are compiled ahead of time
         // in its scope; their hoisted helpers move into the wrapper's body.
         const lowered = lowerLiteralEval(

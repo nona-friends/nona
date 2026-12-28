@@ -5,7 +5,14 @@ import { spawnSync } from "node:child_process";
 import { mkdtempSync, writeFileSync, unlinkSync, rmdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { compileToIR, compileModuleToIR } from "../src/compiler.js";
+import {
+    compileToIR,
+    compileModuleToIR,
+    modulePath,
+    nodeModuleHost,
+} from "../src/compiler.js";
+import { factorySuffix } from "../src/frontend/commonjs.js";
+import { builtinModuleRequests } from "../src/frontend/modules.js";
 import {
     builtinSpecifiers,
     withBuiltinModules,
@@ -75,6 +82,69 @@ function boundary() {
     return context;
 }
 const networkProviders = ["nona:internal/fetch", "nona:internal/websocket"];
+test("CommonJS process discovery follows require results and real escapes", () => {
+    const fileName = "metadata.cjs";
+    for (const target of ["win32-x64", "linux-x64"] as const) {
+        const requests = (source: string) => {
+            const node = nodeModuleHost(target, { fileName, source });
+            const ast = node.program(modulePath(fileName) + factorySuffix)!;
+            return builtinModuleRequests(ast, withBuiltinModules(node, target));
+        };
+        for (const source of [
+            "Object.hasOwn(require('node:process'), 'env')",
+            "const p = require('process'); Reflect.has(p, key)",
+            "const {env} = require('nona:process'); env[key]",
+            "function f(require) { use(require('process')); }",
+            "const load = require('module').createRequire(__filename); Object.hasOwn(load('process'), 'env')",
+            "require('path'); use(require)",
+        ])
+            assert.deepEqual(requests(source), [], source);
+        assert.deepEqual(
+            requests(
+                "const p = require('process'); p.getBuiltinModule('path')",
+            ),
+            ["node:path"],
+        );
+        for (const source of [
+            "use(require('node:process'))",
+            "const p = require('process'); const q = p; q[key](name)",
+            "module.exports = require('process')",
+            "require('process'); use(require(name))",
+            "require('process'); use(module.require('process'))",
+            "require('process'); const load = require; use(load('process'))",
+            "require('process'); use(require)",
+            "require('process'); use(require.call(null, 'process'))",
+            "const load = require('module').createRequire(__filename); use(load('process'))",
+        ]) {
+            const paths = requests(source);
+            for (const path of ["node:path", ...networkProviders])
+                assert.ok(paths.includes(path), source);
+        }
+    }
+});
+
+test("createRequire tables leave process checks selective in ES modules", () => {
+    const source = `
+        import {createRequire as make} from 'node:module';
+        const load = make(import.meta.url);
+        const p = load('node:process');
+        console.log(Object.hasOwn(p, 'env'), p.getBuiltinModule('path').sep);
+    `;
+    for (const target of ["win32-x64", "linux-x64"] as const) {
+        const { scripts } = compileModuleToIR(
+            source,
+            "metadata.mjs",
+            undefined,
+            "",
+            target,
+        );
+        assert.ok(scripts!.includes("node:process"));
+        assert.ok(scripts!.includes("node:path"));
+        for (const path of ["node:fs", ...networkProviders])
+            assert.ok(!scripts!.includes(path), target + " " + path);
+    }
+});
+
 test("shadowed process bindings and aliases do not select network globals", () => {
     for (const target of ["win32-x64", "linux-x64"] as const) {
         for (const source of [

@@ -1,6 +1,7 @@
 import { lowerDynamicFunctions } from "./dynamic-functions.js";
 import { lowerLiteralEval } from "./eval-aot.js";
 import { boundNames } from "./declarations.js";
+import { analyzeCreateRequire, createRequireMatcher } from "./commonjs.js";
 import { CompileError } from "../diagnostics.js";
 import { networkGlobalProviders } from "../global-builtins.js";
 import type * as A from "./ast.js";
@@ -115,7 +116,7 @@ function walk(
 
 /** Plan only user AST requests; provider exports must not recursively select inventory. */
 export function builtinModuleRequests(
-    ast: Pick<A.Program, "body" | "module">,
+    ast: Pick<A.Program, "body" | "module" | "source">,
     host: ModuleHost,
 ): string[] {
     const literals = new Set<string>(),
@@ -133,7 +134,7 @@ export function builtinModuleRequests(
     // though the AST stores function parameters and defaults separately.
     const defaultTargets = new Map<A.Node, A.BindingPattern>();
     const parameterCopies = new Map<A.Identifier, A.Identifier>();
-    let commonJsGlobal: A.Identifier | undefined;
+    let wrapperBindings: Map<string, A.Identifier> | undefined;
     const constantInitializers = new Map<A.Identifier, A.Expression>();
     const scopeBindings = new Map<
         A.Node | undefined,
@@ -217,7 +218,7 @@ export function builtinModuleRequests(
             });
             remember(fn.rest, node);
             if (fn.kind === "FunctionExpression" && fn.commonJsWrapper)
-                commonJsGlobal = scopeBindings.get(fn)?.get("global");
+                wrapperBindings = scopeBindings.get(fn);
         } else if (node.kind === "ObjectPattern") {
             for (const { value } of (node as A.ObjectPattern).properties)
                 if (value.init) defaultTargets.set(value.init, value.id);
@@ -348,11 +349,48 @@ export function builtinModuleRequests(
         globalDescriptorAliases = aliases(),
         processAliases = aliases("process"),
         processNamespaces = aliases(),
+        requireAliases = aliases(),
         getterAliases = aliases(),
         processModules = new Set(["process", "node:process", "nona:process"]);
+    const commonJsGlobal = wrapperBindings?.get("global"),
+        commonJsRequire = wrapperBindings?.get("require"),
+        commonJsModule = wrapperBindings?.get("module"),
+        makesRequire =
+            ast.module && ast.source?.includes("createRequire")
+                ? createRequireMatcher(ast)
+                : undefined;
+    // A factory contains its table imports. An ES module using createRequire
+    // registers them in a separate record, so consult its literal requests.
+    const processInTable = wrapperBindings
+        ? ast.body.some(
+              (s) =>
+                  s.kind === "Import" &&
+                  s.requireTable &&
+                  processModules.has(s.source),
+          )
+        : makesRequire &&
+          analyzeCreateRequire(ast, makesRequire).requires.some((name) =>
+              processModules.has(name),
+          );
     if (commonJsGlobal) globalAliases.add(commonJsGlobal);
+    if (commonJsRequire) requireAliases.add(commonJsRequire);
+    const requireFunction = (value: A.Expression) =>
+        processInTable &&
+        ((value.kind === "Identifier" && requireAliases.has(value)) ||
+            (commonJsModule &&
+                value.kind === "Member" &&
+                value.object.kind === "Identifier" &&
+                bindingOf(value.object) === commonJsModule &&
+                text(value.property) === "require") ||
+            makesRequire?.(value));
+    // The generated thunk only supplies the loader with a namespace.
+    // Track the default export where user code calls require instead.
     for (const statement of ast.body)
-        if (statement.kind === "Import" && processModules.has(statement.source))
+        if (
+            statement.kind === "Import" &&
+            !statement.requireTable &&
+            processModules.has(statement.source)
+        )
             for (const specifier of statement.specifiers) {
                 if (
                     specifier.kind === "named" &&
@@ -369,9 +407,9 @@ export function builtinModuleRequests(
                         processNamespaces.add(specifier.local);
                 }
             }
-    // Keep the conservative method-name fallback for opaque receivers such
-    // as require("process"). A parameter can receive process through a
-    // tracked default or an argument escape, both handled separately.
+    // Keep the conservative method-name fallback for opaque receivers.
+    // A parameter can receive process through a tracked default or an
+    // argument escape, both handled separately.
     const mayHaveBuiltinGetter = (object: A.Expression) => {
         const seen = new Set<A.Identifier>();
         while (object.kind === "Identifier") {
@@ -418,6 +456,7 @@ export function builtinModuleRequests(
     };
     const reflectionsByTarget = new Map<A.Node, Reflection>();
     const reflectedReads = new Map<A.Call, Reflection>();
+    const definedTargets = new Map<A.Call, A.Expression>();
     const recordCall = (call: A.Call) => {
         const { callee } = call,
             [object, argument] = call.arguments;
@@ -445,6 +484,15 @@ export function builtinModuleRequests(
         reflectionsByTarget.set(object, access);
         if (method === "get" || method === "getOwnPropertyDescriptor")
             reflectedReads.set(call, access);
+        // Object.defineProperty returns its target. Reflect.defineProperty
+        // returns a boolean. Replaced methods still escape in reflectedAccess.
+        if (
+            method === "defineProperty" &&
+            callee.object.kind === "Identifier" &&
+            callee.object.name === "Object" &&
+            !bindingOf(callee.object)
+        )
+            definedTargets.set(call, object);
     };
     const globalProperty = (
         expression: A.Expression,
@@ -525,8 +573,12 @@ export function builtinModuleRequests(
                 expression = expression.object;
             } else expression = stepsOf(expression).at(-1)!;
         }
-        if (expression.kind === "Call")
-            return globalProperty(expression, globalAliases);
+        if (expression.kind === "Call") {
+            const target = definedTargets.get(expression);
+            return target
+                ? globalObject(target)
+                : globalProperty(expression, globalAliases);
+        }
         const id = aliasIdentifier(expression);
         if (id) return globalAliases.has(id);
         if (expression.kind !== "This" || ast.module) return false;
@@ -544,10 +596,6 @@ export function builtinModuleRequests(
                 return false;
         return true;
     };
-    const requestsProcess = (first?: A.Argument) =>
-        first &&
-        first.kind !== "SpreadElement" &&
-        processModules.has(text(first) ?? "");
     const processNamespace = (expression: A.Expression) => {
         const id = aliasIdentifier(expression);
         return !!id && processNamespaces.has(id);
@@ -565,8 +613,14 @@ export function builtinModuleRequests(
             );
         if (expression.kind === "Call") {
             const first = expression.arguments[0],
+                name =
+                    first && first.kind !== "SpreadElement"
+                        ? text(first)
+                        : undefined,
                 callee = expression.callee;
-            if (requestsProcess(first))
+            if (first && requireFunction(callee))
+                return name === undefined || processModules.has(name);
+            if (name && processModules.has(name))
                 return (
                     (callee.kind === "Member" &&
                         text(callee.property) === "getBuiltinModule" &&
@@ -756,6 +810,10 @@ export function builtinModuleRequests(
         if (!init) return;
         if (id.kind === "Identifier") {
             if (!bindingIds.has(id)) localValues.add(id);
+            if (requireFunction(init)) {
+                localValues.add(init);
+                if (requireAliases.add(id)) changed = true;
+            }
             for (const [, names] of intrinsicOwners)
                 if (refersTo(init, names) && names.add(id)) changed = true;
         }
@@ -970,17 +1028,30 @@ export function builtinModuleRequests(
         if (literal !== undefined) literals.add(literal);
         else if (first.kind !== "Literal") computed = true;
     };
-    const selectMember = (member: A.Member, parent?: A.Node) => {
+    const selectMember = (
+        member: A.Member,
+        parent?: A.Node,
+        value: A.Node = member,
+    ) => {
         const key = text(member.property),
             call =
-                parent?.kind === "Call" && (parent as A.Call).callee === member
+                parent?.kind === "Call" && (parent as A.Call).callee === value
                     ? (parent as A.Call)
                     : undefined;
         selectProperty(member.object, key, call?.arguments);
+        // Indirect invocation can return any entry in the require table.
+        if (
+            requireFunction(member.object) &&
+            (key === undefined ||
+                key === "call" ||
+                key === "apply" ||
+                key === "bind")
+        )
+            computed = true;
         if (key === "getBuiltinModule" && mayHaveBuiltinGetter(member.object)) {
             lookup = true;
             if (call) request(call.arguments);
-            else if (!getterDeclaration(parent, member)) computed = true;
+            else if (!getterDeclaration(parent, value)) computed = true;
         } else if (
             key === undefined &&
             (processObject(member.object) || globalObject(member.object))
@@ -991,7 +1062,7 @@ export function builtinModuleRequests(
                 globalObject(member.object) &&
                 (parent?.kind === "Unary" ||
                     (parent?.kind === "New" &&
-                        (parent as A.New).callee === member));
+                        (parent as A.New).callee === value));
             if (!scalarGlobal) computed = true;
             else if (member.property.kind !== "Literal")
                 dynamicGlobalKey = true;
@@ -1015,6 +1086,7 @@ export function builtinModuleRequests(
                         globalAliases.has(binding) ||
                         globalDescriptorAliases.has(binding) ||
                         processAliases.has(binding) ||
+                        requireFunction(binding) ||
                         getterAliases.has(binding)
                     )
                         computed = true;
@@ -1030,11 +1102,15 @@ export function builtinModuleRequests(
         const isProcess = processObject(node as A.Expression);
         const isGlobal = globalObject(node as A.Expression);
         const isDescriptor = globalDescriptor(node as A.Expression);
+        const isRequire = requireFunction(node as A.Expression);
         if (isProcess) requireRuntimePrelude("process");
-        if (isProcess || isGlobal || isDescriptor) {
+        if (isProcess || isGlobal || isDescriptor || isRequire) {
             // Simple local aliases are tracked; other object escapes may invoke the API
             // through unknown parameters, returned objects or aggregate contents.
             const receiver =
+                (isRequire &&
+                    parent?.kind === "Call" &&
+                    (parent as A.Call).callee === node) ||
                 (parent?.kind === "Member" &&
                     (parent as A.Member).object === node &&
                     (!isDescriptor ||
@@ -1055,9 +1131,12 @@ export function builtinModuleRequests(
         else if (node.kind === "OptionalChain") {
             const steps = stepsOf(node as A.OptionalChain);
             for (const [i, step] of steps.entries()) {
-                // The AST walk only sees the result of the whole chain.
                 if (processObject(step)) requireRuntimePrelude("process");
-                if (step.kind === "Member") selectMember(step, steps[i + 1]);
+                if (step.kind === "Member") {
+                    // The outer consumer sees the whole chain as its operand.
+                    const next = steps[i + 1];
+                    selectMember(step, next ?? parent, next ? step : node);
+                }
             }
         } else if (
             node.kind === "Identifier" &&

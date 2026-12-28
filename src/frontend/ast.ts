@@ -375,6 +375,8 @@ export interface ImportDeclaration extends Node {
     kind: "Import";
     source: string;
     specifiers: ImportSpecifier[];
+    /** Generated for a require table, outside the user's lexical scope. */
+    requireTable?: boolean;
 }
 export interface ExportSpecifier {
     local: string;

@@ -135,6 +135,7 @@ test("script var aliases expose WebSocket through the global object", () => {
 test("reflected globalThis aliases expose WebSocket in scripts and modules", () => {
     for (const expression of [
         "Reflect.get(globalThis, 'globalThis')",
+        "Object.defineProperty(globalThis, 'app', {value: 1})",
         "Object.getOwnPropertyDescriptor(globalThis, 'globalThis').value",
     ]) {
         const source = `const g = ${expression};
@@ -204,9 +205,25 @@ test("guarded process and global reads omit network globals on both x64 targets"
         const env = process && process.env;
         console.log(env.PATH);
         console.log(globalThis && globalThis.Math);
+        let k = 'Math';
+        console.log(typeof globalThis?.[k]);
     `;
     for (const target of ["win32-x64", "linux-x64"] as const)
         assertNoNetwork("guard.js", source, target);
+});
+
+test("CommonJS process property checks omit networking on both x64 targets", () => {
+    const source = `
+        console.log(Object.hasOwn(require('node:process'), 'env'));
+        const p = require('process');
+        console.log(Reflect?.has(p, 'pid'), Object.hasOwn(p, 'WebSocket'));
+    `;
+    for (const target of ["win32-x64", "linux-x64"] as const)
+        assertNoNetwork("metadata.cjs", source, target);
+    assert.equal(
+        run(source, { fileName: "metadata.cjs" }),
+        runOracle(source).stdout,
+    );
 });
 
 test("process property-existence checks omit network globals on both x64 targets", () => {

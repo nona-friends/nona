@@ -159,6 +159,10 @@ test("WebSocket and fetch discovery follows each binding and property independen
             ["let g; g ??= globalThis; function f(g) { return g.fetch; }", []],
             ["let k = 'WebSocket'; new globalThis[k](url)", [ws]],
             ["let k = 'WebSocket'; typeof globalThis[k]", [ws]],
+            ["let k = 'WebSocket'; typeof globalThis?.[k]", [ws]],
+            ["let k = 'WebSocket'; new (globalThis?.[k])(url)", [ws]],
+            ["let k = 'Math'; typeof globalThis?.[k]", []],
+            ["let k = 'Math'; typeof globalThis?.globalThis?.[k]", []],
             ["let k = 'WebSocket'; k in globalThis", [ws]],
             ["let k; k = 'Web' + 'Socket'; typeof globalThis[k]", [ws]],
             ["let k = 'fetch'; k in globalThis", [fetch]],
@@ -305,6 +309,22 @@ test("WebSocket and fetch discovery follows each binding and property independen
                 [ws],
             ],
             [
+                "const g = Object.defineProperty(globalThis, 'app', {value: 1}); typeof g.WebSocket",
+                [ws],
+            ],
+            [
+                "Object?.defineProperty(globalThis, 'app', {value: 1}).fetch",
+                [fetch],
+            ],
+            [
+                "const g = Object.defineProperty(globalThis, 'app', {value: 1}); typeof g.Math",
+                [],
+            ],
+            [
+                "const ok = Reflect.defineProperty(globalThis, 'app', {value: 1}); typeof ok.WebSocket",
+                [],
+            ],
+            [
                 "const g = Object.getOwnPropertyDescriptor(globalThis, 'globalThis').value; new g.WebSocket(url)",
                 [ws],
             ],
@@ -399,6 +419,7 @@ test("WebSocket and fetch discovery follows each binding and property independen
             "Reflect.get(process, 'getBuiltinModule')(name)",
             "function f(Reflect) { return Reflect.get(process, 'env'); }",
             "use(Reflect.get(globalThis, 'globalThis'))",
+            "use(Object.defineProperty(globalThis, 'app', {value: 1}))",
             "use(Object.getOwnPropertyDescriptor(globalThis, 'globalThis'))",
             "const p = process; function local(p) { return p(1); } p[key]()",
             "function run(p = process) { var p; return p[key](); }",
@@ -431,6 +452,14 @@ test("WebSocket and fetch discovery follows each binding and property independen
             assert.equal(requests.includes("node:path"), escapes, source);
             assert.equal(requests.includes(ws), escapes, source);
         }
+        const userNamespace =
+            "import * as __nona_cjs_d0 from 'node:process'; use(__nona_cjs_d0)";
+        assert.ok(
+            builtinModuleRequests(
+                parse(lex(userNamespace), { module: true }),
+                host,
+            ).includes(ws),
+        );
     }
 });
 

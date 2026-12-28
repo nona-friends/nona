@@ -174,10 +174,13 @@ Top-level `let` and `const` bindings and module variables do not create
 global properties. In CommonJS, the loader supplies `global` as an alias of
 `globalThis` unless the file declares its own `global`. Inner bindings
 still shadow the alias.
-The compiler follows aliases obtained from `Reflect.get(globalThis, "globalThis")`
-and `Object.getOwnPropertyDescriptor(globalThis, "globalThis").value` as
-well as assignments such as `g ??= globalThis`, `g ||= globalThis` and
-`g &&= globalThis`. A catch parameter default such as
+The compiler follows aliases obtained from `Reflect.get(globalThis, "globalThis")`,
+`Object.getOwnPropertyDescriptor(globalThis, "globalThis").value` and
+assignments such as `g ??= globalThis`, `g ||= globalThis` and `g &&= globalThis`.
+It also follows the target returned by `Object.defineProperty`. For example,
+after `const g = Object.defineProperty(globalThis, "app", {value: 1})`,
+`typeof g.WebSocket` selects the WebSocket provider.
+A catch parameter default such as
 `catch ({g = globalThis})` makes the same alias available to later defaults
 and the handler. A condition such as `if (this && this.Math)` or
 `globalThis ? 1 : 0` selects no networking provider. The same holds for
@@ -195,7 +198,8 @@ builtin inventory in those cases.
 
 The compiler follows immutable string keys by lexical binding, even when a
 function appears before the outer constant it uses. If it cannot resolve the
-key in `new globalThis[k](url)`, `typeof globalThis[k]` or `k in globalThis`,
+key in `new globalThis[k](url)`, `typeof globalThis[k]`,
+`typeof globalThis?.[k]` or `k in globalThis`,
 it selects networking providers whose names occur as string values or
 constant concatenations in that source. A name supplied entirely at run time
 can be missed. Use an explicit reference in that case.
@@ -208,6 +212,10 @@ WebSocket provider. Property checks such as
 Checking `Math` with `Object.hasOwn` or `Reflect.has` selects neither networking
 provider. The same holds for checks on `process`, including optional calls
 such as `Object.hasOwn?.(process, "env")` and `Reflect?.has(process, "pid")`.
+The compiler tracks the process object returned by CommonJS `require` and
+by loaders made with `createRequire`. The generated table alone does not
+expose the object to user code. Checking
+`Object.hasOwn(require("node:process"), "env")` leaves networking out.
 If the source reassigns the global binding or the method, the compiler
 keeps the builtin inventory because the replacement can call
 `process.getBuiltinModule`.
