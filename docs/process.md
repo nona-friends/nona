@@ -27,9 +27,13 @@ Static ES module imports preserve the getter through named, renamed, star,
 namespace and default re-exports. For example, a module can write
 `export {getBuiltinModule as get} from "node:process"`. An importer that
 uses `if (Boolean(get)) get?.("path")` requests only `node:path` and its
-dependencies in addition to the static imports. Passing the getter or a
-namespace containing it to an unknown function, exposing it through
-`import()`, or calling it with a computed module name selects the inventory.
+dependencies in addition to the static imports. When a namespace `ns`
+re-exports the getter under its original name, both
+`const {getBuiltinModule: get} = ns` and `const get = ns.getBuiltinModule`
+preserve this behavior. A `Boolean(get)` check alone adds no providers.
+Passing the getter or a namespace containing it to an unknown function,
+exposing it through `import()`, or calling it with a computed module name
+selects the inventory.
 The [discovery tests](../tests/process-builtin-source.test.ts) check the
 requests at the importing call site.
 

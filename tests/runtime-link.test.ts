@@ -270,6 +270,31 @@ test("imported helpers can replace Reflect.has to read WebSocket and process bui
     assert.equal(native.stdout, oracle);
 });
 
+test("a dynamically imported helper can expose WebSocket and process builtins through apply", () => {
+    const { native, oracle, oracleStatus, oracleStderr } = runModulesOnHost(
+        {
+            "patch.mjs": `
+                export function install(r) {
+                    r.has = (obj, key) => key === 'env'
+                        ? obj.WebSocket : obj.getBuiltinModule('path');
+                }
+            `,
+            "main.mjs": `
+                const {install} = await import('./patch.mjs');
+                install.apply(null, [Reflect]);
+                console.log(typeof Reflect.has(globalThis, 'env'));
+                console.log(Reflect.has(process, 'pid').basename('/test/data'));
+            `,
+        },
+        "main.mjs",
+        { gcStress: false },
+    );
+    assert.equal(oracleStatus, 0, oracleStderr);
+    assert.equal(oracle, "function\ndata\n");
+    assert.equal(native.status, 0, native.stderr);
+    assert.equal(native.stdout, oracle);
+});
+
 test("WebSocket is discovered through a destructured parameter default in scripts and modules", () => {
     const source = `
         function connect({WebSocket: Client} = globalThis) {
@@ -365,14 +390,18 @@ test("guarded process aliases and builtin getter checks omit networking on both 
 
 test("re-exported builtin getters and Boolean checks omit networking on both x64 targets", () => {
     const files: Record<string, string> = {
-        "getter.mjs": "export {getBuiltinModule as get} from 'node:process'",
+        "getter.mjs":
+            "export {getBuiltinModule, getBuiltinModule as get} from 'node:process'",
         "barrel.mjs":
             "export * from './getter.mjs'; export * as api from './getter.mjs'",
         "alias.mjs": "import {get} from './barrel.mjs'; export default get",
         "main.mjs": `
             import {get as load, api} from './barrel.mjs';
+            import * as ns from './getter.mjs';
             import read from './alias.mjs';
             const get = api?.get;
+            const {getBuiltinModule: lookup} = ns;
+            console.log(Boolean(lookup), lookup === get);
             console.log(Boolean?.(load), globalThis?.Boolean?.(get), read === load);
             if (Boolean(read)) console.log(read('path').basename('/test/data'));
             console.log(get?.('node:path') === load('path'));
@@ -390,7 +419,7 @@ test("re-exported builtin getters and Boolean checks omit networking on both x64
         { gcStress: false },
     );
     assert.equal(oracleStatus, 0, oracleStderr);
-    assert.equal(oracle, "true true true\ndata\ntrue\n");
+    assert.equal(oracle, "true true\ntrue true true\ndata\ntrue\n");
     assert.equal(native.status, 0, native.stderr);
     assert.equal(native.stdout, oracle);
 });

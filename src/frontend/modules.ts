@@ -132,14 +132,22 @@ export function builtinModuleRequests(
 const processModules = new Set(["process", "node:process", "nona:process"]);
 const builtinGetter = "process.getBuiltinModule";
 const processDefault = "node:process.default";
-type Intrinsic = string | IntrinsicExports | A.FunctionNode;
+type Intrinsic = string | IntrinsicExports | ImportPromise | A.FunctionNode;
+type IntrinsicSource = Pick<
+    ModuleRecord,
+    "ast" | "requests" | "dynamicRequests"
+>;
+interface ImportPromise {
+    namespace: IntrinsicExports;
+}
 interface IntrinsicExports {
     bindings: Map<string, Set<Intrinsic>>;
-    readers: Set<ModuleRecord>;
+    readers: Set<IntrinsicSource>;
 }
 interface IntrinsicLinks {
-    record: ModuleRecord;
+    record: IntrinsicSource;
     source(specifier: string): IntrinsicExports | undefined;
+    importPromises(specifier: string | undefined): ImportPromise[];
     publish(name: string, values: Iterable<Intrinsic>): void;
     registerParameter(parameter: A.BindingPattern): Set<Intrinsic> | undefined;
     pass(parameter: A.BindingPattern, value: Intrinsic): void;
@@ -175,6 +183,15 @@ const reflectWrites = ["defineProperty", "set"];
 const mutators = new Set([
     ...objectWrites.map((key) => "Object." + key),
     ...reflectWrites.map((key) => "Reflect." + key),
+]);
+// An opaque argument list can pass any of the shared reflection objects or
+// their mutators. The helper's writes still determine which checks it affects.
+const unknownArguments = new Set<Intrinsic>([
+    "Object",
+    "Reflect",
+    "Object.prototype",
+    ...receiverKeyMethods,
+    ...mutators,
 ]);
 
 function invalidateIntrinsic(
@@ -1012,6 +1029,21 @@ function collectBuiltinUsage(
                 values.add(value);
                 continue;
             }
+            // Keep the promise distinct from its fulfillment value. Either
+            // one can be aliased before a helper is read from the namespace.
+            if (value.kind === "ImportCall" && links) {
+                for (const promise of links.importPromises(
+                    text(value.argument),
+                ))
+                    values.add(promise);
+                continue;
+            }
+            if (value.kind === "Await" && links) {
+                for (const item of readValues(value.argument))
+                    if (typeof item !== "string" && "namespace" in item)
+                        values.add(item.namespace);
+                continue;
+            }
             const id = aliasIdentifier(value);
             if (id) {
                 const binding = bindingOf(id) ?? id.name;
@@ -1091,6 +1123,7 @@ function collectBuiltinUsage(
     const localValues = new Set<A.Node>();
     const localGetters = new Set<A.Node>();
     const localNamespaces = new Set<A.Node>();
+    const namespaceGetters = new Set<A.Node>();
     const escapedNamespaces = new Set<IntrinsicExports>();
     let changed = true;
     const bindIntrinsic = (id: A.BindingPattern, value: Intrinsic) => {
@@ -1148,8 +1181,18 @@ function collectBuiltinUsage(
                                   text(key) !== undefined &&
                                   value.id.kind === "Identifier",
                           )
-                )
+                ) {
                     localNamespaces.add(init);
+                    // A simple pattern binds the exported getter just like a
+                    // member read. Keep opaque receivers on the fallback path.
+                    if (
+                        id.kind === "ObjectPattern" &&
+                        value.bindings
+                            .get("getBuiltinModule")
+                            ?.has(builtinGetter)
+                    )
+                        namespaceGetters.add(init);
+                }
             }
         }
         const isProcess = processObject(init),
@@ -1180,6 +1223,8 @@ function collectBuiltinUsage(
         // renamed bindings use the same alias rules as ordinary members.
         for (const { key, value } of id.properties) {
             const name = text(key);
+            if (name === "getBuiltinModule" && namespaceGetters.has(init))
+                continue;
             if (
                 name === undefined ||
                 (isProcess && exposesBuiltinGetter(name))
@@ -1200,13 +1245,25 @@ function collectBuiltinUsage(
                 for (const value of links.registerParameter(parameter) ?? [])
                     bindIntrinsic(parameter, value);
     }
-    const passArguments = (call: A.Call, fn: A.FunctionNode) => {
-        for (const [index, parameter] of fn.parameters.entries()) {
-            const argument = call.arguments[index];
-            if (!argument || argument.kind === "SpreadElement") break;
-            for (const value of intrinsicValues(argument)) {
-                if (parents.has(fn)) bindIntrinsic(parameter, value);
-                else links?.pass(parameter, value);
+    const passArguments = (
+        callee: A.Expression,
+        args: (A.Argument | null)[] | undefined,
+    ) => {
+        for (const fn of intrinsicValues(callee)) {
+            if (typeof fn === "string" || !("kind" in fn)) continue;
+            let unknown = args === undefined;
+            for (const [index, parameter] of fn.parameters.entries()) {
+                let values = unknownArguments;
+                if (!unknown) {
+                    const argument = args?.[index];
+                    if (!argument) continue;
+                    if (argument.kind === "SpreadElement") unknown = true;
+                    else values = intrinsicValues(argument);
+                }
+                for (const value of values) {
+                    if (parents.has(fn)) bindIntrinsic(parameter, value);
+                    else links?.pass(parameter, value);
+                }
             }
         }
     };
@@ -1230,10 +1287,32 @@ function collectBuiltinUsage(
                 }
             }
         });
-        for (const call of callsWithTarget.keys())
-            for (const fn of intrinsicValues(call.callee))
-                if (typeof fn !== "string" && "kind" in fn)
-                    passArguments(call, fn);
+        for (const [call, first] of callsWithTarget) {
+            const { callee, arguments: args } = call;
+            passArguments(callee, args);
+            if (callee.kind !== "Member") continue;
+            // Function.prototype.call and apply consume the receiver before
+            // forwarding positional arguments to the underlying function.
+            const method = text(callee.property);
+            if (method === "call") passArguments(callee.object, args.slice(1));
+            else if (method === "apply") {
+                const reflect = globalName(callee.object) === "Reflect";
+                const list = args[reflect ? 2 : 1];
+                if (list)
+                    passArguments(
+                        reflect ? first : callee.object,
+                        list.kind === "ArrayLiteral"
+                            ? list.elements
+                            : undefined,
+                    );
+            } else if (method === "then" && links) {
+                // The fulfillment callback receives the same namespace as
+                // await, including when its first parameter is a pattern.
+                passArguments(first, [
+                    { kind: "Await", argument: callee.object, span: call.span },
+                ]);
+            }
+        }
     }
     // Export live bindings only after all of their local aliases are known.
     if (links)
@@ -1619,7 +1698,10 @@ function collectBuiltinUsage(
                     parent?.kind === "Var" &&
                     (parent as A.Var).declarations.find((d) => d.id === node)
                         ?.init;
-                if (!init || mayHaveBuiltinGetter(init))
+                if (
+                    !init ||
+                    (!namespaceGetters.has(init) && mayHaveBuiltinGetter(init))
+                )
                     computed = lookup = true;
             }
         }
@@ -1676,10 +1758,14 @@ function collectBuiltinUsage(
 function collectGraphBuiltinUsage(
     records: ModuleRecord[],
     replaced: Set<string>,
-    scriptTargets: Iterable<number>,
-    script?: ReturnType<typeof collectBuiltinUsage>,
+    scriptTargets: Map<string, number>,
+    script?: A.Program,
 ) {
-    const tables = new Map<number, IntrinsicExports>();
+    // One stable fulfillment identity per target keeps aliases finite even
+    // when an import promise is itself re-exported around a cycle.
+    const imports = new Map<IntrinsicSource, ImportPromise>();
+    const importAt = (index: number | undefined) =>
+        index === undefined ? undefined : imports.get(records[index]!);
     const users: ModuleRecord[] = [];
     for (const record of records) {
         // Trusted providers skip discovery. Seed the two process exports
@@ -1690,18 +1776,26 @@ function collectGraphBuiltinUsage(
             addIntrinsic(bindings, "getBuiltinModule", builtinGetter);
             addIntrinsic(bindings, "default", processDefault);
         } else continue;
-        tables.set(record.index, { bindings, readers: new Set() });
+        imports.set(record, { namespace: { bindings, readers: new Set() } });
     }
     const plans = new Map<
-        ModuleRecord,
+        IntrinsicSource,
         ReturnType<typeof collectBuiltinUsage>
     >();
-    const pending = new Set([...users].reverse());
+    const pending = new Set<IntrinsicSource>([...users].reverse());
+    // A classic script has no module index or exports, but its import()
+    // callbacks can pass arguments to helpers and read changing namespaces.
+    const entry = script && {
+        ast: script,
+        requests: scriptTargets,
+        dynamicRequests: [...scriptTargets.values()],
+    };
+    if (entry) pending.add(entry);
     const parameters = new Map<A.BindingPattern, Set<Intrinsic>>();
-    const owners = new Map<A.BindingPattern, ModuleRecord>();
+    const owners = new Map<A.BindingPattern, IntrinsicSource>();
     for (const record of pending) {
         pending.delete(record);
-        const table = tables.get(record.index)!;
+        const table = imports.get(record)?.namespace;
         const usage = collectBuiltinUsage(record.ast, replaced, {
             record,
             registerParameter(parameter) {
@@ -1713,11 +1807,22 @@ function collectGraphBuiltinUsage(
                     pending.add(owners.get(parameter)!);
             },
             source(specifier) {
-                const source = tables.get(record.requests.get(specifier)!);
+                const source = importAt(
+                    record.requests.get(specifier),
+                )?.namespace;
                 source?.readers.add(record);
                 return source;
             },
+            importPromises(specifier) {
+                if (specifier === undefined)
+                    return record.dynamicRequests
+                        .map(importAt)
+                        .filter((p) => p !== undefined);
+                const promise = importAt(record.requests.get(specifier));
+                return promise ? [promise] : [];
+            },
             publish(name, values) {
+                if (!table) return;
                 for (const value of values)
                     if (addIntrinsic(table.bindings, name, value))
                         for (const reader of table.readers) pending.add(reader);
@@ -1734,14 +1839,15 @@ function collectGraphBuiltinUsage(
         usage?: ReturnType<typeof collectBuiltinUsage>,
     ) => {
         for (const index of indices) {
-            const table = tables.get(index);
+            const table = importAt(index)?.namespace;
             if (table) {
                 escaped.add(table);
                 usage?.escapedNamespaces.add(table);
             }
         }
     };
-    expose(scriptTargets, script);
+    const scriptUsage = entry && plans.get(entry);
+    expose(scriptTargets.values(), scriptUsage);
     for (const record of users)
         expose(record.dynamicRequests, plans.get(record));
     for (const name of namespaceIntrinsics(escaped)) {
@@ -1752,7 +1858,10 @@ function collectGraphBuiltinUsage(
             replaced.add("Boolean");
         } else invalidateIntrinsic(replaced, name);
     }
-    return users.map((record) => [record, plans.get(record)!] as const);
+    return {
+        modules: users.map((record) => [record, plans.get(record)!] as const),
+        script: scriptUsage,
+    };
 }
 
 function selectBuiltinModules(
@@ -2039,15 +2148,13 @@ export function loadModuleGraph(
     // scripts and cycles. Trusted providers neither invalidate intrinsics
     // nor recursively request the inventory through their own exports.
     const replaced = new Set<string>();
-    const script =
-        options.script && collectBuiltinUsage(options.script, replaced);
-    const plans = collectGraphBuiltinUsage(
+    const { modules, script } = collectGraphBuiltinUsage(
         records,
         replaced,
-        scriptTargets.values(),
-        script,
+        scriptTargets,
+        options.script,
     );
-    for (const [record, usage] of plans)
+    for (const [record, usage] of modules)
         for (const specifier of selectBuiltinModules(usage, replaced, host))
             request(specifier, record);
     if (script && options.script) {
