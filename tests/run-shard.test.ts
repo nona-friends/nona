@@ -21,6 +21,7 @@ interface Shards {
     parseShard(text: string): { index: number; count: number };
     shardableNames(root: string, exclude: string[]): string[];
     loadTimings(): Record<string, number>;
+    splitGcStress(names: string[]): { stressed: string[]; other: string[] };
     planShardPhases(
         names: string[],
         env: Record<string, string | undefined>,
@@ -330,6 +331,22 @@ test("no-Agent phases preserve empty shards, GC cohorts and timing suffixes", as
         RUNNER_ENVIRONMENT: "self-hosted",
     });
     assert.ok(selfHosted.calls[0]?.args.includes("--test-concurrency=3"));
+});
+
+test("marked PR phases keep GC profile and timers stressed", async () => {
+    const { splitGcStress, planShardPhases } = await shards();
+    const names = ["gc-profile", "timers", "run-shard"];
+    const env = { NONA_GC_STRESS_SCOPE: "marked" };
+    const { stressed } = splitGcStress(names);
+
+    assert.deepEqual(planShardPhases(names, { ...env }, stressed), [
+        {
+            files: ["run-shard"],
+            env: { ...env, NONA_GC_STRESS: "off" },
+            suffix: "",
+        },
+        { files: ["gc-profile", "timers"], env, suffix: "-stress" },
+    ]);
 });
 
 test("marked and all GC modes preserve inherited settings in every child", async () => {
