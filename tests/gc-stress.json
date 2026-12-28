@@ -12,6 +12,8 @@
         "gui-desktop",
         "events",
         "gc",
+        "gc-profile",
+        "timers",
         "json-templates",
         "http-backpressure",
         "uncaught-report",

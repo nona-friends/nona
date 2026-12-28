@@ -32,6 +32,10 @@
   first-overflow growth as the default
   ([#747](https://github.com/nona-friends/nona/issues/747)).
 
+- Keep GC profiling and timer storage tests under GC stress in the default
+  Windows pull request shards
+  ([#856](https://github.com/nona-friends/nona/issues/856)).
+
 - Preserve resizable buffer metadata, fixed and tracking view graphs, shared
   wrapper identity and transfer ordering in `structuredClone`. Respect getter-driven
   property deletion and replacement, reject proxies without invoking traps, and
