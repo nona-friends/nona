@@ -12,6 +12,8 @@
         "gui-desktop",
         "events",
         "gc",
+        "gc-profile",
+        "timers",
         "crypto-keys-lifetime",
         "http-backpressure",
         "uncaught-report",
