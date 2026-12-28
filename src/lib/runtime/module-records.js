@@ -14,7 +14,7 @@
         append = core.append,
         objectCreate = Object.create,
         defineProperty = Object.defineProperty,
-        hasOwn = Object.prototype.hasOwnProperty;
+        hasOwn = core.hasOwn;
     // Source text modules: namespace exotic objects, evaluation and import().
     var reflectGetOwn = Reflect.getOwnPropertyDescriptor,
         reflectDefine = Reflect.defineProperty,
@@ -57,7 +57,7 @@
         });
         preventExtensions(target);
         function exported(key) {
-            return typeof key === "string" && hasOwn.call(lookup, key);
+            return typeof key === "string" && hasOwn(lookup, key);
         }
         function ownDescriptor(key) {
             return {
@@ -167,7 +167,7 @@
     // links node:crypto when a program names crypto (builtinModuleRequests),
     // and the module is evaluated on first access, as Node.js does.
     function installWebCrypto() {
-        if (hasOwn.call(globalThis, "crypto")) return;
+        if (hasOwn(globalThis, "crypto")) return;
         var accessor = reflectGetOwn(
             {
                 get crypto() {
@@ -182,7 +182,7 @@
     }
     // Resolve private providers by record index, without registering public aliases.
     function installNetworkGlobal(index, name, enumerable) {
-        if (hasOwn.call(globalThis, name)) return;
+        if (hasOwn(globalThis, name)) return;
         var accessor = reflectGetOwn(
             {
                 get [name]() {
@@ -255,11 +255,11 @@
             var text = String(specifier);
             var target,
                 record = referrer >= 0 ? moduleTable[referrer] : scriptRecord;
-            if (record && hasOwn.call(record.resolved, text))
+            if (record && hasOwn(record.resolved, text))
                 target = record.resolved[text];
             else if (record) {
                 var path = resolveSpecifier(text, record.path);
-                if (path !== undefined && hasOwn.call(modulePaths, path))
+                if (path !== undefined && hasOwn(modulePaths, path))
                     target = modulePaths[path];
             }
             if (target === undefined)

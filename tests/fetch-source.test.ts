@@ -489,6 +489,17 @@ test("process property-existence checks select neither inventory nor network glo
             ["Object.hasOwn(process, 'env')", []],
             ["Reflect.has(globalThis.process, 'pid')", []],
             ["Object.hasOwn(globalThis.process ?? {}, 'pid')", []],
+            ["'env' in (globalThis.process ?? {})", []],
+            [
+                "Object.hasOwn(typeof process !== 'undefined' ? process : {}, 'env')",
+                [],
+            ],
+            ["const p = process; key in (flag ? {} : p || {})", []],
+            ["'WebSocket' in (flag ? process : {})", []],
+            ["'WebSocket' in (globalThis ?? {})", [ws]],
+            ["'fetch' in (flag ? process : globalThis)", [fetch]],
+            ["let k = 'WebSocket'; k in (flag ? globalThis : {})", [ws]],
+            ["Reflect.has(flag ? globalThis : process, 'WebSocket')", [ws]],
             ["Reflect?.has(process || {}, key)", []],
             ["const p = process; Object.hasOwn?.(fallback ?? p, 'fetch')", []],
             [
@@ -550,6 +561,14 @@ test("process property-existence checks select neither inventory nor network glo
                 [],
             ],
             [
+                "const check = Object.prototype.hasOwnProperty; check.call = custom; globalThis.hasOwnProperty('Math'); Object.prototype.propertyIsEnumerable.call(process, 'pid')",
+                [],
+            ],
+            [
+                "const check = Object.prototype.hasOwnProperty; function f(check) { check.call = custom; } Object.prototype.hasOwnProperty.call(process, 'pid')",
+                [],
+            ],
+            [
                 "Object.assign(Reflect, {get: custom}); Reflect.has(process, 'pid')",
                 [],
             ],
@@ -583,6 +602,9 @@ test("process property-existence checks select neither inventory nor network glo
             "function check(Object) { return Object.prototype.hasOwnProperty.call(process, 'env'); }",
             "function check(Reflect) { return Reflect?.has(process, 'pid'); }",
             "function check(Object) { return Object.hasOwn(process ?? {}, 'pid'); }",
+            "function check(Object) { return Object.hasOwn(flag ? process : {}, 'pid'); }",
+            "Reflect.get(flag ? process : {}, 'getBuiltinModule')('path')",
+            "use(flag ? process : {})",
             "Reflect.get(process || {}, 'getBuiltinModule')('path')",
             "const d = Object.getOwnPropertyDescriptor(globalThis, 'process'); typeof d?.get()",
             "const d = Object.getOwnPropertyDescriptor(globalThis, 'process'); use(d?.get)",
@@ -642,6 +664,12 @@ test("replaced reflection methods can read globals or load builtins through proc
             "Object.prototype.hasOwnProperty = replacement; Object.prototype.hasOwnProperty.call(process, 'pid')",
             "const proto = Object.prototype; proto.propertyIsEnumerable = replacement; Object.prototype.propertyIsEnumerable.call(process, 'pid')",
             "Object.prototype.hasOwnProperty.call = replacement; Object.prototype.hasOwnProperty.call(process, 'pid')",
+            "const check = Object.prototype.hasOwnProperty; check.call = g => g.WebSocket; console.log(typeof Object.prototype.hasOwnProperty.call(globalThis, 'env'))",
+            "const check = Object.prototype.hasOwnProperty; check.call = p => p.getBuiltinModule('path'); console.log(typeof Object.prototype.hasOwnProperty.call(process, 'env').join)",
+            "const check = globalThis.propertyIsEnumerable; let alias; alias = check; Reflect.set(alias, 'call', replacement); Object.prototype.propertyIsEnumerable.call(process, 'pid')",
+            "const {hasOwnProperty: check} = Object.prototype; Object.defineProperty(check, 'call', {value: replacement}); globalThis.hasOwnProperty.call(globalThis, 'Math')",
+            "const check = Reflect.get(Object.prototype, 'hasOwnProperty'); check[key] = replacement; Object.prototype.hasOwnProperty.call(process, 'pid')",
+            "const check = flag ? Object.prototype.hasOwnProperty : other; const alias = fallback ?? check; alias.call = replacement; Object.prototype.hasOwnProperty.call(globalThis, 'env')",
             "function check() { return Reflect.has(process, 'pid'); } Reflect.has = replacement; check()",
         ])
             for (const module of [false, true]) {

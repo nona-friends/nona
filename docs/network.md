@@ -36,13 +36,16 @@ before assigning its replacement; module and function vars shadow it. Unknown
 computed callable global access conservatively selects the builtin inventory.
 The compiler also recognizes property-existence checks on `process`,
 `globalThis.process` and tracked process aliases. The recognized checks include
-unshadowed `Object.hasOwn`, `Reflect.has` and `Object.prototype` methods
-`hasOwnProperty` and `propertyIsEnumerable` invoked through `.call`. These checks
+the `in` operator, unshadowed `Object.hasOwn` and `Reflect.has`, and the
+`Object.prototype` methods `hasOwnProperty` and `propertyIsEnumerable`
+invoked through `.call`. These checks
 leave the builtin inventory and private network providers unselected, even for
 computed keys or keys named `fetch` and `WebSocket`. This also holds for
-guarded arguments such as `Object.hasOwn(globalThis.process ?? {}, "pid")`
-and `Reflect.has(process || {}, "env")`. Passing the process object to an
-unknown function or making a computed builtin lookup still selects the inventory.
+guarded operands such as `"env" in (globalThis.process ?? {})` and
+`Object.hasOwn(typeof process !== "undefined" ? process : {}, "env")`.
+If a branch can supply the global object, the key still selects its provider.
+Passing the process object to an unknown function or making a computed builtin
+lookup still selects the inventory.
 The module host supplies the private fetch provider separately from public
 builtin candidates. Module registration installs its global accessor by record
 index, so lazy fetch discovery does not expose `nona:internal/fetch` through
@@ -227,6 +230,11 @@ replacement can read arbitrary globals or call `process.getBuiltinModule`.
 The compiler checks for writes on the global object and `Object.prototype`,
 through the fourth argument of `Reflect.set` and through aliases returned by
 `Object.assign`, `Object.defineProperty` and `Object.defineProperties`.
+It also tracks writes to `.call` through aliases of property-check methods.
+For example, after `const check = Object.prototype.hasOwnProperty`, assigning
+to `check.call` affects `Object.prototype.hasOwnProperty.call`. The module
+loader captures its own property check before user code runs so these writes
+cannot redirect lookups of lazy globals or builtins.
 
 The provider evaluates on first read. Lexical declarations
 can shadow the global, and a script's top-level `var WebSocket` shares the
@@ -337,6 +345,10 @@ The linker supplies the provider and wire codec as private module records.
   retain control of their own offers.
 
 ### Differences from Node.js
+
+WebSocket URLs require an ASCII hostname. Nona's URL parser does not perform
+IDNA conversion. Supply the Punycode form of an internationalized hostname,
+for example `ws://xn--mnich-kva.de/` for `ws://münich.de/`.
 
 The constructor options only read `protocols`. Node's custom `headers` and
 `dispatcher` and extensions such as `permessage-deflate` are unsupported.
