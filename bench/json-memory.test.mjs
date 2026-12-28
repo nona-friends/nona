@@ -41,7 +41,17 @@ test("JSON memory snapshots accept only the ef958302 and current field layouts",
         "numberTemporaryCopied",
         "numberBuilderCopied",
         "numberClockFrequency",
+        "jsonPlanBuilds",
+        "jsonPlanHits",
+        "jsonPlanCurrent",
+        "jsonPlanPeak",
+        "jsonPlanMisses",
+        "jsonPlanShapeWalks",
+        "jsonPlanKeyQuotes",
+        "jsonPlanRetainedCurrent",
+        "jsonPlanRetainedPeak",
     ];
+    assert.equal(current.length, 46);
     for (const fields of [legacy, current]) {
         const generate = compilerDiagnosticSource(source, [...fields], current);
         const storage = `new Uint32Array(${fields.length * 2})`;
@@ -58,6 +68,7 @@ test("JSON memory snapshots accept only the ef958302 and current field layouts",
         [legacy[1], legacy[0], ...legacy.slice(2)],
         legacy.with(7, "unknown"),
         current.toSpliced(7, 1),
+        current.slice(0, 37),
         current.slice(0, -1),
         current.with(-1, "unknown"),
         [...current, "extra"],
