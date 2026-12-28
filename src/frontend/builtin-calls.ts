@@ -336,19 +336,33 @@ export function collectBuiltinCalls(scopes: BuiltinScopes) {
             init.elements.every((item) => item?.kind !== "SpreadElement")
         )
             spreadArrays.set(id, init);
+    // A direct push can grow a local array without invalidating the
+    // original prefix. Other uses may expose an alias that shrinks it.
+    const appendOnly = new Map(spreadArrays);
     for (const [node, parent] of parents) {
         if (node.kind === "Call") recordCall(node as A.Call);
         else if (node.kind === "OptionalChain")
             for (const step of stepsOf(node as A.OptionalChain))
                 if (step.kind === "Call") recordCall(step);
         if (
-            spreadArrays.size &&
+            appendOnly.size &&
             node.kind === "Identifier" &&
             parent?.kind !== "SpreadElement" &&
             scopes.isReference(node as A.Identifier)
         ) {
             const binding = bindingOf(node as A.Identifier);
-            if (binding) spreadArrays.delete(binding);
+            if (!binding || !appendOnly.has(binding)) continue;
+            spreadArrays.delete(binding);
+            const member =
+                parent?.kind === "Member" ? (parent as A.Member) : undefined;
+            const call = member && parents.get(member);
+            if (
+                member?.object !== node ||
+                text(member.property) !== "push" ||
+                call?.kind !== "Call" ||
+                (call as A.Call).callee !== member
+            )
+                appendOnly.delete(binding);
         }
     }
     const globalReceiver = (expression: A.Expression): boolean =>
@@ -396,6 +410,10 @@ export function collectBuiltinCalls(scopes: BuiltinScopes) {
     return {
         calls,
         spreadArray,
+        appendStart(receiver: Operand) {
+            const id = receiver.kind === "Identifier" && bindingOf(receiver);
+            return id ? (appendOnly.get(id)?.elements.length ?? 0) : 0;
+        },
         stepsOf,
         booleanChecks,
         reflectionsByTarget,

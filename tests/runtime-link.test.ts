@@ -378,17 +378,29 @@ for (const [call, expected] of [
     });
 }
 
-for (const [call, setup] of [
+for (const [call, setup, operation] of [
     [
         "Reflect.apply(...invocation)",
         "const invocation = [install, null]; invocation[2] = [null, {r: Reflect}];",
+        "an indexed write",
     ],
     [
         "install.apply(...invocation)",
         "const invocation = [null], alias = invocation; alias[1] = [null, {r: Reflect}];",
+        "an indexed write",
+    ],
+    [
+        "Reflect.apply(install, ...invocation)",
+        "const invocation = [null]; invocation.push([null, {r: Reflect}]);",
+        "push",
+    ],
+    [
+        "install.apply(...invocation)",
+        "const invocation = [null], alias = invocation; alias.push([null, {r: Reflect}]);",
+        "push",
     ],
 ] as const) {
-    test(`WebSocket and fetch match Node for ${call} after an indexed write`, () => {
+    test(`WebSocket and fetch match Node for ${call} after ${operation}`, () => {
         const { native, oracle, oracleStatus, oracleStderr } = runModulesOnHost(
             {
                 "main.mjs": `

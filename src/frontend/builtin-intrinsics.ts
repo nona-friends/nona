@@ -589,10 +589,10 @@ export function createIntrinsicTracker(
         readValues: ReadIntrinsics,
         offset = 0,
         opaque?: Invocation["opaque"],
+        uncertain = false,
     ) => {
         // After a variable-length spread, later elements can move right by
         // an unknown amount. Explicit elements still take a slot.
-        let uncertain = false;
         const spread = (source: Operand, start: number) => {
             addOpaqueTail(aggregate, Math.max(0, start));
             for (const value of operandValues(source, readValues, links))
@@ -722,6 +722,29 @@ export function createIntrinsicTracker(
         };
         if (site.callee.kind === "Member") forward(false);
         if (callees.has(reflectApply)) forward(true);
+        // A push can run repeatedly. Propagate each argument into the
+        // possible suffix of the same aggregate, including through aliases.
+        if (
+            site.receiver &&
+            site.callee.kind === "Member" &&
+            text(site.callee.property) === "push"
+        ) {
+            const start = callInfo.appendStart(site.receiver);
+            for (const owner of operandValues(
+                site.receiver,
+                intrinsicValues,
+                links,
+            ))
+                if (typeof owner !== "string" && "slots" in owner)
+                    addElements(
+                        owner,
+                        site.args,
+                        intrinsicValues,
+                        -start,
+                        site.opaque,
+                        true,
+                    );
+        }
         for (const fn of callees) {
             if (typeof fn === "string" || !("kind" in fn)) continue;
             const pass = (parameter: Parameter, index: number) => {

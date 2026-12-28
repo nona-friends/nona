@@ -313,6 +313,13 @@ separate. If discovery cannot resolve the target or list in
 `Reflect.apply(...invocation)`, it conservatively retains the builtin
 inventory for checks that the call could affect.
 
+Calls to `push` can also supply a nested argument list. For example,
+`const a = [null]; a.push([null, {r: Reflect}]); install.apply(...a)`
+passes the same object to `args[0]`. For a local array literal without
+spreads used only in direct `push` calls and spreads, appended arguments
+cannot precede the initial elements. If an alias could shorten the array,
+the compiler considers earlier positions too.
+
 The compiler also tracks explicit receivers passed by `.call`, `.apply`
 and `Reflect.apply`. For example, `install.call(Reflect)` can replace
 `Reflect.has` when `install` writes to `this.has`. An arrow inherits the
