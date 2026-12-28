@@ -276,6 +276,14 @@ test("WebSocket and fetch discovery follows each binding and property independen
                 source,
             );
         for (const [source, expected] of [
+            [
+                "const prefix = 'Web'; new globalThis[`${prefix}Socket`](url)",
+                [ws],
+            ],
+            [
+                "const suffix = 'ocke'; const name = `W${'e' + 'b'}S${suffix}t`; typeof globalThis[name]",
+                [ws],
+            ],
             ["const {env} = process; console.log(env.PATH)", []],
             ["const {process: {pid}} = globalThis; console.log(pid)", []],
             ["const {process: p} = globalThis; console.log(p.pid)", []],
@@ -310,6 +318,10 @@ test("WebSocket and fetch discovery follows each binding and property independen
             ],
             [
                 "const g = Object.defineProperty(globalThis, 'app', {value: 1}); typeof g.WebSocket",
+                [ws],
+            ],
+            [
+                "globalThis.Object.defineProperty(globalThis, 'app', {value: 1}).WebSocket",
                 [ws],
             ],
             [
@@ -426,6 +438,8 @@ test("WebSocket and fetch discovery follows each binding and property independen
             "const p = require('node:process'); const q = p; q.getBuiltinModule(key)",
             "Reflect.get(globalThis, key)",
             "Reflect.has(globalThis, key)",
+            "Reflect.has(globalThis, `Web${suffix}`)",
+            "function Reflect() {} Reflect.has = g => g.WebSocket; globalThis.Reflect.has(globalThis, 'pid')",
             "globalThis.hasOwnProperty(key)",
             "function f(Object) { return Object.hasOwn(globalThis, 'Math'); }",
             "const obj = {hasOwnProperty() { return this.WebSocket; }}; obj.hasOwnProperty.call(globalThis, 'Math')",
@@ -474,6 +488,27 @@ test("process property-existence checks select neither inventory nor network glo
         for (const [source, expected] of [
             ["Object.hasOwn(process, 'env')", []],
             ["Reflect.has(globalThis.process, 'pid')", []],
+            ["globalThis.Object.hasOwn(process, 'pid')", []],
+            ["globalThis.Reflect.has(process, 'pid')", []],
+            ["globalThis?.['Reflect'].has?.(process, key)", []],
+            [
+                "globalThis.Object.prototype.hasOwnProperty.call(process, 'pid')",
+                [],
+            ],
+            [
+                "const d = globalThis.Object.getOwnPropertyDescriptor(globalThis, 'process'); typeof d.get",
+                [],
+            ],
+            [
+                "function check(Object) { return globalThis.Object.hasOwn(process, 'env'); }",
+                [],
+            ],
+            ["globalThis.Object.hasOwn(globalThis, 'WebSocket')", [ws]],
+            ["globalThis.Reflect.get(globalThis, 'fetch')", [fetch]],
+            [
+                "Reflect.set({}, 'keys', replacement, Object); globalThis.Object.hasOwn(process, 'pid')",
+                [],
+            ],
             ["Object.hasOwn?.(process, 'env')", []],
             ["Reflect?.has(process, 'pid')", []],
             ["const p = process; Reflect?.['has']?.(p, name)", []],
@@ -535,7 +570,7 @@ test("process property-existence checks select neither inventory nor network glo
     }
 });
 
-test("reassigned reflection methods can load builtins through process", () => {
+test("replaced reflection methods can read globals or load builtins through process", () => {
     for (const target of ["win32-x64", "linux-x64"] as const) {
         const host = withBuiltinModules(
             { resolve: () => undefined, read: () => undefined },
@@ -551,20 +586,27 @@ test("reassigned reflection methods can load builtins through process", () => {
             "({check: Reflect.has} = methods); Reflect.has(process, 'pid')",
             "Object.defineProperty(Reflect, 'has', {value: replacement}); Reflect.has(process, 'pid')",
             "Reflect.set(Object, 'hasOwn', replacement); Object.hasOwn(process, 'env')",
+            "Reflect.set({}, 'hasOwn', g => g.WebSocket, Object); console.log(typeof Object.hasOwn(globalThis, 'env'))",
+            "Reflect.set({}, 'has', p => p.getBuiltinModule('path'), Reflect); Reflect.has(process, 'pid')",
+            "const owner = globalThis.Object; Reflect.set({}, 'hasOwn', replacement, owner); globalThis.Object.hasOwn(process, 'pid')",
+            "Object.hasOwn = replacement; globalThis.Object.hasOwn(process, 'pid')",
+            "globalThis.Reflect = replacement; globalThis.Reflect.has(process, 'pid')",
+            "globalThis.globalThis = replacement; globalThis.Object.hasOwn(process, 'pid')",
+            "function check(globalThis) { return globalThis.Reflect.has(process, 'pid'); }",
             "Object.assign(Reflect, methods); Reflect.has(process, 'pid')",
             "Object.prototype.hasOwnProperty = replacement; Object.prototype.hasOwnProperty.call(process, 'pid')",
             "const proto = Object.prototype; proto.propertyIsEnumerable = replacement; Object.prototype.propertyIsEnumerable.call(process, 'pid')",
             "Object.prototype.hasOwnProperty.call = replacement; Object.prototype.hasOwnProperty.call(process, 'pid')",
             "function check() { return Reflect.has(process, 'pid'); } Reflect.has = replacement; check()",
         ])
-            for (const module of [false, true])
-                assert.ok(
-                    builtinModuleRequests(
-                        parse(lex(source), { module }),
-                        host,
-                    ).includes("node:path"),
-                    source,
+            for (const module of [false, true]) {
+                const requests = builtinModuleRequests(
+                    parse(lex(source), { module }),
+                    host,
                 );
+                for (const path of ["node:path", "nona:internal/websocket"])
+                    assert.ok(requests.includes(path), source);
+            }
     }
 });
 

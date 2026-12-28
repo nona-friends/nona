@@ -197,11 +197,14 @@ or a rest pattern can expose `getBuiltinModule`, so the compiler keeps the
 builtin inventory in those cases.
 
 The compiler follows immutable string keys by lexical binding, even when a
-function appears before the outer constant it uses. If it cannot resolve the
-key in `new globalThis[k](url)`, `typeof globalThis[k]`,
+function appears before the outer constant it uses. It resolves concatenations
+and template literals when every operand or substitution is a constant string.
+For example, after `const prefix = "Web"`, ``globalThis[`${prefix}Socket`]``
+selects only the WebSocket provider. If the compiler cannot
+resolve the key in `new globalThis[k](url)`, `typeof globalThis[k]`,
 `typeof globalThis?.[k]` or `k in globalThis`,
 it selects networking providers whose names occur as string values or
-constant concatenations in that source. A name supplied entirely at run time
+constant string expressions in that source. A name supplied entirely at run time
 can be missed. Use an explicit reference in that case.
 
 Parameter defaults can alias or destructure the global object. Both
@@ -211,14 +214,16 @@ WebSocket provider. Property checks such as
 `globalThis.hasOwnProperty("WebSocket")` select the named provider.
 Checking `Math` with `Object.hasOwn` or `Reflect.has` selects neither networking
 provider. The same holds for checks on `process`, including optional calls
-such as `Object.hasOwn?.(process, "env")` and `Reflect?.has(process, "pid")`.
+such as `Object.hasOwn?.(process, "env")` and `Reflect?.has(process, "pid")`,
+and calls through `globalThis.Object` or `globalThis.Reflect`.
 The compiler tracks the process object returned by CommonJS `require` and
 by loaders made with `createRequire`. The generated table alone does not
 expose the object to user code. Checking
 `Object.hasOwn(require("node:process"), "env")` leaves networking out.
-If the source reassigns the global binding or the method, the compiler
-keeps the builtin inventory because the replacement can call
-`process.getBuiltinModule`.
+If the source replaces the global binding or the method, including through
+the fourth argument of `Reflect.set`, the compiler keeps the builtin inventory
+and both networking providers. The replacement can read arbitrary globals
+or call `process.getBuiltinModule`.
 
 The provider evaluates on first read. Lexical declarations
 can shadow the global, and a script's top-level `var WebSocket` shares the

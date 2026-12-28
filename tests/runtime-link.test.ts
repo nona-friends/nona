@@ -145,6 +145,27 @@ test("reflected globalThis aliases expose WebSocket in scripts and modules", () 
     }
 });
 
+test("constant template keys expose WebSocket in scripts and modules", () => {
+    const source =
+        "const prefix = 'Web'; try { new globalThis[`${prefix}Socket`]('file:///unsupported'); } catch (e) { console.log(e.name); }";
+    const expected = runOracle(source).stdout;
+    assert.equal(expected, "SyntaxError\n");
+    assert.equal(run(source), expected);
+    assert.equal(run(source, { module: true }), expected);
+});
+
+test("Reflect.set receivers can replace methods that read WebSocket and process builtins", () => {
+    const source = `
+        Reflect.set({}, 'hasOwn', g => g.WebSocket, Object);
+        console.log(typeof Object.hasOwn(globalThis, 'env'));
+        Reflect.set({}, 'has', p => p.getBuiltinModule('path'), Reflect);
+        console.log(typeof Reflect.has(process, 'pid').join);
+    `;
+    const expected = runOracle(source).stdout;
+    assert.equal(expected, "function\nfunction\n");
+    assert.equal(run(source), expected);
+});
+
 test("WebSocket is discovered through a destructured parameter default in scripts and modules", () => {
     const source = `
         function connect({WebSocket: Client} = globalThis) {
@@ -231,6 +252,7 @@ test("process property-existence checks omit network globals on both x64 targets
         const p = globalThis.process;
         const key = ['p', 'id'].join('');
         console.log(Object.hasOwn(process, 'env'), Reflect.has(p, key));
+        console.log(globalThis.Object.hasOwn(process, 'pid'), globalThis.Reflect.has(process, 'pid'));
         console.log(Object.hasOwn?.(process, 'env'), Reflect?.has(process, 'pid'));
         console.log(Reflect?.has?.(p, key), Object.prototype.hasOwnProperty.call?.(p, key));
         console.log(Object.prototype.hasOwnProperty.call(p, 'platform'));

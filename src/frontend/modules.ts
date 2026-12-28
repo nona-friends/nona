@@ -129,7 +129,7 @@ export function builtinModuleRequests(
     const parents = new Map<A.Node, A.Node | undefined>();
     walk(ast.body, (node, parent) => parents.set(node, parent));
     const bindingIds = new Set<A.Identifier>();
-    const scriptVars = new Set<string>();
+    const replaced = new Set<string>();
     // Defaults are expressions. Pair each one with its binding pattern even
     // though the AST stores function parameters and defaults separately.
     const defaultTargets = new Map<A.Node, A.BindingPattern>();
@@ -171,7 +171,7 @@ export function builtinModuleRequests(
             // Script var shares the global property. Its initializer may
             // read the provider first, or never run. Module vars shadow it.
             if (variable && !scope && !ast.module) {
-                scriptVars.add(id.name);
+                replaced.add(id.name);
                 continue;
             }
             bindings.set(id.name, id);
@@ -204,13 +204,14 @@ export function builtinModuleRequests(
             node.kind === "Function" ||
             node.kind === "FunctionExpression"
         ) {
-            const fn = node as A.FunctionNode;
-            remember(
-                fn.id,
-                node.kind === "FunctionExpression"
-                    ? node
-                    : enclosingScope(node),
-            );
+            const fn = node as A.FunctionNode,
+                scope =
+                    node.kind === "FunctionExpression"
+                        ? node
+                        : enclosingScope(node);
+            remember(fn.id, scope);
+            // A script function declaration also replaces the global property.
+            if (fn.id && !scope && !ast.module) replaced.add(fn.id.name);
             fn.parameters.forEach((parameter, index) => {
                 remember(parameter, node);
                 const init = fn.defaults?.[index];
@@ -307,8 +308,15 @@ export function builtinModuleRequests(
             typeof expression.value === "string"
         )
             return expression.value;
-        if (expression.kind === "Template" && !expression.expressions.length)
-            return expression.quasis[0];
+        if (expression.kind === "Template") {
+            let result = expression.quasis[0]!;
+            for (const [i, substitution] of expression.expressions.entries()) {
+                const value = text(substitution);
+                if (value === undefined) return undefined;
+                result += value + expression.quasis[i + 1]!;
+            }
+            return result;
+        }
         if (expression.kind === "Binary" && expression.operator === "+") {
             const left = text(expression.left),
                 right = text(expression.right);
@@ -445,6 +453,18 @@ export function builtinModuleRequests(
         )
             return expression.left;
     };
+    // Only direct references can establish an intrinsic call. An alias
+    // tracked for possible writes may also hold a user-defined object.
+    const globalName = (owner: A.Expression) => {
+        const base = owner.kind === "Member" ? owner.object : owner;
+        if (base.kind !== "Identifier" || !isReference(base) || bindingOf(base))
+            return undefined;
+        if (owner.kind === "Member")
+            return base.name === "globalThis"
+                ? text(owner.property)
+                : undefined;
+        return base.name;
+    };
     // Decode ordinary and optional calls alike. Index the first argument
     // for escape analysis and the result for tracking reflected aliases.
     type Reflection = {
@@ -488,9 +508,7 @@ export function builtinModuleRequests(
         // returns a boolean. Replaced methods still escape in reflectedAccess.
         if (
             method === "defineProperty" &&
-            callee.object.kind === "Identifier" &&
-            callee.object.name === "Object" &&
-            !bindingOf(callee.object)
+            globalName(callee.object) === "Object"
         )
             definedTargets.set(call, object);
     };
@@ -664,8 +682,7 @@ export function builtinModuleRequests(
                 read = reflectedReads.get(call);
             if (
                 callee.kind !== "Member" ||
-                callee.object.kind !== "Identifier" ||
-                callee.object.name !== "Object" ||
+                globalName(callee.object) !== "Object" ||
                 read?.method !== "getOwnPropertyDescriptor" ||
                 !processAliases.hasGlobal(read.key) ||
                 !globalObject(read.object)
@@ -894,9 +911,10 @@ export function builtinModuleRequests(
     // A write anywhere in this source can precede a call in a function
     // body. Invalidate only the affected intrinsic, or its entire receiver
     // for a computed write whose key we cannot resolve.
-    const replaced = new Set(scriptVars);
     const invalidateProperty = (object: A.Expression, key?: string) => {
         if (globalObject(object)) {
+            if (key === undefined || key === "globalThis")
+                replaced.add("globalThis");
             if (key === undefined || key === "Object") replaced.add("Object");
             if (key === undefined || key === "Reflect") replaced.add("Reflect");
         }
@@ -929,11 +947,15 @@ export function builtinModuleRequests(
     };
     for (const access of reflectionsByTarget.values()) {
         const { call, owner, method, object, key } = access;
-        if (
-            (method === "set" && refersTo(owner, reflectAliases)) ||
-            (method === "defineProperty" &&
-                (refersTo(owner, objectAliases) ||
-                    refersTo(owner, reflectAliases)))
+        if (method === "set" && refersTo(owner, reflectAliases)) {
+            invalidateProperty(object, key);
+            // Reflect.set can create the property on its explicit receiver.
+            const receiver = call.arguments[3];
+            if (receiver && receiver.kind !== "SpreadElement")
+                invalidateProperty(receiver, key);
+        } else if (
+            method === "defineProperty" &&
+            (refersTo(owner, objectAliases) || refersTo(owner, reflectAliases))
         )
             invalidateProperty(object, key);
         else if (
@@ -962,18 +984,22 @@ export function builtinModuleRequests(
             if (left.kind !== "Var") invalidateTarget(left);
         }
     }
-    const intrinsicReference = (id: A.Identifier, method: string) =>
-        isReference(id) &&
-        !bindingOf(id) &&
-        !replaced.has(id.name) &&
-        !replaced.has(id.name + "." + method);
+    const intrinsicReference = (owner: A.Expression, method: string) => {
+        const name = globalName(owner);
+        if (
+            !name ||
+            (owner.kind === "Member" && replaced.has("globalThis")) ||
+            replaced.has(name) ||
+            replaced.has(name + "." + method)
+        )
+            return undefined;
+        return name;
+    };
     // A user-defined method with the same name can use an arbitrary property
     // of its receiver when passed globalThis via .call().
     const objectPrototype = (object: A.Expression, method: string) =>
         object.kind === "Member" &&
-        object.object.kind === "Identifier" &&
-        object.object.name === "Object" &&
-        intrinsicReference(object.object, "prototype") &&
+        intrinsicReference(object.object, "prototype") === "Object" &&
         !replaced.has("Object.prototype." + method) &&
         text(object.property) === "prototype";
     const reflectedAccess = (
@@ -997,14 +1023,10 @@ export function builtinModuleRequests(
             )
                 return false;
         } else {
+            const name = intrinsicReference(owner, method);
             if (
-                owner.kind !== "Identifier" ||
-                !intrinsicReference(owner, method) ||
-                !(
-                    (owner.name === "Reflect" &&
-                        reflectKeyMethods.has(method)) ||
-                    (owner.name === "Object" && objectKeyMethods.has(method))
-                )
+                !(name === "Reflect" && reflectKeyMethods.has(method)) &&
+                !(name === "Object" && objectKeyMethods.has(method))
             )
                 return false;
             if (!isGlobal)
