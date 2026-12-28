@@ -212,7 +212,9 @@ A catch parameter default such as
 and the handler. A condition such as `if (this && this.Math)` or
 `globalThis ? 1 : 0` selects no networking provider. The same holds for
 guarded reads such as `const env = process && process.env` and
-`console.log(globalThis && globalThis.Math)`.
+`console.log((globalThis ?? {}).Math.PI)`. A conditional or logical
+expression can also supply the receiver directly. For example,
+`(flag ? globalThis : {})?.WebSocket` selects only the WebSocket provider.
 
 The compiler follows known keys in nested patterns and tracks renamed
 bindings. Both
@@ -288,6 +290,16 @@ fixed parameters. For example, in `function install(_, ...args)`, both
 `args[0]` and `const [r] = args` identify the second argument. An opaque
 argument list can supply any shared reflection object or mutator from
 the first unknown position onward.
+
+The compiler also tracks explicit receivers passed by `.call`, `.apply`
+and `Reflect.apply`. For example, `install.call(Reflect)` can replace
+`Reflect.has` when `install` writes to `this.has`. An arrow inherits the
+enclosing receiver. For object and array literal arguments, the compiler
+follows named properties and array positions through nested parameter
+patterns. Passing `{r: Reflect}` to `function install({r})` lets a write
+to `r.has` change the check. Passing `{r: {}, other: Reflect}` leaves it
+selective. The [discovery tests](../tests/process-builtin-source.test.ts)
+cover these cases across modules.
 
 The compiler follows helper exports through `await import("./patch.mjs")`
 and the first parameter of an import promise's `.then()` callback.

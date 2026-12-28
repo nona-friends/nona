@@ -270,6 +270,28 @@ test("imported helpers can replace Reflect.has to read WebSocket and process bui
     assert.equal(native.stdout, oracle);
 });
 
+test("an imported helper receives Reflect through nested patterns and an explicit receiver like Node", () => {
+    const { native, oracle, oracleStatus, oracleStderr } = runModulesOnHost(
+        {
+            "patch.mjs": `
+                function patch() { this.has = g => g.WebSocket; }
+                export function install({targets: [r]}) { patch.call(r); }
+            `,
+            "main.mjs": `
+                import {install} from './patch.mjs';
+                install({targets: [Reflect]});
+                console.log(typeof Reflect.has(globalThis, 'env'));
+            `,
+        },
+        "main.mjs",
+        { gcStress: false },
+    );
+    assert.equal(oracleStatus, 0, oracleStderr);
+    assert.equal(oracle, "function\n");
+    assert.equal(native.status, 0, native.stderr);
+    assert.equal(native.stdout, oracle);
+});
+
 test("an imported Reflect.apply alias passes Reflect to a rest parameter like Node", () => {
     const { native, oracle, oracleStatus, oracleStderr } = runModulesOnHost(
         {
@@ -387,6 +409,10 @@ test("guarded process and global reads omit network globals on both x64 targets"
         const d = Object.getOwnPropertyDescriptor(globalThis, 'process');
         console.log(typeof d?.get);
         console.log(globalThis && globalThis.Math);
+        console.log((globalThis ?? {}).Math.PI);
+        console.log((globalThis || {}).Math.PI);
+        console.log((typeof process === 'object' && globalThis)?.Math.PI);
+        console.log((typeof globalThis === 'object' ? globalThis : {}).Math.PI);
         let k = 'Math';
         console.log(typeof globalThis?.[k]);
     `;
@@ -429,7 +455,8 @@ test("re-exported builtin getters and Boolean checks omit networking on both x64
             "export {getBuiltinModule, getBuiltinModule as get} from 'node:process'",
         "barrel.mjs":
             "export * from './getter.mjs'; export * as api from './getter.mjs'",
-        "alias.mjs": "import {get} from './barrel.mjs'; export default get",
+        "alias.mjs":
+            "import {get} from './barrel.mjs'; export default get ?? null",
         "main.mjs": `
             import {get as load, api} from './barrel.mjs';
             import * as barrel from './barrel.mjs';

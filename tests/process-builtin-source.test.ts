@@ -594,6 +594,92 @@ test("imported helpers can replace reflection checks to read WebSocket through t
     }
 });
 
+test("imported helpers track reflection writes through explicit receivers and aggregate arguments", () => {
+    for (const target of ["win32-x64", "linux-x64"] as const) {
+        const graph = (patch: string, call: string) =>
+            loadModuleGraph(
+                "/main.mjs",
+                `import {install} from './patch.mjs';
+                 ${call}; console.log(typeof Reflect.has(globalThis, 'env'))`,
+                withBuiltinModules(
+                    { resolve: resolveRelative, read: () => patch },
+                    target,
+                ),
+            );
+        const receiver =
+            "export function install() { this.has = g => g.WebSocket }";
+        const object =
+            "export function install({r}) { r.has = g => g.WebSocket }";
+        const array =
+            "export function install([r]) { r.has = g => g.WebSocket }";
+        for (const [patch, call] of [
+            [receiver, "install.call(Reflect)"],
+            [receiver, "install.apply(Reflect, [])"],
+            [receiver, "install.apply(Reflect)"],
+            [receiver, "Reflect.apply(install, Reflect, [])"],
+            [receiver, "const {apply} = Reflect; apply(install, Reflect, [])"],
+            [
+                "export function install() { const set = () => { this.has = g => g.WebSocket }; set() }",
+                "const r = Reflect; install?.call(r)",
+            ],
+            [object, "install({r: Reflect})"],
+            [array, "install([Reflect])"],
+            [object, "const r = Reflect; const args = {r}; install(args)"],
+            [object, "const args = {r: Reflect}; install({...args})"],
+            [object, "install({[key]: Reflect})"],
+            [array, "install.call(null, [...[Reflect]])"],
+            [
+                "export function install({items: [, r]}) { r.has = g => g.WebSocket }",
+                "const args = {items: [, Reflect]}; install(args)",
+            ],
+            [
+                "export function install(args) { args.r.has = g => g.WebSocket }",
+                "install({r: Reflect})",
+            ],
+            [
+                "export function install() { this.r.has = g => g.WebSocket }",
+                "const box = {r: Reflect, install}; box.install()",
+            ],
+            [
+                "export function install({skip, ...rest}) { rest.r.has = g => g.WebSocket }",
+                "install({skip: {}, r: Reflect})",
+            ],
+        ] as const)
+            assert.ok(
+                graph(patch, call)[0]!.requests.has("nona:internal/websocket"),
+                target + " " + call,
+            );
+        for (const [patch, call] of [
+            [receiver, "install.call({}, Reflect)"],
+            [receiver, "Reflect.apply(install, {}, [Reflect])"],
+            [
+                "export function install() { this.get = custom }",
+                "install.apply(Reflect, [])",
+            ],
+            [
+                "export const install = () => { this.has = custom }",
+                "install.call(Reflect)",
+            ],
+            [
+                "export function install() { function inner() { this.has = custom } inner.call({}) }",
+                "install.call(Reflect)",
+            ],
+            [object, "install({r: {}, other: Reflect})"],
+            [array, "install([{}, Reflect])"],
+            [
+                "export function install({r, ...rest}) { if (rest.r) rest.r.has = custom }",
+                "install({r: Reflect})",
+            ],
+            [object, "function f(Reflect) { install({r: Reflect}) } f({})"],
+        ] as const)
+            assert.deepEqual(
+                graph(patch, call).map((r) => r.path),
+                ["/main.mjs", "/patch.mjs"],
+                target + " " + call,
+            );
+    }
+});
+
 test("rest parameters preserve reflection argument positions in imported helpers", () => {
     for (const target of ["win32-x64", "linux-x64"] as const) {
         const graph = (helper: string, call: string) =>
@@ -792,6 +878,14 @@ test("re-exported builtin getters select providers at the importing call site", 
                 "/local.mjs",
                 "import {get as read} from './patch.mjs'; export const load = read; export default load",
             ],
+            [
+                "/guard.mjs",
+                "import {getBuiltinModule as get} from 'node:process'; export default get ?? null",
+            ],
+            [
+                "/conditional.mjs",
+                "export default flag ? process.getBuiltinModule : (fallback && process?.getBuiltinModule)",
+            ],
         ]);
         const host = withBuiltinModules(
             { resolve: resolveRelative, read: (path) => files.get(path) },
@@ -822,6 +916,7 @@ test("re-exported builtin getters select providers at the importing call site", 
             "import * as ns from './star.mjs'; const {getBuiltinModule: get} = ns; get('path')",
             "import * as ns from 'node:process'; const {getBuiltinModule: get} = ns; get('path')",
             "import get, {load} from './local.mjs'; get('path'); load('node:path')",
+            "import get from './guard.mjs'; if (Boolean(get)) get('path')",
         ]) {
             const records = graph(source);
             assert.ok(records[0]!.requests.has("node:path"), source);
@@ -842,6 +937,16 @@ test("re-exported builtin getters select providers at the importing call site", 
         assert.deepEqual(providers(graph(prefix + "Boolean?.(get)")), [
             "node:process",
         ]);
+        assert.deepEqual(
+            providers(graph("import get from './guard.mjs'; Boolean(get)")),
+            ["node:process"],
+        );
+        assert.deepEqual(
+            providers(
+                graph("import get from './conditional.mjs'; get('path')"),
+            ),
+            providers(graph("process.getBuiltinModule('path')")),
+        );
         assert.deepEqual(
             providers(
                 graph(
@@ -867,6 +972,8 @@ test("re-exported builtin getters select providers at the importing call site", 
         for (const source of [
             prefix + "get(name)",
             prefix + "use(get)",
+            "import get from './guard.mjs'; get(name)",
+            "import get from './conditional.mjs'; use(get)",
             "import * as p from './patch.mjs'; use(p.get)",
             "import * as p from './patch.mjs'; p[key]('path')",
             "import * as p from './namespace.mjs'; use(p)",
