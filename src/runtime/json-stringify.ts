@@ -650,6 +650,10 @@ export function emitJsonStringify(b: RuntimeBuilder): void {
                 a.jmp(produced);
                 a.label(general);
             }
+            builder();
+            a.load("rdx", slot(72));
+            a.call(append("AppendNumber"));
+            a.jmp(produced);
             // A primitive: its text goes to the builder.
             a.label(convert);
             a.lea("rcx", slot(80));
