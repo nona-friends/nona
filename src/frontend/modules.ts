@@ -322,6 +322,14 @@ export function builtinModuleRequests(
             has(id: A.Identifier) {
                 return byName.get(id.name)?.has(bindingOf(id)) ?? false;
             },
+            // Script vars share the unbound entry with property reads, even
+            // when a local of the same name shadows the identifier.
+            hasGlobal(key: string | undefined) {
+                return (
+                    key !== undefined &&
+                    byName.get(key)?.has(undefined) === true
+                );
+            },
             add(id: A.Identifier) {
                 let bindings = byName.get(id.name);
                 if (!bindings) byName.set(id.name, (bindings = new Set()));
@@ -422,14 +430,34 @@ export function builtinModuleRequests(
                 : undefined;
         reflectedReads.set(call, { object, key, method });
     }
+    const globalProperty = (
+        expression: A.Expression,
+        names: ReturnType<typeof aliases>,
+    ): boolean => {
+        if (expression.kind === "Member")
+            return (
+                names.hasGlobal(text(expression.property)) &&
+                globalObject(expression.object)
+            );
+        if (expression.kind !== "Call") return false;
+        const read = reflectedReads.get(expression);
+        return (
+            read?.method === "get" &&
+            names.hasGlobal(read.key) &&
+            globalObject(read.object)
+        );
+    };
     const globalDescriptor = (expression: A.Expression): boolean => {
+        if (expression.kind === "OptionalChain")
+            expression = stepsOf(expression).at(-1)!;
         const id = aliasIdentifier(expression);
         if (id) return globalDescriptorAliases.has(id);
+        if (globalProperty(expression, globalDescriptorAliases)) return true;
         if (expression.kind !== "Call") return false;
         const read = reflectedReads.get(expression);
         return (
             read?.method === "getOwnPropertyDescriptor" &&
-            read.key === "globalThis" &&
+            globalAliases.hasGlobal(read.key) &&
             globalObject(read.object)
         );
     };
@@ -469,19 +497,14 @@ export function builtinModuleRequests(
         ) {
             if (expression.kind === "Member") {
                 const key = text(expression.property);
-                if (key === "value") return globalDescriptor(expression.object);
-                if (key !== "globalThis") return false;
+                if (key === "value" && globalDescriptor(expression.object))
+                    return true;
+                if (!globalAliases.hasGlobal(key)) return false;
                 expression = expression.object;
             } else expression = stepsOf(expression).at(-1)!;
         }
-        if (expression.kind === "Call") {
-            const read = reflectedReads.get(expression);
-            return (
-                read?.method === "get" &&
-                read.key === "globalThis" &&
-                globalObject(read.object)
-            );
-        }
+        if (expression.kind === "Call")
+            return globalProperty(expression, globalAliases);
         const id = aliasIdentifier(expression);
         if (id) return globalAliases.has(id);
         if (expression.kind !== "This" || ast.module) return false;
@@ -512,23 +535,15 @@ export function builtinModuleRequests(
             expression = stepsOf(expression).at(-1)!;
         const id = aliasIdentifier(expression);
         if (id) return processAliases.has(id);
-        if (expression.kind === "Member") {
-            const key = text(expression.property);
+        if (globalProperty(expression, processAliases)) return true;
+        if (expression.kind === "Member")
             return (
-                (key === "process" && globalObject(expression.object)) ||
-                (key === "default" && processNamespace(expression.object))
+                text(expression.property) === "default" &&
+                processNamespace(expression.object)
             );
-        }
         if (expression.kind === "Call") {
             const first = expression.arguments[0],
-                read = reflectedReads.get(expression),
                 callee = expression.callee;
-            if (
-                read?.method === "get" &&
-                read.key === "process" &&
-                globalObject(read.object)
-            )
-                return true;
             if (requestsProcess(first))
                 return (
                     (callee.kind === "Member" &&
@@ -556,10 +571,10 @@ export function builtinModuleRequests(
                 getterAliases.has(d.id) &&
                 (d.id === node || d.init === node),
         );
-    // An immutable descriptor inspected only for identity or member types cannot
-    // invoke its getter. Check the receiver after alias discovery below.
+    // An immutable descriptor inspected only for identity or member types
+    // cannot expose the process object or invoke its getter.
     const observedDescriptors = new Set<A.Call>();
-    walk(ast.body, (node) => {
+    const observeDescriptor = (node: A.Node) => {
         if (node.kind !== "Var" || (node as A.Var).declarationKind !== "const")
             return;
         for (const declaration of (node as A.Var).declarations) {
@@ -576,7 +591,8 @@ export function builtinModuleRequests(
                 callee.object.kind !== "Identifier" ||
                 callee.object.name !== "Object" ||
                 read?.method !== "getOwnPropertyDescriptor" ||
-                read.key !== "process"
+                !processAliases.hasGlobal(read.key) ||
+                !globalObject(read.object)
             )
                 continue;
             let safe = true;
@@ -622,45 +638,7 @@ export function builtinModuleRequests(
             });
             if (safe) observedDescriptors.add(call);
         }
-    });
-    // Follow simple object aliases so computed access through them is conservative.
-    let changed = true;
-    while (changed) {
-        changed = false;
-        walk(ast.body, (node) => {
-            const add = (id: A.Identifier, init: A.Expression | null) => {
-                if (!init) return;
-                if (processObject(init) && processAliases.add(id))
-                    changed = true;
-                if (processNamespace(init) && processNamespaces.add(id))
-                    changed = true;
-                if (globalObject(init) && globalAliases.add(id)) changed = true;
-                if (globalDescriptor(init) && globalDescriptorAliases.add(id))
-                    changed = true;
-            };
-            const target = defaultTargets.get(node);
-            if (target?.kind === "Identifier")
-                add(target, node as A.Expression);
-            if (node.kind === "Var") {
-                for (const declaration of (node as A.Var).declarations)
-                    if (declaration.id.kind === "Identifier") {
-                        add(declaration.id, declaration.init);
-                        if (
-                            (node as A.Var).declarationKind === "const" &&
-                            declaration.init &&
-                            getterObject(declaration.init) &&
-                            getterAliases.add(declaration.id)
-                        ) {
-                            changed = true;
-                        }
-                    }
-            } else if (node.kind === "Assignment") {
-                const assignment = node as A.Assignment,
-                    target = aliasIdentifier(assignment);
-                if (target) add(target, assignment.right);
-            }
-        });
-    }
+    };
     const ioNames = new Set([
         "stdin",
         "stdout",
@@ -723,26 +701,89 @@ export function builtinModuleRequests(
     // The process namespace's default export is the process object itself.
     const exposesBuiltinGetter = (key: string | undefined) =>
         key === undefined || key === "getBuiltinModule" || key === "default";
-    const localTarget = (object: A.Expression, id: A.BindingPattern) => {
-        if (id.kind === "Identifier") return true;
-        if (id.kind !== "ObjectPattern" || id.rest || globalDescriptor(object))
-            return false;
-        const parent = parents.get(object);
-        if (parent?.kind === "Assignment" && !scalarUse(parent)) return false;
-        // Destructuring known properties is a series of individual reads.
-        for (const property of id.properties) {
-            const key = text(property.key);
-            if (
-                key === undefined ||
-                key === "globalThis" ||
-                key === "process" ||
-                (processObject(object) && exposesBuiltinGetter(key))
-            )
-                return false;
-            selectProperty(object, key);
+    // Both sides of a tracked binding are local uses. In particular, an
+    // identifier written by a destructuring assignment is not an escape.
+    const localValues = new Set<A.Node>();
+    let changed = true;
+    const trackTarget = (id: A.BindingPattern, init: A.Expression | null) => {
+        if (!init) return;
+        if (id.kind === "Identifier" && !bindingIds.has(id))
+            localValues.add(id);
+        const isProcess = processObject(init),
+            isGlobal = globalObject(init),
+            isDescriptor = globalDescriptor(init);
+        if (!isProcess && !isGlobal && !isDescriptor) return;
+        // Synthesized pattern reads are never visited by the AST walk.
+        if (parents.has(init)) localValues.add(init);
+        if (isProcess) requireRuntimePrelude("process");
+        if (id.kind === "Identifier") {
+            if (isProcess && processAliases.add(id)) changed = true;
+            if (processNamespace(init) && processNamespaces.add(id))
+                changed = true;
+            if (isGlobal && globalAliases.add(id)) changed = true;
+            if (isDescriptor && globalDescriptorAliases.add(id)) changed = true;
+            return;
         }
-        return true;
+        const parent = parents.get(init);
+        if (
+            id.kind !== "ObjectPattern" ||
+            id.rest ||
+            isDescriptor ||
+            (parent?.kind === "Assignment" && !scalarUse(parent))
+        ) {
+            computed = true;
+            return;
+        }
+        // Model each binding as a property read so that nested patterns and
+        // renamed bindings use the same alias rules as ordinary members.
+        for (const { key, value } of id.properties) {
+            const name = text(key);
+            if (
+                name === undefined ||
+                (isProcess && exposesBuiltinGetter(name))
+            ) {
+                computed = true;
+                continue;
+            }
+            selectProperty(init, name);
+            trackTarget(value.id, {
+                kind: "Member",
+                object: init,
+                property: key,
+                span: key.span,
+            });
+        }
     };
+    while (changed) {
+        changed = false;
+        walk(ast.body, (node) => {
+            const target = defaultTargets.get(node);
+            if (target) trackTarget(target, node as A.Expression);
+            if (node.kind === "Var") {
+                for (const { id, init } of (node as A.Var).declarations) {
+                    trackTarget(id, init);
+                    if (
+                        (node as A.Var).declarationKind === "const" &&
+                        id.kind === "Identifier" &&
+                        init &&
+                        getterObject(init) &&
+                        getterAliases.add(id)
+                    )
+                        changed = true;
+                }
+            } else if (node.kind === "Assignment") {
+                const assignment = node as A.Assignment;
+                if (assignment.operator === "=" || aliasIdentifier(assignment))
+                    trackTarget(assignment.left, assignment.right);
+                else if (assignment.left.kind === "Identifier") {
+                    // Arithmetic assignments coerce both operands.
+                    localValues.add(assignment.left);
+                    localValues.add(assignment.right);
+                }
+            }
+        });
+    }
+    walk(ast.body, observeDescriptor);
     // A user-defined method with the same name can use an arbitrary property
     // of its receiver when passed globalThis via .call().
     const reflectionReceiver = (object: A.Expression) =>
@@ -854,18 +895,7 @@ export function builtinModuleRequests(
                 (parent?.kind === "OptionalChain" &&
                     (parent as A.OptionalChain).base === node &&
                     !isDescriptor);
-            const target = defaultTargets.get(node);
-            const local =
-                (target && localTarget(node as A.Expression, target)) ||
-                (parent?.kind === "Var" &&
-                    (parent as A.Var).declarations.some(
-                        (d) => d.init === node && localTarget(d.init, d.id),
-                    )) ||
-                (parent?.kind === "Assignment" &&
-                    localTarget(
-                        node as A.Expression,
-                        (parent as A.Assignment).left,
-                    ));
+            const local = localValues.has(node);
             const call =
                 parent?.kind === "Call" ? (parent as A.Call) : undefined;
             const reflected =
@@ -916,7 +946,7 @@ export function builtinModuleRequests(
                     globalObject(object) &&
                     (key === undefined ||
                         (method === "getOwnPropertyDescriptor" &&
-                            key === "process" &&
+                            processAliases.hasGlobal(key) &&
                             !observedDescriptors.has(call)))
                 )
                     computed = true;

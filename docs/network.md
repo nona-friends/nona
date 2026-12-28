@@ -160,8 +160,12 @@ including `typeof WebSocket`, `globalThis.WebSocket` and chains such as
 `globalThis.globalThis.WebSocket`. In a classic script, top-level `this`
 and arrows that inherit it also refer to the global object. This rule stops
 at ordinary functions and does not apply to module-level `this`.
-In CommonJS, the loader supplies `global` as an alias of `globalThis` unless
-the file declares its own `global`. Inner bindings still shadow the alias.
+In a script, a top-level `var g = globalThis` makes both
+`g.WebSocket` and `globalThis.g.WebSocket` refer to the same constructor.
+Top-level `let` and `const` bindings and module variables do not create
+global properties. In CommonJS, the loader supplies `global` as an alias of
+`globalThis` unless the file declares its own `global`. Inner bindings
+still shadow the alias.
 The compiler follows aliases obtained from `Reflect.get(globalThis, "globalThis")`
 and `Object.getOwnPropertyDescriptor(globalThis, "globalThis").value` as
 well as assignments such as `g ??= globalThis`, `g ||= globalThis` and
@@ -170,10 +174,14 @@ well as assignments such as `g ??= globalThis`, `g ||= globalThis` and
 and the handler. A condition such as `if (this && this.Math)` or
 `globalThis ? 1 : 0` selects no networking provider. The same holds for
 guarded reads such as `const env = process && process.env` and
-`console.log(globalThis && globalThis.Math)`. Reading process metadata
-with `const {env} = process`, `Reflect.get(process, "env")` or
-`process.env?.[name]` also leaves networking out. In the last example the
-computed key applies to the environment. A dynamic key on `process` itself
+`console.log(globalThis && globalThis.Math)`.
+
+The compiler follows known keys in nested patterns and tracks renamed
+bindings. Both
+`const {process: {pid}} = globalThis` and `const {process: p} = globalThis`
+followed by `p.pid` leave networking out. So do `const {env} = process`,
+`Reflect.get(process, "env")` and `process.env?.[name]`. In the last example
+the key applies to the environment. A dynamic key on `process` itself
 or a rest pattern can expose `getBuiltinModule`, so the compiler keeps the
 builtin inventory in those cases.
 
@@ -210,10 +218,12 @@ The linker supplies the provider and wire codec as private module records.
   fragments. `url` exposes the normalized URL. URL credentials are stripped
   from the upgrade request.
 - A subprotocol offer can be a string, an iterable of protocol names or the
-  `protocols` field of an options object. Names must be HTTP tokens and must
-  be unique under case-insensitive comparison. With an offer, the server must
-  select exactly one offered name, matched case-sensitively. With no offer,
-  `protocol` is the empty string and a server selection fails the upgrade.
+  `protocols` field of an options object. The constructor reads an iterable's
+  `Symbol.iterator` method once and throws `TypeError` if it is not callable.
+  Names must be HTTP tokens and unique under case-insensitive comparison.
+  With an offer, the server must select exactly one offered name, matched
+  case-sensitively. With no offer, `protocol` is the empty string and a
+  server selection fails the upgrade.
 - The client uses an HTTP/1.1 upgrade over the native HTTP or HTTPS transport
   with a dedicated socket. It requires status 101, single `Connection: Upgrade`
   and `Upgrade: websocket` fields and a valid `Sec-WebSocket-Accept`. Duplicate

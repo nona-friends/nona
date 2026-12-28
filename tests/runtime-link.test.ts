@@ -114,6 +114,24 @@ test("script this, globalThis chains and parameter copies expose WebSocket", () 
         assert.equal(run(source), runOracle(source).stdout, source);
 });
 
+test("script var aliases expose WebSocket through the global object", () => {
+    const source = `
+        var g = globalThis;
+        let reads = 0;
+        const protocols = {
+            get [Symbol.iterator]() {
+                if (++reads !== 1) throw new Error("repeated iterator lookup");
+                return function () { return ["chat", "CHAT"].values(); };
+            }
+        };
+        try { new globalThis.g.WebSocket("ws://127.0.0.1/", protocols); }
+        catch (e) { console.log(e.name, reads); }
+    `;
+    const expected = runOracle(source).stdout;
+    assert.equal(expected, "SyntaxError 1\n");
+    assert.equal(run(source), expected);
+});
+
 test("reflected globalThis aliases expose WebSocket in scripts and modules", () => {
     for (const expression of [
         "Reflect.get(globalThis, 'globalThis')",
@@ -166,7 +184,20 @@ function assertNoNetwork(
         false,
         target + " " + fileName + " " + source,
     );
+    if (target === "win32-x64")
+        assert.ok(!result.imports.some((name) => /^ws2_32\.dll!/i.test(name)));
 }
+
+test("nested process reads omit networking on both x64 targets", () => {
+    const source = `
+        const {process: {pid}} = globalThis;
+        const {process: p} = globalThis;
+        console.log(typeof pid, pid === p.pid);
+    `;
+    for (const target of ["win32-x64", "linux-x64"] as const)
+        assertNoNetwork("metadata.js", source, target);
+    assert.equal(run(source), runOracle(source).stdout);
+});
 
 test("guarded process and global reads omit network globals on both x64 targets", () => {
     const source = `

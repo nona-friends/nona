@@ -299,6 +299,8 @@ test("WebSocket validation matches Node 26 before any HTTP work", () => {
             "é",
             "()",
             Symbol(),
+            { [Symbol.iterator]: 1, toString: () => "chat" },
+            { protocols: { [Symbol.iterator]: null, toString: () => "chat" } },
         ].map((protocol) => ["ws://local/", protocol]),
     ]) {
         const error = (ctor: typeof WebSocket) => {
@@ -312,6 +314,36 @@ test("WebSocket validation matches Node 26 before any HTTP work", () => {
         assert.deepEqual(error(b.WebSocket), error(WebSocket));
     }
     assert.equal(b.requests.length, 0);
+    assert.equal(b.timers.size, 0);
+});
+
+test("protocol iteration reads and calls the iterator method once with its receiver", () => {
+    const b = boundary();
+    for (const options of [false, true]) {
+        let reads = 0,
+            calls = 0;
+        const iterable = {
+            get [Symbol.iterator]() {
+                assert.equal(++reads, 1);
+                return function (this: unknown) {
+                    assert.equal(this, iterable);
+                    assert.equal(++calls, 1);
+                    return ["chat", "v2"].values();
+                };
+            },
+        };
+        const ws = Reflect.construct(b.WebSocket, [
+            "ws://local",
+            options ? { protocols: iterable } : iterable,
+        ]);
+        assert.equal(reads, 1);
+        assert.equal(calls, 1);
+        assert.equal(
+            b.requests.at(-1)!.options.headers["Sec-WebSocket-Protocol"],
+            "chat, v2",
+        );
+        ws.close();
+    }
     assert.equal(b.timers.size, 0);
 });
 

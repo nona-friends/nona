@@ -38,19 +38,30 @@ function parseURL(input) {
 }
 
 function parseProtocols(input) {
-    if (
-        input !== null &&
-        typeof input === "object" &&
-        input[Symbol.iterator] === undefined
-    )
+    const isObject = (value) =>
+        value !== null &&
+        (typeof value === "object" || typeof value === "function");
+    let sequence = isObject(input) && Symbol.iterator in input;
+    if (isObject(input) && !sequence) {
         input = input.protocols;
+        sequence = isObject(input) && Symbol.iterator in input;
+    }
     if (input === undefined) return [];
-    const list =
-        input !== null &&
-        typeof input === "object" &&
-        typeof input[Symbol.iterator] === "function"
-            ? Array.from(input, domString)
-            : [domString(input)];
+    let list;
+    if (sequence) {
+        const method = input[Symbol.iterator];
+        if (typeof method !== "function")
+            throw new TypeError("Protocol iterator must be callable");
+        // Array.from must not look up the caller's iterator a second time.
+        list = Array.from(
+            {
+                [Symbol.iterator]() {
+                    return Reflect.apply(method, input, []);
+                },
+            },
+            domString,
+        );
+    } else list = [domString(input)];
     const seen = new Set();
     for (const name of list) {
         const lower = name.toLowerCase();

@@ -878,6 +878,7 @@ test("folded process stdio access selects streams while metadata stays trimmed",
         'process["std"+"out"].write("x")',
         'const p=process;p["std"+"in"].resume()',
         'const {["std"+"out"]: out} = process; out.write("x")',
+        'const {["pro"+"cess"]: {["std"+"out"]: out}} = globalThis; out.write("x")',
         'Reflect.get(process,"std"+"err").write("x")',
         'process?.["open"+"Stdin"]()',
     ]) {
