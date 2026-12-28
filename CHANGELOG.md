@@ -11,6 +11,7 @@
   private bytes or extract one from a PEM certificate. `util.types.isKeyObject`
   recognizes keys, and deep comparisons in `util` and `assert` check their
   contents and enumerable properties. Exports use independent buffers.
+  PEM and DER exports check the encoding against both the method and the key.
   Key conversion, AES-CBC and hashing use captured methods so later diagnostic
   wrappers cannot retain private components, round keys or HMAC and HKDF input keys.
   Secret key generation rejects incomplete reads from the OS random source.

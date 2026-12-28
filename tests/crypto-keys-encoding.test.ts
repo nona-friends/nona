@@ -710,6 +710,42 @@ for (const pem of ${JSON.stringify([rsa, ec, ed].map((key) => key.export({ type:
     assert.ok(output.includes("ERR_CRYPTO_INCOMPATIBLE_KEY_OPTIONS"));
 });
 
+test("crypto keys: PEM and DER types must match both the export method and the receiver", () => {
+    // Exercise borrowed methods only in Nona. The ordinary exports above use Node.
+    const stdout = run(
+        String.raw`
+const priv = createPrivateKey(${JSON.stringify(tls("ec-key"))});
+const pub = createPublicKey(priv);
+function reject(method, receiver, options) {
+  try {
+    method.call(receiver, options);
+  } catch (error) {
+    if (error.code === 'ERR_INVALID_ARG_VALUE') return;
+    throw error;
+  }
+  throw new Error('incompatible export accepted: ' + options.type);
+}
+for (const format of ['der', 'pem']) {
+  for (const type of ['pkcs8', 'sec1']) {
+    reject(pub.export, priv, {format, type});
+    reject(priv.export, pub, {format, type});
+  }
+  reject(priv.export, pub, {format, type:'spki'});
+  reject(pub.export, priv, {format, type:'spki'});
+  reject(pub.export, priv, {format, type:'pkcs8', cipher:'aes-256-cbc'});
+}
+let reads = 0;
+reject(pub.export, priv, {format:'der', get type() { reads++; return 'pkcs8'; }});
+if (reads !== 1) throw new Error('export type read multiple times');
+if (!pub.export.call(pub, spki).equals(pub.export(spki)) ||
+    !priv.export.call(priv, pkcs8).equals(priv.export(pkcs8)))
+  throw new Error('valid export changed');
+`,
+        false,
+    );
+    assert.equal(stdout, "");
+});
+
 test("crypto keys: rejected PEM clears decoded bytes before returning an error", () => {
     // Install the probe before crypto captures its conversion operations.
     const { native } = runModulesOnHost(

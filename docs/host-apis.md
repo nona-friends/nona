@@ -791,6 +791,9 @@ Both formats support the following `type` values for import and export.
 - Specify both options for export. For example,
   `publicKey.export({ format: "der", type: "spki" })` returns a fresh Buffer.
   PEM export returns a string with 64-column base64 and a final newline.
+  When calling `export` with a different receiver, the encoding type must
+  be valid for both the method and the key. For example, the public key
+  method rejects `pkcs8` even when called on a private key.
 - Nona accepts one complete container with canonical DER lengths and integers
   and, for PEM, matching labels and canonical base64. Extra objects, trailing
   DER bytes and malformed key data throw `ERR_NONA_DER`. Certificate

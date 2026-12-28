@@ -733,14 +733,15 @@ function passphraseBytes(value, encoding) {
 }
 // Validate and snapshot the entire encoding before starting a generation
 // job. The caller owns the password copy even when generation itself fails.
-function keyEncoding(algorithm, isPrivate, options, generation = false) {
+function keyEncoding(algorithm, isPrivate, options, operation) {
+    const generation = operation === "generate";
     const format = keyOption(options, "format", "type", "cipher", "passphrase");
     const { type, cipher, passphrase } = options;
     const encoding = { format, type, cipher: undefined, password: undefined };
     const hasPassword = passphrase !== undefined;
     const hasCipher = cipher !== undefined;
     if (hasPassword || hasCipher) {
-        if (!isPrivate)
+        if (!isPrivate || operation === "public")
             keyError("ERR_INVALID_ARG_VALUE", "Cannot encrypt a public key");
         if (generation && hasPassword !== hasCipher)
             keyError(
@@ -779,7 +780,12 @@ function keyEncoding(algorithm, isPrivate, options, generation = false) {
         !(generation && format === "jwk")
     )
         keyError("ERR_INVALID_ARG_VALUE", "Unsupported key export format");
-    if (isPrivate ? !privateKeyType(type) : !publicKeyType(type))
+    // A borrowed export method and the actual receiver must both allow the
+    // requested type. Generation has no method receiver to check.
+    if (
+        ((isPrivate || operation === "private") && !privateKeyType(type)) ||
+        ((!isPrivate || operation === "public") && !publicKeyType(type))
+    )
         keyError("ERR_INVALID_ARG_VALUE", "Invalid key export type");
     if (
         (type === "pkcs1" && algorithm !== "rsa") ||
@@ -812,12 +818,13 @@ function encodeAsymmetric(record, encoding) {
         if (record.type === "private") fillBytes(der, 0);
     }
 }
-function exportAsymmetric(key, options) {
+function exportAsymmetric(key, options, method) {
     const record = asymmetricRecord(key);
     const encoding = keyEncoding(
         record.publicKey.algorithm,
         record.type === "private",
         options,
+        method,
     );
     try {
         return encodeAsymmetric(record, encoding);
@@ -830,7 +837,7 @@ class PrivateKeyObject extends AsymmetricKeyObject {
         super("private");
     }
     export(options) {
-        return exportAsymmetric(this, options);
+        return exportAsymmetric(this, options, "private");
     }
 }
 class PublicKeyObject extends AsymmetricKeyObject {
@@ -838,7 +845,7 @@ class PublicKeyObject extends AsymmetricKeyObject {
         super("public");
     }
     export(options) {
-        return exportAsymmetric(this, options);
+        return exportAsymmetric(this, options, "public");
     }
 }
 
@@ -1039,7 +1046,7 @@ function pairEncoding(type, isPrivate, options) {
     if (options === undefined || options === null) return undefined;
     if (typeof options !== "object")
         keyError("ERR_INVALID_ARG_VALUE", "Invalid key encoding");
-    return keyEncoding(type, isPrivate, options, true);
+    return keyEncoding(type, isPrivate, options, "generate");
 }
 function keyPairOptions(type, options) {
     if (typeof type !== "string")
