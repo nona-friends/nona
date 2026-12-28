@@ -143,12 +143,15 @@ export const someReceiver = (
 
 // Simple and logical assignments can both store and return the alias.
 // Arithmetic compound assignments coerce their operands instead.
+export const storesAlias = (assignment: A.Assignment) =>
+    ["=", "??=", "||=", "&&="].includes(assignment.operator);
+
 export const aliasIdentifier = (expression: A.Expression) => {
     if (expression.kind === "Identifier") return expression;
     if (
         expression.kind === "Assignment" &&
         expression.left.kind === "Identifier" &&
-        ["=", "??=", "||=", "&&="].includes(expression.operator)
+        storesAlias(expression)
     )
         return expression.left;
 };
@@ -217,10 +220,17 @@ export function collectBuiltinCalls(scopes: BuiltinScopes) {
         // point of use: Reflect.defineProperty returns a boolean instead.
         if (objectWrites.includes(method)) objectMutators.set(call, access);
     };
-    const intrinsicKey = (property: A.Expression) =>
-        property.kind === "Literal" && typeof property.value === "number"
+    const intrinsicKey = (property: A.Expression) => {
+        // A numeric const also names a single slot, just like a string key.
+        if (property.kind === "Identifier") {
+            const binding = bindingOf(property);
+            const init = binding && scopes.constantInitializers.get(binding);
+            if (init?.kind === "Literal") property = init;
+        }
+        return property.kind === "Literal" && typeof property.value === "number"
             ? String(property.value)
             : text(property);
+    };
     const propertyRead = (expression: A.Expression) => {
         if (expression.kind === "Member")
             return {

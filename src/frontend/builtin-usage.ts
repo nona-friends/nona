@@ -464,20 +464,17 @@ export function collectBuiltinUsage(
                 if (requireAliases.add(id)) markChanged();
             }
         }
-        if (id.kind !== "Member") {
-            for (const value of intrinsicValues(init)) {
-                bindIntrinsic(id, value);
-                if (typeof value === "string" || !("bindings" in value))
-                    continue;
-                if (
-                    id.kind === "Identifier"
-                        ? constantInitializers.has(id)
-                        : id.kind === "ObjectPattern" &&
-                          parent?.kind === "Var" &&
-                          namespacePattern(id, value)
-                )
-                    localNamespaces.add(init);
-            }
+        for (const value of intrinsicValues(init)) {
+            bindIntrinsic(id, value);
+            if (typeof value === "string" || !("bindings" in value)) continue;
+            if (
+                id.kind === "Identifier"
+                    ? constantInitializers.has(id)
+                    : id.kind === "ObjectPattern" &&
+                      parent?.kind === "Var" &&
+                      namespacePattern(id, value)
+            )
+                localNamespaces.add(init);
         }
         const isProcess = processObject(init),
             isGlobal = globalObject(init),

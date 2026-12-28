@@ -6,6 +6,7 @@ import {
     forwardedInvocation,
     nextValue,
     objectWrites,
+    storesAlias,
     type BuiltinCalls,
     type Invocation,
     type Operand,
@@ -240,18 +241,27 @@ export function invalidateWrites(
             if (target.rest) invalidateTarget(target.rest);
         }
     };
+    // A spread can hide either the callable or its nested argument list.
+    // A known helper in slot zero alone does not rule out an untracked
+    // write to slot two (for example, appending the list with push).
+    const opaqueApply = (site: Invocation, target: Operand) => {
+        if (site.callee.kind === "ArgumentSlot") return true;
+        if (target.kind !== "ArgumentSlot") return false;
+        const values = operandValues(target, intrinsicValues);
+        if (
+            ![...values].some(
+                (value) => typeof value === "string" || "kind" in value,
+            )
+        )
+            return true;
+        const list = argumentAt(site, 2);
+        return !list || !operandValues(list, intrinsicValues).size;
+    };
     const invalidateCall = (site: Invocation) => {
         const object = argumentAt(site, 0);
         if (object === null) return;
         const methods = operandValues(site.callee, intrinsicValues);
-        // An unresolved Reflect.apply target can hide a mutator, including
-        // another level of forwarding through an opaque list.
-        if (
-            methods.has(reflectApply) &&
-            (site.callee.kind === "ArgumentSlot" ||
-                (object.kind === "ArgumentSlot" &&
-                    !operandValues(object, intrinsicValues).size))
-        )
+        if (methods.has(reflectApply) && opaqueApply(site, object))
             invalidateUnknownMutation(replaced);
         if (!methods.size) return;
         const argument = site.args[1];
@@ -366,6 +376,16 @@ export function createIntrinsicTracker(
                 pending.push(value.right);
                 continue;
             }
+            if (
+                value.kind === "Assignment" &&
+                value.left.kind === "Member" &&
+                storesAlias(value)
+            ) {
+                // An assignment can also supply a second alias of the list.
+                pending.push(value.right);
+                if (value.operator !== "=") pending.push(value.left);
+                continue;
+            }
             if (value.kind === "OptionalChain") value = stepsOf(value).at(-1)!;
             if (value.kind === "FunctionExpression") {
                 values.add(value);
@@ -375,13 +395,9 @@ export function createIntrinsicTracker(
                 value.kind === "ObjectLiteral" ||
                 value.kind === "ArrayLiteral"
             ) {
-                const aggregate = literalMembers(value, readValues);
-                if (
-                    aggregate.slots.size ||
-                    aggregate.suffixes ||
-                    aggregate.opaqueFrom < Infinity
-                )
-                    values.add(aggregate);
+                // Even an empty literal can acquire intrinsic values through
+                // later writes, possibly via an alias in another module.
+                values.add(literalMembers(value, readValues));
                 continue;
             }
             // Keep the promise distinct from its fulfillment value. Either
@@ -649,7 +665,13 @@ export function createIntrinsicTracker(
             if (copy) addIntrinsic(intrinsicAliases, copy, value);
             return;
         }
-        if (id.kind === "Member") return;
+        if (id.kind === "Member") {
+            const key = intrinsicKey(id.property);
+            for (const owner of intrinsicValues(id.object))
+                if (typeof owner !== "string" && "slots" in owner)
+                    addSlot(owner, key, [value]);
+            return;
+        }
         const isAggregate = typeof value !== "string" && "slots" in value;
         if (id.kind === "ObjectPattern") {
             for (const { key, value: target } of id.properties) {
@@ -783,10 +805,7 @@ export function createIntrinsicTracker(
                         trackTarget(id, init);
                 } else if (node.kind === "Assignment") {
                     const assignment = node as A.Assignment;
-                    if (
-                        assignment.operator === "=" ||
-                        aliasIdentifier(assignment)
-                    )
+                    if (storesAlias(assignment))
                         trackTarget(assignment.left, assignment.right);
                     else if (assignment.left.kind === "Identifier") {
                         // Arithmetic assignments coerce both operands.

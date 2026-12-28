@@ -303,6 +303,16 @@ possible index. The same argument tracking follows a receiver and a nested
 list through `install.apply(...invocation)` and
 `Reflect.apply(install, ...invocation)`.
 
+Discovery follows writes through aliases of array and object literals,
+including initially empty ones. With `const invocation = [install, null]`,
+the assignment `invocation[2] = [null, {r: Reflect}]` supplies the argument
+list for `Reflect.apply(...invocation)`. Inside `install(_, ...args)`, a
+write to `args[0].r.has` can then replace `Reflect.has`. The compiler combines
+possible values for each slot across writes, keeping unrelated indices
+separate. If discovery cannot resolve the target or list in
+`Reflect.apply(...invocation)`, it conservatively retains the builtin
+inventory for checks that the call could affect.
+
 The compiler also tracks explicit receivers passed by `.call`, `.apply`
 and `Reflect.apply`. For example, `install.call(Reflect)` can replace
 `Reflect.has` when `install` writes to `this.has`. An arrow inherits the

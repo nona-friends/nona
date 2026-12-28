@@ -378,6 +378,38 @@ for (const [call, expected] of [
     });
 }
 
+for (const [call, setup] of [
+    [
+        "Reflect.apply(...invocation)",
+        "const invocation = [install, null]; invocation[2] = [null, {r: Reflect}];",
+    ],
+    [
+        "install.apply(...invocation)",
+        "const invocation = [null], alias = invocation; alias[1] = [null, {r: Reflect}];",
+    ],
+] as const) {
+    test(`WebSocket and fetch match Node for ${call} after an indexed write`, () => {
+        const { native, oracle, oracleStatus, oracleStderr } = runModulesOnHost(
+            {
+                "main.mjs": `
+                    function install(_, ...args) {
+                        args[0].r.has = g => typeof g.WebSocket + " " + typeof g.fetch;
+                    }
+                    ${setup}
+                    ${call};
+                    console.log(Reflect.has(globalThis, "env"));
+                `,
+            },
+            "main.mjs",
+            { gcStress: false },
+        );
+        assert.equal(oracleStatus, 0, oracleStderr);
+        assert.equal(oracle, "function function\n");
+        assert.equal(native.status, 0, native.stderr);
+        assert.equal(native.stdout, oracle);
+    });
+}
+
 test("a dynamically imported helper can expose WebSocket and process builtins through apply", () => {
     const { native, oracle, oracleStatus, oracleStderr } = runModulesOnHost(
         {
