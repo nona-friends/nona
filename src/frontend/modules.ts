@@ -476,7 +476,7 @@ export function builtinModuleRequests(
     };
     const reflectionsByTarget = new Map<A.Node, Reflection>();
     const reflectedReads = new Map<A.Call, Reflection>();
-    const definedTargets = new Map<A.Call, A.Expression>();
+    const objectMutators = new Map<A.Call, Reflection>();
     const recordCall = (call: A.Call) => {
         const { callee } = call,
             [object, argument] = call.arguments;
@@ -504,13 +504,14 @@ export function builtinModuleRequests(
         reflectionsByTarget.set(object, access);
         if (method === "get" || method === "getOwnPropertyDescriptor")
             reflectedReads.set(call, access);
-        // Object.defineProperty returns its target. Reflect.defineProperty
-        // returns a boolean. Replaced methods still escape in reflectedAccess.
+        // These Object methods return their target. Check the owner at the
+        // point of use: Reflect.defineProperty returns a boolean instead.
         if (
-            method === "defineProperty" &&
-            globalName(callee.object) === "Object"
+            method === "defineProperty" ||
+            method === "defineProperties" ||
+            method === "assign"
         )
-            definedTargets.set(call, object);
+            objectMutators.set(call, access);
     };
     const globalProperty = (
         expression: A.Expression,
@@ -592,9 +593,9 @@ export function builtinModuleRequests(
             } else expression = stepsOf(expression).at(-1)!;
         }
         if (expression.kind === "Call") {
-            const target = definedTargets.get(expression);
-            return target
-                ? globalObject(target)
+            const mutation = objectMutators.get(expression);
+            return mutation && globalName(mutation.owner) === "Object"
+                ? globalObject(mutation.object)
                 : globalProperty(expression, globalAliases);
         }
         const id = aliasIdentifier(expression);
@@ -689,18 +690,18 @@ export function builtinModuleRequests(
             )
                 continue;
             let safe = true;
-            walk(ast.body, (use, parent) => {
+            for (const [use, parent] of parents) {
                 if (
                     use.kind !== "Identifier" ||
                     use === declaration.id ||
                     bindingOf(use as A.Identifier) !== declaration.id
                 )
-                    return;
+                    continue;
                 if (
                     parent?.kind === "Unary" &&
                     (parent as A.Unary).operator === "typeof"
                 )
-                    return;
+                    continue;
                 if (parent?.kind === "Binary") {
                     const binary = parent as A.Binary,
                         other =
@@ -710,25 +711,28 @@ export function builtinModuleRequests(
                         other.kind === "Identifier" &&
                         other.name === "undefined"
                     )
-                        return;
+                        continue;
                 }
                 if (
-                    parent?.kind === "Member" &&
-                    (parent as A.Member).object === use
+                    parent?.kind === "Member" ||
+                    parent?.kind === "OptionalChain"
                 ) {
-                    let typeOnly = false;
-                    walk(ast.body, (member, owner) => {
-                        if (
-                            member === parent &&
-                            owner?.kind === "Unary" &&
-                            (owner as A.Unary).operator === "typeof"
-                        )
-                            typeOnly = true;
-                    });
-                    if (typeOnly) return;
+                    const member =
+                            parent.kind === "OptionalChain"
+                                ? stepsOf(parent as A.OptionalChain).at(-1)!
+                                : (parent as A.Member),
+                        owner = parents.get(parent);
+                    if (
+                        member.kind === "Member" &&
+                        member.object === use &&
+                        owner?.kind === "Unary" &&
+                        (owner as A.Unary).operator === "typeof"
+                    )
+                        continue;
                 }
                 safe = false;
-            });
+                break;
+            }
             if (safe) observedDescriptors.add(call);
         }
     };
@@ -755,6 +759,14 @@ export function builtinModuleRequests(
         if (key === undefined && argument.kind !== "Literal") computed = true;
         else selectGlobal(key);
     };
+    // A global receiver can have an own override or inherit a replacement
+    // from Object.prototype. Either can inspect arbitrary properties of this.
+    const intactGlobalMethod = (key: string) =>
+        !replaced.has("globalThis") &&
+        !replaced.has("__proto__") &&
+        !replaced.has(key) &&
+        !replaced.has("Object.prototype") &&
+        !replaced.has("Object.prototype." + key);
     const selectProperty = (
         object: A.Expression,
         key: string | undefined,
@@ -762,34 +774,40 @@ export function builtinModuleRequests(
     ) => {
         if (globalObject(object)) {
             selectGlobal(key);
-            if (args && receiverKeyMethods.has(key ?? ""))
-                selectReflectedKey(args[0]);
+            if (args && key && receiverKeyMethods.has(key)) {
+                if (intactGlobalMethod(key)) selectReflectedKey(args[0]);
+                else computed = true;
+            }
         }
         if (processObject(object) && key !== undefined && ioNames.has(key))
             requireRuntimePrelude("stream");
     };
-    // Follow logical expressions to the consumer of a possible object result.
-    const scalarUse = (node: A.Node) => {
+    // Return the expression that can pass this object on to its consumer.
+    // A guard or scalar use cannot pass the object on.
+    const escapingValue = (node: A.Node) => {
         let value = node,
             parent = parents.get(node);
         while (parent?.kind === "Binary") {
             const { operator, left } = parent as A.Binary;
             // Only a falsy left operand can be returned by &&. A tracked
             // object here is just a guard, even in a chain of logical reads.
-            if (operator === "&&" && left === value) return true;
+            if (operator === "&&" && left === value) return;
             if (!["&&", "||", "??"].includes(operator)) {
                 // Only a direct global receiver is handled by the 'in' check.
-                if (operator === "in") return value === node;
-                return operator !== ",";
+                if (operator === "," || (operator === "in" && value !== node))
+                    return value;
+                return;
             }
             value = parent;
             parent = parents.get(value);
         }
-        return (
+        if (
             parent?.kind === "ExpressionStatement" ||
             parent?.kind === "Unary" ||
             (parent && "test" in parent && parent.test === value)
-        );
+        )
+            return;
+        return value;
     };
     // The process namespace's default export is the process object itself.
     const exposesBuiltinGetter = (key: string | undefined) =>
@@ -811,12 +829,17 @@ export function builtinModuleRequests(
         if (value.kind === "OptionalChain") value = stepsOf(value).at(-1)!;
         const id = aliasIdentifier(value);
         if (id) return names.has(id);
+        if (value.kind === "Call") {
+            const mutation = objectMutators.get(value);
+            if (mutation && refersTo(mutation.owner, objectAliases))
+                return refersTo(mutation.object, names);
+        }
+        if (globalProperty(value, names)) return true;
+        if (names !== prototypeAliases || value.kind !== "Member") return false;
+        const key = text(value.property);
         return (
-            globalProperty(value, names) ||
-            (names === prototypeAliases &&
-                value.kind === "Member" &&
-                text(value.property) === "prototype" &&
-                refersTo(value.object, objectAliases))
+            (key === "prototype" && refersTo(value.object, objectAliases)) ||
+            (key === "__proto__" && globalObject(value.object))
         );
     };
     // Both sides of a tracked binding are local uses. In particular, an
@@ -854,7 +877,7 @@ export function builtinModuleRequests(
             id.kind !== "ObjectPattern" ||
             id.rest ||
             isDescriptor ||
-            (parent?.kind === "Assignment" && !scalarUse(parent))
+            (parent?.kind === "Assignment" && escapingValue(parent))
         ) {
             computed = true;
             return;
@@ -911,24 +934,28 @@ export function builtinModuleRequests(
     // A write anywhere in this source can precede a call in a function
     // body. Invalidate only the affected intrinsic, or its entire receiver
     // for a computed write whose key we cannot resolve.
+    const replacedReceiverCalls = new Set<string | undefined>();
     const invalidateProperty = (object: A.Expression, key?: string) => {
         if (globalObject(object)) {
             if (key === undefined || key === "globalThis")
                 replaced.add("globalThis");
             if (key === undefined || key === "Object") replaced.add("Object");
             if (key === undefined || key === "Reflect") replaced.add("Reflect");
+            if (key && (key === "__proto__" || receiverKeyMethods.has(key)))
+                replaced.add(key);
         }
         for (const [owner, names] of intrinsicOwners)
             if (refersTo(object, names))
                 replaced.add(key === undefined ? owner : owner + "." + key);
-        // A write to hasOwnProperty.call can replace the invocation
-        // without changing hasOwnProperty itself.
+        // The global object and Object.prototype can share a method. A
+        // write to its .call property leaves direct invocations intact.
         if (
             (key === "call" || key === undefined) &&
             object.kind === "Member" &&
-            refersTo(object.object, prototypeAliases)
+            (refersTo(object.object, prototypeAliases) ||
+                globalObject(object.object))
         )
-            invalidateProperty(object.object, text(object.property));
+            replacedReceiverCalls.add(text(object.property));
     };
     const invalidateTarget = (target: A.BindingPattern) => {
         if (target.kind === "Identifier") {
@@ -1005,21 +1032,28 @@ export function builtinModuleRequests(
     const reflectedAccess = (
         { call, owner, method }: Reflection,
         isGlobal: boolean,
+        guarded: boolean,
     ) => {
         // Only the global receiver path can select global providers. A
         // process existence check returns a boolean even for an unknown key.
         if (method === "call" && owner.kind === "Member") {
             const receiverMethod = text(owner.property) ?? "",
-                prototype = objectPrototype(owner.object, receiverMethod);
-            if (!isGlobal)
-                return (
-                    prototype &&
-                    (receiverMethod === "hasOwnProperty" ||
-                        receiverMethod === "propertyIsEnumerable")
-                );
+                prototype = objectPrototype(owner.object, receiverMethod),
+                check =
+                    receiverMethod === "hasOwnProperty" ||
+                    receiverMethod === "propertyIsEnumerable";
+            if (
+                replacedReceiverCalls.has(undefined) ||
+                replacedReceiverCalls.has(receiverMethod) ||
+                (guarded && !check)
+            )
+                return false;
+            if (!isGlobal) return prototype && check;
             if (
                 !receiverKeyMethods.has(receiverMethod) ||
-                (!prototype && !globalObject(owner.object))
+                (!prototype &&
+                    (!globalObject(owner.object) ||
+                        !intactGlobalMethod(receiverMethod)))
             )
                 return false;
         } else {
@@ -1029,12 +1063,11 @@ export function builtinModuleRequests(
                 !(name === "Object" && objectKeyMethods.has(method))
             )
                 return false;
-            if (!isGlobal)
-                return (
-                    method === "has" ||
-                    method === "hasOwn" ||
-                    reflectedReads.has(call)
-                );
+            // Only existence checks return a boolean without exposing the
+            // target or a property read through the logical expression.
+            const check = method === "has" || method === "hasOwn";
+            if (guarded && !check) return false;
+            if (!isGlobal) return check || reflectedReads.has(call);
         }
         // Reads also handle process and descriptor escapes below.
         if (method !== "get" && method !== "getOwnPropertyDescriptor")
@@ -1141,13 +1174,13 @@ export function builtinModuleRequests(
                     (parent as A.OptionalChain).base === node &&
                     !isDescriptor);
             const local = localValues.has(node);
-            const access = reflectionsByTarget.get(node);
+            const value = escapingValue(node);
+            const access = value && reflectionsByTarget.get(value);
             const reflected =
                 access &&
                 (isGlobal || isProcess) &&
-                reflectedAccess(access, isGlobal);
-            if (!receiver && !local && !scalarUse(node) && !reflected)
-                computed = true;
+                reflectedAccess(access, isGlobal, value !== node);
+            if (!receiver && !local && value && !reflected) computed = true;
         }
         if (node.kind === "Member") selectMember(node as A.Member, parent);
         else if (node.kind === "OptionalChain") {

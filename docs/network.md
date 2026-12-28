@@ -39,9 +39,10 @@ The compiler also recognizes property-existence checks on `process`,
 unshadowed `Object.hasOwn`, `Reflect.has` and `Object.prototype` methods
 `hasOwnProperty` and `propertyIsEnumerable` invoked through `.call`. These checks
 leave the builtin inventory and private network providers unselected, even for
-computed keys or keys named `fetch` and `WebSocket`. Passing the process object
-to an unknown function or making a computed builtin lookup still selects the
-inventory.
+computed keys or keys named `fetch` and `WebSocket`. This also holds for
+guarded arguments such as `Object.hasOwn(globalThis.process ?? {}, "pid")`
+and `Reflect.has(process || {}, "env")`. Passing the process object to an
+unknown function or making a computed builtin lookup still selects the inventory.
 The module host supplies the private fetch provider separately from public
 builtin candidates. Module registration installs its global accessor by record
 index, so lazy fetch discovery does not expose `nona:internal/fetch` through
@@ -220,10 +221,12 @@ The compiler tracks the process object returned by CommonJS `require` and
 by loaders made with `createRequire`. The generated table alone does not
 expose the object to user code. Checking
 `Object.hasOwn(require("node:process"), "env")` leaves networking out.
-If the source replaces the global binding or the method, including through
-the fourth argument of `Reflect.set`, the compiler keeps the builtin inventory
-and both networking providers. The replacement can read arbitrary globals
-or call `process.getBuiltinModule`.
+If the source replaces a global binding or a property-check method, the
+compiler keeps the builtin inventory and both networking providers. A
+replacement can read arbitrary globals or call `process.getBuiltinModule`.
+The compiler checks for writes on the global object and `Object.prototype`,
+through the fourth argument of `Reflect.set` and through aliases returned by
+`Object.assign`, `Object.defineProperty` and `Object.defineProperties`.
 
 The provider evaluates on first read. Lexical declarations
 can shadow the global, and a script's top-level `var WebSocket` shares the

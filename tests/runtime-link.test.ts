@@ -166,6 +166,22 @@ test("Reflect.set receivers can replace methods that read WebSocket and process 
     assert.equal(run(source), expected);
 });
 
+test("replaced property checks retain providers used by their receivers and arguments", () => {
+    for (const source of [
+        `const r = Object.defineProperty(Reflect, 'extra', {value: 1});
+         r.has = p => p.getBuiltinModule('path');
+         console.log(typeof Reflect.has(process, 'pid').join);`,
+        `globalThis.hasOwnProperty = function() { return this.WebSocket; };
+         console.log(typeof globalThis.hasOwnProperty('Math'));`,
+        `Object.prototype.hasOwnProperty = function() { return this.WebSocket; };
+         console.log(typeof globalThis.hasOwnProperty('Math'));`,
+    ]) {
+        const expected = runOracle(source).stdout;
+        assert.equal(expected, "function\n");
+        assert.equal(run(source), expected, source);
+    }
+});
+
 test("WebSocket is discovered through a destructured parameter default in scripts and modules", () => {
     const source = `
         function connect({WebSocket: Client} = globalThis) {
@@ -225,6 +241,10 @@ test("guarded process and global reads omit network globals on both x64 targets"
     const source = `
         const env = process && process.env;
         console.log(env.PATH);
+        console.log(Object.hasOwn(globalThis.process ?? {}, 'pid'));
+        console.log(Reflect.has(process || {}, 'env'));
+        const d = Object.getOwnPropertyDescriptor(globalThis, 'process');
+        console.log(typeof d?.get);
         console.log(globalThis && globalThis.Math);
         let k = 'Math';
         console.log(typeof globalThis?.[k]);
