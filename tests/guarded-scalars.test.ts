@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { compileToIR } from "../src/compiler.js";
+import type { FunctionIR } from "../src/ir/model.js";
 import { numberStates } from "../src/ir/numbers.js";
 import { runOnHost } from "./helpers/host.js";
 import { runOracle } from "./helpers/oracle.js";
@@ -38,6 +39,73 @@ test("782: Number facts for guarded inputs reach only the checked path", () => {
     );
 });
 
+const addLoop = "for(let i=0;i<a.length;i++)a[i]=a[i]+v;";
+const checked = 'if(typeof v!=="number")return;';
+
+test("782: omit scalar admission only for Numbers on every loop entry", () => {
+    for (const [body, checks, loops] of [
+        [checked + addLoop, 0, 1],
+        ["if(flag)v=+v;else v=1;" + addLoop, 0, 1],
+        [checked + "try{flag()}catch{}" + addLoop, 0, 1],
+        ['if(typeof v!=="number"){' + addLoop + "}", 1, 1],
+        [checked + "v=other;" + addLoop, 1, 1],
+        [checked + "if(flag)v=other;" + addLoop, 1, 1],
+        ["if(flag)v=+v;" + addLoop, 1, 1],
+        [
+            checked +
+                "switch(flag){case 0:case 1:case 2:case 3:break;default:v=other}" +
+                addLoop,
+            1,
+            1,
+        ],
+        [checked + "try{v=other;flag();v=1}catch{}" + addLoop, 1, 1],
+        [checked + `for(let k=0;k<2;k++){${addLoop}v=other;}`, 1, 1],
+        [checked + addLoop + "v=other;" + addLoop, 1, 2],
+        [addLoop + addLoop, 2, 2],
+    ] as const) {
+        const ops = operations(`function f(a,v,other,flag){${body}}`);
+        const admission = ops.filter(
+            (op) => op.kind === "unary" && op.operator === "typeofIs:number",
+        );
+        assert.equal(admission.length, checks, body);
+        const adds = ops
+            .filter((op) => op.kind === "binary")
+            .filter((op) => op.operator === "+");
+        assert.equal(adds.filter((op) => op.numeric).length, loops, body);
+        assert.equal(adds.filter((op) => !op.numeric).length, loops, body);
+    }
+});
+
+test("782: a runtime handler can bypass a Number assignment before a join", () => {
+    // The handler is installed and popped in the same block. Its target
+    // has no incoming terminator or block-wide exceptionTarget edge.
+    const fn: FunctionIR = {
+        id: "js.fn.0",
+        name: "caught",
+        parameterCount: 2,
+        localCount: 2,
+        slotCount: 4,
+        maxArguments: 0,
+        handlerCount: 1,
+        blocks: [
+            {
+                id: 0,
+                operations: [
+                    { kind: "pushHandler", index: 0, target: 1, error: 2 },
+                    { kind: "invoke", callee: 0, arguments: [], dest: 3 },
+                    { kind: "popHandler" },
+                    { kind: "constant", dest: 1, value: 1 },
+                ],
+                terminator: { kind: "jump", target: 2 },
+            },
+            { id: 1, operations: [], terminator: { kind: "jump", target: 2 } },
+            { id: 2, operations: [], terminator: { kind: "return", value: 1 } },
+        ],
+    };
+    const entry = numberStates(fn);
+    assert.ok(!entry[2]!.has(1));
+});
+
 const walks = `
 function walk(a,n,base,delta,stride,offset){
  let s=0;
@@ -47,31 +115,104 @@ function walk(a,n,base,delta,stride,offset){
 function scale(a,factor){for(let i=0;i<a.length;i++)a[i]=factor*a[i]}
 `;
 
+function guardFacts(f: FunctionIR) {
+    const guards = f.blocks.filter((b) =>
+        b.operations.some(
+            (op) => op.kind === "call" && op.target === "rt.typedLoopGuard",
+        ),
+    );
+    assert.equal(guards.length, 1, f.name);
+    const { operations, terminator } = guards[0]!;
+    const call = operations.at(-1);
+    assert.ok(
+        call?.kind === "call" &&
+            call.target === "rt.typedLoopGuard" &&
+            terminator.kind === "branch" &&
+            terminator.condition === call.dest,
+    );
+    const states = numberStates(f);
+    const at = (id: number) => states[f.blocks.findIndex((b) => b.id === id)]!;
+    return {
+        args: call.arguments,
+        fast: at(terminator.yes),
+        fallback: at(terminator.no),
+    };
+}
+
+test("782: scalar admission leaves unrelated primitive checks in the view guard", () => {
+    const f = compileToIR(`function f(a,v,w,x){
+        ${checked}
+        for(let i=0;i<a.length;i++)a[i]=a[i]+v+a[i]*w+x;
+    }`).functions.find((fn) => fn.name === "f")!;
+    const { args, fast, fallback } = guardFacts(f);
+    const checks = f.blocks.flatMap((b) =>
+        b.operations.flatMap((op) =>
+            op.kind === "unary" && op.operator === "typeofIs:number"
+                ? [op.argument]
+                : [],
+        ),
+    );
+    assert.deepEqual(checks, [2], "only w needs a Number test");
+    assert.deepEqual(args.slice(4), [3], "only x needs a primitive check");
+    assert.ok(fast.has(1) && fast.has(2) && !fast.has(3));
+    assert.ok(fallback.has(1) && !fallback.has(2) && !fallback.has(3));
+});
+
 test("782: guard facts distinguish wide index inputs from a length receiver", () => {
     const ir = compileToIR(walks);
     for (const name of ["walk", "scale"]) {
         const f = ir.functions.find((fn) => fn.name === name)!;
-        const edge = f.blocks.find((b) =>
-            b.operations.some(
-                (op) => op.kind === "call" && op.target === "rt.typedLoopGuard",
-            ),
-        )!.terminator;
-        assert.ok(edge.kind === "branch");
-        const states = numberStates(f);
-        const at = (id: number) =>
-            states[f.blocks.findIndex((b) => b.id === id)]!;
-        assert.ok(!at(edge.yes).has(0), "the view is never a Number");
+        const { fast, fallback } = guardFacts(f);
+        assert.ok(!fast.has(0), "the view is never a Number");
         for (let i = 1; i < f.parameterCount; i++) {
-            assert.ok(at(edge.yes).has(i), name + " checked parameter " + i);
-            assert.ok(!at(edge.no).has(i), name + " fallback parameter " + i);
+            assert.ok(fast.has(i), name + " checked parameter " + i);
+            assert.ok(!fallback.has(i), name + " fallback parameter " + i);
         }
     }
+});
+
+const inlined = `
+function add(a,n){for(let i=0;i<n;i++)a[i]=a[i]+n}
+function caller(items,spare,limit){add(items,limit);return spare+1}
+`;
+
+test("782: inlined guard proves the remapped bound only on success", () => {
+    const caller = compileToIR(inlined).functions.find(
+        (f) => f.name === "caller",
+    )!;
+    const { args, fast, fallback } = guardFacts(caller);
+    const bound = args[2]!;
+    assert.ok(bound >= caller.parameterCount, "fresh slot for the inlined n");
+    assert.ok(fast.has(bound));
+    assert.ok(!fallback.has(bound));
+    assert.ok(!fast.has(1), "callee slot 1 is the caller's live spare");
+    assert.ok(!fast.has(args[3]!), "the remapped view is not numeric");
 });
 
 test("782: scalar input guards preserve ordered updates, coercions and cold stores", () => {
     const source =
         walks +
+        inlined +
         `
+function twice(a,v,other,flag){
+ ${checked}
+ ${addLoop}
+ if(flag)v=other;
+ ${addLoop}
+}
+function recover(a,v,other,fn){
+ ${checked}
+ try{v=other;fn();v=1}catch{}
+ ${addLoop}
+}
+for(const a of [[1,2],new Int32Array([1,2])]){
+ twice(a,2,"3",true);console.log(a.join());
+ twice(a,"2",1,false);console.log(a.join());
+ recover(a,2,"4",()=>{throw 0});console.log(a.join());
+ recover(a,2,"4",()=>{});console.log(a.join());
+ console.log(caller(a,"s",2),a.join());
+ console.log(caller(a,"s","2"),a.join());
+}
 function relax(a,n,d,v){
  for(let j=n;j>=d;j--){const x=a[j-d]+v;if(x>a[j])a[j]=x}
 }
@@ -94,6 +235,7 @@ for(const C of [Int32Array,Float64Array,Uint16Array,Uint8ClampedArray]){
 for(const v of ["3",true,null,1n,Symbol("s")])show(new Int32Array([1,0,0]),2,1,v);
 show(new Float64Array([-0,-1,NaN]),2,1,-0);
 show(new Int32Array([5,1,2]),3,1,2);
+show(new Int32Array([5,1,2]),1,2,3);
 show(new Int32Array([5,1,2]),1,2,1n);
 show(new BigInt64Array([2n,0n,1n]),2,1,3n);
 const t=new Int32Array([2,4,1,3,7]);
@@ -105,7 +247,7 @@ console.log(events);
 update(t,3);console.log(t.join());
 const f=new Float64Array([0,-0,NaN,Infinity,-Infinity]);
 scale(f,-2);console.log(f.join(),Object.is(f[0],-0),Object.is(f[1],-0));
-for(const stride of [2,0,1.5,"2"])console.log(walk(t,4,2,1,stride,1));
+for(const stride of [2,0,-1,1.5,"2"])console.log(walk(t,4,2,1,stride,1));
 console.log(walk(t,4,"2",1,2,1),walk(t,4,2,"1",2,1),walk(t,4,2,1,2,"1"));
 const low=t.subarray(0,4), high=t.subarray(1);
 combine(low,low,5,2);console.log(t.join());

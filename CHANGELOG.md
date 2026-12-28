@@ -2,10 +2,10 @@
 
 ## Unreleased
 
-- Reuse checked bounds and affine inputs in typed-array loops and test
-  invariant arithmetic operands once on entry. This removes repeated
-  Number tag checks from eligible scalar updates while retaining the
-  original loop for failed checks
+- Reuse checked bounds and affine inputs in typed-array loops. Test invariant
+  arithmetic operands once on entry and skip the test for values already
+  proven to be Numbers on every incoming path. Failed checks still enter
+  the original loop
   ([#782](https://github.com/nona-friends/nona/issues/782)).
 
 - Append finite floating-point JSON values directly into UTF-16, UTF-8 and

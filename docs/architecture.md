@@ -324,7 +324,10 @@ Numbers at that operation on every incoming path**. The producer is
 must-analysis, intersecting Number facts at control-flow joins, and
 `markNumericOperations()` checks the facts at each operation before annotating
 supported binary operators. A `typeof x === "number"` guard establishes a fact
-only on the edge where it holds; assignments update or invalidate that fact.
+only on the edge where it holds. Assignments update or invalidate that fact.
+An exception handler receives only facts that hold throughout the protected
+code, including operations in the block that installs the handler. The thrown
+value replaces any previous fact about the handler's error slot.
 
 The [array pipeline pass](#numeric-array-pipelines) is a second producer: it
 annotates only the cloned expressions and induction updates dominated by its
@@ -552,8 +555,20 @@ stress. [Encoding tests](../tests/simd.test.ts) cover both architectures.
 An invariant slot used directly with a typed element load in `+`, `-`,
 `*` or `/` can get a noncoercing `typeof` test once per loop entry.
 The compiler looks for a single element definition with no incoming value
-and skips the extra test for inputs already checked by the view guard.
-The ordinary primitive check alone permits strings and BigInts.
+and skips the extra test if the view guard checks the scalar's Number tag
+or [Number inference](#numeric-ir-guarantee) proves it at the original loop
+header. For example, after `if (typeof v !== "number") return`, the loop
+can use `a[i] + v` without testing `v` again. The element still needs the
+view guard. A reassignment on even one incoming path, including an outer
+loop's back edge, requires a new test unless the new value is also a Number.
+
+Versioning shares one liveness analysis and computes Number facts on demand
+once for the original graph. It considers disjoint loops innermost first.
+Each loop uses its own header facts, so a preceding loop's successful guard
+cannot justify a later omission on a path through the fallback.
+The [admission tests](../tests/guarded-scalars.test.ts) also check that the
+guard skips the weaker primitive check for these scalar inputs. Other
+primitive arguments can still be strings or BigInts.
 If the scalar test fails, control enters the original loop before the first
 iteration. On success the view guard still checks bounds and aliases.
 For example, in the [descending update probe](../tests/register-loops.test.ts)

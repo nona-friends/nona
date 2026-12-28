@@ -17,6 +17,7 @@ import {
     type AffineIndex,
 } from "./loop-analysis.js";
 import { definitions } from "./copies.js";
+import { numberStates } from "./numbers.js";
 import {
     analyzeLiveness,
     isLive,
@@ -825,7 +826,11 @@ function retarget(t: Terminator, m: (id: number) => number): Terminator {
 }
 
 /** The guarded copy of a loop and its guard block, in front of the header. */
-function version(fn: FunctionIR, plan: Plan): FunctionIR {
+function version(
+    fn: FunctionIR,
+    plan: Plan,
+    knownNumber: (header: number, slot: number) => boolean,
+): FunctionIR {
     let slotCount = fn.slotCount,
         nextBlock = Math.max(...fn.blocks.map((b) => b.id)) + 1;
     const slotMap = new Map(plan.renamed.map((n) => [n, slotCount++]));
@@ -956,7 +961,13 @@ function version(fn: FunctionIR, plan: Plan): FunctionIR {
             }
         }
     }
-    args.push(...plan.primitives.map(materialize));
+    // The eligibility budget still counts every primitive. A scalar input
+    // needs no separate primitive check once its Number tag is guaranteed
+    // by the original header facts, a scalar test or the view guard itself.
+    for (const input of plan.primitives) {
+        if ("slot" in input && plan.scalarInputs.has(input.slot)) continue;
+        args.push(materialize(input));
+    }
     const passed = slotCount++;
     operations.push({
         kind: "call",
@@ -989,13 +1000,14 @@ function version(fn: FunctionIR, plan: Plan): FunctionIR {
             no: plan.header,
         },
     };
-    // A primitive can still concatenate, coerce or throw. Test each other
-    // invariant scalar once, without conversion, before the view guard.
+    // A primitive can still concatenate, coerce or throw. Test each scalar
+    // that lacks a Number proof once, without conversion, before the guard.
     // Both failures enter the unchanged header before any iteration runs.
     const admission = [guardBlock];
     const checked = new Set(typedNumberArguments.map((i) => args[i]!));
     for (const argument of plan.scalarInputs) {
-        if (checked.has(argument)) continue;
+        if (checked.has(argument) || knownNumber(plan.header, argument))
+            continue;
         const dest = slotCount++;
         admission.unshift({
             id: nextBlock++,
@@ -1046,7 +1058,8 @@ export function versionTypedLoops(fn: FunctionIR): FunctionIR {
         )
     )
         return fn;
-    const tried = new Set<number>();
+    const guarded = new Set<number>();
+    const byId = new Map(fn.blocks.map((b) => [b.id, b]));
     // Inlining runs optimization again. Existing guard successors identify
     // both versions: neither may acquire another guarded copy on that run.
     // Count the existing guards toward the per-function duplication budget.
@@ -1063,34 +1076,43 @@ export function versionTypedLoops(fn: FunctionIR): FunctionIR {
             )
         )
             continue;
-        tried.add(t.yes);
-        const entry = fn.blocks.find((b) => b.id === t.yes);
+        guarded.add(t.yes);
+        const entry = byId.get(t.yes);
         if (
             entry?.terminator.kind === "jump" &&
             entry.operations.length === 1 &&
             entry.operations[0]?.kind === "binary" &&
             entry.operations[0].operator === "-"
         )
-            tried.add(entry.terminator.target);
-        tried.add(t.no);
+            guarded.add(entry.terminator.target);
+        guarded.add(t.no);
         existing++;
     }
-    for (let round = existing; round < maxLoops; round++) {
-        const byId = new Map(fn.blocks.map((b) => [b.id, b]));
-        let computed: ReturnType<typeof analyzeLiveness> | undefined;
-        const liveness = () => (computed ??= analyzeLiveness(fn));
-        let plan: Plan | undefined;
-        for (const { header, blocks } of naturalLoops(fn, byId)) {
-            if (tried.has(header)) continue;
-            tried.add(header);
-            plan = analyzeLoop(fn, byId, header, blocks, liveness);
-            if (plan) break;
+    if (existing >= maxLoops) return fn;
+    // Analyze disjoint regions of the original CFG, innermost first. An
+    // enclosing loop would contain the inner guard call and be ineligible.
+    // Versioning redirects incoming edges but preserves the other regions'
+    // operations and live slots. Never use a clone's facts for a later loop.
+    let computed: ReturnType<typeof analyzeLiveness> | undefined;
+    const liveness = () => (computed ??= analyzeLiveness(fn));
+    let numbers: Map<number, Set<number> | null> | undefined;
+    const knownNumber = (header: number, slot: number) => {
+        if (!numbers) {
+            const states = numberStates(fn, liveness());
+            numbers = new Map(
+                fn.blocks.map((b, i) => [b.id, states[i] ?? null]),
+            );
         }
-        if (!plan) break;
-        const before = new Set(fn.blocks.map((b) => b.id));
-        fn = version(fn, plan);
-        // The copy's blocks are not versioned again.
-        for (const b of fn.blocks) if (!before.has(b.id)) tried.add(b.id);
+        return numbers.get(header)?.has(slot) ?? false;
+    };
+    let result = fn;
+    for (const { header, blocks } of naturalLoops(fn, byId)) {
+        if ([...blocks].some((id) => guarded.has(id))) continue;
+        const plan = analyzeLoop(fn, byId, header, blocks, liveness);
+        if (!plan) continue;
+        result = version(result, plan, knownNumber);
+        for (const id of blocks) guarded.add(id);
+        if (++existing === maxLoops) break;
     }
-    return fn;
+    return result;
 }

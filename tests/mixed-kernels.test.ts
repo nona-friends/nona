@@ -182,13 +182,16 @@ test("782: actual guard rejects overlapping heap writes and checks the fixed coe
     const result = runTypedBoundsFixture(`
 function heap(a,b,i){return probeRanges(558,i,0,a,b,1,0,a,1,0,0,0,1,b,1,0,0,0,1)}
 function tile(a,b,k){return probeRanges(544,0,4,a,b,1,0,a,1,0,0,0,1,b,0,0,k,1,0)}
-function scale(a,n,k){return probeRanges(65808,0,n,a,1,0,a,2147483647,0,0,0,0,0,0,k)}
+function scale(a,n,k,start=0){return probeRanges(65808,start,n,a,1,0,a,2147483647,0,0,0,0,0,0,k)}
 function taps(a,x,y){return probeRanges(65808,0,4,a,1,0,a,1,0,x,1,0,y,-1,0)}
 function outputs(a,b){return probeRanges(131616,0,4,a,b,1,0,a,1,0,0,0,1,b,1,0,0,0,1)}
 const all=new Uint8Array(8),a=all.subarray(0,4),b=all.subarray(4);
 console.log(heap(a,b,3),heap(a,b,4),heap(a,a,3),heap(a,all.subarray(1),3));
 console.log(tile(a,b,3),tile(a,b,4),tile(a,b,-1),tile(a,a,2),tile(a,all,4));
 console.log(scale(all,4,2),scale(all,4,3),scale(a,1,131072),scale(a,1,131073),scale(a,1,0.5));
+// A negative stride fails even at index zero. Empty ranges recover even
+// when both the start and the nominal last index are in bounds.
+console.log(scale(a,1,-1),scale(a,1,1,1),scale(a,2,1,1));
 console.log(taps(all,6,2),taps(all,7,2),taps(all,0,1),taps(all,2,"2"));
 console.log(outputs(a,b),outputs(a,a),outputs(a,all.subarray(2)));
 `);
@@ -196,7 +199,7 @@ console.log(outputs(a,b),outputs(a,a),outputs(a,all.subarray(2)));
     assert.equal(
         result.stdout.toString(),
         "true false false false\ntrue false false false true\n" +
-            "true false true false false\ntrue false false false\ntrue false false\n",
+            "true false true false false\nfalse false true\ntrue false false false\ntrue false false\n",
     );
 });
 

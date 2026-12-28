@@ -159,8 +159,8 @@ export function stepNumbers(operation: Operation, state: Set<number>): void {
  * A forward must-analysis over fn's blocks (shared with representations.ts):
  * the slots with some property at each block's entry, null where no block
  * reaches. `step` updates the set across one operation; `edge` may add
- * facts that hold on one terminator edge. Exception edges carry what holds
- * at every point of the block. Entry sets keep only slots live there.
+ * facts that hold on one terminator edge. Exception edges carry only facts
+ * that hold throughout the protected code. Entry sets keep only live slots.
  */
 export function solveForwardMust(
     fn: FunctionIR,
@@ -170,10 +170,10 @@ export function solveForwardMust(
         target: number,
         out: Set<number>,
     ) => ReadonlySet<number>,
+    liveness = analyzeLiveness(fn),
 ): (Set<number> | null)[] {
     const index = new Map(fn.blocks.map((block, i) => [block.id, i]));
-    const liveness = analyzeLiveness(fn),
-        floor = liveFloor(fn);
+    const floor = liveFloor(fn);
     const liveAt = (j: number, state: ReadonlySet<number>): Set<number> => {
         const liveIn = liveness.get(fn.blocks[j]!.id)!.liveIn,
             kept = new Set<number>();
@@ -191,10 +191,21 @@ export function solveForwardMust(
             const start = entry[i];
             if (start === null) return;
             const state = new Set(start);
-            let everywhere = new Set(start);
+            let handlers =
+                block.exceptionTarget === undefined
+                    ? undefined
+                    : [block.exceptionTarget];
+            let everywhere = handlers && new Set(start);
             for (const operation of block.operations) {
+                // A handler can protect operations in this very block, before
+                // any successor has an exceptionTarget. The runtime writes
+                // the thrown value into the error slot on transfer.
+                if (operation.kind === "pushHandler") {
+                    (handlers ??= []).push(operation.target);
+                    (everywhere ??= new Set(state)).delete(operation.error);
+                }
                 step(operation, state);
-                everywhere = intersect(everywhere, state);
+                if (everywhere) intersect(everywhere, state);
             }
             const flow = (target: number, out: ReadonlySet<number>) => {
                 const j = index.get(target);
@@ -211,23 +222,31 @@ export function solveForwardMust(
             };
             for (const target of terminatorTargets(block.terminator))
                 flow(target, edge ? edge(i, target, state) : state);
-            if (block.exceptionTarget !== undefined)
-                flow(block.exceptionTarget, everywhere);
+            if (handlers)
+                for (const target of handlers) flow(target, everywhere!);
         });
     }
     return entry;
 }
 
 /** The slots that hold a Number at the entry of each block (null: unreachable). */
-export function numberStates(fn: FunctionIR): (Set<number> | null)[] {
+export function numberStates(
+    fn: FunctionIR,
+    liveness?: ReturnType<typeof analyzeLiveness>,
+): (Set<number> | null)[] {
     const guards = fn.blocks.map(numberGuard);
-    return solveForwardMust(fn, stepNumbers, (i, target, state) => {
-        const guard = guards[i];
-        return guard?.target !== target ||
-            guard.slots.every((n) => state.has(n))
-            ? state
-            : new Set([...state, ...guard.slots]);
-    });
+    return solveForwardMust(
+        fn,
+        stepNumbers,
+        (i, target, state) => {
+            const guard = guards[i];
+            return guard?.target !== target ||
+                guard.slots.every((n) => state.has(n))
+                ? state
+                : new Set([...state, ...guard.slots]);
+        },
+        liveness,
+    );
 }
 
 export function markNumericOperations(fn: FunctionIR): FunctionIR {
