@@ -44,9 +44,15 @@ export interface IntrinsicExports {
 }
 export type AggregateSource =
     A.BindingPattern | A.ObjectLiteral | A.ArrayLiteral;
+const indexKey = /^(0|[1-9]\d*)$/;
+// Bound repeated shifts of each identity independently of the index size.
+const maxShiftedPositions = 64;
 export interface Aggregate {
     // Unknown computed properties may contribute to any named read.
     slots: Map<string | undefined, Set<Intrinsic>>;
+    shifts?: Map<Intrinsic, number>;
+    // Each value may occur at any numeric index from its recorded start.
+    suffixes?: Map<Intrinsic, number>;
     opaqueFrom: number;
     readers: Set<IntrinsicSource>;
 }
@@ -141,13 +147,13 @@ function readIntrinsic(
                     : [owner.slots.get(key), owner.slots.get(undefined)];
             for (const items of slots)
                 for (const item of items ?? []) values.add(item);
-            if (
-                owner.opaqueFrom < Infinity &&
-                (key === undefined ||
-                    (/^(0|[1-9]\d*)$/.test(key) &&
-                        Number(key) >= owner.opaqueFrom))
-            )
-                for (const item of unknownArguments) values.add(item);
+            if (key === undefined || indexKey.test(key)) {
+                const index = key === undefined ? Infinity : Number(key);
+                if (owner.opaqueFrom < Infinity && index >= owner.opaqueFrom)
+                    for (const item of unknownArguments) values.add(item);
+                for (const [item, start] of owner.suffixes ?? [])
+                    if (index >= start) values.add(item);
+            }
             return;
         }
         if (!("bindings" in owner)) return;
@@ -338,7 +344,11 @@ export function createIntrinsicTracker(
                 value.kind === "ArrayLiteral"
             ) {
                 const aggregate = literalMembers(value, readValues);
-                if (aggregate.slots.size || aggregate.opaqueFrom < Infinity)
+                if (
+                    aggregate.slots.size ||
+                    aggregate.suffixes ||
+                    aggregate.opaqueFrom < Infinity
+                )
                     values.add(aggregate);
                 continue;
             }
@@ -476,22 +486,66 @@ export function createIntrinsicTracker(
             if (argument)
                 addSlot(aggregate, String(i - offset), readValues(argument));
         }
-        if (opaque) addOpaqueTail(aggregate, Math.max(0, args.length - offset));
+        if (!opaque) return;
+        addOpaqueTail(aggregate, Math.max(0, args.length - offset));
+        // Keep known positions alongside the fallback, accounting for fixed
+        // parameters, a leading argument prefix and .call's receiver.
+        if (opaque.source)
+            for (const source of readValues(opaque.source))
+                if (typeof source !== "string" && "slots" in source)
+                    copyMembers(aggregate, source, offset - opaque.start);
+    };
+    const addSuffix = (target: Aggregate, value: Intrinsic, start: number) => {
+        const suffixes = (target.suffixes ??= new Map());
+        const previous = suffixes.get(value);
+        if (previous !== undefined && start >= previous) return;
+        // A cycle that repeatedly drops arguments can reach the first slot.
+        suffixes.set(value, previous === undefined ? start : 0);
+        revisitReaders(target);
+    };
+    const shiftSlot = (
+        target: Aggregate,
+        index: number,
+        items: Set<Intrinsic>,
+    ) => {
+        const key = String(index);
+        const shifts = (target.shifts ??= new Map());
+        for (const item of items) {
+            if (target.slots.get(key)?.has(item)) continue;
+            // f(0, ...args) can otherwise create fresh keys on every pass.
+            const count = shifts.get(item) ?? 0;
+            if (count >= maxShiftedPositions) addSuffix(target, item, index);
+            else {
+                shifts.set(item, count + 1);
+                addSlot(target, key, [item]);
+            }
+        }
     };
     const copyMembers = (
         target: Aggregate,
         source: Aggregate,
-        offset = 0,
+        offset?: number,
         excluded?: Set<string | undefined>,
     ) => {
         if (links) source.readers.add(links.record);
         for (const [key, items] of source.slots) {
-            if (key !== undefined && excluded?.has(key)) continue;
-            if (!offset || key === undefined) addSlot(target, key, items);
-            else if (Number(key) >= offset)
-                addSlot(target, String(Number(key) - offset), items);
+            if (offset === undefined) {
+                if (key === undefined || !excluded?.has(key))
+                    addSlot(target, key, items);
+            } else if (key === undefined) {
+                // An unknown source index cannot supply a preceding argument.
+                for (const item of items)
+                    addSuffix(target, item, Math.max(0, -offset));
+            } else if (indexKey.test(key)) {
+                const index = Number(key) - offset;
+                if (!offset) addSlot(target, key, items);
+                else if (index >= 0) shiftSlot(target, index, items);
+            }
         }
-        addOpaqueTail(target, Math.max(0, source.opaqueFrom - offset));
+        const shift = offset ?? 0;
+        for (const [item, start] of source.suffixes ?? [])
+            addSuffix(target, item, Math.max(0, start - shift));
+        addOpaqueTail(target, Math.max(0, source.opaqueFrom - shift));
     };
     const literalMembers = (
         literal: A.ObjectLiteral | A.ArrayLiteral,
@@ -562,7 +616,8 @@ export function createIntrinsicTracker(
             // Array rest renumbers the tail. Object rest keeps the original
             // keys except for the properties picked out by the pattern.
             const tail = aggregateFor(id.rest),
-                offset = id.kind === "ArrayPattern" ? id.elements.length : 0,
+                offset =
+                    id.kind === "ArrayPattern" ? id.elements.length : undefined,
                 excluded =
                     id.kind === "ObjectPattern"
                         ? new Set(

@@ -594,7 +594,7 @@ test("imported helpers can replace reflection checks to read WebSocket through t
     }
 });
 
-test("imported helpers track reflection writes through explicit receivers and aggregate arguments", () => {
+test("WebSocket discovery tracks reflection writes through explicit receivers and aggregate arguments", () => {
     for (const target of ["win32-x64", "linux-x64"] as const) {
         const graph = (patch: string, call: string) =>
             loadModuleGraph(
@@ -706,7 +706,7 @@ test("imported helpers track reflection writes through explicit receivers and ag
     }
 });
 
-test("rest parameters preserve reflection argument positions in imported helpers", () => {
+test("rest parameters preserve reflection argument positions for WebSocket and fetch discovery", () => {
     for (const target of ["win32-x64", "linux-x64"] as const) {
         const graph = (helper: string, call: string) =>
             loadModuleGraph(
@@ -721,7 +721,49 @@ test("rest parameters preserve reflection argument positions in imported helpers
                     target,
                 ),
             );
+        const nested = "(...args) { args[0].r.has = g => typeof g.fetch }";
+        const sparse = `const a = [${",".repeat(100)}{r: Reflect}]; install(null, ...a)`;
+        const recursive =
+            "function f(...a) { install(...a); if (a.length < 101) f({}, ...a) } f({r: {}}, {r: Reflect})";
+        const distant = "(...args) { args[100].r.has = g => g.WebSocket }";
+        assert.ok(
+            graph(
+                nested,
+                "const a = [{r: Reflect}]; install(...a)",
+            )[0]!.requests.has("nona:internal/fetch"),
+            target,
+        );
+        for (const call of [
+            "const a = [{r: {}, other: Reflect}]; install(...a)",
+            "const a = [{r: {}}, {r: Reflect}]; install(...a)",
+            "const a = [{r: Reflect}, {r: {}}]; install.call(...a)",
+            recursive,
+        ])
+            assert.deepEqual(
+                graph(nested, call).map((r) => r.path),
+                ["/main.mjs", "/patch.mjs"],
+                target + " " + call,
+            );
+        assert.deepEqual(
+            graph(distant, sparse).map((r) => r.path),
+            ["/main.mjs", "/patch.mjs"],
+            target,
+        );
         for (const [helper, call] of [
+            [distant, recursive],
+            ["(...args) { args[101].r.has = g => g.WebSocket }", sparse],
+            [
+                "(...args) { args[0].r.has = g => typeof g.WebSocket }",
+                "const a = [null, {r: Reflect}]; install.call(...a)",
+            ],
+            [
+                "(_, ...args) { args[0].r.has = g => g.WebSocket }",
+                "const a = [null, {r: Reflect}]; install.apply(null, a)",
+            ],
+            [
+                "(...args) { args[1].r.has = g => g.WebSocket }",
+                "const a = [{r: Reflect}]; install(null, ...a)",
+            ],
             [
                 "(...args) { args[0].has = g => g.WebSocket }",
                 "install(Reflect)",

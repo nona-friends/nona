@@ -270,7 +270,7 @@ test("imported helpers can replace Reflect.has to read WebSocket and process bui
     assert.equal(native.stdout, oracle);
 });
 
-test("an imported helper receives Reflect through nested patterns and an explicit receiver like Node", () => {
+test("an imported helper exposes WebSocket through nested patterns and an explicit Reflect receiver like Node", () => {
     const { native, oracle, oracleStatus, oracleStderr } = runModulesOnHost(
         {
             "patch.mjs": `
@@ -293,7 +293,7 @@ test("an imported helper receives Reflect through nested patterns and an explici
     assert.equal(native.stdout, oracle);
 });
 
-test("an imported Reflect.apply alias passes Reflect to a rest parameter like Node", () => {
+test("an imported Reflect.apply alias exposes WebSocket through a rest parameter like Node", () => {
     const { native, oracle, oracleStatus, oracleStderr } = runModulesOnHost(
         {
             "patch.mjs": `
@@ -315,6 +315,32 @@ test("an imported Reflect.apply alias passes Reflect to a rest parameter like No
     assert.equal(oracle, "function\n");
     assert.equal(native.status, 0, native.stderr);
     assert.equal(native.stdout, oracle);
+});
+
+test("a named spread into a rest parameter lets a replaced Reflect.has read WebSocket and fetch like Node", () => {
+    for (const name of ["WebSocket", "fetch"]) {
+        const { native, oracle, oracleStatus, oracleStderr } = runModulesOnHost(
+            {
+                "patch.mjs": `
+                    export function install(...args) {
+                        args[0].r.has = g => typeof g.${name};
+                    }
+                `,
+                "main.mjs": `
+                    import {install} from './patch.mjs';
+                    const args = [{r: Reflect}];
+                    install(...args);
+                    console.log(Reflect.has(globalThis, 'env'));
+                `,
+            },
+            "main.mjs",
+            { gcStress: false },
+        );
+        assert.equal(oracleStatus, 0, oracleStderr);
+        assert.equal(oracle, "function\n", name);
+        assert.equal(native.status, 0, native.stderr);
+        assert.equal(native.stdout, oracle, name);
+    }
 });
 
 test("a dynamically imported helper can expose WebSocket and process builtins through apply", () => {
