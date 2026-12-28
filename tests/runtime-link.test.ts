@@ -270,6 +270,30 @@ test("imported helpers can replace Reflect.has to read WebSocket and process bui
     assert.equal(native.stdout, oracle);
 });
 
+test("an imported Reflect.apply alias passes Reflect to a rest parameter like Node", () => {
+    const { native, oracle, oracleStatus, oracleStderr } = runModulesOnHost(
+        {
+            "patch.mjs": `
+                export const {apply} = Reflect;
+                export function install(...args) {
+                    args[0].has = g => g.WebSocket;
+                }
+            `,
+            "main.mjs": `
+                import {apply, install} from './patch.mjs';
+                apply(install, null, [Reflect]);
+                console.log(typeof Reflect.has(globalThis, 'env'));
+            `,
+        },
+        "main.mjs",
+        { gcStress: false },
+    );
+    assert.equal(oracleStatus, 0, oracleStderr);
+    assert.equal(oracle, "function\n");
+    assert.equal(native.status, 0, native.stderr);
+    assert.equal(native.stdout, oracle);
+});
+
 test("a dynamically imported helper can expose WebSocket and process builtins through apply", () => {
     const { native, oracle, oracleStatus, oracleStderr } = runModulesOnHost(
         {
@@ -408,11 +432,13 @@ test("re-exported builtin getters and Boolean checks omit networking on both x64
         "alias.mjs": "import {get} from './barrel.mjs'; export default get",
         "main.mjs": `
             import {get as load, api} from './barrel.mjs';
+            import * as barrel from './barrel.mjs';
             import * as ns from './getter.mjs';
             import read from './alias.mjs';
             const get = api?.get;
             const {getBuiltinModule: lookup} = ns;
-            console.log(Boolean(lookup), lookup === get);
+            const {api: {getBuiltinModule: nested}} = barrel;
+            console.log(Boolean(lookup), lookup === get, Boolean(nested));
             console.log(Boolean?.(load), globalThis?.Boolean?.(get), read === load);
             if (Boolean(read)) console.log(read('path').basename('/test/data'));
             console.log(get?.('node:path') === load('path'));
@@ -430,7 +456,7 @@ test("re-exported builtin getters and Boolean checks omit networking on both x64
         { gcStress: false },
     );
     assert.equal(oracleStatus, 0, oracleStderr);
-    assert.equal(oracle, "true true\ntrue true true\ndata\ntrue\n");
+    assert.equal(oracle, "true true true\ntrue true true\ndata\ntrue\n");
     assert.equal(native.status, 0, native.stderr);
     assert.equal(native.stdout, oracle);
 });

@@ -30,7 +30,9 @@ uses `if (Boolean(get)) get?.("path")` requests only `node:path` and its
 dependencies in addition to the static imports. When a namespace `ns`
 re-exports the getter under its original name, both
 `const {getBuiltinModule: get} = ns` and `const get = ns.getBuiltinModule`
-preserve this behavior. A `Boolean(get)` check alone adds no providers.
+preserve this behavior. If the module uses `export * as api from "node:process"`,
+the importer can also use `const {api: {getBuiltinModule: get}} = ns`.
+A `Boolean(get)` check alone adds no providers.
 Passing the getter or a namespace containing it to an unknown function,
 exposing it through `import()`, or calling it with a computed module name
 selects the inventory.

@@ -189,6 +189,12 @@ including `typeof WebSocket`, `globalThis.WebSocket` and chains such as
 `globalThis.globalThis.WebSocket`. In a classic script, top-level `this`
 and arrows that inherit it also refer to the global object. This rule stops
 at ordinary functions and does not apply to module-level `this`.
+In both scripts and modules, a plain call to a function created with
+`Function` uses that function's own strictness. The compiler recognizes
+`Function("return typeof this.WebSocket")()` and follows the global object
+returned by `const root = Function("return this")()` to reads such as
+`root.WebSocket`. A `"use strict"` directive in the function body makes
+`this` undefined on a plain call.
 In a script, a top-level `var g = globalThis` makes both
 `g.WebSocket` and `globalThis.g.WebSocket` refer to the same constructor.
 Top-level `let` and `const` bindings and module variables do not create
@@ -264,7 +270,7 @@ Static imports and re-exports preserve these identities. If a module
 exports `const r = Reflect`, an importer that writes to `r.has` can change
 `Reflect.has` throughout the graph. Reading `r` or writing to `r.get` alone
 leaves `Reflect.has` checks selective. The compiler also tracks writes
-through `.call`, `.apply` and `Reflect.apply`. For example,
+through `.call`, `.apply` and aliases of `Reflect.apply`. For example,
 `Object.assign.apply(null, [r, {has: custom}])` replaces the same check
 as `Object.assign(r, {has: custom})`.
 
@@ -277,8 +283,11 @@ each of `install(Reflect)`, `install(...[Reflect])`, `install.call(null, Reflect
 forwards the argument, even across a module cycle. Calling `install({})`
 alone leaves the check selective. The analysis combines possible values
 for each parameter across calls. It matches array literals by position
-for spreads and `apply`. An opaque argument list can supply any shared
-reflection object or mutator from the first unknown position onward.
+for spreads and `apply`. Rest parameters keep the positions after the
+fixed parameters. For example, in `function install(_, ...args)`, both
+`args[0]` and `const [r] = args` identify the second argument. An opaque
+argument list can supply any shared reflection object or mutator from
+the first unknown position onward.
 
 The compiler follows helper exports through `await import("./patch.mjs")`
 and the first parameter of an import promise's `.then()` callback.

@@ -12,6 +12,7 @@ import {
     nodeModuleHost,
 } from "../src/compiler.js";
 import { factorySuffix } from "../src/frontend/commonjs.js";
+import { lowerDynamicFunctions } from "../src/frontend/dynamic-functions.js";
 import {
     builtinModuleRequests,
     loadModuleGraph,
@@ -97,6 +98,7 @@ test("CommonJS process discovery follows require results and real escapes", () =
             return builtinModuleRequests(ast, withBuiltinModules(node, target));
         };
         for (const source of [
+            "typeof this.WebSocket",
             "Object.hasOwn(require('node:process'), 'env')",
             "const p = require('process'); Reflect.has(p, key)",
             "const {env} = require('nona:process'); env[key]",
@@ -499,6 +501,11 @@ test("imported helpers can replace reflection checks to read WebSocket through t
             "install.apply(...[null, [...[Reflect]]])",
             "const args = [Reflect]; install.apply(null, args)",
             "Reflect.apply(install, null, [Reflect])",
+            "const {apply} = Reflect; apply(install, null, [Reflect])",
+            "const r = Reflect; r.apply(install, null, [Reflect])",
+            "const forward = Reflect.apply; forward?.(install, null, [Reflect])",
+            "const invoke = apply => apply(install, null, [Reflect]); invoke(Reflect.apply)",
+            "const {apply} = Reflect; const list = [Reflect]; apply(install, null, list)",
             "Reflect.apply(...[install, null, [Reflect]])",
             "const args = [install, null, [Reflect]]; Reflect.apply(...args)",
             "const forward = r => install(...[r]); forward(Reflect)",
@@ -564,6 +571,14 @@ test("imported helpers can replace reflection checks to read WebSocket through t
             ],
             [
                 "export function install(r) { r.has = custom }",
+                "const {apply} = Reflect; apply(install, Reflect, [{}, Reflect])",
+            ],
+            [
+                "export function install(r) { r.has = custom }",
+                "const apply = () => {}; apply(install, null, [Reflect])",
+            ],
+            [
+                "export function install(r) { r.has = custom }",
                 "function f(Reflect) { install(Reflect) }",
             ],
             [
@@ -576,6 +591,83 @@ test("imported helpers can replace reflection checks to read WebSocket through t
                 ["/main.mjs", "/patch.mjs"],
                 target + " " + call,
             );
+    }
+});
+
+test("rest parameters preserve reflection argument positions in imported helpers", () => {
+    for (const target of ["win32-x64", "linux-x64"] as const) {
+        const graph = (helper: string, call: string) =>
+            loadModuleGraph(
+                "/main.mjs",
+                `import {install} from './patch.mjs';
+                 ${call}; Reflect.has(globalThis, 'env')`,
+                withBuiltinModules(
+                    {
+                        resolve: resolveRelative,
+                        read: () => "export function install" + helper,
+                    },
+                    target,
+                ),
+            );
+        for (const [helper, call] of [
+            [
+                "(...args) { args[0].has = g => g.WebSocket }",
+                "install(Reflect)",
+            ],
+            [
+                "(_, ...args) { const [, r] = args; r.has = g => g.WebSocket }",
+                "install(0, {}, Reflect)",
+            ],
+            ["(...[r]) { r.has = g => g.WebSocket }", "install(Reflect)"],
+            [
+                "(...args) { const {0: r} = args; r.has = g => g.WebSocket }",
+                "install(Reflect)",
+            ],
+            [
+                "(...args) { const [, ...tail] = args; tail[0].has = g => g.WebSocket }",
+                "install({}, Reflect)",
+            ],
+            [
+                "(...args) { const {0: skip, ...copy} = args; copy[1].has = g => g.WebSocket }",
+                "install({}, Reflect)",
+            ],
+            [
+                "(...args) { args[0].has = g => g.WebSocket }",
+                "const {apply} = Reflect; apply(install, null, [Reflect])",
+            ],
+            [
+                "(...args) { args[i].has = g => g.WebSocket }",
+                "install({}, Reflect)",
+            ],
+            [
+                "(...args) { args[1].has = g => g.WebSocket }",
+                "const a = [Reflect]; install({}, ...a)",
+            ],
+        ] as const)
+            assert.ok(
+                graph(helper, call)[0]!.requests.has("nona:internal/websocket"),
+                target + " " + helper,
+            );
+        for (const call of [
+            "install(Reflect, {}, Reflect)",
+            "install(null, ...[, Reflect])",
+            "const a = [Reflect]; install(null, {}, ...a)",
+        ])
+            assert.deepEqual(
+                graph("(_, ...args) { args[0].has = custom }", call).map(
+                    (r) => r.path,
+                ),
+                ["/main.mjs", "/patch.mjs"],
+                target + " " + call,
+            );
+        assert.deepEqual(
+            graph(
+                "(...args) { const {0: skip, ...copy} = args; if (copy[0]) copy[0].has = custom }",
+                "install(Reflect)",
+            ).map((r) => r.path),
+            ["/main.mjs", "/patch.mjs"],
+            target,
+        );
     }
 });
 
@@ -599,6 +691,7 @@ test("forwarded intrinsic writes in imported helpers invalidate only the affecte
             "Object.assign.apply(null, [r, {has: g => g.WebSocket}])",
             "Object.assign.call(null, r, {}).has = g => g.WebSocket",
             "Reflect.apply(Reflect.set, null, [{}, 'has', g => g.WebSocket, r])",
+            "const {apply} = Reflect; apply(Object.assign, null, [r, {}]).has = g => g.WebSocket",
             "const assign = Object.assign; assign(...[r, {has: g => g.WebSocket}])",
             "const args = [r, {has: g => g.WebSocket}]; Object.assign.apply(null, args)",
         ])
@@ -685,6 +778,7 @@ test("re-exported builtin getters select providers at the importing call site", 
                 "import {get} from './patch.mjs'; export {get as default}",
             ],
             ["/namespace.mjs", "export * as api from './barrel.mjs'"],
+            ["/nested.mjs", "export * as api from 'node:process'"],
             [
                 "/direct.mjs",
                 "export {getBuiltinModule as default} from 'process'",
@@ -720,6 +814,7 @@ test("re-exported builtin getters select providers at the importing call site", 
             "import load from './alias.mjs'; if (Boolean(load)) load('path')",
             "import {api} from './namespace.mjs'; const get = api?.get; if (globalThis?.Boolean?.(get)) get('path')",
             "import * as ns from './namespace.mjs'; ns?.api?.get?.('path')",
+            "import * as ns from './nested.mjs'; const {api: {getBuiltinModule: get}} = ns; get('path')",
             "import * as ns from './patch.mjs'; const {get: read} = ns; read('path')",
             "import p, {p as ns} from './process.mjs'; const get = p.getBuiltinModule; get('path'); ns.getBuiltinModule('path')",
             "import load from './direct.mjs'; Boolean?.(load) && load('path')",
@@ -750,6 +845,15 @@ test("re-exported builtin getters select providers at the importing call site", 
         assert.deepEqual(
             providers(
                 graph(
+                    "import * as ns from './nested.mjs'; const {api: {getBuiltinModule: get}} = ns; Boolean(get)",
+                ),
+            ),
+            ["node:process"],
+            target,
+        );
+        assert.deepEqual(
+            providers(
+                graph(
                     "import * as ns from './star.mjs'; const {getBuiltinModule: get} = ns; Boolean(get)",
                 ),
             ),
@@ -766,6 +870,8 @@ test("re-exported builtin getters select providers at the importing call site", 
             "import * as p from './patch.mjs'; use(p.get)",
             "import * as p from './patch.mjs'; p[key]('path')",
             "import * as p from './namespace.mjs'; use(p)",
+            "import * as ns from './nested.mjs'; const {api: {getBuiltinModule: get}} = ns; get(name)",
+            "import * as ns from './nested.mjs'; const {api: {...rest}} = ns; use(rest)",
             "import p from './process.mjs'; use(p)",
             "import('./namespace.mjs').then(p => p.api.get(name))",
             "import * as ns from './star.mjs'; const {getBuiltinModule: get} = ns; get(name)",
@@ -993,6 +1099,54 @@ test("dynamic functions and indirect eval isolate WebSocket from module bindings
             );
             assert.ok(!ir.scripts!.includes("nona:internal/fetch"));
         }
+});
+test("dynamic functions use their own strictness for the global receiver in scripts and modules", () => {
+    for (const target of ["win32-x64", "linux-x64"] as const) {
+        const host = withBuiltinModules(emptyHost, target);
+        for (const [source, usesGlobal] of [
+            ["console.log(Function('return typeof this.WebSocket')())", true],
+            [
+                "const root = Function('return this')(); console.log(typeof root.WebSocket)",
+                true,
+            ],
+            [
+                "console.log(Function('return (() => this.WebSocket)()')())",
+                true,
+            ],
+            [`"use strict"; (new Function("return this"))().WebSocket`, true],
+            [
+                `console.log(Function('"use strict"; return typeof this?.WebSocket')())`,
+                false,
+            ],
+            [
+                `const root = Function('"use strict"; return this')(); console.log(typeof root?.WebSocket)`,
+                false,
+            ],
+            [
+                "const root = Function('return this')(); console.log(typeof root.Math)",
+                false,
+            ],
+            [
+                "const root = Function('return this')?.(); console.log(typeof root.Math)",
+                false,
+            ],
+            [
+                "Function('return function () { return this.WebSocket }')()",
+                false,
+            ],
+        ] as const) {
+            for (const module of [false, true]) {
+                const ast = lowerDynamicFunctions(
+                    parse(lex(source, { module }), { module }),
+                );
+                assert.deepEqual(
+                    builtinModuleRequests(ast, host),
+                    usesGlobal ? ["nona:internal/websocket"] : [],
+                    target + (module ? " module " : " script ") + source,
+                );
+            }
+        }
+    }
 });
 test("computed environment reads in optional chains leave networking unlinked", () => {
     for (const target of ["win32-x64", "linux-x64"] as const)

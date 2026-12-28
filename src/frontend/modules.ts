@@ -132,7 +132,9 @@ export function builtinModuleRequests(
 const processModules = new Set(["process", "node:process", "nona:process"]);
 const builtinGetter = "process.getBuiltinModule";
 const processDefault = "node:process.default";
-type Intrinsic = string | IntrinsicExports | ImportPromise | A.FunctionNode;
+const reflectApply = "Reflect.apply";
+type Intrinsic =
+    string | IntrinsicExports | ImportPromise | RestArguments | A.FunctionNode;
 type IntrinsicSource = Pick<
     ModuleRecord,
     "ast" | "requests" | "dynamicRequests"
@@ -144,8 +146,15 @@ interface IntrinsicExports {
     bindings: Map<string, Set<Intrinsic>>;
     readers: Set<IntrinsicSource>;
 }
+interface RestArguments {
+    slots: Map<number, Set<Intrinsic>>;
+    opaqueFrom: number;
+    readers: Set<IntrinsicSource>;
+}
 interface IntrinsicLinks {
     record: IntrinsicSource;
+    rests: Map<A.BindingPattern, RestArguments>;
+    revisit(reader: IntrinsicSource): void;
     source(specifier: string): IntrinsicExports | undefined;
     importPromises(specifier: string | undefined): ImportPromise[];
     publish(name: string, values: Iterable<Intrinsic>): void;
@@ -192,6 +201,7 @@ const unknownArguments = new Set<Intrinsic>([
     "Object.prototype",
     ...receiverKeyMethods,
     ...mutators,
+    reflectApply,
 ]);
 
 // Keep array holes as positional arguments. After an opaque spread, any
@@ -230,6 +240,15 @@ function argumentAt(site: Invocation, index: number) {
     return site.args[index] ?? null;
 }
 
+function appliedInvocation(site: Invocation, fn: A.Expression, index: number) {
+    const list = argumentAt(site, index);
+    if (list !== null)
+        return normalizeInvocation(
+            fn,
+            list?.kind === "ArrayLiteral" ? list.elements : undefined,
+        );
+}
+
 function invalidateUnknownMutation(replaced: Set<string>) {
     replaced.add("Object");
     replaced.add("Reflect");
@@ -260,6 +279,24 @@ function readIntrinsic(
     links?: IntrinsicLinks,
 ) {
     if (typeof owner !== "string") {
+        if ("slots" in owner) {
+            if (links) owner.readers.add(links.record);
+            // An unknown index can read any slot, including an opaque tail.
+            if (key !== undefined && !/^(0|[1-9]\d*)$/.test(key)) return;
+            const index = key === undefined ? undefined : Number(key);
+            const slots =
+                index === undefined
+                    ? owner.slots.values()
+                    : [owner.slots.get(index)];
+            for (const items of slots)
+                for (const item of items ?? []) values.add(item);
+            if (
+                owner.opaqueFrom < Infinity &&
+                (index === undefined || index >= owner.opaqueFrom)
+            )
+                for (const item of unknownArguments) values.add(item);
+            return;
+        }
         if (!("bindings" in owner)) return;
         // A re-exported namespace may be read beyond its direct importers.
         if (links) owner.readers.add(links.record);
@@ -275,6 +312,8 @@ function readIntrinsic(
     } else if (owner === "Object" || owner === "Reflect") {
         if (owner === "Object" && key === "prototype")
             values.add("Object.prototype");
+        if (owner === "Reflect" && (key === "apply" || key === undefined))
+            values.add(reflectApply);
         const methods = owner === "Object" ? objectWrites : reflectWrites;
         for (const method of methods)
             if (key === undefined || key === method)
@@ -680,9 +719,10 @@ function collectBuiltinUsage(
     const calls = new Map<A.Call, Invocation[]>();
     const booleanChecks = new Map<A.Node, A.Expression>();
     const recordCall = (call: A.Call) => {
+        recordGlobalResult(call);
         if (!call.arguments.length) return;
-        // Keep the direct call (the method itself may be a user helper)
-        // and decode forwarding once for parameter, return and write analysis.
+        // Keep the direct call (the method itself may be a user helper).
+        // Reflect.apply forwarding depends on the resolved callee below.
         const { callee } = call;
         const direct = normalizeInvocation(callee, call.arguments);
         const sites = [direct];
@@ -697,20 +737,8 @@ function collectBuiltinUsage(
                     opaque,
                 });
             else if (method === "apply") {
-                const reflect = globalName(callee.object) === "Reflect";
-                const fn = reflect ? argumentAt(direct, 0) : callee.object;
-                const list = argumentAt(direct, reflect ? 2 : 1);
-                // Reflect.apply(...args) may hide the mutator itself.
-                if (fn === undefined) invalidateUnknownMutation(replaced);
-                else if (fn && list !== null)
-                    sites.push(
-                        normalizeInvocation(
-                            fn,
-                            list?.kind === "ArrayLiteral"
-                                ? list.elements
-                                : undefined,
-                        ),
-                    );
+                const applied = appliedInvocation(direct, callee.object, 1);
+                if (applied) sites.push(applied);
             }
         }
         // Trust only direct arguments for reflection and scalar checks.
@@ -742,11 +770,15 @@ function collectBuiltinUsage(
         // point of use: Reflect.defineProperty returns a boolean instead.
         if (objectWrites.includes(method)) objectMutators.set(call, access);
     };
+    const intrinsicKey = (property: A.Expression) =>
+        property.kind === "Literal" && typeof property.value === "number"
+            ? String(property.value)
+            : text(property);
     const propertyRead = (expression: A.Expression) => {
         if (expression.kind === "Member")
             return {
                 object: expression.object,
-                key: text(expression.property),
+                key: intrinsicKey(expression.property),
             };
         if (expression.kind === "Call") {
             const read = reflectedReads.get(expression);
@@ -803,6 +835,38 @@ function collectBuiltinUsage(
         }
         return steps;
     };
+    // Function("return this")() lowers to a call of a hidden factory,
+    // followed by a plain call of the dynamic function it returns. Follow
+    // this return at the call site so a named read need not expose all globals.
+    const globalResults = new Set<A.Call>();
+    const localValues = new Set<A.Node>();
+    const dynamicReceiver = (fn: A.FunctionExpression) =>
+        fn.dynamic && !fn.commonJsWrapper && (fn.globalCode || !fn.body.strict);
+    const recordGlobalResult = (call: A.Call) => {
+        const make = call.callee;
+        if (make.kind !== "Call" || make.callee.kind !== "Identifier") return;
+        const id = bindingOf(make.callee);
+        const factory = id && parents.get(id);
+        if (factory?.kind !== "Function") return;
+        const first = (factory as A.FunctionDeclaration).body.body[0];
+        const fn = first?.kind === "Return" && first.argument;
+        if (
+            !fn ||
+            fn.kind !== "FunctionExpression" ||
+            !dynamicReceiver(fn) ||
+            fn.async ||
+            fn.generator
+        )
+            return;
+        for (const statement of fn.body.body)
+            if (
+                statement.kind === "Return" &&
+                statement.argument?.kind === "This"
+            ) {
+                localValues.add(statement.argument);
+                globalResults.add(call);
+            }
+    };
     for (const node of parents.keys()) {
         if (node.kind === "Call") recordCall(node as A.Call);
         else if (node.kind === "OptionalChain")
@@ -823,6 +887,7 @@ function collectBuiltinUsage(
             } else expression = stepsOf(expression).at(-1)!;
         }
         if (expression.kind === "Call") {
+            if (globalResults.has(expression)) return true;
             const mutation = objectMutators.get(expression);
             return mutation && globalName(mutation.owner) === "Object"
                 ? globalObject(mutation.object)
@@ -830,20 +895,21 @@ function collectBuiltinUsage(
         }
         const id = aliasIdentifier(expression);
         if (id) return globalAliases.has(id);
-        if (expression.kind !== "This" || ast.module) return false;
-        // Only arrows inherit the enclosing script's this value.
+        if (expression.kind !== "This") return false;
+        // Arrows inherit this. Function() has its own strictness even in
+        // modules, while the CommonJS wrapper receives exports as this.
         for (
             let outer = parents.get(expression);
             outer;
             outer = parents.get(outer)
-        )
-            if (
-                outer.kind === "Function" ||
-                (outer.kind === "FunctionExpression" &&
-                    !(outer as A.FunctionExpression).arrow)
-            )
-                return false;
-        return true;
+        ) {
+            if (outer.kind === "Function") return false;
+            if (outer.kind === "FunctionExpression") {
+                const fn = outer as A.FunctionExpression;
+                if (!fn.arrow) return !!dynamicReceiver(fn);
+            }
+        }
+        return !ast.module;
     };
     const processNamespace = (expression: A.Expression) => {
         const id = aliasIdentifier(expression);
@@ -1206,14 +1272,69 @@ function collectBuiltinUsage(
         property,
         span: property.span,
     });
-    // Both sides of a tracked binding are local uses. In particular, an
-    // identifier written by a destructuring assignment is not an escape.
-    const localValues = new Set<A.Node>();
     const localGetters = new Set<A.Node>();
     const localNamespaces = new Set<A.Node>();
-    const namespaceGetters = new Set<A.Node>();
+    const namespaceGetters = new Set<A.ObjectPattern>();
     const escapedNamespaces = new Set<IntrinsicExports>();
+    // A nested pattern is a sequence of named reads only while each
+    // intermediate value is a known namespace. Rest and dynamic keys escape.
+    const namespacePattern = (
+        pattern: A.ObjectPattern,
+        namespace: IntrinsicExports,
+    ): boolean => {
+        if (pattern.rest) return false;
+        for (const { key, value } of pattern.properties) {
+            const name = text(key);
+            if (name === undefined) return false;
+            if (value.id.kind === "Identifier") continue;
+            const items = namespace.bindings.get(name);
+            if (value.id.kind !== "ObjectPattern" || !items?.size) return false;
+            for (const item of items)
+                if (
+                    typeof item === "string" ||
+                    !("bindings" in item) ||
+                    !namespacePattern(value.id, item)
+                )
+                    return false;
+        }
+        if (namespace.bindings.get("getBuiltinModule")?.has(builtinGetter))
+            namespaceGetters.add(pattern);
+        return true;
+    };
     let changed = true;
+    // Keep one identity per rest binding across passes, including recursive
+    // calls. A helper in another module may read the array before it grows.
+    const rests = links?.rests ?? new Map<A.BindingPattern, RestArguments>();
+    const restFor = (id: A.BindingPattern): RestArguments => {
+        let rest = rests.get(id);
+        if (!rest) {
+            rest = {
+                slots: new Map(),
+                opaqueFrom: Infinity,
+                readers: new Set(),
+            };
+            rests.set(id, rest);
+        }
+        return rest;
+    };
+    const addRestSlot = (
+        rest: RestArguments,
+        index: number,
+        values?: Iterable<Intrinsic>,
+    ) => {
+        let grew = false;
+        if (values) {
+            for (const value of values)
+                if (addIntrinsic(rest.slots, index, value)) grew = true;
+        } else if (index < rest.opaqueFrom) {
+            rest.opaqueFrom = index;
+            grew = true;
+        }
+        if (!grew) return;
+        changed = true;
+        for (const reader of rest.readers)
+            if (reader !== links?.record) links?.revisit(reader);
+    };
     const bindIntrinsic = (id: A.BindingPattern, value: Intrinsic) => {
         if (id.kind === "Identifier") {
             const binding = bindingOf(id);
@@ -1221,12 +1342,41 @@ function collectBuiltinUsage(
                 changed = true;
             const copy = binding && parameterCopies.get(binding);
             if (copy) addIntrinsic(intrinsicAliases, copy, value);
-        } else if (id.kind === "ObjectPattern") {
+            return;
+        }
+        if (id.kind === "Member") return;
+        const isRest = typeof value !== "string" && "slots" in value;
+        if (id.kind === "ObjectPattern") {
             for (const { key, value: target } of id.properties) {
                 const items = new Set<Intrinsic>();
-                readIntrinsic(items, value, text(key), links);
+                readIntrinsic(items, value, intrinsicKey(key), links);
                 for (const item of items) bindIntrinsic(target.id, item);
             }
+        } else if (isRest) {
+            for (const [index, target] of id.elements.entries()) {
+                if (!target) continue;
+                const items = new Set<Intrinsic>();
+                readIntrinsic(items, value, String(index), links);
+                for (const item of items) bindIntrinsic(target.id, item);
+            }
+        }
+        if (id.rest && isRest) {
+            // Array rest renumbers the tail. Object rest keeps the original
+            // indices except for the properties picked out by the pattern.
+            if (links) value.readers.add(links.record);
+            const tail = restFor(id.rest),
+                offset = id.kind === "ArrayPattern" ? id.elements.length : 0,
+                excluded =
+                    id.kind === "ObjectPattern"
+                        ? new Set(
+                              id.properties.map(({ key }) => intrinsicKey(key)),
+                          )
+                        : undefined;
+            for (const [index, items] of value.slots)
+                if (index >= offset && !excluded?.has(String(index)))
+                    addRestSlot(tail, index - offset, items);
+            addRestSlot(tail, Math.max(0, value.opaqueFrom - offset));
+            bindIntrinsic(id.rest, tail);
         }
     };
     const trackTarget = (id: A.BindingPattern, init: A.Expression | null) => {
@@ -1243,6 +1393,7 @@ function collectBuiltinUsage(
         parent?: A.Node,
     ) => {
         if (id.kind === "Identifier") {
+            // A write in a destructuring assignment is not an escape.
             if (!bindingIds.has(id)) localValues.add(id);
             if (constantInitializers.has(id) && getterObject(init)) {
                 localGetters.add(init);
@@ -1253,34 +1404,19 @@ function collectBuiltinUsage(
                 if (requireAliases.add(id)) changed = true;
             }
         }
-        if (id.kind === "Identifier" || id.kind === "ObjectPattern") {
+        if (id.kind !== "Member") {
             for (const value of intrinsicValues(init)) {
                 bindIntrinsic(id, value);
                 if (typeof value === "string" || !("bindings" in value))
                     continue;
-                // A rest binding or unknown key can expose any export.
                 if (
                     id.kind === "Identifier"
                         ? constantInitializers.has(id)
-                        : parent?.kind === "Var" &&
-                          !id.rest &&
-                          id.properties.every(
-                              ({ key, value }) =>
-                                  text(key) !== undefined &&
-                                  value.id.kind === "Identifier",
-                          )
-                ) {
+                        : id.kind === "ObjectPattern" &&
+                          parent?.kind === "Var" &&
+                          namespacePattern(id, value)
+                )
                     localNamespaces.add(init);
-                    // A simple pattern binds the exported getter just like a
-                    // member read. Keep opaque receivers on the fallback path.
-                    if (
-                        id.kind === "ObjectPattern" &&
-                        value.bindings
-                            .get("getBuiltinModule")
-                            ?.has(builtinGetter)
-                    )
-                        namespaceGetters.add(init);
-                }
             }
         }
         const isProcess = processObject(init),
@@ -1311,7 +1447,7 @@ function collectBuiltinUsage(
         // renamed bindings use the same alias rules as ordinary members.
         for (const { key, value } of id.properties) {
             const name = text(key);
-            if (name === "getBuiltinModule" && namespaceGetters.has(init))
+            if (name === "getBuiltinModule" && namespaceGetters.has(id))
                 continue;
             if (
                 name === undefined ||
@@ -1333,8 +1469,24 @@ function collectBuiltinUsage(
                 for (const value of links.registerParameter(parameter) ?? [])
                     bindIntrinsic(parameter, value);
     }
-    const passArguments = (site: Invocation) => {
-        for (const fn of intrinsicValues(site.callee)) {
+    const forwarded = new Set<Invocation>();
+    const passArguments = (site: Invocation, sites?: Invocation[]) => {
+        const callees = intrinsicValues(site.callee);
+        if (sites && callees.has(reflectApply) && !forwarded.has(site)) {
+            forwarded.add(site);
+            const fn = argumentAt(site, 0);
+            // Reflect.apply(...args) may hide the mutator itself.
+            if (fn === undefined) invalidateUnknownMutation(replaced);
+            else if (fn) {
+                const applied = appliedInvocation(site, fn, 2);
+                if (applied) {
+                    sites.push(applied);
+                    // A previously resolved result may now alias the target.
+                    changed = true;
+                }
+            }
+        }
+        for (const fn of callees) {
             if (typeof fn === "string" || !("kind" in fn)) continue;
             for (const [index, parameter] of fn.parameters.entries()) {
                 const argument = argumentAt(site, index);
@@ -1347,11 +1499,28 @@ function collectBuiltinUsage(
                     else links?.pass(parameter, value);
                 }
             }
+            if (fn.rest) {
+                const rest = restFor(fn.rest),
+                    offset = fn.parameters.length;
+                for (let i = offset; i < site.args.length; i++) {
+                    const argument = site.args[i];
+                    if (argument)
+                        addRestSlot(
+                            rest,
+                            i - offset,
+                            intrinsicValues(argument),
+                        );
+                }
+                if (site.opaque)
+                    addRestSlot(rest, Math.max(0, site.args.length - offset));
+            }
         }
     };
     while (changed) {
         changed = false;
         resolved.clear();
+        for (const fn of functions)
+            if (fn.rest) bindIntrinsic(fn.rest, restFor(fn.rest));
         walk(ast.body, (node) => {
             const target = defaultTargets.get(node);
             if (target) trackTarget(target, node as A.Expression);
@@ -1370,7 +1539,7 @@ function collectBuiltinUsage(
             }
         });
         for (const [call, sites] of calls) {
-            for (const site of sites) passArguments(site);
+            for (const site of sites) passArguments(site, sites);
             const { callee } = call;
             const first = sites[0]!.args[0];
             if (
@@ -1769,8 +1938,10 @@ function collectBuiltinUsage(
         )
             selectGetter(node, directCall(node, parent));
         else if (node.kind === "ObjectPattern") {
+            const pattern = node as A.ObjectPattern;
             if (
-                (node as A.ObjectPattern).properties.some(
+                !namespaceGetters.has(pattern) &&
+                pattern.properties.some(
                     (property) => text(property.key) === "getBuiltinModule",
                 )
             ) {
@@ -1778,10 +1949,7 @@ function collectBuiltinUsage(
                     parent?.kind === "Var" &&
                     (parent as A.Var).declarations.find((d) => d.id === node)
                         ?.init;
-                if (
-                    !init ||
-                    (!namespaceGetters.has(init) && mayHaveBuiltinGetter(init))
-                )
+                if (!init || mayHaveBuiltinGetter(init))
                     computed = lookup = true;
             }
         }
@@ -1873,11 +2041,16 @@ function collectGraphBuiltinUsage(
     if (entry) pending.add(entry);
     const parameters = new Map<A.BindingPattern, Set<Intrinsic>>();
     const owners = new Map<A.BindingPattern, IntrinsicSource>();
+    const rests = new Map<A.BindingPattern, RestArguments>();
     for (const record of pending) {
         pending.delete(record);
         const table = imports.get(record)?.namespace;
         const usage = collectBuiltinUsage(record.ast, replaced, {
             record,
+            rests,
+            revisit(reader) {
+                pending.add(reader);
+            },
             registerParameter(parameter) {
                 owners.set(parameter, record);
                 return parameters.get(parameter);
