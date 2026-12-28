@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { spawnSync, execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
+    appendFileSync,
     chmodSync,
     readFileSync,
     writeFileSync,
@@ -37,8 +38,26 @@ const environment = {
     NONA_CACHE: "0",
     ...(process.env.SystemRoot ? { SystemRoot: process.env.SystemRoot } : {}),
 };
+// Keep the last start even if the hosted job stops inside spawnSync.
+let invocation = 0;
+function recordedSpawn(image, args, options) {
+    const id = `${process.pid}-${++invocation}`;
+    const record = (event, details) => {
+        const line = JSON.stringify({ id, event, ...details });
+        appendFileSync(join(directory, "invocations.jsonl"), line + "\n");
+        if (platformSmoke) console.log(line);
+    };
+    record("start", { image, args });
+    const result = spawnSync(image, args, options);
+    record("finish", {
+        status: result.status,
+        signal: result.signal,
+        error: result.error?.message,
+    });
+    return result;
+}
 function invoke(image, args, extra = {}) {
-    const result = spawnSync(image, args, {
+    const result = recordedSpawn(image, args, {
         env: { ...environment, ...extra },
         encoding: "utf8",
         timeout: 1800000,
@@ -382,7 +401,7 @@ function check(image) {
         // Assembler serials are process state. Compare fresh native and fresh Node
         // compiler processes rather than reusing the verifier's compiler cache.
         const oracleOutput = output + ".oracle";
-        const oracle = spawnSync(
+        const oracle = recordedSpawn(
             process.execPath,
             [
                 resolve("dist/cli.js"),
@@ -428,7 +447,7 @@ function check(image) {
             run(image, buildArgs(input, output), {
                 NONA_SELFHOST_TRACE: output + ".native",
             });
-            const trace = spawnSync(
+            const trace = recordedSpawn(
                 process.execPath,
                 [
                     join(directory, "sources", "selfhost-entry.mjs"),

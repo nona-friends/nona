@@ -50,6 +50,7 @@
                 "with",
                 "modules",
                 "compiler-inputs",
+                "cli-preflight",
                 "npm",
                 "tail-calls",
                 "dynamic-functions",

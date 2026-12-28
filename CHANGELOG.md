@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Skip main program generation when the CLI confirms that the output would
+  overwrite a discovered input. Keep both write-time checks and honor requests
+  for assembly and link reports. Record each invocation during self-hosting
+  verification ([#738](https://github.com/nona-friends/nona/issues/738)).
+
 - Avoid per-operation liveness snapshots in initialization, numeric, nullish
   and typed-loop analyses. Preserve full snapshots for operation-level consumers
   and GC root maps. A focused native captured-graph kernel shows lower analysis
