@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Define and validate 415 candidate x86-64 instruction contracts. Report
+  direct encoders, coverage gaps, macro and raw observations and ARM64
+  fallbacks from a pinned revision. Check the 400-ID independent verification
+  threshold separately ([#819](https://github.com/nona-friends/nona/issues/819)).
+
 - Reuse checked bounds and affine inputs in typed-array loops. Test invariant
   arithmetic operands once on entry and skip the test for values already
   proven to be Numbers on every incoming path. Failed checks still enter
