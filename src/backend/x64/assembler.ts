@@ -38,6 +38,11 @@ const conditionCodes: Record<Condition, number> = {
     le: 14,
     g: 15,
 };
+function conditionCode(condition: Condition): number {
+    const code = conditionCodes[condition];
+    if (typeof code !== "number") throw Error("Invalid condition");
+    return code;
+}
 /** The next label serial; a restored code image reserves the serials it used. */
 export function assemblerSerial(): number {
     return serial;
@@ -52,8 +57,10 @@ export function reserveAssemblerSerial(next: number): void {
 let callCounter: ((target: string) => string | undefined) | undefined;
 export function setCallCounter(
     hook: ((target: string) => string | undefined) | undefined,
-): void {
+): typeof callCounter {
+    const previous = callCounter;
     callCounter = hook;
+    return previous;
 }
 /**
  * Assembly listing (nona build --print-asm): assemblers created while it is
@@ -61,8 +68,10 @@ export function setCallCounter(
  * is untouched (one flag test in the constructor).
  */
 let assemblyListing = false;
-export function setAssemblyListing(on: boolean): void {
+export function setAssemblyListing(on: boolean): boolean {
+    const previous = assemblyListing;
     assemblyListing = on;
+    return previous;
 }
 /** Methods that are not instructions (or only build other instructions). */
 const unlisted = new Set([
@@ -123,7 +132,11 @@ export class Assembler {
                 if (depth === 0 && (name === "label" || this.offset !== start))
                     listing.push({
                         offset: start,
-                        text: formatInstruction(name, args),
+                        text: formatInstruction(
+                            name,
+                            args,
+                            this.offset - start,
+                        ),
                     });
                 return result;
             };
@@ -179,7 +192,7 @@ export class Assembler {
     setCondition(condition: Condition): void {
         this.emit([
             0x0f,
-            0x90 + conditionCodes[condition],
+            0x90 + conditionCode(condition),
             0xc0,
             0x48,
             0x0f,
@@ -413,7 +426,7 @@ export class Assembler {
         // Test the caller's flags before the optional counter increment, which
         // clobbers them. A skipped call must not be counted either.
         const branch = this.offset;
-        this.emit([0x70 + conditionCodes[c], 0]);
+        this.emit([0x70 + conditionCode(c), 0]);
         this.call(s);
         // Five bytes normally, twelve with the RIP-relative counter increment.
         this.bytes[branch + 1] = this.offset - branch - 2;
@@ -511,7 +524,7 @@ export class Assembler {
         this.rel32([0xff, 0x15], s);
     }
     jcc(c: Condition, s: string): void {
-        this.rel32([0x0f, 0x80 + conditionCodes[c]], s);
+        this.rel32([0x0f, 0x80 + conditionCode(c)], s);
     }
     private sse(d: Xmm, s: Xmm | Mem, op: number, prefix = 0xf2): void {
         this.instruction([0x0f, op], regCode(d), s, false, [prefix]);

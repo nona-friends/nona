@@ -668,7 +668,7 @@ function inventory() {
 
 // Match concrete operands to alternatives in a contract without broadening
 // the audited method's repertoire (e.g. a register-only multiply).
-function admits(signature, actual) {
+export function admits(signature, actual) {
     const operands = actual.split(" ");
     const contract = signature.split(" ");
     return (

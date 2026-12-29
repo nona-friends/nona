@@ -86,7 +86,8 @@ comprise 73 direct methods, four macros and the `tailJump` helper.
   that emitted bytes. `listing` points to a formatter case or identifies
   the default method-name display. Nested calls share the outer entry.
   For example, the vector broadcast appears under its logical name.
-  The displayed `$+7` in `callUnless` assumes the uninstrumented length.
+  At the pin, `callUnless` always displayed `$+7`. The current listing uses
+  the emitted length, including optional call counting.
 - `arm64` separates 80 overrides, five inherited methods and three
   target-only methods. Inherited `rel32` reaches the rejecting `emit`
   override. The prefetch override is a no-op. Neither supplies an ARM64
@@ -127,6 +128,14 @@ comprise 73 direct methods, four macros and the `tailJump` helper.
   test call sites, macro components and raw emission sites supply no
   credit toward the threshold. Production use and frequency require
   separate runtime measurements.
+
+The [offline fixtures](../tests/fixtures/assembler-oracle/inventory.ts)
+use the method and form names from the audit. The x64 listing records the
+operands, instruction offsets and bytes before relocation. Both assemblers
+reject an unknown branch predicate before writing the instruction. The
+[fixture tests](../tests/assembler-oracle.test.ts) distinguish runtime
+rejections from TypeScript restrictions. Unsupported examples and these
+offline checks carry no independent verification credit.
 
 ## What counts
 

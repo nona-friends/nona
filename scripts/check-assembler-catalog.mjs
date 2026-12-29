@@ -8,6 +8,7 @@ import { readBaseline, validateBaseline } from "./assembler-baseline.mjs";
 import { summarizeCoverage } from "./assembler-coverage.mjs";
 
 export { readBaseline, validateBaseline };
+export { admits } from "./assembler-baseline.mjs";
 
 const catalogPath = new URL("../docs/assembler-catalog.json", import.meta.url);
 export function readCatalog(path = catalogPath) {

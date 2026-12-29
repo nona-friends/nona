@@ -86,6 +86,7 @@
             "files": [
                 "x64",
                 "assembler-catalog",
+                "assembler-oracle",
                 "base-cache",
                 "native-targets",
                 "machine-context",

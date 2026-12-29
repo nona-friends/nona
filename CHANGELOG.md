@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Check typed x64 and ARM64 encodings, relocations and x64 listings against
+  offline fixtures. Show large positive `movabs` immediates and counted
+  conditional call offsets correctly. Reject unknown branch predicates before
+  emission ([#820](https://github.com/nona-friends/nona/issues/820)).
+
 - Define and validate 415 candidate x86-64 instruction contracts. Report
   direct encoders, coverage gaps, macro and raw observations and ARM64
   fallbacks from a pinned revision. Check the 400-ID independent verification

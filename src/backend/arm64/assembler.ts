@@ -215,8 +215,7 @@ export class Arm64Assembler extends Assembler {
             this.nativeWord(0xea18031f);
             return condition === "p" ? 1 : 0;
         }
-        this.restoreFlags();
-        return {
+        const code = {
             o: 6,
             no: 7,
             b: 3,
@@ -232,6 +231,9 @@ export class Arm64Assembler extends Assembler {
             le: 13,
             g: 12,
         }[condition];
+        if (typeof code !== "number") throw Error("Invalid condition");
+        this.restoreFlags();
+        return code;
     }
     private nativeConditional(condition: number, target: string): void {
         // A conditional short skip around a full-range B avoids the 1 MiB limit.
