@@ -164,6 +164,48 @@ test("assembler mutations: illegal form, wrong feature or spurious rejection", (
     );
 });
 
+for (const [method, from, signature] of [
+    ["add", "ADD rw:r64 r:i32", "ADD rw:r64 r:r64"],
+    ["add", "ADD rw:r64 r:i32", "ADD rw:r64 r:i8"],
+    ["addsd", "ADDSD rw:xmm r:xmm", "ADDSD rw:xmm r:m64"],
+    ["movsd", "MOVSD rw:xmm r:xmm", "MOVSD w:xmm r:m64"],
+    ["mov", "MOV w:r64 r:i64", "MOV w:r64 r:r64"],
+    ["load", "MOV w:r64 r:m64", "MOVZX w:r32 r:m8"],
+    ["shl", "SHL rw:r64 r:u8", "SHL rw:r64 r:CL"],
+    ["encodeSubRsp", "SUB rw:r64 r:i32", "SUB rw:r64 r:i8"],
+] as const) {
+    test(`a rejected ${method} call cannot cover ${signature}`, () => {
+        const original = rejections.find(
+            (r) => r.call[0] === method && r.signature === from,
+        );
+        assert.ok(original);
+        assert.throws(
+            () => checkRejection({ ...original, signature }),
+            /rejection operand shape/,
+        );
+    });
+}
+
+test("a rejected x64 MOV still selects its immediate width", () => {
+    for (const [value, signature] of [
+        [0xffffffff, "MOV w:r32 r:i32"],
+        [-1, "MOV w:r64 r:i32"],
+        [0x100000000n, "MOV w:r64 r:i64"],
+    ] as const) {
+        const reject = (form: string) =>
+            checkRejection({
+                target: "x64",
+                // @ts-expect-error r16 is outside the legacy register file.
+                call: ["mov", "r16", value],
+                signature: form,
+                error: "Invalid register",
+            });
+        reject(signature);
+        const wrong = value === -1 ? "MOV w:r32 r:i32" : "MOV w:r64 r:i32";
+        assert.throws(() => reject(wrong), /rejection operand shape/);
+    }
+});
+
 test("listing and counter settings survive successful and throwing adapters", () => {
     const listing = setAssemblyListing(true);
     const counter = setCallCounter(() => "outer");

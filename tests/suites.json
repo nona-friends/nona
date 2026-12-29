@@ -87,6 +87,7 @@
                 "x64",
                 "assembler-catalog",
                 "assembler-oracle",
+                "assembler-oracle-workflow",
                 "base-cache",
                 "native-targets",
                 "machine-context",

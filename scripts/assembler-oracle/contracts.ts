@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
+import type { Rejection } from "../../tests/fixtures/assembler-oracle/inventory.js";
 
 interface Entry {
     id: string;
@@ -111,6 +112,59 @@ export function checkSignature(
     }
 }
 
+function fitsSignedByte(value: number | bigint) {
+    return value >= -128 && value <= 127;
+}
+
+// Match the overload before testing the production error. Invalid values
+// such as "xmm16" and "bad" still occupy register and condition slots.
+export function checkRejectionShape({ call, signature, target }: Rejection) {
+    const [method, first, second, width = 64] = call;
+    const message = `rejection operand shape for ${method} does not match ${signature}`;
+    const [, ...operands] = signature.split(" ");
+    // RSP is implicit in the encoder API. The optional load/store width
+    // selects the memory form without adding an assembly operand.
+    const args =
+        method === "encodeSubRsp"
+            ? ["rsp", first]
+            : method === "load" || method === "store"
+              ? [first, second]
+              : call.slice(1);
+    assert.equal(args.length, operands.length, message);
+    for (const [i, op] of operands.entries()) {
+        const type = op.split(":")[1]!;
+        const arg = args[i];
+        if (type === "address" || /^m\d+/.test(type)) {
+            assert.ok(
+                typeof arg === "object" &&
+                    arg !== null &&
+                    ("base" in arg || "rip" in arg),
+                message,
+            );
+            if (method === "load" || method === "store")
+                assert.equal(type, "m" + width, message);
+        } else if (/^[iu]\d+$/.test(type)) {
+            assert.ok(
+                typeof arg === "number" || typeof arg === "bigint",
+                message,
+            );
+            if (method === "add" || method === "encodeSubRsp")
+                assert.equal(type, fitsSignedByte(arg) ? "i8" : "i32", message);
+        } else if (type === "CL") assert.equal(arg, "cl", message);
+        else assert.equal(typeof arg, "string", message);
+    }
+    if (method === "mov" && typeof second !== "string") {
+        // ARM64 materializes a full register. x64 shortens the wrapped value.
+        let form = "MOV w:r64 r:i64";
+        if (target === "x64") {
+            const n = BigInt.asIntN(64, BigInt(second));
+            if (n >= 0n && n <= 0xffffffffn) form = "MOV w:r32 r:i32";
+            else if (n >= -0x80000000n && n < 0n) form = "MOV w:r64 r:i32";
+        }
+        assert.equal(signature, form, message);
+    }
+}
+
 const registers: Record<string, RegExp> = {
     r64: /^r(?:[abcd]x|[sb]p|[sd]i|[89]|1[0-5])$/i,
     r32: /^(?:e(?:[abcd]x|[sb]p|[sd]i)|r(?:[89]|1[0-5])d)$/i,
@@ -200,7 +254,7 @@ export function checkIntel(
             (immediate.startsWith("-") ? -1 : 1);
         assert.equal(
             signature.endsWith(":i8"),
-            value >= -128 && value <= 127,
+            fitsSignedByte(value),
             "shortened immediate width",
         );
     }

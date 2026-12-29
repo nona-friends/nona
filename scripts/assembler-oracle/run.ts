@@ -21,7 +21,11 @@ import {
     type Rejection,
 } from "../../tests/fixtures/assembler-oracle/inventory.js";
 import { applyCall, assemble, encode } from "./adapters.js";
-import { checkIntel, checkSignature } from "./contracts.js";
+import {
+    checkIntel,
+    checkRejectionShape,
+    checkSignature,
+} from "./contracts.js";
 
 function link(f: Fragment, code: CodeFragment): string {
     const data = Buffer.from(code.bytes);
@@ -137,6 +141,7 @@ export function checkFragment(f: Fragment): void {
 
 export function checkRejection(r: Rejection): void {
     checkSignature(r.signature, r.target, r.call[0], null);
+    checkRejectionShape(r);
     // Only a failure from the selected production call satisfies the fixture.
     // Validation, construction, listing and finish() errors must escape.
     const expected = { message: r.error };
