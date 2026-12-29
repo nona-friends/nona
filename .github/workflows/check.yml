@@ -243,6 +243,71 @@ jobs:
                       test/intl402/String/prototype
                       test/intl402/Date/prototype
             - run: node scripts/test262-smoke.mjs
+    assembler-oracle:
+        # LLVM MC is used only to verify fixture objects on a hosted runner.
+        runs-on: ubuntu-26.04
+        timeout-minutes: 15
+        defaults:
+            run:
+                shell: bash
+        env:
+            LLVM_PACKAGE_VERSION: "1:18.1.8-20ubuntu8"
+            EVIDENCE_DIR: work/assembler-oracle-evidence
+            LC_ALL: C
+        steps:
+            - uses: actions/checkout@v4
+              with:
+                  persist-credentials: false
+            - name: Record the audited checkout
+              env:
+                  RUNNER_ENVIRONMENT: ${{ runner.environment }}
+              run: |
+                  mkdir -p "$EVIDENCE_DIR"
+                  git rev-parse HEAD | tee "$EVIDENCE_DIR/revision.txt"
+                  test "$(cat "$EVIDENCE_DIR/revision.txt")" = "$GITHUB_SHA"
+                  test "$RUNNER_ENVIRONMENT" = github-hosted
+            - uses: actions/setup-node@v4
+              with:
+                  node-version: ${{ env.NODE_VERSION }}
+                  cache: npm
+            - name: Build with the repository Node version
+              run: |
+                  node --version | tee "$EVIDENCE_DIR/build.log"
+                  npm ci 2>&1 | tee -a "$EVIDENCE_DIR/build.log"
+                  npm run build 2>&1 | tee -a "$EVIDENCE_DIR/build.log"
+            - name: Check assembler, coverage and workflow regressions
+              run: |
+                  node --test --test-concurrency=1 dist/tests/assembler-oracle-workflow.test.js dist/tests/assembler-oracle.test.js dist/tests/assembler-catalog.test.js 2>&1 | tee "$EVIDENCE_DIR/tests.log"
+            - name: Provision pinned LLVM MC
+              run: |
+                  sudo apt-get update 2>&1 | tee "$EVIDENCE_DIR/llvm.log"
+                  sudo apt-get install -y --no-install-recommends "llvm-18=$LLVM_PACKAGE_VERSION" "libllvm18=$LLVM_PACKAGE_VERSION" 2>&1 | tee -a "$EVIDENCE_DIR/llvm.log"
+                  dpkg-query -W llvm-18 libllvm18 | tee -a "$EVIDENCE_DIR/llvm.log"
+                  /usr/lib/llvm-18/bin/llvm-mc --version 2>&1 | tee -a "$EVIDENCE_DIR/llvm.log"
+                  echo /usr/lib/llvm-18/bin >> "$GITHUB_PATH"
+            - name: Verify LLVM version and compare encodings and relocations
+              run: |
+                  revision=$(cat "$EVIDENCE_DIR/revision.txt")
+                  test "$(command -v llvm-mc)" = /usr/lib/llvm-18/bin/llvm-mc
+                  {
+                      set -x
+                      node dist/scripts/assembler-oracle/run.js --compare --revision "$revision" > work/assembler-oracle-comparison.json &&
+                          mv work/assembler-oracle-comparison.json "$EVIDENCE_DIR/evidence.json"
+                  } 2>&1 | tee "$EVIDENCE_DIR/comparison.log"
+            - name: Replay evidence and enforce the verified coverage floor
+              run: |
+                  revision=$(cat "$EVIDENCE_DIR/revision.txt")
+                  {
+                      set -x
+                      node scripts/check-assembler-catalog.mjs --report --evidence "$EVIDENCE_DIR/evidence.json" --revision "$revision" > work/assembler-oracle-coverage.json &&
+                          mv work/assembler-oracle-coverage.json "$EVIDENCE_DIR/coverage.json"
+                  } 2>&1 | tee "$EVIDENCE_DIR/coverage.log"
+            - uses: actions/upload-artifact@v4
+              if: always()
+              with:
+                  name: assembler-oracle-${{ github.sha }}-${{ github.run_attempt }}
+                  path: work/assembler-oracle-evidence/
+                  if-no-files-found: error
     linux-http-agent:
         runs-on: ubuntu-latest
         steps:
