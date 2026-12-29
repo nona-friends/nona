@@ -1,6 +1,10 @@
 // From the repository root after npm run build:
 // node dist/scripts/assembler-oracle/run.js
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { parseArgs } from "node:util";
+import { audit, checkFloor, type Evidence } from "./audit.js";
+import { inputs, invoke, type Invoke } from "./llvm.js";
 import {
     isArm64Relocation,
     relocateArm64,
@@ -152,6 +156,7 @@ export function checkRejection(r: Rejection): void {
 }
 
 export function runOffline() {
+    checkFloor(inputs());
     for (const f of fragments) checkFragment(f);
     for (const { call, signature, asm, bytes, features } of standalone) {
         checkSignature(signature, "encoder", call[0], features);
@@ -178,4 +183,74 @@ export function runOffline() {
     };
 }
 
-if (import.meta.main) console.log(JSON.stringify(runOffline(), null, 4));
+export function compare(revision: string, run: Invoke = invoke) {
+    runOffline();
+    return audit(revision, run);
+}
+
+// Rebuild every result from the current typed calls, rejections, reviewed
+// fixture floor and captured objects. Never execute commands from evidence.
+export function replayEvidence(evidence: Evidence, revision: string) {
+    assert.equal(evidence.revision, revision, "stale audit revision");
+    const objects = evidence.fixtures.flatMap((f) => f.objects);
+    let index = 0;
+    const expected = compare(revision, (command, input) => {
+        let stdout: Buffer;
+        if (command[1] === "--version")
+            stdout = Buffer.from(evidence.oracle.output);
+        else {
+            const object = objects[index++];
+            assert.ok(object?.elf, "missing object for " + input);
+            assert.deepEqual(
+                object.command,
+                command,
+                "unexpected LLVM command",
+            );
+            stdout = Buffer.from(object.elf, "base64");
+            assert.equal(
+                stdout.toString("base64"),
+                object.elf,
+                "malformed ELF capture",
+            );
+        }
+        return { status: 0, stdout, stderr: Buffer.alloc(0) };
+    });
+    assert.equal(index, objects.length, "unexpected extra object");
+    assert.deepEqual(
+        evidence,
+        expected,
+        "assembler evidence does not match replay",
+    );
+    return expected.sha256;
+}
+
+if (import.meta.main) {
+    const { values } = parseArgs({
+        options: {
+            compare: { type: "boolean" },
+            replay: { type: "boolean" },
+            revision: { type: "string" },
+        },
+    });
+    if (values.replay || values.compare) {
+        assert.ok(
+            values.revision && !(values.replay && values.compare),
+            "specify --compare or --replay with --revision SHA",
+        );
+        if (values.replay) {
+            console.log(
+                replayEvidence(
+                    JSON.parse(readFileSync(0, "utf8")),
+                    values.revision,
+                ),
+            );
+        } else console.log(JSON.stringify(compare(values.revision), null, 4));
+    } else {
+        assert.equal(
+            values.revision,
+            undefined,
+            "--revision requires --compare or --replay",
+        );
+        console.log(JSON.stringify(runOffline(), null, 4));
+    }
+}

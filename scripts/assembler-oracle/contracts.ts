@@ -7,8 +7,12 @@ interface Entry {
     forms: string[];
     cpu: string;
     os: string;
+    flags: string;
+    implicit: string[];
+    tests: string[];
 }
 interface Method {
+    kind: string;
     forms?: Record<string, string[]>;
     sequence?: string[];
 }
@@ -27,15 +31,31 @@ const checker: {
     catalogEntries(catalog: unknown): Entry[];
     canonicalId(name: string): string | undefined;
     admits(pattern: string, form: string): boolean;
+    coverageReport(catalog: unknown, baseline: Baseline): unknown;
 } = await import(
     pathToFileURL(resolve("scripts/check-assembler-catalog.mjs")).href
 );
 const baseline = checker.readBaseline();
 const catalog = checker.readCatalog();
 const entries = new Map(checker.catalogEntries(catalog).map((e) => [e.id, e]));
+export const predicates = baseline.conditions;
+export function validateInputs() {
+    checker.coverageReport(catalog, baseline);
+}
 const encoders = baseline.exports["src/backend/x64/encoder.ts"]!;
 
-function concreteForm(signature: string) {
+export function observationKind(target: string, method: string | null) {
+    if (!method) return "unsupported";
+    if (target === "arm64") return "arm64";
+    const kind = encoders[method]?.kind ?? baseline.methods[method]?.kind;
+    assert.ok(
+        kind === "direct" || kind === "standalone" || kind === "macro",
+        "unexpected observation " + method,
+    );
+    return kind;
+}
+
+export function concreteForm(signature: string) {
     const [id, ...operands] = signature.split(" ");
     const form = operands.join(" ");
     const entry = entries.get(id!);
@@ -91,22 +111,54 @@ export function checkSignature(
     }
 }
 
+const registers: Record<string, RegExp> = {
+    r64: /^r(?:[abcd]x|[sb]p|[sd]i|[89]|1[0-5])$/i,
+    r32: /^(?:e(?:[abcd]x|[sb]p|[sd]i)|r(?:[89]|1[0-5])d)$/i,
+    r16: /^(?:[abcd]x|[sb]p|[sd]i|r(?:[89]|1[0-5])w)$/i,
+    r8: /^(?:[abcd]l|[sb]pl|[sd]il|r(?:[89]|1[0-5])b)$/i,
+    xmm: /^xmm(?:\d|1[0-5])$/i,
+    ymm: /^ymm(?:\d|1[0-5])$/i,
+    CL: /^cl$/i,
+};
+const widths: Record<string, number> = {
+    byte: 8,
+    word: 16,
+    dword: 32,
+    qword: 64,
+    xmmword: 128,
+    ymmword: 256,
+};
+const sizePrefix =
+    /\b(byte|word|dword|qword|xmmword|ymmword)\s+(?:ptr\s+)?(?=\[)/i;
+
 // The checked-in Intel examples use a few synonyms, decimal immediates
 // and explicit memory sizes. Keep operand order and predicate identity.
 function normalize(text: string): string {
-    const [mnemonic, ...rest] = text.split(" ");
-    let name = mnemonic!;
-    if (checker.canonicalId(name) === "Jcc") {
+    const [mnemonic, ...rest] = text.trim().split(/\s+/);
+    let name = mnemonic!.toLowerCase();
+    const id = checker.canonicalId(name);
+    if (id === "Jcc" || id === "SETcc" || id === "CMOVcc") {
+        const prefix = id.slice(0, -2).toLowerCase();
         const index = catalog.conditions.findIndex((group) =>
-            group.split("/").includes(name.slice(1).toUpperCase()),
+            group.split("/").includes(name.slice(prefix.length).toUpperCase()),
         );
         assert.ok(index >= 0, "unknown predicate " + name);
-        name = "j" + baseline.conditions[index];
+        name = prefix + baseline.conditions[index];
     } else if (name === "sal") name = "shl";
     return (
         name +
         " " +
-        rest.join("").replace(/0x[0-9a-f]+/g, (n) => String(BigInt(n)))
+        rest
+            .join(" ")
+            .replace(/\s*([,\[\]+*-])\s*/g, "$1")
+            .replace(/\b\w+\b/g, (token) =>
+                Object.values(registers).some((pattern) =>
+                    pattern.test(token),
+                ) || /^rip$/i.test(token)
+                    ? token.toLowerCase()
+                    : token,
+            )
+            .replace(/\b0x[0-9a-f]+\b/gi, (n) => String(BigInt(n)))
     );
 }
 
@@ -115,6 +167,8 @@ export function checkIntel(
     asm: string,
     listing?: string,
 ): void {
+    asm = asm.trim().replace(/[ \t]+/g, " ");
+    assert.ok(!/[\n\r;]/.test(asm), "expected one Intel instruction");
     const [id] = signature.split(" ");
     assert.equal(
         checker.canonicalId(asm.split(" ")[0]!),
@@ -128,7 +182,7 @@ export function checkIntel(
         /:(m\d+|address)\b/.test(signature),
         "assembly memory operand",
     );
-    const immediate = /,\s*(-?(?:0x[0-9a-f]+|\d+))$/.exec(asm)?.[1];
+    const immediate = /,\s*(-?(?:0x[0-9a-f]+|\d+))$/i.exec(asm)?.[1];
     assert.equal(
         immediate !== undefined,
         /:[iu]\d+$/.test(signature),
@@ -136,44 +190,60 @@ export function checkIntel(
     );
     if (id === "MOV")
         assert.equal(
-            asm.startsWith("movabs "),
+            /^movabs /i.test(asm),
             signature.endsWith(":i64"),
             "MOV immediate width",
         );
     if (immediate && (id === "ADD" || id === "SUB")) {
-        const value = Number(immediate);
+        const value =
+            Number(immediate.replace(/^-/, "")) *
+            (immediate.startsWith("-") ? -1 : 1);
         assert.equal(
             signature.endsWith(":i8"),
             value >= -128 && value <= 127,
             "shortened immediate width",
         );
     }
-    const size = /\b(byte|word|dword|qword|xmmword) ptr /.exec(asm)?.[1];
-    if (size) {
-        const widths: Record<string, number> = {
-            byte: 8,
-            word: 16,
-            dword: 32,
-            qword: 64,
-            xmmword: 128,
-        };
-        assert.ok(
-            signature.split(" ").some((op) => op.endsWith(":m" + widths[size])),
-            "assembly memory width",
-        );
+    const size = sizePrefix.exec(asm)?.[1]?.toLowerCase();
+    const operands = signature
+        .split(" ")
+        .slice(1)
+        .filter((op) => op !== "r:cc");
+    const actual = asm.slice(asm.indexOf(" ") + 1).split(/\s*,\s*/);
+    assert.equal(actual.length, operands.length, "assembly operand count");
+    for (const [i, op] of operands.entries()) {
+        const type = op.split(":")[1]!;
+        const token = actual[i]!;
+        if (/^m\d+/.test(type) || type === "address") {
+            assert.ok(token.includes("["), "assembly memory position");
+            if (type !== "address") {
+                assert.ok(size, "missing assembly memory width");
+                assert.equal(
+                    type.replace(/a$/, ""),
+                    "m" + widths[size],
+                    "assembly memory width",
+                );
+            }
+        } else if (Object.hasOwn(registers, type)) {
+            assert.match(
+                token,
+                registers[type]!,
+                "assembly register width or class",
+            );
+        }
     }
     if (listing) {
-        const source = asm.replace(
-            /\b(?:byte|word|dword|qword|xmmword) ptr /,
-            "",
-        );
-        const printed = listing.replace(
-            /\b(?:byte|word|dword|qword|xmmword) (?=\[)/,
-            "",
-        );
+        const printedSize = sizePrefix.exec(listing)?.[1]?.toLowerCase();
+        // A register or the opcode can imply the memory width. MOVZX
+        // and memory-immediate operations still need the explicit width.
+        if (
+            printedSize ||
+            (size && (immediate || id === "MOVZX" || id === "MOVSX"))
+        )
+            assert.equal(printedSize, size, "listing memory width");
         assert.equal(
-            normalize(source),
-            normalize(printed),
+            normalize(asm.replace(sizePrefix, "")),
+            normalize(listing.replace(sizePrefix, "")),
             "assembly operands",
         );
     }

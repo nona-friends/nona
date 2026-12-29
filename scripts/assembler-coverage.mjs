@@ -1,6 +1,140 @@
-// Join the validated seed roster and pinned source inventory. Coverage here
-// is static and never inferred from a listing or a test call site.
-export function summarizeCoverage(catalog, baseline, entries) {
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
+
+// The ordinary inventory stays build-free. Only the explicit evidence path
+// needs a build. Replay in a fresh process so the same compiled runner checks
+// the entire artifact, including the actual production calls, without LLVM.
+function validateEvidence(evidence, revision) {
+    assert.ok(
+        evidence && evidence.schemaVersion === 1,
+        "missing or invalid assembler evidence",
+    );
+    assert.match(revision, /^[0-9a-f]{40}$/, "expected audited revision");
+    assert.equal(evidence.revision, revision, "stale audit revision");
+    const data = JSON.stringify(evidence);
+    assert.deepEqual(JSON.parse(data), evidence, "expected JSON evidence");
+    const runner = fileURLToPath(
+        new URL("../dist/scripts/assembler-oracle/run.js", import.meta.url),
+    );
+    const result = spawnSync(
+        process.execPath,
+        [runner, "--replay", "--revision", revision],
+        {
+            input: data,
+            encoding: "utf8",
+            windowsHide: true,
+            timeout: 30000,
+        },
+    );
+    if (result.error) throw result.error;
+    if (result.status !== 0)
+        throw Error(
+            "Invalid assembler evidence: " + result.stderr.slice(0, 500),
+        );
+    assert.match(
+        evidence.sha256,
+        /^[0-9a-f]{64}$/,
+        "missing audit fingerprint",
+    );
+    assert.equal(
+        result.stdout.trim(),
+        evidence.sha256,
+        "missing replay confirmation",
+    );
+}
+
+function applyEvidence(rows, entries, evidence) {
+    const contracts = new Map(entries.map((e) => [e.id, e]));
+    const observations = { arm64: [], macro: [], unsupported: [] };
+    for (const { name, forms } of evidence.fixtures) {
+        for (const {
+            offset,
+            kind,
+            method,
+            signature,
+            checks,
+            reason,
+        } of forms) {
+            const ref = { fixture: name, offset, method, signature };
+            if (Object.hasOwn(observations, kind)) {
+                observations[kind].push({ ...ref, ...(reason && { reason }) });
+                continue;
+            }
+            const [id, ...operands] = signature.split(" ");
+            const row = rows.get(id);
+            assert.ok(
+                row?.directEncoders.some(
+                    (e) =>
+                        e.method === method &&
+                        e.forms.includes(operands.join(" ")),
+                ),
+                "missing typed encoder for " + signature,
+            );
+            const entry = contracts.get(id);
+            const missing = entry.tests.filter(
+                (test) =>
+                    !checks.passed.includes(test) &&
+                    !checks.inapplicable.includes(test),
+            );
+            assert.deepEqual(
+                missing,
+                checks.missing,
+                "stale test obligations for " + id,
+            );
+            (row.independentForms ??= []).push({ ...ref, ...checks });
+            if (!missing.length) {
+                assert.ok(
+                    checks.passed.includes("independent-bytes") &&
+                        checks.passed.includes("rejected-operands") &&
+                        evidence.rejections.some(
+                            (r) =>
+                                r.method === method &&
+                                r.signature === signature &&
+                                r.target ===
+                                    (kind === "standalone" ? "encoder" : "x64"),
+                        ),
+                    "incomplete evidence for " + signature,
+                );
+                row.verified = true;
+            }
+        }
+    }
+    // A change to the obligation checks must not silently remove previously
+    // credited forms even when the total is unchanged.
+    for (const [id, fixture, offset] of [
+        ["LEA", "addressing", 48],
+        ["LEA", "addressing", 55],
+    ])
+        assert.ok(
+            rows
+                .get(id)
+                ?.independentForms?.some(
+                    (f) =>
+                        f.fixture === fixture &&
+                        f.offset === offset &&
+                        !f.missing.length,
+                ),
+            "verified coverage floor: " + id + " " + fixture + "+" + offset,
+        );
+    return {
+        revision: evidence.revision,
+        sha256: evidence.sha256,
+        tool: evidence.oracle.tool,
+        version: evidence.oracle.version,
+        observations,
+    };
+}
+
+// Join the validated seed roster and pinned source inventory. A listing or
+// static test reference never earns independent verification credit.
+export function summarizeCoverage(
+    catalog,
+    baseline,
+    entries,
+    evidence,
+    revision,
+) {
     const groups = new Map(
         catalog.groups.map(({ id, owner }) => [id, { owner, entries: [] }]),
     );
@@ -112,6 +246,11 @@ export function summarizeCoverage(catalog, baseline, entries) {
             !softwareDivideMethods.includes(method) &&
             !noOpMethods.includes(method),
     );
+    let audit;
+    if (evidence !== undefined || revision !== undefined) {
+        validateEvidence(evidence, revision);
+        audit = applyEvidence(rows, entries, evidence);
+    }
     const groupReports = [...groups.keys()].sort().map((group) => {
         const { owner, entries } = groups.get(group);
         const counts = countCandidates(entries);
@@ -160,9 +299,9 @@ export function summarizeCoverage(catalog, baseline, entries) {
             softwareDivideMethods,
             mathFallbacks,
         },
-        // #820 must supply independent evidence before any row can qualify.
         independentVerification: {
-            status: "unavailable",
+            status: audit ? "validated" : "unavailable",
+            ...audit,
             issue: 820,
             required,
             missing: Math.max(0, required - counts.verified),
