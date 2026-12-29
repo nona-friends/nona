@@ -85,6 +85,7 @@
             "description": "Native targets, object formats and arm64 emission (Linux regression job).",
             "files": [
                 "x64",
+                "assembler-catalog",
                 "base-cache",
                 "native-targets",
                 "machine-context",
@@ -232,6 +233,8 @@
                 "json",
                 "json-bytes",
                 "json-memory",
+                "json-number-diagnostics",
+                "json-number-patterns",
                 "structured-clone",
                 "intl",
                 "uri",
