@@ -1,5 +1,10 @@
 # Nona documentation
 
+The [assembler catalog](assembler-catalog.md) defines the 415 x86-64
+candidate IDs and operand contracts. Its [coverage report instructions](assembler-catalog.md#regenerating-the-report)
+show how to reproduce the pinned baseline, find gaps and check the
+independent verification threshold.
+
 The [constructor capacity comparison](constructor-capacity.md) records
 the #747 outlier measurements, metadata budget and policy decision.
 
