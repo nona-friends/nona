@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Define and validate 415 candidate x86-64 instruction contracts. Report
+  direct encoders, coverage gaps, macro and raw observations and ARM64
+  fallbacks from a pinned revision. Check the 400-ID independent verification
+  threshold separately ([#819](https://github.com/nona-friends/nona/issues/819)).
+
 - Add opt-in GTK control `appearance` for colors, borders, radii, fonts,
   padding and minimum sizes. Normal, checked, focus, hover, pressed and
   disabled overrides apply in that order. Set `appearance: null` to restore
