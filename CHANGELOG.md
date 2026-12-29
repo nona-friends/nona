@@ -29,6 +29,11 @@
   original pass input and report null ratios for invalid pairs in both reports
   ([#738](https://github.com/nona-friends/nona/issues/738), step 1).
 
+- Define and validate 415 candidate x86-64 instruction contracts. Report
+  direct encoders, coverage gaps, macro and raw observations and ARM64
+  fallbacks from a pinned revision. Check the 400-ID independent verification
+  threshold separately ([#819](https://github.com/nona-friends/nona/issues/819)).
+
 - Append finite floating-point JSON values directly into UTF-16, UTF-8 and
   Latin-1 output storage, including segmented builders, without managed
   temporary number strings. Preserve integer fast paths and non-finite `null`
@@ -51,6 +56,10 @@
   and exclude ambient shape counters from benchmark builds. Keep
   first-overflow growth as the default
   ([#747](https://github.com/nona-friends/nona/issues/747)).
+
+- Keep GC profiling and timer storage tests under GC stress in the default
+  Windows pull request shards
+  ([#856](https://github.com/nona-friends/nona/issues/856)).
 
 - Preserve resizable buffer metadata, fixed and tracking view graphs, shared
   wrapper identity and transfer ordering in `structuredClone`. Respect getter-driven
