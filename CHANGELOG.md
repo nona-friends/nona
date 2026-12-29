@@ -20,6 +20,11 @@
   HKDF APIs reject zero-length output. See
   [key lifetime and compatibility](docs/host-apis.md#key-lifetime-and-compatibility).
 
+- Define and validate 415 candidate x86-64 instruction contracts. Report
+  direct encoders, coverage gaps, macro and raw observations and ARM64
+  fallbacks from a pinned revision. Check the 400-ID independent verification
+  threshold separately ([#819](https://github.com/nona-friends/nona/issues/819)).
+
 - Append finite floating-point JSON values directly into UTF-16, UTF-8 and
   Latin-1 output storage, including segmented builders, without managed
   temporary number strings. Preserve integer fast paths and non-finite `null`
