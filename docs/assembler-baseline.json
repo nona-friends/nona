@@ -1,0 +1,1878 @@
+{
+    "schemaVersion": 1,
+    "revision": "565271a245af91b4de625ebf91ed5a95129221a0",
+    "sourceBlobs": {
+        "src/backend/x64/assembler.ts": "89e4eb9b37b6f820a64ae94af2b3f2ad94beba81",
+        "src/backend/x64/encoder.ts": "9b42c5ff8366ab83e5df5293d8be0bc26b901b6f",
+        "src/backend/x64/listing.ts": "b46dddc57dc1b613edf8b3a47c1bd08a67eef5a5",
+        "src/backend/x64/x87-math.ts": "651ffada539e928a488ebf49df4d81be4b816264",
+        "src/backend/arm64/assembler.ts": "ce47734c9a0268bea2a4fa530a7baa509d485547",
+        "src/backend/machine/context.ts": "e6ffb511578666cc662f5cf4d1a3035403de9c79",
+        "src/backend/machine/math.ts": "a4bc41e234a12188a5c918c6437efa0de00c433c"
+    },
+    "testBlobs": {
+        "tests/x64.test.ts": "66ac4c7f0b61c0bd09c6b3ccc349237c2b5e9734",
+        "tests/atomic-assembler.test.ts": "7ab1f0b17dfe78dc36a59864921e7af33d140397",
+        "tests/machine-operations.test.ts": "b99b472005e606b620fe45c0ba17f836c2d24dcf",
+        "tests/simd.test.ts": "6c8ee7d20e60fd36fa853d5b0076562c0e71ba9b",
+        "tests/print-asm.test.ts": "00a542370e53a154bef9ee7bd5ebff873b8e3fae",
+        "tests/call-stats-conditional.test.ts": "de6ac5f3be2184c759994b02916854b3727e5d7c",
+        "tests/arm64-assembler.test.ts": "37c365f27a22ef61b2cd6f35aa241824eb7b1301",
+        "tests/machine-context.test.ts": "17fb3ee428be467254e8075ac188816a8e9ba6f6",
+        "tests/arm64-math.test.ts": "e1f0a8b57953e51fc62445d0dc78de3707f32844",
+        "tests/math.test.ts": "dc0c318c89470c9b76588678e9443ffc6f996e79",
+        "tests/probes/arm64-cpu-probe.ts": "912db0790d090481ef59731b740e021b8729de2f"
+    },
+    "pending": [
+        {
+            "pr": 783,
+            "stateAtAudit": "open",
+            "base": "565271a245af91b4de625ebf91ed5a95129221a0",
+            "head": "5efb497fb843c2c6d13e0d2f010a4a72d9d444ac",
+            "scope": "Fast 6 scaled RAX addressing, CPUID/XGETBV, guarded packed AVX/AVX2 paths and packAscii8."
+        },
+        {
+            "pr": 796,
+            "stateAtAudit": "open",
+            "base": "565271a245af91b4de625ebf91ed5a95129221a0",
+            "head": "c13b79411fc790e00ddd65a62558cd4c56dfd844",
+            "scope": "JSON scanner vectorMove, vectorShiftRight16, vectorGreaterSigned16 and vectorNarrowAscii (SSE2/NEON). Experimental raw AVX2 path."
+        }
+    ],
+    "historical": {
+        "issue": 818,
+        "publicMethods": 85,
+        "operationMethods": 78,
+        "exclusions": {
+            "unique": "Generate a label name.",
+            "label": "Bind a symbol at the current offset.",
+            "finish": "Return the assembled fragment.",
+            "emit": "Append arbitrary bytes.",
+            "rel32": "Append caller-supplied opcode bytes and a relocation.",
+            "countEvent": "Optional diagnostic counter only.",
+            "initializeStack": "No bytes on x64."
+        }
+    },
+    "conditions": [
+        "o",
+        "no",
+        "b",
+        "ae",
+        "e",
+        "ne",
+        "be",
+        "a",
+        "s",
+        "ns",
+        "p",
+        "np",
+        "l",
+        "ge",
+        "le",
+        "g"
+    ],
+    "operands": {
+        "Reg": "16 GPRs. Narrow encodings select low parts, never high bytes.",
+        "Xmm": "xmm0..xmm15",
+        "Mem": "Base with signed disp32 (shortened when possible), or RIP symbol with optional addend. No scaled index.",
+        "binary": "Signed i32, shortened to sign-extended i8 for -128..127."
+    },
+    "methods": {
+        "unique": {
+            "line": 135,
+            "signature": "unique(prefix: string): string",
+            "kind": "bookkeeping",
+            "calls": [],
+            "listing": "none",
+            "tests": []
+        },
+        "label": {
+            "line": 138,
+            "signature": "label(name: string): void",
+            "kind": "bookkeeping",
+            "calls": [],
+            "listing": "symbol: (listing.ts:81)",
+            "tests": [
+                "tests/x64.test.ts:86",
+                "tests/call-stats-conditional.test.ts:47",
+                "tests/print-asm.test.ts:64"
+            ]
+        },
+        "emit": {
+            "line": 143,
+            "signature": "emit(bytes: number[] | Uint8Array): void",
+            "kind": "raw",
+            "calls": [],
+            "listing": "db (listing.ts:83)",
+            "tests": []
+        },
+        "finish": {
+            "line": 150,
+            "signature": "finish(): CodeFragment",
+            "kind": "bookkeeping",
+            "calls": [],
+            "listing": "none",
+            "tests": [
+                "tests/x64.test.ts:14",
+                "tests/atomic-assembler.test.ts:15",
+                "tests/machine-operations.test.ts:13",
+                "tests/call-stats-conditional.test.ts:56",
+                "tests/print-asm.test.ts:72",
+                "tests/simd.test.ts:37",
+                "tests/machine-context.test.ts:13"
+            ]
+        },
+        "syscall": {
+            "line": 164,
+            "signature": "syscall(number: number): void",
+            "kind": "macro",
+            "sequence": ["MOV w:r32 r:i32", "SYSCALL ()"],
+            "calls": ["mov", "emit"],
+            "notes": "Load EAX with the unsigned service number, then record the trap offset.",
+            "listing": "mov eax, number ; syscall (listing.ts:143)",
+            "tests": ["tests/machine-operations.test.ts:11"]
+        },
+        "signExtendRax": {
+            "line": 171,
+            "signature": "signExtendRax(): void",
+            "kind": "direct",
+            "forms": { "CQO": ["()"] },
+            "calls": ["emit"],
+            "listing": "cqo (listing.ts:145)",
+            "tests": ["tests/machine-operations.test.ts:28"]
+        },
+        "timestamp": {
+            "line": 174,
+            "signature": "timestamp(): void",
+            "kind": "direct",
+            "forms": { "RDTSC": ["()"] },
+            "calls": ["emit"],
+            "listing": "rdtsc (listing.ts:147)",
+            "tests": ["tests/machine-operations.test.ts:29"]
+        },
+        "initializeStack": {
+            "line": 178,
+            "signature": "initializeStack(): void",
+            "kind": "noop",
+            "calls": [],
+            "listing": "none",
+            "tests": ["tests/call-stats-conditional.test.ts:22"]
+        },
+        "setCondition": {
+            "line": 179,
+            "signature": "setCondition(condition: Condition): void",
+            "kind": "macro",
+            "sequence": ["SETcc r:cc w:r8", "MOVZX w:r64 r:r8"],
+            "calls": ["emit"],
+            "notes": "Write AL then zero-extend AL into RAX.",
+            "listing": "set<cc> al ; movzx rax, al (listing.ts:141)",
+            "tests": ["tests/machine-operations.test.ts:38"]
+        },
+        "rel32": {
+            "line": 190,
+            "signature": "rel32(opcode: number[] | number, target: string, addend = 0): void",
+            "kind": "raw",
+            "calls": ["emit"],
+            "listing": "db + rel32 (listing.ts:155)",
+            "tests": []
+        },
+        "mov": {
+            "line": 242,
+            "signature": "mov(dst: Reg, src: Reg | number | bigint): void",
+            "kind": "direct",
+            "forms": {
+                "MOV": [
+                    "w:r64 r:r64",
+                    "w:r32 r:i32",
+                    "w:r64 r:i32",
+                    "w:r64 r:i64"
+                ]
+            },
+            "calls": ["instruction", "emit"],
+            "notes": "Register copy or immediate selection after wrapping to 64 bits. Use r32 for 0..2^32-1, sign-extend i32 for -2^31..-1, otherwise use i64.",
+            "listing": "mov or movabs (listing.ts:125)",
+            "tests": [
+                "tests/x64.test.ts:100",
+                "tests/call-stats-conditional.test.ts:30",
+                "tests/print-asm.test.ts:65",
+                "tests/machine-context.test.ts:12"
+            ]
+        },
+        "load": {
+            "line": 265,
+            "signature": "load(dst: Reg, src: Mem, width: 8 | 16 | 32 | 64 = 64): void",
+            "kind": "direct",
+            "forms": {
+                "MOVZX": ["w:r32 r:m8", "w:r32 r:m16"],
+                "MOV": ["w:r32 r:m32", "w:r64 r:m64"]
+            },
+            "calls": ["instruction"],
+            "listing": "movzx or mov (listing.ts:85)",
+            "tests": [
+                "tests/x64.test.ts:25",
+                "tests/call-stats-conditional.test.ts:41",
+                "tests/print-asm.test.ts:68"
+            ]
+        },
+        "loadSigned32": {
+            "line": 274,
+            "signature": "loadSigned32(dst: Reg, src: Mem): void",
+            "kind": "direct",
+            "forms": { "MOVSXD": ["w:r64 r:m32"] },
+            "calls": ["instruction"],
+            "listing": "movsxd (listing.ts:95)",
+            "tests": []
+        },
+        "store": {
+            "line": 277,
+            "signature": "store(dst: Mem, src: Reg, width: 8 | 16 | 32 | 64 = 64): void",
+            "kind": "direct",
+            "forms": {
+                "MOV": [
+                    "w:m8 r:r8",
+                    "w:m16 r:r16",
+                    "w:m32 r:r32",
+                    "w:m64 r:r64"
+                ]
+            },
+            "calls": ["emit", "instruction"],
+            "listing": "mov (listing.ts:97)",
+            "tests": ["tests/x64.test.ts:27", "tests/print-asm.test.ts:67"]
+        },
+        "atomicExchange": {
+            "line": 295,
+            "signature": "atomicExchange(dst: Mem, src: Reg, width: 8 | 16 | 32 | 64): void",
+            "kind": "direct",
+            "forms": {
+                "XCHG": [
+                    "rw:m8 rw:r8",
+                    "rw:m16 rw:r16",
+                    "rw:m32 rw:r32",
+                    "rw:m64 rw:r64"
+                ]
+            },
+            "calls": ["instruction"],
+            "listing": "xchg (listing.ts:101)",
+            "tests": ["tests/atomic-assembler.test.ts:11"]
+        },
+        "atomicXadd": {
+            "line": 306,
+            "signature": "atomicXadd(dst: Mem, src: Reg, width: 8 | 16 | 32 | 64): void",
+            "kind": "direct",
+            "forms": {
+                "XADD": [
+                    "lock rw:m8 rw:r8",
+                    "lock rw:m16 rw:r16",
+                    "lock rw:m32 rw:r32",
+                    "lock rw:m64 rw:r64"
+                ]
+            },
+            "calls": ["instruction"],
+            "listing": "lock xadd (listing.ts:103)",
+            "tests": ["tests/atomic-assembler.test.ts:7"]
+        },
+        "atomicCompareExchange": {
+            "line": 318,
+            "signature": "atomicCompareExchange(dst: Mem, src: Reg, width: 8 | 16 | 32 | 64): void",
+            "kind": "direct",
+            "forms": {
+                "CMPXCHG": [
+                    "lock rw:m8 r:r8",
+                    "lock rw:m16 r:r16",
+                    "lock rw:m32 r:r32",
+                    "lock rw:m64 r:r64"
+                ]
+            },
+            "calls": ["instruction"],
+            "listing": "lock cmpxchg (listing.ts:105)",
+            "tests": ["tests/atomic-assembler.test.ts:12"]
+        },
+        "mfence": {
+            "line": 329,
+            "signature": "mfence(): void",
+            "kind": "direct",
+            "forms": { "MFENCE": ["()"] },
+            "calls": ["emit"],
+            "listing": "mfence (listing.ts:149)",
+            "tests": ["tests/atomic-assembler.test.ts:13"]
+        },
+        "lea": {
+            "line": 332,
+            "signature": "lea(dst: Reg, src: Mem): void",
+            "kind": "direct",
+            "forms": { "LEA": ["w:r64 r:address"] },
+            "calls": ["instruction"],
+            "listing": "method name",
+            "tests": ["tests/x64.test.ts:106"]
+        },
+        "prefetch": {
+            "line": 336,
+            "signature": "prefetch(src: Mem): void",
+            "kind": "direct",
+            "forms": { "PREFETCHT0": ["r:address"] },
+            "calls": ["instruction"],
+            "listing": "prefetcht0 (listing.ts:119)",
+            "tests": []
+        },
+        "add": {
+            "line": 354,
+            "signature": "add(d: Reg, s: Reg | number): void",
+            "kind": "direct",
+            "forms": { "ADD": ["rw:r64 r:r64", "rw:r64 r:i8", "rw:r64 r:i32"] },
+            "calls": ["binary"],
+            "listing": "method name",
+            "tests": ["tests/x64.test.ts:40"]
+        },
+        "or": {
+            "line": 357,
+            "signature": "or(d: Reg, s: Reg | number): void",
+            "kind": "direct",
+            "forms": { "OR": ["rw:r64 r:r64", "rw:r64 r:i8", "rw:r64 r:i32"] },
+            "calls": ["binary"],
+            "listing": "method name",
+            "tests": ["tests/x64.test.ts:103"]
+        },
+        "and": {
+            "line": 360,
+            "signature": "and(d: Reg, s: Reg | number): void",
+            "kind": "direct",
+            "forms": { "AND": ["rw:r64 r:r64", "rw:r64 r:i8", "rw:r64 r:i32"] },
+            "calls": ["binary"],
+            "listing": "method name",
+            "tests": ["tests/x64.test.ts:102"]
+        },
+        "sub": {
+            "line": 363,
+            "signature": "sub(d: Reg, s: Reg | number): void",
+            "kind": "direct",
+            "forms": { "SUB": ["rw:r64 r:r64", "rw:r64 r:i8", "rw:r64 r:i32"] },
+            "calls": ["binary"],
+            "listing": "method name",
+            "tests": [
+                "tests/x64.test.ts:41",
+                "tests/call-stats-conditional.test.ts:23"
+            ]
+        },
+        "xor": {
+            "line": 366,
+            "signature": "xor(d: Reg, s: Reg | number): void",
+            "kind": "direct",
+            "forms": { "XOR": ["rw:r64 r:r64", "rw:r64 r:i8", "rw:r64 r:i32"] },
+            "calls": ["binary"],
+            "listing": "method name",
+            "tests": ["tests/x64.test.ts:104"]
+        },
+        "cmp": {
+            "line": 369,
+            "signature": "cmp(d: Reg, s: Reg | number): void",
+            "kind": "direct",
+            "forms": { "CMP": ["r:r64 r:r64", "r:r64 r:i8", "r:r64 r:i32"] },
+            "calls": ["binary"],
+            "listing": "method name",
+            "tests": [
+                "tests/x64.test.ts:42",
+                "tests/call-stats-conditional.test.ts:31"
+            ]
+        },
+        "test": {
+            "line": 372,
+            "signature": "test(l: Reg, r: Reg): void",
+            "kind": "direct",
+            "forms": { "TEST": ["r:r64 r:r64"] },
+            "calls": ["instruction"],
+            "listing": "method name",
+            "tests": ["tests/x64.test.ts:43"]
+        },
+        "addMemory": {
+            "line": 376,
+            "signature": "addMemory(dst: Reg, src: Mem): void",
+            "kind": "direct",
+            "forms": { "ADD": ["rw:r64 r:m64"] },
+            "calls": ["instruction"],
+            "listing": "add (listing.ts:107)",
+            "tests": []
+        },
+        "subMemory": {
+            "line": 379,
+            "signature": "subMemory(dst: Reg, src: Mem): void",
+            "kind": "direct",
+            "forms": { "SUB": ["rw:r64 r:m64"] },
+            "calls": ["instruction"],
+            "listing": "sub (listing.ts:109)",
+            "tests": []
+        },
+        "cmpMemory": {
+            "line": 382,
+            "signature": "cmpMemory(dst: Reg, src: Mem): void",
+            "kind": "direct",
+            "forms": { "CMP": ["r:r64 r:m64"] },
+            "calls": ["instruction"],
+            "listing": "cmp (listing.ts:111)",
+            "tests": []
+        },
+        "cmpByte": {
+            "line": 386,
+            "signature": "cmpByte(m: Mem, value: number): void",
+            "kind": "direct",
+            "forms": { "CMP": ["r:m8 r:i8"] },
+            "calls": ["byteImmediate"],
+            "notes": "0..255. Adjust RIP fixup by -1 for the trailing immediate.",
+            "listing": "cmp (listing.ts:113)",
+            "tests": []
+        },
+        "storeByte": {
+            "line": 390,
+            "signature": "storeByte(m: Mem, value: number): void",
+            "kind": "direct",
+            "forms": { "MOV": ["w:m8 r:i8"] },
+            "calls": ["byteImmediate"],
+            "notes": "0..255. Adjust RIP fixup by -1 for the trailing immediate.",
+            "listing": "mov (listing.ts:115)",
+            "tests": []
+        },
+        "callUnless": {
+            "line": 412,
+            "signature": "callUnless(c: Condition, s: string): void",
+            "kind": "macro",
+            "sequence": ["Jcc r:cc r:rel8", "CALL r:rel32"],
+            "calls": ["emit", "call"],
+            "notes": "Short skip around call including optional countCall instrumentation. Listing always shows $+7.",
+            "listing": "j<cc> $+7 ; call (listing.ts:123)",
+            "tests": [
+                "tests/call-stats-conditional.test.ts:32",
+                "tests/print-asm.test.ts:71"
+            ]
+        },
+        "shl": {
+            "line": 427,
+            "signature": "shl(d: Reg, c: number | \"cl\"): void",
+            "kind": "direct",
+            "forms": { "SHL": ["rw:r64 r:CL", "rw:r64 r:u8"] },
+            "calls": ["shift"],
+            "notes": "Immediate restricted to 0..63 or CL.",
+            "listing": "method name",
+            "tests": ["tests/x64.test.ts:44"]
+        },
+        "shr": {
+            "line": 430,
+            "signature": "shr(d: Reg, c: number | \"cl\"): void",
+            "kind": "direct",
+            "forms": { "SHR": ["rw:r64 r:CL", "rw:r64 r:u8"] },
+            "calls": ["shift"],
+            "notes": "Immediate restricted to 0..63 or CL.",
+            "listing": "method name",
+            "tests": ["tests/x64.test.ts:105"]
+        },
+        "sar": {
+            "line": 433,
+            "signature": "sar(d: Reg, c: number | \"cl\"): void",
+            "kind": "direct",
+            "forms": { "SAR": ["rw:r64 r:CL", "rw:r64 r:u8"] },
+            "calls": ["shift"],
+            "notes": "Immediate restricted to 0..63 or CL.",
+            "listing": "method name",
+            "tests": ["tests/x64.test.ts:45"]
+        },
+        "imul": {
+            "line": 436,
+            "signature": "imul(d: Reg, s: Reg): void",
+            "kind": "direct",
+            "forms": { "IMUL": ["rw:r64 r:r64"] },
+            "calls": ["instruction"],
+            "listing": "method name",
+            "tests": ["tests/x64.test.ts:46"]
+        },
+        "mul": {
+            "line": 439,
+            "signature": "mul(s: Reg): void",
+            "kind": "direct",
+            "forms": { "MUL": ["r:r64"] },
+            "calls": ["instruction"],
+            "listing": "method name",
+            "tests": ["tests/x64.test.ts:47"]
+        },
+        "div": {
+            "line": 442,
+            "signature": "div(s: Reg): void",
+            "kind": "direct",
+            "forms": { "DIV": ["r:r64"] },
+            "calls": ["instruction"],
+            "listing": "method name",
+            "tests": ["tests/x64.test.ts:48"]
+        },
+        "idiv": {
+            "line": 445,
+            "signature": "idiv(s: Reg): void",
+            "kind": "direct",
+            "forms": { "IDIV": ["r:r64"] },
+            "calls": ["instruction"],
+            "listing": "method name",
+            "tests": []
+        },
+        "neg": {
+            "line": 448,
+            "signature": "neg(r: Reg): void",
+            "kind": "direct",
+            "forms": { "NEG": ["rw:r64"] },
+            "calls": ["instruction"],
+            "listing": "method name",
+            "tests": ["tests/x64.test.ts:49"]
+        },
+        "not": {
+            "line": 451,
+            "signature": "not(r: Reg): void",
+            "kind": "direct",
+            "forms": { "NOT": ["rw:r64"] },
+            "calls": ["instruction"],
+            "listing": "method name",
+            "tests": ["tests/x64.test.ts:50"]
+        },
+        "push": {
+            "line": 454,
+            "signature": "push(r: Reg): void",
+            "kind": "direct",
+            "forms": { "PUSH": ["r:r64"] },
+            "calls": ["emit"],
+            "listing": "method name",
+            "tests": ["tests/x64.test.ts:51"]
+        },
+        "pop": {
+            "line": 458,
+            "signature": "pop(r: Reg): void",
+            "kind": "direct",
+            "forms": { "POP": ["w:r64"] },
+            "calls": ["emit"],
+            "listing": "method name",
+            "tests": ["tests/x64.test.ts:52"]
+        },
+        "ret": {
+            "line": 462,
+            "signature": "ret(): void",
+            "kind": "direct",
+            "forms": { "RET": ["()"] },
+            "calls": ["emit"],
+            "listing": "method name",
+            "tests": ["tests/x64.test.ts:53"]
+        },
+        "jmp": {
+            "line": 465,
+            "signature": "jmp(s: string): void",
+            "kind": "direct",
+            "forms": { "JMP": ["r:rel32"] },
+            "calls": ["rel32"],
+            "listing": "method name",
+            "tests": ["tests/x64.test.ts:87"]
+        },
+        "incrementMemory": {
+            "line": 469,
+            "signature": "incrementMemory(m: Mem): void",
+            "kind": "direct",
+            "forms": { "INC": ["rw:m64"] },
+            "calls": ["instruction"],
+            "listing": "inc (listing.ts:117)",
+            "tests": ["tests/call-stats-conditional.test.ts:19"]
+        },
+        "call": {
+            "line": 472,
+            "signature": "call(s: string): void",
+            "kind": "direct",
+            "forms": { "CALL": ["r:rel32"] },
+            "calls": ["countCall", "rel32"],
+            "notes": "Optional countCall instrumentation precedes CALL.",
+            "listing": "method name",
+            "tests": ["tests/x64.test.ts:130", "tests/print-asm.test.ts:69"]
+        },
+        "tailJump": {
+            "line": 477,
+            "signature": "tailJump(s: string): void",
+            "kind": "helper",
+            "sequence": ["JMP r:rel32"],
+            "calls": ["countCall", "jmp"],
+            "listing": "jmp (listing.ts:133)",
+            "tests": []
+        },
+        "countEvent": {
+            "line": 495,
+            "signature": "countEvent(name: string): void",
+            "kind": "diagnostic",
+            "calls": ["countCall"],
+            "listing": "method name",
+            "tests": []
+        },
+        "jumpRegister": {
+            "line": 498,
+            "signature": "jumpRegister(register: Reg): void",
+            "kind": "direct",
+            "forms": { "JMP": ["r:r64"] },
+            "calls": ["instruction"],
+            "listing": "jmp (listing.ts:139)",
+            "tests": ["tests/x64.test.ts:143"]
+        },
+        "loadXmm128": {
+            "line": 501,
+            "signature": "loadXmm128(d: Xmm, s: Mem): void",
+            "kind": "direct",
+            "forms": { "MOVUPS": ["w:xmm r:m128"] },
+            "calls": ["instruction"],
+            "listing": "movups (listing.ts:157)",
+            "tests": ["tests/x64.test.ts:145"]
+        },
+        "storeXmm128": {
+            "line": 504,
+            "signature": "storeXmm128(d: Mem, s: Xmm): void",
+            "kind": "direct",
+            "forms": { "MOVUPS": ["w:m128 r:xmm"] },
+            "calls": ["instruction"],
+            "listing": "movups (listing.ts:159)",
+            "tests": ["tests/x64.test.ts:146"]
+        },
+        "callRegister": {
+            "line": 507,
+            "signature": "callRegister(register: Reg): void",
+            "kind": "direct",
+            "forms": { "CALL": ["r:r64"] },
+            "calls": ["instruction"],
+            "listing": "call (listing.ts:137)",
+            "tests": ["tests/x64.test.ts:12"]
+        },
+        "callImport": {
+            "line": 510,
+            "signature": "callImport(s: string, _parameters?: readonly NativeArgumentKind[]): void",
+            "kind": "direct",
+            "forms": { "CALL": ["r:m64"] },
+            "calls": ["rel32"],
+            "notes": "Indirect through a RIP-relative import slot.",
+            "listing": "call (listing.ts:135)",
+            "tests": [
+                "tests/x64.test.ts:88",
+                "tests/call-stats-conditional.test.ts:46"
+            ]
+        },
+        "jcc": {
+            "line": 513,
+            "signature": "jcc(c: Condition, s: string): void",
+            "kind": "direct",
+            "forms": { "Jcc": ["r:cc r:rel32"] },
+            "calls": ["rel32"],
+            "listing": "j<cc> (listing.ts:121)",
+            "tests": [
+                "tests/x64.test.ts:131",
+                "tests/call-stats-conditional.test.ts:43",
+                "tests/print-asm.test.ts:70"
+            ]
+        },
+        "movsd": {
+            "line": 519,
+            "signature": "movsd(d: Xmm, s: Xmm | Mem): void",
+            "kind": "direct",
+            "forms": { "MOVSD": ["rw:xmm r:xmm", "w:xmm r:m64"] },
+            "calls": ["sse"],
+            "listing": "method name",
+            "tests": ["tests/x64.test.ts:66"]
+        },
+        "storesd": {
+            "line": 522,
+            "signature": "storesd(d: Mem, s: Xmm): void",
+            "kind": "direct",
+            "forms": { "MOVSD": ["w:m64 r:xmm"] },
+            "calls": ["instruction"],
+            "listing": "movsd (listing.ts:161)",
+            "tests": ["tests/x64.test.ts:110"]
+        },
+        "addsd": {
+            "line": 525,
+            "signature": "addsd(d: Xmm, s: Xmm | Mem): void",
+            "kind": "direct",
+            "forms": { "ADDSD": ["rw:xmm r:xmm", "rw:xmm r:m64"] },
+            "calls": ["sse"],
+            "listing": "method name",
+            "tests": ["tests/x64.test.ts:68"]
+        },
+        "subsd": {
+            "line": 528,
+            "signature": "subsd(d: Xmm, s: Xmm | Mem): void",
+            "kind": "direct",
+            "forms": { "SUBSD": ["rw:xmm r:xmm", "rw:xmm r:m64"] },
+            "calls": ["sse"],
+            "listing": "method name",
+            "tests": ["tests/x64.test.ts:111"]
+        },
+        "mulsd": {
+            "line": 531,
+            "signature": "mulsd(d: Xmm, s: Xmm | Mem): void",
+            "kind": "direct",
+            "forms": { "MULSD": ["rw:xmm r:xmm", "rw:xmm r:m64"] },
+            "calls": ["sse"],
+            "listing": "method name",
+            "tests": ["tests/x64.test.ts:112"]
+        },
+        "divsd": {
+            "line": 534,
+            "signature": "divsd(d: Xmm, s: Xmm | Mem): void",
+            "kind": "direct",
+            "forms": { "DIVSD": ["rw:xmm r:xmm", "rw:xmm r:m64"] },
+            "calls": ["sse"],
+            "listing": "method name",
+            "tests": ["tests/x64.test.ts:113"]
+        },
+        "sqrtsd": {
+            "line": 537,
+            "signature": "sqrtsd(d: Xmm, s: Xmm | Mem): void",
+            "kind": "direct",
+            "forms": { "SQRTSD": ["rw:xmm r:xmm", "rw:xmm r:m64"] },
+            "calls": ["sse"],
+            "listing": "method name",
+            "tests": ["tests/x64.test.ts:67"]
+        },
+        "cvtsd2ss": {
+            "line": 540,
+            "signature": "cvtsd2ss(d: Xmm, s: Xmm | Mem): void",
+            "kind": "direct",
+            "forms": { "CVTSD2SS": ["rw:xmm r:xmm", "rw:xmm r:m64"] },
+            "calls": ["sse"],
+            "listing": "method name",
+            "tests": []
+        },
+        "cvtss2sd": {
+            "line": 543,
+            "signature": "cvtss2sd(d: Xmm, s: Xmm | Mem): void",
+            "kind": "direct",
+            "forms": { "CVTSS2SD": ["rw:xmm r:xmm", "rw:xmm r:m32"] },
+            "calls": ["sse"],
+            "listing": "method name",
+            "tests": []
+        },
+        "ucomisd": {
+            "line": 546,
+            "signature": "ucomisd(d: Xmm, s: Xmm | Mem): void",
+            "kind": "direct",
+            "forms": { "UCOMISD": ["r:xmm r:xmm", "r:xmm r:m64"] },
+            "calls": ["sse"],
+            "listing": "method name",
+            "tests": ["tests/x64.test.ts:69"]
+        },
+        "cvtsi2sd": {
+            "line": 549,
+            "signature": "cvtsi2sd(d: Xmm, s: Reg): void",
+            "kind": "direct",
+            "forms": { "CVTSI2SD": ["rw:xmm r:r64"] },
+            "calls": ["instruction"],
+            "listing": "method name",
+            "tests": ["tests/x64.test.ts:70"]
+        },
+        "cvtsi2sd32": {
+            "line": 553,
+            "signature": "cvtsi2sd32(d: Xmm, s: Reg): void",
+            "kind": "direct",
+            "forms": { "CVTSI2SD": ["rw:xmm r:r32"] },
+            "calls": ["instruction"],
+            "listing": "cvtsi2sd (listing.ts:91)",
+            "tests": []
+        },
+        "movsxd": {
+            "line": 557,
+            "signature": "movsxd(d: Reg, s: Reg): void",
+            "kind": "direct",
+            "forms": { "MOVSXD": ["w:r64 r:r32"] },
+            "calls": ["instruction"],
+            "listing": "movsxd (listing.ts:93)",
+            "tests": []
+        },
+        "cvttsd2si": {
+            "line": 560,
+            "signature": "cvttsd2si(d: Reg, s: Xmm): void",
+            "kind": "direct",
+            "forms": { "CVTTSD2SI": ["w:r64 r:xmm"] },
+            "calls": ["instruction"],
+            "listing": "method name",
+            "tests": ["tests/x64.test.ts:71"]
+        },
+        "cvtsd2si": {
+            "line": 564,
+            "signature": "cvtsd2si(d: Reg, s: Xmm): void",
+            "kind": "direct",
+            "forms": { "CVTSD2SI": ["w:r64 r:xmm"] },
+            "calls": ["instruction"],
+            "listing": "method name",
+            "tests": []
+        },
+        "movqToXmm": {
+            "line": 567,
+            "signature": "movqToXmm(d: Xmm, s: Reg): void",
+            "kind": "direct",
+            "forms": { "MOVQ": ["w:xmm r:r64"] },
+            "calls": ["instruction"],
+            "listing": "movq (listing.ts:163)",
+            "tests": ["tests/x64.test.ts:72"]
+        },
+        "movqFromXmm": {
+            "line": 570,
+            "signature": "movqFromXmm(d: Reg, s: Xmm): void",
+            "kind": "direct",
+            "forms": { "MOVQ": ["w:r64 r:xmm"] },
+            "calls": ["instruction"],
+            "listing": "movq (listing.ts:164)",
+            "tests": ["tests/x64.test.ts:73"]
+        },
+        "vectorEqual16": {
+            "line": 579,
+            "signature": "vectorEqual16(d: Xmm, s: Xmm): void",
+            "kind": "direct",
+            "forms": { "PCMPEQW": ["rw:xmm r:xmm"] },
+            "calls": ["instruction"],
+            "listing": "method name",
+            "tests": ["tests/simd.test.ts:23"]
+        },
+        "vectorEqual32": {
+            "line": 583,
+            "signature": "vectorEqual32(d: Xmm, s: Xmm): void",
+            "kind": "direct",
+            "forms": { "PCMPEQD": ["rw:xmm r:xmm"] },
+            "calls": ["instruction"],
+            "listing": "method name",
+            "tests": ["tests/simd.test.ts:33"]
+        },
+        "vectorEqual8": {
+            "line": 587,
+            "signature": "vectorEqual8(d: Xmm, s: Xmm): void",
+            "kind": "direct",
+            "forms": { "PCMPEQB": ["rw:xmm r:xmm"] },
+            "calls": ["instruction"],
+            "listing": "method name",
+            "tests": ["tests/simd.test.ts:24"]
+        },
+        "vectorOr": {
+            "line": 591,
+            "signature": "vectorOr(d: Xmm, s: Xmm): void",
+            "kind": "direct",
+            "forms": { "POR": ["rw:xmm r:xmm"] },
+            "calls": ["instruction"],
+            "listing": "method name",
+            "tests": ["tests/simd.test.ts:25"]
+        },
+        "vectorZero": {
+            "line": 595,
+            "signature": "vectorZero(d: Xmm): void",
+            "kind": "direct",
+            "forms": { "PXOR": ["rw:xmm r:xmm"] },
+            "calls": ["instruction"],
+            "notes": "PXOR with identical operands only.",
+            "listing": "method name",
+            "tests": ["tests/simd.test.ts:27"]
+        },
+        "vectorAnd": {
+            "line": 599,
+            "signature": "vectorAnd(d: Xmm, s: Xmm): void",
+            "kind": "direct",
+            "forms": { "PAND": ["rw:xmm r:xmm"] },
+            "calls": ["instruction"],
+            "listing": "method name",
+            "tests": ["tests/simd.test.ts:26"]
+        },
+        "vectorBroadcast16": {
+            "line": 603,
+            "signature": "vectorBroadcast16(d: Xmm, s: Reg): void",
+            "kind": "macro",
+            "sequence": [
+                "MOVD w:xmm r:r32",
+                "PSHUFLW w:xmm r:xmm r:u8",
+                "PSHUFD w:xmm r:xmm r:u8"
+            ],
+            "calls": ["instruction", "emit"],
+            "notes": "Both shuffles use the destination as source and immediate zero.",
+            "listing": "method name",
+            "tests": ["tests/simd.test.ts:28"]
+        },
+        "vectorMask": {
+            "line": 615,
+            "signature": "vectorMask(d: Reg, s: Xmm): void",
+            "kind": "direct",
+            "forms": { "PMOVMSKB": ["w:r32 r:xmm"] },
+            "calls": ["instruction"],
+            "notes": "One bit per byte, all set = 0xffff.",
+            "listing": "method name",
+            "tests": ["tests/simd.test.ts:29"]
+        },
+        "bitScanForward": {
+            "line": 621,
+            "signature": "bitScanForward(d: Reg, s: Reg): void",
+            "kind": "direct",
+            "forms": { "BSF": ["w:r64 r:r64"] },
+            "calls": ["instruction"],
+            "notes": "Nonzero input. No portable flag guarantee.",
+            "listing": "method name",
+            "tests": ["tests/simd.test.ts:31"]
+        },
+        "bitScanReverse": {
+            "line": 625,
+            "signature": "bitScanReverse(d: Reg, s: Reg): void",
+            "kind": "direct",
+            "forms": { "BSR": ["w:r64 r:r64"] },
+            "calls": ["instruction"],
+            "notes": "Nonzero input. No portable flag guarantee.",
+            "listing": "method name",
+            "tests": ["tests/simd.test.ts:32"]
+        },
+        "repMovsb": {
+            "line": 629,
+            "signature": "repMovsb(): void",
+            "kind": "direct",
+            "forms": { "MOVSB": ["rep"] },
+            "calls": ["emit"],
+            "listing": "rep movsb (listing.ts:151)",
+            "tests": []
+        },
+        "repStosq": {
+            "line": 633,
+            "signature": "repStosq(): void",
+            "kind": "direct",
+            "forms": { "STOSQ": ["rep"] },
+            "calls": ["emit"],
+            "listing": "rep stosq (listing.ts:153)",
+            "tests": []
+        }
+    },
+    "internal": {
+        "listInstructions": {
+            "line": 91,
+            "signature": "private listInstructions(): void",
+            "calls": []
+        },
+        "instruction": {
+            "line": 200,
+            "signature": "private instruction(op: number[], r: number, rm: Reg | Xmm | Mem, w = true, prefix: number[] = [], forceRex = false): void",
+            "calls": ["emit"]
+        },
+        "binary": {
+            "line": 339,
+            "signature": "private binary(dst: Reg, src: Reg | number, opcode: number, group: number): void",
+            "calls": ["instruction", "emit"]
+        },
+        "byteImmediate": {
+            "line": 393,
+            "signature": "private byteImmediate(op: number[], r: number, m: Mem, value: number): void",
+            "calls": ["instruction", "emit"]
+        },
+        "shift": {
+            "line": 421,
+            "signature": "private shift(d: Reg, c: number | \"cl\", g: number): void",
+            "calls": ["instruction", "emit"]
+        },
+        "countCall": {
+            "line": 481,
+            "signature": "protected countCall(s: string): void",
+            "calls": [
+                "mov",
+                "allocationProfileSite",
+                "store",
+                "incrementMemory"
+            ]
+        },
+        "sse": {
+            "line": 516,
+            "signature": "private sse(d: Xmm, s: Xmm | Mem, op: number, prefix = 0xf2): void",
+            "calls": ["instruction"]
+        }
+    },
+    "instrumentation": {
+        "countCall": "Optional MOV to R10 and MOV to rt.gcProfileSite for allocations, then optional INC of a RIP-relative counter.",
+        "countEvent": "Only the optional INC. Listed by method name when it emits bytes."
+    },
+    "arm64": {
+        "overrides": {
+            "emit": {
+                "line": 43,
+                "signature": "override emit(_bytes: number[] | Uint8Array): void",
+                "calls": [],
+                "notes": "Rejects raw x64 bytes.",
+                "tests": [
+                    "tests/arm64-assembler.test.ts:26",
+                    "tests/machine-context.test.ts:46"
+                ]
+            },
+            "finish": {
+                "line": 59,
+                "signature": "override finish(): CodeFragment",
+                "calls": ["super.finish"],
+                "notes": "Merge A64 fixups and native syscall records.",
+                "tests": [
+                    "tests/arm64-assembler.test.ts:23",
+                    "tests/probes/arm64-cpu-probe.ts:229",
+                    "tests/simd.test.ts:63",
+                    "tests/machine-context.test.ts:42"
+                ]
+            },
+            "mov": {
+                "line": 107,
+                "signature": "override mov(dst: Reg, src: Reg | number | bigint): void",
+                "calls": ["nativeMove", "nativeImmediate"],
+                "tests": [
+                    "tests/arm64-assembler.test.ts:18",
+                    "tests/probes/arm64-cpu-probe.ts:16",
+                    "tests/machine-context.test.ts:41"
+                ]
+            },
+            "initializeStack": {
+                "line": 112,
+                "signature": "override initializeStack(): void",
+                "calls": ["nativeWord"],
+                "notes": "Copy SP into the software stack pointer X28.",
+                "tests": ["tests/machine-context.test.ts:40"]
+            },
+            "timestamp": {
+                "line": 115,
+                "signature": "override timestamp(): void",
+                "calls": ["nativeWord", "extract"],
+                "notes": "ISB and CNTVCT_EL0 split into two halves.",
+                "tests": ["tests/probes/arm64-cpu-probe.ts:202"]
+            },
+            "syscall": {
+                "line": 121,
+                "signature": "override syscall(number: number): void",
+                "calls": [
+                    "nativeMove",
+                    "nativeImmediate",
+                    "nativeWord",
+                    "unique",
+                    "nativeConditional",
+                    "initializeStack",
+                    "label"
+                ],
+                "notes": "Linux and Darwin SVC bridges. Reject on Windows.",
+                "tests": ["tests/probes/arm64-cpu-probe.ts:210"]
+            },
+            "jcc": {
+                "line": 241,
+                "signature": "override jcc(condition: Condition, target: string): void",
+                "calls": ["nativeConditional", "conditionCode"],
+                "notes": "Translate saved flags including parity. Inverted short skip over B.",
+                "tests": [
+                    "tests/arm64-assembler.test.ts:53",
+                    "tests/probes/arm64-cpu-probe.ts:13"
+                ]
+            },
+            "setCondition": {
+                "line": 244,
+                "signature": "override setCondition(condition: Condition): void",
+                "calls": ["conditionCode", "nativeWord"],
+                "notes": "CSET into X0 after condition translation.",
+                "tests": ["tests/arm64-assembler.test.ts:52"]
+            },
+            "add": {
+                "line": 266,
+                "signature": "override add(dst: Reg, src: Reg | number): void",
+                "calls": ["arithmetic"],
+                "tests": [
+                    "tests/arm64-assembler.test.ts:50",
+                    "tests/probes/arm64-cpu-probe.ts:22"
+                ]
+            },
+            "sub": {
+                "line": 269,
+                "signature": "override sub(dst: Reg, src: Reg | number): void",
+                "calls": ["arithmetic"],
+                "tests": ["tests/probes/arm64-cpu-probe.ts:27"]
+            },
+            "cmp": {
+                "line": 272,
+                "signature": "override cmp(dst: Reg, src: Reg | number): void",
+                "calls": ["arithmetic"],
+                "tests": [
+                    "tests/arm64-assembler.test.ts:51",
+                    "tests/probes/arm64-cpu-probe.ts:17"
+                ]
+            },
+            "addMemory": {
+                "line": 294,
+                "signature": "override addMemory(dst: Reg, src: Mem): void",
+                "calls": ["memoryArithmetic"],
+                "tests": []
+            },
+            "subMemory": {
+                "line": 297,
+                "signature": "override subMemory(dst: Reg, src: Mem): void",
+                "calls": ["memoryArithmetic"],
+                "tests": []
+            },
+            "cmpMemory": {
+                "line": 300,
+                "signature": "override cmpMemory(dst: Reg, src: Mem): void",
+                "calls": ["memoryArithmetic"],
+                "tests": []
+            },
+            "cmpByte": {
+                "line": 303,
+                "signature": "override cmpByte(m: Mem, value: number): void",
+                "calls": [
+                    "nativeMemory",
+                    "nativeImmediate",
+                    "nativeWord",
+                    "flags"
+                ],
+                "tests": []
+            },
+            "storeByte": {
+                "line": 311,
+                "signature": "override storeByte(m: Mem, value: number): void",
+                "calls": ["nativeImmediate", "nativeMemory"],
+                "tests": []
+            },
+            "callUnless": {
+                "line": 317,
+                "signature": "override callUnless(c: Condition, s: string): void",
+                "calls": ["unique", "jcc", "call", "label"],
+                "notes": "Conditional branch around the call.",
+                "tests": []
+            },
+            "and": {
+                "line": 330,
+                "signature": "override and(dst: Reg, src: Reg | number): void",
+                "calls": ["logical"],
+                "tests": []
+            },
+            "or": {
+                "line": 333,
+                "signature": "override or(dst: Reg, src: Reg | number): void",
+                "calls": ["logical"],
+                "tests": ["tests/probes/arm64-cpu-probe.ts:204"]
+            },
+            "xor": {
+                "line": 336,
+                "signature": "override xor(dst: Reg, src: Reg | number): void",
+                "calls": ["logical"],
+                "tests": []
+            },
+            "test": {
+                "line": 339,
+                "signature": "override test(left: Reg, right: Reg): void",
+                "calls": ["nativeWord", "flags"],
+                "tests": ["tests/probes/arm64-cpu-probe.ts:35"]
+            },
+            "neg": {
+                "line": 349,
+                "signature": "override neg(reg: Reg): void",
+                "calls": ["nativeWord", "flags"],
+                "tests": []
+            },
+            "not": {
+                "line": 354,
+                "signature": "override not(reg: Reg): void",
+                "calls": ["nativeWord"],
+                "tests": []
+            },
+            "shl": {
+                "line": 400,
+                "signature": "override shl(reg: Reg, count: number | \"cl\"): void",
+                "calls": ["shift64"],
+                "tests": ["tests/probes/arm64-cpu-probe.ts:46"]
+            },
+            "shr": {
+                "line": 403,
+                "signature": "override shr(reg: Reg, count: number | \"cl\"): void",
+                "calls": ["shift64"],
+                "tests": ["tests/probes/arm64-cpu-probe.ts:53"]
+            },
+            "sar": {
+                "line": 406,
+                "signature": "override sar(reg: Reg, count: number | \"cl\"): void",
+                "calls": ["shift64"],
+                "tests": ["tests/probes/arm64-cpu-probe.ts:49"]
+            },
+            "imul": {
+                "line": 417,
+                "signature": "override imul(dst: Reg, src: Reg): void",
+                "calls": ["nativeWord", "multiplyFlags"],
+                "tests": ["tests/probes/arm64-cpu-probe.ts:96"]
+            },
+            "mul": {
+                "line": 425,
+                "signature": "override mul(src: Reg): void",
+                "calls": ["nativeMove", "nativeWord", "multiplyFlags"],
+                "tests": ["tests/probes/arm64-cpu-probe.ts:91"]
+            },
+            "signExtendRax": {
+                "line": 431,
+                "signature": "override signExtendRax(): void",
+                "calls": ["nativeWord"],
+                "tests": ["tests/probes/arm64-cpu-probe.ts:69"]
+            },
+            "div": {
+                "line": 510,
+                "signature": "override div(src: Reg): void",
+                "calls": ["divide128"],
+                "notes": "Unsigned divide128 software loop.",
+                "tests": ["tests/probes/arm64-cpu-probe.ts:64"]
+            },
+            "idiv": {
+                "line": 513,
+                "signature": "override idiv(src: Reg): void",
+                "calls": ["divide128"],
+                "notes": "Signed divide128 software loop.",
+                "tests": ["tests/probes/arm64-cpu-probe.ts:71"]
+            },
+            "lea": {
+                "line": 553,
+                "signature": "override lea(dst: Reg, src: Mem): void",
+                "calls": ["nativeAddress"],
+                "tests": [
+                    "tests/arm64-assembler.test.ts:31",
+                    "tests/probes/arm64-cpu-probe.ts:120"
+                ]
+            },
+            "load": {
+                "line": 607,
+                "signature": "override load(dst: Reg, src: Mem, width: 8 | 16 | 32 | 64 = 64): void",
+                "calls": ["nativeMemory"],
+                "tests": [
+                    "tests/arm64-assembler.test.ts:20",
+                    "tests/probes/arm64-cpu-probe.ts:126"
+                ]
+            },
+            "loadSigned32": {
+                "line": 611,
+                "signature": "override loadSigned32(dst: Reg, src: Mem): void",
+                "calls": ["nativeAddress", "nativeWord"],
+                "tests": []
+            },
+            "store": {
+                "line": 637,
+                "signature": "override store(dst: Mem, src: Reg, width: 8 | 16 | 32 | 64 = 64): void",
+                "calls": ["nativeMemory"],
+                "tests": [
+                    "tests/arm64-assembler.test.ts:21",
+                    "tests/probes/arm64-cpu-probe.ts:122"
+                ]
+            },
+            "push": {
+                "line": 640,
+                "signature": "override push(reg: Reg): void",
+                "calls": ["nativeWord"],
+                "tests": []
+            },
+            "pop": {
+                "line": 644,
+                "signature": "override pop(reg: Reg): void",
+                "calls": ["nativeWord"],
+                "tests": []
+            },
+            "call": {
+                "line": 655,
+                "signature": "override call(target: string): void",
+                "calls": ["countCall", "returnSlot", "jmp", "label"],
+                "notes": "Push a return slot on X28 then branch.",
+                "tests": [
+                    "tests/arm64-assembler.test.ts:32",
+                    "tests/probes/arm64-cpu-probe.ts:187"
+                ]
+            },
+            "callImport": {
+                "line": 661,
+                "signature": "override callImport(target: string, parameters?: readonly NativeArgumentKind[]): void",
+                "calls": ["nativeImport", "load", "callRegister"],
+                "notes": "Logical call or OS-specific native import bridge.",
+                "tests": ["tests/probes/arm64-cpu-probe.ts:189"]
+            },
+            "incrementMemory": {
+                "line": 831,
+                "signature": "override incrementMemory(mem: Mem): void",
+                "calls": [
+                    "nativeAddress",
+                    "nativeWord",
+                    "nativeMove",
+                    "nativeImmediate",
+                    "flags"
+                ],
+                "tests": ["tests/probes/arm64-cpu-probe.ts:198"]
+            },
+            "callRegister": {
+                "line": 844,
+                "signature": "override callRegister(reg: Reg): void",
+                "calls": ["returnSlot", "jumpRegister", "label"],
+                "tests": []
+            },
+            "jumpRegister": {
+                "line": 849,
+                "signature": "override jumpRegister(reg: Reg): void",
+                "calls": ["nativeWord"],
+                "tests": []
+            },
+            "jmp": {
+                "line": 852,
+                "signature": "override jmp(target: string): void",
+                "calls": ["relocated"],
+                "tests": []
+            },
+            "ret": {
+                "line": 855,
+                "signature": "override ret(): void",
+                "calls": ["nativeWord"],
+                "tests": [
+                    "tests/arm64-assembler.test.ts:33",
+                    "tests/probes/arm64-cpu-probe.ts:216"
+                ]
+            },
+            "movsd": {
+                "line": 915,
+                "signature": "override movsd(dst: Xmm, src: Xmm | Mem): void",
+                "calls": ["vector", "nativeWord", "vectorMemory"],
+                "tests": ["tests/arm64-assembler.test.ts:85"]
+            },
+            "storesd": {
+                "line": 921,
+                "signature": "override storesd(dst: Mem, src: Xmm): void",
+                "calls": ["vectorMemory", "vector"],
+                "tests": ["tests/arm64-assembler.test.ts:90"]
+            },
+            "loadXmm128": {
+                "line": 924,
+                "signature": "override loadXmm128(dst: Xmm, src: Mem): void",
+                "calls": ["vectorMemory", "vector"],
+                "tests": []
+            },
+            "storeXmm128": {
+                "line": 927,
+                "signature": "override storeXmm128(dst: Mem, src: Xmm): void",
+                "calls": ["vectorMemory", "vector"],
+                "tests": []
+            },
+            "addsd": {
+                "line": 940,
+                "signature": "override addsd(dst: Xmm, src: Xmm | Mem): void",
+                "calls": ["fpBinary"],
+                "tests": ["tests/arm64-assembler.test.ts:66"]
+            },
+            "subsd": {
+                "line": 943,
+                "signature": "override subsd(dst: Xmm, src: Xmm | Mem): void",
+                "calls": ["fpBinary"],
+                "tests": []
+            },
+            "mulsd": {
+                "line": 946,
+                "signature": "override mulsd(dst: Xmm, src: Xmm | Mem): void",
+                "calls": ["fpBinary"],
+                "tests": []
+            },
+            "divsd": {
+                "line": 949,
+                "signature": "override divsd(dst: Xmm, src: Xmm | Mem): void",
+                "calls": ["fpBinary"],
+                "tests": []
+            },
+            "sqrtsd": {
+                "line": 952,
+                "signature": "override sqrtsd(dst: Xmm, src: Xmm | Mem): void",
+                "calls": ["nativeWord", "fpOperand", "vector"],
+                "tests": [
+                    "tests/arm64-assembler.test.ts:67",
+                    "tests/probes/arm64-cpu-probe.ts:101"
+                ]
+            },
+            "cvtsd2ss": {
+                "line": 957,
+                "signature": "override cvtsd2ss(dst: Xmm, src: Xmm | Mem): void",
+                "calls": ["nativeWord", "fpOperand", "vector"],
+                "tests": []
+            },
+            "cvtss2sd": {
+                "line": 962,
+                "signature": "override cvtss2sd(dst: Xmm, src: Xmm | Mem): void",
+                "calls": ["nativeWord", "fpOperand", "vector"],
+                "tests": []
+            },
+            "cvtsi2sd": {
+                "line": 967,
+                "signature": "override cvtsi2sd(dst: Xmm, src: Reg): void",
+                "calls": ["nativeWord", "vector"],
+                "tests": [
+                    "tests/arm64-assembler.test.ts:84",
+                    "tests/probes/arm64-cpu-probe.ts:100"
+                ]
+            },
+            "cvtsi2sd32": {
+                "line": 972,
+                "signature": "override cvtsi2sd32(dst: Xmm, src: Reg): void",
+                "calls": ["nativeWord", "vector"],
+                "tests": ["tests/arm64-assembler.test.ts:77"]
+            },
+            "movsxd": {
+                "line": 977,
+                "signature": "override movsxd(dst: Reg, src: Reg): void",
+                "calls": ["nativeWord"],
+                "tests": ["tests/arm64-assembler.test.ts:78"]
+            },
+            "movqToXmm": {
+                "line": 983,
+                "signature": "override movqToXmm(dst: Xmm, src: Reg): void",
+                "calls": ["nativeWord", "vector"],
+                "tests": [
+                    "tests/arm64-assembler.test.ts:64",
+                    "tests/probes/arm64-cpu-probe.ts:105"
+                ]
+            },
+            "vectorEqual16": {
+                "line": 995,
+                "signature": "override vectorEqual16(dst: Xmm, src: Xmm): void",
+                "calls": ["vectorBinary"],
+                "tests": ["tests/simd.test.ts:49"]
+            },
+            "vectorEqual32": {
+                "line": 998,
+                "signature": "override vectorEqual32(dst: Xmm, src: Xmm): void",
+                "calls": ["vectorBinary"],
+                "tests": ["tests/simd.test.ts:58"]
+            },
+            "vectorEqual8": {
+                "line": 1001,
+                "signature": "override vectorEqual8(dst: Xmm, src: Xmm): void",
+                "calls": ["vectorBinary"],
+                "tests": ["tests/simd.test.ts:50"]
+            },
+            "vectorOr": {
+                "line": 1004,
+                "signature": "override vectorOr(dst: Xmm, src: Xmm): void",
+                "calls": ["vectorBinary"],
+                "tests": ["tests/simd.test.ts:51"]
+            },
+            "vectorAnd": {
+                "line": 1007,
+                "signature": "override vectorAnd(dst: Xmm, src: Xmm): void",
+                "calls": ["vectorBinary"],
+                "tests": ["tests/simd.test.ts:52"]
+            },
+            "vectorZero": {
+                "line": 1010,
+                "signature": "override vectorZero(dst: Xmm): void",
+                "calls": ["nativeWord", "vector"],
+                "tests": ["tests/simd.test.ts:53"]
+            },
+            "vectorBroadcast16": {
+                "line": 1013,
+                "signature": "override vectorBroadcast16(dst: Xmm, src: Reg): void",
+                "calls": ["nativeWord", "vector"],
+                "notes": "NEON DUP into eight halfwords.",
+                "tests": ["tests/simd.test.ts:54"]
+            },
+            "vectorMask": {
+                "line": 1019,
+                "signature": "override vectorMask(dst: Reg, src: Xmm): void",
+                "calls": ["nativeWord", "vector"],
+                "notes": "SHRN and FMOV, four bits per byte, all set = 0xffffffffffffffff.",
+                "tests": ["tests/simd.test.ts:55"]
+            },
+            "bitScanForward": {
+                "line": 1028,
+                "signature": "override bitScanForward(dst: Reg, src: Reg): void",
+                "calls": ["nativeWord"],
+                "notes": "RBIT then CLZ.",
+                "tests": ["tests/simd.test.ts:56"]
+            },
+            "bitScanReverse": {
+                "line": 1034,
+                "signature": "override bitScanReverse(dst: Reg, src: Reg): void",
+                "calls": ["nativeWord"],
+                "notes": "CLZ then XOR with 63.",
+                "tests": ["tests/simd.test.ts:57"]
+            },
+            "movqFromXmm": {
+                "line": 1040,
+                "signature": "override movqFromXmm(dst: Reg, src: Xmm): void",
+                "calls": ["nativeWord", "vector"],
+                "tests": ["tests/arm64-assembler.test.ts:68"]
+            },
+            "ucomisd": {
+                "line": 1045,
+                "signature": "override ucomisd(dst: Xmm, src: Xmm | Mem): void",
+                "calls": [
+                    "nativeWord",
+                    "fpOperand",
+                    "vector",
+                    "extract",
+                    "nativeImmediate"
+                ],
+                "tests": ["tests/probes/arm64-cpu-probe.ts:106"]
+            },
+            "cvttsd2si": {
+                "line": 1080,
+                "signature": "override cvttsd2si(dst: Reg, src: Xmm): void",
+                "calls": ["fpToInteger"],
+                "tests": [
+                    "tests/arm64-assembler.test.ts:98",
+                    "tests/probes/arm64-cpu-probe.ts:102"
+                ]
+            },
+            "cvtsd2si": {
+                "line": 1083,
+                "signature": "override cvtsd2si(dst: Reg, src: Xmm): void",
+                "calls": ["fpToInteger"],
+                "tests": ["tests/probes/arm64-cpu-probe.ts:118"]
+            },
+            "mfence": {
+                "line": 1086,
+                "signature": "override mfence(): void",
+                "calls": ["nativeWord"],
+                "notes": "DMB ISH.",
+                "tests": []
+            },
+            "prefetch": {
+                "line": 1090,
+                "signature": "override prefetch(_src: Mem): void",
+                "calls": [],
+                "notes": "No-op hint.",
+                "tests": []
+            },
+            "atomicExchange": {
+                "line": 1183,
+                "signature": "override atomicExchange(dst: Mem, src: Reg, width: 8 | 16 | 32 | 64): void",
+                "calls": ["atomic"],
+                "notes": "Exclusive retry loop with barriers and partial-width result.",
+                "tests": ["tests/probes/arm64-cpu-probe.ts:139"]
+            },
+            "atomicXadd": {
+                "line": 1186,
+                "signature": "override atomicXadd(dst: Mem, src: Reg, width: 8 | 16 | 32 | 64): void",
+                "calls": ["atomic"],
+                "notes": "Exclusive retry loop with barriers and partial-width result.",
+                "tests": ["tests/probes/arm64-cpu-probe.ts:124"]
+            },
+            "atomicCompareExchange": {
+                "line": 1189,
+                "signature": "override atomicCompareExchange(dst: Mem, src: Reg, width: 8 | 16 | 32 | 64): void",
+                "calls": ["atomic"],
+                "notes": "Exclusive retry loop with barriers and partial-width result.",
+                "tests": ["tests/probes/arm64-cpu-probe.ts:130"]
+            },
+            "repMovsb": {
+                "line": 1199,
+                "signature": "override repMovsb(): void",
+                "calls": [
+                    "unique",
+                    "nativeWord",
+                    "nativeConditional",
+                    "label",
+                    "jmp"
+                ],
+                "notes": "Forward vector loop with scalar overlap and tail handling.",
+                "tests": ["tests/probes/arm64-cpu-probe.ts:181"]
+            },
+            "repStosq": {
+                "line": 1226,
+                "signature": "override repStosq(): void",
+                "calls": ["unique", "nativeWord", "nativeConditional", "label"],
+                "notes": "Scalar store loop.",
+                "tests": []
+            }
+        },
+        "inherited": {
+            "unique": "Shared serial generator.",
+            "label": "Shared symbol table.",
+            "rel32": "Unusable. Calls the rejecting emit override.",
+            "tailJump": "Shared countCall then A64 jmp.",
+            "countEvent": "Shared countCall using A64 incrementMemory."
+        },
+        "native": {
+            "nativeWord": {
+                "line": 49,
+                "signature": "nativeWord(value: number): void",
+                "calls": ["super.emit"],
+                "notes": "Raw little-endian A64 word.",
+                "tests": ["tests/probes/arm64-cpu-probe.ts:20"]
+            },
+            "nativeMove": {
+                "line": 86,
+                "signature": "nativeMove(dst: number, src: number): void",
+                "calls": ["nativeWord"],
+                "notes": "Register move via ORR.",
+                "tests": []
+            },
+            "nativeImmediate": {
+                "line": 89,
+                "signature": "nativeImmediate(dst: number, value: number | bigint): void",
+                "calls": ["nativeWord"],
+                "notes": "MOVZ and optional MOVK parts.",
+                "tests": ["tests/probes/arm64-cpu-probe.ts:211"]
+            }
+        }
+    },
+    "exports": {
+        "src/backend/x64/assembler.ts": {
+            "assemblerSerial": {
+                "line": 42,
+                "signature": "export function assemblerSerial(): number",
+                "kind": "helper",
+                "notes": "Read label serial.",
+                "tests": []
+            },
+            "reserveAssemblerSerial": {
+                "line": 45,
+                "signature": "export function reserveAssemblerSerial(next: number): void",
+                "kind": "helper",
+                "notes": "Reserve label serials.",
+                "tests": []
+            },
+            "setCallCounter": {
+                "line": 53,
+                "signature": "export function setCallCounter(hook: ((target: string) => string | undefined) | undefined): void",
+                "kind": "helper",
+                "notes": "Install diagnostic hook.",
+                "tests": ["tests/call-stats-conditional.test.ts:26"]
+            },
+            "setAssemblyListing": {
+                "line": 64,
+                "signature": "export function setAssemblyListing(on: boolean): void",
+                "kind": "helper",
+                "notes": "Enable listing for new instances.",
+                "tests": ["tests/print-asm.test.ts:57"]
+            },
+            "isFloatArgument": {
+                "line": 18,
+                "signature": "export const isFloatArgument = (kind: NativeArgumentKind): boolean",
+                "kind": "helper",
+                "notes": "Classify native arguments.",
+                "tests": []
+            }
+        },
+        "src/backend/x64/encoder.ts": {
+            "regCode": {
+                "line": 57,
+                "signature": "export function regCode(reg: Reg | Xmm): number",
+                "kind": "helper",
+                "notes": "Register index 0..15.",
+                "tests": []
+            },
+            "checkedRel32": {
+                "line": 65,
+                "signature": "export function checkedRel32(n: number): number",
+                "kind": "helper",
+                "notes": "Check signed 32-bit range.",
+                "tests": ["tests/x64.test.ts:21"]
+            },
+            "little": {
+                "line": 70,
+                "signature": "export function little(n: number | bigint, size: number): number[]",
+                "kind": "helper",
+                "notes": "Truncate to the selected little-endian width.",
+                "tests": []
+            },
+            "encodeMovRegImm32": {
+                "line": 76,
+                "signature": "export function encodeMovRegImm32(reg: string, n: number): Uint8Array",
+                "kind": "standalone",
+                "notes": "Low eight 32-bit GPRs only. Truncate immediate.",
+                "forms": { "MOV": ["w:r32 r:i32"] },
+                "listing": "none",
+                "tests": ["tests/x64.test.ts:17"]
+            },
+            "encodeSubRsp": {
+                "line": 82,
+                "signature": "export function encodeSubRsp(n: number): Uint8Array",
+                "kind": "standalone",
+                "notes": "RSP only. Signed i32, shortened to i8 when possible.",
+                "forms": { "SUB": ["rw:r64 r:i8", "rw:r64 r:i32"] },
+                "listing": "none",
+                "tests": ["tests/x64.test.ts:18"]
+            }
+        },
+        "src/backend/x64/listing.ts": {
+            "formatInstruction": {
+                "line": 75,
+                "signature": "export function formatInstruction(name: string, args: readonly unknown[]): string",
+                "kind": "helper",
+                "notes": "Format one logical call. Default uses the method name.",
+                "tests": ["tests/print-asm.test.ts:86"]
+            },
+            "renderListing": {
+                "line": 177,
+                "signature": "export function renderListing(name: string, code: Uint8Array, listing: readonly ListingEntry[]): string",
+                "kind": "helper",
+                "notes": "Group bytes by listed offsets. Labels have no bytes.",
+                "tests": []
+            }
+        },
+        "src/backend/machine/context.ts": {
+            "currentNativeTarget": {
+                "line": 21,
+                "signature": "export function currentNativeTarget(): Target | undefined",
+                "kind": "helper",
+                "notes": "Read active target.",
+                "tests": ["tests/machine-context.test.ts:8"]
+            },
+            "withNativeTarget": {
+                "line": 25,
+                "signature": "export function withNativeTarget<T>(target: Target, body: () => T): T",
+                "kind": "helper",
+                "notes": "Scope selection and restore in finally.",
+                "tests": ["tests/machine-context.test.ts:9"]
+            },
+            "createAssembler": {
+                "line": 36,
+                "signature": "export function createAssembler(name = \"\"): Assembler",
+                "kind": "helper",
+                "notes": "Arm64Assembler for Linux, Darwin and Windows ARM64. Assembler for x64.",
+                "tests": ["tests/machine-context.test.ts:11"]
+            },
+            "machineMath": {
+                "line": 55,
+                "signature": "export function machineMath(): MachineMath",
+                "kind": "helper",
+                "notes": "softwareMath on ARM64, otherwise x87Math.",
+                "tests": []
+            }
+        }
+    },
+    "machineMath": {
+        "kind": "raw",
+        "listing": "db per emit",
+        "addressing": "Stack slots [rsp+disp8] at offsets 0..127. fmulFrom expands to fld and FMULP_ST1.",
+        "raw": {
+            "fld": ["dd 44 24 disp8", "FLD r:m64"],
+            "fstp": ["dd 5c 24 disp8", "FSTP w:m64"],
+            "faddFrom": ["dc 44 24 disp8", "FADD rw:ST0 r:m64"],
+            "fmul": ["dc 4c 24 disp8", "FMUL rw:ST0 r:m64"],
+            "fist32": ["db 54 24 disp8", "FIST w:m32"],
+            "fnstcw": ["d9 7c 24 disp8", "FNSTCW w:m16"],
+            "fldcw": ["d9 6c 24 disp8", "FLDCW r:m16"],
+            "FMULP_ST1": ["de c9", "FMULP rw:STi r:ST0"],
+            "FLDLN2": ["d9 ed", "FLDLN2 ()"],
+            "FLDLG2": ["d9 ec", "FLDLG2 ()"],
+            "FLD1": ["d9 e8", "FLD1 ()"],
+            "FLDL2E": ["d9 ea", "FLDL2E ()"],
+            "FSIN": ["d9 fe", "FSIN ()"],
+            "FCOS": ["d9 ff", "FCOS ()"],
+            "FPTAN": ["d9 f2", "FPTAN ()"],
+            "FPATAN": ["d9 f3", "FPATAN ()"],
+            "FYL2X": ["d9 f1", "FYL2X ()"],
+            "FYL2XP1": ["d9 f9", "FYL2XP1 ()"],
+            "F2XM1": ["d9 f0", "F2XM1 ()"],
+            "FSTP_ST0": ["dd d8", "FSTP w:STi"],
+            "FLD_ST0": ["d9 c0", "FLD r:STi"],
+            "FSUBP_ST2": ["de ea", "FSUBP rw:STi r:ST0"],
+            "FDIVRP_ST1": ["de f1", "FDIVRP rw:STi r:ST0"],
+            "FRNDINT": ["d9 fc", "FRNDINT ()"],
+            "FCHS": ["d9 e0", "FCHS ()"],
+            "FSTP_ST1": ["dd d9", "FSTP w:STi"]
+        },
+        "nonSeed": {
+            "FXCH": "d9 c9",
+            "FSUB": "d8 e1",
+            "FADDP": "de c1",
+            "FSCALE": "d9 fd"
+        },
+        "methods": {
+            "trig": {
+                "line": 19,
+                "signature": "trig(a: Assembler, name: \"sin\" | \"cos\" | \"tan\", argument: number, result: number): void;",
+                "x87Line": 47,
+                "emit": {
+                    "64": ["fld"],
+                    "65": ["FSIN/FCOS/FPTAN"],
+                    "66": ["FSTP_ST0"],
+                    "67": ["fstp"],
+                    "79": ["fnstcw"],
+                    "83": ["fldcw"],
+                    "94": ["fld", "fld", "fld", "FMULP_ST1", "FRNDINT"],
+                    "95": ["fist32"],
+                    "103": ["FLD_ST0", "fmul", "FSUBP_ST2"],
+                    "105": ["FSTP_ST0"],
+                    "113": ["fld"],
+                    "115": ["faddFrom"],
+                    "120": ["FPTAN", "FSTP_ST0"],
+                    "124": ["FLD1", "FDIVRP_ST1", "FCHS"],
+                    "126": ["fstp"],
+                    "133": ["FCOS"],
+                    "136": ["FSIN"],
+                    "138": ["fstp"],
+                    "157": ["fldcw"]
+                },
+                "softwareLine": 59,
+                "arm64Fallback": [
+                    "rt.armMath.sin",
+                    "rt.armMath.cos",
+                    "rt.armMath.tan"
+                ],
+                "behaviorTest": "tests/math.test.ts:139"
+            },
+            "log": {
+                "line": 26,
+                "signature": "log(a: Assembler, name: \"log\" | \"log2\" | \"log10\", argument: number, result: number): void;",
+                "x87Line": 172,
+                "emit": {
+                    "174": ["FLDLN2/FLDLG2/FLD1", "fld", "FYL2X", "fstp"]
+                },
+                "softwareLine": 62,
+                "arm64Fallback": [
+                    "rt.armMath.log",
+                    "rt.armMath.log2",
+                    "rt.armMath.log10"
+                ],
+                "behaviorTest": "tests/math.test.ts:216"
+            },
+            "atan": {
+                "line": 33,
+                "signature": "atan(a: Assembler, argument: number, result: number): void;",
+                "x87Line": 181,
+                "emit": { "182": ["fld", "FLD1", "FPATAN", "fstp"] },
+                "softwareLine": 65,
+                "arm64Fallback": ["rt.armMath.atan"],
+                "behaviorTest": "tests/math.test.ts:287"
+            },
+            "atan2": {
+                "line": 35,
+                "signature": "atan2(a: Assembler, y: number, x: number, result: number): void;",
+                "x87Line": 184,
+                "emit": { "185": ["fld", "fld", "FPATAN", "fstp"] },
+                "softwareLine": 68,
+                "arm64Fallback": ["rt.armMath.atan2"],
+                "behaviorTest": "tests/math.test.ts:287"
+            },
+            "log1pCore": {
+                "line": 37,
+                "signature": "log1pCore(a: Assembler): void;",
+                "x87Line": 187,
+                "emit": {
+                    "197": ["FLDLN2", "fld", "FYL2XP1"],
+                    "200": ["FLDLN2", "FLD1", "faddFrom", "FYL2X"],
+                    "202": ["fstp"]
+                },
+                "softwareLine": 74,
+                "arm64Fallback": ["rt.armMath.log1p"],
+                "behaviorTest": "tests/math.test.ts:326"
+            },
+            "expCore": {
+                "line": 39,
+                "signature": "expCore(a: Assembler): void;",
+                "x87Line": 205,
+                "emit": {
+                    "218": ["FLDL2E", "fld", "FMULP_ST1"],
+                    "220": [
+                        "FLD_ST0",
+                        "FRNDINT",
+                        "FXCH",
+                        "FSUB",
+                        "F2XM1",
+                        "FLD1",
+                        "FADDP",
+                        "FSCALE",
+                        "FSTP_ST1"
+                    ],
+                    "238": ["fstp"]
+                },
+                "softwareLine": 77,
+                "arm64Fallback": ["rt.armMath.exp"],
+                "behaviorTest": "tests/math.test.ts:242"
+            },
+            "expm1Core": {
+                "line": 41,
+                "signature": "expm1Core(a: Assembler): void;",
+                "x87Line": 266,
+                "emit": {
+                    "276": ["FLDL2E", "fld", "FMULP_ST1", "F2XM1", "fstp"]
+                },
+                "softwareLine": 80,
+                "arm64Fallback": ["rt.armMath.expm1"],
+                "behaviorTest": "tests/math.test.ts:268"
+            }
+        },
+        "softwareTest": "tests/arm64-math.test.ts:8"
+    }
+}
