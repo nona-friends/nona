@@ -5,7 +5,7 @@ import {
     type Operation,
 } from "./model.js";
 import { definitions } from "./copies.js";
-import { analyzeLiveness, isLive, liveFloor } from "./liveness.js";
+import { analyzeBlockLiveness, isLive, liveFloor } from "./liveness.js";
 
 /**
  * Number type inference (roadmap item 15, first step): a forward
@@ -58,10 +58,8 @@ function elementSite(
 }
 
 type State = Set<number> | null;
-function intersect(a: State, b: ReadonlySet<number>): Set<number> {
-    if (a === null) return new Set(b);
+function intersect(a: Set<number>, b: ReadonlySet<number>): void {
     for (const slot of a) if (!b.has(slot)) a.delete(slot);
-    return a;
 }
 export function isNumericOperation(
     operation: Operation,
@@ -170,7 +168,7 @@ export function solveForwardMust(
         target: number,
         out: Set<number>,
     ) => ReadonlySet<number>,
-    liveness = analyzeLiveness(fn),
+    liveness = analyzeBlockLiveness(fn),
 ): (Set<number> | null)[] {
     const index = new Map(fn.blocks.map((block, i) => [block.id, i]));
     const floor = liveFloor(fn);
@@ -184,12 +182,17 @@ export function solveForwardMust(
     const entry: State[] = fn.blocks.map((_, i) =>
         i === 0 ? new Set<number>() : null,
     );
+    // Preserve block order, but replay a transfer only when its input changes.
+    // A later block can consume a change in this sweep, even at a join.
+    const pending = new Uint8Array(fn.blocks.length);
+    pending[0] = 1;
     let changed = true;
     while (changed) {
         changed = false;
         fn.blocks.forEach((block, i) => {
-            const start = entry[i];
-            if (start === null) return;
+            if (!pending[i]) return;
+            pending[i] = 0;
+            const start = entry[i]!;
             const state = new Set(start);
             let handlers =
                 block.exceptionTarget === undefined
@@ -210,15 +213,17 @@ export function solveForwardMust(
             const flow = (target: number, out: ReadonlySet<number>) => {
                 const j = index.get(target);
                 if (j === undefined) return;
-                const before = entry[j] === null ? -1 : entry[j]!.size,
-                    next = intersect(
-                        entry[j] === null ? null : new Set(entry[j]!),
-                        liveAt(j, out),
-                    );
-                if (entry[j] === null || next.size !== before) {
-                    entry[j] = next;
-                    changed = true;
+                // Only the first edge needs live-in filtering. The private
+                // entry set can only shrink, and transfers use a copy of it.
+                const known = entry[j];
+                if (known == null) entry[j] = liveAt(j, out);
+                else {
+                    const size = known.size;
+                    intersect(known, out);
+                    if (known.size === size) return;
                 }
+                pending[j] = 1;
+                if (j <= i) changed = true;
             };
             for (const target of terminatorTargets(block.terminator))
                 flow(target, edge ? edge(i, target, state) : state);
@@ -232,7 +237,7 @@ export function solveForwardMust(
 /** The slots that hold a Number at the entry of each block (null: unreachable). */
 export function numberStates(
     fn: FunctionIR,
-    liveness?: ReturnType<typeof analyzeLiveness>,
+    liveness?: ReturnType<typeof analyzeBlockLiveness>,
 ): (Set<number> | null)[] {
     const guards = fn.blocks.map(numberGuard);
     return solveForwardMust(

@@ -4,6 +4,7 @@ import { runOnHost } from "./helpers/host.js";
 import { runOracle } from "./helpers/oracle.js";
 import { compileToIR } from "../src/compiler.js";
 import type { FunctionIR, Operation } from "../src/ir/model.js";
+import { solveForwardMust, stepNumbers } from "../src/ir/numbers.js";
 
 // Number facts (src/ir/numbers.ts; #146 item 15): operators whose result is
 // always a Number (or that throw), and `typeof x === 'number'` guards on
@@ -23,6 +24,50 @@ const binaries = (f: FunctionIR, operator: string) =>
             (op): op is Extract<Operation, { kind: "binary" }> =>
                 op.kind === "binary" && op.operator === operator,
         );
+
+test("782: a weakening back edge revisits only blocks with changed Number inputs", () => {
+    const graph: FunctionIR = {
+        id: "loop",
+        name: "loop",
+        parameterCount: 1,
+        localCount: 1,
+        slotCount: 4,
+        maxArguments: 0,
+        blocks: [
+            {
+                id: 0,
+                operations: [{ kind: "constant", dest: 1, value: 42 }],
+                terminator: { kind: "jump", target: 1 },
+            },
+            {
+                id: 1,
+                operations: [{ kind: "copy", source: 1, dest: 2 }],
+                terminator: { kind: "branch", condition: 0, yes: 2, no: 3 },
+            },
+            {
+                id: 2,
+                operations: [{ kind: "constant", dest: 1, value: "changed" }],
+                terminator: { kind: "jump", target: 1 },
+            },
+            {
+                id: 3,
+                operations: [{ kind: "copy", source: 2, dest: 3 }],
+                terminator: { kind: "return", value: 3 },
+            },
+        ],
+    };
+    const visits = new Map<Operation, number>();
+    const states = solveForwardMust(graph, (op, state) => {
+        visits.set(op, (visits.get(op) ?? 0) + 1);
+        stepNumbers(op, state);
+    });
+    assert.deepEqual(states[1], new Set(), "the header loses the Number");
+    assert.deepEqual(states[3], new Set(), "the exit loses the copy");
+    assert.deepEqual(
+        graph.blocks.map((block) => visits.get(block.operations[0]!)),
+        [1, 2, 1, 2],
+    );
+});
 
 test("Number results and typeof guards keep JavaScript semantics", () =>
     agree(String.raw`

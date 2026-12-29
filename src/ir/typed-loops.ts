@@ -19,7 +19,7 @@ import {
 import { definitions } from "./copies.js";
 import { numberStates } from "./numbers.js";
 import {
-    analyzeLiveness,
+    analyzeBlockLiveness,
     isLive,
     liveFloor,
     operationUses,
@@ -130,27 +130,37 @@ export function naturalLoops(
 ): { header: number; blocks: Set<number> }[] {
     // Reverse post-order from the entry, then the iterative dominator sets of
     // Cooper, Harvey and Kennedy.
+    // Only an edge to an unfinished ancestor can close a DFS cycle. Keep
+    // the original successor order for the later dominance and loop walks.
     const order: number[] = [],
-        seen = new Set<number>(),
-        stack: { id: number; next: number[] }[] = [];
+        edges = new Map<number, number[] | null>(),
+        stack: { id: number; targets: number[]; remaining: number }[] = [];
+    let cyclic = false;
     const push = (id: number) => {
-        seen.add(id);
-        stack.push({ id, next: successors(byId.get(id)!) });
+        const targets = successors(byId.get(id)!);
+        edges.set(id, null);
+        stack.push({ id, targets, remaining: targets.length });
     };
     push(fn.blocks[0]!.id);
     while (stack.length) {
         const top = stack[stack.length - 1]!;
-        const next = top.next.pop();
-        if (next === undefined) {
+        if (!top.remaining) {
             order.push(top.id);
+            edges.set(top.id, top.targets);
             stack.pop();
-        } else if (!seen.has(next) && byId.has(next)) push(next);
+            continue;
+        }
+        const next = top.targets[--top.remaining]!,
+            seen = edges.get(next);
+        if (seen === null) cyclic = true;
+        else if (seen === undefined && byId.has(next)) push(next);
     }
+    if (!cyclic) return [];
     order.reverse();
     const rank = new Map(order.map((id, i) => [id, i]));
     const predecessors = new Map<number, number[]>();
     for (const id of order)
-        for (const s of successors(byId.get(id)!))
+        for (const s of edges.get(id)!)
             if (rank.has(s)) {
                 if (!predecessors.has(s)) predecessors.set(s, []);
                 predecessors.get(s)!.push(id);
@@ -186,8 +196,14 @@ export function naturalLoops(
     };
     const loops = new Map<number, Set<number>>();
     for (const id of order)
-        for (const h of successors(byId.get(id)!)) {
-            if (!rank.has(h) || !dominates(h, id)) continue;
+        for (const h of edges.get(id)!) {
+            const target = rank.get(h);
+            if (
+                target === undefined ||
+                target > rank.get(id)! ||
+                !dominates(h, id)
+            )
+                continue;
             const blocks = loops.get(h) ?? new Set([h]);
             loops.set(h, blocks);
             const work = [id];
@@ -201,6 +217,28 @@ export function naturalLoops(
     return [...loops]
         .map(([header, blocks]) => ({ header, blocks }))
         .sort((x, y) => x.blocks.size - y.blocks.size);
+}
+
+/** Scoped to one optimization. Versioning and representation selection
+ * can share discovery only on the very same immutable IR snapshot. */
+export class LoopAnalysis {
+    private snapshot?: FunctionIR;
+    private blocks?: ReadonlyMap<number, BlockIR>;
+    private loops?: ReturnType<typeof naturalLoops>;
+
+    byId(fn: FunctionIR) {
+        if (this.snapshot !== fn) {
+            this.snapshot = fn;
+            this.blocks = new Map(fn.blocks.map((b) => [b.id, b]));
+            this.loops = undefined;
+        }
+        return this.blocks!;
+    }
+
+    find(fn: FunctionIR) {
+        const byId = this.byId(fn);
+        return (this.loops ??= naturalLoops(fn, byId));
+    }
 }
 
 /** A value the loop does not change: a slot it never writes, or a script binding it never stores. */
@@ -353,7 +391,7 @@ function analyzeLoop(
     byId: ReadonlyMap<number, BlockIR>,
     header: number,
     blocks: Set<number>,
-    liveness: () => ReturnType<typeof analyzeLiveness>,
+    liveness: () => ReturnType<typeof analyzeBlockLiveness>,
 ): Plan | undefined {
     if (header === fn.blocks[0]!.id || blocks.size > maxLoopBlocks)
         return undefined;
@@ -1041,7 +1079,10 @@ function version(
 }
 
 /** Versions the qualifying typed array loops of fn (see above). */
-export function versionTypedLoops(fn: FunctionIR): FunctionIR {
+export function versionTypedLoops(
+    fn: FunctionIR,
+    analysis = new LoopAnalysis(),
+): FunctionIR {
     // Prelude code works on ordinary arrays (as in element-sites.ts).
     if (
         fn.id.startsWith("js.regexpVm.") ||
@@ -1059,7 +1100,7 @@ export function versionTypedLoops(fn: FunctionIR): FunctionIR {
     )
         return fn;
     const guarded = new Set<number>();
-    const byId = new Map(fn.blocks.map((b) => [b.id, b]));
+    const byId = analysis.byId(fn);
     // Inlining runs optimization again. Existing guard successors identify
     // both versions: neither may acquire another guarded copy on that run.
     // Count the existing guards toward the per-function duplication budget.
@@ -1093,8 +1134,8 @@ export function versionTypedLoops(fn: FunctionIR): FunctionIR {
     // enclosing loop would contain the inner guard call and be ineligible.
     // Versioning redirects incoming edges but preserves the other regions'
     // operations and live slots. Never use a clone's facts for a later loop.
-    let computed: ReturnType<typeof analyzeLiveness> | undefined;
-    const liveness = () => (computed ??= analyzeLiveness(fn));
+    let computed: ReturnType<typeof analyzeBlockLiveness> | undefined;
+    const liveness = () => (computed ??= analyzeBlockLiveness(fn));
     let numbers: Map<number, Set<number> | null> | undefined;
     const knownNumber = (header: number, slot: number) => {
         if (!numbers) {
@@ -1106,7 +1147,7 @@ export function versionTypedLoops(fn: FunctionIR): FunctionIR {
         return numbers.get(header)?.has(slot) ?? false;
     };
     let result = fn;
-    for (const { header, blocks } of naturalLoops(fn, byId)) {
+    for (const { header, blocks } of analysis.find(fn)) {
         if ([...blocks].some((id) => guarded.has(id))) continue;
         const plan = analyzeLoop(fn, byId, header, blocks, liveness);
         if (!plan) continue;

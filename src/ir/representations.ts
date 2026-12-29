@@ -30,7 +30,7 @@ import {
     matchStep,
     testedEntries,
 } from "./loop-analysis.js";
-import { naturalLoops } from "./typed-loops.js";
+import { LoopAnalysis } from "./typed-loops.js";
 
 /**
  * Representation facts for the code generator (#424, roadmap item 15). The
@@ -308,7 +308,10 @@ function within(value: number, l: { max: number } | { min: number }): boolean {
 }
 
 /** Annotates fn with integer ranges and loop representation facts (see above). */
-export function annotateRepresentations(input: FunctionIR): FunctionIR {
+export function annotateRepresentations(
+    input: FunctionIR,
+    analysis = new LoopAnalysis(),
+): FunctionIR {
     const fn = strip(input);
     if (fn.blocks.length > maxBlocks) return fn;
     const hasBits = fn.blocks.some((block) =>
@@ -319,13 +322,15 @@ export function annotateRepresentations(input: FunctionIR): FunctionIR {
                 (op.kind === "unary" && op.operator === "~"),
         ),
     );
-    const byId = new Map(fn.blocks.map((b) => [b.id, b]));
     const mapped = fn.blocks.some((block) =>
         block.operations.some((op) => op.kind === "newArguments"),
     );
-    const loops = mapped ? [] : naturalLoops(fn, byId).slice(0, maxLoops);
+    const loops = mapped ? [] : analysis.find(fn).slice(0, maxLoops);
     if (!loops.length && !hasBits) return fn;
-    const numbers = numberStates(fn);
+    // All induction trials and escape checks see the same final CFG. Only
+    // loops need the per-operation snapshots (for suspension escapes).
+    const liveness = loops.length ? analyzeLiveness(fn) : undefined;
+    const numbers = numberStates(fn, liveness);
     // Operations whose result is an int32 (or uint32) whatever the loops do.
     const int32Results = new Set<Operation>(),
         uint32Results = new Set<Operation>(),
@@ -349,16 +354,26 @@ export function annotateRepresentations(input: FunctionIR): FunctionIR {
             )
                 int32Results.add(op);
             if (
-                (op.kind === "constant" && typeof op.value === "number") ||
-                producesNumber(op, state)
+                liveness &&
+                ((op.kind === "constant" && typeof op.value === "number") ||
+                    producesNumber(op, state))
             )
                 numberResults.add(op);
             stepNumbers(op, state);
         }
     });
 
+    // Bitwise marks depend on Number facts alone. No induction or loop
+    // range consumer remains when the graph has no eligible loops.
+    if (!liveness)
+        return {
+            ...fn,
+            blocks: markRanges(fn, int32Results, uint32Results),
+        };
+
     // Int32 induction variables.
-    const allDefs = new Map<number, Operation[]>(),
+    const byId = analysis.byId(fn),
+        allDefs = new Map<number, Operation[]>(),
         handlerTargets = new Set<number>();
     for (const block of fn.blocks) {
         if (block.exceptionTarget !== undefined)
@@ -448,7 +463,7 @@ export function annotateRepresentations(input: FunctionIR): FunctionIR {
         assumedSteps = new Set(
             [...assumed].flatMap((c) => c.steps.map((s) => s.op)),
         );
-        int32 = solveForwardMust(fn, stepInt32);
+        int32 = solveForwardMust(fn, stepInt32, undefined, liveness);
         verdicts = new Map(candidates.map((c) => [c, verdict(c)]));
         const kept = new Set(
             [...assumed].filter((c) => verdicts.get(c) === "int32"),
@@ -460,30 +475,6 @@ export function annotateRepresentations(input: FunctionIR): FunctionIR {
     for (const c of candidates)
         if (verdicts.get(c) === "int32" && !assumed.has(c))
             verdicts.set(c, "check");
-    const int32Steps = assumedSteps;
-
-    // Marks.
-    const marked = fn.blocks.map((block) => {
-        if (
-            !block.operations.some(
-                (op) =>
-                    int32Results.has(op) ||
-                    uint32Results.has(op) ||
-                    int32Steps.has(op),
-            )
-        )
-            return block;
-        return {
-            ...block,
-            operations: block.operations.map((op) =>
-                int32Results.has(op) || int32Steps.has(op)
-                    ? ({ ...op, int32: true } as Operation)
-                    : uint32Results.has(op)
-                      ? ({ ...op, uint32: true } as Operation)
-                      : op,
-            ),
-        };
-    });
 
     // Unboxed slots per loop.
     const representations: LoopRepresentationIR[] = [];
@@ -498,69 +489,90 @@ export function annotateRepresentations(input: FunctionIR): FunctionIR {
         )
             guardedHeaders.add(t.yes);
     }
-    if (loops.length) {
-        const liveness = analyzeLiveness(fn),
-            floor = liveFloor(fn);
-        for (const { header, blocks: members } of loops) {
-            const h = index.get(header)!,
-                atHeader = numbers[h];
-            if (!atHeader) continue;
-            const loopBlocks = fn.blocks.filter((b) => members.has(b.id));
-            loopBlocks.sort(
-                (x, y) => Number(y.id === header) - Number(x.id === header),
-            );
-            const induction: InductionVariableIR[] = [];
-            for (const c of candidates) {
-                if (c.header !== header) continue;
-                const v = verdicts.get(c);
-                if (v === "no" || v === undefined) continue;
-                induction.push({
-                    slot: c.slot,
-                    operator: c.operator,
-                    bound: c.bound,
-                    ...(c.boundValue !== undefined
-                        ? { boundValue: c.boundValue }
-                        : {}),
-                    step: c.step,
-                    int32: v === "int32",
-                    ...(v === "check" ? { entryCheck: limit(c) } : {}),
-                });
-            }
-            const facts = unboxedSlots(
-                loopBlocks,
-                members,
-                liveness,
-                floor,
-                atHeader,
-                numberResults,
-            );
-            for (const u of facts.unboxed)
-                if (induction.some((x) => x.int32 && x.slot === u.slot))
-                    u.int32 = true;
-            if (!induction.length && !facts.unboxed.length) continue;
-            const views = integerRanges(
-                loopBlocks,
-                facts.unboxed,
-                int32[h]!,
-                int32Results,
-                uint32Results,
-                guardedHeaders.has(header),
-            );
-            representations.push({
-                ...(views.length ? { integerViews: views } : {}),
-                header,
-                blocks: loopBlocks.map((b) => b.id),
-                induction,
-                unboxed: facts.unboxed,
-                escapes: facts.escapes,
+    const floor = liveFloor(fn);
+    for (const { header, blocks: members } of loops) {
+        const h = index.get(header)!,
+            atHeader = numbers[h];
+        if (!atHeader) continue;
+        const loopBlocks = fn.blocks.filter((b) => members.has(b.id));
+        loopBlocks.sort(
+            (x, y) => Number(y.id === header) - Number(x.id === header),
+        );
+        const induction: InductionVariableIR[] = [];
+        for (const c of candidates) {
+            if (c.header !== header) continue;
+            const v = verdicts.get(c);
+            if (v === "no" || v === undefined) continue;
+            induction.push({
+                slot: c.slot,
+                operator: c.operator,
+                bound: c.bound,
+                ...(c.boundValue !== undefined
+                    ? { boundValue: c.boundValue }
+                    : {}),
+                step: c.step,
+                int32: v === "int32",
+                ...(v === "check" ? { entryCheck: limit(c) } : {}),
             });
         }
+        const facts = unboxedSlots(
+            loopBlocks,
+            members,
+            liveness,
+            floor,
+            atHeader,
+            numberResults,
+        );
+        for (const u of facts.unboxed)
+            if (induction.some((x) => x.int32 && x.slot === u.slot))
+                u.int32 = true;
+        if (!induction.length && !facts.unboxed.length) continue;
+        const views = integerRanges(
+            loopBlocks,
+            facts.unboxed,
+            int32[h]!,
+            int32Results,
+            uint32Results,
+            guardedHeaders.has(header),
+        );
+        representations.push({
+            ...(views.length ? { integerViews: views } : {}),
+            header,
+            blocks: loopBlocks.map((b) => b.id),
+            induction,
+            unboxed: facts.unboxed,
+            escapes: facts.escapes,
+        });
     }
     return {
         ...fn,
         ...(representations.length ? { representations } : {}),
-        blocks: marked,
+        blocks: markRanges(fn, int32Results, uint32Results, assumedSteps),
     };
+}
+
+function markRanges(
+    fn: FunctionIR,
+    int32Results: ReadonlySet<Operation>,
+    uint32Results: ReadonlySet<Operation>,
+    int32Steps?: ReadonlySet<Operation>,
+): BlockIR[] {
+    const signed = (op: Operation) =>
+        int32Results.has(op) || int32Steps?.has(op);
+    return fn.blocks.map((block) => {
+        if (!block.operations.some((op) => signed(op) || uint32Results.has(op)))
+            return block;
+        return {
+            ...block,
+            operations: block.operations.map((op) =>
+                signed(op)
+                    ? ({ ...op, int32: true } as Operation)
+                    : uint32Results.has(op)
+                      ? ({ ...op, uint32: true } as Operation)
+                      : op,
+            ),
+        };
+    });
 }
 
 /** Propagate only closed, exact intervals. A loop-carried bitwise result

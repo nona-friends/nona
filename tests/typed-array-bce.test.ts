@@ -2,7 +2,12 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { compile, compileToIR } from "../src/compiler.js";
 import { readFileSync } from "node:fs";
-import { naturalLoops, versionTypedLoops } from "../src/ir/typed-loops.js";
+import {
+    LoopAnalysis,
+    naturalLoops,
+    versionTypedLoops,
+} from "../src/ir/typed-loops.js";
+import { annotateRepresentations } from "../src/ir/representations.js";
 import { runTypedBoundsFixture } from "./helpers/typed-loop-bounds.js";
 import { runOnHost } from "./helpers/host.js";
 import { runOracle } from "./helpers/oracle.js";
@@ -194,6 +199,40 @@ function versioned(source: string): number {
                         count++;
     return count;
 }
+
+test("782: share loop discovery on rejection and rediscover both loops after versioning", () => {
+    const lower = (body: string) =>
+        compileToIR(
+            `function f(a,g){for(let i=0;i<4;i++){${body}}}`,
+            undefined,
+            undefined,
+            undefined,
+            { stage: "coalesced" },
+        ).functions.find((f) => f.name === "f")!;
+    const analysis = new LoopAnalysis();
+    const generic = lower("g(a[i])");
+    assert.equal(versionTypedLoops(generic, analysis), generic);
+    const rejected = analysis.find(generic);
+    assert.equal(rejected.length, 1);
+    assert.deepEqual(
+        annotateRepresentations(generic, analysis),
+        annotateRepresentations(generic),
+    );
+    assert.equal(analysis.find(generic), rejected);
+
+    const input = lower("a[i]=a[i]+1");
+    const original = analysis.find(input);
+    assert.equal(original.length, 1);
+    const versioned = versionTypedLoops(input, analysis);
+    assert.notEqual(versioned, input);
+    assert.equal(versioned.id, input.id);
+    assert.deepEqual(
+        annotateRepresentations(versioned, analysis),
+        annotateRepresentations(versioned),
+    );
+    assert.equal(analysis.find(versioned).length, 2);
+    assert.equal(original.length, 1);
+});
 
 test("which loops are versioned", () => {
     const loop = (body: string, head = "let i = 0; i < a.length; i++") =>

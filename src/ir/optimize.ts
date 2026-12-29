@@ -6,7 +6,7 @@ import { coalesceMoves, propagateCopies } from "./copies.js";
 import { foldConstants } from "./constants.js";
 import { simplifyControlFlow } from "./control-flow.js";
 import { replaceScalars } from "./scalar-replacement.js";
-import { versionTypedLoops } from "./typed-loops.js";
+import { LoopAnalysis, versionTypedLoops } from "./typed-loops.js";
 import {
     convertNumberBranches,
     forwardStoreSnapshots,
@@ -57,11 +57,12 @@ export function optimizeFunction(
     if (stage === "coalesced") return numeric;
     // Structural matching consumes the coalesced bindings. Recompute range,
     // escape and induction facts only once the guard and both CFGs exist.
-    const versioned = versionTypedLoops(forwardStoreSnapshots(numeric));
+    const loops = new LoopAnalysis();
+    const versioned = versionTypedLoops(forwardStoreSnapshots(numeric), loops);
     // Only the guarded copy can infer Numbers from element reads.
     const refined =
         versioned === numeric
             ? numeric
             : coalesceMoves(markNumericOperations(versioned));
-    return annotateRepresentations(convertNumberBranches(refined));
+    return annotateRepresentations(convertNumberBranches(refined), loops);
 }

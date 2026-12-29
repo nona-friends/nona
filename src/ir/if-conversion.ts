@@ -5,11 +5,12 @@ import {
     type Operation,
 } from "./model.js";
 import { definitions } from "./copies.js";
-import { analyzeLiveness, isLive, liveFloor } from "./liveness.js";
+import { analyzeBlockLiveness, isLive, liveFloor } from "./liveness.js";
 import { numberStates, stepNumbers } from "./numbers.js";
 
 /** Only single-entry arms with the same continuation and exception context. */
 function diamonds(fn: FunctionIR) {
+    if (!fn.blocks.some((b) => b.terminator.kind === "branch")) return [];
     const byId = new Map(fn.blocks.map((b) => [b.id, b]));
     const incoming = new Map<number, number>();
     const edge = (id: number) => incoming.set(id, (incoming.get(id) ?? 0) + 1);
@@ -102,42 +103,38 @@ export function forwardStoreSnapshots(fn: FunctionIR): FunctionIR {
 /** Speculate only silent Number computations. Fresh slots keep the two
  * evaluations independent even when both arms assign the same local. */
 export function convertNumberBranches(fn: FunctionIR): FunctionIR {
-    const candidates = diamonds(fn).filter(({ head }) => {
+    const comparison = (head: BlockIR) => {
+        const t = head.terminator;
+        if (t.kind !== "branch") return;
         const op = head.operations.at(-1);
-        return op?.kind === "binary" && op.numeric;
-    });
-    if (!candidates.length) return fn;
-    const numbers = numberStates(fn),
-        live = analyzeLiveness(fn),
-        floor = liveFloor(fn);
+        if (
+            op?.kind !== "binary" ||
+            !op.numeric ||
+            t.condition !== op.dest ||
+            op.dest < fn.localCount
+        )
+            return;
+        const { operator } = op;
+        if (
+            operator === "<" ||
+            operator === "<=" ||
+            operator === ">" ||
+            operator === ">="
+        )
+            return { op, operator } as const;
+    };
+    if (!fn.blocks.some(comparison)) return fn;
+    const floor = liveFloor(fn);
+    let liveness: ReturnType<typeof analyzeBlockLiveness> | undefined;
+    let numbers: ReturnType<typeof numberStates> | undefined;
     const remove = new Set<number>(),
         replacements = new Map<number, BlockIR>();
     let slotCount = fn.slotCount;
-    for (const { index, head, yes, no, join } of candidates) {
-        const cmp = head.operations.at(-1)!,
-            t = head.terminator,
-            entry = numbers[index];
-        if (
-            !entry ||
-            t.kind !== "branch" ||
-            cmp.kind !== "binary" ||
-            t.condition !== cmp.dest ||
-            isLive(live.get(head.id)!.liveOut, cmp.dest, floor) ||
-            cmp.dest < fn.localCount
-        )
+    for (const { index, head, yes, no, join } of diamonds(fn)) {
+        const test = comparison(head);
+        if (!test || yes.operations.length > 8 || no.operations.length > 8)
             continue;
-        const operator = cmp.operator;
-        if (
-            operator !== "<" &&
-            operator !== "<=" &&
-            operator !== ">" &&
-            operator !== ">="
-        )
-            continue;
-        const prefix = head.operations.slice(0, -1);
-        const state = new Set(entry);
-        for (const op of prefix) stepNumbers(op, state);
-        if (!state.has(cmp.left) || !state.has(cmp.right)) continue;
+        const { op: cmp, operator } = test;
         const a = yes.operations.at(-1),
             b = no.operations.at(-1);
         if (!a || !b) continue;
@@ -160,8 +157,17 @@ export function convertNumberBranches(fn: FunctionIR): FunctionIR {
         } else if ("dest" in a && "dest" in b && a.dest === b.dest)
             dest = a.dest;
         else continue;
+        // Only a matching pair of arms needs whole-function data flow.
+        const live = (liveness ??= analyzeBlockLiveness(fn));
+        if (isLive(live.get(head.id)!.liveOut, cmp.dest, floor)) continue;
+        numbers ??= numberStates(fn, live);
+        const entry = numbers[index];
+        if (!entry) continue;
+        const prefix = head.operations.slice(0, -1);
+        const state = new Set(entry);
+        for (const op of prefix) stepNumbers(op, state);
+        if (!state.has(cmp.left) || !state.has(cmp.right)) continue;
         const arm = (block: BlockIR) => {
-            if (block.operations.length > 8) return;
             const renamed = new Map<number, number>();
             const read = (slot: number) =>
                 renamed.get(slot) ?? (state.has(slot) ? slot : undefined);
