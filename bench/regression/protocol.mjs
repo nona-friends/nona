@@ -37,7 +37,7 @@ export const profiles = Object.freeze({
         scale: "1",
         controlIterations: 1000000,
         timeoutSeconds: 180,
-        budgetSeconds: 5400,
+        budgetSeconds: 7200,
         native: true,
     }),
 });
@@ -60,7 +60,10 @@ export function validateProfile(profile) {
                 profile[key] > 20,
         ) ||
         !(profile.timeoutSeconds > 0 && profile.timeoutSeconds <= 180) ||
-        !(profile.budgetSeconds > 0 && profile.budgetSeconds <= 5400)
+        !(
+            profile.budgetSeconds > 0 &&
+            profile.budgetSeconds <= profiles.full.budgetSeconds
+        )
     )
         throw new Error("Invalid bounded measurement profile");
 }

@@ -812,6 +812,24 @@ test("full profile bootstraps both exact native CLIs and measures native compila
     );
 });
 
+test("full profile completes the HTTP tail after 90 minutes", async (t) => {
+    const { runSuite } = await load("run.mjs");
+    const { config, dependencies } = fakeSuite(t);
+    config.profile = "full";
+    let timedByteAttempts = 0;
+    dependencies.now = () => (timedByteAttempts < 6 ? 0 : 90 * 60 * 1000);
+    const measureHttp = dependencies.measureHttp;
+    dependencies.measureHttp = async (attempt: any) => {
+        if (attempt.kind === "http-timing" && attempt.workload === "http-bytes")
+            timedByteAttempts++;
+        return measureHttp(attempt);
+    };
+    const result = await runSuite(config, dependencies);
+    assert.deepEqual(result.failures, []);
+    assert.equal(result.complete, true);
+    assert.equal(timedByteAttempts, 18);
+});
+
 test("checksum, cleanup and provenance failures cannot become successful comparisons", async (t) => {
     const { runSuite } = await load("run.mjs");
     for (const failure of ["checksum", "cleanup", "provenance"]) {

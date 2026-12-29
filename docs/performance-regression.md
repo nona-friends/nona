@@ -18,11 +18,11 @@ used. Permissions are `contents: read`; reports use Actions summaries and
 artifacts without posting PR comments. Dependency caches are neither restored
 nor shared between checkouts.
 
-| Event                                                              | Compared revisions                                                              | Profile and limit                                                                                |
-| ------------------------------------------------------------------ | ------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
-| Ready, non-draft PR opened, synchronized, reopened or marked ready | Event's exact base SHA and head SHA, without measuring the synthetic merge      | `pr`: 15-minute measurement budget, 17-minute step, 55-minute job                                |
-| Weekly Monday 04:23 UTC schedule                                   | Scheduled default-branch commit's first parent versus that commit               | `full`: 90-minute comparison plus 90-minute calibration budgets, 92-minute steps, 240-minute job |
-| Manual dispatch                                                    | Required `base_sha` and `candidate_sha`, each a full lowercase 40-character SHA | Same comprehensive `full` profile and limits as schedule                                         |
+| Event                                                              | Compared revisions                                                              | Profile and limit                                                                                   |
+| ------------------------------------------------------------------ | ------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
+| Ready, non-draft PR opened, synchronized, reopened or marked ready | Event's exact base SHA and head SHA, without measuring the synthetic merge      | `pr`: 15-minute measurement budget, 17-minute step, 55-minute job                                   |
+| Weekly Monday 04:23 UTC schedule                                   | Scheduled default-branch commit's first parent versus that commit               | `full`: 120-minute comparison plus 120-minute calibration budgets, 122-minute steps, 300-minute job |
+| Manual dispatch                                                    | Required `base_sha` and `candidate_sha`, each a full lowercase 40-character SHA | Same comprehensive `full` profile and limits as schedule                                            |
 
 Before manual dispatch is available on the default branch, the same-repository
 draft from `nona/issue-741` runs both profiles in sequence. Each job uses the
@@ -215,7 +215,7 @@ reused output directories are rejected.
 | Monomorphic loop iterations                 | 20,000      | 1,000,000                |
 | Ordinary attempt timeout                    | 60 seconds  | 180 seconds              |
 | Native CLI bootstrap timeout                | Not run     | 900 seconds per revision |
-| Overall measurement budget                  | 900 seconds | 5,400 seconds            |
+| Overall measurement budget                  | 900 seconds | 7,200 seconds            |
 
 Timeouts are capped by the remaining overall budget. Cleanup has its own bounded
 grace period. All attempts are sequential. Adjacent revision pairs reverse order
@@ -431,7 +431,7 @@ revision order; fresh-process and HTTP measurements retain nine pairs. Each
 repeated-process sample starts a separate process with its own excluded inner
 warm-ups. RSS attempts remain separate from final timings. These full-profile
 counts permit findings when all confidence and health guards pass; the overall
-5,400-second budget still applies, and exhausted budgets remain failures.
+7,200-second budget still applies, and exhausted budgets remain failures.
 The deterministic plan-to-comparator test in
 [`tests/performance-regression-comparison.test.ts`](../tests/performance-regression-comparison.test.ts)
 checks doubled, halved and unchanged metrics across both compiler drivers and
