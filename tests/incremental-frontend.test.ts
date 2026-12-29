@@ -170,6 +170,35 @@ test("fresh compiler processes reuse persisted syntax, requests and resolutions"
         assert.deepEqual(warm.image, cold.image);
     }));
 
+test("condition changes reuse direct paths but reselect package imports and self-references", () =>
+    fixture((root, cache) => {
+        writeFileSync(
+            join(root, "package.json"),
+            JSON.stringify({
+                name: "app",
+                exports: { debug: "./b.mjs", default: "./a.mjs" },
+                imports: { "#mode": { debug: "./a.mjs", default: "./b.mjs" } },
+            }),
+        );
+        writeFileSync(join(root, "a.mjs"), "export default 1;");
+        writeFileSync(join(root, "b.mjs"), "export default 2;");
+        const file = join(root, "entry.mjs");
+        const source = `import a from "./a.mjs"; import b from "./b.mjs";
+            import external from "app"; import internal from "#mode";
+            console.log(a, b, external, internal);`;
+        const cold = image(source, file, cache);
+        const before = cache.store.statistics().resolution;
+        const changed = image(source, file, cache, ["debug"]);
+        const after = cache.store.statistics().resolution;
+        assert.equal(after.hits - before.hits, 2);
+        assert.equal(after.misses - before.misses, 2);
+        assert.notDeepEqual(changed.image, cold.image);
+        assert.deepEqual(
+            changed.image,
+            image(source, file, undefined, ["debug"]).image,
+        );
+    }));
+
 test("condition and package edits preserve raw parsing while refreshing graph edges", () =>
     fixture((root, cache) => {
         const pkg = join(root, "node_modules", "pkg");
@@ -855,17 +884,38 @@ test("resolution receipts validate absence, directory metadata, removal and real
                 "/app/main.mjs",
                 kind,
             );
-        assert.equal(request(), "/app/dep.json");
-        assert.equal(request(), "/app/dep.json");
+        const debugRequest = () => request("./dep", "import", ["debug"]);
+        const initial = new NodeResolver(fs, [], cache);
+        const debug = new NodeResolver(fs, ["debug"], cache);
+        for (const resolver of [initial, debug])
+            assert.equal(
+                resolver.resolve("./dep", "/app/main.mjs", "import"),
+                "/app/dep.json",
+            );
+        assert.equal(cache.store.statistics().resolution.hits, 1);
+        // Sharing a lookup must not substitute the previous build's evidence.
+        assert.deepEqual(debug.receipts[0]!.conditions, [
+            "debug",
+            ...initial.receipts[0]!.conditions,
+        ]);
+        assert.notEqual(
+            debug.receipts[0]!.identity,
+            initial.receipts[0]!.identity,
+        );
         files.set("/app/dep.js", "export default 1;");
         assert.equal(request(), "/app/dep.js", "new higher-priority extension");
         files.delete("/app/dep.js");
         assert.equal(request(), "/app/dep.json");
         real = "/store/moved.json";
-        assert.equal(request(), real, "symlink target changed");
+        assert.equal(debugRequest(), real, "symlink target changed");
         files.delete("/app/dep.json");
         assert.equal(request(), undefined);
-        assert.equal(request(), undefined);
+        const negative = cache.store.statistics().resolution;
+        assert.equal(debugRequest(), undefined);
+        assert.equal(
+            cache.store.statistics().resolution.hits,
+            negative.hits + 1,
+        );
         files.set("/app/dep/package.json", '{"main":"index.cjs"}');
         files.set("/app/dep/index.cjs", "module.exports=1;");
         assert.equal(
@@ -875,7 +925,12 @@ test("resolution receipts validate absence, directory metadata, removal and real
         );
         files.set("/app/dep/package.json", '{"main":"other.cjs"}');
         files.set("/app/dep/other.cjs", "module.exports=2;");
-        assert.equal(request(), "/app/dep/other.cjs");
+        const beforeEdit = cache.store.statistics().resolution;
+        assert.equal(debugRequest(), "/app/dep/other.cjs");
+        assert.equal(
+            cache.store.statistics().resolution.reasons["resolution-changed"],
+            (beforeEdit.reasons["resolution-changed"] ?? 0) + 1,
+        );
         files.set(
             "/app/node_modules/pkg/package.json",
             JSON.stringify({

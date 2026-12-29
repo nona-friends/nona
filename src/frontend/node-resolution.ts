@@ -251,26 +251,35 @@ export class NodeResolver {
         referrer: string,
         kind: ResolutionKind,
     ): string | undefined {
+        const directPath =
+            specifier.startsWith("./") ||
+            specifier.startsWith("../") ||
+            specifier === "." ||
+            specifier === ".." ||
+            specifier.startsWith("/");
         if (this.cache?.store.enabled === false && this.fs.cacheIdentity)
             this.cache.store.bypass?.("resolution", "disabled");
         else if (this.cache && this.fs.cacheIdentity) {
+            const inputs = {
+                requester: referrer,
+                specifier,
+                conditions: this.conditions(kind),
+                flags: { kind, host: this.fs.cacheIdentity },
+            };
             const request = {
                 stage: "resolution" as const,
                 compiler: this.cache.compiler,
-                inputs: {
-                    requester: referrer,
-                    specifier,
-                    conditions: this.conditions(kind),
-                    flags: { kind, host: this.fs.cacheIdentity },
-                },
+                // Direct paths probe files, main and index without consulting
+                // exports or imports. Only the storage key omits conditions.
+                inputs: directPath ? { ...inputs, conditions: [] } : inputs,
                 dependencies: { version: 1 as const, entries: [] },
             };
             type Probe = ResolutionProbe;
             type Receipt = { result: string | undefined; probes: Probe[] };
             const remember = (receipt: Receipt): string | undefined => {
-                const key = JSON.stringify(request.inputs);
+                const key = JSON.stringify(inputs);
                 const evidence = {
-                    ...request.inputs,
+                    ...inputs,
                     result: receipt.result,
                     probes: receipt.probes,
                 };
@@ -278,7 +287,7 @@ export class NodeResolver {
                     requester: referrer,
                     specifier,
                     kind,
-                    conditions: [...request.inputs.conditions],
+                    conditions: [...inputs.conditions],
                     result: receipt.result,
                     probes: receipt.probes.map((probe) => ({ ...probe })),
                     identity: this.cache!.hash(
@@ -405,13 +414,7 @@ export class NodeResolver {
             return remember({ result, probes });
         }
         let found: string | undefined;
-        if (
-            specifier.startsWith("./") ||
-            specifier.startsWith("../") ||
-            specifier === "." ||
-            specifier === ".." ||
-            specifier.startsWith("/")
-        )
+        if (directPath)
             found = this.loadFileOrDirectory(
                 specifier.startsWith("/")
                     ? normalizePath(specifier)

@@ -7,7 +7,9 @@
   CLI. Preserve deterministic graph reconstruction, whole-program optimization
   inputs, native CLI/browser fallbacks and `NONA_CACHE=0`. Add atomic validated
   storage, bounded cleanup, stage-level JSON statistics, invalidation reasons and
-  byte counts. Index shared binding maps once per compilation for lowering
+  byte counts. Reuse validated direct path resolutions across condition changes
+  while keeping package exports and imports sensitive to ordered conditions.
+  Index shared binding maps once per compilation for lowering
   and emitted names once per image during fragment validation.
   Extend the allocation fingerprint with newly added literals, source symbols
   and realm entries. Check the source text bindings each function can read so

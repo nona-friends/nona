@@ -66,16 +66,25 @@ request analysis are not reused under raw-source keys. Generated facade text may
 reuse parsing under its own complete content hash. Module paths, source text and
 CommonJS wrapper span adjustments retain their existing attribution behavior.
 
-The Node resolver persists an ordered receipt for each requester/specifier,
-import-versus-require kind, ordered conditions and filesystem namespace. Before
-accepting a hit it replays every observed file/directory probe, package-content
-hash (including absent package files) and realpath result or failure. This
-detects package edits, new higher-priority extensions/directories, removed files
-and changed symlink targets. A mismatch is a `resolution-changed` miss and the
-receipt is replaced best effort. Every request records its own package reads,
-independently of earlier requests' package memoization. `NodeResolver.receipts`
-exposes validated evidence with a content identity for later dependency-sensitive
-manifests: consumers must use that identity, not the stable receipt lookup key.
+The Node resolver keys each ordered receipt by requester, specifier,
+import-versus-require kind and filesystem namespace. Bare packages, self-references
+and `#` imports also include the ordered conditions because they can select
+conditional `exports` or `imports` targets. Direct paths (`.`, `..` and specifiers
+starting with `./`, `../` or `/`) only probe files, extensions, directories,
+`main` and index files, then resolve the real path on success. Their storage
+keys use an empty condition list, so a condition change can reuse both
+successful and negative lookups.
+
+Before accepting a hit the resolver replays every file and directory probe,
+package-content hash (including absent package files) and realpath result or
+failure. This detects package edits, new files and directories, higher-priority
+extensions, removed files and changed symlink targets. A mismatch is a
+`resolution-changed` miss and the receipt is replaced best effort.
+Every request records its own package reads even if earlier requests memoized
+the same packages. `NodeResolver.receipts` and the content identities used by
+binding manifests retain the current ordered conditions even on a direct path
+hit. Consumers must use these validated identities for dependency tracking.
+A storage key alone cannot establish that the probes or conditions are unchanged.
 
 `NodeFileSystem.cacheIdentity` opts a custom filesystem into this contract: its
 read, isFile, isDirectory and realpath operations must reliably describe the
@@ -431,7 +440,7 @@ fields, duplicate dependency identities and unsupported key values are rejected.
 | ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
 | `runtime-base`      | Target, runtime ABI, flags, code-generation assumptions                                                                                    |
 | `parsing`           | Source content hash, language mode, parser flags                                                                                           |
-| `resolution`        | Requester, specifier, ordered resolution conditions, resolver flags                                                                        |
+| `resolution`        | Requester, specifier, ordered conditions for packages and `#` imports, resolver flags                                                      |
 | `binding`           | Effective module AST identity, module-local mode, symbolic script scope; linked metadata separately includes validated resolution evidence |
 | `lowering`          | Local binding key, linked lowering context, producer ID                                                                                    |
 | `optimization`      | Lowering key, target, runtime ABI, flags, whole-program/code-generation assumptions, effective profile identity                            |
