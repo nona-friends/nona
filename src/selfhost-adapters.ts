@@ -3,7 +3,8 @@ import type { Target } from "./target.js";
 /**
  * `randomBytes(size)`: OS entropy through nona:ffi (BCryptGenRandom on
  * Windows, /dev/urandom elsewhere). Shared by the compiler's own services and
- * the public node:crypto module.
+ * the public node:crypto module. The returned array can become key storage,
+ * so create partial-read views without calling application wrappers.
  */
 export function entropySource(target: Target): string {
     return target.startsWith("win32-")
@@ -17,10 +18,21 @@ import {define} from 'nona:ffi';
 const open=define('syscall','${target === "linux-arm64" ? "56" : target === "linux-x64" ? "2" : "5"}','${target === "linux-arm64" ? "i64(i64,buf,i64,i64)" : "i64(buf,i64,i64)"}');
 const read=define('syscall','${target === "linux-arm64" ? "63" : target === "linux-x64" ? "0" : "3"}','i64(i64,buf,i64)');
 const close=define('syscall','${target === "linux-arm64" ? "57" : target === "linux-x64" ? "3" : "6"}','i64(i64)');
+const entropyView=Function.prototype.call.bind(Uint8Array.prototype.subarray);
 function randomBytes(size){
  const path=new TextEncoder().encode('/dev/urandom\0'),fd=${target === "linux-arm64" ? "open(-100,path,0,0)" : "open(path,0,0)"};
  if(fd<0)throw new Error('Cannot open OS entropy source');
- try{const bytes=new Uint8Array(size);let at=0;while(at<size){const count=read(fd,bytes.subarray(at),size-at);if(count===-4)continue;if(count<=0)throw new Error('Cannot read OS entropy');at+=count;}return bytes;}finally{close(fd);}
+ try{
+  const bytes=new Uint8Array(size);
+  let at=0;
+  while(at<size){
+   const count=read(fd,entropyView(bytes,at),size-at);
+   if(count===-4)continue;
+   if(count<=0)throw new Error('Cannot read OS entropy');
+   at+=count;
+  }
+  return bytes;
+ }finally{close(fd);}
 }
 `;
 }
