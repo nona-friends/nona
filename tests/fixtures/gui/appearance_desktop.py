@@ -27,7 +27,13 @@ CONTROLS = {
     "details": ("Details", "push button", [24, 228, 200, 52]),
     "themed": ("Theme preview", "push button", [248, 228, 200, 52]),
 }
-LOGICAL = {key: rect for key, (_, _, rect) in CONTROLS.items()}
+EDITORS = {
+    "password": ("Passphrase", "password text", [24, 24, 424, 52]),
+    "notes": ("Notes", "text", [24, 92, 200, 120]),
+    "priorities": ("Priority", "list box", [248, 92, 200, 120]),
+    "themed": CONTROLS["themed"],
+}
+LOGICAL = {key: rect for key, (_, _, rect) in (CONTROLS | EDITORS).items()}
 FIXTURE = dict(contentSize=[480, 360], logical=LOGICAL, device={"1": LOGICAL})
 
 
@@ -71,6 +77,16 @@ def dropdown(image):
     pixels(image, (164, 10, 199, 42), "#ffffff", 2)  # native arrow
 
 
+def translucent(image):
+    # One #ff000080 layer over #edf1f6, allowing a unit of Cairo rounding.
+    # Sample clear space in the top padding and inside the text surface.
+    for region in [(140, 4, 176, 7), (140, 16, 176, 36)]:
+        area = image.crop(region)
+        count = sum(all(abs(v - expected) <= 1 for v, expected in zip(rgb, (246, 120, 123)))
+                    for rgb in area.getdata())
+        assert count >= area.width * area.height * .95, (region, count, area.getcolors())
+
+
 def exercise(app, connection, output, root):
     errors = []
     log = output / "events.log"
@@ -96,8 +112,8 @@ def exercise(app, connection, output, root):
         trace.emit("key", value=value)
         subprocess.run(["xdotool", "key", "--clearmodifiers", value], check=True, timeout=4)
 
-    def discover():
-        return {k: accessible(n, r) for k, (n, r, _) in CONTROLS.items()}
+    def discover(group=CONTROLS):
+        return {k: accessible(n, r) for k, (n, r, _) in group.items()}
 
     wait(lambda: "ready" in lines(), "startup", 60)
     frame = accessible(TITLE, "frame")
@@ -111,7 +127,7 @@ def exercise(app, connection, output, root):
     client = geometry(connection, int(wid))
     assert [client["WIDTH"], client["HEIGHT"]] == FIXTURE["contentSize"]
 
-    def allocations():
+    def allocations(group=CONTROLS):
         before = len(lines("geometry "))
         key("ctrl+g")
         wait(lambda: len(lines("geometry ")) == before + 1, "native GTK geometry")
@@ -125,13 +141,16 @@ def exercise(app, connection, output, root):
         trace.emit("geometry", surface=surface, raw=raw, frame=top)
         validate_control_allocations(native, raw, dict(top, name=top["live_name"], role=top["live_role"]),
                                      FIXTURE, surface, title=TITLE,
-                                     identities=[(k, n, r) for k, (n, r, _) in CONTROLS.items()])
+                                     identities=[(k, n, r) for k, (n, r, _) in group.items()])
         return raw
 
     def pointer(target, action="click", offset=None):
         x, y, w, h = LOGICAL[target]
         point = [x + (w // 2 if offset is None else offset), y + h // 2]
         a11y.validate_input(frame, nodes[target])
+        send_pointer(target, point, action)
+
+    def send_pointer(target, point, action):
         receipt = a11y.x11_client_pointer(wid, point, geom, pid=app.pid, title=TITLE,
                                           action=action, wait=wait, trace=trace)
         trace.emit("pointer", target=target, action=action, receipt=receipt)
@@ -235,6 +254,16 @@ def exercise(app, connection, output, root):
     capture("preedit", "name", lambda box: pixels(box, (12, 10, 110, 42), "#ffffff", 20))
     edit("", [])
     assert lines("input ") == before, "preedit leaked into input"
+
+    def tinted_preedit(box):
+        translucent(box)
+        pixels(box, (20, 10, 110, 42), "#17243b", 20)
+
+    key("F6")
+    event("tinted")
+    capture("preedit-replaced", "name", tinted_preedit)
+    edit("", [])
+    assert lines("input ") == before, "appearance replacement committed preedit"
     key("Return")
     event("input 🐈")
     edit("🐈", [])
@@ -242,6 +271,9 @@ def exercise(app, connection, output, root):
     key("x")
     edit("🐈x", [])
     key("shift+Left")
+    edit("🐈x", [[1, 2]])
+    key("F6")
+    event("restored")
     edit("🐈x", [[1, 2]])
     capture("selection", "name", lambda box: pixels(box, (120, 14, 390, 38), "#24334a", 6300))
     assert lines().count("saved") == 1, "duplicate Return or IME activation"
@@ -326,12 +358,70 @@ def exercise(app, connection, output, root):
         assert final[k]["reference"] == initial[k]["reference"]
     state("notify", pyatspi.STATE_CHECKED)
     capture("retained", "notify", lambda box: toggle(box, True))
+
+    key("ctrl+e")
+    event("editors")
+    nodes = discover(EDITORS)
+    pointer("password")
+    focus("password")
+    initial = allocations(EDITORS)
+    assert initial["themed"]["reference"] == final["themed"]["reference"]
+    key("a")
+    event("password edited")
+    capture("password", "password", translucent)
+
+    def multiline(box):
+        translucent(box)
+        pixels(box, (8, 8, 132, 30), "#17243b", 20)
+        pixels(box, (8, 30, 132, 54), "#17243b", 20)
+
+    pointer("notes")
+    focus("notes")
+    capture("multiline", "notes", multiline)
+    key("ctrl+a")
+    notes = nodes["notes"].queryText()
+    expected = "First line\nSecond line"
+    wait(lambda: notes.getText(0, notes.characterCount) == expected
+         and notes.getNSelections() == 1 and list(notes.getSelection(0)) == [0, len(expected)],
+         "multiline selection")
+
+    def priority(label, selected_y, other_y):
+        row = accessible(label, "option pane", within=(nodes["priorities"], "Priority", "list box"))
+        wait(lambda: row.getState().contains(pyatspi.STATE_SELECTED), "selected " + label)
+
+        def selected(box):
+            pixels(box, (120, selected_y, 180, selected_y + 12), "#146437", 650)
+            pixels(box, (120, other_y, 180, other_y + 12), "#234f72", 650)
+            pixels(box, (4, selected_y - 6, 112, selected_y + 20), "#ffffff", 10)
+
+        capture("priority-" + label, "priorities", selected)
+
+    priority("Low", 16, 58)
+    pointer("priorities")
+    event("priority high")
+    priority("High", 58, 16)
+
+    # The lower half of the thumb track is covered by an interactive drawing.
+    send_pointer("thumb", [119, 238], "down")
+    try:
+        send_pointer("cover", [119, 288], "move")
+        wait(lambda: lines("scroll ")[-1:] == ["scroll 200"], "thumb crossed overlay")
+    finally:
+        send_pointer("cover", [119, 288], "up")
+    send_pointer("cover", [119, 288], "click")
+    wait(lambda: len(lines("cover ")) >= 2, "overlay responds after drag")
+    nodes = discover(EDITORS)
+    final = allocations(EDITORS)
+    for k in nodes:
+        assert final[k]["reference"] == initial[k]["reference"]
     key("alt+F4")
     assert app.wait(timeout=10) == 0
     assert lines().count("saved") == 4 and lines().count("pointer save") == 1
     assert lines("input ") == ["input ", "input 🐈", "input 🐈x"]
     assert lines().count("badge") == lines().count("details") == lines().count("pointer details") == 1
     assert lines("mode ") == ["mode weekly"] and lines("checked ") == ["checked true"]
+    assert lines("priority ") == ["priority high"]
+    assert lines("cover ") == ["cover down", "cover up"]
     assert not set(lines()).intersection({"locked", "focus locked", "preview"})
 
 

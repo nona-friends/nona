@@ -30,6 +30,7 @@ export const GuiPointer = {
     enterSignal: 160,
     leaveSignal: 168,
     refreshInputRegion: 176,
+    trackPress: 184,
 } as const;
 export const GuiHit = {
     size: 128,
@@ -81,6 +82,7 @@ function clear(a: Assembler) {
         P.capture,
         P.captureEpoch,
         P.captureButton,
+        P.trackPress,
         P.hover,
         P.hoverEpoch,
     ])
@@ -355,7 +357,8 @@ function pointerTables(b: RuntimeBuilder, C: typeof GuiControl) {
     });
     // Wheel queries use the event's canvas coordinates without changing
     // pointer capture or hover. Return the winning layered opcode, or zero
-    // to use ordinary GTK picking.
+    // to use ordinary GTK picking. For pointer hits, RAX is the scene target
+    // and RDX identifies the winning layer, skipping wheel-only bodies.
     for (const wheel of [false, true])
         b.fn(wheel ? "gui.pointer.wheelHit" : "gui.pointer.hit", 8, (a) => {
             if (wheel) {
@@ -364,6 +367,7 @@ function pointerTables(b: RuntimeBuilder, C: typeof GuiControl) {
                 a.movsd("xmm0", { base: "rdx" });
                 a.movsd("xmm1", { base: "rdx", disp: 8 });
             } else {
+                a.mov("rdx", 0);
                 a.movsd("xmm0", { base: "rcx", disp: P.x });
                 a.movsd("xmm1", { base: "rcx", disp: P.y });
             }
@@ -390,15 +394,16 @@ function pointerTables(b: RuntimeBuilder, C: typeof GuiControl) {
             }
             if (wheel) a.load("r9", f(H.layeredOp));
             else {
+                a.load("rax", f(H.layeredOp));
+                a.cmp("rax", 20);
+                a.jcc("e", next);
+                a.mov("rdx", "rax");
                 a.load("rax", f(C.kind));
                 a.test("rax", "rax");
                 const eligible = a.unique("eligible");
                 a.jcc("ne", eligible);
-                a.load("rax", f(H.layeredOp));
-                a.cmp("rax", 20);
-                a.jcc("e", next);
                 a.mov("r9", 0);
-                a.test("rax", "rax");
+                a.test("rdx", "rdx");
                 a.jcc("e", done);
                 a.jmp(next);
                 a.label(eligible);
@@ -511,7 +516,8 @@ function pointerRouting(
             cancel = a.unique("cancel"),
             motion = a.unique("motion"),
             supported = a.unique("supported"),
-            uncaptured = a.unique("uncaptured"),
+            ordinary = a.unique("ordinary"),
+            refresh = a.unique("refresh"),
             target = a.unique("target"),
             after = a.unique("after"),
             done = a.unique("done");
@@ -548,23 +554,41 @@ function pointerRouting(
             a.load("rax", slot(src));
             a.store(f(dest), "rax");
         }
+        // Leave the primary sequence to GtkGestureDrag across layer rebuilds.
+        // Track the press here so routing is independent of drag-end ordering.
+        a.load("rax", f(P.trackPress));
+        a.test("rax", "rax");
+        a.jcc("e", ordinary);
+        a.cmp("r8", 1);
+        a.jcc("ne", no);
+        a.mov("rax", 0);
+        a.store(f(P.trackPress), "rax");
+        a.cmp("rdx", 3);
+        a.jcc("e", refresh); // update hover, propagate the release to GTK
+        // A new primary press always starts a fresh hit test.
+        a.label(ordinary);
         a.mov("rcx", "r10");
         a.load("rdx", f(P.capture));
         a.load("r8", f(P.captureEpoch));
         a.call("gui.pointer.find");
-        a.mov("r11", 1);
-        a.store(slot(112), "r11");
         a.test("rax", "rax");
         a.jcc("ne", target);
-        a.label(uncaptured);
-        a.mov("rax", 0);
-        a.store(slot(112), "rax");
         a.load("rax", slot(64));
         a.cmp("rax", 7);
         a.mov("rax", 0);
         a.jcc("e", motion);
         a.load("rcx", slot(56));
         a.call("gui.pointer.hit");
+        a.cmp("rdx", 19);
+        a.jcc("ne", motion);
+        a.load("r11", slot(64));
+        a.cmp("r11", 2);
+        a.jcc("ne", motion);
+        a.load("r11", slot(72));
+        a.cmp("r11", 1);
+        a.jcc("ne", motion);
+        a.load("r10", slot(56));
+        a.store(f(P.trackPress), "r11");
         a.label(motion);
         a.store(slot(104), "rax");
         a.load("rcx", slot(56));
@@ -626,11 +650,16 @@ function pointerRouting(
         a.mov("rax", 0);
         for (const off of [P.capture, P.captureEpoch, P.captureButton])
             a.store(f(off), "rax");
+        a.mov("rax", 1);
+        a.label(refresh);
+        a.store(slot(112), "rax"); // only a scene capture consumes the release
         a.mov("rcx", "r10");
         a.call("gui.pointer.hit");
         a.load("rcx", slot(56));
         a.mov("rdx", "rax");
         a.call("gui.pointer.hover");
+        a.load("rax", slot(112));
+        a.jmp(done);
         a.label(consumed);
         a.mov("rax", 1);
         a.jmp(done);

@@ -612,6 +612,48 @@ test("ancestor scrollbar overlays own drags above nested scrolling content", () 
 });
 
 test(
+    "layered scrollbar drag crosses an interactive overlay without leaking motion or release",
+    { skip: !canRunGuiProbe },
+    () => {
+        // Canvas (95,10) -> (95,60). Drag starts use window coordinates
+        // (+7,+11), GDK pointer events use surface coordinates (+3,+5 more).
+        const source = `${guiWrapper}
+globalThis.__nonaIoLoop=()=>{};
+const panel=new Element('column',{width:100,height:100,scroll:true},[new Element('text',{height:400})]);
+const cover=new Element('drawing',{x:90,y:50,width:10,height:50,pointerEvents:true,dragCapture:true});
+const w=new Window({width:100,height:100,stacking:'scene'}).setRoot(new Element('stack',{},[panel,cover])).open();
+function drain(){let n;do{n=poller.poll(0);for(let i=0;i<n;i++)poller.run(i);}while(n);}
+for(const type of ['pointerenter','pointerdown','pointermove','pointerup','pointerleave'])
+    cover.on(type,e=>console.log(e.type));
+console.log('press',guiPointer(2,105,26,1,0));
+guiScrollInject(1);drain();
+console.log('move',guiPointer(1,105,76,0,256));
+guiScrollInject(2);drain();
+console.log('drag',panel.viewport.scrollY);
+if(guiPointer(3,105,76,2,256))throw Error('other button stole drag');
+console.log('release',guiPointer(3,105,76,1,256));
+guiScrollInject(3);drain();
+console.log('end',w._scrollDrag===null);
+guiPointer(1,105,76,0,0);drain();
+guiPointer(2,105,76,1,0);
+guiPointer(3,105,26,1,256);drain();
+guiPointer(2,105,26,1,0);
+guiPointer(16,0,0,0,0);
+guiPointer(1,105,76,0,0);drain();
+w.dispose();`;
+        const result = runGuiProbe(
+            guiScrollProbe(source, false, true, [102, 21, 0, 50]),
+        );
+        assert.equal(result.status, 0, result.stderr + result.stdout);
+        assert.equal(
+            result.stdout.replace(/\r/g, ""),
+            "press false\nmove false\ndrag 200\nrelease false\npointerenter\nend true\n" +
+                "pointermove\npointerdown\npointerup\npointerleave\npointerenter\npointermove\n",
+        );
+    },
+);
+
+test(
     "layered wheel routing respects a scroll panel above a native textview",
     { skip: !canRunGuiProbe },
     () => {

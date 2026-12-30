@@ -76,14 +76,13 @@ function controlMinimum(p, axis) {
     );
 }
 function stretchMinimum(p, axis) {
-    const min = axis === 0 ? p.minWidth : p.minHeight;
+    const min = axis === 0 ? p.minWidth : p.minHeight,
+        minimum = controlMinimum(p, axis);
+    // Element padding alone never establishes a stretch minimum.
+    if (!minimum) return min;
     const padding =
         axis === 0 ? p.padding[3] + p.padding[1] : p.padding[0] + p.padding[2];
-    return clamp(
-        controlMinimum(p, axis) + padding,
-        min,
-        axis === 0 ? p.maxWidth : p.maxHeight,
-    );
+    return clamp(minimum + padding, min, axis === 0 ? p.maxWidth : p.maxHeight);
 }
 function extent(s, axis, available, availableWidth) {
     if (s.layoutFeatures & advancedTextLayout && axis === 1)

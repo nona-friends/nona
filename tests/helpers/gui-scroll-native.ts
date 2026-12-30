@@ -10,9 +10,11 @@ export function guiScrollProbe(
     source: string,
     stress: boolean,
     layered = false,
+    drag: [x: number, y: number, dx: number, dy: number] = [202, 16, 0, 1000],
 ) {
+    const canvasOffset: [number, number] = [7, 11];
     const program = layered
-            ? guiPointerProbe(source, stress, { layered })
+            ? guiPointerProbe(source, stress, { layered, canvasOffset })
             : guiControlProbe(source, stress),
         b = new RuntimeBuilder();
     b.bundle = program;
@@ -25,8 +27,7 @@ export function guiScrollProbe(
     b.data(
         "gui.scroll.test.numbers",
         new Uint8Array(
-            new Float64Array([0.25, 1.5, 34, 41, 3, 5, 202, 16, 0, 1000])
-                .buffer,
+            new Float64Array([0.25, 1.5, 34, 41, 3, 5, ...drag]).buffer,
         ),
     );
     const n = (i: number) => ({
@@ -134,7 +135,7 @@ export function guiScrollProbe(
     });
     replace("gtk_widget_compute_bounds", (a) => {
         const values = new Uint32Array(
-            new Float32Array([7, 11, 200, 100]).buffer,
+            new Float32Array([...canvasOffset, 200, 100]).buffer,
         );
         for (let i = 0; i < values.length; i++) {
             a.mov("rax", values[i]!);

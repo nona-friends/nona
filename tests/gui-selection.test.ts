@@ -336,14 +336,23 @@ test("GUI selection, text controls and scene pointers keep distinct records in a
             bytes.toString("utf8", start, bytes.indexOf(0, start)),
         );
     }
-    assert.match(
-        css.get(13)!,
-        /textview:focus-within text\{background-color:#102030/,
-    );
-    assert.match(
-        css.get(14)!,
-        /entry:focus-within text\{background-color:#102030/,
-    );
+    for (const [op, root] of [
+        [13, "textview"],
+        [14, "entry"],
+    ] as const) {
+        const style = css.get(op)!;
+        assert.ok(
+            style.includes(root + " text{font-size:15px;color:#334455;}"),
+        );
+        assert.ok(
+            style.includes(root + ":focus-within{background-color:#102030;"),
+        );
+        assert.ok(
+            style.includes(
+                root + ":focus-within text{background-color:transparent;",
+            ),
+        );
+    }
     assert.match(css.get(16)!, /menubutton > button label\{/);
     for (const op of [16, 17])
         assert.match(css.get(op)!, /list > row:selected label\{color:#aabbcc/);

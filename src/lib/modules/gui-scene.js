@@ -502,7 +502,13 @@ function controlAppearanceCss(kind, appearance) {
         if (kind === "toggle" && (fill || edge || ink))
             css += target + " > check{" + fill + edge + ink + "}";
         if (kind === "entry" || kind === "password" || kind === "textview") {
-            if (fill || ink) css += target + " text{" + fill + ink + "}";
+            // The outer box paints through the padding. Clear the theme's
+            // text surface only in states that supply a background.
+            const textFill = fill
+                ? "background-color:transparent;background-image:none;"
+                : "";
+            if (textFill || ink)
+                css += target + " text{" + textFill + ink + "}";
         } else if (kind !== "list" && ink) {
             css += target + " label{" + ink + "}";
             if (kind === "dropdown") css += target + " arrow{" + ink + "}";

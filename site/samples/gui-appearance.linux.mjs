@@ -27,12 +27,18 @@ function control(kind, x, y, options, appearance) {
     return new Element(kind, props);
 }
 
+const entryStyle = { ...ink, background: "#24334a", padding: 8 };
+const translucent = {
+    ...entryStyle,
+    background: "#ff000080",
+    color: "#17243b",
+};
 const name = control(
     "entry",
     24,
     24,
     { accessibleName: "Name", text: "Ada", width: 424 },
-    { ...ink, background: "#24334a", padding: 8 },
+    entryStyle,
 );
 const save = control("button", 24, 92, { text: "Save" }, action);
 const locked = control(
@@ -102,6 +108,63 @@ const status = new Element("text", {
     text: "Ctrl+R restores the system Save button",
 });
 
+// Ctrl+E switches to the editor examples in the same window.
+const password = control(
+    "password",
+    24,
+    24,
+    { accessibleName: "Passphrase", width: 424 },
+    translucent,
+);
+const notes = control(
+    "textview",
+    24,
+    92,
+    { accessibleName: "Notes", text: "First line\nSecond line", height: 120 },
+    translucent,
+);
+const priorities = control(
+    "list",
+    248,
+    92,
+    {
+        accessibleName: "Priority",
+        height: 120,
+        items: [
+            { id: "low", label: "Low" },
+            { id: "high", label: "High" },
+        ],
+        selectedId: "low",
+    },
+    {
+        ...ink,
+        minHeight: 32,
+        padding: 6,
+        background: "#234f72",
+        checked: { background: "#146437" },
+    },
+);
+const panel = new Element(
+    "column",
+    { x: 24, y: 228, width: 100, height: 100, scroll: true },
+    [new Element("text", { text: "Scroll", height: 400 })],
+);
+const cover = new Element("drawing", {
+    x: 104,
+    y: 278,
+    width: 20,
+    height: 50,
+    background: "#eb7734",
+    pointerEvents: true,
+});
+password.on("input", () => console.log("password edited"));
+priorities.on("change", (event) => console.log("priority " + event.selectedId));
+panel.on("viewportchange", (event) => {
+    if (event.viewport) console.log("scroll " + event.viewport.scrollY);
+});
+cover.on("pointerdown", () => console.log("cover down"));
+cover.on("pointerup", () => console.log("cover up"));
+
 function report(message) {
     status.update({ text: message });
     console.log(message);
@@ -123,26 +186,36 @@ badge.on("pointerup", () => {
     badge.update({ background: "#efb923", pointerEvents: false });
     report("badge");
 });
-const controls = { name, save, locked, notify, mode, details, themed };
+const actions = { name, save, locked, notify, mode, details, themed };
+const editors = { password, notes, priorities, themed };
+const controls = { ...actions, ...editors };
 for (const key of Object.keys(controls)) {
     const element = controls[key];
     element.on("focus", () => console.log("focus " + key));
     element.on("pointerdown", () => console.log("pointer " + key));
 }
-window
-    .setRoot(
-        new Element("stack", { background: "#edf1f6" }, [
-            name,
-            save,
-            locked,
-            notify,
-            mode,
-            details,
-            badge,
-            themed,
-        ]),
-    )
-    .open();
+const main = [name, save, locked, notify, mode, details, badge, themed];
+const root = new Element("stack", { background: "#edf1f6" }, main);
+let active = actions;
+window.setRoot(root).open();
+window.addShortcut(101, 4, () => {
+    const showEditors = active === actions;
+    root.setChildren(
+        showEditors
+            ? [password, notes, priorities, panel, cover, themed]
+            : main,
+    );
+    active = showEditors ? editors : actions;
+    console.log(showEditors ? "editors" : "actions");
+});
+// F6 changes only the entry appearance, even while editing.
+window.addShortcut(65475, 0, () => {
+    if (active !== actions || !capabilities.controlAppearance) return;
+    const tint =
+        name.properties.appearance.background === entryStyle.background;
+    name.update({ appearance: tint ? translucent : entryStyle });
+    console.log(tint ? "tinted" : "restored");
+});
 window.addShortcut(114, 4, () => {
     if (capabilities.controlAppearance) save.update({ appearance: null });
     report("reset");
@@ -150,8 +223,8 @@ window.addShortcut(114, 4, () => {
 // Ctrl+G reports live GTK allocations for comparison with the visible scene.
 window.addShortcut(103, 4, () => {
     const measured = {};
-    for (const key of Object.keys(controls))
-        measured[key] = window.inspectControl(controls[key]);
+    for (const key of Object.keys(active))
+        measured[key] = window.inspectControl(active[key]);
     console.log(
         "geometry " +
             JSON.stringify({

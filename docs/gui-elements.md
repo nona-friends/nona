@@ -1101,8 +1101,10 @@ directly or in a state object.
   logical pixels. Padding accepts a number or four values in top, right,
   bottom, left order. Normal content minima plus padding and borders set a
   floor for automatic control sizes, including cross-axis stretch, within
-  the element's minimum and maximum constraints. Explicit bounds still clip.
-  Interaction states never move scene hit boxes.
+  the element's minimum and maximum constraints. With no positive normal
+  minimum on an axis, stretch keeps its usual sizing on that axis. An empty
+  or color-only appearance cannot turn element padding into scroll overflow.
+  Explicit bounds still clip. Interaction states never move scene hit boxes.
 - `fontSize` starts at one logical pixel. `fontWeight` accepts integers from
   100 through 1000. `fontStyle` is `normal` or `italic`. `fontFamily` names one
   installed family (up to 256 UTF-16 units, excluding control characters,
@@ -1116,6 +1118,10 @@ states, including focus within an editor, checked toggles and selected rows.
 A widget that never enters a state ignores that override. The GTK backend
 targets native descendants including indicators, editable text, dropdown
 triggers and rows. It leaves native focus outlines and text selection intact.
+For entries, password fields and textviews, GTK paints an explicit background
+once on the outer box, including its padding. The text surface becomes
+transparent for that state so a translucent color blends once with the scene.
+Text-only overrides leave the theme's backgrounds alone.
 The trigger and the popup rows use their own interaction states. A list styles
 its rows, with normal fill and text styling on the list surface. A toggle's
 indicator shares the outer colors and border. GTK still draws the check glyph,
@@ -1128,13 +1134,16 @@ the previous appearance and `appearance: null` restores the theme.
 After a failed [virtual row update](../tests/gui-virtual.test.ts), the list
 refreshes its ancestors' layout flags so reopening the window still emits
 the committed control styles.
-See the [appearance example](../site/samples/gui-appearance.linux.mjs).
+In the [appearance example](../site/samples/gui-appearance.linux.mjs), press
+F6 to toggle the entry tint and Ctrl+E to switch between the two views.
 Rounded ancestor clipping of native controls is rectangular for now.
 
 The GTK renderer scopes a provider to one control and its native descendants.
 The [hosted X11 driver](../tests/fixtures/gui/appearance_desktop.py) compares
 the reset button with an always-themed sibling and checks native identity,
-focus, editing and physical input across scene updates.
+focus, editing and physical input across scene updates. It also checks
+preedit during an appearance change, translucent padding and text areas,
+standalone list selection and a scrollbar drag across a drawing.
 
 Control properties add `text`, `enabled` (default true), `accessibleName` and,
 for toggles, `checked` (default false). `role` may assert the kind's native role:
@@ -1162,8 +1171,12 @@ button covers both. The drawing passes pointer input through unless it has
 Wheel targeting starts at the topmost eligible element and follows its scrolling
 ancestors. A passive scroll panel takes wheel input over its body but passes
 [track clicks and thumb drags](../tests/gui-scroll.test.ts) through to the
-scrollbar underneath. An existing drag capture still owns the gesture. Native
-popups keep their own surface.
+scrollbar underneath. An existing drag capture still owns the gesture.
+When a primary press reaches a track, the window leaves motion and release
+to GTK's drag controller even over an interactive drawing. The pointer router
+refreshes hover on release. A broken grab, queue overflow, hiding, unmapping
+or closing the window clears track ownership and [scene capture](#scene-pointer-routing-and-capture).
+Native popups keep their own surface.
 
 Layout intersects rectangular control viewports, hit regions and accessible
 bounds with the same inherited clip. Rounded Cairo clips affect paint only.
