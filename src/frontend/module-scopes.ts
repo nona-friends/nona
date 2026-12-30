@@ -211,37 +211,55 @@ export function collectBuiltinScopes(
     // A function may use a key declared later in an enclosing scope. Resolve
     // immutable aliases by binding on demand, caching cycles as unknown.
     const constantStrings = new Map<A.Identifier, string | undefined>();
+    type TextStep =
+        | A.Expression
+        | string
+        | { kind: "Cache"; binding: A.Identifier; parts: string[] };
+    const joinParts = (parts: string[]) =>
+        parts.length === 1 ? parts[0]! : parts.join("");
     const text = (expression: A.Expression): string | undefined => {
-        if (expression.kind === "Identifier") {
-            const binding = bindingOf(expression);
-            if (!binding) return undefined;
-            const init = constantInitializers.get(binding);
-            if (init && !constantStrings.has(binding)) {
-                constantStrings.set(binding, undefined);
-                constantStrings.set(binding, text(init));
-            }
-            return constantStrings.get(binding);
+        if (expression.kind === "Literal")
+            return typeof expression.value === "string"
+                ? expression.value
+                : undefined;
+        // Generated tables have thousands of left-nested additions. Collect
+        // fragments in source order without copying every intermediate prefix.
+        const pending: TextStep[] = [expression];
+        let parts: string[] = [];
+        while (pending.length) {
+            const step = pending.pop()!;
+            if (typeof step === "string") parts.push(step);
+            else if (step.kind === "Literal" && typeof step.value === "string")
+                parts.push(step.value);
+            else if (step.kind === "Binary" && step.operator === "+")
+                pending.push(step.right, step.left);
+            else if (step.kind === "Template") {
+                for (let i = step.expressions.length - 1; i >= 0; i--)
+                    pending.push(step.quasis[i + 1]!, step.expressions[i]!);
+                parts.push(step.quasis[0]!);
+            } else if (step.kind === "Identifier") {
+                const binding = bindingOf(step);
+                if (!binding) return undefined;
+                const init = constantInitializers.get(binding);
+                if (!init) return undefined;
+                if (constantStrings.has(binding)) {
+                    const value = constantStrings.get(binding);
+                    if (value === undefined) return undefined;
+                    parts.push(value);
+                } else {
+                    // Leave the sentinel in place if any part is unknown.
+                    constantStrings.set(binding, undefined);
+                    pending.push({ kind: "Cache", binding, parts }, init);
+                    parts = [];
+                }
+            } else if (step.kind === "Cache") {
+                const value = joinParts(parts);
+                constantStrings.set(step.binding, value);
+                parts = step.parts;
+                parts.push(value);
+            } else return undefined;
         }
-        if (
-            expression.kind === "Literal" &&
-            typeof expression.value === "string"
-        )
-            return expression.value;
-        if (expression.kind === "Template") {
-            let result = expression.quasis[0]!;
-            for (const [i, substitution] of expression.expressions.entries()) {
-                const value = text(substitution);
-                if (value === undefined) return undefined;
-                result += value + expression.quasis[i + 1]!;
-            }
-            return result;
-        }
-        if (expression.kind === "Binary" && expression.operator === "+") {
-            const left = text(expression.left),
-                right = text(expression.right);
-            if (left !== undefined && right !== undefined) return left + right;
-        }
-        return undefined;
+        return joinParts(parts);
     };
     // An unbound name denotes a global property. Local aliases, including
     // imports, are identified by their declaration within that name.

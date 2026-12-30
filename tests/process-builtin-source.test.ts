@@ -1345,6 +1345,45 @@ test("intrinsic discovery handles long call chains without recursive descent", (
     assert.deepEqual(builtinModuleRequests(parse(lex(source)), host), []);
 });
 
+test("module discovery handles a deep first argument to Buffer.from", () => {
+    // Match the left-associated compatibility table in unicode-normalize-data.
+    const data = "'AAAA' + ".repeat(5_256) + "'AQ=='";
+    const source = `export const bytes = Buffer.from(${data}, "base64");`;
+    const host = withBuiltinModules(emptyHost, "linux-x64");
+    const records = loadModuleGraph("/data.mjs", source, host);
+    assert.deepEqual(
+        records.map((record) => record.path),
+        ["/data.mjs"],
+    );
+});
+
+test("deep builtin names preserve forward bindings and template order", () => {
+    const getter = "process[`${verb}Builtin${noun}`]";
+    const argument = '"node:" + ' + '"" + '.repeat(5_255) + "name";
+    const source = `
+        function load() { return ${getter}(${argument}); }
+        const verb = "get", noun = "Module", tail = "th", name = "pa" + tail;
+    `;
+    const host = withBuiltinModules(emptyHost, "linux-x64");
+    assert.deepEqual(builtinModuleRequests(parse(lex(source)), host), [
+        "node:path",
+    ]);
+});
+
+test("cyclic and non-string builtin names keep the full inventory", () => {
+    const host = withBuiltinModules(emptyHost, "linux-x64");
+    for (const source of [
+        'const a = "p" + b, b = `${a}th`; process.getBuiltinModule(a)',
+        'process.getBuiltinModule("path" + 1)',
+        "process.getBuiltinModule(`fs${false}`)",
+    ])
+        assert.deepEqual(
+            builtinModuleRequests(parse(lex(source)), host),
+            [...host.builtinCandidates!(), ...networkProviders],
+            source,
+        );
+});
+
 test("trusted builtin sources cannot invalidate WebSocket discovery in user modules", () => {
     const host = withBuiltinModules(emptyHost, "linux-x64");
     const records = loadModuleGraph(
