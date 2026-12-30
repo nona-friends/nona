@@ -85,9 +85,33 @@ function invertNegations(block: BlockIR): BlockIR {
     return t === block.terminator ? block : { ...block, terminator: t };
 }
 
+// An earlier pass may have threaded away the marked header. Only a
+// surviving return from inside the loop identifies its replacement.
+function loopOrigin(
+    header: number,
+    members: ReadonlySet<number>,
+    byId: ReadonlyMap<number, BlockIR>,
+): ProfileOrigin | undefined {
+    const marked = byId.get(header)!.profileLoop;
+    if (marked) return marked;
+    for (const id of members) {
+        const t = byId.get(id)!.terminator;
+        const origin = t.profileEdges?.get(header);
+        if (origin && terminatorTargets(t).includes(header)) return origin;
+    }
+}
+
 export function simplifyControlFlow(fn: FunctionIR): FunctionIR {
     let blocks = fn.blocks.map(invertNegations);
-    const byId = new Map(blocks.map((block) => [block.id, block]));
+    const byId = new Map<number, BlockIR>();
+    let threadedHeaders: Set<number> | undefined;
+    for (const block of blocks) {
+        byId.set(block.id, block);
+        const { profileEdges } = block.terminator;
+        if (profileEdges)
+            for (const target of profileEdges.keys())
+                (threadedHeaders ??= new Set()).add(target);
+    }
     let edges: Map<number, ProfileOrigin> | undefined;
     let bypassed: Set<number> | undefined;
     let originalLoops: Map<number, Set<number>> | undefined;
@@ -123,7 +147,7 @@ export function simplifyControlFlow(fn: FunctionIR): FunctionIR {
                 if (truthy === undefined) break;
                 target = truthy ? t.yes : t.no;
             } else break;
-            if (next.profileLoop) {
+            if (next.profileLoop || threadedHeaders?.has(next.id)) {
                 (bypassed ??= new Set()).add(next.id);
                 // A labeled continue can bypass its outer header and land
                 // back inside a nested loop. Only a transfer from within
@@ -186,6 +210,9 @@ export function simplifyControlFlow(fn: FunctionIR): FunctionIR {
         const threaded = new Map(blocks.map((b) => [b.id, b]));
         const returns = backedges({ ...fn, blocks }, threaded);
         for (const [header, members] of originalLoops) {
+            const origin = bypassed.has(header)
+                ? loopOrigin(header, members, byId)
+                : undefined;
             for (const id of members) {
                 const targets = returns.get(id);
                 if (!targets) continue;
@@ -195,14 +222,14 @@ export function simplifyControlFlow(fn: FunctionIR): FunctionIR {
                     id,
                     targets.filter((to) => !members.has(to)),
                 );
-                if (!bypassed.has(header)) continue;
+                if (!origin) continue;
                 for (const to of targets) {
                     if (to === header || !members.has(to)) continue;
                     const block = threaded.get(id)!;
                     const t = block.terminator;
                     if (t.profileEdges?.has(to)) continue;
                     const profileEdges = new Map(t.profileEdges);
-                    profileEdges.set(to, byId.get(header)!.profileLoop!);
+                    profileEdges.set(to, origin);
                     threaded.set(id, {
                         ...block,
                         terminator: { ...t, profileEdges },

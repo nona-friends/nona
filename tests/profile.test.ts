@@ -158,6 +158,30 @@ test("rotated loops count returns to the body separately for each inline caller"
     );
 });
 
+test("rotating an inlined loop after threading its header preserves both callers", (t) => {
+    const loop = "for(;;){if(n)n--;else break;}";
+    const source = "function f(n){" + loop + "} f(4); f(5);";
+    const rows = check(temporary(t), source, true).filter(
+        (r) => r.kind === "backedge",
+    );
+    assert.deepEqual(
+        rows.map(({ text, site, count }) => [
+            site.script,
+            text,
+            site.inline.map(({ script, start, end, target }) => [
+                script,
+                source.slice(start, end),
+                target,
+            ]),
+            count,
+        ]),
+        [
+            [0, loop, [[0, "f(4)", 1]], 3],
+            [0, loop, [[0, "f(5)", 1]], 4],
+        ],
+    );
+});
+
 test("both sides of a rotated inline disjunction count returns to the same loop", (t) => {
     const loop = "while(n||m){n>>=1;m>>=1}";
     const source = "function f(n,m){" + loop + "} f(7,8)";

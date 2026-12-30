@@ -233,6 +233,8 @@ test("rotated inline loops keep their spans and caller frames with merged or sha
     for (const loop of [
         "while(n)n--;",
         "while(n){if(g()){n--;continue} n--;}",
+        "for(;;){if(n)n--;else break;}",
+        "for(;;){if(n){if(g()){n--;continue} n--;}else break;}",
     ]) {
         const source = "function f(n){" + loop + "} f(4); f(5);";
         const edges = profile(source).sites.filter(
@@ -699,6 +701,35 @@ test("build IDs are reproducible and include effective options even when layout 
     ]) {
         assert.deepEqual(map.sites, other.sites);
         assert.notEqual(map.buildId, other.buildId);
+    }
+});
+
+test("partial IR options keep inlining enabled when only array pipelines are disabled", () => {
+    const source = "function f(x){return x+1} f(4);";
+    for (const build of [
+        (options: LowerOptions) =>
+            compileToIR(source, undefined, undefined, "linux-x64", options),
+        (options: LowerOptions) =>
+            compileModuleToIR(
+                source,
+                "entry.mjs",
+                undefined,
+                "",
+                "linux-x64",
+                options,
+            ),
+    ]) {
+        const inlineCalls = (options: LowerOptions) =>
+            compare((enabled) =>
+                build(enabled ? { ...options, profile: true } : options),
+            )
+                .sites.filter((s) => s.kind === "inline")
+                .map(slice(source));
+        assert.deepEqual(inlineCalls({ arrayPipelines: false }), ["f(4)"]);
+        assert.deepEqual(
+            inlineCalls({ arrayPipelines: false, inline: false }),
+            [],
+        );
     }
 });
 
