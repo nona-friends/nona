@@ -15,6 +15,7 @@
         "gc-profile",
         "timers",
         "json-templates",
+        "crypto-keys-lifetime",
         "http-backpressure",
         "uncaught-report",
         "gc-stress-roadmap",
