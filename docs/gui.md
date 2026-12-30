@@ -126,6 +126,12 @@ Report added and removed files as well as changes to TypeScript, templates,
 styles, imports, manifests, lockfiles and configuration. Any difference
 fails the unchanged-project check.
 
+Apply the same rules to copied and generated code. The external compiler,
+adapters and renderer must use shared behavior across applications. A
+rewrite selected by application name, component path or route invalidates
+the result even if the original tree stays clean. Keep application-specific
+scenario knowledge in tests and reports only.
+
 Record Angular AOT compilation, linking, native launch and end-to-end
 behavior separately. For each independent Angular project, count only
 scenarios from the original application. Report shared task list results
