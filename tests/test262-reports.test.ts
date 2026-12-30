@@ -370,6 +370,47 @@ test("compiler and runtime adapter limitations remain accountable skips", (t) =>
     assert.throws(() => reports.reconcile(manifest, events), /evidence/);
 });
 
+test("retained realm limitations after partial stdout invalidate an otherwise matching negative", (t) => {
+    const { manifest, events } = fixture();
+    manifest.cases[1].metadata.negative = {
+        phase: "runtime",
+        type: "EvalError",
+    };
+    reidentify(manifest);
+    const attempts = rebind(manifest, events);
+    const run = attempts[3].result;
+    const token = tokenFor(manifest.header, run);
+    const ready = `${token}:ready\nx`;
+    const thrown = `${token}:throw:EvalError\n`;
+    run.runtime.stdout = ready + "\n" + thrown;
+    run.outcome = "pass";
+    run.completion = { kind: "throw", type: "EvalError" };
+    assert.equal(reports.reconcile(manifest, attempts).counts.pass, 3);
+
+    // Check both a separately framed marker and output from the old adapter.
+    for (const separator of ["\n", ""]) {
+        const changed = copy(attempts);
+        const claim = changed[3].result;
+        claim.runtime.stdout =
+            ready + separator + token + ":adapter:createRealm\n" + thrown;
+        assert.throws(() => reports.reconcile(manifest, changed), /evidence/);
+        delete claim.completion;
+        Object.assign(claim, {
+            outcome: "skip",
+            reasonKind: "adapter",
+            reason: "Unavailable host capability: createRealm",
+        });
+        const audit = store(temporary(t), manifest, changed);
+        const summary = reports.summarize(audit);
+        const classification = summary.classifications.find(
+            (row: any) => row.id === claim.id,
+        );
+        assert.equal(classification.outcome, "skip");
+        assert.equal(classification.disposition, "harness-limitation");
+        assert.equal(classification.reason, claim.reason);
+    }
+});
+
 test("compile timeouts and crashes can lack an adapter result file and never require native output", (t) => {
     const { manifest, events } = fixture();
     for (const index of [7, 9]) {
@@ -410,7 +451,8 @@ test("standalone summaries require original requests, results and process output
         writeFileSync(path, bytes);
     }
     const path = join(dir, "request.json");
-    const request = JSON.parse(readFileSync(path, "utf8"));
+    const requestBytes = readFileSync(path);
+    const request = JSON.parse(requestBytes.toString("utf8"));
     for (const change of [
         { options: { ...request.options, target: "linux-x64" } },
         { token: "another token" },
@@ -420,9 +462,13 @@ test("standalone summaries require original requests, results and process output
         reports.atomicJSON(path, { ...request, ...change });
         assert.throws(() => reports.loadAudit(directory), /evidence/);
     }
-    reports.atomicJSON(path, request);
+    writeFileSync(path, requestBytes);
+    assert.equal(reports.loadAudit(directory).complete, true);
     writeFileSync(join(dir, "runtime/stdout"), "");
-    assert.throws(() => reports.loadAudit(directory), /evidence/);
+    assert.throws(
+        () => reports.loadAudit(directory),
+        /Mismatched runtime output evidence/,
+    );
 });
 
 test("all five outcomes reconcile by variant with Intl separate and later features non-additive", (t) => {

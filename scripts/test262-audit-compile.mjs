@@ -88,23 +88,25 @@ const moduleHost = {
 let prepared = false;
 try {
     const raw = row.variant === "raw";
+    const isModule = row.variant === "module";
     const parseNegative = row.metadata.negative?.phase === "parse";
     // Harness injection must not displace the source's own directive prologue.
     const ownStrict =
-        !raw &&
-        !parseNegative &&
-        row.variant !== "module" &&
-        parse(lex(text)).strict === true;
-    const agents = parseNegative ? [] : agentSources(text, true);
-    const print = `Object.defineProperty(globalThis,"print",{configurable:true,writable:true,value:function(message){message=String(message);console.log(message==="Test262:AsyncTestComplete"?${JSON.stringify(token + ":done")}:message.indexOf("Test262:AsyncTestFailure:")===0?${JSON.stringify(token + ":async-failure:")}+message:message)}});\n`;
+        !raw && !parseNegative && !isModule && parse(lex(text)).strict === true;
+    const entry = isModule ? { fileName, moduleHost } : undefined;
+    const agents = parseNegative ? [] : agentSources(text, true, entry);
+    // A test or include may leave stdout mid-line. console.log supplies only
+    // the trailing newline, so start every audit record on its own line.
+    const marker = (suffix) => JSON.stringify("\n" + token + ":" + suffix);
+    const print = `Object.defineProperty(globalThis,"print",{configurable:true,writable:true,value:function(message){message=String(message);console.log(message==="Test262:AsyncTestComplete"?${marker("done")}:message.indexOf("Test262:AsyncTestFailure:")===0?${marker("async-failure:")}+message:message)}});\n`;
     // Preserve global script/module evaluation: a try/catch around the
     // source would change declaration instantiation and lexical scope.
     const observer =
         row.metadata.negative?.phase === "runtime"
-            ? `(function(proc,write,exit){proc.setUncaughtExceptionCaptureCallback(function(error){var type;try{type=error.constructor.name}catch(ignored){type="<unknown>"}write(${JSON.stringify(token + ":throw:")}+type);exit(1)})})(process,console.log,process.exit);\n`
+            ? `(function(proc,write,exit){proc.setUncaughtExceptionCaptureCallback(function(error){var type;try{type=error.constructor.name}catch(ignored){type="<unknown>"}write(${marker("throw:")}+type);exit(1)})})(process,console.log,process.exit);\n`
             : "";
     const unavailable = (name) =>
-        `(function(write){return function(){write(${JSON.stringify(token + ":adapter:" + name)});throw new EvalError("Unavailable audit host capability")}})(console.log)`;
+        `(function(write){return function(){write(${marker("adapter:" + name)});throw new EvalError("Unavailable audit host capability")}})(console.log)`;
     const harness = auditHarness(row).map((name) =>
         readText("harness/" + name),
     );
@@ -130,14 +132,14 @@ try {
             : host +
               agentHarness(agents, unavailable) +
               harness.join("\n") +
-              `\nconsole.log(${JSON.stringify(token + ":ready")});\n`;
+              `\nconsole.log(${marker("ready")});\n`;
     const program = prepareSource(source, row.variant, prelude, ownStrict);
     prepared = true;
     const compiled = compile(program.toString("utf8"), {
         ...options,
         fileName,
-        module: row.variant === "module",
-        scriptPrelude: row.variant === "module" ? prelude : "",
+        module: isModule,
+        scriptPrelude: isModule ? prelude : "",
         moduleHost,
         agents,
         realms,
@@ -151,7 +153,7 @@ try {
         preludeHash: sha256(prelude),
         effectiveStrict: raw
             ? null
-            : ownStrict || row.variant === "strict" || row.variant === "module",
+            : ownStrict || row.variant === "strict" || isModule,
     };
     if (!raw && !parseNegative) {
         evidence.ownStrict = ownStrict;

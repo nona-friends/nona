@@ -1,6 +1,6 @@
 import { readFileSync, readdirSync } from "node:fs";
 import { dirname } from "node:path";
-import { fileModuleHost } from "../dist/src/compiler.js";
+import { fileModuleHost, modulePath } from "../dist/src/compiler.js";
 // Computed import() specifiers in Test262 name the test's own fixtures; the
 // host declares those files as the modules such imports may load.
 export const moduleHost = {
@@ -24,6 +24,7 @@ export const moduleHost = {
 import { lex } from "../dist/src/frontend/lexer.js";
 import { parse } from "../dist/src/frontend/parser.js";
 import { bind } from "../dist/src/frontend/binder.js";
+import { loadModuleGraph } from "../dist/src/frontend/modules.js";
 
 // Realms are compiled in only for tests that create them (each adds a full runtime copy).
 export function makeRealmHarness(realms, unavailable) {
@@ -52,7 +53,7 @@ export const realmHarness = makeRealmHarness();
 
 // $262.agent.start(source) arguments must be static strings: each is compiled
 // into the image as a separate agent program (AOT has no runtime compilation).
-export function agentSources(source, requireComplete = false) {
+export function agentSources(source, requireComplete = false, moduleEntry) {
     // In audit mode let the AST match whitespace, comments and computed
     // literal properties. Keep the filtered runner's fast path unchanged.
     if (!requireComplete && !source.includes("agent.start")) return [];
@@ -60,8 +61,20 @@ export function agentSources(source, requireComplete = false) {
         return [];
     let ast, bound;
     try {
-        ast = parse(lex(source));
-        bound = bind(ast);
+        if (moduleEntry) {
+            // Only module records get a module environment in the binder.
+            // Bind imports through the audit snapshot and visit only the entry.
+            const records = loadModuleGraph(
+                modulePath(moduleEntry.fileName),
+                source,
+                moduleEntry.moduleHost,
+            );
+            ast = records[0].ast;
+            bound = bind({ ...parse(lex("")), module: true }, records);
+        } else {
+            ast = parse(lex(source));
+            bound = bind(ast);
+        }
     } catch {
         return [];
     }
@@ -80,11 +93,13 @@ export function agentSources(source, requireComplete = false) {
     const found = [],
         constants = new Map();
     // Top-level `const NAME = literal` values may appear in agent templates.
-    for (const statement of ast.body)
-        if (statement.kind === "Var" && statement.declarationKind !== "let")
+    for (const item of ast.body) {
+        const statement = item.kind === "Export" ? item.declaration : item;
+        if (statement?.kind === "Var" && statement.declarationKind !== "let")
             for (const declaration of statement.declarations)
                 if (declaration.id.kind === "Identifier" && declaration.init)
                     constants.set(declaration.id.name, declaration.init);
+    }
     const timeouts = { yield: 100, small: 200, long: 1000, huge: 10000 }; // harness/atomicsHelper.js
     // Counting loops (`for (var i = 0; i < N; i++)`) bind their variable to
     // each value in turn so per-agent templates such as `${i}` expand.

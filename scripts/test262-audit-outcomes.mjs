@@ -112,6 +112,19 @@ export function compileOutcome(negative, compiled, row) {
     };
 }
 
+// Older adapters could append these markers to an unfinished stdout line.
+// Recover only an exact capability suffix, never positive evidence of setup,
+// async completion or an expected throw.
+const legacyCapabilities = new Set([
+    "createRealm",
+    "evalScript",
+    "gc",
+    "agent.start",
+    "agent.broadcast",
+    "agent.getReport",
+    "agent.sleep",
+]);
+
 export function runtimeOutcome(negative, asyncCase, run, token, variant) {
     if (run.timedOut) return { outcome: "timeout", phase: "runtime" };
     if (run.errorCode === "ENOBUFS")
@@ -127,18 +140,23 @@ export function runtimeOutcome(negative, asyncCase, run, token, variant) {
     )
         return { outcome: "crash", phase: "runtime" };
     const lines = (run.stdout ?? "").split(/\r?\n/);
-    const limitation = lines.find((line) =>
-        line.startsWith(token + ":adapter:"),
-    );
-    if (limitation)
+    const adapter = token + ":adapter:";
+    for (const line of lines) {
+        const start = line.lastIndexOf(adapter);
+        if (start < 0) continue;
+        const capability = line.slice(start + adapter.length);
+        if (
+            start > 0 &&
+            (variant === "raw" || !legacyCapabilities.has(capability))
+        )
+            continue;
         return {
             outcome: "skip",
             phase: "runtime",
             reasonKind: "adapter",
-            reason:
-                "Unavailable host capability: " +
-                limitation.slice(token.length + 9),
+            reason: "Unavailable host capability: " + capability,
         };
+    }
     const throws = lines
         .filter((line) => line.startsWith(token + ":throw:"))
         .map((line) => line.slice(token.length + 7));

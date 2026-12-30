@@ -476,6 +476,26 @@ test("an actually invoked unavailable host capability cannot become a negative p
     assert.equal(result.reasonKind, "adapter");
 });
 
+test("a joined capability marker still forces a skip after a caught error", () => {
+    const result = (stdout: string, variant = "sloppy") =>
+        audit.runtimeOutcome(
+            undefined,
+            false,
+            { status: 0, stdout },
+            "t",
+            variant,
+        );
+    for (const name of ["createRealm", "gc", "evalScript", "agent.start"]) {
+        const actual = result(`t:ready\r\nxt:adapter:${name}\r\n`);
+        assert.equal(actual.outcome, "skip");
+        assert.equal(actual.reason, "Unavailable host capability: " + name);
+    }
+    assert.equal(result("xt:ready\n").outcome, "fail");
+    assert.equal(result("t:ready\nxother:adapter:gc\n").outcome, "pass");
+    assert.equal(result("t:ready\nxt:adapter:gc suffix\n").outcome, "pass");
+    assert.equal(result("xt:adapter:gc\n", "raw").outcome, "pass");
+});
+
 test("output capture limits are explicit adapter limitations rather than negative passes or crashes", () => {
     const run = {
         status: null,
@@ -807,6 +827,38 @@ test("AOT extraction ignores ordinary receivers and keeps computed host calls", 
     assert.deepEqual(host.agentSources('local.agent.start("ordinary")'), []);
 });
 
+test("AOT extraction distinguishes module bindings from script globals and unshadowed host calls", async () => {
+    const host = await import(
+        pathToFileURL(resolve("scripts/test262-host.mjs")).href
+    );
+    const entry = { fileName: "case.js", moduleHost: host.moduleHost };
+    const source = `
+        var globalThis;
+        globalThis["$262"]["agent"]["start"]("global");
+        $262["agent"]["start"]("direct");
+    `;
+    assert.deepEqual(host.agentSources(source), []);
+    assert.deepEqual(host.agentSources(source, true), ["global", "direct"]);
+    assert.deepEqual(host.agentSources(source, true, entry), ["direct"]);
+    assert.deepEqual(
+        host.agentSources(
+            'export const worker = "static"; globalThis["$262"].agent.start(worker);',
+            true,
+            entry,
+        ),
+        ["static"],
+    );
+    assert.throws(
+        () =>
+            host.agentSources(
+                'globalThis["$262"]["agent"]["start"](String("dynamic"));',
+                true,
+                entry,
+            ),
+        /statically/,
+    );
+});
+
 test("isolated compiler rejects a changed input manifest before compiling", () => {
     const dir = mkdtempSync(resolve("work-test262-manifest-"));
     try {
@@ -900,9 +952,10 @@ test("Atomics helpers can extend the main agent without an extracted worker", ()
 test("unavailable agent methods cannot satisfy a runtime negative", () => {
     runAdapterFixtures([
         {
-            text: "var agent = $262.agent; agent.start('');",
+            text: "var agent = $262.agent; process.stdout.write('x'); agent.start('');",
             negative: { phase: "runtime", type: "EvalError" },
             outcome: "skip",
+            limitation: "agent.start",
         },
     ]);
 });
@@ -911,6 +964,37 @@ test("ordinary agent methods can receive strings that are invalid programs", () 
     runAdapterFixtures([
         {
             text: 'var local = {agent: {start: function(value){assert(value === "let = ;")}}}; local.agent .start("let = ;");',
+            outcome: "pass",
+        },
+    ]);
+});
+
+test("module-local globalThis leaves computed agent arguments as ordinary data", () => {
+    runAdapterFixtures([
+        {
+            text: `
+                var globalThis = {
+                    $262: { agent: { start(value) { assert(value === "data"); } } }
+                };
+                globalThis["$262"]["agent"]["start"](String("data"));
+            `,
+            variant: "module",
+            flags: ["module"],
+            outcome: "pass",
+        },
+    ]);
+});
+
+test("a module with imports can start a worker through the computed global host", () => {
+    runAdapterFixtures([
+        {
+            text: `
+                import { value } from "./value_FIXTURE.js";
+                assert(typeof value === "object");
+                globalThis["$262"]["agent"]["start"]("$262.agent.leaving();");
+            `,
+            variant: "module",
+            flags: ["module"],
             outcome: "pass",
         },
     ]);
@@ -938,12 +1022,69 @@ test("an unavailable realm cannot satisfy an Error negative", () => {
     ]);
 });
 
+test("unavailable and exhausted realms report a limitation after partial stdout even for an EvalError negative", () => {
+    const expected = (partial: string) => ({
+        negative: { phase: "runtime", type: "EvalError" },
+        outcome: "skip",
+        limitation: "createRealm",
+        runtime: {
+            status: 1,
+            lines: [
+                "fixture:ready",
+                partial,
+                "fixture:adapter:createRealm",
+                "fixture:throw:EvalError",
+            ],
+        },
+    });
+    runAdapterFixtures([
+        {
+            text: 'process.stdout.write("x"); $262.createRealm ();',
+            ...expected("x"),
+        },
+        {
+            text: `
+                for (var i = 0; i < 2; i++) {
+                    process.stdout.write("x");
+                    $262.createRealm();
+                }
+            `,
+            ...expected("xx"),
+        },
+    ]);
+});
+
 test("a real RangeError after successful realm creation still satisfies a negative", () => {
     runAdapterFixtures([
         {
-            text: 'assert($262.createRealm().global !== globalThis); throw new RangeError("expected");',
+            text: 'assert($262.createRealm().global !== globalThis); process.stdout.write("x"); throw new RangeError("expected");',
             negative: { phase: "runtime", type: "RangeError" },
             outcome: "pass",
+        },
+    ]);
+});
+
+test("partial output from includes and async tests keeps setup and completion markers separate", () => {
+    runAdapterFixtures([
+        {
+            text: 'process.stdout.write("x"); $DONE();',
+            includes: ["partial.js"],
+            flags: ["async"],
+            outcome: "pass",
+        },
+        {
+            text: 'process.stdout.write("x"); $DONE("error"); $DONE();',
+            flags: ["async"],
+            outcome: "fail",
+            runtime: {
+                status: 0,
+                lines: [
+                    "fixture:ready",
+                    "x",
+                    "fixture:async-failure:Test262:AsyncTestFailure:error",
+                    "fixture:done",
+                ],
+            },
         },
     ]);
 });
@@ -970,6 +1111,7 @@ function runAdapterFixtures(
         includes?: string[];
         negative?: { phase: string; type: string };
         limitation?: string;
+        runtime?: { status: number; lines: string[] };
         stage?: string;
         outcome: string;
     }[],
@@ -988,6 +1130,7 @@ function runAdapterFixtures(
             "function assert(value){if(!value)throw new Error('assertion failed')}\n",
         );
         put("harness/sta.js", "// synthetic harness\n");
+        put("harness/partial.js", 'process.stdout.write("before");\n');
         put(
             "harness/atomicsHelper.js",
             "$262.agent.timeouts = {small: 200};\n",
@@ -1087,8 +1230,17 @@ function runAdapterFixtures(
                 assert.equal(compiled.preludeHash, audit.sha256(""));
             }
             let actual = audit.compileOutcome(f.negative, compiled, row);
+            if (f.runtime)
+                assert.equal(actual, undefined, JSON.stringify(compiled));
             if (!actual) {
                 const run = audit.boundedProcess(image, [], { timeout: 5000 });
+                if (f.runtime) {
+                    assert.equal(run.status, f.runtime.status, run.stderr);
+                    assert.deepEqual(
+                        run.stdout.split(/\r?\n/).filter(Boolean),
+                        f.runtime.lines,
+                    );
+                }
                 actual = audit.runtimeOutcome(
                     f.negative,
                     (f.flags ?? []).includes("async"),
