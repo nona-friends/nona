@@ -11,15 +11,22 @@ import {
     modulesTls,
 } from "../src/lib/sources.generated.js";
 
-// Let Node load the production crypto exports and their internal DER dependency.
+// Resolve the internal dependencies of the production TLS primitives.
 const hooks = registerHooks({
     resolve(specifier, context, nextResolve) {
-        return nextResolve(
-            specifier === "nona:internal/der"
-                ? new URL("../src/lib/modules/der.js", import.meta.url).href
-                : specifier,
-            context,
-        );
+        if (
+            specifier === "nona:internal/der" ||
+            specifier === "nona:internal/crypto-aes" ||
+            specifier === "nona:internal/crypto-field"
+        ) {
+            const name = specifier.slice("nona:internal/".length);
+            return nextResolve(
+                new URL("../src/lib/modules/" + name + ".js", import.meta.url)
+                    .href,
+                context,
+            );
+        }
+        return nextResolve(specifier, context);
     },
 });
 let t: any;
