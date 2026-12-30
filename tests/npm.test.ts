@@ -2705,6 +2705,49 @@ console.log(req.resolve(id), req(id));
         ),
 );
 
+test("CommonJS builtin getters retain original timers and process after global replacement", () =>
+    agree(
+        {
+            "main.cjs": `
+const names = ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'setImmediate', 'clearImmediate'];
+const originals = names.map(name => globalThis[name]);
+const proc = globalThis.process;
+for (const name of names) globalThis[name] = () => {};
+globalThis.process = {};
+const timers = require('node:timers');
+const loadedProcess = require('node:process');
+console.log(globalThis.process !== proc, globalThis.setTimeout !== originals[0]);
+globalThis.process = proc;
+names.forEach((name, i) => { globalThis[name] = originals[i]; });
+console.log(names.every((name, i) => timers[name] === originals[i]), loadedProcess === proc);
+console.log(require('timers') === timers, require('process') === loadedProcess);
+`,
+        },
+        "main.cjs",
+    ));
+
+test("CommonJS builtin getters share the host constructors even after replacement", () =>
+    agree(
+        {
+            "main.cjs": `
+const names = ['Buffer', 'URL', 'URLSearchParams', 'TextEncoder', 'TextDecoder',
+    'MessageChannel', 'MessagePort', 'BroadcastChannel', 'performance',
+    'PerformanceEntry', 'PerformanceMark', 'PerformanceMeasure'];
+const saved = names.map(name => globalThis[name]);
+for (const name of names) globalThis[name] = {};
+const url = require('node:url');
+const util = require('node:util');
+const worker = require('node:worker_threads');
+const perf = require('node:perf_hooks');
+const buffer = require('node:buffer');
+names.forEach((name, i) => { globalThis[name] = saved[i]; });
+const providers = [buffer, url, url, util, util, worker, worker, worker, perf, perf, perf, perf];
+for (let i = 0; i < names.length; ++i) console.log(names[i], providers[i][names[i]] === saved[i]);
+`,
+        },
+        "main.cjs",
+    ));
+
 test("computed createRequire leaves builtins behind unused literal directory loads lazy", () =>
     agree(
         {

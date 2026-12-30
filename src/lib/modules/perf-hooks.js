@@ -1,7 +1,7 @@
-export const performance = globalThis.performance;
-export const PerformanceEntry = globalThis.PerformanceEntry;
-export const PerformanceMark = globalThis.PerformanceMark;
-export const PerformanceMeasure = globalThis.PerformanceMeasure;
+export const performance = import.meta.host.performance;
+export const PerformanceEntry = import.meta.host.PerformanceEntry;
+export const PerformanceMark = import.meta.host.PerformanceMark;
+export const PerformanceMeasure = import.meta.host.PerformanceMeasure;
 export const constants = {};
 export function monitorEventLoopDelay() {
     return {

@@ -1,6 +1,6 @@
 import { resolve as resolvePath } from "node:path";
-export const URL = globalThis.URL;
-export const URLSearchParams = globalThis.URLSearchParams;
+export const URL = import.meta.host.URL;
+export const URLSearchParams = import.meta.host.URLSearchParams;
 const windows = process.platform === "win32";
 function invalid(message, code) {
     const error = new TypeError(message);

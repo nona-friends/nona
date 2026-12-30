@@ -23,7 +23,9 @@ export abstract class EntryLowerer extends AssignmentCallLowerer {
                           this.constant(meta.filename),
                           this.constant(meta.dirname),
                       ]
-                    : [],
+                    : module.record.builtinAliases?.length
+                      ? [this.constant(module.record.index)]
+                      : [],
             ),
         );
         const names = this.arrayOf(

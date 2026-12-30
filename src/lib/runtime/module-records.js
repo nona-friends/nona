@@ -64,9 +64,57 @@
     function sameValue(a, b) {
         return a === b ? a !== 0 || 1 / a === 1 / b : a !== a && b !== b;
     }
+    // A builtin gets its registration index instead of a file URL. Capture
+    // host bindings before user code runs, without evaluating the namespace
+    // or reading a lazy global process getter during registration.
+    function builtinBindings(path) {
+        switch (path) {
+            case "node:process":
+                return { process: __nonaRegexpVm.processBuiltin };
+            case "node:timers":
+            case "node:timers/promises":
+                return {
+                    setTimeout: globalThis.setTimeout,
+                    clearTimeout: globalThis.clearTimeout,
+                    setInterval: globalThis.setInterval,
+                    clearInterval: globalThis.clearInterval,
+                    setImmediate: globalThis.setImmediate,
+                    clearImmediate: globalThis.clearImmediate,
+                };
+            case "node:buffer":
+                return {
+                    buffer: globalThis.Buffer[Symbol.for("nona.buffer.module")],
+                };
+            case "node:url":
+                return {
+                    URL: globalThis.URL,
+                    URLSearchParams: globalThis.URLSearchParams,
+                };
+            case "node:util":
+                return {
+                    TextEncoder: globalThis.TextEncoder,
+                    TextDecoder: globalThis.TextDecoder,
+                };
+            case "node:worker_threads":
+                return {
+                    MessageChannel: globalThis.MessageChannel,
+                    MessagePort: globalThis.MessagePort,
+                    BroadcastChannel: globalThis.BroadcastChannel,
+                };
+            case "node:perf_hooks":
+                return {
+                    performance: globalThis.performance,
+                    PerformanceEntry: globalThis.PerformanceEntry,
+                    PerformanceMark: globalThis.PerformanceMark,
+                    PerformanceMeasure: globalThis.PerformanceMeasure,
+                };
+        }
+    }
     __nonaRegexpVm.createImportMeta = function (url, filename, dirname) {
         var meta = objectCreate(null);
-        if (url !== undefined) {
+        if (typeof url === "number") {
+            meta.host = moduleTable[url].host;
+        } else if (url !== undefined) {
             meta.dirname = dirname;
             meta.filename = filename;
             meta.url = url;
@@ -191,6 +239,8 @@
             linkError: linkError,
         };
         modulePaths[path] = index;
+        if (aliases && aliases.length)
+            moduleTable[index].host = builtinBindings(path);
         if (aliases)
             for (var i = 0; i < aliases.length; i++) {
                 builtinModules[aliases[i]] = index;

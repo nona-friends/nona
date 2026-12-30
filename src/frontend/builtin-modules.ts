@@ -110,8 +110,8 @@ export function readHandle(buffer) {
 }
 `;
 
-/** node:process / nona:process re-export the global process object. */
-const processModuleSource = `const process = globalThis.process;
+/** node:process / nona:process share the runtime's original lazy process. */
+const processModuleSource = `const process = import.meta.host.process();
 export default process;
 export const argv = process.argv, env = process.env, platform = process.platform, arch = process.arch, pid = process.pid, execPath = process.execPath;
 export function exit(code) { return process.exit(code); }
