@@ -56,7 +56,7 @@ A computed lookup can use the GUI module after an explicit request links it.
 
 ## Angular and Vue integration readiness
 
-As of 2026-12-21, both adapters have run native GTK applications on
+The published v0.1.0 adapters ran native GTK applications on
 [Nona v0.38.0](https://github.com/nona-friends/nona/commit/f7839e01ce0512689c2cb5dd7b576f01d5ac5e7c).
 The shared task list still needs hosted acceptance on **both Ubuntu and
 Windows** for v0.40.0. Keep [#772](https://github.com/nona-friends/nona/issues/772)
@@ -113,11 +113,29 @@ Neither run establishes support for other versions or the v0.40.0 candidate.
 
 ### Shared task list acceptance for v0.40.0
 
-Pin each adapter commit, framework and compiler version, and consumer
-lockfile. Select the Nona candidate commit and SDK checksum explicitly
-because the preview builders target v0.38.0. Install the packed adapter in a
-fresh project outside its source tree, then reinstall with `npm ci`. Change
-the template, rebuild and verify the change in the window.
+Pin each adapter commit, framework and compiler version, consumer lockfile,
+Nona candidate commit and SDK checksum. Record a clean build for each target.
+Keep the historical v0.38.0 results separate from the candidate results.
+
+For **existing Angular applications**, run the external toolchain against
+the original project and its normal entry point. Install the packed adapter,
+Nona and their dependencies in the toolchain. Keep native adapters, build
+outputs and generated files outside the application. Compare a file manifest
+and content hashes of the complete project before and after each build.
+Report added and removed files as well as changes to TypeScript, templates,
+styles, imports, manifests, lockfiles and configuration. Any difference
+fails the unchanged-project check.
+
+Record Angular AOT compilation, linking, native launch and end-to-end
+behavior separately. For each independent Angular project, count only
+scenarios from the original application. Report shared task list results
+separately. Document unsupported features and the stage at which they fail.
+Application-specific tags, rewritten screens, substitute services and
+manual bootstrap code invalidate the compatibility result.
+
+For the **Vue consumer fixture**, install the packed adapter in a clean
+consumer project and repeat the installation with `npm ci`. Change the
+fixture template, rebuild and verify the change in the native window.
 
 - **Angular** must compile a standalone AOT component with an external
   template, signals, computed values, event bindings and `Renderer2`.
