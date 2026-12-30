@@ -20,31 +20,58 @@ import {
     validateResponse,
 } from "./application-metrics.mjs";
 
-export function request(port, path, agent) {
+const requestTimeoutMs = 5000;
+const maxResponseBytes = 256 * 1024;
+
+export function request(port, path, agent, timeoutMs = requestTimeoutMs) {
     return new Promise((resolveRequest, reject) => {
+        const expires = performance.now() + timeoutMs;
         const req = http.get(
             { host: "127.0.0.1", port, path, agent },
             (res) => {
                 const chunks = [];
-                res.on("data", (chunk) => chunks.push(chunk));
-                res.on("error", reject);
-                res.on("aborted", () =>
-                    reject(new Error("incomplete response")),
-                );
-                res.on("end", () =>
-                    res.complete
-                        ? resolveRequest({
-                              status: res.statusCode,
-                              reused: req.reusedSocket,
-                              type: res.headers["content-type"],
-                              body: Buffer.concat(chunks),
-                          })
-                        : reject(new Error("incomplete response")),
-                );
+                let bytes = 0;
+                res.on("data", (chunk) => {
+                    bytes += chunk.length;
+                    if (bytes > maxResponseBytes)
+                        return fail(new Error("response body too large"));
+                    chunks.push(chunk);
+                });
+                res.on("error", fail);
+                res.on("aborted", incomplete);
+                res.on("end", () => {
+                    if (!timer) return;
+                    if (!res.complete) return incomplete();
+                    // A busy client may deliver end before an overdue timer.
+                    if (performance.now() >= expires) return expire();
+                    clearTimeout(timer);
+                    timer = null;
+                    resolveRequest({
+                        status: res.statusCode,
+                        reused: req.reusedSocket,
+                        type: res.headers["content-type"],
+                        body: Buffer.concat(chunks, bytes),
+                    });
+                });
             },
         );
-        req.setTimeout(5000, () => req.destroy(new Error("request timeout")));
-        req.on("error", reject);
+        // One deadline through the final body chunk, independent of activity.
+        let timer = setTimeout(expire, Math.ceil(expires - performance.now()));
+        req.on("error", fail);
+        function expire() {
+            fail(new Error(`request timeout after ${timeoutMs} ms: ${path}`));
+        }
+        function incomplete() {
+            fail(new Error("incomplete response"));
+        }
+        function fail(error) {
+            if (!timer) return;
+            clearTimeout(timer);
+            timer = null;
+            // Destroy can also emit aborted/error. Keep the original cause.
+            reject(error);
+            req.destroy();
+        }
     });
 }
 export function timerDrift(response) {
@@ -67,14 +94,47 @@ function checkBody(route, { status, type, body }) {
     };
 }
 
-export async function load(port, path, concurrency, seconds, route, server) {
+export async function load(
+    port,
+    path,
+    concurrency,
+    seconds,
+    route,
+    server,
+    timeoutMs = requestTimeoutMs,
+) {
     const agent = new http.Agent({ keepAlive: true, maxSockets: concurrency });
     const latencies = [];
-    let fresh, reused;
+    const retained = {};
+    const mismatches = { fresh: 0, reused: 0 };
     let reusedResponses = 0;
+    let responses = 0;
     const errors = [];
     let errorCount = 0;
-    let responses = 0;
+
+    function recordError(error) {
+        errorCount++;
+        if (errors.length < 20) errors.push(String(error));
+    }
+
+    function recordResponse(response, latency) {
+        const { status, type, body, reused } = response;
+        const error = validateResponse(route, status, type, body);
+        if (status !== 200) return recordError(error);
+        const kind = reused ? "reused" : "fresh";
+        retained[kind] ??= response;
+        if (error) {
+            // Keep the first mismatch even if the first HTTP 200 was correct.
+            if (mismatches[kind] === 0 && retained[kind] !== response)
+                retained[reused ? "invalidReused" : "invalidFresh"] = response;
+            mismatches[kind]++;
+            return recordError(kind + " response: " + error);
+        }
+        if (reused) reusedResponses++;
+        responses++;
+        latencies.push(latency);
+    }
+
     const startUsage = server && usage(server.pid);
     const start = performance.now();
     const deadline = start + seconds * 1000;
@@ -84,19 +144,17 @@ export async function load(port, path, concurrency, seconds, route, server) {
                 while (performance.now() < deadline) {
                     const before = performance.now();
                     try {
-                        const response = await request(port, path, agent);
-                        if (response.status !== 200)
-                            throw new Error("status " + response.status);
-                        // Retain at most two responses. Compare their bytes after timing.
-                        if (response.reused) {
-                            reusedResponses++;
-                            reused ??= response;
-                        } else fresh ??= response;
-                        responses++;
-                        latencies.push(performance.now() - before);
+                        const response = await request(
+                            port,
+                            path,
+                            agent,
+                            timeoutMs,
+                        );
+                        // Capture latency before validation delays the next call.
+                        const latency = performance.now() - before;
+                        recordResponse(response, latency);
                     } catch (error) {
-                        errorCount++;
-                        if (errors.length < 20) errors.push(String(error));
+                        recordError(error);
                     }
                 }
             }),
@@ -119,26 +177,22 @@ export async function load(port, path, concurrency, seconds, route, server) {
                   100
                 : null;
             result.eventLoopMaxMs = timerDrift(
-                await request(port, "/metrics", false),
+                await request(port, "/metrics", false, timeoutMs),
             );
         } catch (error) {
             result.resourceError = String(error);
         }
     }
     const traffic = {};
-    if (fresh) traffic.fresh = checkBody(route, fresh);
-    if (reused) traffic.reused = checkBody(route, reused);
-    const mismatch = traffic.fresh?.error || traffic.reused?.error;
-    if (mismatch) errors.push("sampled response: " + mismatch);
+    // Recheck and encode the bounded diagnostic samples outside the interval.
+    for (const [key, response] of Object.entries(retained))
+        traffic[key] = checkBody(route, response);
     latencies.sort((a, b) => a - b);
     return {
         ...result,
-        ok:
-            errorCount === 0 &&
-            responses > 0 &&
-            !result.resourceError &&
-            !mismatch,
+        ok: errorCount === 0 && responses > 0 && !result.resourceError,
         traffic,
+        mismatches,
         reusedResponses,
         responses,
         errorCount,
@@ -243,6 +297,10 @@ export async function main({ spawnServer = spawn } = {}) {
         },
         limitations: [
             "Node HTTP client may bottleneck throughput; closed-loop load has coordinated omission.",
+            "Every workload response must complete with HTTP 200, JSON media type and exact bytes. Each interval retains the first HTTP 200 response and first mismatch, if distinct, for fresh and reused sockets separately.",
+            "Latency includes body collection and assembly. Validation follows each latency reading but costs client time, affecting throughput and potentially other requests' latencies. Timings are not directly comparable with sampled validation at 32cd71f7.",
+            `Each request has an absolute ${requestTimeoutMs} ms deadline and a ${maxResponseBytes / 1024} KiB body limit.`,
+            "Nona runs readFileSync inside each readFile promise on file, promises and mixed. The two reads passed to Promise.all run sequentially and block the event loop. These warm-cache routes cannot demonstrate overlapping file I/O.",
             "Linux /proc peak RSS is lifetime high-water (includes startup/warm-up); CPU is server-only.",
             "Event loop delay is maximum 20ms timer drift per interval, not a native histogram.",
             "Allocation and GC pause telemetry unavailable; no inferred allocation/pause claims.",

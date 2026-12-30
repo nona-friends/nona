@@ -342,16 +342,21 @@ served 21,051,488 responses. The separate native PostgreSQL preflight also passe
 
 - [Measured source](https://github.com/nona-friends/nona/commit/32cd71f750ca4b8bf22f3cb95569d09a5e6a42d3)
   `32cd71f750ca4b8bf22f3cb95569d09a5e6a42d3` predates the next merge of main.
-  These measurements describe that revision only.
+  These measurements describe that revision only. They do not validate a
+  later release candidate.
 - The Ubuntu runner had four virtual CPUs on an Intel Xeon Platinum 8573C,
   15 GiB of RAM and Linux 7.0.0-1020-azure x86-64. The Nona package reported
   0.39.0. The other runtimes were Node.js 26.9.0, Bun 1.5.0 and Deno 2.9.10.
   The disposable PostgreSQL 17.6 service used loopback without TLS.
-- The [protocol](bench/README.md#http-application-workloads-728) runs each
-  combination sequentially at concurrency 1, 16 or 64. A two-second warm-up
-  precedes five three-second samples. Checks compare status, content type and
-  the entire body before and after each interval, and sample fresh and reused
-  connections. The timed loop checks status and response completion.
+- The measured driver ran each combination sequentially at concurrency 1, 16
+  or 64. A two-second warm-up preceded five three-second samples. It checked
+  status, content type and the entire body before and after each interval.
+  During load it checked status and completion, then validated only the first
+  fresh and first reused HTTP 200 payloads after timing. Later incorrect
+  HTTP 200 responses could have counted toward throughput and latency.
+  The [current protocol](bench/README.md#http-application-workloads-728)
+  validates every payload after reading its latency. This changes client
+  work and timing boundaries, so the timings are not directly comparable.
 - The [retained artifact](https://github.com/nona-friends/nona/actions/runs/51975662564/artifacts/17949888876)
   contains the machine and version records, raw latencies in
   `http-application/samples.jsonl`, process logs and the JSON and Markdown
@@ -372,6 +377,13 @@ route Node.js reached 15,657.19 requests/s, Bun 17,938.45 and Deno 13,673.19.
 The file route reached 4,823.52 requests/s on Nona with p99 of 31.66 ms and
 13 ms timer drift. The mixed route reached 848.32 with p99 of 146.61 ms and
 62 ms drift. Allocation and GC pause data were unavailable.
+
+On `file`, `promises` and `mixed`, Nona's
+[promise-based file reads](docs/fs.md#callbacks-and-promises) ran
+`readFileSync` inside the promise executor and blocked the event loop.
+The two reads passed to `Promise.all` ran sequentially. The figures compare
+the same warm-cache workload source across runtimes and cannot establish
+overlapping file I/O or disk throughput.
 
 ### Full results
 
@@ -595,6 +607,9 @@ plus the uncommitted benchmark implementation (exact source hashes and dirty sta
 are retained in the report). CPU: AMD Ryzen 9 9950X3D 16-Core Processor .
 All 12 non-database workloads passed byte/status/content-type checks at concurrency
 1 and 2, with one 30ms warm-up and two 50ms measured repeats per cell (48 cells).
+The same [synchronous read limitation](docs/fs.md#callbacks-and-promises)
+applies to Nona's `file`, `promises` and `mixed` routes in this smoke test.
+The two reads in `Promise.all` ran sequentially.
 Median req/s at concurrency 1, shown only to demonstrate the reporting pipeline:
 
 | Workload    | Node.js |  Nona |

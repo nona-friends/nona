@@ -1022,6 +1022,13 @@ substitute local smoke measurements for hosted evidence.
 
 The [published results](../PERFORMANCE.md#http-application-benchmarks-2026-12-27)
 cover all 156 combinations at [32cd71f7](https://github.com/nona-friends/nona/commit/32cd71f750ca4b8bf22f3cb95569d09a5e6a42d3).
+That driver checked payloads on only the first fresh and first reused HTTP 200
+responses in each interval, plus the separate preflight and postflight. Those
+results apply only to that revision. They cannot establish the correctness of
+later responses or validate a release candidate. The current driver checks
+every payload and changes the client cost and latency boundary. Do not compare
+the two sets of timings as equivalent.
+
 The [first hosted attempt](http/evidence/2026-12-20-hosted-failed/README.md)
 retains three Nona PostgreSQL startup failures. Keep failed attempts and
 older driver versions separate when comparing results. To repeat the
@@ -1101,30 +1108,52 @@ keeps `res.end(JSON.stringify(events))` adjacent to exercise Nona's intrinsic
 UTF-8 lowering; `generic` materializes the string in a separate statement.
 `parse` reparses and filters; `transform` allocates new objects. `slice` and
 capturing `regexp` extract identical identifiers from the same paths. `url`
-parses a fixed query. `file` asynchronously reads the entire fixture on each
-request; `promises` reads it twice concurrently with `Promise.all`. `mixed`
-combines a file read, parse/filter, RegExp extraction, allocation and serialization.
-File reads are warm-cache OS reads; there is no cache eviction or disk-I/O claim.
+parses a fixed query.
 
-The driver validates status, JSON content type and complete response bytes before
-and after every warm-up and measured repeat, outside timing. It drains complete
-bodies during timing and counts status errors, truncated responses and timeouts.
-It saves the first successful response on a fresh socket and the first on
-a reused socket, when present. After the load interval it compares both with
-the expected payload and records the number of reused responses. A mismatch
-invalidates the repeat. Other timed responses are drained without comparing bytes.
-A failed preflight prevents measurement; a failed postflight invalidates the
-repeat. Successful requests' latencies are retained individually, including
-P50/P95/P99/P99.9; errors are counted separately, with the first 20 error details
-per repeat. RPS counts complete successful responses over actual elapsed time,
-including the drain of in-flight requests. This is a closed-loop Node HTTP client;
-coordinated omission and client saturation limit interpretation, especially at low
-concurrency. Tail values are observations, never correctness thresholds.
+`file` awaits one `node:fs/promises` read of the full fixture. `promises` passes
+two such calls to `Promise.all`. `mixed` combines one read with parsing, filtering,
+RegExp extraction, allocation and serialization. All runtimes use the same source.
+[Nona's promise API](../docs/fs.md#callbacks-and-promises) executes `readFileSync`
+inside the promise executor, blocking the event loop. The first read finishes
+before the second begins on Nona. These warm-cache results measure each runtime's
+implementation of the workload. They establish neither overlapping reads nor
+physical disk throughput.
+
+The driver checks status, JSON media type and exact body bytes before and after
+each warm-up and measured repeat, outside the load interval. A failed preflight
+prevents the interval from starting. A failed postflight invalidates it. Each
+request, including startup and metrics probes, has an absolute five-second
+deadline through response completion. Receiving data cannot extend it. The
+client destroys the request on timeout or if the body exceeds 256 KiB.
+
+During load, the client records latency from just before issuing the request
+through receipt and assembly of the complete body. It then requires HTTP 200,
+`application/json` before any `;` parameters and byte-for-byte equality with
+the route's precomputed UTF-8 payload on **every** response. Only valid responses
+count toward `responses`, `reusedResponses`, RPS and P50/P95/P99/P99.9. RPS uses
+actual elapsed time including validation and draining in-flight requests.
+Full comparisons can cost time proportional to payload size. They delay the
+next request and may affect other in-flight latencies on the same client event
+loop. Client saturation and coordinated omission limit this closed-loop test.
+Tail values remain observations, never correctness thresholds.
+
+Each failed load request increments `errorCount` once and invalidates the
+interval. This includes transport errors, incomplete bodies, timeouts, size
+limit failures, non-200 statuses and invalid payloads. The first 20 errors
+retain details. `mismatches.fresh` and `mismatches.reused` count the subset of
+complete HTTP 200 responses with a wrong media type, length or byte content.
+For diagnostics, `traffic.fresh` and `traffic.reused` describe the first HTTP 200
+response of each kind in the interval, when present. If the first mismatch of
+that kind comes later, `traffic.invalidFresh` or `traffic.invalidReused` preserves
+it too. The client rechecks at most four retained bodies and encodes failing
+ones as base64 after timing. This sampling limits diagnostic storage only.
 
 `report.json` retains all cells, runtime versions, build logs, source identity,
 dirty state, SHA-256 source/expected-response hashes, response validation results,
-process exit and cleanup failures. `samples.jsonl` additionally retains every
-successful request latency and mismatched pre/post response bytes as base64.
+process exit and cleanup failures. Both `report.json` and `samples.jsonl` preserve
+the traffic samples and any mismatched preflight or postflight body as base64.
+`samples.jsonl` additionally retains every valid request latency, even when
+another request or a metrics probe invalidates the interval.
 Child stdout/stderr are separate logs. Failures and unavailable runtimes/workloads
 remain visible; any unsuccessful or unsupported cell makes the command exit 1.
 `report.md` shows median, min–max and IQR across successful measured repeats only,

@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Add sequential HTTP application benchmarks across Nona, Node.js, Bun and Deno. Validate sampled keep-alive responses, timer measurements and server shutdown. Check the loopback binding of the disposable PostgreSQL service before measuring queries ([#728](https://github.com/nona-friends/nona/issues/728)).
+- Add sequential HTTP application benchmarks across Nona, Node.js, Bun and Deno. Validate every workload response, timer measurements and server shutdown. Enforce an absolute request deadline and check the loopback binding of the disposable PostgreSQL service before measuring queries ([#728](https://github.com/nona-friends/nona/issues/728)).
 
 - Define and validate 415 candidate x86-64 instruction contracts. Report
   direct encoders, coverage gaps, macro and raw observations and ARM64

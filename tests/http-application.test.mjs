@@ -49,6 +49,21 @@ import { request, load } from "../bench/http/application-run.mjs";
 import http from "node:http";
 import net from "node:net";
 
+async function loopback(t, handler) {
+    const server = http.createServer(handler);
+    await new Promise((resolve, reject) => {
+        server.once("error", reject);
+        server.listen(0, "127.0.0.1", resolve);
+    });
+    t.after(() => {
+        return new Promise((resolve) => {
+            server.close(resolve);
+            server.closeAllConnections();
+        });
+    });
+    return server.address().port;
+}
+
 test("load preserves non-success responses as failed measurements", async () => {
     const server = http.createServer((req, res) => {
         res.statusCode = 503;
@@ -80,15 +95,180 @@ test("keep-alive samples reject wrong response bytes on a reused socket", async 
             0.2,
             "static",
         );
-        assert.ok(result.responses > 1);
+        assert.equal(result.responses, 1);
+        assert.ok(result.errorCount > 0);
         assert.equal(result.ok, false);
         assert.equal(result.traffic.fresh.error, null);
         assert.equal(result.traffic.reused.bytes, 0);
         assert.equal(result.traffic.reused.error, "response bytes differ");
+        assert.equal(result.traffic.invalidReused, undefined);
     } finally {
         await new Promise((resolve) => server.close(resolve));
     }
 });
+
+for (const [problem, type, body, reason] of [
+    ["empty body", "application/json", "", /bytes/],
+    ["wrong media type", "text/plain", '{"ok":true}', /content-type/],
+    ["same-length corruption", "application/json", '{"ok":null}', /bytes/],
+]) {
+    test(`late reused responses fail validation for ${problem}`, async (t) => {
+        let requests = 0;
+        const port = await loopback(t, (req, res) => {
+            const valid = ++requests <= 2;
+            res.setHeader("Content-Type", valid ? "application/json" : type);
+            res.end(valid ? '{"ok":true}' : body);
+        });
+        const sample = await load(port, "/probe", 1, 0.1, "static");
+        assert.ok(requests > 2);
+        assert.equal(sample.ok, false);
+        assert.equal(sample.responses, 2);
+        assert.equal(sample.reusedResponses, 1);
+        assert.equal(sample.latenciesMs.length, 2);
+        assert.equal(sample.rps, 2 / (sample.elapsedMs / 1000));
+        assert.equal(sample.errorCount, requests - 2);
+        assert.deepEqual(sample.mismatches, { fresh: 0, reused: requests - 2 });
+        assert.equal(sample.errors.length, Math.min(20, requests - 2));
+        assert.match(sample.errors[0], reason);
+        assert.equal(sample.traffic.fresh.error, null);
+        assert.equal(sample.traffic.reused.error, null);
+        const failure = sample.traffic.invalidReused;
+        assert.match(failure.error, reason);
+        assert.equal(failure.contentType, type);
+        assert.equal(failure.bytes, Buffer.byteLength(body));
+        assert.equal(
+            failure.actualBase64,
+            Buffer.from(body).toString("base64"),
+        );
+    });
+}
+
+test("a single bad fresh response between valid ones invalidates the repeat", async (t) => {
+    let requests = 0;
+    const port = await loopback(t, (req, res) => {
+        res.setHeader("Connection", "close");
+        res.setHeader("Content-Type", "application/json");
+        res.end(++requests === 3 ? '{"ok":null}' : '{"ok":true}');
+    });
+    const sample = await load(port, "/probe", 1, 0.1, "static");
+    assert.ok(requests > 3);
+    assert.equal(sample.ok, false);
+    assert.equal(sample.errorCount, 1);
+    assert.deepEqual(sample.mismatches, { fresh: 1, reused: 0 });
+    assert.equal(sample.responses, requests - 1);
+    assert.equal(sample.reusedResponses, 0);
+    assert.equal(sample.traffic.fresh.error, null);
+    assert.match(sample.traffic.invalidFresh.error, /bytes/);
+});
+
+test("valid chunked JSON with a charset counts on fresh and reused sockets", async (t) => {
+    let requests = 0;
+    const port = await loopback(t, (req, res) => {
+        requests++;
+        res.setHeader("Content-Type", "application/json; charset=utf-8");
+        res.write('{"ok":');
+        res.end("true}");
+    });
+    const sample = await load(port, "/probe", 1, 0.1, "static");
+    assert.ok(requests > 2);
+    assert.equal(sample.ok, true);
+    assert.equal(sample.errorCount, 0);
+    assert.equal(sample.responses, requests);
+    assert.equal(sample.reusedResponses, requests - 1);
+    assert.equal(sample.latenciesMs.length, requests);
+    assert.equal(sample.traffic.fresh.error, null);
+    assert.equal(sample.traffic.reused.error, null);
+});
+
+// Bound stalled fixtures and verify the client closed the socket first.
+function watchForClientClose(res, closed) {
+    const cutoff = setTimeout(() => {
+        closed.resolve(false);
+        res.destroy();
+    }, 1000);
+    res.once("close", () => {
+        clearTimeout(cutoff);
+        closed.resolve(true);
+    });
+}
+
+test("an absolute deadline closes a dripping response and preserves earlier traffic", async (t) => {
+    let requests = 0;
+    let chunks = 0;
+    const closed = Promise.withResolvers();
+    const port = await loopback(t, (req, res) => {
+        res.setHeader("Content-Type", "application/json");
+        if (++requests === 1) return res.end('{"ok":true}');
+        res.write("{");
+        const drip = setInterval(() => {
+            chunks++;
+            res.write(" ");
+        }, 10);
+        res.once("close", () => clearInterval(drip));
+        watchForClientClose(res, closed);
+    });
+    const sample = await load(port, "/probe", 1, 0.1, "static", undefined, 200);
+    assert.equal(requests, 2);
+    assert.ok(chunks > 1);
+    assert.equal(sample.ok, false);
+    assert.equal(sample.responses, 1);
+    assert.equal(sample.latenciesMs.length, 1);
+    assert.equal(sample.errorCount, 1);
+    assert.match(sample.errors[0], /timeout/);
+    assert.equal(await closed.promise, true, "client must close the socket");
+});
+
+test("the deadline also applies before metrics headers arrive", async (t) => {
+    const closed = Promise.withResolvers();
+    const port = await loopback(t, (req, res) => {
+        if (req.url === "/metrics") return watchForClientClose(res, closed);
+        res.setHeader("Content-Type", "application/json");
+        res.end('{"ok":true}');
+    });
+    const sample = await load(
+        port,
+        "/probe",
+        1,
+        0.05,
+        "static",
+        { pid: process.pid, ticks: 100 },
+        150,
+    );
+    assert.ok(sample.responses > 0);
+    assert.equal(sample.ok, false);
+    assert.equal(sample.errorCount, 0);
+    assert.match(sample.resourceError, /timeout/);
+    assert.equal(sample.latenciesMs.length, sample.responses);
+    assert.equal(await closed.promise, true, "client must close the socket");
+});
+
+test("oversized chunked bodies fail before unbounded buffering", async (t) => {
+    const chunk = Buffer.alloc(160 * 1024);
+    const port = await loopback(t, (req, res) => {
+        res.write(chunk);
+        res.end(chunk);
+    });
+    await assert.rejects(request(port, "/probe", false), /too large/);
+});
+
+test("completed and aborted requests leave no pending deadline timers", async (t) => {
+    const port = await loopback(t, (req, res) => {
+        if (req.url === "/ok") return res.end("ok");
+        res.write("partial");
+        setImmediate(() => res.destroy());
+    });
+    const timers = () => {
+        const resources = process.getActiveResourcesInfo();
+        return resources.filter((name) => name === "Timeout").length;
+    };
+    const before = timers();
+    for (let i = 0; i < 3; i++) {
+        assert.equal((await request(port, "/ok", false)).status, 200);
+        await assert.rejects(request(port, "/abort", false));
+    }
+    assert.equal(timers(), before);
+});
+
 test("metric responses invalidate a load without losing raw request timings", async () => {
     const server = http.createServer((req, res) => {
         res.setHeader("Content-Type", "application/json");
@@ -252,7 +432,7 @@ test(
     },
 );
 
-test("metric responses and failing postflight both survive in the reports", async () => {
+test("traffic, metrics and postflight failures all survive in the reports", async () => {
     mkdirSync("work", { recursive: true });
     const out = mkdtempSync(resolve("work/http-application-metrics-"));
     const saved = { ...process.env };
@@ -274,7 +454,7 @@ test("metric responses and failing postflight both survive in the reports", asyn
                     [
                         "-e",
                         `
-                    let metrics=0;
+                    let metrics=0, requests=0;
                     require("node:http").createServer((req,res)=>{
                         res.setHeader("Content-Type","application/json");
                         if (req.url==="/metrics"){
@@ -283,6 +463,8 @@ test("metric responses and failing postflight both survive in the reports", asyn
                         } else if (metrics>=3){
                             res.statusCode=503;
                             res.end("unavailable");
+                        } else if (metrics===2 && ++requests===3) {
+                            res.end('{"ok":null}');
                         } else res.end('{"ok":true}');
                     }).listen(Number(process.env.PORT),"127.0.0.1");
                 `,
@@ -299,8 +481,16 @@ test("metric responses and failing postflight both survive in the reports", asyn
         const raw = JSON.parse(
             readFileSync(resolve(out, "samples.jsonl"), "utf8"),
         );
+        assert.equal(raw.latenciesMs.length, raw.responses);
         for (const sample of [raw, cell.samples[0]]) {
             assert.equal(sample.ok, false);
+            assert.equal(sample.errorCount, 1);
+            assert.equal(sample.mismatches.reused, 1);
+            assert.equal(sample.traffic.reused.error, null);
+            assert.equal(
+                sample.traffic.invalidReused.actualBase64,
+                Buffer.from('{"ok":null}').toString("base64"),
+            );
             assert.match(sample.resourceError, /metrics status 500/);
             assert.match(sample.error, /status 503/);
             assert.equal(sample.postflight.status, 503);

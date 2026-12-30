@@ -1,3 +1,5 @@
+import { expected, routes } from "./application-fixture.mjs";
+
 export function percentile(sorted, fraction) {
     return sorted.length
         ? sorted[Math.max(0, Math.ceil(sorted.length * fraction) - 1)]
@@ -37,12 +39,20 @@ export function summarize(samples) {
         result[key] = distribution(good.map((sample) => sample[key]));
     return result;
 }
-import { expected } from "./application-fixture.mjs";
+
+// Materialize the reference bytes once, before any load interval.
+const expectedBodies = new Map(
+    routes.map((route) => [route, Buffer.from(expected(route))]),
+);
+
 export function validateResponse(route, status, contentType, body) {
     if (status !== 200) return "status " + status;
+    const matches = expectedBodies.get(route).equals(body);
     if (contentType?.split(";")[0] !== "application/json")
-        return "content-type " + contentType;
-    if (!Buffer.from(expected(route)).equals(body))
-        return "response bytes differ";
-    return null;
+        return (
+            "content-type " +
+            contentType +
+            (matches ? "" : ", response bytes differ")
+        );
+    return matches ? null : "response bytes differ";
 }
