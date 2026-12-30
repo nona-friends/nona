@@ -119,9 +119,11 @@ try {
             new Error("Adapter can preallocate at most four realms"),
             { adapter: true },
         );
+    // A script var $262 already owns a writable, nonconfigurable property
+    // when the combined prelude and test start executing.
     const host =
         print +
-        "Object.defineProperty(globalThis,'$262',{configurable:true,writable:true,value:{detachArrayBuffer:ArrayBuffer.__nonaDetachInternal,evalScript:" +
+        "Object.defineProperty(globalThis,'$262',{configurable:!('$262' in globalThis),writable:true,value:{detachArrayBuffer:ArrayBuffer.__nonaDetachInternal,evalScript:" +
         unavailable("evalScript") +
         "}});delete ArrayBuffer.__nonaDetachInternal;\n" +
         makeRealmHarness(realms, unavailable) +

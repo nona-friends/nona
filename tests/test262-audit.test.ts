@@ -827,6 +827,118 @@ test("AOT extraction ignores ordinary receivers and keeps computed host calls", 
     assert.deepEqual(host.agentSources('local.agent.start("ordinary")'), []);
 });
 
+test("a bare script var $262 preserves the installed agent in either declaration order", async () => {
+    const host = await import(
+        pathToFileURL(resolve("scripts/test262-host.mjs")).href
+    );
+    const entry = { fileName: "case.js", moduleHost: host.moduleHost };
+    const call = '$262.agent.start("$262.agent.leaving();");';
+    for (const source of [`var $262; ${call}`, `${call} var $262;`]) {
+        for (const auditMode of [false, true]) {
+            assert.deepEqual(host.agentSources(source, auditMode), [
+                "$262.agent.leaving();",
+            ]);
+            assert.deepEqual(host.agentSources(source, auditMode, entry), []);
+        }
+    }
+    const paired = `
+        var $262 = { agent: { start(value) {} } };
+        $262.agent.start("let = ;");
+        globalThis.$262.agent.start("host");
+    `;
+    assert.deepEqual(host.agentSources(paired, true), []);
+    assert.deepEqual(host.agentSources(paired, true, entry), ["host"]);
+    assert.throws(
+        () =>
+            host.agentSources('var $262; $262.agent.start(String("x"));', true),
+        { adapter: true, message: /statically/ },
+    );
+});
+
+test("a script globalThis initializer replaces only the qualified receiver, after evaluation", async () => {
+    const host = await import(
+        pathToFileURL(resolve("scripts/test262-host.mjs")).href
+    );
+    const source = `
+        globalThis["$262"]["agent"]["start"]("before");
+        var globalThis = {
+            started: globalThis.$262.agent.start("during"),
+            $262: { agent: { start(value) {} } }
+        }, result = globalThis["$262"]["agent"]["start"]("let = ;");
+        var globalThis;
+        globalThis.$262.agent.start(String("data"));
+        $262.agent.start("direct");
+    `;
+    for (const auditMode of [false, true])
+        assert.deepEqual(host.agentSources(source, auditMode), [
+            "before",
+            "during",
+            "direct",
+        ]);
+    assert.throws(
+        () =>
+            host.agentSources(
+                'globalThis.$262.agent.start(String("x")); var globalThis = {};',
+                true,
+            ),
+        { adapter: true, message: /statically/ },
+    );
+});
+
+test("script writes to $262 affect both spellings without hiding earlier calls", async () => {
+    const host = await import(
+        pathToFileURL(resolve("scripts/test262-host.mjs")).href
+    );
+    for (const target of ["var $262", "$262", 'globalThis["$262"]']) {
+        const source = `
+            $262.agent.start("before");
+            ${target} = { agent: { start(value) {} } };
+            var $262;
+            $262.agent.start("let = ;");
+            globalThis["$262"].agent.start(String("data"));
+        `;
+        assert.deepEqual(host.agentSources(source), ["before"]);
+        assert.deepEqual(host.agentSources(source, true), ["before"]);
+    }
+});
+
+test("AOT extraction respects local and hoisted bindings and preserves unchanged globals", async () => {
+    const host = await import(
+        pathToFileURL(resolve("scripts/test262-host.mjs")).href
+    );
+    const source = `
+        function local() {
+            $262.agent.start("local");
+            var $262, globalThis;
+            globalThis.$262.agent.start("local");
+        }
+        function later() { globalThis = {}; }
+        const ordinary = { agent: { start(value) {} } };
+        { let $262 = ordinary; $262.agent.start("lexical"); }
+        with ({ $262: ordinary }) { $262.agent.start("with"); }
+        if (false) { var $262 = {}; }
+        while (false) { var globalThis = {}; }
+        globalThis.$262.agent.start("preserved");
+        var globalThis = this, $262 = globalThis.$262;
+        globalThis.$262.agent.start("qualified");
+        if (true) globalThis = { $262: ordinary };
+        globalThis.$262.agent.start("let = ;");
+        $262.agent.start("direct");
+    `;
+    assert.deepEqual(host.agentSources(source, true), [
+        "preserved",
+        "qualified",
+        "direct",
+    ]);
+    assert.deepEqual(
+        host.agentSources(
+            'globalThis.$262.agent.start("ordinary"); function globalThis() {} $262.agent.start("direct");',
+            true,
+        ),
+        ["direct"],
+    );
+});
+
 test("AOT extraction distinguishes module bindings from script globals and unshadowed host calls", async () => {
     const host = await import(
         pathToFileURL(resolve("scripts/test262-host.mjs")).href
@@ -934,6 +1046,24 @@ test("isolated adapter installs the agent before Atomics helpers extend it", () 
         {
             text: 'assert($262.agent.timeouts.small === 200); $262.agent .start("$262.agent.leaving();");',
             includes: ["atomicsHelper.js"],
+            outcome: "pass",
+        },
+    ]);
+});
+
+test("the script adapter preserves a bare $262 and leaves replacement receiver data alone", () => {
+    runAdapterFixtures([
+        {
+            text: 'var $262; $262.agent.start("$262.agent.leaving();");',
+            outcome: "pass",
+        },
+        {
+            text: `
+                var globalThis = {
+                    $262: { agent: { start(value) { assert(value === "let = ;"); } } }
+                };
+                globalThis["$262"]["agent"]["start"]("let = ;");
+            `,
             outcome: "pass",
         },
     ]);

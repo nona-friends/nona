@@ -281,7 +281,10 @@ async function runCase(path) {
               "var print = function(message){console.log(message)};",
           )
         : harness;
-    const agents = agentSources(source);
+    const entry = moduleCase
+        ? { fileName: join(root, "test", path), moduleHost }
+        : undefined;
+    const agents = agentSources(source, false, entry);
     const prelude =
         baseHarness +
         "\n" +

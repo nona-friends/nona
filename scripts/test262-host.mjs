@@ -24,6 +24,7 @@ export const moduleHost = {
 import { lex } from "../dist/src/frontend/lexer.js";
 import { parse } from "../dist/src/frontend/parser.js";
 import { bind } from "../dist/src/frontend/binder.js";
+import { boundNames } from "../dist/src/frontend/declarations.js";
 import { loadModuleGraph } from "../dist/src/frontend/modules.js";
 
 // Realms are compiled in only for tests that create them (each adds a full runtime copy).
@@ -63,7 +64,7 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
     try {
         if (moduleEntry) {
             // Only module records get a module environment in the binder.
-            // Bind imports through the audit snapshot and visit only the entry.
+            // Bind imports through the runner's host and visit only the entry.
             const records = loadModuleGraph(
                 modulePath(moduleEntry.fileName),
                 source,
@@ -78,18 +79,40 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
     } catch {
         return [];
     }
-    // An ordinary method (including a locally bound $262) can take arbitrary
-    // strings. Only extract calls rooted at an unshadowed host reference.
-    const globalName = (node, name) =>
-        node.kind === "Identifier" &&
-        node.name === name &&
-        bound.bindings.get(node)?.kind === "globalProperty" &&
-        !bound.withChains.has(node);
-    const host = (node) =>
-        globalName(node, "$262") ||
-        (node.kind === "Member" &&
-            node.property?.value === "$262" &&
-            globalName(node.object, "globalThis"));
+    // Nonlexical script globals alias properties of the global object. A
+    // script var $262 uses a slot, while var globalThis reuses a built-in.
+    const globalName = (node) => {
+        if (node.kind !== "Identifier" || bound.withChains.has(node)) return;
+        const binding = bound.bindings.get(node);
+        if (
+            binding?.kind === "globalProperty" ||
+            (binding?.kind === "global" && !binding.lexical && !binding.module)
+        )
+            return node.name;
+    };
+    const globalProperty = (node, live) =>
+        node.kind === "Member" &&
+        live.globalThis &&
+        globalName(node.object) === "globalThis"
+            ? node.property?.value
+            : globalName(node);
+    // Replacing globalThis only affects qualified calls. A write to $262
+    // through either spelling affects both. A bare var writes nothing.
+    const write = (target, value, live) => {
+        if (target.kind === "ArrayPattern" || target.kind === "ObjectPattern") {
+            for (const id of boundNames(target)) write(id, null, live);
+            return;
+        }
+        const name = globalProperty(target, live);
+        if (name !== "$262" && name !== "globalThis") return;
+        if (value && globalProperty(value, live) === name) return;
+        live[name] =
+            name === "globalThis" && live.scriptThis && value?.kind === "This";
+    };
+    const globals = { globalThis: true, $262: true, scriptThis: !moduleEntry };
+    // Body functions are instantiated before the first statement.
+    for (const fn of bound.declarations)
+        if (fn.module === undefined) write(fn.declaration.id, null, globals);
     const found = [],
         constants = new Map();
     // Top-level `const NAME = literal` values may appear in agent templates.
@@ -147,12 +170,39 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
         }
         return undefined;
     };
-    const visit = (node) => {
+    const visit = (node, live) => {
         if (Array.isArray(node)) {
-            node.forEach(visit);
+            for (const item of node) visit(item, live);
             return;
         }
         if (!node || typeof node !== "object") return;
+        // A deferred body or a skipped branch must not hide a later host call.
+        if (node.kind === "Function" || node.kind === "FunctionExpression")
+            live = { ...live, scriptThis: live.scriptThis && !!node.arrow };
+        if (node.kind === "If" || node.kind === "Conditional") {
+            visit(node.test, live);
+            const yes = { ...live },
+                no = { ...live };
+            visit(node.consequent, yes);
+            visit(node.alternate, no);
+            // Inspect both arms for workers. After an unknown test, retain
+            // a host reference if either arm could have preserved it.
+            if (node.test.kind === "Literal")
+                Object.assign(live, node.test.value ? yes : no);
+            else {
+                live.globalThis = yes.globalThis || no.globalThis;
+                live.$262 = yes.$262 || no.$262;
+            }
+            return;
+        }
+        if (
+            node.kind === "Binary" &&
+            ["&&", "||", "??"].includes(node.operator)
+        ) {
+            visit(node.left, live);
+            visit(node.right, { ...live });
+            return;
+        }
         if (
             node.kind === "For" &&
             node.init?.kind === "Var" &&
@@ -177,29 +227,42 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
                     value++
                 ) {
                     loopValues.set(name, value);
-                    visit(node.body);
+                    visit(node.body, live);
                 }
                 if (saved === undefined) loopValues.delete(name);
                 else loopValues.set(name, saved);
                 return;
             }
         }
-        if (node.kind === "Var" && loopValues.size)
-            for (const declaration of node.declarations) {
-                const value =
-                    declaration.id.kind === "Identifier"
-                        ? constant(declaration.init)
-                        : undefined;
-                if (value !== undefined)
-                    loopValues.set(declaration.id.name, value);
+        if (node.kind === "Var") {
+            // Each initializer can still use the old value, and the next
+            // declarator in the same statement observes the write.
+            for (const { id, init } of node.declarations) {
+                visit(init, live);
+                visit(id, live);
+                if (init && node.declarationKind === "var")
+                    write(id, init, live);
+                if (loopValues.size && id.kind === "Identifier") {
+                    const value = constant(init);
+                    if (value !== undefined) loopValues.set(id.name, value);
+                }
             }
+            return;
+        }
+        if (node.kind === "Assignment" && node.operator === "=") {
+            visit(node.left, live);
+            visit(node.right, live);
+            write(node.left, node.right, live);
+            return;
+        }
         if (
             node.kind === "Call" &&
             node.callee?.kind === "Member" &&
             node.callee.property?.value === "start" &&
             node.callee.object?.kind === "Member" &&
             node.callee.object.property?.value === "agent" &&
-            host(node.callee.object.object)
+            live.$262 &&
+            globalProperty(node.callee.object.object, live) === "$262"
         ) {
             const value = constant(node.arguments[0]);
             if (typeof value === "string")
@@ -212,10 +275,15 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
                 throw error;
             }
         }
-        for (const [key, value] of Object.entries(node))
-            if (key !== "span") visit(value);
+        // Outside the counting-loop case, the body and update may never run.
+        const loop = ["For", "ForIn", "ForOf", "While"].includes(node.kind);
+        for (const [key, value] of Object.entries(node)) {
+            if (key === "span") continue;
+            const optional = loop && (key === "body" || key === "update");
+            visit(value, optional ? { ...live } : live);
+        }
     };
-    visit(ast.body);
+    visit(ast.body, globals);
     return found;
 }
 export function agentHarness(sources, unavailable) {
