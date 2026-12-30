@@ -149,9 +149,6 @@ export function writeStageSnapshot<T>(
     copy: (value: T) => T,
 ): void {
     const write = store.set;
-    write.call(
-        store,
-        request,
-        write === store.snapshotWriter ? value : copy(value),
-    );
+    const snapshot = write === store.snapshotWriter ? value : copy(value);
+    Reflect.apply(write, store, [request, snapshot]);
 }

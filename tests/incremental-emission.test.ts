@@ -503,6 +503,9 @@ test("emission misses share live bytes only with the designated snapshot writer"
             return false;
         };
         const store = { ...cache.store, set, snapshotWriter: set };
+        Object.defineProperty(set, "call", {
+            value: () => assert.fail("wrong snapshot callback"),
+        });
         run(store);
         run({ ...store, set: set.bind(store) });
         assert.equal(writes, 2);
