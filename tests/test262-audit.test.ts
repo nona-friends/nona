@@ -902,6 +902,68 @@ test("script writes to $262 affect both spellings without hiding earlier calls",
     }
 });
 
+test("AOT extraction keeps normal and caught paths separate until finally", async () => {
+    const host = await import(
+        pathToFileURL(resolve("scripts/test262-host.mjs")).href
+    );
+    const source = `
+        try {} catch (e) { $262 = {}; }
+        $262.agent.start("normal");
+        try { mayThrow(); $262 = {}; }
+        catch { globalThis.$262.agent.start("caught"); }
+        finally { $262.agent.start("finally"); }
+        $262.agent.start("after");
+        try {} catch ($262) { $262.agent.start(String("local")); }
+        finally { globalThis.$262 = { agent: { start(value) {} } }; }
+        $262.agent.start(String("data"));
+    `;
+    for (const auditMode of [false, true])
+        assert.deepEqual(host.agentSources(source, auditMode), [
+            "normal",
+            "caught",
+            "finally",
+            "after",
+        ]);
+    const optionalReceiver = `
+        try { mayThrow(); } catch { globalThis = {}; }
+        globalThis.$262 = { agent: { start(value) {} } };
+        $262.agent.start("direct");
+    `;
+    assert.deepEqual(host.agentSources(optionalReceiver, true), ["direct"]);
+    assert.throws(
+        () =>
+            host.agentSources(
+                'try {} catch { $262 = {}; } $262.agent.start(String("x"));',
+                true,
+            ),
+        { adapter: true, message: /statically/ },
+    );
+});
+
+test("AOT extraction resolves the assignment receiver before evaluating the RHS", async () => {
+    const host = await import(
+        pathToFileURL(resolve("scripts/test262-host.mjs")).href
+    );
+    const source = `
+        var globalThis = {};
+        globalThis.$262 = globalThis = this;
+        $262.agent.start("direct");
+        globalThis.$262.agent.start("restored");
+        globalThis["$262"] = globalThis = {
+            started: $262.agent.start("during"),
+            agent: { start(value) {} }
+        };
+        $262.agent.start("let = ;");
+        $262.agent.start(String("data"));
+    `;
+    for (const auditMode of [false, true])
+        assert.deepEqual(host.agentSources(source, auditMode), [
+            "direct",
+            "restored",
+            "during",
+        ]);
+});
+
 test("AOT extraction respects local and hoisted bindings and preserves unchanged globals", async () => {
     const host = await import(
         pathToFileURL(resolve("scripts/test262-host.mjs")).href
@@ -1065,6 +1127,39 @@ test("the script adapter preserves a bare $262 and leaves replacement receiver d
                 globalThis["$262"]["agent"]["start"]("let = ;");
             `,
             outcome: "pass",
+        },
+    ]);
+});
+
+test("the audit prelude starts workers after optional writes, receiver changes and hoisting", () => {
+    const start = '$262.agent.start("$262.agent.leaving();");';
+    runAdapterFixtures([
+        {
+            text: `try {} catch (e) { $262 = {}; } ${start}`,
+            outcome: "pass",
+        },
+        {
+            text: `
+                var globalThis = {};
+                var receiver = globalThis;
+                globalThis.$262 = globalThis = this;
+                assert(receiver.$262 === this);
+                ${start}
+            `,
+            outcome: "pass",
+        },
+        {
+            text: `
+                function globalThis() {}
+                assert(typeof globalThis === "function");
+                assert(globalThis.$262 === undefined && globalThis.print === undefined);
+                assert(this.$262 === $262 && $262.global === this);
+                ${start}
+                print("started");
+            `,
+            variant: "strict",
+            outcome: "pass",
+            runtime: { status: 0, lines: ["fixture:ready", "started"] },
         },
     ]);
 });

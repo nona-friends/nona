@@ -98,7 +98,9 @@ try {
     // A test or include may leave stdout mid-line. console.log supplies only
     // the trailing newline, so start every audit record on its own line.
     const marker = (suffix) => JSON.stringify("\n" + token + ":" + suffix);
-    const print = `Object.defineProperty(globalThis,"print",{configurable:true,writable:true,value:function(message){message=String(message);console.log(message==="Test262:AsyncTestComplete"?${marker("done")}:message.indexOf("Test262:AsyncTestFailure:")===0?${marker("async-failure:")}+message:message)}});\n`;
+    // Even for modules the prelude is a classic script. Its top-level this
+    // still names the global object if a hoisted declaration replaced globalThis.
+    const print = `Object.defineProperty(this,"print",{configurable:true,writable:true,value:function(message){message=String(message);console.log(message==="Test262:AsyncTestComplete"?${marker("done")}:message.indexOf("Test262:AsyncTestFailure:")===0?${marker("async-failure:")}+message:message)}});\n`;
     // Preserve global script/module evaluation: a try/catch around the
     // source would change declaration instantiation and lexical scope.
     const observer =
@@ -123,7 +125,7 @@ try {
     // when the combined prelude and test start executing.
     const host =
         print +
-        "Object.defineProperty(globalThis,'$262',{configurable:!('$262' in globalThis),writable:true,value:{detachArrayBuffer:ArrayBuffer.__nonaDetachInternal,evalScript:" +
+        "Object.defineProperty(this,'$262',{configurable:!('$262' in this),writable:true,value:{detachArrayBuffer:ArrayBuffer.__nonaDetachInternal,evalScript:" +
         unavailable("evalScript") +
         "}});delete ArrayBuffer.__nonaDetachInternal;\n" +
         makeRealmHarness(realms, unavailable) +

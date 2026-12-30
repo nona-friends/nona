@@ -42,12 +42,12 @@ export function makeRealmHarness(realms, unavailable) {
         ? "if(!create||remaining===0)return missing();remaining--;"
         : 'if(!create)throw new Error("createRealm is unavailable");';
     return (
-        '(function(){var create=typeof __nonaCreateRealm==="function"?__nonaCreateRealm:undefined;delete globalThis.__nonaCreateRealm;' +
+        '(function(root){var host=root.$262,create=typeof root.__nonaCreateRealm==="function"?root.__nonaCreateRealm:undefined;delete root.__nonaCreateRealm;' +
         budget +
         "function wrap(g){var detach=g.ArrayBuffer.__nonaDetachInternal;delete g.ArrayBuffer.__nonaDetachInternal;" +
         `return {global:g,detachArrayBuffer:detach,gc:${gc},createRealm:createRealm,evalScript:${evaluate}}}` +
         `function createRealm(){${guard}return wrap(create())}` +
-        `$262.createRealm=createRealm;$262.global=globalThis;$262.gc=${gc}})();\n`
+        `host.createRealm=createRealm;host.global=root;host.gc=${gc}})(this);\n`
     );
 }
 export const realmHarness = makeRealmHarness();
@@ -90,29 +90,35 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
         )
             return node.name;
     };
-    const globalProperty = (node, live) =>
+    // If paths disagree on globalThis, a qualified call may reach the host,
+    // but a qualified write cannot rule out a later direct call.
+    const merge = (live, other) => {
+        if (live.globalThis !== other.globalThis) live.globalThis = null;
+        live.$262 ||= other.$262;
+    };
+    const globalProperty = (node, live, forWrite = false) =>
         node.kind === "Member" &&
-        live.globalThis &&
+        (forWrite ? live.globalThis : live.globalThis !== false) &&
         globalName(node.object) === "globalThis"
             ? node.property?.value
             : globalName(node);
     // Replacing globalThis only affects qualified calls. A write to $262
     // through either spelling affects both. A bare var writes nothing.
-    const write = (target, value, live) => {
-        if (target.kind === "ArrayPattern" || target.kind === "ObjectPattern") {
-            for (const id of boundNames(target)) write(id, null, live);
-            return;
-        }
-        const name = globalProperty(target, live);
+    const write = (name, value, live) => {
         if (name !== "$262" && name !== "globalThis") return;
         if (value && globalProperty(value, live) === name) return;
         live[name] =
             name === "globalThis" && live.scriptThis && value?.kind === "This";
     };
+    const writeBinding = (target, value, live) => {
+        for (const id of boundNames(target))
+            write(globalName(id), id === target ? value : null, live);
+    };
     const globals = { globalThis: true, $262: true, scriptThis: !moduleEntry };
     // Body functions are instantiated before the first statement.
     for (const fn of bound.declarations)
-        if (fn.module === undefined) write(fn.declaration.id, null, globals);
+        if (fn.module === undefined)
+            write(globalName(fn.declaration.id), null, globals);
     const found = [],
         constants = new Map();
     // Top-level `const NAME = literal` values may appear in agent templates.
@@ -181,18 +187,27 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
             live = { ...live, scriptThis: live.scriptThis && !!node.arrow };
         if (node.kind === "If" || node.kind === "Conditional") {
             visit(node.test, live);
-            const yes = { ...live },
-                no = { ...live };
-            visit(node.consequent, yes);
-            visit(node.alternate, no);
+            const alternate = { ...live };
+            visit(node.consequent, live);
+            visit(node.alternate, alternate);
             // Inspect both arms for workers. After an unknown test, retain
             // a host reference if either arm could have preserved it.
-            if (node.test.kind === "Literal")
-                Object.assign(live, node.test.value ? yes : no);
-            else {
-                live.globalThis = yes.globalThis || no.globalThis;
-                live.$262 = yes.$262 || no.$262;
+            if (node.test.kind !== "Literal") merge(live, alternate);
+            else if (!node.test.value) Object.assign(live, alternate);
+            return;
+        }
+        if (node.kind === "Try") {
+            // A throw may precede a write in the try body. Inspect the catch
+            // on its own path, then run finally on the joined state.
+            const caught = { ...live };
+            visit(node.body, live);
+            if (node.handler) {
+                merge(caught, live);
+                visit(node.parameter, caught);
+                visit(node.handler, caught);
+                merge(live, caught);
             }
+            visit(node.finalizer, live);
             return;
         }
         if (
@@ -241,7 +256,7 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
                 visit(init, live);
                 visit(id, live);
                 if (init && node.declarationKind === "var")
-                    write(id, init, live);
+                    writeBinding(id, init, live);
                 if (loopValues.size && id.kind === "Identifier") {
                     const value = constant(init);
                     if (value !== undefined) loopValues.set(id.name, value);
@@ -250,9 +265,18 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
             return;
         }
         if (node.kind === "Assignment" && node.operator === "=") {
-            visit(node.left, live);
-            visit(node.right, live);
-            write(node.left, node.right, live);
+            const { left, right } = node;
+            if (left.kind === "ArrayPattern" || left.kind === "ObjectPattern") {
+                visit(right, live);
+                visit(left, live);
+                writeBinding(left, null, live);
+            } else {
+                // Resolve the reference before the RHS can replace its base.
+                visit(left, live);
+                const name = globalProperty(left, live, true);
+                visit(right, live);
+                write(name, right, live);
+            }
             return;
         }
         if (
@@ -291,7 +315,7 @@ export function agentHarness(sources, unavailable) {
         if (!unavailable) return "";
         // Without worker programs codegen installs no native agent bindings.
         // Helpers may still extend the main agent or use its clock.
-        return `$262.agent={start:${unavailable("agent.start")},broadcast:${unavailable("agent.broadcast")},getReport:${unavailable("agent.getReport")},sleep:${unavailable("agent.sleep")},monotonicNow:function(){return Date.now()}};\n`;
+        return `this.$262.agent={start:${unavailable("agent.start")},broadcast:${unavailable("agent.broadcast")},getReport:${unavailable("agent.getReport")},sleep:${unavailable("agent.sleep")},monotonicNow:function(){return Date.now()}};\n`;
     }
     const missing = unavailable
         ? `return (${unavailable("agent.start")})()`
@@ -299,7 +323,7 @@ export function agentHarness(sources, unavailable) {
     return (
         "var __nonaAgentSources=" +
         JSON.stringify(sources) +
-        ";$262.agent={start:function(source){var index=-1;for(var k=0;k<__nonaAgentSources.length;k++)" +
+        ";this.$262.agent={start:function(source){var index=-1;for(var k=0;k<__nonaAgentSources.length;k++)" +
         "if(__nonaAgentSources[k]===source){index=k;__nonaAgentSources[k]=null;break}" +
         "if(index<0)" +
         missing +
