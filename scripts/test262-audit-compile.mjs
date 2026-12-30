@@ -6,6 +6,7 @@ import { compile, fileModuleHost } from "../dist/src/compiler.js";
 import { agentSources, agentHarness, realmHarness } from "./test262-host.mjs";
 import { lex } from "../dist/src/frontend/lexer.js";
 import { parse } from "../dist/src/frontend/parser.js";
+import { auditHarness } from "./test262-audit-outcomes.mjs";
 import {
     inputFailureStatus,
     prepareSource,
@@ -80,7 +81,6 @@ const moduleHost = {
 };
 try {
     const raw = row.variant === "raw";
-    const asyncCase = row.metadata.flags.includes("async");
     const parseNegative = row.metadata.negative?.phase === "parse";
     // Harness injection must not displace the source's own directive prologue.
     const ownStrict =
@@ -112,24 +112,15 @@ try {
         "}});delete ArrayBuffer.__nonaDetachInternal;\n" +
         realmHost +
         observer;
-    const harnessNames =
-        raw || parseNegative
-            ? []
-            : [
-                  "assert.js",
-                  "sta.js",
-                  ...(asyncCase ? ["doneprintHandle.js"] : []),
-                  ...row.metadata.includes,
-              ];
+    const harnessNames = auditHarness(row);
     const prelude =
         raw || parseNegative
             ? ""
             : host +
+              agentHarness(agents) +
               harnessNames
                   .map((name) => readText("harness/" + name))
                   .join("\n") +
-              "\n" +
-              agentHarness(agents) +
               `\nconsole.log(${JSON.stringify(token + ":ready")});\n`;
     const requestedRealms =
         (text.match(/createRealm\(/g) || []).length +

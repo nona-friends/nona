@@ -19,6 +19,11 @@ import {
 } from "./test262-audit-plan.mjs";
 import { spawnSync } from "node:child_process";
 import {
+    caseToken,
+    compilerOptions,
+    returnedResult,
+} from "./test262-audit-outcomes.mjs";
+import {
     attemptStart,
     attemptFinish,
     makeReport,
@@ -26,7 +31,6 @@ import {
 } from "./test262-audit-reports.mjs";
 import {
     sha256,
-    identity,
     gitSources,
     boundedProcess,
     compileOutcome,
@@ -262,6 +266,7 @@ export function runAudit() {
             "test262-host.mjs",
             "test262-audit-config.mjs",
             "test262-audit-helpers.mjs",
+            "test262-audit-outcomes.mjs",
             "test262-audit-runner.mjs",
             "test262-audit-compile.mjs",
             "test262-audit-reports.mjs",
@@ -395,8 +400,7 @@ export function runAudit() {
                 }
                 const scratch = join(evidence, "attempts", start.attempt);
                 mkdirSync(scratch, { recursive: true });
-                const token =
-                    "NONA_TEST262_" + identity([header.identity, row.id]);
+                const token = caseToken(header, row);
                 const image = join(
                     scratch,
                     "case" + (process.platform === "win32" ? ".exe" : ""),
@@ -412,12 +416,7 @@ export function runAudit() {
                         snapshot,
                         filesPath,
                         filesHash,
-                        options: {
-                            target: settings.target,
-                            gcStress: settings.gcStress,
-                            fullRuntime: settings.fullRuntime,
-                            unhandledRejections: settings.unhandledRejections,
-                        },
+                        options: compilerOptions(settings),
                         token,
                         image,
                         result: resultPath,
@@ -450,12 +449,7 @@ export function runAudit() {
                     },
                 );
                 let compiled = compilerProcess;
-                if (
-                    !compilerProcess.error &&
-                    !compilerProcess.signal &&
-                    compilerProcess.status === 0 &&
-                    existsSync(resultPath)
-                ) {
+                if (returnedResult(compilerProcess) && existsSync(resultPath)) {
                     try {
                         compiled = JSON.parse(readFileSync(resultPath, "utf8"));
                     } catch {
@@ -472,7 +466,7 @@ export function runAudit() {
                               infrastructure: compilerProcess.error,
                           }
                         : compiled.infrastructure ||
-                            (compilerProcess.status === 0 &&
+                            (returnedResult(compilerProcess) &&
                                 !existsSync(resultPath))
                           ? {
                                 outcome: null,
@@ -481,14 +475,7 @@ export function runAudit() {
                                     compiled.infrastructure ||
                                     "Missing compiler result",
                             }
-                          : compiled.adapter
-                            ? {
-                                  outcome: "skip",
-                                  phase: "compile",
-                                  reasonKind: "adapter",
-                                  reason: compiled.adapter,
-                              }
-                            : compileOutcome(row.metadata.negative, compiled);
+                          : compileOutcome(row.metadata.negative, compiled);
                 let runtime;
                 if (!outcome) {
                     chmodSync(image, 0o755);
@@ -518,6 +505,7 @@ export function runAudit() {
                                   row.metadata.flags.includes("async"),
                                   runtime,
                                   token,
+                                  row.variant,
                               );
                 }
                 save(

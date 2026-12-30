@@ -52,12 +52,21 @@ jobs:
                   New-Item -ItemType Directory evidence -Force | Out-Null
                   if ($env:NONA_RUNNER_ENVIRONMENT -ne 'github-hosted' -or $env:RUNNER_ARCH -ne 'X64') { throw 'GitHub-hosted x64 required' }
                   'NONA_RUNNER_ENVIRONMENT=github-hosted' | Add-Content $env:GITHUB_ENV
-                  @{'run'=$env:GITHUB_RUN_ID; 'attempt'=$env:GITHUB_RUN_ATTEMPT; 'tooling'=$env:GITHUB_SHA; 'environment'=$env:NONA_RUNNER_ENVIRONMENT; 'image'=$env:ImageOS; 'imageVersion'=$env:ImageVersion} | ConvertTo-Json | Set-Content evidence/host.json
+                  @{'run'=$env:GITHUB_RUN_ID; 'attempt'=$env:GITHUB_RUN_ATTEMPT; 'eventSha'=$env:GITHUB_SHA; 'tooling'=$null; 'environment'=$env:NONA_RUNNER_ENVIRONMENT; 'image'=$env:ImageOS; 'imageVersion'=$env:ImageVersion} | ConvertTo-Json | Set-Content evidence/host.json
             - uses: actions/checkout@v4
               with:
                   ref: ${{ github.event.pull_request.head.sha || github.sha }}
                   path: tools
                   persist-credentials: false
+            - name: Verify and record the tooling checkout
+              env:
+                  EXPECTED_TOOLING: ${{ github.event.pull_request.head.sha || github.sha }}
+              run: |
+                  $head = git -C tools rev-parse --verify HEAD
+                  if ($LASTEXITCODE -ne 0 -or $head -cnotmatch '^[a-f0-9]{40}$' -or $head -cne $env:EXPECTED_TOOLING) { throw 'Unexpected tooling checkout' }
+                  $receipt = Get-Content -Raw evidence/host.json | ConvertFrom-Json -AsHashtable
+                  $receipt.tooling = $head
+                  $receipt | ConvertTo-Json | Set-Content evidence/host.json
             - uses: actions/setup-node@v4
               with:
                   node-version: ${{ env.NODE_VERSION }}
@@ -110,12 +119,21 @@ jobs:
                   New-Item -ItemType Directory evidence -Force | Out-Null
                   if ($env:NONA_RUNNER_ENVIRONMENT -ne 'github-hosted' -or $env:RUNNER_ARCH -ne 'X64') { throw 'GitHub-hosted x64 required' }
                   'NONA_RUNNER_ENVIRONMENT=github-hosted' | Add-Content $env:GITHUB_ENV
-                  @{'run'=$env:GITHUB_RUN_ID; 'attempt'=$env:GITHUB_RUN_ATTEMPT; 'tooling'=$env:GITHUB_SHA; 'environment'=$env:NONA_RUNNER_ENVIRONMENT; 'image'=$env:ImageOS; 'imageVersion'=$env:ImageVersion} | ConvertTo-Json | Set-Content evidence/host.json
+                  @{'run'=$env:GITHUB_RUN_ID; 'attempt'=$env:GITHUB_RUN_ATTEMPT; 'eventSha'=$env:GITHUB_SHA; 'tooling'=$null; 'environment'=$env:NONA_RUNNER_ENVIRONMENT; 'image'=$env:ImageOS; 'imageVersion'=$env:ImageVersion} | ConvertTo-Json | Set-Content evidence/host.json
             - uses: actions/checkout@v4
               with:
                   ref: ${{ github.event.pull_request.head.sha || github.sha }}
                   path: tools
                   persist-credentials: false
+            - name: Verify and record the tooling checkout
+              env:
+                  EXPECTED_TOOLING: ${{ github.event.pull_request.head.sha || github.sha }}
+              run: |
+                  $head = git -C tools rev-parse --verify HEAD
+                  if ($LASTEXITCODE -ne 0 -or $head -cnotmatch '^[a-f0-9]{40}$' -or $head -cne $env:EXPECTED_TOOLING) { throw 'Unexpected tooling checkout' }
+                  $receipt = Get-Content -Raw evidence/host.json | ConvertFrom-Json -AsHashtable
+                  $receipt.tooling = $head
+                  $receipt | ConvertTo-Json | Set-Content evidence/host.json
             - uses: actions/setup-node@v4
               with:
                   node-version: ${{ env.NODE_VERSION }}
@@ -342,6 +360,7 @@ jobs:
                       evidence/t262-*.json
                       evidence/t262-*.json.progress
                       evidence/t262-*.json.inputs/manifest.json
+                      evidence/t262-*.json.inputs/attempts/**
                       evidence/SHA256SUMS
                   if-no-files-found: error
                   retention-days: 90
@@ -469,6 +488,7 @@ jobs:
                       evidence/t262-*.json
                       evidence/t262-*.json.progress
                       evidence/t262-*.json.inputs/manifest.json
+                      evidence/t262-*.json.inputs/attempts/**
                       evidence/SHA256SUMS
                   if-no-files-found: error
                   retention-days: 90

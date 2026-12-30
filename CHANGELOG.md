@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Install the Test262 agent before helpers, require ordered setup and async
+  completion for instrumented tests, and check audit outcomes against retained
+  process evidence. Verify shared inputs and native targets across platforms,
+  mark incomplete category totals as unmeasured and record the verified tooling
+  checkout separately from the workflow event
+  ([#739](https://github.com/nona-friends/nona/issues/739)).
+
 - Isolate Test262 audit and witness subprocess environments, record effective
   settings and prevent inherited GC-stress disabling, Windows key aliases and
   Node coverage injection from changing audit execution. Add production launch

@@ -43,6 +43,10 @@ import {
 } from "../scripts/test262-witness-cases.mjs";
 import { observation } from "../scripts/test262-audit-witnesses.mjs";
 import { artifactInventory } from "../scripts/test262-audit-retrieve.mjs";
+import {
+    observedResult,
+    writeAttemptFiles,
+} from "./fixtures/test262-audit-evidence.mjs";
 
 const compiler = "a".repeat(40),
     tooling = "b".repeat(40);
@@ -76,7 +80,7 @@ const execution = hostedExecution({
     GITHUB_RUN_ID: "123",
     GITHUB_RUN_ATTEMPT: "2",
 });
-function fixture() {
+function fixture(runnable = 2) {
     const cases = Array.from({ length: 64 }, (_, i) => ({
         id: `${i < 32 ? "language" : "intl402"}/case-${i}.js#sloppy`,
         path: `${i < 32 ? "language" : "intl402"}/case-${i}.js`,
@@ -84,8 +88,21 @@ function fixture() {
         sourceMode: "script",
         sourceHash: digest(String(i)),
         category: i < 32 ? "language" : "intl402",
-        reasons: [],
-        metadata: { features: [], flags: [], includes: [] },
+        reasons:
+            i < runnable
+                ? []
+                : [
+                      {
+                          kind: "host",
+                          value: "CanBlockIsFalse",
+                          reason: "Main agent can block",
+                      },
+                  ],
+        metadata: {
+            features: [],
+            flags: i < runnable ? [] : ["CanBlockIsFalse"],
+            includes: [],
+        },
     }));
     return {
         schema: 1,
@@ -113,10 +130,16 @@ function store(
         missing = false,
         staleExecution = false,
         omitLast = false,
+        changeProvenance = () => {},
     } = {},
 ) {
     const files = Object.fromEntries(
         plan.cases.map((row) => ["test/" + row.path, row.sourceHash]),
+    );
+    files["harness/assert.js"] = digest("assert");
+    files["harness/sta.js"] = digest("sta");
+    const blobs = Object.fromEntries(
+        Object.keys(files).map((path) => [path, "1".repeat(40)]),
     );
     for (const platform of ["linux", "win32"])
         for (let index = 0; index < plan.shards; index++) {
@@ -126,18 +149,25 @@ function store(
             const provenance = {
                 compiler: {
                     revision: compiler,
-                    inputs: { x: "x" },
-                    outputs: { y: "y" },
+                    inputs: { x: digest("source") },
+                    outputs: { y: digest(platform) },
                 },
                 toolingRevision: tooling,
-                test262: { revision: plan.test262, files, blobs: {} },
-                tools: { runner: "same" },
+                test262: { revision: plan.test262, files, blobs },
+                tools: { runner: digest("runner") },
                 config: plan.config,
                 filters: plan.filters,
-                settings: { target: platform, ...executionSettings },
+                settings: {
+                    target: platform + "-x64",
+                    unhandledRejections: "ignore",
+                    ...executionSettings,
+                },
                 platform,
                 arch: "x64",
-                node: { version: executionSettings.node },
+                node: {
+                    version: executionSettings.node,
+                    executableHash: digest(platform),
+                },
                 selection: {
                     hash: digest(JSON.stringify(plan, null, 2) + "\n"),
                     shards: plan.shards,
@@ -146,6 +176,7 @@ function store(
             };
             if (incompatible && index === 2)
                 provenance.compiler.revision = "c".repeat(40);
+            changeProvenance(provenance);
             const header = {
                 schema: 2,
                 mode: "supported-contract",
@@ -160,12 +191,7 @@ function store(
                 const start = attemptStart(header, row.id, 1);
                 events.push(
                     start,
-                    attemptFinish(start, {
-                        ...row,
-                        outcome: "pass",
-                        phase: "runtime",
-                        completion: { kind: "normal" },
-                    }),
+                    attemptFinish(start, observedResult(header, row)),
                 );
             }
             if (cancelled && index === 0)
@@ -177,8 +203,14 @@ function store(
                 `t262-${index}.json`,
             );
             mkdirSync(path + ".inputs", { recursive: true });
+            const sums = writeAttemptFiles(path + ".inputs", manifest, events);
             atomicJSON(path + ".inputs/manifest.json", manifest);
-            atomicJSON(path, makeReport(manifest, events));
+            atomicJSON(
+                path,
+                makeReport(manifest, events, {
+                    target: provenance.settings.target,
+                }),
+            );
             writeFileSync(
                 path + ".progress",
                 [
@@ -196,6 +228,16 @@ function store(
                             "  " +
                             `t262-${index}.json` +
                             suffix,
+                    )
+                    .concat(
+                        sums.map(
+                            ([file, hash]) =>
+                                hash +
+                                "  t262-" +
+                                index +
+                                ".json.inputs/" +
+                                file,
+                        ),
                     )
                     .join("\n") + "\n",
             );
@@ -220,7 +262,13 @@ test("hosted gates require full pins, frozen checksum and identical partitions",
         { GITHUB_RUN_ID: "123", GITHUB_RUN_ATTEMPT: "0" },
     ])
         assert.throws(() => hostedExecution(env));
-    for (const value of ["main", "v0.40.0", "abc", compiler.toUpperCase()])
+    for (const value of [
+        "main",
+        "v0.40.0",
+        "abc",
+        compiler.toUpperCase(),
+        [compiler],
+    ])
         assert.throws(() => exactSHA(value));
     assert.equal(exactSHA(compiler), compiler);
     const plan = fixture(),
@@ -328,9 +376,119 @@ test("full audit admission binds the hosted shard to the owner's dispatch inputs
         assert.throws(() => auditSelection(emptyFilters, env), /approval/);
     }
 });
-test("both complete platform inventories reconcile, with Intl outside core counts", (t) => {
+for (const [field, change] of [
+    [
+        "harness",
+        (p) =>
+            (p.test262.files = {
+                ...p.test262.files,
+                "harness/assert.js": digest(p.platform),
+            }),
+    ],
+    ["compiler source", (p) => (p.compiler.inputs.x = digest(p.platform))],
+    ["tooling", (p) => (p.tools.runner = digest(p.platform))],
+    [
+        "missing harness blob",
+        (p) => delete p.test262.blobs["harness/assert.js"],
+    ],
+    ["target", (p) => (p.settings.target = "linux-x64")],
+])
+    test("hosted input checks reject inconsistent " + field, (t) => {
+        const root = temporary(t),
+            plan = fixture();
+        store(root, plan, { changeProvenance: change });
+        assert.throws(
+            () => reconcileHosted(root, plan, execution),
+            /Incomplete win32/,
+        );
+    });
+
+test("missing Windows evidence leaves core and Intl explicitly unmeasured", (t) => {
+    const root = temporary(t);
+    assert.throws(
+        () => reconcileHosted(root, fixture(), execution),
+        /Incomplete win32/,
+    );
+    for (const name of ["core", "intl402"]) {
+        const category = JSON.parse(
+            readFileSync(join(root, "win32", name + ".json")),
+        );
+        assert.deepEqual([category.complete, category.counts], [false, null]);
+    }
+});
+
+test("resealed hosted reports and journals cannot turn a nonzero exit into a pass", async (t) => {
     const root = temporary(t),
         plan = fixture();
+    store(root, plan);
+    const shard = join(root, "linux/shard-0");
+    const path = join(shard, "t262-0.json");
+    const report = JSON.parse(readFileSync(path));
+    const events = readFileSync(path + ".progress", "utf8")
+        .trimEnd()
+        .split("\n")
+        .map((line) => JSON.parse(line));
+    for (const result of [
+        report.results[0],
+        report.attempts[0].result,
+        events[2].result,
+    ])
+        result.runtime.status = 1;
+    atomicJSON(path, report);
+    writeFileSync(
+        path + ".progress",
+        events.map((event) => JSON.stringify(event) + "\n").join(""),
+    );
+    await seal(shard);
+    assert.throws(
+        () => reconcileHosted(root, plan, execution),
+        /Incomplete linux/,
+    );
+    const summary = JSON.parse(readFileSync(join(root, "linux/summary.json")));
+    assert.match(summary.errors[0].error, /execution evidence/);
+    assert.equal(summary.coverage.accounted, 62);
+    assert.equal(
+        JSON.parse(readFileSync(join(root, "linux/core.json"))).counts,
+        null,
+    );
+});
+
+test("hosted coverage needs sealed attempt files, including empty logs", (t) => {
+    const root = temporary(t),
+        plan = fixture();
+    store(root, plan);
+    const shard = join(root, "linux/shard-0");
+    const path = join(shard, "t262-0.json");
+    const attempt = JSON.parse(readFileSync(path)).attempts[0].attempt;
+    const checksums = join(shard, "SHA256SUMS");
+    const sums = readFileSync(checksums, "utf8");
+    const file = join(path + ".inputs", "attempts", attempt, "compile/stderr");
+    const bytes = readFileSync(file);
+    rmSync(file);
+    assert.throws(
+        () => reconcileHosted(root, plan, execution),
+        /Incomplete linux/,
+    );
+    writeFileSync(file, bytes);
+    writeFileSync(
+        checksums,
+        sums
+            .split("\n")
+            .filter((line) => !line.endsWith("/request.json"))
+            .join("\n"),
+    );
+    assert.throws(
+        () => reconcileHosted(root, plan, execution),
+        /Incomplete linux/,
+    );
+    assert.throws(() => loadAudit(join(root, "linux")), /checksum/);
+    writeFileSync(checksums, sums);
+    assert.equal(reconcileHosted(root, plan, execution).complete, true);
+});
+
+test("both complete platform inventories reconcile, with Intl outside core counts", (t) => {
+    const root = temporary(t),
+        plan = fixture(64);
     store(root, plan);
     const report = reconcileHosted(root, plan, execution);
     assert.equal(report.complete, true);
@@ -338,6 +496,7 @@ test("both complete platform inventories reconcile, with Intl outside core count
     assert.equal(report.casesPerPlatform, 64);
     assert.equal(report.platforms.linux.coverage.fullSelection, true);
     const intl = JSON.parse(readFileSync(join(root, "linux/intl402.json")));
+    assert.equal(intl.complete, true);
     assert.equal(intl.counts.pass, 32);
     const directory = join(root, "linux");
     const setPath = join(directory, "audit-set.json");
@@ -406,16 +565,13 @@ test("terminating a bounded child leaves its started attempt incomplete instead 
     assert.equal(child.error?.code, "ETIMEDOUT");
     assert.ok(readFileSync(path + ".progress", "utf8").includes(start.attempt));
     // Update only the derivative checksum; retain the complete old report.
+    const sums = join(root, "linux/shard-0/SHA256SUMS");
     writeFileSync(
-        join(root, "linux/shard-0/SHA256SUMS"),
-        ["", ".progress", ".inputs/manifest.json"]
-            .map(
-                (suffix) =>
-                    digest(readFileSync(path + suffix)) +
-                    "  t262-0.json" +
-                    suffix,
-            )
-            .join("\n") + "\n",
+        sums,
+        readFileSync(sums, "utf8").replace(
+            /^[a-f0-9]{64}(?=  t262-0.json.progress$)/m,
+            digest(readFileSync(path + ".progress")),
+        ),
     );
     assert.throws(
         () => reconcileHosted(root, plan, execution),
@@ -462,6 +618,18 @@ test("artifact recovery rejects expired/missing artifacts and never mixes run at
         name,
     }));
     verifyShardArtifacts(all, "123", "2");
+    for (const change of [
+        { size_in_bytes: undefined },
+        { digest: [row.digest] },
+    ]) {
+        const changed = all.map((item, i) =>
+            i ? item : { ...item, ...change },
+        );
+        assert.throws(
+            () => verifyShardArtifacts(changed, "123", "2"),
+            /Missing\/invalid raw/,
+        );
+    }
     assert.throws(
         () =>
             verifyShardArtifacts(
@@ -474,6 +642,27 @@ test("artifact recovery rejects expired/missing artifacts and never mixes run at
         /Missing\/invalid raw/,
     );
 });
+test("validation receipts distinguish checked-out PR heads from workflow event SHAs", () => {
+    const { jobs } = parse(
+        readFileSync(".github/workflows/test262-audit.yml", "utf8"),
+    );
+    for (const id of ["validate-linux", "validate-windows"]) {
+        const { steps } = jobs[id];
+        const checkout = steps.findIndex(
+            (step) => step.uses === "actions/checkout@v4",
+        );
+        assert.match(steps[0].run, /'eventSha'=\$env:GITHUB_SHA/);
+        assert.doesNotMatch(steps[0].run, /'tooling'=\$env:GITHUB_SHA/);
+        const receipt = steps
+            .slice(checkout + 1)
+            .find((step) => step.env?.EXPECTED_TOOLING);
+        assert.equal(receipt.env.EXPECTED_TOOLING, steps[checkout].with.ref);
+        assert.match(receipt.run, /git -C tools rev-parse --verify HEAD/);
+        assert.match(receipt.run, /-cne \$env:EXPECTED_TOOLING/);
+        assert.match(receipt.run, /\$receipt\.tooling = \$head/);
+    }
+});
+
 test("candidate jobs require the owner for both dispatch and reruns", () => {
     const { jobs } = parse(
         readFileSync(".github/workflows/test262-audit.yml", "utf8"),
@@ -511,6 +700,14 @@ test("workflow keeps PR validation bounded and execution explicit on literal hos
             ),
         );
         if (id.startsWith("execute-")) {
+            const coverage = uploads.find((step) =>
+                step.with.name.startsWith("test262-coverage-"),
+            );
+            assert.ok(
+                coverage.with.path.includes(
+                    "evidence/t262-*.json.inputs/attempts/**",
+                ),
+            );
             assert.match(job.if, /workflow_dispatch.*execute-candidate/);
             assert.equal(job.strategy["fail-fast"], false);
             assert.equal(job.strategy["max-parallel"], 1);

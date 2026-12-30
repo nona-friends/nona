@@ -10,6 +10,12 @@ import {
 import { join, resolve, relative } from "node:path";
 import { isDeepStrictEqual as equal } from "node:util";
 import {
+    caseToken,
+    compilerOptions,
+    returnedResult,
+    verifyOutcome,
+} from "./test262-audit-outcomes.mjs";
+import {
     digest,
     frozenPlan,
     planBytes,
@@ -161,6 +167,8 @@ export function reconcile(manifest, events) {
                 !row.reasons.length || row.outcome === "skip",
                 "Excluded case must remain a skip",
             );
+            if (row.outcome !== null)
+                verifyOutcome(manifest, inventory.get(event.id), row);
             attempt.result = row;
             attempt.finished = event.time;
         }
@@ -245,6 +253,11 @@ export function makeReport(manifest, events, extra = {}) {
 
 export function validateReport(manifest, report) {
     validateManifest(manifest);
+    if (manifest.provenance.selection || Object.hasOwn(report, "target"))
+        ensure(
+            report.target === manifest.provenance.settings.target,
+            "Mismatched report target",
+        );
     ensure(
         Object.entries(manifest.header).every(([key, value]) =>
             equal(report[key], value),
@@ -290,6 +303,86 @@ export function validateRetainedReport(manifest, report, journalText) {
     // Progress may be newer than an atomically written final snapshot. In
     // particular, a newly started rerun invalidates an old complete snapshot.
     return journal;
+}
+
+export function coverageVerifier(shard) {
+    const lines = readFileSync(join(shard, "SHA256SUMS"), "utf8").split(
+        /\r?\n/,
+    );
+    const checksums = new Map();
+    for (const line of lines) {
+        if (!line) continue;
+        const match = /^([a-f0-9]{64})  (.+)$/.exec(line);
+        if (!match || checksums.has(match[2]))
+            throw Error("Invalid or duplicate coverage checksum");
+        checksums.set(match[2], match[1]);
+    }
+    return (file, bytes) => {
+        if (checksums.get(file) !== digest(bytes))
+            throw Error("Coverage checksum mismatch/missing checksum: " + file);
+    };
+}
+
+// Resolve only locally derived names. Absolute paths recorded by a worker
+// are evidence about its invocation, never paths to open during recovery.
+export function validateAttemptFiles(directory, manifest, state, verify) {
+    const { header, provenance, cases } = manifest;
+    const rows = new Map(cases.map((row) => [row.id, row]));
+    const filesHash = digest(JSON.stringify(provenance.test262.files) + "\n");
+    const options = compilerOptions(provenance.settings);
+    for (const { id, attempt, result } of state.attempts) {
+        if (!result || result.infrastructure || result.phase === "selection")
+            continue;
+        const row = rows.get(id);
+        const load = (file) => {
+            const name = "attempts/" + attempt + "/" + file;
+            const bytes = readFileSync(join(directory, name));
+            verify?.(name, bytes);
+            return bytes.toString("utf8");
+        };
+        const request = JSON.parse(load("request.json"));
+        const snapshot = request.snapshot.replaceAll("\\", "/");
+        const base = snapshot.slice(0, -"/sources".length);
+        const scratch = base + "/attempts/" + attempt;
+        ensure(
+            equal(request.row, row) &&
+                request.filesHash === filesHash &&
+                request.token === caseToken(header, row) &&
+                equal(request.options, options) &&
+                snapshot.endsWith("/sources") &&
+                request.filesPath.replaceAll("\\", "/") ===
+                    base + "/files.json" &&
+                request.result.replaceAll("\\", "/") ===
+                    scratch + "/compiled.json" &&
+                request.image.replaceAll("\\", "/") ===
+                    scratch +
+                        (provenance.platform === "win32"
+                            ? "/case.exe"
+                            : "/case"),
+            "Mismatched request evidence: " + id,
+        );
+        const { compilerProcess, compiled, runtime } = result;
+        if (returnedResult(compilerProcess)) {
+            ensure(
+                equal(JSON.parse(load("compiled.json")), compiled) &&
+                    (!compiled.entryFile ||
+                        compiled.entryFile.replaceAll("\\", "/") ===
+                            snapshot + "/test/" + row.path),
+                "Mismatched compiler evidence: " + id,
+            );
+        }
+        for (const [phase, run] of [
+            ["compile", compilerProcess],
+            ["runtime", runtime],
+        ]) {
+            if (!run) continue;
+            for (const stream of ["stdout", "stderr"])
+                ensure(
+                    load(phase + "/" + stream) === run[stream],
+                    "Mismatched " + phase + " output evidence: " + id,
+                );
+        }
+    }
 }
 
 function verifySelection(shards, caseCount, { execution, provenance }) {
@@ -403,6 +496,20 @@ export function loadAudit(directory) {
         "Audit set has missing/duplicate cases",
     );
     const fullSelection = verifySelection(shards, caseIds.size, common);
+    for (const [index, { id, manifest, state }] of shards.entries()) {
+        const name = set.shards[index].report;
+        const directory = fullSelection ? join(root, "shard-" + id) : root;
+        const verify = fullSelection ? coverageVerifier(directory) : undefined;
+        if (verify)
+            for (const suffix of ["", ".progress", ".inputs/manifest.json"])
+                verify(name + suffix, readFileSync(join(root, name + suffix)));
+        validateAttemptFiles(
+            join(directory, name + ".inputs"),
+            manifest,
+            state,
+            (path, bytes) => verify?.(name + ".inputs/" + path, bytes),
+        );
+    }
     return {
         set,
         shards,

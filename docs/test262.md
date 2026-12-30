@@ -108,6 +108,16 @@ separately rather than inventing an identity or reusing its classifications.
 Only a validated finish supplies a result with case metadata and diagnostics.
 A start carrying a result is invalid even after a valid snapshot. Requests,
 compiler results and raw output live under `.inputs/attempts/<attempt-id>/`.
+The runner and reconciler share the [outcome rules](../scripts/test262-audit-outcomes.mjs).
+For each completed attempt they derive the phase and outcome from compiler
+and, when required, native process observations. The recorded completion,
+async counts and reasons must agree. Only an inventory exclusion can skip
+execution entirely. Resume and summary checks also match the request to the
+case, frozen file map, target, options and attempt paths. They check the
+adapter result and each launched process's stdout and stderr, including
+empty files. A compiler timeout or abnormal exit can leave no result file.
+A terminal compiler verdict requires no native process.
+
 An interrupted start stays in the journal; ordinary resumption starts another
 attempt for each missing or infrastructure-failed case. To repeat completed
 cases, set `TEST262_RERUN_IDS` to a UTF-8 file with one exact `path#variant` per
@@ -193,8 +203,12 @@ expected `SyntaxError` type. Other diagnostics and compiler crashes never count
 as negative success. Runtime negatives use the public uncaught-exception
 capture callback and require the expected constructor name after successful
 harness setup, followed by exit code 1; matching diagnostic text is insufficient.
-Asynchronous positives require exactly one successful `$DONE` notification and
-a successful process exit. Tests execute in fresh native processes without
+The adapter installs the AOT agent host before helpers can extend it. After
+the harness and includes finish, it emits a case-specific readiness marker.
+Instrumented positives require exactly one such marker and exit status zero.
+Async positives also require exactly one successful `$DONE` after readiness
+and no async failure. Raw scripts keep their original bytes, with no prelude
+or readiness requirement. Tests execute in fresh native processes without
 wrapping script/module bodies in a function or `try` block.
 
 Adapter limitations are reported explicitly: raw modes requiring injected
@@ -237,6 +251,11 @@ must verify against that candidate's inputs and outputs. Incompatible older
 compiler APIs/stamps fail visibly; they require a reviewed compatibility adapter
 before a historical rerun can count as equivalent evidence.
 
+In bounded validation, `host.json` records the workflow event commit as
+`eventSha`. The `tooling` field stays null until the job verifies the checkout
+HEAD against the requested PR head or dispatch SHA. This keeps a synthetic
+PR merge commit separate from the revision used to build the witnesses.
+
 Both platforms use the same plan. Shard `i` gets sorted inventory positions
 `position % 32 == i`; selection exclusions stay unchanged. Each shard runs one
 case at a time, with one active shard per platform, independent 60-second compile
@@ -247,8 +266,15 @@ all cases were attempted; reconciliation independently checks coverage.
 
 The always-run reconciliation job requires all 32 shards on **each** platform,
 the exact case union, original manifests/journals and compatible provenance.
+It compares compiler inputs, the entire Test262 source and harness hash and
+Git blob maps, tooling and shared settings across Linux and Windows. The
+compiler request and report must target `linux-x64` or `win32-x64` for the
+respective platform. Build outputs and Node binaries may differ between
+platforms and must agree within each platform.
 It publishes `coverage.json`, per-platform `summary.json`, `core.json` excluding
-Intl, and separate `intl402.json`. Reconciliation processes one shard at a time;
+Intl, and separate `intl402.json`. For incomplete platforms both category
+files carry `complete: false` and `counts: null`. The summary retains partial
+accounting and errors. Reconciliation processes one shard at a time;
 the hosted summary references each original manifest instead of duplicating its
 large pinned-source maps. It also verifies each coverage file's checksum and
 requires the API inventory to contain every nonempty raw artifact and its digest.
@@ -266,7 +292,12 @@ markers and untruncated stdout/stderr; build/install/driver logs are retained to
 Hidden source files are explicitly included. Names contain platform, shard, run
 ID and run attempt; retries cannot silently overwrite an earlier attempt.
 Separate smaller coverage artifacts let reconciliation avoid downloading every
-compiler/source snapshot. Raw artifacts remain authoritative.
+compiler/source snapshot. They include the attempt directories alongside the
+report, journal, manifest and shard `SHA256SUMS`. Hosted reconciliation and
+standalone recovery of its aggregate require matching checksums for those
+three documents and every required attempt file. Keep the original
+`shard-<index>/` directories with the aggregate. Raw artifacts remain
+authoritative.
 
 Artifacts request 90-day retention; it is **not durable storage**. An abruptly
 terminated or never-started job may upload nothing despite `always()`. Reconciliation

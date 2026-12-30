@@ -23,6 +23,9 @@ const { supportedContract } = await import(
     pathToFileURL(resolve("scripts/test262-audit-config.mjs")).href
 );
 const copy = (value: any) => structuredClone(value);
+const { observedResult, tokenFor, writeAttemptFiles } = await import(
+    pathToFileURL(resolve("tests/fixtures/test262-audit-evidence.mjs")).href
+);
 function fixture() {
     const cases = [
         "language/eval.js",
@@ -65,9 +68,14 @@ function fixture() {
         test262: {
             revision: "pin",
             blobs: { "harness/assert.js": "blob" },
-            files: Object.fromEntries(
-                cases.map((c) => ["test/" + c.path, c.sourceHash]),
-            ),
+            files: {
+                "harness/assert.js": helpers.sha256("assert"),
+                "harness/sta.js": helpers.sha256("sta"),
+                "harness/doneprintHandle.js": helpers.sha256("done"),
+                ...Object.fromEntries(
+                    cases.map((c) => ["test/" + c.path, c.sourceHash]),
+                ),
+            },
         },
         tools: { adapter: "same" },
         config: {
@@ -76,7 +84,13 @@ function fixture() {
             supportedLaterFeatures: ["regexp-match-indices"],
         },
         filters: {},
-        settings: { timeout: 1000 },
+        settings: {
+            timeout: 1000,
+            target: "win32-x64",
+            gcStress: false,
+            fullRuntime: false,
+            unhandledRejections: "ignore",
+        },
         node: { version: "test" },
         platform: "win32",
         arch: "x64",
@@ -98,20 +112,14 @@ function fixture() {
         const start = reports.attemptStart(manifest.header, row.id, 1);
         events.push(
             start,
-            reports.attemptFinish(start, {
-                ...row,
-                outcome: ["pass", "fail", "skip", "timeout", "crash", "pass"][
-                    i
-                ],
-                phase: i === 2 ? "selection" : "runtime",
-                completion: { kind: i === 1 ? "throw" : "normal" },
-                runtime: {
-                    status: i === 4 ? -1073741819 : 0,
-                    signal: i === 3 ? "SIGTERM" : null,
-                    stdout: "effect:1\neffect:2\n",
-                    stderr: "full diagnostic\n",
-                },
-            }),
+            reports.attemptFinish(
+                start,
+                observedResult(
+                    manifest.header,
+                    row,
+                    ["pass", "fail", "skip", "timeout", "crash", "pass"][i],
+                ),
+            ),
         );
     }
     return { manifest, events };
@@ -121,11 +129,28 @@ function reidentify(manifest: any) {
     manifest.header.identity = helpers.identity(manifest.provenance);
     manifest.header.cases = manifest.cases.length;
 }
+function rebind(manifest: any, events: any[]) {
+    return events.map((event) => ({
+        ...event,
+        attempt: reports.attemptStart(manifest.header, event.id, event.sequence)
+            .attempt,
+        ...(event.result
+            ? {
+                  result: observedResult(
+                      manifest.header,
+                      manifest.cases.find((row: any) => row.id === event.id),
+                      event.result.outcome,
+                  ),
+              }
+            : {}),
+    }));
+}
 function store(directory: string, manifest: any, events: any[]) {
     const name = "t262-supported-contract.json",
         path = join(directory, name);
     mkdirSync(path + ".inputs", { recursive: true });
     reports.atomicJSON(path + ".inputs/manifest.json", manifest);
+    writeAttemptFiles(path + ".inputs", manifest, events);
     reports.atomicJSON(path, reports.makeReport(manifest, events));
     writeFileSync(
         path + ".progress",
@@ -147,6 +172,172 @@ function temporary(t: any) {
     t.after(() => rmSync(directory, { recursive: true, force: true }));
     return directory;
 }
+
+const invalidClaims: Record<string, (result: any) => void> = {
+    "absent execution": (r: any) => {
+        delete r.compilerProcess;
+        delete r.compiled;
+        delete r.runtime;
+    },
+    "contradictory runtime exit": (r: any) => (r.runtime.status = 1),
+    "missing native process": (r: any) => delete r.runtime,
+    "missing compiler result": (r: any) => delete r.compiled,
+    "missing compiler process": (r: any) => delete r.compilerProcess,
+    "failed compiler": (r: any) => (r.compilerProcess.status = 1),
+    "impossible compiler success": (r: any) =>
+        (r.compiled.diagnostics = [{ code: "E_SYNTAX" }]),
+    "invalid timeout": (r: any) => (r.runtime.errorCode = "ETIMEDOUT"),
+    "missing setup": (r: any) => (r.runtime.stdout = ""),
+    "missing harness input": (r: any) => r.compiled.used.pop(),
+    "empty instrumented prelude": (r: any) =>
+        (r.compiled.preludeHash = helpers.sha256("")),
+    "wrong completion": (r: any) =>
+        (r.completion = { kind: "throw", type: "Error" }),
+    "false timeout": (r: any) => (r.outcome = "timeout"),
+    "unjustified skip": (r: any) => (r.outcome = "skip"),
+    "false crash": (r: any) => (r.outcome = "crash"),
+};
+for (const [problem, mutate] of Object.entries(invalidClaims))
+    test("reconciliation rejects " + problem, () => {
+        const { manifest, events } = fixture();
+        mutate(events[1].result);
+        assert.throws(() => reports.reconcile(manifest, events), /evidence/);
+    });
+
+test("attributable parse and typed runtime negatives reconcile only with matching observations", (t) => {
+    const { manifest, events } = fixture();
+    manifest.cases[0].metadata.negative = {
+        phase: "parse",
+        type: "SyntaxError",
+    };
+    manifest.cases[1].metadata.negative = {
+        phase: "runtime",
+        type: "TypeError",
+    };
+    manifest.cases[1].metadata.flags.push("async");
+    reidentify(manifest);
+    const own = rebind(manifest, events);
+    const parse = own[1].result;
+    delete parse.runtime;
+    parse.phase = "parse";
+    parse.completion = { kind: "throw", type: "SyntaxError" };
+    parse.compiled = {
+        ok: false,
+        entryFile: parse.compiled.entryFile,
+        diagnostics: [{ code: "E_SYNTAX", file: parse.compiled.entryFile }],
+    };
+    const run = own[3].result;
+    run.compiled.used.push("harness/doneprintHandle.js");
+    const token = tokenFor(manifest.header, run);
+    run.runtime.stdout = token + ":ready\n" + token + ":throw:TypeError\n";
+    Object.assign(run, {
+        outcome: "pass",
+        completion: { kind: "throw", type: "TypeError" },
+        completions: 0,
+        asyncFailures: 0,
+    });
+    assert.equal(
+        store(temporary(t), manifest, own).shards[0].state.counts.pass,
+        3,
+    );
+    for (const tamper of [
+        (e: any) =>
+            (e[1].result.compiled.diagnostics[0].file = "dependency.js"),
+        (e: any) => delete e[1].result.compiled.entryFile,
+        (e: any) => (e[1].result.compiled.diagnostics[0].code = "E_MODULE"),
+        (e: any) => (e[3].result.runtime.stdout = token + ":throw:TypeError\n"),
+        (e: any) => (e[3].result.runtime.status = 0),
+        (e: any) => (e[3].result.completions = 1),
+    ]) {
+        const changed = copy(own);
+        tamper(changed);
+        assert.throws(() => reports.reconcile(manifest, changed), /evidence/);
+    }
+});
+
+test("compiler and runtime adapter limitations remain accountable skips", (t) => {
+    const { manifest, events } = fixture();
+    const compile = events[1].result;
+    delete compile.runtime;
+    delete compile.completion;
+    compile.compiled = {
+        adapter: "Agent source is not a statically extractable string",
+    };
+    Object.assign(compile, {
+        outcome: "skip",
+        phase: "compile",
+        reasonKind: "adapter",
+        reason: compile.compiled.adapter,
+    });
+    const run = events[3].result;
+    delete run.completion;
+    run.runtime.stdout +=
+        tokenFor(manifest.header, run) + ":adapter:evalScript\n";
+    Object.assign(run, {
+        outcome: "skip",
+        reasonKind: "adapter",
+        reason: "Unavailable host capability: evalScript",
+    });
+    const audit = store(temporary(t), manifest, events);
+    assert.equal(audit.complete, true);
+    assert.equal(audit.shards[0].state.counts.skip, 3);
+    run.reason = "unrelated";
+    assert.throws(() => reports.reconcile(manifest, events), /evidence/);
+});
+
+test("compile timeouts and crashes can lack an adapter result file and never require native output", (t) => {
+    const { manifest, events } = fixture();
+    for (const index of [7, 9]) {
+        const r = events[index].result;
+        r.phase = "compile";
+        if (r.outcome === "crash")
+            r.reason = "Compiler returned no result/diagnostics";
+        r.compilerProcess = r.compiled = r.runtime;
+        delete r.runtime;
+    }
+    const summary = reports.summarize(store(temporary(t), manifest, events));
+    assert.equal(summary.counts.timeout, 1);
+    assert.equal(summary.counts.crash, 1);
+    assert.equal(summary.complete, true);
+});
+
+test("standalone summaries require original requests, results and process output for completed attempts", (t) => {
+    const { manifest, events } = fixture(),
+        directory = temporary(t);
+    store(directory, manifest, events);
+    const dir = join(
+        directory,
+        "t262-supported-contract.json.inputs/attempts",
+        events[0].attempt,
+    );
+    for (const file of [
+        "request.json",
+        "compiled.json",
+        "compile/stdout",
+        "compile/stderr",
+        "runtime/stdout",
+        "runtime/stderr",
+    ]) {
+        const path = join(dir, file);
+        const bytes = readFileSync(path);
+        rmSync(path);
+        assert.throws(() => reports.loadAudit(directory), /ENOENT|evidence/);
+        writeFileSync(path, bytes);
+    }
+    const path = join(dir, "request.json");
+    const request = JSON.parse(readFileSync(path, "utf8"));
+    for (const change of [
+        { options: { ...request.options, target: "linux-x64" } },
+        { token: "another token" },
+        { result: "/attempts/another/compiled.json" },
+    ]) {
+        reports.atomicJSON(path, { ...request, ...change });
+        assert.throws(() => reports.loadAudit(directory), /evidence/);
+    }
+    reports.atomicJSON(path, request);
+    writeFileSync(join(dir, "runtime/stdout"), "");
+    assert.throws(() => reports.loadAudit(directory), /evidence/);
+});
 
 test("all five outcomes reconcile by variant with Intl separate and later features non-additive", (t) => {
     const { manifest, events } = fixture(),
@@ -174,9 +365,9 @@ test("all five outcomes reconcile by variant with Intl separate and later featur
     });
     assert.equal(summary.supportedLaterFeatures.additive, false);
     assert.equal(summary.complete, true);
-    assert.equal(
+    assert.match(
         audit.shards[0].report.attempts[1].result.runtime.stdout,
-        "effect:1\neffect:2\n",
+        /effect:1\neffect:2\n$/,
     );
 });
 
@@ -194,11 +385,7 @@ test("Array.fromAsync and hashbang contribute to selected later-feature counts o
         events[i * 2 + 1].result.metadata.features = features;
     }
     reidentify(manifest);
-    const own = events.map((event) => ({
-        ...event,
-        attempt: reports.attemptStart(manifest.header, event.id, event.sequence)
-            .attempt,
-    }));
+    const own = rebind(manifest, events);
     const summary = reports.summarize(store(temporary(t), manifest, own));
     assert.deepEqual(summary.supportedLaterFeatures.counts, {
         pass: 1,
@@ -243,8 +430,12 @@ test("interrupted and resumed attempts never fall back to older passes", (t) => 
         reports.attemptFinish(retry, {
             ...manifest.cases[0],
             outcome: "fail",
-            phase: "parse",
+            phase: "compile",
+            reason: "Unexpected compiler diagnostic or negative phase/type mismatch",
+            compilerProcess: events[1].result.compilerProcess,
             compiled: {
+                ok: false,
+                entryFile: events[1].result.compiled.entryFile,
                 diagnostics: [{ code: "E_SYNTAX", message: "all details" }],
             },
         }),
@@ -384,16 +575,14 @@ test("different shards must partition cases and share all execution provenance",
     const writeShard = (name: string, m: any) => {
         reidentify(m);
         const selected = new Set(m.cases.map((c: any) => c.id));
-        const own = events
-            .filter((e) => selected.has(e.id))
-            .map((e) => ({
-                ...e,
-                attempt: reports.attemptStart(m.header, e.id, e.sequence)
-                    .attempt,
-            }));
+        const own = rebind(
+            m,
+            events.filter((e) => selected.has(e.id)),
+        );
         const path = join(directory, name);
         mkdirSync(path + ".inputs", { recursive: true });
         reports.atomicJSON(path + ".inputs/manifest.json", m);
+        writeAttemptFiles(path + ".inputs", m, own);
         reports.atomicJSON(path, reports.makeReport(m, own));
         writeFileSync(
             path + ".progress",
@@ -448,6 +637,11 @@ test("a journal start cannot borrow a result after a valid snapshot", (t) => {
     store(directory, manifest, events.slice(0, -2));
     const prefix = readFileSync(path, "utf8");
     const start = events.at(-2);
+    writeAttemptFiles(
+        join(directory, "t262-supported-contract.json.inputs"),
+        manifest,
+        events.slice(-2),
+    );
     for (const result of [events[1].result, events.at(-1).result, null]) {
         const record = JSON.stringify({ ...start, result });
         writeFileSync(path, prefix + record + "\n");
@@ -483,7 +677,7 @@ test("journal evidence overrides a stale complete snapshot and mismatches are re
     assert.equal(summary.counts.pass, 1);
     const report = reports.makeReport(manifest, events);
     const changed = copy(events);
-    changed[1].result.outcome = "fail";
+    changed[1].result.runtime.stderr = "changed";
     const bad = [
         JSON.stringify(manifest.header),
         ...changed.map((e: any) => JSON.stringify(e)),
@@ -511,11 +705,22 @@ test("execution resumption checks retained snapshots before changing any evidenc
     const bytes = Buffer.from("/*---\n---*/\nvar x = 1;\n");
     const source = {
         revision: "pin",
-        blobs: { "test/language/a.js": "blob" },
+        blobs: {
+            "test/language/a.js": "blob",
+            "harness/assert.js": "assert",
+            "harness/sta.js": "sta",
+        },
         materialize(snapshot: string) {
             mkdirSync(join(snapshot, "test/language"), { recursive: true });
             writeFileSync(join(snapshot, "test/language/a.js"), bytes);
-            return { "test/language/a.js": helpers.sha256(bytes) };
+            mkdirSync(join(snapshot, "harness"));
+            writeFileSync(join(snapshot, "harness/assert.js"), "assert");
+            writeFileSync(join(snapshot, "harness/sta.js"), "sta");
+            return {
+                "test/language/a.js": helpers.sha256(bytes),
+                "harness/assert.js": helpers.sha256("assert"),
+                "harness/sta.js": helpers.sha256("sta"),
+            };
         },
     };
     const base = {
@@ -555,11 +760,12 @@ test("execution resumption checks retained snapshots before changing any evidenc
         readFileSync(join(evidence, "manifest.json"), "utf8"),
     );
     const start = reports.attemptStart(first.header, first.cases[0].id, 1);
-    const done = reports.attemptFinish(start, {
-        ...first.cases[0],
-        outcome: "pass",
-    });
+    const done = reports.attemptFinish(
+        start,
+        observedResult(first.header, first.cases[0]),
+    );
     const events = [start, done];
+    writeAttemptFiles(evidence, manifest, events);
     const snapshot = reports.makeReport(manifest, events);
     reports.atomicJSON(report, snapshot);
     const interrupted = reports.attemptStart(first.header, start.id, 2);
@@ -693,8 +899,12 @@ test("identical fresh execution inputs reject earlier Intl classifications for d
         first.manifest.header.execution,
         later.manifest.header.execution,
     );
-    first.events[9].result.outcome = "fail";
-    later.events[9].result.outcome = "fail";
+    for (const { manifest, events } of [first, later])
+        events[9].result = observedResult(
+            manifest.header,
+            manifest.cases[4],
+            "fail",
+        );
     // Keep the same case and outcome; only the observed failure has changed.
     later.events[9].result.runtime.stderr = "different algorithm failure";
     const before = store(temporary(t), first.manifest, first.events);
@@ -740,13 +950,9 @@ test("historical comparisons require equivalent variant/source/harness/selection
         b = fixture();
     b.manifest.provenance.compiler.revision = "compiler-b";
     reidentify(b.manifest);
-    b.events = b.events.map((e: any) => ({
-        ...e,
-        attempt: reports.attemptStart(b.manifest.header, e.id, e.sequence)
-            .attempt,
-    }));
     b.events[1].result.outcome = "fail";
     b.events[3].result.outcome = "pass";
+    b.events = rebind(b.manifest, b.events);
     const baseline = store(temporary(t), a.manifest, a.events),
         current = store(temporary(t), b.manifest, b.events);
     const comparison = reports.compareAudits(current, baseline);

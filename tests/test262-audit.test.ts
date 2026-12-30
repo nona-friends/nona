@@ -365,7 +365,19 @@ test("runtime results require typed uncaught completion rather than text resembl
     );
 });
 
-test("async success requires exactly one successful completion and successful process exit", () => {
+test("only raw positives can pass without the case's setup marker", () => {
+    const outcome = (stdout: string, variant = "sloppy", status = 0) =>
+        audit.runtimeOutcome(undefined, false, { status, stdout }, "t", variant)
+            .outcome;
+    assert.equal(outcome(""), "fail");
+    assert.equal(outcome("other:ready\n", "module"), "fail");
+    assert.equal(outcome("t:ready\nt:ready\n", "strict"), "fail");
+    assert.equal(outcome("t:ready\n"), "pass");
+    assert.equal(outcome("", "raw"), "pass");
+    assert.equal(outcome("", "raw", 1), "fail");
+});
+
+test("async success requires exactly one successful completion after setup and successful process exit", () => {
     const result = (stdout: string, status = 0) =>
         audit.runtimeOutcome(
             undefined,
@@ -373,16 +385,30 @@ test("async success requires exactly one successful completion and successful pr
             { stdout, stderr: "", status },
             "t",
         ).outcome;
-    assert.equal(result("t:done\n"), "pass");
+    assert.equal(result("t:ready\nt:done\n"), "pass");
     for (const output of [
         "",
-        "t:done\nt:done\n",
-        "t:done\nt:async-failure:TypeError\n",
-        "prefix t:done suffix\n",
+        "t:done\n",
+        "t:ready\n",
+        "t:done\nt:ready\n",
+        "t:ready\nt:ready\nt:done\n",
+        "t:ready\nt:done\nt:done\n",
+        "t:ready\nt:done\nt:async-failure:TypeError\n",
+        "t:ready\nprefix t:done suffix\n",
     ])
         assert.equal(result(output), "fail");
-    assert.equal(result("t:done\n", 1), "fail");
+    assert.equal(result("t:ready\nt:done\n", 1), "fail");
+    assert.equal(
+        audit.runtimeOutcome(
+            { phase: "runtime", type: "TypeError" },
+            true,
+            { status: 1, stdout: "t:ready\nt:throw:TypeError\n" },
+            "t",
+        ).outcome,
+        "pass",
+    );
     for (const stdout of [
+        "t:done\nt:ready\nt:throw:TypeError\n",
         "t:ready\nt:async-failure:Error\nt:throw:TypeError\n",
         "t:ready\nt:done\nt:done\nt:throw:TypeError\n",
     ])
@@ -738,6 +764,7 @@ test("isolated compiler rejects a changed input manifest before compiling", () =
         for (const name of [
             "test262-audit-compile.mjs",
             "test262-audit-helpers.mjs",
+            "test262-audit-outcomes.mjs",
             "test262-audit-reports.mjs",
             "test262-audit-plan.mjs",
             "test262-audit-config.mjs",
@@ -784,7 +811,26 @@ test("isolated compiler rejects a changed input manifest before compiling", () =
     }
 });
 
-test("isolated adapter executes scripts, modules, raw bytes, async and typed negatives", () => {
+test("isolated adapter installs the agent before Atomics helpers extend it", () => {
+    runAdapterFixtures([
+        {
+            text: 'assert($262.agent.timeouts.small === 200); $262.agent.start("$262.agent.leaving();");',
+            includes: ["atomicsHelper.js"],
+            outcome: "pass",
+        },
+    ]);
+});
+
+function runAdapterFixtures(
+    fixtures: {
+        text: string;
+        variant?: string;
+        flags?: string[];
+        includes?: string[];
+        negative?: { phase: string; type: string };
+        outcome: string;
+    }[],
+) {
     const dir = mkdtempSync(resolve("work-test262-worker-"));
     try {
         mkdirSync(join(dir, "test/language"), { recursive: true });
@@ -800,52 +846,14 @@ test("isolated adapter executes scripts, modules, raw bytes, async and typed neg
         );
         put("harness/sta.js", "// synthetic harness\n");
         put(
+            "harness/atomicsHelper.js",
+            "$262.agent.timeouts = {small: 200};\n",
+        );
+        put(
             "harness/doneprintHandle.js",
             "function $DONE(error){print(error?'Test262:AsyncTestFailure:'+error:'Test262:AsyncTestComplete')}\n",
         );
         put("test/language/value_FIXTURE.js", "export const value = {};\n");
-        const fixtures = [
-            {
-                text: '"use strict";assert((function(){return this})()===undefined);',
-                variant: "sloppy",
-                outcome: "pass",
-            },
-            {
-                text: "assert((function(){return this})()===globalThis);",
-                variant: "sloppy",
-                outcome: "pass",
-            },
-            {
-                text: "assert((function(){return this})()===undefined);",
-                variant: "strict",
-                outcome: "pass",
-            },
-            {
-                text: "Promise.resolve().then(function(){$DONE()});",
-                flags: ["async"],
-                outcome: "pass",
-            },
-            {
-                text: "throw new TypeError('expected');",
-                negative: { phase: "runtime", type: "TypeError" },
-                outcome: "pass",
-            },
-            {
-                text: "let = ;",
-                negative: { phase: "parse", type: "SyntaxError" },
-                outcome: "pass",
-            },
-            {
-                text: "#! raw source\n/*---\nflags: [raw]\n---*/\nvar x = 1;\r\n",
-                variant: "raw",
-                outcome: "pass",
-            },
-            {
-                text: "import {value} from './value_FIXTURE.js';import {value as other} from './value_FIXTURE.js';assert(value===other);assert((function(){return this})()===undefined);",
-                variant: "module",
-                outcome: "pass",
-            },
-        ];
         for (const [i, f] of fixtures.entries()) {
             put("test/language/case.js", f.text);
             writeFileSync(join(dir, "files.json"), JSON.stringify(files));
@@ -860,7 +868,7 @@ test("isolated adapter executes scripts, modules, raw bytes, async and typed neg
                 variant: f.variant ?? "sloppy",
                 metadata: {
                     flags: f.flags ?? [],
-                    includes: [],
+                    includes: f.includes ?? [],
                     negative: f.negative,
                 },
             };
@@ -892,6 +900,13 @@ test("isolated adapter executes scripts, modules, raw bytes, async and typed neg
             );
             assert.equal(compilation.status, 0, JSON.stringify(compilation));
             const compiled = JSON.parse(readFileSync(result, "utf8"));
+            if (f.variant === "raw") {
+                assert.equal(
+                    compiled.effectiveSourceHash,
+                    audit.sha256(f.text),
+                );
+                assert.equal(compiled.preludeHash, audit.sha256(""));
+            }
             let actual = audit.compileOutcome(f.negative, compiled);
             if (!actual) {
                 const run = audit.boundedProcess(image, [], { timeout: 5000 });
@@ -900,6 +915,7 @@ test("isolated adapter executes scripts, modules, raw bytes, async and typed neg
                     (f.flags ?? []).includes("async"),
                     run,
                     "fixture",
+                    row.variant,
                 );
                 assert.equal(
                     actual.outcome,
@@ -916,4 +932,49 @@ test("isolated adapter executes scripts, modules, raw bytes, async and typed neg
     } finally {
         rmSync(dir, { recursive: true, force: true });
     }
+}
+
+test("isolated adapter executes scripts, modules, raw bytes, async and typed negatives", () => {
+    runAdapterFixtures([
+        {
+            text: '"use strict";assert((function(){return this})()===undefined);',
+            variant: "sloppy",
+            outcome: "pass",
+        },
+        {
+            text: "assert((function(){return this})()===globalThis);",
+            variant: "sloppy",
+            outcome: "pass",
+        },
+        {
+            text: "assert((function(){return this})()===undefined);",
+            variant: "strict",
+            outcome: "pass",
+        },
+        {
+            text: "Promise.resolve().then(function(){$DONE()});",
+            flags: ["async"],
+            outcome: "pass",
+        },
+        {
+            text: "throw new TypeError('expected');",
+            negative: { phase: "runtime", type: "TypeError" },
+            outcome: "pass",
+        },
+        {
+            text: "let = ;",
+            negative: { phase: "parse", type: "SyntaxError" },
+            outcome: "pass",
+        },
+        {
+            text: "#! raw source\n/*---\nflags: [raw]\n---*/\nvar x = 1;\r\n",
+            variant: "raw",
+            outcome: "pass",
+        },
+        {
+            text: "import {value} from './value_FIXTURE.js';import {value as other} from './value_FIXTURE.js';assert(value===other);assert((function(){return this})()===undefined);",
+            variant: "module",
+            outcome: "pass",
+        },
+    ]);
 });

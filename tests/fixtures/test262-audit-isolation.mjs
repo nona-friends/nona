@@ -161,6 +161,14 @@ try {
             );
             assert.equal(report.complete, true);
             assert.equal(launches.length, 2);
+            const raw = report.results.find((row) => row.outcome === "pass");
+            assert.equal(raw.compiled.effectiveSourceHash, raw.sourceHash);
+            assert.equal(raw.compiled.preludeHash, helpers.sha256(""));
+            assert.equal(raw.runtime.stdout, "");
+            // Resume verifies the original request/result and empty output
+            // files without executing this raw case a second time.
+            runAudit();
+            assert.equal(launches.length, 2);
         }
         const manifest = JSON.parse(
             readFileSync(

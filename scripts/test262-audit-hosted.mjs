@@ -34,6 +34,8 @@ import {
     atomicJSON,
     validateManifest,
     validateRetainedReport,
+    validateAttemptFiles,
+    coverageVerifier,
     counts,
     summarize,
 } from "./test262-audit-reports.mjs";
@@ -76,7 +78,9 @@ export function verifyShardArtifacts(artifacts, run, attempt) {
         if (
             rows.length !== 1 ||
             rows[0].expired ||
+            !Number.isSafeInteger(rows[0].size_in_bytes) ||
             rows[0].size_in_bytes < 1 ||
+            typeof rows[0].digest !== "string" ||
             !/^sha256:[a-f0-9]{64}$/.test(rows[0].digest ?? "")
         )
             throw Error(`Missing/invalid raw or coverage artifact: ${prefix}`);
@@ -91,6 +95,7 @@ export function reconcileHosted(root, plan, execution = hostedExecution()) {
         for (const [key, value] of Object.entries(from))
             into[key] = (into[key] ?? 0) + value;
     };
+    let sharedInputs;
     for (const platform of ["linux", "win32"]) {
         const directory = join(root, platform);
         mkdirSync(directory, { recursive: true });
@@ -141,25 +146,14 @@ export function reconcileHosted(root, plan, execution = hostedExecution()) {
                     )
                 )
                     throw Error("Unregistered shard report");
-                const checksums = readFileSync(
-                    join(shard, "SHA256SUMS"),
-                    "utf8",
-                ).split(/\r?\n/);
+                const verify = coverageVerifier(shard);
                 mkdirSync(destination + ".inputs", { recursive: true });
                 for (const suffix of [
                     "",
                     ".progress",
                     ".inputs/manifest.json",
                 ]) {
-                    const expected =
-                        digest(readFileSync(source + suffix)) +
-                        "  " +
-                        name +
-                        suffix;
-                    if (!checksums.includes(expected))
-                        throw Error(
-                            "Coverage checksum mismatch/missing checksum",
-                        );
+                    verify(name + suffix, readFileSync(source + suffix));
                     copyFileSync(source + suffix, destination + suffix);
                 }
                 // Reconcile one shard at a time: the full pinned source hash maps
@@ -174,6 +168,12 @@ export function reconcileHosted(root, plan, execution = hostedExecution()) {
                     manifest,
                     report,
                     readFileSync(source + ".progress", "utf8"),
+                );
+                validateAttemptFiles(
+                    source + ".inputs",
+                    manifest,
+                    state,
+                    (path, bytes) => verify(name + ".inputs/" + path, bytes),
                 );
                 const provenance = manifest.provenance;
                 verifyShardProvenance(provenance, plan, planHash);
@@ -191,6 +191,23 @@ export function reconcileHosted(root, plan, execution = hostedExecution()) {
                     throw Error(
                         "Incompatible compiler/source/harness/host across shards",
                     );
+                // Native executables, build outputs and Node components can
+                // differ by host. Compare the inputs once per platform.
+                if (!commonHash) {
+                    const { target, ...settings } = provenance.settings;
+                    const inputs = {
+                        compiler: provenance.compiler.inputs,
+                        test262: provenance.test262,
+                        tools: provenance.tools,
+                        settings,
+                        execArgv: provenance.node.execArgv,
+                    };
+                    sharedInputs ??= inputs;
+                    if (!equal(sharedInputs, inputs))
+                        throw Error(
+                            "Incompatible compiler/source/harness/tooling across platforms",
+                        );
+                }
                 commonHash = currentHash;
                 const part = summarize({
                     set: { cases: expected.map((row) => row.id) },
@@ -266,19 +283,26 @@ export function reconcileHosted(root, plan, execution = hostedExecution()) {
         summary.coverage.fullSelection =
             summary.provenance.length === plan.shards && !summary.errors.length;
         atomicJSON(join(directory, "summary.json"), summary);
-        const core = Object.fromEntries(
-            Object.keys(summary.counts).map((key) => [
-                key,
-                summary.counts[key] - (summary.categories.intl402?.[key] ?? 0),
-            ]),
-        );
+        const intl402 = summary.complete
+            ? (summary.categories.intl402 ?? counts())
+            : null;
+        const core = summary.complete
+            ? Object.fromEntries(
+                  Object.keys(summary.counts).map((key) => [
+                      key,
+                      summary.counts[key] - intl402[key],
+                  ]),
+              )
+            : null;
         atomicJSON(join(directory, "core.json"), {
+            complete: summary.complete,
             counts: core,
             excludes: "intl402",
         });
         atomicJSON(join(directory, "intl402.json"), {
+            complete: summary.complete,
             outsideCoreTotals: true,
-            counts: summary.categories.intl402,
+            counts: intl402,
             classifications: summary.classifications.filter((row) =>
                 row.id.startsWith("intl402/"),
             ),
@@ -286,7 +310,7 @@ export function reconcileHosted(root, plan, execution = hostedExecution()) {
         summaries[platform] = {
             counts: summary.counts,
             core,
-            intl402: summary.categories.intl402,
+            intl402,
             coverage: summary.coverage,
             complete: summary.complete,
         };

@@ -35,7 +35,7 @@ export function hostedExecution(env = process.env) {
     return `github:${run}:${attempt}`;
 }
 export function exactSHA(value) {
-    if (!/^[a-f0-9]{40}$/.test(value ?? ""))
+    if (typeof value !== "string" || !/^[a-f0-9]{40}$/.test(value))
         throw Error("Full lowercase commit SHA required");
     return value;
 }
@@ -73,11 +73,26 @@ export function frozenPlan(compiler, tooling, cases) {
 export const planBytes = (plan) => JSON.stringify(plan, null, 2) + "\n";
 
 export function verifyShardProvenance(provenance, plan, planHash) {
+    const { files, blobs } = provenance.test262;
     if (
         provenance.compiler.revision !== plan.compiler ||
         provenance.toolingRevision !== plan.tooling ||
         provenance.arch !== "x64" ||
+        !["linux", "win32"].includes(provenance.platform) ||
+        provenance.settings.target !== provenance.platform + "-x64" ||
         provenance.test262.revision !== plan.test262 ||
+        !files["harness/assert.js"] ||
+        !files["harness/sta.js"] ||
+        Object.keys(files).length !== Object.keys(blobs).length ||
+        Object.keys(files).some(
+            (path) =>
+                typeof files[path] !== "string" ||
+                typeof blobs[path] !== "string" ||
+                !/^[a-f0-9]{64}$/.test(files[path]) ||
+                !/^[a-f0-9]{40}$/.test(blobs[path]),
+        ) ||
+        !Object.keys(provenance.compiler.inputs).length ||
+        !Object.keys(provenance.tools).length ||
         !equal(provenance.config, plan.config) ||
         !equal(provenance.filters, plan.filters) ||
         provenance.node?.version !== plan.execution.node ||

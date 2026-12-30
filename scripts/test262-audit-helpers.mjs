@@ -17,6 +17,7 @@ import { partitionCases } from "./test262-audit-plan.mjs";
 import {
     readJournal,
     validateRetainedReport,
+    validateAttemptFiles,
     atomicJSON,
     validateExecution,
 } from "./test262-audit-reports.mjs";
@@ -255,144 +256,11 @@ export function boundedProcess(command, args, options) {
     };
 }
 
-// Reserved by the one-shot compiler adapter for failed frozen input reads.
-export const inputFailureStatus = 66;
-
-// E_BIND and E_MODULE currently conflate early errors, linker restrictions and
-// unsupported operations. They cannot by themselves attest phase + error type.
-export function compileOutcome(negative, compiled) {
-    if (compiled.timedOut) return { outcome: "timeout", phase: "compile" };
-    if (compiled.status === inputFailureStatus)
-        return {
-            outcome: null,
-            phase: "compile",
-            infrastructure:
-                compiled.stderr || "Audit input verification failed",
-        };
-    if (compiled.errorCode === "ENOBUFS")
-        return {
-            outcome: "skip",
-            phase: "compile",
-            reasonKind: "adapter",
-            reason: "Compiler output exceeded the capture limit; partial output retained",
-        };
-    if (
-        compiled.error ||
-        compiled.signal ||
-        compiled.diagnostics?.some((d) => d.code === "E_INTERNAL")
-    )
-        return { outcome: "crash", phase: "compile" };
-    if (compiled.ok)
-        return negative && negative.phase !== "runtime"
-            ? {
-                  outcome: "fail",
-                  phase: "compile",
-                  reason: "Expected negative was accepted",
-              }
-            : undefined;
-    const diagnostics = compiled.diagnostics ?? [];
-    if (!diagnostics.length)
-        return {
-            outcome: "crash",
-            phase: "compile",
-            reason: "Compiler returned no result/diagnostics",
-        };
-    if (
-        negative?.phase === "parse" &&
-        negative.type === "SyntaxError" &&
-        diagnostics.every(
-            (d) =>
-                ["E_LEX", "E_SYNTAX"].includes(d.code) &&
-                (!compiled.entryFile || d.file === compiled.entryFile),
-        )
-    )
-        return {
-            outcome: "pass",
-            phase: "parse",
-            completion: { kind: "throw", type: "SyntaxError" },
-        };
-    if (
-        negative &&
-        negative.phase !== "runtime" &&
-        diagnostics.every((d) => ["E_BIND", "E_MODULE"].includes(d.code))
-    )
-        return {
-            outcome: "skip",
-            phase: "compile",
-            reasonKind: "adapter",
-            reason: "Compiler diagnostic does not expose an unambiguous ECMAScript phase and exception type",
-        };
-    return {
-        outcome: "fail",
-        phase: "compile",
-        reason: "Unexpected compiler diagnostic or negative phase/type mismatch",
-    };
-}
-
-export function runtimeOutcome(negative, asyncCase, run, token) {
-    if (run.timedOut) return { outcome: "timeout", phase: "runtime" };
-    if (run.errorCode === "ENOBUFS")
-        return {
-            outcome: "skip",
-            phase: "runtime",
-            reasonKind: "adapter",
-            reason: "Runtime output exceeded the capture limit; partial output retained",
-        };
-    if (
-        run.signal ||
-        (run.status !== null && (run.status < 0 || run.status > 255))
-    )
-        return { outcome: "crash", phase: "runtime" };
-    const lines = (run.stdout ?? "").split(/\r?\n/);
-    const limitation = lines.find((line) =>
-        line.startsWith(token + ":adapter:"),
-    );
-    if (limitation)
-        return {
-            outcome: "skip",
-            phase: "runtime",
-            reasonKind: "adapter",
-            reason:
-                "Unavailable host capability: " +
-                limitation.slice(token.length + 9),
-        };
-    const throws = lines
-        .filter((line) => line.startsWith(token + ":throw:"))
-        .map((line) => line.slice(token.length + 7));
-    const completions = lines.filter((line) => line === token + ":done").length;
-    const asyncFailures = lines.filter((line) =>
-        line.startsWith(token + ":async-failure:"),
-    ).length;
-    const ready = lines.indexOf(token + ":ready");
-    const completion =
-        throws.length === 1
-            ? { kind: "throw", type: throws[0] }
-            : {
-                  kind:
-                      run.status === 0 && !run.error && !throws.length
-                          ? "normal"
-                          : "unknown",
-              };
-    const negativeOK =
-        negative?.phase === "runtime" &&
-        run.status === 1 &&
-        throws.length === 1 &&
-        throws[0] === negative.type &&
-        (!asyncCase || (!asyncFailures && completions <= 1)) &&
-        ready >= 0 &&
-        lines.findIndex((line) => line.startsWith(token + ":throw:")) > ready;
-    const positiveOK =
-        !negative &&
-        run.status === 0 &&
-        throws.length === 0 &&
-        (!asyncCase || (completions === 1 && !asyncFailures));
-    return {
-        outcome: !run.error && (negativeOK || positiveOK) ? "pass" : "fail",
-        phase: "runtime",
-        completion,
-        ...(asyncCase ? { completions, asyncFailures } : {}),
-    };
-}
+export {
+    inputFailureStatus,
+    compileOutcome,
+    runtimeOutcome,
+} from "./test262-audit-outcomes.mjs";
 
 export function resumeResults(header, cases, log) {
     const lines = log.trimEnd().split("\n");
@@ -657,6 +525,7 @@ export function prepareEvidence(
     const journal = existsSync(progress)
         ? readJournal(manifest, readFileSync(progress, "utf8"))
         : { events: [], results: [], attempts: [] };
+    if (previous) validateAttemptFiles(directory, manifest, journal);
     if (report && existsSync(report)) {
         const retained = JSON.parse(readFileSync(report, "utf8"));
         validateRetainedReport(
