@@ -378,13 +378,16 @@ export class NodeResolver {
             specifier === "." ||
             specifier === ".." ||
             specifier.startsWith("/")
-        )
-            found = this.loadFileOrDirectory(
-                specifier.startsWith("/")
-                    ? normalizePath(specifier)
-                    : normalizePath(join(dirname(referrer), specifier)),
-            );
-        else if (specifier.startsWith("#"))
+        ) {
+            const path = specifier.startsWith("/")
+                ? normalizePath(specifier)
+                : normalizePath(join(dirname(referrer), specifier));
+            // Preserve require's directory intent across path normalization.
+            found =
+                kind === "require" && /(?:^|\/)\.{0,2}$/.test(specifier)
+                    ? this.loadDirectory(path)
+                    : this.loadFileOrDirectory(path);
+        } else if (specifier.startsWith("#"))
             found = this.resolveImports(specifier, referrer, kind, result);
         else found = this.resolvePackage(specifier, referrer, kind, result);
         return found?.startsWith("/") ? this.real(found) : found;

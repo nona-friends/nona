@@ -404,10 +404,19 @@ export function createRequire(filename) {
                 }
             }
             const base = resolvePath(directory, id);
-            // Normalization drops a trailing separator, which rules out
-            // LOAD_AS_FILE even if a sibling addon was linked for resolve().
-            const last = id[id.length - 1];
-            if (last === "/" || (last === "\\" && windowsPath(directory)))
+            // Check the original spelling. Normalization discards trailing
+            // separators and dot segments, which both rule out LOAD_AS_FILE.
+            const end = id.length - 1;
+            const last = id[end];
+            if (
+                last === "/" ||
+                (last === "\\" && windowsPath(directory)) ||
+                (last === "." &&
+                    (end === 0 ||
+                        id[end - 1] === "/" ||
+                        (id[end - 1] === "." &&
+                            (end === 1 || id[end - 2] === "/"))))
+            )
                 return index.directories.get(base);
             // LOAD_AS_FILE precedes the compiler's main/index decision.
             // Only then may a non-standard sibling extension match.

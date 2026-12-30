@@ -2559,6 +2559,37 @@ for (const id of ['./alias/pkg', './alias/./pkg.js', './alias/pkg/']) {
         },
     ));
 
+test("computed createRequire treats terminal dot segments as directory requests", () =>
+    agree(
+        {
+            "main.mjs": `
+import { createRequire } from 'node:module';
+const req = createRequire(import.meta.url);
+if (false) {
+    req('./alias/pkg.js');
+    req('./alias/pkg/index.js');
+}
+for (const id of ['./alias/pkg/.', './alias/pkg/nested/..', './alias/pkg/']) {
+    console.log(req.resolve(id), req(id));
+}
+console.log(req('./alias/pkg//.'), req('./alias/pkg/child/..'));
+console.log('plain');
+const id = './alias/pkg';
+console.log(req.resolve(id), req(id));
+`,
+            "lib/pkg/index.js": "module.exports = 'directory';",
+            "lib/pkg.js":
+                "console.log('file initialized'); module.exports = 'file';",
+        },
+        "main.mjs",
+        (directory) =>
+            symlinkSync(
+                join(directory, "lib"),
+                join(directory, "alias"),
+                "junction",
+            ),
+    ));
+
 test("computed createRequire never substitutes a sibling for a missing directory main", () =>
     agree(
         {
