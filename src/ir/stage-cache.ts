@@ -10,7 +10,11 @@ import {
     type FrontendCache,
 } from "../frontend/parse-cache.js";
 import { encodeStageValue } from "../incremental-cache-codec.js";
-import type { EffectiveFlags, StageRequest } from "../incremental-cache.js";
+import {
+    writeStageSnapshot,
+    type EffectiveFlags,
+    type StageRequest,
+} from "../incremental-cache.js";
 import type { FfiDeclarationIR, FunctionIR, ModuleIR } from "./model.js";
 import { validFunctionIR } from "./validate-cache.js";
 
@@ -258,7 +262,13 @@ export function cachedLowering(
             templates: allocation.next - templateBase,
             ffi: allocation.ffi,
         };
-        if (request) cache!.store.set(request, cloneFrontendValue(value));
+        if (request)
+            writeStageSnapshot(
+                cache!.store,
+                request,
+                value,
+                cloneFrontendValue,
+            );
     }
     const ffi = value.ffi.map((declaration) => {
         let index = shared.ffi.findIndex(
@@ -386,6 +396,6 @@ export function cachedOptimization<T extends FunctionIR | ModuleIR>(
     const found = cache.store.get(request, validate);
     if (found.status === "hit") return ownedIR(cache, found.value);
     const result = produce();
-    cache.store.set(request, cloneFrontendValue(result));
+    writeStageSnapshot(cache.store, request, result, cloneFrontendValue);
     return result;
 }

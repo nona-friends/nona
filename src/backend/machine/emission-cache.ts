@@ -3,7 +3,11 @@ import {
     decodeStageValue,
     encodeStageValue,
 } from "../../incremental-cache-codec.js";
-import type { EffectiveFlags, StageRequest } from "../../incremental-cache.js";
+import {
+    writeStageSnapshot,
+    type EffectiveFlags,
+    type StageRequest,
+} from "../../incremental-cache.js";
 import type { FunctionIR } from "../../ir/model.js";
 import type { OptimizationIdentity } from "../../ir/stage-cache.js";
 import type {
@@ -357,5 +361,5 @@ export function cachedEmission(
         realmCodeTables,
         labels: { first, next: assemblerSerial() },
     };
-    cache.store.set(request, copy(payload));
+    writeStageSnapshot(cache.store, request, payload, copy);
 }

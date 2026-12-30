@@ -18,7 +18,7 @@ import type { FrontendCache } from "../src/frontend/parse-cache.js";
 import { cloneFrontendValue } from "../src/frontend/parse-cache.js";
 import type { FunctionIR, ModuleIR } from "../src/ir/model.js";
 import { validFunctionIR } from "../src/ir/validate-cache.js";
-import { cachedOptimization } from "../src/ir/stage-cache.js";
+import { cachedLowering, cachedOptimization } from "../src/ir/stage-cache.js";
 import { requireHostTarget } from "../src/target.js";
 
 const compiler = { version: "test", build: "incremental-ir-test" };
@@ -389,6 +389,59 @@ test("condition changes refresh optimized consumers and retain unrelated stage r
         assert.ok(
             dev.stats.lowering.hits > 0 && dev.stats.optimization.hits > 0,
         );
+    }));
+
+test("IR misses pass live graphs only to the exact synchronous snapshot writer", () =>
+    fixture((_root, cache) => {
+        assert.equal(cache.store.snapshotWriter, cache.store.set);
+        const module = compileToIR("console.log(42)");
+        const fn = module.functions[0]!;
+        const identity = { target: requireHostTarget(), runtimeABI: "test" };
+        const run = (store: StageCache) => {
+            const frontend = { ...cache, store };
+            cachedLowering(
+                frontend,
+                "context",
+                "binding",
+                fn.id,
+                module.globalCount,
+                { next: module.globalCount, ffi: [] },
+                () => fn,
+            );
+            cachedOptimization(frontend, identity, fn, [], () => fn);
+            cachedOptimization(
+                frontend,
+                identity,
+                module,
+                new Map(),
+                () => module,
+            );
+        };
+        let writes = 0;
+        const set: StageCache["set"] = (request, value) => {
+            if (request.stage === "lowering")
+                assert.equal((value as { fn: FunctionIR }).fn, fn);
+            else assert.equal(value, writes === 1 ? fn : module);
+            writes++;
+            return false;
+        };
+        const store = { ...cache.store, set, snapshotWriter: set };
+        run(store);
+        assert.equal(writes, 3);
+        const retained: FunctionIR[] = [];
+        run({
+            ...store,
+            set(request, value) {
+                const ir = value as FunctionIR | ModuleIR | { fn: FunctionIR };
+                retained.push(
+                    "fn" in ir ? ir.fn : "id" in ir ? ir : ir.functions[0]!,
+                );
+                return cache.store.set(request, value);
+            },
+        });
+        fn.blocks.length = 0;
+        assert.equal(retained.length, 3);
+        assert.ok(retained.every((copy) => copy.blocks.length > 0));
     }));
 
 test("fresh disk IR hits transfer ownership only for the designated reader", () =>

@@ -1,6 +1,7 @@
 /** Versioned data-only graph codec; no executable revivers or class constructors. */
 const baseVersion = 1;
 const nanBitsVersion = 2;
+const compactVersion = 3;
 const maxNodes = 1_000_000;
 type Value = null | boolean | string | number | unknown[];
 type Node = unknown[];
@@ -8,22 +9,24 @@ type Node = unknown[];
 function fail(): never {
     throw new Error("Invalid incremental cache graph");
 }
-function properties(value: object): [string, unknown][] {
-    if (Object.getOwnPropertySymbols(value).length) fail();
-    const result: [string, unknown][] = [];
-    for (const name of Object.getOwnPropertyNames(value)) {
-        if (Array.isArray(value) && name === "length") continue;
-        const descriptor = Object.getOwnPropertyDescriptor(value, name)!;
-        if (!("value" in descriptor) || !descriptor.enumerable) fail();
-        result.push([name, descriptor.value]);
-    }
-    return result;
+function property(item: object, name: string): unknown {
+    const descriptor = Object.getOwnPropertyDescriptor(item, name)!;
+    if (!("value" in descriptor) || !descriptor.enumerable) fail();
+    return descriptor.value;
 }
 
 /** Preserves cycles, aliases, sparse arrays, Map keys and shared byte buffers. */
-export function encodeStageValue(root: unknown): string {
-    // Keep the original encoding and hashes for graphs without NaNs.
-    let version = baseVersion;
+export function encodeStageValue(
+    root: unknown,
+    format: "original" | "compact" = "original",
+): string {
+    // Keep key bytes unchanged. Disk payloads can share ordered field names
+    // across repeated operations, blocks, fixups and other plain records.
+    const table =
+        format === "compact"
+            ? { layouts: [] as string[][], indices: new Map<string, number>() }
+            : undefined;
+    let version = table ? compactVersion : baseVersion;
     const nodes: Node[] = [],
         pending: object[] = [],
         seen = new Map<object, number>();
@@ -38,7 +41,7 @@ export function encodeStageValue(root: unknown): string {
             if (Number.isNaN(item)) {
                 // Codegen writes the exact float64 bits into immediates and
                 // constant records. Both IR keys and stored IR must agree.
-                version = nanBitsVersion;
+                if (!table) version = nanBitsVersion;
                 const view = new DataView(new ArrayBuffer(8));
                 view.setFloat64(0, item, true);
                 return ["nan", view.getBigUint64(0, true).toString(16)];
@@ -63,38 +66,67 @@ export function encodeStageValue(root: unknown): string {
     const encodedRoot = value(root);
     for (let i = 0; i < pending.length; i++) {
         const item = pending[i]!,
-            prototype = Object.getPrototypeOf(item);
-        if (prototype === Object.prototype || prototype === null) {
+            prototype = Object.getPrototypeOf(item),
+            names = Object.getOwnPropertyNames(item);
+        if (Object.getOwnPropertySymbols(item).length) fail();
+        if (table && prototype === Object.prototype) {
+            const key = JSON.stringify(names);
+            let index = table.indices.get(key);
+            if (index === undefined) {
+                index = table.layouts.length;
+                table.layouts.push(names);
+                table.indices.set(key, index);
+            }
+            nodes.push([
+                "record",
+                index,
+                names.map((k) => value(property(item, k))),
+            ]);
+        } else if (prototype === Object.prototype || prototype === null) {
             nodes.push([
                 prototype === null ? "null-object" : "object",
-                properties(item).map(([k, v]) => [k, value(v)]),
+                names.map((k) => [k, value(property(item, k))]),
             ]);
         } else if (Array.isArray(item) && prototype === Array.prototype) {
-            nodes.push([
-                "array",
-                item.length,
-                properties(item).map(([k, v]) => [k, value(v)]),
-            ]);
+            const keys = names.filter((k) => k !== "length");
+            if (
+                table &&
+                keys.length === item.length &&
+                keys.every((k, j) => k === String(j))
+            )
+                nodes.push(["list", keys.map((k) => value(property(item, k)))]);
+            else
+                nodes.push([
+                    "array",
+                    item.length,
+                    keys.map((k) => [k, value(property(item, k))]),
+                ]);
         } else if (item instanceof Map && prototype === Map.prototype) {
-            if (properties(item).length) fail();
+            if (names.length) fail();
             nodes.push([
                 "map",
                 [...item].map(([k, v]) => [value(k), value(v)]),
             ]);
         } else if (item instanceof Set && prototype === Set.prototype) {
-            if (properties(item).length) fail();
+            if (names.length) fail();
             nodes.push(["set", [...item].map(value)]);
         } else if (
             item instanceof ArrayBuffer &&
             prototype === ArrayBuffer.prototype
         ) {
-            if (properties(item).length) fail();
+            if (names.length) fail();
             nodes.push(["buffer", [...new Uint8Array(item)]]);
         } else if (
             item instanceof Uint8Array &&
             prototype === Uint8Array.prototype
         ) {
-            if (properties(item).some(([k]) => !/^(0|[1-9][0-9]*)$/.test(k)))
+            // A real byte view has exactly one own index per byte. Reject
+            // extras without allocating a descriptor and pair for every byte.
+            if (
+                !ArrayBuffer.isView(item) ||
+                Object.hasOwn(item, "length") ||
+                names.length !== item.length
+            )
                 fail();
             nodes.push([
                 "uint8",
@@ -104,19 +136,39 @@ export function encodeStageValue(root: unknown): string {
             ]);
         } else fail();
     }
-    return JSON.stringify({ version, root: encodedRoot, nodes });
+    return JSON.stringify({
+        version,
+        root: encodedRoot,
+        nodes,
+        layouts: table?.layouts,
+    });
 }
 
 export function decodeStageValue(text: string): unknown {
     const graph = JSON.parse(text);
+    const compact = graph?.version === compactVersion;
     if (
         !graph ||
-        (graph.version !== baseVersion && graph.version !== nanBitsVersion) ||
+        (!compact &&
+            graph.version !== baseVersion &&
+            graph.version !== nanBitsVersion) ||
         !Array.isArray(graph.nodes) ||
         graph.nodes.length > maxNodes ||
-        Object.keys(graph).sort().join() !== "nodes,root,version"
+        Object.keys(graph).sort().join() !==
+            (compact ? "layouts,nodes,root,version" : "nodes,root,version")
     )
         fail();
+    // Validate field names once per layout. Each individual record must
+    // supply exactly one encoded value for every field in that layout.
+    const layouts: string[][] = compact ? graph.layouts : [];
+    if (!Array.isArray(layouts) || layouts.length > graph.nodes.length) fail();
+    for (const names of layouts)
+        if (
+            !Array.isArray(names) ||
+            !names.every((k) => typeof k === "string") ||
+            new Set(names).size !== names.length
+        )
+            fail();
     const nodes: unknown[] = graph.nodes,
         objects: unknown[] = [];
     const integer = (n: unknown): n is number =>
@@ -135,6 +187,23 @@ export function decodeStageValue(text: string): unknown {
         )
             fail();
         switch (tag) {
+            case "record":
+                if (
+                    !compact ||
+                    node.length !== 3 ||
+                    !integer(node[1]) ||
+                    node[1] >= layouts.length ||
+                    !Array.isArray(node[2]) ||
+                    node[2].length !== layouts[node[1]]!.length
+                )
+                    fail();
+                objects.push({});
+                break;
+            case "list":
+                if (!compact || node.length !== 2 || !Array.isArray(node[1]))
+                    fail();
+                objects.push(new Array(node[1].length));
+                break;
             case "object":
                 objects.push({});
                 break;
@@ -193,7 +262,7 @@ export function decodeStageValue(text: string): unknown {
         // The old ["number", "NaN"] tag lost the sign and payload. Reject
         // it so a hit can never substitute a different constant.
         if (
-            graph.version === nanBitsVersion &&
+            (compact || graph.version === nanBitsVersion) &&
             item[0] === "nan" &&
             typeof item[1] === "string" &&
             /^[0-9a-f]{16}$/.test(item[1])
@@ -215,6 +284,13 @@ export function decodeStageValue(text: string): unknown {
         }
         return fail();
     };
+    const define = (object: unknown, key: string | number, item: unknown) =>
+        Object.defineProperty(object, key, {
+            value: value(item),
+            enumerable: true,
+            writable: true,
+            configurable: true,
+        });
     for (let i = 0; i < nodes.length; i++) {
         const node = nodes[i] as Node;
         if (node[0] === "uint8") {
@@ -231,6 +307,19 @@ export function decodeStageValue(text: string): unknown {
         const node = nodes[i] as Node,
             object = objects[i];
         switch (node[0]) {
+            case "record": {
+                const names = layouts[node[1] as number]!;
+                const values = node[2] as unknown[];
+                for (let j = 0; j < names.length; j++)
+                    define(object, names[j]!, values[j]);
+                break;
+            }
+            case "list": {
+                const values = node[1] as unknown[];
+                for (let j = 0; j < values.length; j++)
+                    define(object, j, values[j]);
+                break;
+            }
             case "object":
             case "null-object":
             case "array": {
@@ -250,12 +339,7 @@ export function decodeStageValue(text: string): unknown {
                     )
                         fail();
                     seen.add(entry[0]);
-                    Object.defineProperty(object, entry[0], {
-                        value: value(entry[1]),
-                        enumerable: true,
-                        writable: true,
-                        configurable: true,
-                    });
+                    define(object, entry[0], entry[1]);
                 }
                 break;
             }

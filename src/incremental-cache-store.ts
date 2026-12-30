@@ -134,7 +134,7 @@ export function fileStageCache(
         }
     }
 
-    return {
+    const store: FileStageCache = {
         enabled,
         entryPath,
         bypass(stage, reason) {
@@ -233,7 +233,14 @@ export function fileStageCache(
                 temporary = join(parent, key + "." + randomUUID() + ".tmp");
             let fd: number | undefined;
             try {
-                const payload = encodeStageValue(value);
+                const payload = encodeStageValue(
+                    value,
+                    request.stage === "lowering" ||
+                        request.stage === "optimization" ||
+                        request.stage === "emitted-fragments"
+                        ? "compact"
+                        : "original",
+                );
                 const data = JSON.stringify({
                     magic: "NONASTAGE",
                     storage: storageSchema,
@@ -409,4 +416,5 @@ export function fileStageCache(
             return result;
         },
     };
+    return { ...store, snapshotWriter: store.set };
 }

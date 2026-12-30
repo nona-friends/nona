@@ -117,6 +117,8 @@ export type CacheLookup<T> =
 export interface StageCache {
     /** Explicitly disabled stores can skip constructing stage keys altogether. */
     readonly enabled?: boolean;
+    /** Only this exact setter consumes its input synchronously without mutation or retention. */
+    readonly snapshotWriter?: StageCache["set"];
     /** Optional diagnostics for configurations whose side effects cannot be replayed. */
     bypass?(stage: CacheStage, reason: InvalidationReason): void;
     get<T>(
@@ -134,4 +136,22 @@ export interface StageCache {
         bytes: number,
     ): void;
     statistics(): Record<CacheStage, StageStatistics>;
+}
+
+/** Callers keep mutating IR and machine fragments after publication. A wrapper
+ * can inherit the disk store's settings but retain or mutate its arguments.
+ * Check the very same setter we call, including for accessor-backed stores.
+ */
+export function writeStageSnapshot<T>(
+    store: StageCache,
+    request: StageRequest,
+    value: T,
+    copy: (value: T) => T,
+): void {
+    const write = store.set;
+    write.call(
+        store,
+        request,
+        write === store.snapshotWriter ? value : copy(value),
+    );
 }

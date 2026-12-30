@@ -334,6 +334,14 @@ of those graphs directly. A host that replaces the reader could retain or
 share its result. Such hits are copied before mutation, even when the wrapper
 inherits the original cache settings.
 
+On misses the file store identifies its synchronous `set` function as
+`StageCache.snapshotWriter`. That function must finish reading the value
+before returning, without mutating it or retaining references. Lowering,
+optimization and emission can then pass their live graphs directly to the
+writer. A different setter receives a private copy, even if a wrapper
+inherited the original `snapshotWriter`. This guarantee is independent of
+reader ownership.
+
 Fragment reuse currently applies only to `win32-x64` and `linux-x64`.
 Other targets report `unsupported-target`: their instruction relocations,
 syscall registration and loader metadata need their own replay validation.
@@ -472,12 +480,21 @@ Map insertion order are retained. Functions, symbols, accessors, custom classes,
 other typed arrays and nonenumerable/custom collection properties are rejected
 rather than silently lost. Property descriptor flags are not persisted.
 
-Graphs without NaNs retain their version 1 encoding. For graphs containing
-NaNs, version 2 stores all 64 bits of each NaN, including its sign and
-payload. The same encoding feeds optimization and emission keys and restores
-persisted IR. The x64 emitter can write those bits directly into an instruction
-or a read-only constant. The decoder rejects the ambiguous version 1 NaN tag
-and any new NaN record that does not encode a binary64 NaN.
+Graph keys retain their version 1 encoding without NaNs and version 2 with
+NaNs. Version 2 stores all 64 bits of each NaN, including its sign and payload.
+The x64 emitter can write those bits directly into an instruction or a
+read-only constant. The decoder rejects the ambiguous version 1 NaN tag and
+any new NaN record that does not encode a binary64 NaN.
+
+The file store writes lowering, optimization and emitted-fragment payloads
+with graph codec version 3. Within one payload, plain objects with the same
+ordered field names share a layout. Dense arrays store values in order.
+Sparse arrays and arrays with extra properties keep explicit keys. The
+decoder checks field uniqueness, layout indices and exact value counts
+before reconstructing each object's own properties. References and NaN bits
+use the same encoding as version 2. Versions 1 and 2 remain readable. This
+changes only the storage representation, so stage schemas, keys and consumer
+validation stay the same.
 
 Reads validate the envelope, storage/stage schema, exact requested descriptor,
 payload checksum and graph structure. A mandatory consumer predicate additionally

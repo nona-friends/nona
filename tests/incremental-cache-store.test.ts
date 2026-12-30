@@ -137,11 +137,99 @@ test("graph keys and decoded constants preserve NaN sign and payload bits", () =
         const restored = decodeStageValue(encoded) as { value: number };
         bytes.writeDoubleLE(restored.value);
         assert.equal(bytes.readBigUInt64LE(), bits);
+        const compact = encodeStageValue({ value: restored.value }, "compact");
+        assert.equal(encodeStageValue(decodeStageValue(compact)), encoded);
     }
     // NaN-free graphs keep their original bytes for hashing and replay.
     const previous = '{"version":1,"root":["number","-0"],"nodes":[]}';
     assert.equal(encodeStageValue(-0), previous);
     assert.equal(decodeStageValue(previous), -0);
+});
+
+test("compact disk records share ordered field names while preserving the original graph key", () => {
+    const temp = temporary();
+    try {
+        const store = fileStageCache({ directory: temp.root });
+        const request = optimized();
+        const operations = Array.from({ length: 24 }, (_, i) => ({
+            kind: "loadGlobal",
+            dest: i,
+            index: i + 1,
+        }));
+        const bytes = new Uint8Array([0, 128, 255]);
+        const sparse = new Array(2);
+        sparse[1] = undefined;
+        Object.defineProperty(sparse, "extra", { value: -0, enumerable: true });
+        const graph = {
+            operations,
+            alias: operations[0],
+            reversed: { index: 1, dest: 0, kind: "loadGlobal" },
+            ["__proto__"]: { value: 1n },
+            bytes,
+            view: bytes.subarray(1),
+            sparse,
+            cycle: new Map<object, object>(),
+        };
+        graph.cycle.set(operations[0]!, graph);
+        const original = encodeStageValue(graph);
+        assert.equal(store.set(request, graph), true);
+        const data = readFileSync(store.entryPath(request));
+        const { payload } = JSON.parse(data.toString());
+        assert.ok(Buffer.byteLength(payload) < Buffer.byteLength(original));
+        const { version, layouts } = JSON.parse(payload);
+        assert.equal(version, 3);
+        assert.equal(
+            layouts.filter((names: string[]) => names[0] === "kind").length,
+            1,
+        );
+        graph.operations[0]!.index = 42;
+        bytes.fill(1);
+        const found = store.get(request, (v): v is typeof graph => !!v);
+        assert.equal(found.status, "hit");
+        assert.equal(encodeStageValue(found.value), original);
+        assert.equal(found.value.alias, found.value.operations[0]);
+        assert.equal(found.value.cycle.get(found.value.alias!), found.value);
+        assert.equal(found.value.view.buffer, found.value.bytes.buffer);
+        assert.equal(Object.getPrototypeOf(found.value), Object.prototype);
+        assert.equal(0 in found.value.sparse, false);
+        assert.equal(
+            store.statistics().optimization.bytesRead.cache,
+            data.length,
+        );
+        assert.equal(store.cleanup({ maxBytes: 0 }).bytesRemoved, data.length);
+    } finally {
+        temp.remove();
+    }
+});
+
+test("compact payloads reject malformed layouts, lists and byte-view properties", () => {
+    const record = ["record", 0, [1]],
+        fields = [["x"]];
+    for (const [layouts, node] of [
+        [[], record],
+        [fields, ["record", -1, [1]]],
+        [[["x", "x"]], ["record", 0, [1, 2]]],
+        [[[1]], record],
+        [[["x", "y"]], record],
+        [fields, ["record", 0, [["ref", 1]]]],
+        [[], ["list", 1]],
+        [[], ["list", [], []]],
+        [[], ["list", [["number", "NaN"]]]],
+    ]) {
+        const graph = { version: 3, layouts, root: ["ref", 0], nodes: [node] };
+        assert.throws(() => decodeStageValue(JSON.stringify(graph)));
+    }
+    for (const key of ["custom", "length", Symbol("extra")]) {
+        const bytes = Object.defineProperty(new Uint8Array(2), key, {
+            value: 3,
+        });
+        assert.throws(() => encodeStageValue(bytes, "compact"));
+    }
+    const accessor = Object.defineProperty([], 0, {
+        enumerable: true,
+        get: () => 1,
+    });
+    assert.throws(() => encodeStageValue(accessor, "compact"));
 });
 
 test("codec rejects unsupported values and malformed graph structures", () => {
@@ -164,6 +252,8 @@ test("codec rejects unsupported values and malformed graph structures", () => {
         "not-json",
         { version: 99, root: 1, nodes: [] },
         { version: 1, root: ["ref", 1], nodes: [] },
+        { version: 1, root: ["ref", 0], nodes: [["list", []]] },
+        { version: 2, root: ["ref", 0], nodes: [["record", 0, []]] },
         { version: 1, root: ["bigint", "01"], nodes: [] },
         { version: 1, root: ["number", "other"], nodes: [] },
         { version: 1, root: ["number", "NaN"], nodes: [] },

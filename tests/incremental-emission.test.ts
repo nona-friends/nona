@@ -465,6 +465,50 @@ test("literal order, contents, source offsets and codegen settings still invalid
             assert.equal(unit.status, "miss");
     }));
 
+test("emission misses share live bytes only with the designated snapshot writer", () =>
+    fixture((root) => {
+        const cache = cacheAt(root);
+        const fn = compileToIR("console.log(1)").functions[0]!;
+        const bytes = new Uint8Array([0x90, 0xc3]);
+        const run = (store: StageCache) => {
+            const state: EmissionState = {
+                fragments: [],
+                functions: [],
+                sources: new Map(),
+                literals: new Map(),
+                realmCodeTables: new Set(),
+            };
+            cachedEmission(
+                { ...cache, store },
+                { target: "win32-x64", runtimeABI: "test" },
+                fn,
+                state,
+                {},
+                () => {
+                    state.fragments.push({
+                        name: fn.id,
+                        section: ".text",
+                        bytes,
+                        symbols: { [fn.id]: 0 },
+                        fixups: [],
+                    });
+                },
+            );
+        };
+        let writes = 0;
+        const set: StageCache["set"] = (_request, value) => {
+            const fragment = (value as ApplicationEmission).fragments[0]!;
+            if (writes++ === 0) assert.equal(fragment.bytes, bytes);
+            else fragment.bytes.fill(0);
+            return false;
+        };
+        const store = { ...cache.store, set, snapshotWriter: set };
+        run(store);
+        run({ ...store, set: set.bind(store) });
+        assert.equal(writes, 2);
+        assert.deepEqual([...bytes], [0x90, 0xc3]);
+    }));
+
 test("an undeclared source lookup cannot publish a projected fragment", () =>
     fixture((root) => {
         const cache = cacheAt(root);
