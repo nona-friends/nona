@@ -248,15 +248,37 @@ test("a shared backedge counts both decrement paths once per return for each cal
         }
         break;
     }`;
+    checkSharedBackedge(temporary(t), outer);
+});
+
+test("both branch orders count returns on one shared backedge per inline caller", (t) => {
+    for (const branch of [
+        "if ((n & 1) === 0) continue outer; else continue;",
+        "if (n & 1) continue; else continue outer;",
+    ]) {
+        const outer = `for (;;) {
+            for (;;) {
+                if (n) {
+                    n--;
+                    ${branch}
+                } else break;
+            }
+            break;
+        }`;
+        checkSharedBackedge(temporary(t), outer);
+    }
+});
+
+function checkSharedBackedge(directory: string, outer: string) {
     const source = `function f(n) {
     outer: ${outer}
 }
 f(3);
 f(4);`;
-    const rows = check(temporary(t), source, true).filter(
+    const rows = check(directory, source, true).filter(
         (r) => r.kind === "backedge",
     );
-    // Initial entry skips the test. Both decrements return through its
+    // Initial entry skips the test. Both paths return through its
     // single truthy edge until n reaches zero.
     assert.deepEqual(
         rows.map(({ site, text, count }) => [
@@ -274,8 +296,9 @@ f(4);`;
             [0, 0, outer, [[0, "f(3)", 1]], 2],
             [0, 0, outer, [[0, "f(4)", 1]], 3],
         ],
+        outer,
     );
-});
+}
 
 test("both sides of a rotated inline disjunction count returns to the same loop", (t) => {
     const loop = "while(n||m){n>>=1;m>>=1}";

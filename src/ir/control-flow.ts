@@ -104,6 +104,23 @@ function sameContext(a: ProfileOrigin, b: ProfileOrigin): boolean {
     );
 }
 
+// One physical edge counts all these returns. Cover the loops in their
+// common context unless a rotated test has its own marker to resolve a tie.
+function sharedOrigin(
+    a: ProfileOrigin,
+    b: ProfileOrigin,
+    marker?: ProfileOrigin,
+): ProfileOrigin | undefined {
+    if (!sameContext(a, b)) return marker;
+    if (a.start === b.start && a.end === b.end) return a;
+    if (marker) return marker;
+    return {
+        ...a,
+        start: Math.min(a.start, b.start),
+        end: Math.max(a.end, b.end),
+    };
+}
+
 // A rotated edge closes a path from `to` back to `from`. Cut the threaded
 // graph at each return to the old header, including bypasses. Only latches
 // reachable from `to` whose successor still feeds `from` can own this edge.
@@ -150,21 +167,10 @@ function rotatedOrigin(
             if (!feeds.has(target)) continue;
             const latch = t.profileEdges?.get(target) ?? header.profileLoop;
             if (!latch) continue;
-            if (!origin) {
-                origin = latch;
-                continue;
-            }
-            if (!sameContext(origin, latch)) return header.profileLoop;
-            if (origin.start === latch.start && origin.end === latch.end)
-                continue;
-            // One physical edge counts all these returns. Prefer the test's
-            // marker, or cover all contributing loops in their common context.
-            if (header.profileLoop) return header.profileLoop;
-            origin = {
-                ...origin,
-                start: Math.min(origin.start, latch.start),
-                end: Math.max(origin.end, latch.end),
-            };
+            origin = origin
+                ? sharedOrigin(origin, latch, header.profileLoop)
+                : latch;
+            if (!origin || origin === header.profileLoop) return origin;
         }
     }
     return origin ?? header.profileLoop;
@@ -185,6 +191,7 @@ export function simplifyControlFlow(fn: FunctionIR): FunctionIR {
         }
     }
     let edges: Map<number, ProfileOrigin> | undefined;
+    let conflicts: Set<number> | undefined;
     let bypassed: Set<number> | undefined;
     let originalLoops: Map<number, Set<number>> | undefined;
     // Where an edge from `from` to `target` really leads (bounded: cycles of empty blocks stop).
@@ -239,7 +246,19 @@ export function simplifyControlFlow(fn: FunctionIR): FunctionIR {
             }
             loop ??= t.profileEdges?.get(target);
         }
-        if (loop) (edges ??= new Map()).set(target, loop);
+        // Different arms can thread to the same successor before the
+        // branch collapses. Reconcile them while both origins are known.
+        if (loop && !conflicts?.has(target)) {
+            edges ??= new Map();
+            const prior = edges.get(target);
+            const origin = prior ? sharedOrigin(prior, loop) : loop;
+            if (origin) edges.set(target, origin);
+            else {
+                // A later switch arm cannot resolve incompatible contexts.
+                edges.delete(target);
+                (conflicts ??= new Set()).add(target);
+            }
+        }
         if (crossed)
             for (const paths of crossed) {
                 if (!paths.has(from.id)) paths.set(from.id, new Set());
@@ -249,7 +268,6 @@ export function simplifyControlFlow(fn: FunctionIR): FunctionIR {
     };
     const retarget = (block: BlockIR): BlockIR => {
         const t = block.terminator;
-        edges = undefined;
         let next: Terminator = t;
         if (t.kind === "jump") {
             const target = follow(t.target, [], block);
@@ -278,7 +296,11 @@ export function simplifyControlFlow(fn: FunctionIR): FunctionIR {
             )
                 next = { ...t, targets, otherwise };
         }
-        if (edges) next = { ...next, profileEdges: edges };
+        if (edges) {
+            next = { ...next, profileEdges: edges };
+            edges = undefined;
+            conflicts = undefined;
+        }
         return next === t ? block : { ...block, terminator: next };
     };
     blocks = reachable(blocks.map(retarget));

@@ -445,6 +445,42 @@ f(4);`;
     );
 });
 
+test("threading both continues onto one edge keeps the enclosing loop in either branch order", () => {
+    for (const branch of [
+        "if ((n & 1) === 0) continue outer; else continue;",
+        "if (n & 1) continue; else continue outer;",
+    ]) {
+        const outer = `for (;;) {
+            for (;;) {
+                if (n) {
+                    n--;
+                    ${branch}
+                } else break;
+            }
+            break;
+        }`;
+        const source = `function f(n) { outer: ${outer} } f(3); f(4);`;
+        const map = profile(source);
+        const text = checkSpans(map, [source]);
+        const edges = map.sites.filter((s) => s.kind === "backedge");
+        // The arms already share one edge in the callee, before inlining
+        // rotates the test separately for each caller.
+        assert.deepEqual(
+            edges.map((s) => [
+                s.owner,
+                text[s.id],
+                s.inline.map((f) => [slice(source)(f), f.target]),
+            ]),
+            [
+                [0, outer, [["f(3)", 1]]],
+                [0, outer, [["f(4)", 1]]],
+                [1, outer, []],
+            ],
+            branch,
+        );
+    }
+});
+
 test("two inline sites keep UTF-16 call spans, inner origins and a shared target", () => {
     const source =
         "/*🚀*/ function run(g){return g(1)} run(first); run(second);";
