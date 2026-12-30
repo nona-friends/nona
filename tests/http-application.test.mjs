@@ -149,6 +149,206 @@ import { request, load } from "../bench/http/application-run.mjs";
 import http from "node:http";
 import net from "node:net";
 
+function staticResponse(body = expected("static"), reused = false) {
+    return {
+        status: 200,
+        type: "application/json",
+        body: Buffer.from(body),
+        reused,
+    };
+}
+
+test("load compares every body after elapsed time, server counters and timer drift", async (t) => {
+    const replies = [staticResponse(), staticResponse(), staticResponse()];
+    const bodies = replies.map((reply) => reply.body);
+    const compared = new Set();
+    const events = [];
+    let clock = 0;
+    let issued = 0;
+    // Observe the real byte comparison, including the diagnostic recheck.
+    const equals = Buffer.prototype.equals;
+    t.mock.method(Buffer.prototype, "equals", function (body) {
+        if (bodies.includes(body)) {
+            events.push("compare");
+            compared.add(body);
+            clock += 100;
+        }
+        return equals.call(this, body);
+    });
+    const sample = await load(
+        0,
+        "/probe",
+        1,
+        0.005,
+        "static",
+        { pid: 1, ticks: 100 },
+        undefined,
+        {
+            now: () => clock,
+            readUsage() {
+                events.push("usage");
+                clock += 10;
+                return { ticks: 0, peakRssKiB: 1024 };
+            },
+            async send(port, path) {
+                if (path === "/metrics") {
+                    return {
+                        status: 200,
+                        get body() {
+                            events.push("drift");
+                            clock += 10;
+                            return Buffer.from('{"eventLoopMaxMs":7}');
+                        },
+                    };
+                }
+                events.push("request");
+                clock += issued + 1;
+                return replies[issued++];
+            },
+        },
+    );
+    assert.deepEqual(events.slice(0, 7), [
+        "usage",
+        "request",
+        "request",
+        "request",
+        "usage",
+        "drift",
+        "compare",
+    ]);
+    assert.equal(compared.size, replies.length);
+    assert.equal(sample.ok, true);
+    assert.equal(sample.eventLoopMaxMs, 7);
+    assert.equal(sample.elapsedMs, 6); // Includes the last in-flight request.
+    assert.deepEqual(sample.latenciesMs, [1, 2, 3]);
+    assert.equal(sample.rps, 500);
+});
+
+async function limitedLoad(concurrency, limits, replies) {
+    let issued = 0;
+    const sample = await load(
+        0,
+        "/probe",
+        concurrency,
+        1,
+        "static",
+        undefined,
+        undefined,
+        {
+            now: () => issued,
+            send: () => replies[issued++],
+            limits,
+        },
+    );
+    assert.equal(issued, replies.length);
+    assert.equal(sample.retention.requests, issued);
+    assert.equal(sample.ok, false);
+    return sample;
+}
+
+test("request count overflow fails an otherwise valid interval and drains all clients", async () => {
+    const sample = await limitedLoad(2, { requests: 2 }, [
+        staticResponse(),
+        staticResponse(),
+    ]);
+    assert.deepEqual(sample.retention.overflow, {
+        field: "requests",
+        limit: 2,
+        required: 3,
+        inFlight: 1,
+    });
+    assert.equal(sample.errorCount, 0);
+    assert.equal(sample.responses, 2);
+    assert.equal(sample.latenciesMs.length, 2);
+});
+
+test("body byte overflow stops new requests and validates a mismatch during drain", async () => {
+    const first = staticResponse();
+    const late = staticResponse('{"ok":null}');
+    // Both clients fit initially. The first completion leaves one byte too
+    // little to reserve another maximum body alongside the outstanding one.
+    const limit = 2 * 256 * 1024 + first.body.length - 1;
+    const sample = await limitedLoad(2, { bodyBytes: limit }, [first, late]);
+    assert.deepEqual(sample.retention.overflow, {
+        field: "bodyBytes",
+        limit,
+        required: limit + 1,
+        inFlight: 1,
+    });
+    assert.equal(
+        sample.retention.bodyBytes,
+        first.body.length + late.body.length,
+    );
+    assert.equal(sample.responses, 1);
+    assert.equal(sample.errorCount, 1);
+    assert.equal(sample.mismatches.fresh, 1);
+    assert.equal(sample.traffic.fresh.error, null);
+    assert.equal(
+        sample.traffic.invalidFresh.actualBase64,
+        late.body.toString("base64"),
+    );
+});
+
+test("header retention charges duplicate and empty Content-Type fields", async () => {
+    const reply = staticResponse();
+    reply.type = ["application/json", "", ""];
+    const bytes = 3 * "content-type".length + "application/json".length;
+    const limit = 16 * 1024 + bytes - 1;
+    const sample = await limitedLoad(1, { contentTypeBytes: limit }, [reply]);
+    assert.equal(sample.retention.contentTypeBytes, bytes);
+    assert.deepEqual(sample.retention.overflow, {
+        field: "contentTypeBytes",
+        limit,
+        required: limit + 1,
+        inFlight: 0,
+    });
+    assert.equal(sample.mismatches.fresh, 1);
+    assert.deepEqual(sample.traffic.fresh.contentType, reply.type);
+});
+
+test("transport and metrics failures preserve validation and ordered error details", async () => {
+    let issued = 0;
+    const bad = staticResponse('{"ok":null}', true);
+    const sample = await load(
+        0,
+        "/probe",
+        1,
+        0.025,
+        "static",
+        { pid: 1, ticks: 100 },
+        undefined,
+        {
+            now: () => issued,
+            readUsage: () => null,
+            async send(port, path) {
+                if (path === "/metrics") throw new Error("metrics offline");
+                issued++;
+                if (issued === 1) return staticResponse();
+                if (issued === 2) return staticResponse(undefined, true);
+                if (issued === 3 || issued === 24) return bad;
+                if (issued === 25) return staticResponse(undefined, true);
+                throw new Error("incomplete response " + issued);
+            },
+        },
+    );
+    assert.equal(sample.ok, false);
+    assert.match(sample.resourceError, /metrics offline/);
+    assert.equal(sample.errorCount, 22);
+    assert.equal(sample.errors.length, 20);
+    assert.match(sample.errors[0], /reused response: response bytes differ/);
+    assert.match(sample.errors[1], /incomplete response 4$/);
+    assert.match(sample.errors.at(-1), /incomplete response 22$/);
+    assert.deepEqual(sample.mismatches, { fresh: 0, reused: 2 });
+    assert.equal(sample.traffic.reused.error, null);
+    assert.equal(
+        sample.traffic.invalidReused.actualBase64,
+        bad.body.toString("base64"),
+    );
+    assert.equal(sample.responses, 3);
+    assert.equal(sample.reusedResponses, 2);
+    assert.deepEqual(sample.latenciesMs, [1, 1, 1]);
+});
+
 async function loopback(t, handler) {
     const server = http.createServer(handler);
     await new Promise((resolve, reject) => {

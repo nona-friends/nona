@@ -22,12 +22,27 @@ import {
 
 const requestTimeoutMs = 5000;
 const maxResponseBytes = 256 * 1024;
+const maxHeaderBytes = 16 * 1024;
+const maxErrorDetails = 20;
+// Per interval, including reservations for all outstanding requests. See the
+// hosted fixture sizes and three-second capacity estimates in bench/README.md.
+const retentionLimits = {
+    requests: 250_000,
+    bodyBytes: 3 * 1024 ** 3,
+    contentTypeBytes: 32 * 1024 ** 2,
+};
 
 export function request(port, path, agent, timeoutMs = requestTimeoutMs) {
     return new Promise((resolveRequest, reject) => {
         const expires = performance.now() + timeoutMs;
         const req = http.get(
-            { host: "127.0.0.1", port, path, agent },
+            {
+                host: "127.0.0.1",
+                port,
+                path,
+                agent,
+                maxHeaderSize: maxHeaderBytes,
+            },
             (res) => {
                 const chunks = [];
                 let bytes = 0;
@@ -97,6 +112,17 @@ function checkBody(route, { status, type, body }) {
     };
 }
 
+// Node exposes HTTP header values as Latin-1. Charge the field name for
+// each occurrence as well, so even repeated empty values consume space.
+function contentTypeBytes(type) {
+    if (type === undefined) return 0;
+    if (typeof type === "string") return "content-type".length + type.length;
+    return type.reduce(
+        (bytes, value) => bytes + "content-type".length + value.length,
+        0,
+    );
+}
+
 export async function load(
     port,
     path,
@@ -105,8 +131,18 @@ export async function load(
     route,
     server,
     timeoutMs = requestTimeoutMs,
+    {
+        now = () => performance.now(),
+        send = request,
+        readUsage = usage,
+        limits: overrides,
+    } = {},
 ) {
+    const limits = { ...retentionLimits, ...overrides };
     const agent = new http.Agent({ keepAlive: true, maxSockets: concurrency });
+    const pending = [];
+    const retention = { requests: 0, bodyBytes: 0, contentTypeBytes: 0 };
+    let inFlight = 0;
     const latencies = [];
     const retained = {};
     const mismatches = { fresh: 0, reused: 0 };
@@ -115,15 +151,45 @@ export async function load(
     const errors = [];
     let errorCount = 0;
 
-    function recordError(error) {
-        errorCount++;
-        if (errors.length < 20) errors.push(String(error));
+    function fits(field, required) {
+        if (required <= limits[field]) return true;
+        retention.overflow = {
+            field,
+            limit: limits[field],
+            required,
+            inFlight,
+        };
+        return false;
+    }
+
+    // Reserve worst-case space before dispatch. Completion replaces that
+    // reservation with actual bytes. No response needs to be discarded, even
+    // when another worker has already stopped admission for the whole interval.
+    function reserve() {
+        const slots = inFlight + 1;
+        if (
+            retention.overflow ||
+            !fits("requests", retention.requests + 1) ||
+            !fits(
+                "bodyBytes",
+                retention.bodyBytes + slots * maxResponseBytes,
+            ) ||
+            !fits(
+                "contentTypeBytes",
+                retention.contentTypeBytes + slots * maxHeaderBytes,
+            )
+        )
+            return false;
+        retention.requests++;
+        inFlight++;
+        return true;
     }
 
     function recordResponse(response, latency) {
         const { status, type, body, reused } = response;
         const error = validateResponse(route, status, type, body);
-        if (status !== 200) return recordError(error);
+        if (error) errorCount++;
+        if (status !== 200) return error;
         const kind = reused ? "reused" : "fresh";
         retained[kind] ??= response;
         if (error) {
@@ -131,47 +197,52 @@ export async function load(
             if (mismatches[kind] === 0 && retained[kind] !== response)
                 retained[reused ? "invalidReused" : "invalidFresh"] = response;
             mismatches[kind]++;
-            return recordError(kind + " response: " + error);
+            return kind + " response: " + error;
         }
         if (reused) reusedResponses++;
         responses++;
         latencies.push(latency);
     }
 
-    const startUsage = server && usage(server.pid);
-    const start = performance.now();
+    const startUsage = server && readUsage(server.pid);
+    const start = now();
     const deadline = start + seconds * 1000;
     try {
         await Promise.all(
             Array.from({ length: concurrency }, async () => {
-                while (performance.now() < deadline) {
-                    const before = performance.now();
+                while (now() < deadline && reserve()) {
+                    const before = now();
+                    let response, latency;
                     try {
-                        const response = await request(
-                            port,
-                            path,
-                            agent,
-                            timeoutMs,
-                        );
-                        // Capture latency before validation delays the next call.
-                        const latency = performance.now() - before;
-                        recordResponse(response, latency);
+                        response = await send(port, path, agent, timeoutMs);
+                        latency = now() - before;
                     } catch (error) {
-                        recordError(error);
+                        // Keep transport failures in completion order with
+                        // mismatches that will only be discovered after load.
+                        if (++errorCount <= maxErrorDetails)
+                            pending.push({ error: String(error) });
+                        continue;
+                    } finally {
+                        inFlight--;
                     }
+                    retention.bodyBytes += response.body.length;
+                    retention.contentTypeBytes += contentTypeBytes(
+                        response.type,
+                    );
+                    pending.push({ response, latency });
                 }
             }),
         );
     } finally {
         agent.destroy();
     }
-    const elapsedMs = performance.now() - start;
-    // Read server counters before sorting potentially millions of latencies.
-    // Preserve raw request evidence even when the metrics endpoint fails.
+    const elapsedMs = now() - start;
+    // Sample the server before comparing any workload response, including
+    // on failed intervals. A failed probe must not bypass validation.
     const result = {};
     if (server) {
         try {
-            const endUsage = usage(server.pid);
+            const endUsage = readUsage(server.pid);
             result.peakRssKiB = endUsage?.peakRssKiB ?? null;
             result.cpuPercent = endUsage
                 ? ((endUsage.ticks - startUsage.ticks) /
@@ -180,12 +251,18 @@ export async function load(
                   100
                 : null;
             result.eventLoopMaxMs = timerDrift(
-                await request(port, "/metrics", false, timeoutMs),
+                await send(port, "/metrics", false, timeoutMs),
             );
         } catch (error) {
             result.resourceError = String(error);
         }
     }
+    for (const item of pending) {
+        const error = item.error ?? recordResponse(item.response, item.latency);
+        if (error !== undefined && errors.length < maxErrorDetails)
+            errors.push(error);
+    }
+    pending.length = 0;
     const traffic = {};
     // Recheck and encode the bounded diagnostic samples outside the interval.
     for (const [key, response] of Object.entries(retained))
@@ -193,7 +270,12 @@ export async function load(
     latencies.sort((a, b) => a - b);
     return {
         ...result,
-        ok: errorCount === 0 && responses > 0 && !result.resourceError,
+        ok:
+            errorCount === 0 &&
+            responses > 0 &&
+            !result.resourceError &&
+            !retention.overflow,
+        retention,
         traffic,
         mismatches,
         reusedResponses,
@@ -301,8 +383,10 @@ export async function main({ spawnServer = spawn } = {}) {
         limitations: [
             "Node HTTP client may bottleneck throughput; closed-loop load has coordinated omission.",
             "Every workload response must complete with HTTP 200, JSON media type and exact bytes. Each interval retains the first HTTP 200 response and first mismatch, if distinct, for fresh and reused sockets separately.",
-            "Latency includes body collection and assembly. Validation follows each latency reading but costs client time, affecting throughput and potentially other requests' latencies. Timings are not directly comparable with sampled validation at 32cd71f7.",
-            `Each request has an absolute ${requestTimeoutMs} ms deadline and a ${maxResponseBytes / 1024} KiB body limit.`,
+            "Latency includes body collection and assembly. Elapsed time includes buffering and draining in-flight requests. Full validation follows elapsed time and server resource sampling. Client memory pressure can affect timings.",
+            "The 2026-12-30 comparison (ebf48eb0) validated every response during load. The 2026-12-27 comparison (32cd71f7) sampled responses. Neither measured this protocol or provides directly comparable timings.",
+            `Each request has an absolute ${requestTimeoutMs} ms deadline, a ${maxResponseBytes / 1024} KiB body limit and a ${maxHeaderBytes / 1024} KiB header limit.`,
+            `Each interval reserves space for in-flight requests within ${retentionLimits.requests} requests, ${retentionLimits.bodyBytes} body bytes and ${retentionLimits.contentTypeBytes} Content-Type name/value bytes. A failed reservation stops new requests and invalidates the interval (retention.overflow). These limits bound logical data, not client RSS.`,
             "Nona runs readFileSync inside each readFile promise on file, promises and mixed. The two reads passed to Promise.all run sequentially and block the event loop. These warm-cache routes cannot demonstrate overlapping file I/O.",
             "Linux /proc peak RSS is lifetime high-water (includes startup/warm-up); CPU is server-only.",
             "Event loop delay is maximum 20ms timer drift per interval, not a native histogram.",

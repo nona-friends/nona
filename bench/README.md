@@ -1020,14 +1020,20 @@ The artifact is named `release-benchmark-<commit>-<attempt>` (90-day retention).
 Record its run URL and exact source commit when publishing results; do not
 substitute local smoke measurements for hosted evidence.
 
-The [published results](../PERFORMANCE.md#http-application-benchmarks-2026-12-27)
-cover all 156 combinations at [32cd71f7](https://github.com/nona-friends/nona/commit/32cd71f750ca4b8bf22f3cb95569d09a5e6a42d3).
-That driver checked payloads on only the first fresh and first reused HTTP 200
-responses in each interval, plus the separate preflight and postflight. Those
-results apply only to that revision. They cannot establish the correctness of
-later responses or validate a release candidate. The current driver checks
-every payload and changes the client cost and latency boundary. Do not compare
-the two sets of timings as equivalent.
+The [December 30 comparison](../PERFORMANCE.md#http-application-benchmarks-2026-12-30)
+is the latest published evidence for all 156 combinations. At
+[ebf48eb0](https://github.com/nona-friends/nona/commit/ebf48eb02bfce3fb3a640badd21974c1ed6af23a)
+the client checked every response after recording its latency, so throughput
+still included validation. The [December 27 comparison](../PERFORMANCE.md#http-application-benchmarks-2026-12-27)
+at [32cd71f7](https://github.com/nona-friends/nona/commit/32cd71f750ca4b8bf22f3cb95569d09a5e6a42d3)
+checked only the first fresh and first reused HTTP 200 responses during each
+interval, plus preflight and postflight.
+
+The current driver validates every response after timing and server resource
+sampling. No measurements have been published for this protocol. The three
+protocols have different client costs and their timings are not directly
+comparable. The revised driver needs a fresh hosted run. A release candidate
+needs its own run on the exact candidate commit.
 
 The [first hosted attempt](http/evidence/2026-12-20-hosted-failed/README.md)
 retains three Nona PostgreSQL startup failures. Keep failed attempts and
@@ -1127,15 +1133,41 @@ deadline through response completion. Receiving data cannot extend it. The
 client destroys the request on timeout or if the body exceeds 256 KiB.
 
 During load, the client records latency from just before issuing the request
-through receipt and assembly of the complete body. It then requires HTTP 200,
-`application/json` before any `;` parameters and byte-for-byte equality with
-the route's precomputed UTF-8 payload on **every** response. Only valid responses
-count toward `responses`, `reusedResponses`, RPS and P50/P95/P99/P99.9. RPS uses
-actual elapsed time including validation and draining in-flight requests.
-Full comparisons can cost time proportional to payload size. They delay the
-next request and may affect other in-flight latencies on the same client event
-loop. Client saturation and coordinated omission limit this closed-loop test.
-Tail values remain observations, never correctness thresholds.
+through receipt and assembly of the complete body. It buffers completed
+responses, drains in-flight requests and records actual elapsed time. After
+sampling server CPU, peak RSS and timer drift, it checks **every** complete
+response for HTTP 200, a single `application/json` media type before any `;`
+parameters and byte-for-byte equality with the route's precomputed UTF-8
+payload. Validation still runs if requests or resource probes fail. Only valid
+responses count toward `responses`, `reusedResponses`, RPS and P50/P95/P99/P99.9.
+RPS uses the full elapsed interval including buffering and draining. Client
+memory pressure, saturation and coordinated omission can affect this closed-loop
+test. Tail values remain observations, never correctness thresholds.
+
+Each interval allows up to 250,000 requests, 3 GiB of body bytes and 32 MiB
+of Content-Type field names and values. Each duplicate costs at least the name
+length, even with an empty value. Before issuing a request the client reserves
+room for a 256 KiB body and 16 KiB of headers for every outstanding request,
+including the new one. On completion only actual body and Content-Type bytes
+remain charged. The client releases the response list after validation. These
+logical limits exclude object overhead, temporary buffers and allocator costs,
+so client RSS can be higher.
+
+For capacity planning, the December 30 maximum of 30,173.52 requests/s gives
+about 91,000 requests in three seconds allowing for 64 more in flight. At
+28 bytes per `Content-Type: application/json` name and value that is about
+2.4 MiB. The largest payload (`promises`, 48,977 bytes) at its own maximum
+of 8,875.42 requests/s would need about 1.22 GiB including 64 more bodies.
+The limits leave more than twice that capacity even with 64 worst-case
+reservations (16 MiB of bodies and 1 MiB of headers). These are estimates
+from the earlier protocol.
+
+If a reservation would exceed any limit, all clients stop issuing workload
+requests and drain and validate the outstanding ones. The interval fails even
+if all responses pass. Both JSON reports record request count and actual
+logical bytes in `retention`. On failure, `retention.overflow` identifies the
+field, limit, required capacity and in-flight count. This interval failure
+is separate from individual request errors.
 
 Each failed load request increments `errorCount` once and invalidates the
 interval. This includes transport errors, incomplete bodies, timeouts, size
@@ -1165,7 +1197,7 @@ of one CPU during the request sample. RSS is `/proc/PID/status` lifetime `VmHWM`
 including startup and warm-up; it is not a per-repeat allocation count. Other OSes
 mark both unavailable. Event-loop delay is coarse maximum drift of a 20ms server
 timer, reset before each repeat and read after it. The driver reads CPU and
-timer counters before sorting latencies. Every metrics request must return
+timer counters before validating responses or sorting latencies. Every metrics request must return
 HTTP 200 with finite nonnegative drift. The server must still be running at
 shutdown and exit cleanly or by the requested SIGTERM within the grace period.
 Allocation/GC pause data are currently unavailable; do not infer a GC

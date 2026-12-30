@@ -370,7 +370,7 @@ The warm-cache measurements cannot establish disk throughput.
 
 The GitHub-hosted Ubuntu runner exposed four virtual CPUs on an AMD EPYC
 9V45 and ran Linux 7.0.0-1020-azure x64. The environment report recorded
-15.6 GB of memory. Nona reported package version 0.39.0. The comparison
+15.6 GiB of memory. Nona reported package version 0.39.0. The comparison
 used Node.js 26.9.0, Bun 1.5.0 and Deno 2.9.10. These observations apply
 only to the measured source. A release candidate needs its own run.
 
