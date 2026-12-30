@@ -2,6 +2,7 @@
 // Copyright (c) 2022 Paul Miller (MIT). See THIRD_PARTY_NOTICES.md for
 // source files, review scope and adaptations. This port is variable time.
 import {
+    compareKeyBytes,
     fillKeyBytes,
     keyBufferFrom,
     keyInteger,
@@ -9,6 +10,7 @@ import {
 } from "nona:internal/crypto-key-bytes";
 import {
     MontgomeryField,
+    bitOf,
     limbsCompare,
     limbsIsZero,
     nistParameters,
@@ -16,7 +18,7 @@ import {
 
 // Adapt the subset of abstract/modular.Field used by the point operations
 // to the same portable limb arithmetic as TLS. Each operation returns a
-// fresh element. No field or multiplication table outlives an import.
+// fresh element. No field or multiplication table outlives an operation.
 function field(prime) {
     const F = new MontgomeryField(keyBufferFrom(prime, "hex"));
     function fromBytes(bytes) {
@@ -44,14 +46,17 @@ function field(prime) {
 // abstract/curve.wNAF, specialized to W=1. Stream the precomputeWindow
 // doublings, including the extra window, instead of caching a table.
 function multiplyBase(Fp, base, zero, bits, n) {
+    // Read NIST scalars directly from their erasable bytes. Ed25519 seed
+    // expansion already supplies a reduced BigInt.
+    const bigint = typeof n === "bigint";
     let p = zero,
         f = base,
         point = base;
     for (let window = 0; window < bits + 1; window++) {
-        const wbits = n & 1n;
-        n >>= 1n;
+        const set = bigint ? (n & 1n) !== 0n : bitOf(n, window);
+        if (bigint) n >>= 1n;
         const neg = point.negate();
-        if (wbits === 0n) f = f.add(window % 2 !== 0 ? neg : point);
+        if (!set) f = f.add(window % 2 !== 0 ? neg : point);
         else p = p.add(point);
         point = point.double();
     }
@@ -63,6 +68,15 @@ function multiplyBase(Fp, base, zero, bits, n) {
     const iz = Fp.mul(inv, fz);
     if (!Fp.eql(Fp.mul(p.z, iz), Fp.ONE)) throw new Error("Invalid inverse");
     return { x: Fp.mul(p.x, iz), y: Fp.mul(p.y, iz) };
+}
+
+// Key imports, key generation and ECDSA nonces all use fixed-width scalars.
+export function validEcScalar(bytes, order) {
+    return (
+        bytes.length === order.length &&
+        !limbsIsZero(bytes) &&
+        compareKeyBytes(bytes, order) < 0
+    );
 }
 
 // abstract/weierstrass.weierstrassPoints, P-256 and P-384 (cofactor 1).
@@ -182,8 +196,7 @@ function nist(name) {
         return Fp.eql(Fp.sqr(y), right);
     }
     function derive(bytes) {
-        const scalar = keyInteger(bytes);
-        if (scalar < 1n || scalar >= BigInt("0x" + params.n))
+        if (!validEcScalar(bytes, keyBufferFrom(params.n, "hex")))
             throw new Error("Invalid EC scalar");
         const base = new Point(
             Fp.fromHex(params.gx),
@@ -196,7 +209,7 @@ function nist(name) {
             base,
             zero,
             params.n.length * 4,
-            scalar,
+            bytes,
         );
         if (!valid(x, y)) throw new Error("Invalid EC point");
         return { x: Fp.toBytes(x), y: Fp.toBytes(y) };

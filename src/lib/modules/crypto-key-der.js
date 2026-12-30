@@ -1,7 +1,11 @@
 // Unencrypted PKCS#8 (RFC 5208), SPKI, PKCS#1 and SEC1 (RFC 5915).
 // Each embedded key must consume its entire OCTET STRING or BIT STRING.
 import { Buffer } from "node:buffer";
-import { bytesMinus, nistParameters } from "nona:internal/crypto-field";
+import {
+    bytesMinus,
+    nistParameters,
+    stripZeros,
+} from "nona:internal/crypto-field";
 import {
     derRead,
     derValue,
@@ -267,6 +271,10 @@ const one = [1];
 
 function positive(bytes) {
     return bytes[0] & 128 ? tlv(2, zero, bytes) : tlv(2, bytes);
+}
+
+export function encodeEcdsaDer(r, s) {
+    return tlv(0x30, positive(stripZeros(r)), positive(stripZeros(s)));
 }
 
 function encodeRsa(pub, priv) {

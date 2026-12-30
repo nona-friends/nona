@@ -84,10 +84,22 @@ has integrity
 - Both use `abstract/curve.ts` with a one-bit window, streamed point
   doublings and the two-point case of `abstract/modular.ts` batch inversion.
   Nona's existing Montgomery field supplies the arithmetic. The port omits
-  signatures, key agreement and precomputation caches. For generation,
+  key agreement and precomputation caches. For generation,
   Nona supplies OS randomness and uses the same rejection sampling as
   its TLS ECDH code for NIST scalars. It derives public points from
   these scalars or from 32-byte Ed25519 seeds with the same port.
+- [crypto-ecdsa.js](src/lib/modules/crypto-ecdsa.js) adapts the P-256 and
+  P-384 signing steps `bits2int_modN` and `prepSig`'s `k2sig` from
+  [abstract/weierstrass.ts](https://github.com/paulmillr/noble-curves/blob/c13d9d0dca752d2a45675c3b1508beb2eb3981ca/src/abstract/weierstrass.ts).
+  Nona truncates digests at the byte-aligned order width and samples a
+  fresh nonce from OS entropy with bounded rejection sampling in place
+  of RFC 6979. Base multiplication reads the scalar bits directly from
+  the nonce buffer. The signer clears that buffer and its scalar scratch
+  space. Signing and verification allow the full range of `s` values
+  from 1 through the group order minus one.
+  Verification shares the TLS double-scalar multiplication in
+  [crypto-nist.js](src/lib/modules/crypto-nist.js). Nona uses its own
+  DER codecs and fixed-width IEEE P1363 encoding.
 
 The [Kudelski review](https://github.com/paulmillr/noble-curves/blob/1.6.0/audit/2023-09-kudelski-audit-starknet.pdf)
 covered shared Weierstrass, curve and modular code in 1.2.0 for Starknet.
@@ -95,7 +107,8 @@ The [Cure53 report](https://cure53.de/audit-report_noble-crypto-libs.pdf)
 lists Ed25519 and Edwards code in 1.5.0 in its scope. The upstream point
 addition and doubling steps used here match those earlier versions. Neither
 review establishes coverage of the NIST parameter sets or of Nona's port,
-field arithmetic, JWK decoder or compiler. The port runs in variable time.
+nonce generation, field arithmetic, JWK decoder or compiler. The port runs
+in variable time.
 
 ```text
 The MIT License (MIT)

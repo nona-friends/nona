@@ -14,14 +14,15 @@ import { createHash, createHmac, randomBytes } from "node:crypto";
 import {
     bytesOf,
     bytesBitLength,
-    bitOf,
-    limbsFromBytes,
-    limbsSub,
     limbsCompare,
     limbsIsZero,
-    MontgomeryField,
-    nistParameters,
 } from "nona:internal/crypto-field";
+import {
+    nistCurve,
+    pointAffine,
+    pointMultiply,
+} from "nona:internal/crypto-nist";
+import { verifyEcdsaDigest } from "nona:internal/crypto-ecdsa";
 
 import {
     derError,
@@ -752,39 +753,11 @@ export function x25519SharedSecret(privateKey, peerPublicKey) {
 
 // ------------------------------------------------------ NIST P-256, P-384
 
-// Short Weierstrass curves y^2 = x^3 - 3x + b in Jacobian coordinates with
-// coordinates in Montgomery form. A point is [X, Y, Z]; Z = 0 is the point
-// at infinity. The ladder and the field operations branch on data, so this
-// code does not run in constant time.
-function curve(name) {
-    const { p, n, b, gx, gy } = nistParameters(name);
-    const size = p.length / 2;
-    const F = new MontgomeryField(hexBytes(p)),
-        N = new MontgomeryField(hexBytes(n));
-    const c = { name, size, F, N, b: F.toMont(F.fromBytes(hexBytes(b))) };
-    c.g = [
-        F.toMont(F.fromBytes(hexBytes(gx))),
-        F.toMont(F.fromBytes(hexBytes(gy))),
-        new Float64Array(F.one),
-    ];
-    // p = 3 (mod 4) for both curves, so a square root is a^((p+1)/4).
-    const p1 = new Uint8Array(size + 1);
-    p1.set(F.modulus, 1);
-    for (let i = p1.length - 1, carry = 1; i >= 0 && carry; i--) {
-        const v = p1[i] + carry;
-        p1[i] = v;
-        carry = v >> 8;
-    }
-    for (let i = p1.length - 1; i >= 0; i--)
-        p1[i] = (p1[i] >> 2) | (i > 0 ? (p1[i - 1] & 3) << 6 : 0);
-    c.sqrtExponent = p1;
-    return c;
-}
 let curveTable = null;
 function curveOf(name) {
     if (!curveTable) {
-        const p256 = curve("P-256");
-        const p384 = curve("P-384");
+        const p256 = nistCurve("P-256");
+        const p384 = nistCurve("P-384");
         curveTable = {
             "P-256": p256,
             prime256v1: p256,
@@ -800,105 +773,6 @@ function curveOf(name) {
             "ERR_CRYPTO_INVALID_CURVE",
         );
     return c;
-}
-function infinity(c) {
-    return [c.F.element(), c.F.element(), c.F.element()];
-}
-function pointDouble(c, P) {
-    const F = c.F,
-        [X, Y, Z] = P;
-    if (limbsIsZero(Z)) return infinity(c);
-    const zz = F.mul(Z, Z, F.element()),
-        yy = F.mul(Y, Y, F.element());
-    const s = F.mul(X, yy, F.element());
-    F.add(s, s, s);
-    F.add(s, s, s); // 4 X Y^2
-    const u = F.sub(X, zz, F.element()),
-        m = F.add(X, zz, F.element());
-    F.mul(u, m, m);
-    F.add(m, F.add(m, m, u), m); // 3 (X - Z^2)(X + Z^2)
-    const x3 = F.mul(m, m, F.element());
-    F.sub(x3, s, x3);
-    F.sub(x3, s, x3);
-    const y3 = F.sub(s, x3, F.element());
-    F.mul(m, y3, y3);
-    F.mul(yy, yy, yy);
-    F.add(yy, yy, yy);
-    F.add(yy, yy, yy);
-    F.add(yy, yy, yy); // 8 Y^4
-    F.sub(y3, yy, y3);
-    const z3 = F.mul(Y, Z, F.element());
-    F.add(z3, z3, z3);
-    return [x3, y3, z3];
-}
-function pointAdd(c, P, Q) {
-    const F = c.F;
-    if (limbsIsZero(P[2])) return Q;
-    if (limbsIsZero(Q[2])) return P;
-    const z1z1 = F.mul(P[2], P[2], F.element()),
-        z2z2 = F.mul(Q[2], Q[2], F.element());
-    const u1 = F.mul(P[0], z2z2, F.element()),
-        u2 = F.mul(Q[0], z1z1, F.element());
-    const s1 = F.mul(F.mul(P[1], Q[2], F.element()), z2z2, F.element()),
-        s2 = F.mul(F.mul(Q[1], P[2], F.element()), z1z1, F.element());
-    if (limbsCompare(u1, u2, F.n) === 0)
-        return limbsCompare(s1, s2, F.n) === 0
-            ? pointDouble(c, P)
-            : infinity(c);
-    const h = F.sub(u2, u1, F.element()),
-        r = F.sub(s2, s1, F.element());
-    const hh = F.mul(h, h, F.element()),
-        hhh = F.mul(h, hh, F.element()),
-        v = F.mul(u1, hh, F.element());
-    const x3 = F.mul(r, r, F.element());
-    F.sub(x3, hhh, x3);
-    F.sub(x3, v, x3);
-    F.sub(x3, v, x3);
-    const y3 = F.sub(v, x3, F.element());
-    F.mul(r, y3, y3);
-    F.sub(y3, F.mul(s1, hhh, hhh), y3);
-    const z3 = F.mul(P[2], Q[2], F.element());
-    F.mul(z3, h, z3);
-    return [x3, y3, z3];
-}
-/** Affine [x, y] in normal (not Montgomery) form, or null for infinity. */
-function pointAffine(c, P) {
-    const F = c.F;
-    if (limbsIsZero(P[2])) return null;
-    const zi = F.invert(P[2]),
-        zi2 = F.mul(zi, zi, F.element());
-    const x = F.mul(P[0], zi2, F.element()),
-        y = F.mul(P[1], F.mul(zi2, zi, zi), F.element());
-    return [F.fromMont(x), F.fromMont(y)];
-}
-/** k * P for big-endian scalar bytes (Montgomery ladder). */
-function pointMultiply(c, k, P) {
-    let r0 = infinity(c),
-        r1 = P;
-    for (let i = k.length * 8 - 1; i >= 0; i--) {
-        if (bitOf(k, i)) {
-            r0 = pointAdd(c, r0, r1);
-            r1 = pointDouble(c, r1);
-        } else {
-            r1 = pointAdd(c, r0, r1);
-            r0 = pointDouble(c, r0);
-        }
-    }
-    return r0;
-}
-/** u1 * G + u2 * Q (Shamir's trick, for public inputs only). */
-function pointMultiplyTwo(c, u1, u2, Q) {
-    const GQ = pointAdd(c, c.g, Q);
-    let r = infinity(c);
-    for (let i = Math.max(u1.length, u2.length) * 8 - 1; i >= 0; i--) {
-        r = pointDouble(c, r);
-        const a = bitOf(u1, i),
-            b = bitOf(u2, i);
-        if (a && b) r = pointAdd(c, r, GQ);
-        else if (a) r = pointAdd(c, r, c.g);
-        else if (b) r = pointAdd(c, r, Q);
-    }
-    return r;
 }
 /** x^3 - 3x + b for a Montgomery-form x. */
 function curveRight(c, x) {
@@ -995,57 +869,27 @@ export function ecdhSharedSecret(curveName, privateKey, peerPublicKey) {
     if (!shared) throw invalidPoint("Invalid EC public key");
     return c.F.toBytes(shared[0]);
 }
-/** Parse a DER ECDSA-Sig-Value (SEQUENCE of two positive INTEGERs) into [r, s] bytes, or null. */
-function ecdsaSignature(bytes) {
-    try {
-        const sequence = derRead(bytes);
-        if (sequence.tag !== 0x30 || sequence.end !== bytes.length) return null;
-        const items = derChildren(bytes, sequence);
-        if (items.length !== 2 || items[0].tag !== 2 || items[1].tag !== 2)
-            return null;
-        return [derPositive(bytes, items[0]), derPositive(bytes, items[1])];
-    } catch {
-        return null;
-    }
-}
+
 /** Verify a DER-encoded ECDSA signature over message; publicKey is the encoded point. */
 export function verifyEcdsa(curveName, publicKey, hash, message, signature) {
-    const c = curveOf(curveName),
-        N = c.N;
+    const c = curveOf(curveName);
     let Q;
     try {
         Q = decodePointOn(c, publicKey);
     } catch {
         return false;
     }
-    const rs = ecdsaSignature(bytesOf(signature));
-    if (!rs) return false;
-    const r = N.fromBytes(rs[0]),
-        s = N.fromBytes(rs[1]);
-    if (!r || !s || limbsIsZero(r) || limbsIsZero(s)) return false;
-    // The leftmost bits of the hash (both orders have a whole number of bytes).
-    const h = digest(hash, message);
-    const e = limbsFromBytes(h.subarray(0, Math.min(h.length, c.size)), N.n);
-    if (limbsCompare(e, N.m, N.n) >= 0) limbsSub(e, N.m, e, N.n);
-    // mul(normal, Montgomery form) yields the normal product.
-    const w = N.invert(N.toMont(s));
-    const u1 = N.toBytes(N.mul(e, w, N.element())),
-        u2 = N.toBytes(N.mul(r, w, N.element()));
-    const R = pointAffine(c, pointMultiplyTwo(c, u1, u2, Q));
-    if (!R) return false;
-    const x = R[0];
-    if (limbsCompare(x, N.m, N.n) >= 0) limbsSub(x, N.m, x, N.n);
-    return limbsCompare(x, r, N.n) === 0;
+    return verifyEcdsaDigest(
+        c,
+        Q,
+        digest(hash, message),
+        bytesOf(signature),
+        "der",
+    );
 }
 
 // -------------------------------------------------------------------- RSA
 
-function hexBytes(hex) {
-    const out = new Uint8Array(hex.length / 2);
-    for (let i = 0; i < out.length; i++)
-        out[i] = parseInt(hex.substr(2 * i, 2), 16);
-    return out;
-}
 function rsaPublicKey(key) {
     return { n: bytesOf(key.n), e: bytesOf(key.e) };
 }

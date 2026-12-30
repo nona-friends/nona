@@ -8,7 +8,11 @@ import {
     sign,
 } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { isolatedCrypto, vectors } from "./fixtures/crypto-keys.js";
+import {
+    guardCryptoWords,
+    isolatedCrypto,
+    vectors,
+} from "./fixtures/crypto-keys.js";
 import { encrypted } from "./fixtures/crypto-keys-encrypted.js";
 import { runModulesOnHost } from "./helpers/host.js";
 
@@ -48,6 +52,227 @@ const jwk = key => ({key, format:'jwk'});
 const der = (text,type) => ({key:Buffer.from(text,'base64'),format:'der',type});
 const pss = (key, saltLength) => ({key,padding:constants.RSA_PKCS1_PSS_PADDING,saltLength});
 `;
+
+test("ECDSA signatures: Node and Nona verify each other's P-256 and P-384 signatures in both encodings", () => {
+    const cases = [vectors[1], vectors[2]].map((jwk) => {
+        const key = createPrivateKey({ key: jwk, format: "jwk" });
+        const pub = createPublicKey(key);
+        const inputs = [
+            [null, "der"],
+            ["sha1", "ieee-p1363"],
+            ["sha384", "der"],
+            ["sha512", "ieee-p1363"],
+            ["sha512", "der"],
+        ] as const;
+        return {
+            jwk,
+            pem: key.export({ format: "pem", type: "pkcs8" }).toString(),
+            sec1: key
+                .export({ format: "der", type: "sec1" })
+                .toString("base64"),
+            spki: pub
+                .export({ format: "der", type: "spki" })
+                .toString("base64"),
+            size: jwk.crv === "P-256" ? 32 : 48,
+            signatures: inputs.map(([hash, dsaEncoding]) => [
+                hash,
+                dsaEncoding,
+                sign(hash, message, { key, dsaEncoding }).toString("hex"),
+            ]),
+        };
+    });
+    const shared =
+        imports +
+        `
+import { readFileSync, writeFileSync } from 'node:fs';
+const cases = ${JSON.stringify(cases)};
+const keys = cases.map(c => createPublicKey(der(c.spki,'spki')));
+const bytes = new Uint8Array(10).fill(99);
+bytes.set(message,2);
+const view = new Uint16Array(bytes.buffer,2,3);
+for (let i = 0; i < cases.length; i++) {
+    const c = cases[i];
+    const pub = keys[i];
+    for (const [hash,dsaEncoding,hex] of c.signatures) {
+        const sig = Buffer.from(hex,'hex');
+        const padded = new Uint8Array(sig.length + 3).fill(23);
+        padded.set(sig,1);
+        const exact = new DataView(padded.buffer,1,sig.length);
+        const key = {key:pub,dsaEncoding};
+        console.log(verify(hash ?? 'sha256',view,key,exact),
+            verify(hash,bytes,key,sig),verify(hash,message,{key:keys[1-i],dsaEncoding},sig),
+            verify(hash,message,{key:pub,dsaEncoding:dsaEncoding === 'der' ? 'ieee-p1363' : 'der'},sig));
+        sig[sig.length-1] ^= 1;
+        console.log(verify(hash,message,key,sig));
+    }
+}
+`;
+    run(
+        shared +
+            `
+for (const c of cases) {
+    const priv = createPrivateKey(jwk(c.jwk));
+    priv.export = () => { throw new Error('unexpected export'); };
+    const inputs = [priv, {...jwk(c.jwk),dsaEncoding:'ieee-p1363'}, c.pem,
+        {...der(c.sec1,'sec1'),dsaEncoding:'ieee-p1363'}, {key:priv,dsaEncoding:'der'}];
+    for (let j = 0; j < inputs.length; j++) {
+        const [hash,dsaEncoding] = c.signatures[j];
+        const sig = sign(hash,view,inputs[j]);
+        if (!Buffer.isBuffer(sig) || !verify(hash,message,{key:priv,dsaEncoding},sig))
+            throw new Error('invalid native EC signature ' + j);
+        writeFileSync('sig' + c.size + '-' + j,sig);
+    }
+    writeFileSync('repeat' + c.size,sign('sha512',view,inputs[3]));
+}
+`,
+        shared +
+            `
+import assert from 'node:assert/strict';
+for (const c of cases) {
+    const pub = createPublicKey(der(c.spki,'spki'));
+    for (const [j,[hash,dsaEncoding]] of c.signatures.entries()) {
+        const sig = readFileSync('sig' + c.size + '-' + j);
+        const key = {key:pub,dsaEncoding};
+        if (dsaEncoding === 'ieee-p1363') assert.equal(sig.length,2*c.size);
+        assert.ok(verify(hash ?? 'sha256',message,key,sig));
+        assert.ok(!verify(hash,'changed',key,sig));
+        if (j === 3) {
+            const repeat = readFileSync('repeat' + c.size);
+            assert.ok(verify(hash,message,key,repeat));
+            assert.ok(!sig.subarray(0,c.size).equals(repeat.subarray(0,c.size)));
+        }
+    }
+}
+`,
+    );
+});
+
+test("ECDSA signatures: invalid DER, P1363 scalars, wrong keys and options match Node", () => {
+    const key = createPrivateKey({ key: vectors[1], format: "jwk" });
+    const sig = sign("sha256", message, key);
+    const compact = sign("sha256", message, { key, dsaEncoding: "ieee-p1363" });
+    // Preserve the signed magnitudes, changing only the DER representation.
+    const malformed = [
+        Buffer.concat([sig, Buffer.of(0)]),
+        Buffer.concat([Buffer.of(48, 0x81), sig.subarray(1)]),
+        Buffer.concat([
+            Buffer.of(48, sig[1]! + 1, 2, sig[3]! + 1, 0),
+            sig.subarray(4),
+        ]),
+        Buffer.concat([
+            Buffer.of(48, sig[1]! + 3),
+            sig.subarray(2),
+            Buffer.of(2, 1, 1),
+        ]),
+    ].map((b) => b.toString("hex"));
+    run(
+        imports +
+            `
+const priv = createPrivateKey(jwk(${JSON.stringify(vectors[1])}));
+const pub = createPublicKey(priv);
+const sig = Buffer.from('${sig.toString("hex")}','hex');
+const compact = Buffer.from('${compact.toString("hex")}','hex');
+const p1363 = {key:pub,dsaEncoding:'ieee-p1363'};
+for (const hex of ['', '3000','30050200020101','3006020100020101','3006020180020101',
+    '30060201010201ff','3006040101020101', ...${JSON.stringify(malformed)}])
+    console.log(verify(null,message,pub,Buffer.from(hex,'hex')));
+const order = Buffer.from('ffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551','hex');
+for (const bad of [compact.subarray(1),Buffer.concat([compact,Buffer.from([1])]),Buffer.alloc(0)])
+    console.log(verify('sha256',message,p1363,bad));
+for (const bad of [Buffer.alloc(32),order,Buffer.alloc(32,255)]) {
+    for (const at of [0,32]) {
+        const copy = Buffer.from(compact);
+        copy.set(bad,at);
+        console.log(verify('sha256',message,p1363,copy));
+    }
+}
+console.log(verify('sha256',message,${JSON.stringify(tls("ec-cert"))},sig),
+    verify('sha384',message,pub,sig),verify('sha256',message,pub,sig));
+function check(fn) {
+    try { const value = fn(); console.log(typeof value === 'boolean' ? value : 'signed'); }
+    catch(e) { console.log(e.name, e.code); }
+}
+for (const opt of [{dsaEncoding:'raw'}, {dsaEncoding:null}, {dsaEncoding:1},
+    {padding:'6'}, {saltLength:0.5}, {context:'abc'}, {context:message},
+    {padding:6,saltLength:42}, {padding:3}, {context:Buffer.alloc(0)}]) {
+    check(() => sign('sha256',message,{key:priv,...opt}));
+    check(() => verify('sha256',message,{key:pub,...opt},sig));
+}
+check(() => sign('sha256',message,pub));
+check(() => sign('ecdsa-with-SHA256',message,priv));
+check(() => verify('ecdsa-with-SHA256',message,pub,sig));
+`,
+    );
+});
+
+test("ECDSA signatures: reject invalid nonces, erase all draws and preserve captured byte operations", () => {
+    const source =
+        `
+let mode, draws;
+export function reset(value) { mode = value; draws = []; }
+export function cleared(count) {
+    return draws.length === count && draws.every(draw => draw.every(byte => byte === 0));
+}
+const order = Buffer.from('ffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551','hex');
+function randomBytes(size) {
+    if (mode === 'throw') throw new Error('entropy unavailable');
+    const draw = new Uint8Array(mode === 'short' ? size-1 : size);
+    if (mode === 'short') draw[0] = 42;
+    if (mode === 'retry') {
+        if (draws.length === 1) for (let i = 0; i < size; i++) draw[i] = order[i];
+        if (draws.length === 2) for (let i = 0; i < size; i++) draw[i] = 255;
+        // Test-only scalar 379 gives a 31-byte r with no DER sign padding.
+        if (draws.length === 3) { draw[30] = 1; draw[31] = 123; }
+    }
+    draws.push(draw);
+    return draw;
+}
+` + isolatedCrypto;
+    run(
+        `
+import { createPrivateKey,createPublicKey,sign,verify,reset,cleared } from './crypto.mjs';
+import { writeFileSync } from 'node:fs';
+const key = createPrivateKey({key:${JSON.stringify(vectors[1])},format:'jwk'});
+const pub = createPublicKey(key);
+for (const [mode,expected,count] of [
+    ['throw','entropy unavailable',0],['short','Cannot obtain OS entropy',1],
+    ['zero','Cannot sample ECDSA nonce',128]
+]) {
+    reset(mode);
+    let error;
+    try { sign(null,'test',key); } catch(e) { error = e.message; }
+    if (error !== expected || !cleared(count)) throw new Error('unexpected result for ' + mode);
+}
+${guardCryptoWords}
+guardMethods(Uint8Array, ['fill','set','subarray']);
+guardMethods(Float64Array, ['fill']);
+guardMethods(Buffer, ['toString','fill','subarray']);
+reset('retry');
+const sig = sign(null,'test',key);
+if (!cleared(4) || !verify(null,'test',pub,sig)) throw new Error('DER retry');
+reset('retry');
+const raw = sign(null,'test',{key,dsaEncoding:'ieee-p1363'});
+if (!cleared(4) || !verify(null,'test',{key:pub,dsaEncoding:'ieee-p1363'},raw))
+    throw new Error('P1363 retry');
+for (const undo of restoreWords) undo();
+writeFileSync('der',sig);
+writeFileSync('raw',raw);
+`,
+        imports +
+            `
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+const pub = createPublicKey(jwk(${JSON.stringify(vectors[1])}));
+const sig = readFileSync('der'), raw = readFileSync('raw');
+assert.equal(sig[3],31);
+assert.equal(raw.length,64);
+assert.equal(raw[0],0);
+assert.ok(verify(null,'test',pub,sig));
+assert.ok(verify(null,'test',{key:pub,dsaEncoding:'ieee-p1363'},raw));
+`,
+        { "crypto.mjs": source },
+    );
+});
 
 test("RSA signatures: Node PKCS#1 digests, aliases, key forms and exact byte ranges", () => {
     const cases = [

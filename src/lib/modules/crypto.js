@@ -1,6 +1,6 @@
 // node:crypto, the part npm packages use most (issue #249): OS random bytes,
 // random UUIDs and integers, the MD5/SHA-1/SHA-256/SHA-512 hashes and HMAC,
-// timingSafeEqual, HKDF, KeyObject (#864), RSA signatures (#866) and X.509
+// timingSafeEqual, HKDF, KeyObject (#864), RSA and ECDSA signatures (#866) and X.509
 // inspection (#668). PBKDF2 and AES-CBC are private to PKCS#8.
 // General cipher APIs and subtle are not provided. The module that
 // includes this text defines randomBytes(size) using OS entropy.
@@ -20,6 +20,7 @@ import {
 import { decodeKeyDer, encodeKeyDer } from "nona:internal/crypto-key-der";
 import { decodeKeyPem, encodeKeyPem } from "nona:internal/crypto-key-pem";
 import { rsaPrivate } from "nona:internal/crypto-key-rsa";
+import { signEcdsa, verifyEcdsa } from "nona:internal/crypto-ecdsa";
 import {
     encodePkcs1,
     encodePss,
@@ -1352,7 +1353,7 @@ function signatureOperation(
     try {
         const pub = record.publicKey;
         const name = signatureDigest(algorithm);
-        if (pub.algorithm !== "rsa")
+        if (pub.algorithm !== "rsa" && pub.algorithm !== "ec")
             signatureError(
                 "ERR_NONA_UNSUPPORTED",
                 "Unsupported signature key type",
@@ -1360,18 +1361,12 @@ function signatureOperation(
         if (options.context?.length)
             signatureError(
                 "ERR_CRYPTO_OPERATION_FAILED",
-                "RSA does not support a context",
+                "Context parameter is unsupported",
             );
         const hash = algorithms[name].hash;
         const digest = hash(bytes);
         try {
-            const pss = rsaPadding(
-                options,
-                pub.details.modulusLength,
-                digest.length,
-                signing,
-            );
-            return operation(record, name, hash, digest, pss, sig);
+            return operation(record, name, hash, digest, options, sig);
         } finally {
             fillBytes(digest, 0);
         }
@@ -1416,8 +1411,22 @@ function rsaPadding({ padding, saltLength }, bits, hLen, signing) {
     return saltLength;
 }
 
-function signRsa(record, name, hash, digest, pss) {
+function signDigest(record, name, hash, digest, options) {
     const pub = record.publicKey;
+    if (pub.algorithm === "ec")
+        return signEcdsa(
+            pub,
+            record.privateKey,
+            digest,
+            options.dsaEncoding,
+            keyRandomBytes,
+        );
+    const pss = rsaPadding(
+        options,
+        pub.details.modulusLength,
+        digest.length,
+        true,
+    );
     const encoded =
         pss === null
             ? encodePkcs1(pub.n.length, name, digest)
@@ -1451,10 +1460,19 @@ function signRsa(record, name, hash, digest, pss) {
         fillBytes(encoded, 0);
     }
 }
-function verifyRsa(record, name, hash, digest, pss, signature) {
+function verifyDigest(record, name, hash, digest, options, signature) {
+    const pub = record.publicKey;
+    if (pub.algorithm === "ec")
+        return verifyEcdsa(pub, digest, signature, options.dsaEncoding);
+    const pss = rsaPadding(
+        options,
+        pub.details.modulusLength,
+        digest.length,
+        false,
+    );
     return pss === null
-        ? verifyPkcs1(record.publicKey, name, digest, signature)
-        : verifyPss(record.publicKey, hash, digest, signature, pss);
+        ? verifyPkcs1(pub, name, digest, signature)
+        : verifyPss(pub, hash, digest, signature, pss);
 }
 export function sign(algorithm, data, key, callback) {
     return signatureOperation(
@@ -1463,7 +1481,7 @@ export function sign(algorithm, data, key, callback) {
         key,
         undefined,
         callback,
-        signRsa,
+        signDigest,
         true,
     );
 }
@@ -1474,7 +1492,7 @@ export function verify(algorithm, data, key, signature, callback) {
         key,
         signature,
         callback,
-        verifyRsa,
+        verifyDigest,
         false,
     );
 }
