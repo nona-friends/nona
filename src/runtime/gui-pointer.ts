@@ -30,7 +30,7 @@ export const GuiPointer = {
     enterSignal: 160,
     leaveSignal: 168,
     refreshInputRegion: 176,
-    trackPress: 184,
+    gtkButton: 184,
 } as const;
 export const GuiHit = {
     size: 128,
@@ -82,7 +82,7 @@ function clear(a: Assembler) {
         P.capture,
         P.captureEpoch,
         P.captureButton,
-        P.trackPress,
+        P.gtkButton,
         P.hover,
         P.hoverEpoch,
     ])
@@ -148,8 +148,16 @@ function pointerTables(b: RuntimeBuilder, C: typeof GuiControl) {
         a.jmp(scan);
         a.label(counted);
         a.mov("rax", 0);
+        a.test("r8", "r8");
+        a.jcc("e", done);
         a.test("rcx", "rcx");
         const nonempty = a.unique("nonempty");
+        a.jcc("ne", nonempty);
+        // A layered scene can enable its first overlay during a control
+        // gesture. Keep the starting control's hit even before that update.
+        a.load("r10", slot(56));
+        a.load("r11", f(64), 32);
+        a.test("r11", "r11");
         a.jcc("ne", nonempty);
         a.mov("r8", 0);
         a.jmp(done);
@@ -357,8 +365,8 @@ function pointerTables(b: RuntimeBuilder, C: typeof GuiControl) {
     });
     // Wheel queries use the event's canvas coordinates without changing
     // pointer capture or hover. Return the winning layered opcode, or zero
-    // to use ordinary GTK picking. For pointer hits, RAX is the scene target
-    // and RDX identifies the winning layer, skipping wheel-only bodies.
+    // to use ordinary GTK picking. Pointer hits return the winning record in
+    // RAX for a scene target or RDX for a GTK control or track. A miss zeros both.
     for (const wheel of [false, true])
         b.fn(wheel ? "gui.pointer.wheelHit" : "gui.pointer.hit", 8, (a) => {
             if (wheel) {
@@ -397,16 +405,17 @@ function pointerTables(b: RuntimeBuilder, C: typeof GuiControl) {
                 a.load("rax", f(H.layeredOp));
                 a.cmp("rax", 20);
                 a.jcc("e", next);
-                a.mov("rdx", "rax");
-                a.load("rax", f(C.kind));
-                a.test("rax", "rax");
+                a.load("r8", f(C.kind));
+                a.test("r8", "r8");
                 const eligible = a.unique("eligible");
                 a.jcc("ne", eligible);
                 a.mov("r9", 0);
-                a.test("rdx", "rdx");
+                a.mov("rdx", "r10");
+                a.test("rax", "rax");
                 a.jcc("e", done);
                 a.jmp(next);
                 a.label(eligible);
+                a.mov("rdx", 0);
                 a.mov("r9", "r10"); // last eligible scene hit wins
             }
             a.label(next);
@@ -554,18 +563,18 @@ function pointerRouting(
             a.load("rax", slot(src));
             a.store(f(dest), "rax");
         }
-        // Leave the primary sequence to GtkGestureDrag across layer rebuilds.
-        // Track the press here so routing is independent of drag-end ordering.
-        a.load("rax", f(P.trackPress));
+        // Keep a GTK gesture across hit-table replacements. Only the button
+        // number survives dispatch, never a borrowed hit record or widget.
+        a.load("rax", f(P.gtkButton));
         a.test("rax", "rax");
         a.jcc("e", ordinary);
-        a.cmp("r8", 1);
+        a.cmp("r8", "rax");
         a.jcc("ne", no);
         a.mov("rax", 0);
-        a.store(f(P.trackPress), "rax");
+        a.store(f(P.gtkButton), "rax");
         a.cmp("rdx", 3);
         a.jcc("e", refresh); // update hover, propagate the release to GTK
-        // A new primary press always starts a fresh hit test.
+        // A fresh press of the same button starts a new hit test.
         a.label(ordinary);
         a.mov("rcx", "r10");
         a.load("rdx", f(P.capture));
@@ -579,16 +588,22 @@ function pointerRouting(
         a.jcc("e", motion);
         a.load("rcx", slot(56));
         a.call("gui.pointer.hit");
-        a.cmp("rdx", 19);
-        a.jcc("ne", motion);
+        a.test("rdx", "rdx");
+        a.jcc("e", motion);
         a.load("r11", slot(64));
         a.cmp("r11", 2);
         a.jcc("ne", motion);
         a.load("r11", slot(72));
+        // Controls listen to every button. GtkGestureDrag uses only primary.
+        const own = a.unique("own");
         a.cmp("r11", 1);
-        a.jcc("ne", motion);
+        a.jcc("e", own);
+        a.load("r10", { base: "rdx", disp: H.layeredOp });
+        a.cmp("r10", 19);
+        a.jcc("e", motion);
+        a.label(own);
         a.load("r10", slot(56));
-        a.store(f(P.trackPress), "r11");
+        a.store(f(P.gtkButton), "r11");
         a.label(motion);
         a.store(slot(104), "rax");
         a.load("rcx", slot(56));

@@ -141,6 +141,76 @@ console.log('layered ok');`;
     },
 );
 
+test(
+    "layered Details gesture crossing the badge leaves the next click to the badge",
+    { skip: !canRunGuiProbe },
+    () => {
+        const source = `${guiWrapper}
+const details=new Element('button',{x:24,y:228,width:200,height:52,text:'Details'});
+const badge=new Element('drawing',{x:24,y:228,width:48,height:52,pointerEvents:true});
+const root=new Element('stack',{},[details,badge]);
+const w=new Window({width:480,height:360,stacking:'scene'}).setRoot(root).open();
+for(const type of ['pointerenter','pointerdown','pointermove','pointerup'])
+    badge.on(type,e=>console.log(e.type));
+function drain(){let n;do{n=poller.poll(0);for(let i=0;i<n;i++)poller.run(i);}while(n);}
+console.log('press',guiPointer(2,74,254,1,0));
+console.log('move',guiPointer(1,70,254,0,256));
+drain();
+console.log('release',guiPointer(3,70,254,1,256));
+drain();
+guiPointer(2,70,254,1,0);
+guiPointer(3,70,254,1,256);
+drain();
+w.dispose();`;
+        const result = runGuiProbe(
+            guiPointerProbe(source, false, { layered: true }),
+        );
+        assert.equal(result.status, 0, result.stderr + result.stdout);
+        assert.equal(
+            result.stdout.replace(/\r/g, ""),
+            "press false\nmove false\nrelease false\npointerenter\npointerdown\npointerup\n",
+        );
+    },
+);
+
+test(
+    "layered GTK entry selection keeps motion across scene updates until release or cancellation",
+    { skip: !canRunGuiProbe },
+    () => {
+        const source = `${guiWrapper}
+function check(v,label){if(!v)throw Error(label);}
+const entry=new Element('entry',{width:180,height:48,text:'select this text'});
+const cover=new Element('drawing',{x:80,width:100,height:48});
+const root=new Element('stack',{},[entry,cover]);
+const w=new Window({stacking:'scene'}).setRoot(root).open();
+check(!guiPointer(2,10,20,1,0),'entry press');
+cover.update({pointerEvents:true,dragCapture:true});
+check(!guiPointer(1,90,20,0,256),'selection motion');
+check(!guiPointer(3,90,20,2,256),'other release');
+check(!guiPointer(1,120,20,0,256),'selection continues');
+check(!guiPointer(3,120,20,1,256),'selection release');
+check(guiPointerState(${P.hover})===cover.id,'hover refreshed');
+check(guiPointer(2,120,20,1,0),'drawing press');
+check(guiPointer(2,10,20,2,256),'captured secondary press over entry');
+check(guiPointer(3,10,20,2,768),'captured secondary release');
+check(guiPointer(3,10,20,1,256),'captured release over entry');
+check(!guiPointer(2,10,20,1,0),'entry press before cancellation');
+guiPointer(16,0,0,0,0);
+check(guiPointer(1,90,20,0,0),'motion after broken grab');
+check(!guiPointer(2,10,20,3,0),'secondary entry press');
+check(!guiPointer(3,90,20,3,1024),'secondary entry release');
+check(guiPointer(1,90,20,0,0),'motion after secondary release');
+check(!guiPointer(2,10,60,1,0),'empty press');
+check(guiPointer(1,90,20,0,256),'empty space does not own motion');
+guiPointer(3,90,20,1,256);
+w.dispose();`;
+        const result = runGuiProbe(
+            guiPointerProbe(source, false, { layered: true }),
+        );
+        assert.equal(result.status, 0, result.stderr + result.stdout);
+    },
+);
+
 test("scene pointer eligibility and capture are explicit validated properties", () => {
     const { Element } = managed();
     assert.equal(new Element("stack").properties.pointerEvents, false);
@@ -196,6 +266,8 @@ guiPointer(2,5,5,1,4);
 guiPointer(1,60,5,0,256);
 guiPointer(3,60,5,1,256); drain();
 guiPointer(1,60,5,0,0); drain();
+if(guiPointer(2,60,5,1,0)||guiPointer(1,5,5,0,256)||guiPointer(3,5,5,1,256))
+    throw Error('native stacking lost the button gesture');
 guiPointer(1,100,5,0,0); drain();
 w.close(); console.log('done');
 `;
@@ -205,7 +277,8 @@ w.close(); console.log('done');
                 r.stdout.replace(/\r/g, ""),
                 "b pointerenter 0 12 5 4\nb pointermove 0 12 5 4\n" +
                     "b pointerleave 0 5 5 4\na pointerenter 0 5 5 4\na pointerdown 1 5 5 4\n" +
-                    "a pointermove 0 60 5 256\na pointerup 1 60 5 256\na pointerleave 0 60 5 256\ndone\n",
+                    "a pointermove 0 60 5 256\na pointerup 1 60 5 256\na pointerleave 0 60 5 256\n" +
+                    "a pointerenter 0 5 5 256\na pointerleave 0 100 5 0\ndone\n",
             );
         },
     );

@@ -236,6 +236,19 @@ def exercise(app, connection, output, root):
     key("End")
     edit("Ada", [])
     capture("editable", "name", lambda box: pixels(box, (8, 10, 58, 42), "#ffffff", 12))
+    # Start just inside the entry's text area. The right edge of the badge
+    # lies beyond the last glyph. Selection must change while still held.
+    pointer("name", "down", offset=10)
+    try:
+        wait(lambda: entry.caretOffset == 0 and entry.getNSelections() == 0, "entry drag anchor")
+        pointer("details", "move", offset=46)
+        edit("Ada", [[0, 3]])
+    finally:
+        pointer("details", "up", offset=46)
+    edit("Ada", [[0, 3]])
+    key("End")
+    edit("Ada", [])
+    assert "badge" not in lines(), "badge stole the entry release"
     key("ctrl+a")
     edit("Ada", [[0, 3]])
     # The highlight must cover the glyph cells, not just the caret.
@@ -300,13 +313,24 @@ def exercise(app, connection, output, root):
         pointer("save", "up")
     event("saved", 3)
     focus("save")
+    # Details starts at x=24. Cross the badge edge (x=72) by four pixels
+    # without leaving the button's bounds or starting a separate click.
+    pointer("details", "down", offset=50)
+    try:
+        event("pointer details")
+        pointer("details", "move", offset=46)
+    finally:
+        pointer("details", "up", offset=46)
+    event("details")
+    assert "badge" not in lines(), "badge stole the Details release"
+    capture("crossed", "details", lambda box: overlay(box, "#eb7734"))
     pointer("details", offset=20)
     event("badge")
     capture("pass-through", "details", lambda box: overlay(box, "#efb923"))
-    assert "pointer details" not in lines() and "details" not in lines()
+    assert lines().count("pointer details") == lines().count("details") == 1
     pointer("details", offset=20)
-    event("pointer details")
-    event("details")
+    event("pointer details", 2)
+    event("details", 2)
     assert lines().count("saved") == 3, "duplicate pointer activation"
     assert nodes["save"].queryAction().doAction(0)
     event("saved", 4)
@@ -404,6 +428,8 @@ def exercise(app, connection, output, root):
     # The lower half of the thumb track is covered by an interactive drawing.
     send_pointer("thumb", [119, 238], "down")
     try:
+        send_pointer("thumb", [119, 263], "move")
+        wait(lambda: lines("scroll ")[-1:] == ["scroll 100"], "thumb rebuilt the scene")
         send_pointer("cover", [119, 288], "move")
         wait(lambda: lines("scroll ")[-1:] == ["scroll 200"], "thumb crossed overlay")
     finally:
@@ -418,7 +444,8 @@ def exercise(app, connection, output, root):
     assert app.wait(timeout=10) == 0
     assert lines().count("saved") == 4 and lines().count("pointer save") == 1
     assert lines("input ") == ["input ", "input 🐈", "input 🐈x"]
-    assert lines().count("badge") == lines().count("details") == lines().count("pointer details") == 1
+    assert lines().count("badge") == 1
+    assert lines().count("details") == lines().count("pointer details") == 2
     assert lines("mode ") == ["mode weekly"] and lines("checked ") == ["checked true"]
     assert lines("priority ") == ["priority high"]
     assert lines("cover ") == ["cover down", "cover up"]

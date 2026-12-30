@@ -1143,7 +1143,8 @@ The [hosted X11 driver](../tests/fixtures/gui/appearance_desktop.py) compares
 the reset button with an always-themed sibling and checks native identity,
 focus, editing and physical input across scene updates. It also checks
 preedit during an appearance change, translucent padding and text areas,
-standalone list selection and a scrollbar drag across a drawing.
+standalone list selection and three gestures that cross interactive drawings
+(a button press, text selection and a scrollbar drag).
 
 Control properties add `text`, `enabled` (default true), `accessibleName` and,
 for toggles, `checked` (default false). `role` may assert the kind's native role:
@@ -1171,11 +1172,14 @@ button covers both. The drawing passes pointer input through unless it has
 Wheel targeting starts at the topmost eligible element and follows its scrolling
 ancestors. A passive scroll panel takes wheel input over its body but passes
 [track clicks and thumb drags](../tests/gui-scroll.test.ts) through to the
-scrollbar underneath. An existing drag capture still owns the gesture.
-When a primary press reaches a track, the window leaves motion and release
-to GTK's drag controller even over an interactive drawing. The pointer router
-refreshes hover on release. A broken grab, queue overflow, hiding, unmapping
-or closing the window clears track ownership and [scene capture](#scene-pointer-routing-and-capture).
+scrollbar underneath. An existing [scene capture](#scene-pointer-routing-and-capture)
+still owns the gesture. When a press reaches a native control or a primary
+press reaches a track, the [window pointer router](../tests/gui-pointer.test.ts)
+leaves motion and release to GTK even over an interactive drawing. This
+preserves button presses, text selection and scrollbar drags across scene
+updates. Releasing the initiating button refreshes hover at the release
+point. A broken grab, queue overflow, hiding, unmapping or closing the window
+clears GTK gesture ownership and scene capture.
 Native popups keep their own surface.
 
 Layout intersects rectangular control viewports, hit regions and accessible
