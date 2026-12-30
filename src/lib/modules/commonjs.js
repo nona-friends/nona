@@ -323,6 +323,7 @@ function programModules() {
         bySpecifier,
         failures,
         requests: table(data.requests),
+        resolvedBuiltins: table(data.resolvedBuiltins),
         packages: table(data.packages),
         scoped: table(data.scoped),
         scopes,
@@ -372,18 +373,16 @@ export function createRequire(filename) {
                 return entry;
             const index = programModules();
             const key = "\0" + id;
-            const builtin = index.bySpecifier.get(id);
+            const builtin =
+                index.bySpecifier.get(id) ||
+                index.resolvedBuiltins.get(directory + key);
             if (builtin !== undefined) return builtin;
-            const request = index.requests.get(directory + key);
             const invalid = hasInvalidScopes && index.failures.get(directory);
-            if (invalid) {
-                // A resolve-only builtin has no getter. It is the only
-                // non-file request that resolves to its own spelling here.
-                if (request && request[0] === id && !isAbsolute(id))
-                    return request;
-                return invalid;
-            }
-            const local = entry || index.failures.get(path + key) || request;
+            if (invalid) return invalid;
+            const local =
+                entry ||
+                index.failures.get(path + key) ||
+                index.requests.get(directory + key);
             if (local !== undefined) return local;
             if (!relative(id) && !isAbsolute(id)) {
                 const scope = index.scopes.get(directory) || directory;

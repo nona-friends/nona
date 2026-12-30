@@ -258,6 +258,14 @@ export class NodeResolver {
         return cached ?? undefined;
     }
 
+    /** A package main can be outside the directory that selected it. */
+    knownMainDirectories(): string[] {
+        const directories: string[] = [];
+        for (const pkg of this.packages.values())
+            if (pkg?.main) directories.push(dirname(pkg.path));
+        return directories;
+    }
+
     /** The nearest package.json at or above a file's directory (the package scope). */
     packageScope(path: string): PackageJson | undefined {
         return this.scopeAt(dirname(path));

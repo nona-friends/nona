@@ -1201,6 +1201,7 @@ export class NodeModuleHost implements ModuleHost {
         const entries = new Map<string, RequireTarget["kind"] | 3 | string>();
         const failures = new Map<string, RequireFailure>();
         const requests = new Map<string, string>();
+        const resolvedBuiltins = new Map<string, string>();
         const packages = new Map<string, string>();
         const scoped = new Map<string, string>();
         const scopeRoots = new Set<string>();
@@ -1284,6 +1285,12 @@ export class NodeModuleHost implements ModuleHost {
                     ? nativeDirectory(base.directory)
                     : nativeDirname(path);
                 const key = directory + "\0" + specifier;
+                // A resolve-only builtin has no getter. Keep its explicit
+                // classification even when its importer never executes.
+                if (!base && !Array.isArray(entry) && entry.kind === 2) {
+                    resolvedBuiltins.set(key, lookup);
+                    continue;
+                }
                 if (base?.scoped) scopeRoots.add(directory);
                 const table = !base
                     ? requests
@@ -1312,6 +1319,10 @@ export class NodeModuleHost implements ModuleHost {
                 "ERR_INVALID_PACKAGE_CONFIG",
             ]);
         };
+        // The selected main can live in another package. Reuse the manifests
+        // found by resolution and probe only files already linked above.
+        for (const path of this.resolver.knownMainDirectories())
+            directories.add(path);
         for (const path of directories) {
             const directory = nativeDirectory(path);
             try {
@@ -1344,6 +1355,7 @@ export class NodeModuleHost implements ModuleHost {
             entries: packTable(entries),
             failures: packTable(failures),
             requests: packTable(requests),
+            resolvedBuiltins: packTable(resolvedBuiltins),
             packages: packTable(packages),
             scoped: packTable(scoped),
             scopes: packTable(scopes),

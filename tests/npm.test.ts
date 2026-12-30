@@ -2469,6 +2469,45 @@ try { console.log(req(id)); } catch (e) { console.log(e.code); }
         "main.mjs",
     ));
 
+test("computed createRequire retains a directory main outside its package", () =>
+    agree(
+        {
+            "main.mjs": `
+import { createRequire } from 'node:module';
+const req = createRequire(import.meta.url);
+const first = req('./pkg');
+const second = req('./other');
+for (const id of ['./pkg/', './sub/../pkg/', './other/']) {
+    console.log(req.resolve(id), req(id) === (id === './other/' ? second : first));
+}
+`,
+            "pkg/package.json": '{"main":"../pkg.cjs"}',
+            "pkg.cjs": "module.exports = {};",
+            "other/package.json": '{"main":"../lib/start.cjs"}',
+            "lib/start.cjs": "module.exports = {};",
+        },
+        "main.mjs",
+    ));
+
+test("computed createRequire distinguishes resolve-only builtins from relative module keys", () =>
+    agree(
+        {
+            "main.mjs": `
+import { createRequire } from 'node:module';
+if (false) import('./broken/lib/reader.cjs');
+const root = createRequire(import.meta.url);
+const req = createRequire(root.resolve('./broken/lib/reader.cjs'));
+for (const id of ['node:path', './dep?commonjs', './dep?require']) {
+    try { console.log(req.resolve(id)); } catch (e) { console.log(e.code); }
+}
+`,
+            "broken/package.json": "{",
+            "broken/lib/reader.cjs":
+                "module.exports = () => [require.resolve('node:path'), require.resolve('./dep?commonjs'), require.resolve('./dep?require')];",
+        },
+        "main.mjs",
+    ));
+
 test("computed createRequire with a trailing slash skips a sibling native addon", () =>
     agree(
         {
