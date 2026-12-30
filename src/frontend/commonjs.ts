@@ -1308,8 +1308,12 @@ export class NodeModuleHost implements ModuleHost {
         const directoryEntries = new Map<string, string>();
         const siblingOverrides = new Map<string, string>();
         let hasInvalidScopes = false;
+        // A manifest names the link, but only its canonical target has a
+        // getter. Probe and store the same name to preserve module identity.
+        const linkedName = (path: string) =>
+            nativePath(this.resolver.knownRealPath(path));
         const files = {
-            isFile: (path: string) => entries.has(nativePath(path)),
+            isFile: (path: string) => entries.has(linkedName(path)),
         };
         const invalidConfig = (key: string, error: unknown) => {
             if (!(error instanceof PackageConfigError)) throw error;
@@ -1344,7 +1348,7 @@ export class NodeModuleHost implements ModuleHost {
                 // sibling selected as an explicit package main is still valid.
                 const entry = this.resolver.directoryEntry(path, false, files);
                 if (!entry) continue;
-                directoryEntries.set(directory, nativePath(entry));
+                directoryEntries.set(directory, linkedName(entry));
                 // The plain request may prefer an extension fallback to a
                 // nonstandard directory index. Store only differing choices.
                 if (
@@ -1357,7 +1361,7 @@ export class NodeModuleHost implements ModuleHost {
                         files,
                     );
                     if (plain && plain !== entry)
-                        siblingOverrides.set(directory, nativePath(plain));
+                        siblingOverrides.set(directory, linkedName(plain));
                 }
             } catch (error) {
                 const key = "\0" + directory;

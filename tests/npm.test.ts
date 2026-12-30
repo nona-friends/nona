@@ -2489,6 +2489,37 @@ for (const id of ['./pkg/', './sub/../pkg/', './other/']) {
         "main.mjs",
     ));
 
+test("computed createRequire preserves the real path of a linked directory main", () =>
+    agree(
+        {
+            "main.mjs": `
+import { createRequire } from 'node:module';
+const req = createRequire(import.meta.url);
+const first = req('./lib/pkg');
+if (false) req('./lib/pkg/index.cjs');
+for (const id of ['./lib/pkg/', './lib/sub/../pkg/']) {
+    console.log(req.resolve(id), req(id) === first);
+}
+`,
+            "lib/pkg/package.json": JSON.stringify({
+                main:
+                    process.platform === "win32"
+                        ? "../../alias/pkg.cjs"
+                        : "entry.cjs",
+            }),
+            "lib/pkg.cjs": "module.exports = {};",
+            "lib/pkg/index.cjs":
+                "console.log('unexpected initialization'); module.exports = {};",
+        },
+        "main.mjs",
+        (directory) => {
+            const lib = join(directory, "lib");
+            if (process.platform === "win32")
+                symlinkSync(lib, join(directory, "alias"), "junction");
+            else symlinkSync("../pkg.cjs", join(lib, "pkg/entry.cjs"));
+        },
+    ));
+
 test("computed createRequire never substitutes a sibling for a missing directory main", () =>
     agree(
         {

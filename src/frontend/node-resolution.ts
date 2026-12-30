@@ -215,6 +215,7 @@ export function parsePackageSpecifier(
 
 export class NodeResolver {
     private packages = new Map<string, PackageJson | null>();
+    private linkedFiles = new Map<string, string>();
     constructor(
         readonly fs: NodeFileSystem,
         readonly extraConditions: readonly string[] = [],
@@ -389,9 +390,16 @@ export class NodeResolver {
         return found?.startsWith("/") ? this.real(found) : found;
     }
 
+    /** Reuse a resolved symlink without probing the disk during graph linking. */
+    knownRealPath(path: string): string {
+        return this.linkedFiles.get(path) ?? path;
+    }
+
     private real(path: string): string {
         try {
-            return this.fs.realpath(path);
+            const real = this.fs.realpath(path);
+            if (real !== path) this.linkedFiles.set(path, real);
+            return real;
         } catch {
             return path;
         }
