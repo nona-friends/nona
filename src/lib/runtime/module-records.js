@@ -25,15 +25,10 @@
         // Finish checking siblings for early and link errors before rejecting
         // a graph with top-level await. The visited keys are numeric indices.
         if (requiring && record.hasTLA) seen.hasTLA = true;
-        // A require(esm) graph may contain ordinary ESM cycles, but it
-        // cannot reach back into a module already evaluating on this stack.
-        if (requiring && record.status === 1) {
-            var cycle = new Error(
-                "Cannot require() ES Module " + record.path + " in a cycle.",
-            );
-            cycle.code = "ERR_REQUIRE_CYCLE_MODULE";
-            throw cycle;
-        }
+        // An active back edge is a cycle error only for a synchronous
+        // graph. A module can require itself before its first await.
+        if (requiring && record.status === 1 && seen.cycle === undefined)
+            seen.cycle = record.path;
         if (record.linkError !== undefined) {
             // Syntax/link errors are strings. Deferred resolution failures
             // carry [code, message] and throw before any module body runs.
@@ -298,6 +293,15 @@
                 // Only the require getter uses this sentinel. The caller
                 // supplies both native filenames in ERR_REQUIRE_ASYNC_MODULE.
                 if (seen.hasTLA) return undefined;
+                if (seen.cycle !== undefined) {
+                    var cycle = new Error(
+                        "Cannot require() ES Module " +
+                            seen.cycle +
+                            " in a cycle.",
+                    );
+                    cycle.code = "ERR_REQUIRE_CYCLE_MODULE";
+                    throw cycle;
+                }
                 record.requiredSync = true;
             }
             evaluateModule(index);

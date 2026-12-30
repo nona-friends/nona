@@ -136,6 +136,8 @@ export type PackageIdentity = Pick<PackageJson, "path" | "name" | "version">;
 
 export interface Resolution {
     path?: string;
+    /** Directory supplying a package or self-reference, before realpath. */
+    packageBase?: string;
     /** A successful filename lookup whose target cannot be loaded. */
     addonPath?: string;
     package?: PackageIdentity;
@@ -298,7 +300,17 @@ export class NodeResolver {
                         failure: "native-addon",
                         reason: `Native addon ${found} is unsupported. Use a JavaScript implementation`,
                     };
-                return { path: found, package: result.package };
+                const resolved: Resolution = {
+                    path: found,
+                    package: result.package,
+                };
+                if (
+                    kind === "require" &&
+                    result.packageBase &&
+                    !specifier.startsWith("#")
+                )
+                    resolved.packageBase = result.packageBase;
+                return resolved;
             }
         } catch (error) {
             if (!(error instanceof PackageConfigError)) throw error;
@@ -487,6 +499,7 @@ export class NodeResolver {
             scope.exports !== undefined
         ) {
             result.package = identify(scope);
+            if (kind === "require") result.packageBase = dirname(scope.path);
             return this.resolveExports(
                 dirname(scope.path),
                 parsed.subpath,
@@ -503,6 +516,7 @@ export class NodeResolver {
                     parsed.name,
                 );
                 if (this.fs.isDirectory(packageDirectory)) {
+                    if (kind === "require") result.packageBase = directory;
                     const pkg = this.packageAt(packageDirectory);
                     if (pkg) result.package = identify(pkg);
                     if (pkg?.exports !== undefined)

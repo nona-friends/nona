@@ -37,7 +37,6 @@ import {
 import { readFileSync, statSync, realpathSync } from "node:fs";
 import {
     NodeModuleHost,
-    factorySuffix,
     hostFileSystem,
     hasModuleSyntax,
     type FileReadObserver,
@@ -196,19 +195,9 @@ export function nodeModuleHost(
 function prunedModuleGraph(
     records: ModuleRecord[],
     requested: (string | undefined)[],
+    host: ModuleHost,
 ): ModuleRecord[] {
-    // createRequire can look up any compiled CommonJS file, including one
-    // behind a lazy ESM edge. Register only the factories, never the facades
-    // that run user code. Leave failed records on their original lazy edges.
-    const loader = records.find((record) => record.path === "node:module");
-    if (loader)
-        for (const record of records)
-            if (
-                record.path.endsWith(factorySuffix) &&
-                record.requests.has("nona:internal/commonjs") &&
-                record.loadError === undefined
-            )
-                loader.staticRequests.push(record.index);
+    if (host instanceof NodeModuleHost) host.linkCreateRequire(records);
     pruneBuiltinModules(records, {
         fullDemand: records
             .filter((record) => requested.includes(record.path))
@@ -230,6 +219,7 @@ export function compileModuleToIR(
     // The entry's createRequire table, as for the modules it imports.
     if (host instanceof NodeModuleHost)
         source = host.moduleSource(modulePath(fileName), source);
+    const sourceHost = host;
     host = withBuiltinModules(host, target);
     // An optional classic script (such as a test harness) runs before the graph.
     const script = inPhase("dynamic-functions", () =>
@@ -245,6 +235,7 @@ export function compileModuleToIR(
                 deferBuiltinUsage: true,
             }),
             scriptRequests.map((specifier) => host.resolve(specifier, entry)),
+            sourceHost,
         ),
     );
     const main: Program = { ...script, module: true, source: scriptPrelude };
@@ -304,7 +295,8 @@ export function compileToIR(
             );
         host = node;
     }
-    host = withBuiltinModules(host ?? fileModuleHost, target);
+    const sourceHost = host ?? fileModuleHost;
+    host = withBuiltinModules(sourceHost, target);
     const parsed = inPhase("parse", () => parse(lex(source)));
     const script = inPhase("eval", () =>
         lowerLiteralEval(
@@ -348,6 +340,7 @@ export function compileToIR(
                     deferBuiltinUsage: true,
                 }),
                 [...scriptTargets.values()],
+                sourceHost,
             ),
         );
     const scriptRequests = dynamic.flatMap((specifier) => {

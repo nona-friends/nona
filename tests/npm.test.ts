@@ -828,6 +828,29 @@ console.log("continued");
     assert.equal(native, oracle);
 });
 
+test("top-level await self-require before and after suspension", () =>
+    agree(
+        {
+            "main.mjs": `
+import { createRequire } from 'node:module';
+import './sync.mjs';
+const req = createRequire(import.meta.url);
+function probe(phase) {
+    try { req('./main.mjs'); } catch (e) { console.log(phase, e.code); }
+}
+probe('before');
+await 0;
+probe('after');
+`,
+            "sync.mjs": `
+import { createRequire } from 'node:module';
+const req = createRequire(import.meta.url);
+try { req('./sync.mjs'); } catch (e) { console.log('sync', e.code); }
+`,
+        },
+        "main.mjs",
+    ));
+
 test("require checks early and linking errors before rejecting top-level await", () =>
     agree(
         {
@@ -939,6 +962,37 @@ test("dynamic imports protect resolved source files even if reading fails", () =
         host,
     );
     assert.deepEqual(resolved, ["/plugin.mjs"]);
+});
+
+test("lazy imports protect resolved resources before a failed byte read", () => {
+    const events: string[] = [];
+    const host = new NodeModuleHost(
+        {
+            ...virtualFs(
+                {
+                    "/lazy.mjs": "import data from 'nona:bytes:./asset.bin';",
+                    "/real.bin": "",
+                },
+                { "/asset.bin": "/real.bin" },
+            ),
+            readBytes(path) {
+                events.push("read " + path);
+                return undefined;
+            },
+        },
+        { onResolvedFile: (path) => events.push("protect " + path) },
+    );
+    const records = loadModuleGraph("/app.mjs", 'import("./lazy.mjs");', host);
+    assert.deepEqual(events, [
+        "protect /lazy.mjs",
+        "protect /real.bin",
+        "read /real.bin",
+    ]);
+    const lazy = records.find((record) => record.path === "/lazy.mjs");
+    assert.match(
+        lazy?.loadError ?? "",
+        /Cannot read resource file \/real\.bin/,
+    );
 });
 
 test("require.resolve protects a filename even when a shared load cannot read it", () => {
@@ -2154,6 +2208,56 @@ test("import.meta has the url, filename and dirname of the module file", () =>
                 "export const meta = {filename: import.meta.filename};\n",
         },
         "dir with space~[x]/main.mjs",
+    ));
+
+test("computed createRequire selects the package nearest each importer across lazy factories", () =>
+    agree(
+        {
+            "main.mjs": `
+import { createRequire } from 'node:module';
+import './optional.mjs';
+import './root.cjs';
+import { nested } from './sub/reader.mjs';
+const req = createRequire(import.meta.url);
+const id = 'pkg';
+console.log(req(id), nested(id), req(id));
+`,
+            "optional.mjs": "if (false) import('./sub/lazy.cjs');",
+            "root.cjs": "module.exports = () => require('pkg');",
+            "sub/lazy.cjs": "module.exports = () => require('pkg');",
+            "sub/reader.mjs": `
+import { createRequire } from 'node:module';
+export const nested = createRequire(import.meta.url);
+`,
+            "node_modules/pkg/index.js": "module.exports = 'root';",
+            "sub/node_modules/pkg/index.js": "module.exports = 'nested';",
+        },
+        "main.mjs",
+    ));
+
+test("factory discovery skips builtin initializers of unused CommonJS files", () =>
+    agree(
+        {
+            "main.mjs": `
+import { reads } from './setup.mjs';
+import { isBuiltin, createRequire } from 'node:module';
+if (false) import('./unused.cjs');
+if (false) import('./used.cjs');
+const req = createRequire(import.meta.url);
+const id = './used.cjs';
+const unused = './unused.cjs';
+console.log(req.cache[req.resolve(unused)] === undefined, reads);
+console.log(isBuiltin('fs'), reads, req(id), reads);
+`,
+            "setup.mjs": `
+export let reads = 0;
+const timer = globalThis.setTimeout;
+globalThis.__defineGetter__('setTimeout', () => { reads++; return timer; });
+`,
+            "unused.cjs": "require('node:timers');",
+            "used.cjs": "module.exports = 'used';",
+        },
+        "main.mjs",
     ));
 
 test("createRequire finds compiled CommonJS factories before their lazy ESM importer runs", () =>

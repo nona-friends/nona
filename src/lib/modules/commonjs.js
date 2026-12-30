@@ -53,8 +53,7 @@ function asyncModule(filename, module) {
     return error;
 }
 
-// node:module links the compiled factory records for createRequire. Only
-// load() runs the wrapper and adds the module to require.cache.
+// Only load() runs the wrapper and adds the module to require.cache.
 const records = new Map();
 
 export function define(filename, dirname, factory, table) {
@@ -253,10 +252,35 @@ function fileUrlPath(url) {
     return path;
 }
 
-/** Entries of every require table of the program: by resolved file name, and builtins and packages by specifier. */
-function programModules() {
+// The compiler supplies getters for compiled files, including those behind
+// lazy imports. Building the index must not evaluate any of their imports.
+let discover, compiled;
+function compiledModules() {
     const byName = new Map(),
         bySpecifier = new Map();
+    if (!discover) return { byName, bySpecifier, packages: new Map() };
+    const { entries, packages, get } = discover();
+    for (const [name, kind] of entries) {
+        const entry = [
+            name,
+            () => (kind === 0 ? get(name).default : get(name)),
+            kind,
+        ];
+        if (kind === 2) {
+            bySpecifier.set(name, entry);
+            const other = name.startsWith("node:")
+                ? name.slice(5)
+                : "node:" + name;
+            if (!bySpecifier.has(other))
+                bySpecifier.set(other, [other, entry[1], kind]);
+        } else byName.set(name, entry);
+    }
+    return { byName, bySpecifier, packages };
+}
+function programModules() {
+    if (!compiled) compiled = compiledModules();
+    const { byName, bySpecifier } = compiled;
+    // Keep table-only getters, including deferred CommonJS syntax errors.
     const tables = [...moduleTables.values()];
     for (const record of records.values()) {
         byName.set(record.filename, [record.filename, () => record, 0]);
@@ -267,18 +291,10 @@ function programModules() {
             if (entry[1] === undefined) continue;
             if (entry[2] !== 2 && !byName.has(entry[0]))
                 byName.set(entry[0], entry);
-            if (!relative(specifier) && !isAbsolute(specifier)) {
-                if (!bySpecifier.has(specifier))
-                    bySpecifier.set(specifier, entry);
-                if (entry[2] === 2) {
-                    const other = specifier.startsWith("node:")
-                        ? specifier.slice(5)
-                        : "node:" + specifier;
-                    if (!bySpecifier.has(other)) bySpecifier.set(other, entry);
-                }
-            }
+            if (specifier.startsWith("#") && !bySpecifier.has(specifier))
+                bySpecifier.set(specifier, entry);
         }
-    return { byName, bySpecifier };
+    return compiled;
 }
 
 /**
@@ -311,14 +327,24 @@ export function createRequire(filename) {
         error.code = "ERR_INVALID_ARG_VALUE";
         throw error;
     }
-    const directory = /[\\/]$/.test(path) ? path : resolvePath(path, "..");
+    const directory = resolvePath(path, /[\\/]$/.test(path) ? "." : "..");
     const own = moduleTables.get(path) || (records.get(path) || {}).table;
     const table = {
         get(id) {
             const entry = own && own.get(id);
             if (entry !== undefined) return entry;
-            const { byName, bySpecifier } = programModules();
-            if (!relative(id) && !isAbsolute(id)) return bySpecifier.get(id);
+            const { byName, bySpecifier, packages } = programModules();
+            if (!relative(id) && !isAbsolute(id)) {
+                if (bySpecifier.has(id)) return bySpecifier.get(id);
+                let base = directory;
+                for (;;) {
+                    const name = packages.get(base + "\0" + id);
+                    if (name !== undefined) return byName.get(name);
+                    const parent = resolvePath(base, "..");
+                    if (parent === base) return undefined;
+                    base = parent;
+                }
+            }
             const base = resolvePath(directory, id),
                 separator = windowsPath(base) ? "\\" : "/";
             for (const suffix of [

@@ -21,7 +21,7 @@ import {
     type PackageIdentity,
     type NodeFileSystem,
 } from "./node-resolution.js";
-import type { ModuleHost } from "./modules.js";
+import type { ModuleHost, ModuleRecord } from "./modules.js";
 
 /**
  * CommonJS modules and npm packages (issue #249).
@@ -218,6 +218,12 @@ interface RequireSite {
     kind: "require" | "require.resolve";
     specifier: string | null;
     span: Span;
+}
+interface RequireTarget {
+    path: string;
+    native: string;
+    kind: 0 | 1 | 2;
+    base?: string;
 }
 type RequireAnalysis = Pick<
     CommonJsAnalysis,
@@ -447,12 +453,11 @@ export function nativePath(path: string): string {
         ? path.slice(1).split("/").join("\\")
         : path;
 }
+const nativeDirectory = (path: string): string =>
+    nativePath(/^\/[A-Za-z]:$/.test(path) ? path + "/" : path);
 const nativeDirname = (path: string): string => {
     const at = path.lastIndexOf("/");
-    const directory = at <= 0 ? "/" : path.slice(0, at);
-    return nativePath(
-        /^\/[A-Za-z]:$/.test(directory) ? directory + "/" : directory,
-    );
+    return nativeDirectory(at <= 0 ? "/" : path.slice(0, at));
 };
 
 /** Only errors from validating the file contents become SyntaxError on require.
@@ -613,12 +618,7 @@ export class NodeModuleHost implements ModuleHost {
 
     /** One ordinary ES module per resource type and real file. Keep the
      * payload in a string constant, even for large binary inputs. */
-    private resource(
-        prefix: string,
-        name: string,
-        importer: string,
-    ): Resolution {
-        const result = this.resolver.resolveRequest(name, importer, "resource");
+    private resource(prefix: string, result: Resolution): Resolution {
         if (!result.path) return result;
         const path = result.path;
         const id = prefix + path;
@@ -683,10 +683,10 @@ export class NodeModuleHost implements ModuleHost {
         else if (resourcePrefix)
             result =
                 kind === "import"
-                    ? this.resource(
-                          resourcePrefix,
+                    ? this.resolver.resolveRequest(
                           specifier.slice(resourcePrefix.length),
                           importer,
+                          "resource",
                       )
                     : {
                           failure: "invalid-resource",
@@ -713,24 +713,28 @@ export class NodeModuleHost implements ModuleHost {
         // A selected file remains an input even when a lazy load fails,
         // require.resolve skips the read or an addon cannot be loaded.
         const file = result.addonPath ?? result.path;
-        if (file?.startsWith("/") && !this.options.overrides?.has(file))
-            this.options.onResolvedFile?.(nativePath(file));
         if (
-            !resourcePrefix &&
-            result.path?.startsWith("/") &&
-            kind !== "require.resolve"
+            file?.startsWith("/") &&
+            (resourcePrefix || !this.options.overrides?.has(file))
         )
+            this.options.onResolvedFile?.(nativePath(file));
+        // A failed byte read or decode loses the path in the diagnostic.
+        if (resourcePrefix) result = this.resource(resourcePrefix, result);
+        else if (result.path?.startsWith("/") && kind !== "require.resolve")
             this.remember(importer, result.path, result.package);
-        this.options.onResolution?.({
-            ...result,
-            importer,
-            kind,
-            specifier,
-            span,
-            position: this.location(importer, span),
-            importChain: this.chain(importer),
-            importerPackage: this.packages.get(importer),
-        });
+        if (this.options.onResolution) {
+            const { packageBase, ...resolution } = result;
+            this.options.onResolution({
+                ...resolution,
+                importer,
+                kind,
+                specifier,
+                span,
+                position: this.location(importer, span),
+                importChain: this.chain(importer),
+                importerPackage: this.packages.get(importer),
+            });
+        }
         // Observers see the physical file. Only the graph uses a typed key,
         // so importing the same file as JSON or source stays independent.
         return resourcePrefix && result.path
@@ -1017,6 +1021,10 @@ export class NodeModuleHost implements ModuleHost {
         return lines.join("\n") + "\n";
     }
 
+    // Keep the original bare names and their lookup directories. A generated
+    // import alone only retains the physical target, possibly behind a symlink.
+    private requireTargets = new Map<string, Map<string, RequireTarget>>();
+
     /**
      * The imports and the `require` table entries of a file. Each entry tells
      * how the required file is reached: its own factory (0), as an ES module
@@ -1042,10 +1050,12 @@ export class NodeModuleHost implements ModuleHost {
             )
                 sites.set(site.specifier, span);
         }
+        const targets = new Map<string, RequireTarget>();
+        this.requireTargets.set(path, targets);
         const target = (
             specifier: string,
             kind: RequireSite["kind"],
-        ): { path: string; kind: 0 | 1 | 2; native: string } | undefined => {
+        ): RequireTarget | undefined => {
             const span = sites.get(specifier)!;
             const result = this.request(specifier, path, kind, span);
             const resolved = result.path;
@@ -1082,17 +1092,19 @@ export class NodeModuleHost implements ModuleHost {
             }
             const format = this.probeFormat(resolved);
             // Let the lazy graph report an invalid package scope on load.
-            return format === "module" || format instanceof PackageConfigError
-                ? { path: resolved, kind: 1, native: nativePath(resolved) }
-                : {
-                      path: resolved + factorySuffix,
-                      kind: 0,
-                      native: nativePath(resolved),
-                  };
+            const esm =
+                format === "module" || format instanceof PackageConfigError;
+            return {
+                path: esm ? resolved : resolved + factorySuffix,
+                kind: esm ? 1 : 0,
+                native: nativePath(resolved),
+                base: result.packageBase,
+            };
         };
         analysis.requires.forEach((specifier, index) => {
             const found = target(specifier, "require");
             if (!found) return;
+            if (found.kind !== 0 || found.base) targets.set(specifier, found);
             // Use the already selected require target, not the package's import
             // condition. A static namespace import would run it before the call.
             if (found.kind === 1) {
@@ -1130,6 +1142,56 @@ export class NodeModuleHost implements ModuleHost {
                 );
         }
         return { imports, entries };
+    }
+
+    /** Give createRequire lazy getters for already compiled targets. These
+     * lookups must not extend any module's static evaluation graph. */
+    linkCreateRequire(records: ModuleRecord[]): void {
+        if (!records.some((record) => record.path === "node:module")) return;
+        const loader = records.find(
+            (record) => record.path === "nona:internal/commonjs",
+        );
+        if (!loader) return;
+        const entries = new Map<string, RequireTarget["kind"]>();
+        const packages = new Map<string, string>();
+        const add = (
+            name: string,
+            index: number,
+            kind: RequireTarget["kind"],
+        ) => {
+            loader.runtimeRequests.set(name, index);
+            entries.set(name, kind);
+        };
+        for (const record of records) {
+            if (
+                !synthesized(record.path) ||
+                record.loadError !== undefined ||
+                !record.requests.has("nona:internal/commonjs")
+            )
+                continue;
+            const path = physicalPath(record.path);
+            if (record.path.endsWith(factorySuffix))
+                add(nativePath(path), record.index, 0);
+            const targets = this.requireTargets.get(path);
+            if (!targets) continue;
+            for (const [specifier, target] of targets) {
+                if (target.base) {
+                    const base = nativeDirectory(target.base);
+                    packages.set(base + "\0" + specifier, target.native);
+                }
+                const index = record.runtimeRequests.get(target.path);
+                if (target.kind !== 0 && index !== undefined)
+                    add(target.native, index, target.kind);
+            }
+        }
+        // parseTable marks this one getter synchronous. Its argument always
+        // comes from the index, never directly from a computed specifier.
+        const source = `discover = () => ({
+            entries: ${JSON.stringify([...entries])},
+            packages: new Map(${JSON.stringify([...packages])}),
+            get: name => import(name)
+        });`;
+        loader.ast.body.push(...this.parseTable(source).body);
     }
 
     // Mark the generated getters before inserting any user code. They use
