@@ -25,7 +25,7 @@
  */
 
 import type { FrontendCache } from "./parse-cache.js";
-import type { DependencyManifest } from "../incremental-cache.js";
+import { everyDense, type DependencyManifest } from "../incremental-cache.js";
 
 export interface NodeFileSystem {
     /** Opt in only when all probes and realpath reliably describe this namespace.
@@ -336,11 +336,10 @@ export class NodeResolver {
                             typeof item.result === "string"
                         ) ||
                         !Array.isArray(item.probes) ||
-                        !item.probes.length
-                    )
-                        return false;
-                    try {
-                        return item.probes.every(
+                        !item.probes.length ||
+                        // Check the entire receipt before replaying any host reads.
+                        !everyDense(
+                            item.probes,
                             (probe) =>
                                 probe &&
                                 [
@@ -349,10 +348,18 @@ export class NodeResolver {
                                     "isDirectory",
                                     "realpath",
                                 ].includes(probe.operation) &&
-                                typeof probe.path === "string" &&
-                                observe(probe.operation, probe.path) ===
-                                    probe.value,
-                        );
+                                typeof probe.path === "string",
+                        )
+                    )
+                        return false;
+                    try {
+                        for (const probe of item.probes)
+                            if (
+                                observe(probe.operation, probe.path) !==
+                                probe.value
+                            )
+                                return false;
+                        return true;
                     } catch (error) {
                         // Store validators deliberately swallow exceptions. Host read
                         // observers and virtual host failures must still propagate.

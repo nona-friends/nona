@@ -7,11 +7,16 @@ import type {
     StorageBinding,
 } from "./bound.js";
 import type { ModuleRecord } from "./modules.js";
-import type { DependencyManifest, StageRequest } from "../incremental-cache.js";
+import {
+    everyDense,
+    type DependencyManifest,
+    type StageRequest,
+} from "../incremental-cache.js";
 import { encodeStageValue } from "../incremental-cache-codec.js";
 import {
     cloneFrontendValue,
     computedSyntax,
+    denseProgramBody,
     type FrontendCache,
 } from "./parse-cache.js";
 import { computedMembers } from "./link-usage.js";
@@ -22,7 +27,7 @@ function validLocal(value: unknown): value is LocalModuleBinding {
     if (
         !p ||
         p.ast?.kind !== "Program" ||
-        !Array.isArray(p.ast.body) ||
+        !denseProgramBody(p.ast.body) ||
         ![
             p.globals,
             p.mainLocals,
@@ -56,7 +61,7 @@ function validLocal(value: unknown): value is LocalModuleBinding {
         owner: number,
     ) => {
         if (!Array.isArray(list)) return false;
-        return list.every((b, index) => {
+        return everyDense(list, (b, index) => {
             if (
                 !b ||
                 (kind
@@ -129,9 +134,9 @@ function validLocal(value: unknown): value is LocalModuleBinding {
         if (b.knownFunction !== undefined && !fn(b.knownFunction)) return false;
     for (const f of p.functions) {
         if (
-            !f.parameters.every((b) => f.locals.includes(b)) ||
-            !f.captures.every(binding) ||
-            !f.declarations.every(fn) ||
+            !everyDense(f.parameters, (b) => f.locals.includes(b)) ||
+            !everyDense(f.captures, binding) ||
+            !everyDense(f.declarations, fn) ||
             [f.self, f.restParameter, f.argumentsBinding].some(
                 (b) => b !== undefined && !f.locals.includes(b),
             )
@@ -139,8 +144,8 @@ function validLocal(value: unknown): value is LocalModuleBinding {
             return false;
     }
     return (
-        p.declarations.every(fn) &&
-        p.computed.every((n) => node(n) && n.kind === "Member") &&
+        everyDense(p.declarations, fn) &&
+        everyDense(p.computed, (n) => node(n) && n.kind === "Member") &&
         [...p.names].every(
             ([name, b]) => typeof name === "string" && binding(b),
         ) &&
@@ -150,10 +155,11 @@ function validLocal(value: unknown): value is LocalModuleBinding {
         [...p.functionNodes].every(([n, f]) => n === f.declaration && fn(f)) &&
         [...p.withChains, ...p.lexicalScopes].every(
             ([n, list]) =>
-                node(n) && Array.isArray(list) && list.every(binding),
+                node(n) && Array.isArray(list) && everyDense(list, binding),
         ) &&
         [...p.scopeFunctions].every(
-            ([n, list]) => node(n) && Array.isArray(list) && list.every(fn),
+            ([n, list]) =>
+                node(n) && Array.isArray(list) && everyDense(list, fn),
         )
     );
 }

@@ -15,8 +15,10 @@ import { sourceContentHash } from "../src/incremental-cache-keys.js";
 import {
     NodeResolver,
     type NodeFileSystem,
+    type ResolutionProbe,
 } from "../src/frontend/node-resolution.js";
 import {
+    computedSyntax,
     parseSource,
     type FrontendCache,
 } from "../src/frontend/parse-cache.js";
@@ -28,7 +30,10 @@ import { loadModuleGraph } from "../src/frontend/modules.js";
 import { withBuiltinModules } from "../src/frontend/builtin-modules.js";
 import { pruneBuiltinModules } from "../src/frontend/builtin-pruning.js";
 import { bind } from "../src/frontend/binder.js";
-import type { BoundProgram } from "../src/frontend/bound.js";
+import type {
+    BoundProgram,
+    LocalModuleBinding,
+} from "../src/frontend/bound.js";
 import { lower } from "../src/ir/lower.js";
 import { indexLoweringInputs, loweringContext } from "../src/ir/stage-cache.js";
 import { decodeStageValue } from "../src/incremental-cache-codec.js";
@@ -736,6 +741,74 @@ test("binding payloads with invalid local function indices are discarded", () =>
         assert.equal(store.statistics().binding.misses - before.misses, 1);
     }));
 
+function testSparseTables<T>(
+    stage: "parsing" | "binding",
+    tables: Record<string, (payload: T) => unknown>,
+) {
+    for (const [field, table] of Object.entries(tables))
+        test(`frontend replay rejects sparse ${stage} ${field}`, () =>
+            fixture((root, cache) => {
+                const source =
+                    "export function read(key){return [,42][key];} { function f(){} }";
+                const run = (frontendCache?: FrontendCache) =>
+                    boundGraph(root, source, frontendCache);
+                const writer: FrontendCache = {
+                    ...cache,
+                    store: {
+                        ...cache.store,
+                        set(request, value) {
+                            if (request.stage === stage) {
+                                const list = table(value as T);
+                                // A trailing hole leaves all existing aliases valid.
+                                if (Array.isArray(list)) list.length++;
+                            }
+                            return cache.store.set(request, value);
+                        },
+                    },
+                };
+                const clean = bindingShape(run());
+                run(writer);
+                const rebuilt = run(cache);
+                const before = cache.store.statistics()[stage];
+                assert.equal(before.reasons["payload-invalid"], 1);
+                const warm = run(cache);
+                for (const result of [rebuilt, warm]) {
+                    assert.deepEqual(bindingShape(result), clean);
+                    assert.equal(
+                        computedSyntax(result.modules![0]!.record.ast).length,
+                        1,
+                    );
+                }
+                const after = cache.store.statistics()[stage];
+                assert.equal(after.misses, before.misses);
+                assert.ok(after.hits > before.hits);
+            }));
+}
+
+testSparseTables<{
+    program?: { body: unknown[] };
+    computed: unknown[] | boolean;
+    static?: string[];
+}>("parsing", {
+    computed: (item) => item.computed,
+    body: (item) => item.program?.body,
+    static: (item) => item.static,
+});
+
+testSparseTables<LocalModuleBinding>("binding", {
+    computed: (local) => local.computed,
+    body: (local) => local.ast.body,
+    globals: (local) => local.globals,
+    mainLocals: (local) => local.mainLocals,
+    locals: (local) => local.functions[0]!.locals,
+    parameters: (local) => local.functions[0]!.parameters,
+    captures: (local) => local.functions[0]!.captures,
+    declarations: (local) => local.declarations,
+    functionDeclarations: (local) => local.functions[0]!.declarations,
+    lexicalScopes: (local) => local.lexicalScopes.get(local.ast)!,
+    scopeFunctions: (local) => local.scopeFunctions.values().next().value!,
+});
+
 test("custom program and resolver hooks refresh before reusing local bindings", () =>
     fixture((_root, cache) => {
         let selected = "/one.mjs",
@@ -860,6 +933,50 @@ test("package type edits rebuild CommonJS facades with unchanged source bytes", 
         const clean = compile(source, { fileName: file, target: "linux-x64" });
         assert.equal(cached.ok, false);
         assert.deepEqual(cached, clean);
+    }));
+
+test("frontend replay rejects sparse resolution probes before observing paths", () =>
+    fixture((_root, cache) => {
+        const files = new Set(["/dep.json"]);
+        const checks: string[] = [];
+        const fs: NodeFileSystem = {
+            cacheIdentity: "sparse-probes",
+            read: () => undefined,
+            isFile(path) {
+                checks.push(path);
+                return files.has(path);
+            },
+            isDirectory: () => false,
+            realpath: (path) => path,
+        };
+        const writer: FrontendCache = {
+            ...cache,
+            store: {
+                ...cache.store,
+                set(request, value) {
+                    const receipt = value as { probes: ResolutionProbe[] };
+                    const probes = receipt.probes.slice();
+                    const index = probes.findIndex((p) => p.path === "/dep.js");
+                    assert.ok(index >= 0);
+                    delete probes[index];
+                    return cache.store.set(request, { ...receipt, probes });
+                },
+            },
+        };
+        const resolve = (resolver: NodeResolver) =>
+            resolver.resolve("./dep", "/entry.mjs", "import");
+        assert.equal(resolve(new NodeResolver(fs, [], writer)), "/dep.json");
+        files.add("/dep.js");
+        checks.length = 0;
+        const rebuilt = new NodeResolver(fs, [], cache);
+        assert.equal(resolve(rebuilt), "/dep.js");
+        assert.deepEqual(checks, ["/dep", "/dep.js"]);
+        const before = cache.store.statistics().resolution;
+        assert.equal(before.reasons["resolution-changed"], 1);
+        const warm = new NodeResolver(fs, [], cache);
+        assert.equal(resolve(warm), "/dep.js");
+        assert.deepEqual(warm.receipts, rebuilt.receipts);
+        assert.equal(cache.store.statistics().resolution.hits, before.hits + 1);
     }));
 
 test("resolution receipts validate absence, directory metadata, removal and realpaths", () =>

@@ -2,10 +2,11 @@ import type * as A from "./ast.js";
 import { lex } from "./lexer.js";
 import { parse } from "./parser.js";
 import { computedMembers, recordKeptUsage } from "./link-usage.js";
-import type {
-    CompilerFingerprint,
-    StageCache,
-    StageRequest,
+import {
+    everyDense,
+    type CompilerFingerprint,
+    type StageCache,
+    type StageRequest,
 } from "../incremental-cache.js";
 
 /** Supplied by the embedding host; independent of runtime-base caching. */
@@ -110,6 +111,14 @@ export function parsingRequest(
     };
 }
 
+/** Top-level statements are dense even when array literals contain elisions. */
+export function denseProgramBody(body: A.Statement[]): boolean {
+    return (
+        Array.isArray(body) &&
+        everyDense(body, (statement) => typeof statement?.kind === "string")
+    );
+}
+
 /** Replaying the AST walk also restores cross-source strings/dynamic-key state.
  * Usage booleans alone lose those interactions and detached builtin semantics.
  */
@@ -131,10 +140,10 @@ export function parseSource(
                 !!item &&
                 item.program?.kind === "Program" &&
                 item.program.source === source &&
-                Array.isArray(item.program.body) &&
+                denseProgramBody(item.program.body) &&
                 !!item.program.module === module &&
                 Array.isArray(item.computed) &&
-                item.computed.every((member) => member?.kind === "Member")
+                everyDense(item.computed, (member) => member?.kind === "Member")
             );
         },
     );
@@ -181,7 +190,7 @@ export function stringLists(value: unknown, names: readonly string[]): boolean {
             const list = (value as Record<string, unknown>)[name];
             return (
                 Array.isArray(list) &&
-                list.every((item) => typeof item === "string")
+                everyDense(list, (item) => typeof item === "string")
             );
         })
     );
