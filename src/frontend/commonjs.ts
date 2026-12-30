@@ -1308,10 +1308,19 @@ export class NodeModuleHost implements ModuleHost {
         const directoryEntries = new Map<string, string>();
         const siblingOverrides = new Map<string, string>();
         let hasInvalidScopes = false;
-        // A manifest names the link, but only its canonical target has a
-        // getter. Probe and store the same name to preserve module identity.
-        const linkedName = (path: string) =>
-            nativePath(this.resolver.knownRealPath(path));
+        // A file probe or a manifest can name a link. Both must reach
+        // the canonical getter, without introducing any uncompiled files.
+        const aliases = new Map<string, string>();
+        for (const [link, target] of this.resolver.knownFileLinks()) {
+            const name = nativePath(target);
+            if (!entries.has(name)) continue;
+            aliases.set(nativePath(link), name);
+            directories.add(dirname(link));
+        }
+        const linkedName = (path: string) => {
+            const name = nativePath(path);
+            return aliases.get(name) ?? name;
+        };
         const files = {
             isFile: (path: string) => entries.has(linkedName(path)),
         };
@@ -1375,6 +1384,7 @@ export class NodeModuleHost implements ModuleHost {
         // evaluation can follow user code that has already replaced JSON.parse.
         const data = JSON.stringify({
             entries: packTable(entries),
+            aliases: packTable(aliases),
             failures: packTable(failures),
             requests: packTable(requests),
             resolvedBuiltins: packTable(resolvedBuiltins),

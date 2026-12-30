@@ -390,9 +390,9 @@ export class NodeResolver {
         return found?.startsWith("/") ? this.real(found) : found;
     }
 
-    /** Reuse a resolved symlink without probing the disk during graph linking. */
-    knownRealPath(path: string): string {
-        return this.linkedFiles.get(path) ?? path;
+    /** Reuse resolved symlinks without probing the disk during graph linking. */
+    knownFileLinks(): ReadonlyMap<string, string> {
+        return this.linkedFiles;
     }
 
     private real(path: string): string {

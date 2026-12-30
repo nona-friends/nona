@@ -299,6 +299,11 @@ function programModules() {
                 bySpecifier.set(other, [other, entry[1], kind]);
         } else byName.set(name, entry);
     });
+    // Share the canonical entry, including its cache key and lazy getter.
+    unpack(data.aliases, (alias, read) => {
+        const entry = byName.get(read());
+        if (entry) byName.set(alias, entry);
+    });
     const failures = new Map();
     unpack(data.failures, (key, read) => {
         const detail = read(),

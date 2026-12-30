@@ -2520,6 +2520,45 @@ for (const id of ['./lib/pkg/', './lib/sub/../pkg/']) {
         },
     ));
 
+test("computed createRequire chooses a linked file before a linked directory main", () =>
+    agree(
+        {
+            "main.mjs": `
+import { createRequire } from 'node:module';
+const req = createRequire(import.meta.url);
+const first = req('./alias/pkg.js');
+if (false) req('./alias/pkg/entry.cjs');
+for (const id of ['./alias/pkg', './alias/./pkg.js', './alias/pkg/']) {
+    console.log(req.resolve(id), req(id) === first);
+}
+`,
+            [process.platform === "win32"
+                ? "lib/pkg/package.json"
+                : "alias/pkg/package.json"]: '{"main":"entry.cjs"}',
+            ...(process.platform === "win32"
+                ? {
+                      "lib/pkg.js": "module.exports = {};",
+                      "lib/pkg/entry.cjs":
+                          "console.log('directory initialized'); module.exports = {};",
+                  }
+                : {
+                      "alias/pkg/index.js": "module.exports = {};",
+                      "alias/other.cjs":
+                          "console.log('directory initialized'); module.exports = {};",
+                  }),
+        },
+        "main.mjs",
+        (directory) => {
+            const alias = join(directory, "alias");
+            if (process.platform === "win32")
+                symlinkSync(join(directory, "lib"), alias, "junction");
+            else {
+                symlinkSync("pkg/index.js", join(alias, "pkg.js"));
+                symlinkSync("../other.cjs", join(alias, "pkg/entry.cjs"));
+            }
+        },
+    ));
+
 test("computed createRequire never substitutes a sibling for a missing directory main", () =>
     agree(
         {
