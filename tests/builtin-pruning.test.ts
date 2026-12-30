@@ -296,6 +296,29 @@ test("builtin pruning: private object members", () => {
     );
 });
 
+test("builtin pruning: symbol metadata and derived classes follow their owners", () => {
+    const lib = `
+class Base {}
+Object.defineProperty(Base.prototype, Symbol.toStringTag, { value: 'tag', configurable: true });
+class Derived extends Base {}
+export function f() {}
+Object.defineProperty(f, Symbol.for('custom'), { value() { return new Derived(); } });
+export const y = 1;
+`;
+    const used = synthetic(lib);
+    const unused = synthetic(lib, "import { y } from 'lib';");
+    for (const name of [
+        "Base",
+        "Base.prototype.toStringTag=",
+        "Derived",
+        "f",
+        "f.custom=",
+    ]) {
+        assert.ok(used.kept.includes(name), name);
+        assert.ok(unused.removed.includes(name), name);
+    }
+});
+
 test("builtin pruning: initializers that may throw or run code are kept", () => {
     const main = "import { y } from 'lib';\nconsole.log(y);\n";
     for (const lib of [
@@ -303,11 +326,26 @@ test("builtin pruning: initializers that may throw or run code are kept", () => 
         "const x = +1n;\nexport const y = 1;\n",
         "const x = Function.caller;\nexport const y = 1;\n",
         "function make() { return {}; }\nmake = function () { globalThis.hit = 1; return {}; };\nconst x = make();\nexport const y = 1;\n",
+        "class x extends Base {}\nclass Base {}\nexport const y = 1;\n",
+        "class Base {}\nBase = 1;\nclass x extends Base {}\nexport const y = 1;\n",
         "import { define } from 'nona:ffi';\nconst name = 'Beep';\nconst x = define('kernel32.dll', name, 'bool(u32,u32)');\nexport const y = 1;\n",
     ]) {
         const report = synthetic(lib, main);
         assert.ok(report.roots.includes("x"), lib);
         assert.ok(report.kept.includes("x"), lib);
+    }
+    for (const setup of [
+        "Object.defineProperty(fn, Symbol.for(key()), {value: 1});",
+        "Object.defineProperty(fn, Symbol.for('k'), {value: effect()});",
+        "Object.defineProperty(fn, Symbol.for('k'), {get value() { return effect(); }});",
+        "Object.defineProperty(fn, Symbol.for('k'), {get: 1});",
+        "Object.freeze(fn); Object.defineProperty(fn, Symbol.for('k'), {value: 1});",
+    ]) {
+        const report = synthetic(
+            "function fn() {}\n" + setup + "\nexport const y = 1;",
+            main,
+        );
+        assert.ok(report.kept.includes("fn"), setup);
     }
     // Controls: the same shapes without the hazard are removed.
     for (const lib of [

@@ -1236,6 +1236,30 @@ test("constants cross-compilation selects target flags and omits absent exports"
     }
 });
 
+test("builtin request and resolve agree on KeyObject module visibility", () => {
+    const host = withBuiltinModules(
+        {
+            resolve: () => undefined,
+            read: () => undefined,
+            request: (_specifier, _referrer, _kind, _span, builtin) =>
+                builtin ?? {},
+        },
+        "win32-x64",
+    );
+    const provider = "nona:internal/key-object";
+    for (const referrer of ["main.mjs", "node:crypto", "node:util"]) {
+        const expected = referrer === "main.mjs" ? undefined : provider;
+        assert.equal(host.resolve(provider, referrer), expected);
+        for (const kind of ["import", "import()"] as const) {
+            const result = host.request!(provider, referrer, kind, {
+                start: 0,
+                end: 1,
+            });
+            assert.equal(result.path, expected);
+        }
+    }
+});
+
 test("graceful-fs loads its constants polyfills and reads files through callbacks", () => {
     const files: Record<string, string> = {
         "main.cjs": String.raw`
