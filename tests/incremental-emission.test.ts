@@ -136,6 +136,25 @@ test("application fragments restore labels, literals, sources, caches, GC maps a
                 relocated.length > 0 && relocated.every((changed) => changed()),
                 "the designated reader transfers private fragments to relocation",
             );
+            relocated.length = 0;
+            let reads = 0;
+            const switching = {
+                ...reader,
+                get get() {
+                    return reads++ === 0 ? reader.get : cache.store.get;
+                },
+            };
+            const switched = image(source, {
+                ...options,
+                emissionCache: {
+                    ...cache,
+                    store: switching,
+                    freshReader: cache.store.get,
+                },
+            });
+            assert.deepEqual(switched, cold);
+            assert.ok(relocated.length > 0);
+            assert.ok(relocated.every((changed) => !changed()));
             assert.ok(
                 cache.store.statistics()["emitted-fragments"].hits > after.hits,
             );

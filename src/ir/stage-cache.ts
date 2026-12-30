@@ -11,6 +11,7 @@ import {
 } from "../frontend/parse-cache.js";
 import { encodeStageValue } from "../incremental-cache-codec.js";
 import {
+    readStageSnapshot,
     writeStageSnapshot,
     type EffectiveFlags,
     type StageRequest,
@@ -252,9 +253,11 @@ export function cachedLowering(
             )
         );
     };
-    const found = request && cache!.store.get(request, validate);
+    const found =
+        request &&
+        readStageSnapshot(cache!, request, validate, cloneFrontendValue);
     let value: Lowered;
-    if (found?.status === "hit") value = ownedIR(cache!, found.value);
+    if (found?.status === "hit") value = found.value;
     else {
         const allocation: AllocationState = { next: templateBase, ffi: [] };
         value = {
@@ -297,14 +300,6 @@ export function cachedLowering(
         }
     shared.next += value.templates;
     return value.fn;
-}
-
-// Decoding a disk entry already made a private graph. A wrapper replacing get
-// may retain shared references, even if it copied the rest of the configuration.
-function ownedIR<T>(cache: FrontendCache, value: T): T {
-    return cache.freshReader === cache.store.get
-        ? value
-        : cloneFrontendValue(value);
 }
 
 /** Local entries depend on the actual localized function and its capture facts.
@@ -393,8 +388,13 @@ export function cachedOptimization<T extends FunctionIR | ModuleIR>(
                 encodeStageValue({ ...input, functions: [] })
         );
     };
-    const found = cache.store.get(request, validate);
-    if (found.status === "hit") return ownedIR(cache, found.value);
+    const found = readStageSnapshot(
+        cache,
+        request,
+        validate,
+        cloneFrontendValue,
+    );
+    if (found.status === "hit") return found.value;
     const result = produce();
     writeStageSnapshot(cache.store, request, result, cloneFrontendValue);
     return result;

@@ -473,6 +473,16 @@ test("fresh disk IR hits transfer ownership only for the designated reader", () 
         const copied = run(wrapper);
         assert.notEqual(copied, decoded);
         assert.deepEqual(copied, fn);
+        let reads = 0;
+        const switched = run({
+            ...store,
+            get get() {
+                return reads++ === 0 ? wrapper.get : store.get;
+            },
+        });
+        assert.notEqual(switched, decoded);
+        assert.deepEqual(switched, fn);
+        assert.equal(reads, 1);
     }));
 
 test("IR payload validation rejects malformed graphs and never shares mutable cache data", () =>

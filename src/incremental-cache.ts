@@ -138,6 +138,22 @@ export interface StageCache {
     statistics(): Record<CacheStage, StageStatistics>;
 }
 
+/** Decide ownership using the reader that actually produced the value. A
+ * getter can supply a different callback on every access. */
+export function readStageSnapshot<T>(
+    cache: { store: StageCache; freshReader?: StageCache["get"] },
+    request: StageRequest,
+    validate: (value: unknown) => value is T,
+    copy: (value: T) => T,
+): CacheLookup<T> {
+    const store = cache.store;
+    const read = store.get<T>;
+    const found = Reflect.apply(read, store, [request, validate]);
+    if (found.status === "hit" && read !== cache.freshReader)
+        return { ...found, value: copy(found.value) };
+    return found;
+}
+
 /** Callers keep mutating IR and machine fragments after publication. A wrapper
  * can inherit the disk store's settings but retain or mutate its arguments.
  * Check the very same setter we call, including for accessor-backed stores.

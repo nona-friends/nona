@@ -4,6 +4,7 @@ import {
     encodeStageValue,
 } from "../../incremental-cache-codec.js";
 import {
+    readStageSnapshot,
     writeStageSnapshot,
     type EffectiveFlags,
     type StageRequest,
@@ -300,15 +301,16 @@ export function cachedEmission(
         },
         dependencies: { version: 1, entries: [] },
     };
-    const found = cache.store.get(request, (v): v is ApplicationEmission =>
-        validEmission(v, state, fn.id, bindings),
+    const found = readStageSnapshot(
+        cache,
+        request,
+        (v): v is ApplicationEmission =>
+            validEmission(v, state, fn.id, bindings),
+        copy,
     );
     if (found.status === "hit") {
         // Relocation mutates labels. Only a private decode can be relocated in place.
-        const p =
-                cache.freshReader === cache.store.get
-                    ? found.value
-                    : copy(found.value),
+        const p = found.value,
             first = assemblerSerial();
         const labels = new Map(
             p.fragments.flatMap((f) =>
