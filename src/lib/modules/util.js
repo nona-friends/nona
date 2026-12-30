@@ -1,3 +1,5 @@
+import { isKeyObject, keyObjectsDiffer } from "nona:internal/key-object";
+
 const isProxy = globalThis.__nonaIsProxy;
 delete globalThis.__nonaIsProxy;
 const customInspect = Symbol.for("nodejs.util.inspect.custom");
@@ -57,6 +59,7 @@ export const types = {
     isSet: (value) => brand(setHas, value, undefined),
     isWeakMap: (value) => brand(weakMapHas, value, {}),
     isWeakSet: (value) => brand(weakSetHas, value, {}),
+    isKeyObject,
     isPromise,
     // [[ErrorData]] is what gives an object the built-in "Error" tag.
     isNativeError: (value) =>
@@ -932,6 +935,7 @@ function deepEqual(a, b, seen) {
     )
         return false;
     if (Object.getPrototypeOf(a) !== Object.getPrototypeOf(b)) return false;
+    if (keyObjectsDiffer(a, b)) return false;
     for (const [x, y] of seen) if (x === a && y === b) return true;
     seen = seen.concat([[a, b]]);
     if (a instanceof Date) return a.getTime() === b.getTime();
@@ -942,14 +946,16 @@ function deepEqual(a, b, seen) {
         if (a.size !== b.size) return false;
         const used = new Set();
         outer: for (const [k, v] of a) {
-            if (b.has(k)) {
-                if (!deepEqual(v, b.get(k), seen)) return false;
+            if (!used.has(k) && b.has(k) && deepEqual(v, b.get(k), seen)) {
                 used.add(k);
                 continue;
             }
+            // An equal object key can have the right value even when the
+            // identical key was already used or has a different value.
             if (typeof k === "object" && k !== null)
                 for (const [k2, v2] of b)
                     if (
+                        k2 !== k &&
                         !used.has(k2) &&
                         deepEqual(k, k2, seen) &&
                         deepEqual(v, v2, seen)
@@ -963,10 +969,18 @@ function deepEqual(a, b, seen) {
     }
     if (a instanceof Set) {
         if (a.size !== b.size) return false;
+        const used = new Set();
         outer: for (const v of a) {
-            if (b.has(v)) continue;
+            if (!used.has(v) && b.has(v)) {
+                used.add(v);
+                continue;
+            }
             if (typeof v === "object" && v !== null)
-                for (const w of b) if (deepEqual(v, w, seen)) continue outer;
+                for (const w of b)
+                    if (!used.has(w) && deepEqual(v, w, seen)) {
+                        used.add(w);
+                        continue outer;
+                    }
             return false;
         }
         return true;
@@ -995,7 +1009,7 @@ function deepEqual(a, b, seen) {
     if (ka.length !== kb.length) return false;
     for (const k of ka)
         if (
-            !Object.prototype.hasOwnProperty.call(b, k) ||
+            !Object.prototype.propertyIsEnumerable.call(b, k) ||
             !deepEqual(a[k], b[k], seen)
         )
             return false;
@@ -1006,7 +1020,12 @@ function deepEqual(a, b, seen) {
         Object.prototype.propertyIsEnumerable.call(b, s),
     );
     if (sa.length !== sb.length) return false;
-    for (const s of sa) if (!deepEqual(a[s], b[s], seen)) return false;
+    for (const s of sa)
+        if (
+            !Object.prototype.propertyIsEnumerable.call(b, s) ||
+            !deepEqual(a[s], b[s], seen)
+        )
+            return false;
     return true;
 }
 export function isDeepStrictEqual(a, b) {
