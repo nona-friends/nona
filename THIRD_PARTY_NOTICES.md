@@ -148,6 +148,23 @@ checks also run on generated keys. The port omits multi-prime keys, FIPS
 approval logic and the signing self-test. No independent audit or FIPS
 validation of this port is claimed.
 
+The private signature operation in [crypto-key-rsa.js](src/lib/modules/crypto-key-rsa.js)
+adapts the two-prime path of `decrypt` and `decryptAndCheck` from
+[Go 1.19.13 crypto/rsa](https://github.com/golang/go/blob/go1.19.13/src/crypto/rsa/rsa.go)
+under the same BSD license. It uses fresh OS entropy for multiplicative
+blinding, bounds retries, randomizes both CRT exponents and checks the
+unblinded result with the public exponent before returning it. Nona uses
+its shared Montgomery field and BigInt arithmetic. These are variable time.
+Mutable scratch buffers are cleared, but immutable BigInts and strings
+cannot be explicitly erased.
+
+[crypto-rsa.js](src/lib/modules/crypto-rsa.js) shares Nona's TLS verifier
+with the signing APIs. It implements the signature encodings and MGF1 from
+[RFC 8017, sections 8, 9 and B.2.1](https://www.rfc-editor.org/rfc/rfc8017.html#section-8).
+TLS continues to require an exact PSS salt length.
+
+Copyright 2009 The Go Authors. All rights reserved.
+
 Copyright 2024 The Go Authors. All rights reserved.
 
 ```text

@@ -9,10 +9,10 @@
 // NIST curves and RSA do not run in constant time; X25519, Poly1305 and the
 // tag comparison do not branch on secret data.
 import { aesExpandKey, aesEncryptBlock } from "nona:internal/crypto-aes";
+import { verifyPkcs1, verifyPss } from "nona:internal/crypto-rsa";
 import { createHash, createHmac, randomBytes } from "node:crypto";
 import {
     bytesOf,
-    stripZeros,
     bytesBitLength,
     bitOf,
     limbsFromBytes,
@@ -1040,94 +1040,36 @@ export function verifyEcdsa(curveName, publicKey, hash, message, signature) {
 
 // -------------------------------------------------------------------- RSA
 
-const digestInfoPrefixes = {
-    sha256: "3031300d060960864801650304020105000420",
-    sha384: "3041300d060960864801650304020205000430",
-    sha512: "3051300d060960864801650304020305000440",
-};
 function hexBytes(hex) {
     const out = new Uint8Array(hex.length / 2);
     for (let i = 0; i < out.length; i++)
         out[i] = parseInt(hex.substr(2 * i, 2), 16);
     return out;
 }
-/** RSAVP1 (s^e mod n) for publicKey { n, e } as big-endian bytes; null when the signature is out of range. */
-function rsaOpen(publicKey, signature) {
-    const n = stripZeros(bytesOf(publicKey.n)),
-        e = stripZeros(bytesOf(publicKey.e));
-    signature = bytesOf(signature);
-    if (
-        !(n[n.length - 1] & 1) ||
-        n.length < 64 ||
-        signature.length !== n.length
-    )
-        return null;
-    const F = new MontgomeryField(n),
-        s = F.fromBytes(signature);
-    if (!s) return null;
-    return F.toBytes(F.fromMont(F.pow(F.toMont(s), e)));
+function rsaPublicKey(key) {
+    return { n: bytesOf(key.n), e: bytesOf(key.e) };
 }
-/** RSASSA-PKCS1-v1_5 verification (RFC 8017 §8.2.2); publicKey is { n, e }. */
+
 export function verifyRsaPkcs1(publicKey, hash, message, signature) {
-    const prefix = digestInfoPrefixes[hash];
-    if (!prefix) return false;
-    const em = rsaOpen(publicKey, signature);
-    if (em === null) return false;
-    const k = em.length,
-        t = concatBytes(hexBytes(prefix), digest(hash, message));
-    if (k < t.length + 11) return false;
-    const expected = new Uint8Array(k);
-    expected[1] = 1;
-    expected.fill(0xff, 2, k - t.length - 1);
-    expected.set(t, k - t.length);
-    return constantTimeEqual(em, expected);
+    if (hash !== "sha256" && hash !== "sha384" && hash !== "sha512")
+        return false;
+    return verifyPkcs1(
+        rsaPublicKey(publicKey),
+        hash,
+        digest(hash, message),
+        bytesOf(signature),
+    );
 }
-function mgf1(hash, seed, length) {
-    const out = new Uint8Array(length),
-        hashLen = hashLength(hash);
-    for (let counter = 0, at = 0; at < length; counter++, at += hashLen) {
-        const block = digest(
-            hash,
-            concatBytes(
-                seed,
-                new Uint8Array([
-                    counter >>> 24,
-                    counter >>> 16,
-                    counter >>> 8,
-                    counter,
-                ]),
-            ),
-        );
-        out.set(block.subarray(0, Math.min(hashLen, length - at)), at);
-    }
-    return out;
-}
-/** RSASSA-PSS verification with MGF1 over the same hash (RFC 8017 §8.1.2, §9.1.2). */
+
 export function verifyRsaPss(publicKey, hash, message, signature, saltLength) {
-    const hLen = hashLength(hash);
-    if (saltLength === undefined) saltLength = hLen;
-    const em0 = rsaOpen(publicKey, signature);
-    if (em0 === null) return false;
-    const emBits = bytesBitLength(stripZeros(bytesOf(publicKey.n))) - 1,
-        emLen = Math.ceil(emBits / 8);
-    if (emLen < hLen + saltLength + 2) return false;
-    if (em0.length > emLen && em0[0] !== 0) return false;
-    const em = em0.subarray(em0.length - emLen);
-    if (em[emLen - 1] !== 0xbc) return false;
-    const maskedDb = em.subarray(0, emLen - hLen - 1),
-        h = em.subarray(emLen - hLen - 1, emLen - 1);
-    const topMask = 0xff >> (8 * emLen - emBits);
-    if (maskedDb[0] & ~topMask & 0xff) return false;
-    const db = mgf1(hash, h, maskedDb.length);
-    for (let i = 0; i < db.length; i++) db[i] ^= maskedDb[i];
-    db[0] &= topMask;
-    const psLength = emLen - hLen - saltLength - 2;
-    for (let i = 0; i < psLength; i++) if (db[i] !== 0) return false;
-    if (db[psLength] !== 1) return false;
-    const salt = db.subarray(db.length - saltLength);
-    const mHash = digest(hash, message);
-    const hPrime = digest(hash, concatBytes(new Uint8Array(8), mHash, salt));
-    return constantTimeEqual(hPrime, h);
+    const length = hashLength(hash);
+    return verifyPss(
+        rsaPublicKey(publicKey),
+        (data) => digest(hash, data),
+        digest(hash, message),
+        bytesOf(signature),
+        saltLength === undefined ? length : saltLength,
+    );
 }
 
 /**
