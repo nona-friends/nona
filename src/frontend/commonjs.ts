@@ -1149,11 +1149,11 @@ export class NodeModuleHost implements ModuleHost {
         analysis.requires.forEach((specifier, index) => {
             const found = target(specifier, "require");
             if (!found) return;
-            // Use the already selected require target, not the package's import
-            // condition. A static namespace import would run it before the call.
-            if (found.kind === 1) {
+            // Use the selected require target. Both ESM and builtin namespace
+            // initializers must wait for the synchronous getter to be called.
+            if (found.kind !== 0) {
                 entries.push(
-                    `[${JSON.stringify(specifier)}, [${JSON.stringify(found.native)}, () => import(${JSON.stringify(found.path)}), 1]]`,
+                    `[${JSON.stringify(specifier)}, [${JSON.stringify(found.native)}, () => import(${JSON.stringify(found.path)}), ${found.kind}]]`,
                 );
                 return;
             }
@@ -1164,11 +1164,7 @@ export class NodeModuleHost implements ModuleHost {
                 return;
             }
             const local = `__nona_cjs_d${index}`;
-            imports.push(
-                found.kind === 0
-                    ? `import ${local} from ${JSON.stringify(found.path)};`
-                    : `import * as ${local} from ${JSON.stringify(found.path)};`,
-            );
+            imports.push(`import ${local} from ${JSON.stringify(found.path)};`);
             entries.push(
                 `[${JSON.stringify(specifier)}, [${JSON.stringify(found.native)}, () => ${local}, ${found.kind}]]`,
             );

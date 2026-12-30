@@ -2705,6 +2705,35 @@ console.log(req.resolve(id), req(id));
         ),
 );
 
+test("computed createRequire leaves builtins behind unused literal directory loads lazy", () =>
+    agree(
+        {
+            "main.mjs": `
+import { reads, restore } from './setup.mjs';
+import { createRequire } from 'node:module';
+const req = createRequire(import.meta.url);
+if (false) import('./pkg/index.js');
+if (false) req('./pkg/.');
+console.log(reads);
+restore();
+const pkg = './pkg/';
+const timers = req(pkg);
+console.log(typeof timers.setTimeout, timers === req('./pkg/.'), reads);
+`,
+            "setup.mjs": `
+export let reads = 0;
+const timer = globalThis.setTimeout;
+globalThis.__defineGetter__('setTimeout', () => { reads++; return timer; });
+export function restore() {
+    Object.defineProperty(globalThis, 'setTimeout', { value: timer, writable: true });
+}
+`,
+            "pkg.js": "module.exports = 42;",
+            "pkg/index.js": "module.exports = require('node:timers');",
+        },
+        "main.mjs",
+    ));
+
 test("factory discovery skips builtin initializers of unused CommonJS files", () =>
     agree(
         {
