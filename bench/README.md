@@ -1028,10 +1028,12 @@ at [ebf48eb0](https://github.com/nona-friends/nona/commit/ebf48eb02bfce3fb3a640b
 checked every response during load, after recording its latency. The
 [December 27 run](../PERFORMANCE.md#http-application-benchmarks-2026-12-27)
 at [32cd71f7](https://github.com/nona-friends/nona/commit/32cd71f750ca4b8bf22f3cb95569d09a5e6a42d3)
-checked only the first fresh and first reused HTTP 200 responses during each
-interval, plus preflight and postflight. The three protocols have different
-client costs. Avoid comparing their timings directly. A release candidate
-needs its own run on the exact candidate commit.
+checked response status and completion during load. After timing each
+interval, it validated the bodies of only the first fresh and first reused
+HTTP 200 responses. It also checked preflight and postflight responses.
+The three protocols have different client costs. Avoid comparing their
+timings directly. A release candidate needs its own run on the exact
+candidate commit.
 
 The [first hosted attempt](http/evidence/2026-12-20-hosted-failed/README.md)
 retains three Nona PostgreSQL startup failures. Keep failed attempts and
