@@ -772,8 +772,8 @@ var __nonaPromiseDrainJobs = (function () {
     var coroutineNext = coroutinePrototype.next,
         coroutineThrow = coroutinePrototype.throw,
         coroutineReturn = coroutinePrototype.return;
-    // Lazy module lookups run after user code can replace hasOwnProperty.call.
-    var hasOwn = FP.call.bind(Object.prototype.hasOwnProperty),
+    var hasOwn = Object.prototype.hasOwnProperty,
+        getOwnDescriptor = Object.getOwnPropertyDescriptor,
         getPrototypeOf = Object.getPrototypeOf;
     function noop() {}
     // PerformPromiseThen without a result capability.
@@ -1363,7 +1363,9 @@ var __nonaPromiseDrainJobs = (function () {
             error.code = "ERR_INVALID_ARG_TYPE";
             throw error;
         }
-        if (!hasOwn(builtinModules, id)) return undefined;
+        // The registry has a null prototype. Lazy lookups must not invoke
+        // a hasOwnProperty.call that user code can replace after startup.
+        if (!(id in builtinModules)) return undefined;
         var index = builtinModules[id],
             failure = linkError(index, objectCreate(null));
         if (failure !== undefined) throw new SyntaxError(failure);
@@ -1376,7 +1378,9 @@ var __nonaPromiseDrainJobs = (function () {
             return __nonaRegexpVm.processBuiltin();
         evaluateModule(index);
         var namespace = moduleTable[index].namespace;
-        return hasOwn(namespace, "default") ? namespace.default : namespace;
+        return getOwnDescriptor(namespace, "default")
+            ? namespace.default
+            : namespace;
     };
     // The module records part (module-records.js) registers modules and
     // implements import() over these.
@@ -1384,7 +1388,6 @@ var __nonaPromiseDrainJobs = (function () {
         table: moduleTable,
         paths: modulePaths,
         builtins: builtinModules,
-        hasOwn: hasOwn,
         evaluate: evaluateModule,
         instantiate: instantiateModule,
         linkError: linkError,
@@ -1477,7 +1480,7 @@ var __nonaPromiseDrainJobs = (function () {
         },
     );
     var generatorFunctionPrototype = getPrototypeOf(function* () {});
-    if (!hasOwn(generatorFunctionPrototype, "constructor"))
+    if (!hasOwn.call(generatorFunctionPrototype, "constructor"))
         dynamicConstructor(
             "GeneratorFunction",
             generatorFunctionPrototype,
@@ -1485,7 +1488,7 @@ var __nonaPromiseDrainJobs = (function () {
                 return function* () {};
             },
         );
-    if (!hasOwn(generatorFunctionPrototype, Symbol.toStringTag))
+    if (!hasOwn.call(generatorFunctionPrototype, Symbol.toStringTag))
         define(
             generatorFunctionPrototype,
             Symbol.toStringTag,

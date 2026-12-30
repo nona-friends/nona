@@ -102,9 +102,14 @@ test("direct calls mark callees without this and exact arity", () => {
     const ir = compileToIR(
         "function f(a,b){return a+b}function t(){return this}const g=()=>this;const h=x=>x;f(1,2);f(1);t();g();h(1);",
     );
-    const invokes = ir.functions
-        .flatMap((fn) => fn.blocks.flatMap((block) => block.operations))
+    // The arrow returns the script's global receiver. Linked providers
+    // can have their own direct calls, separate from the five call sites.
+    const main = ir.functions.find((fn) => fn.id === "js.main");
+    assert.ok(main);
+    const invokes = main.blocks
+        .flatMap((block) => block.operations)
         .filter((op) => op.kind === "invoke");
+    assert.equal(invokes.length, 5);
     const byTarget = (target: string) =>
         invokes.filter((op) => op.kind === "invoke" && op.direct === target);
     const f = byTarget("js.fn.0");
@@ -121,10 +126,10 @@ test("direct calls mark callees without this and exact arity", () => {
         ir.functions.find((fn) => fn.id === "js.fn.0")!.directEntry,
         "f has a direct entry",
     );
-    // The arrow that reads its lexical this is not direct.
-    assert.equal(
-        invokes.filter((op) => op.kind === "invoke" && op.direct).length,
-        4,
+    // Only the arrow that reads its lexical this is indirect.
+    assert.deepEqual(
+        invokes.flatMap((op) => (op.direct ? [op.direct] : [])).sort(),
+        ["js.fn.0", "js.fn.0", "js.fn.1", "js.fn.3"],
     );
 });
 

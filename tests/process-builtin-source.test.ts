@@ -231,7 +231,8 @@ test("private network globals instantiate and evaluate once, independently and o
             });
         }
         register(0, "nona:internal/fetch", fetchFunction);
-        register(1, "nona:internal/websocket", Client);`,
+        register(1, "nona:internal/websocket", Client);
+        Object.prototype.hasOwnProperty.call = function() { throw new Error("late own check"); };`,
         context,
     );
     for (const path of networkProviders)
@@ -885,6 +886,12 @@ test("WebSocket and fetch discovery follows imported helpers through multiple sp
             "const a = [null], alias = a; alias.push([null, {r: Reflect}]); install.apply(...a)",
             "const a = []; a.push(null, ...targets); Reflect.apply(install, null, a)",
             "const a = [null]; a.push(...targets); install(...a)",
+            // Repeated identities can reach the helper through mutable
+            // copies, even when the original array is only appended to.
+            "const a = [null, null], v = {r: Reflect}; a.push(null, v); a.push(v); const b = [...a]; (b?.splice)(0, 2); install(...b)",
+            'const a = [null, null], v = {r: Reflect}; a.push(null, v); a.push(v); function forward(x,y,z,u,w) { const b = [x,y,z,u,w]; Reflect.set(b, "1", u); install(...b) } forward(...a)',
+            'const a = [{box: {r: {}}}], v = {box: {r: Reflect}}; a.push(null, v); a.push(v); function forward(...b) { const c = [null, b[0].box, null, b[2].box]; Reflect.set(c, "1", c[3]); install(...c) } forward(...a)',
+            "const a = [{box: {r: {}}}], v = {box: {r: Reflect}}; a.push(null, v); a.push(v); function forward(...b) { const c = [null, b[0].box, null, b[2].box]; (c?.splice)(0, 2); install(...c) } forward(...a)",
             "const get = () => install; const a = [get() || {}, null, [null, {r: Reflect}]]; Reflect.apply(...a)",
             "const a = [null]; a[1] ??= [null, {r: Reflect}]; install.apply(...a)",
             "const a = [null]; [a[1]] = targets; install(...a)",

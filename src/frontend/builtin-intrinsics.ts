@@ -235,9 +235,13 @@ export function invalidateWrites(
             if (target.kind === "ObjectPattern") {
                 for (const { value } of target.properties)
                     invalidateTarget(value.id);
-            } else
+            } else if (target.kind === "ArrayPattern") {
                 for (const element of target.elements)
                     if (element) invalidateTarget(element.id);
+            } else {
+                // Annex B call targets throw before writing a binding.
+                return;
+            }
             if (target.rest) invalidateTarget(target.rest);
         }
     };
