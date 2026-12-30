@@ -221,11 +221,10 @@ matrix concurrently on separate GitHub-hosted Ubuntu x64 and Windows x64 runners
 Node 26.9.0. Each host retains 30 fresh-process runs and 12 builds per cache
 condition for each revision and case. Both sample counts balance which revision
 runs first. Measurements on each host remain serial. The comparison checks the
-timing summaries against the recorded sample pairs. A regression fails the
-comparison when the median slowdown exceeds 10%, the timing IQRs are separated,
-and at least 75% of adjacent pairs exceed 10%. The report lists
-shifts that meet the first two criteria with weaker paired evidence. The same
-criteria apply to the Node controls.
+timing summaries against the recorded sample pairs. A median slowdown over 10%
+fails the comparison when the candidate's Q1 exceeds the baseline's Q3. This
+applies to builds, runs, Node controls and identical Nona executables. The
+report includes pair counts for diagnosis only.
 Linux additionally collects traces using the current reader and trace
 runner for both compilers, leaving baseline compiler sources unchanged. Timing
 comparison runs before tracing, and both diagnostic passes run independently even
@@ -601,8 +600,9 @@ disk writes and inventory. Compiler startup and cold prelude cost are excluded.
 The [report](json-templates-report.mjs) validates inputs, outputs, allocation
 markers, layout agreement and sample counts. The 90-day artifact includes
 environment, revisions, sources, hashes, raw samples and `summary.json`.
-Accepted and rejected sites count marked invokes after inlining, excluding
-unmarked syntax. The old compiler lacks candidate counts. Extra code bytes
+Accepted and rejected sites count marked IR invokes after inlining, excluding
+unmarked syntax. Admission budgets possible register and generic loop copies
+separately. The old compiler lacks candidate counts. Extra code bytes
 per site are the change in summed IR function text versus head generic,
 divided by accepted sites, including cold paths and frame changes. Helper
 text is separate. Template bytes include tables and distinct referenced

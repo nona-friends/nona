@@ -98,25 +98,19 @@ export function compareReceipts(before, after) {
     const plan = [...measurementPlan({ runs, builds, paired: true })];
     const rows = [],
         sizes = [],
-        regressions = [],
-        unconfirmed = [];
+        regressions = [];
     const record = (row, [baseline, candidate]) => {
         checkTimingSummary(baseline, row.before, `${row.id}/${row.metric}`);
         checkTimingSummary(candidate, row.after, `${row.id}/${row.metric}`);
         rows.push(row);
-        if (row.after.q1 <= row.before.q3 || !(row.percent > regressionPercent))
-            return;
-        // Marginal quartiles discard the runner's adjacent pairing. Require the
-        // slowdown in at least three quarters of the actual pairs as well.
-        const slowerPairs = candidate.filter(
-            (value, index) =>
-                value > baseline[index] * (1 + regressionPercent / 100),
-        ).length;
-        const finding = { ...row, slowerPairs, pairs: baseline.length };
-        (4 * slowerPairs >= 3 * baseline.length
-            ? regressions
-            : unconfirmed
-        ).push(finding);
+        if (row.after.q1 > row.before.q3 && row.percent > regressionPercent) {
+            // Pair counts are diagnostic for every metric, including controls.
+            const slowerPairs = candidate.filter(
+                (value, index) =>
+                    value > baseline[index] * (1 + regressionPercent / 100),
+            ).length;
+            regressions.push({ ...row, slowerPairs, pairs: baseline.length });
+        }
     };
     for (const left of before.summary.cases) {
         const right = after.summary.cases.find((c) => c.id === left.id);
@@ -244,7 +238,6 @@ export function compareReceipts(before, after) {
         rows,
         sizes,
         regressions,
-        unconfirmed,
     };
 }
 
@@ -301,14 +294,13 @@ if (
                     `${r.before.text.bytes} / ${r.after.text.bytes}`,
                 ]),
             ),
-            `Regressions exceeding 10% with separated IQRs and at least 75% of adjacent pairs exceeding 10%: ${report.regressions.map((r) => `${r.id}/${r.metric} (${r.slowerPairs}/${r.pairs} pairs)`).join(", ") || "none"}.`,
-            `Shifts exceeding 10% with separated IQRs and weaker paired evidence: ${report.unconfirmed.map((r) => `${r.id}/${r.metric} (${r.slowerPairs}/${r.pairs} pairs)`).join(", ") || "none"}.`,
-            `Confirmed Nona regressions with identical executable SHA-256: ${
+            `Regressions exceeding 10% with separated IQRs: ${report.regressions.map((r) => `${r.id}/${r.metric} (${r.slowerPairs}/${r.pairs} pairs over 10%)`).join(", ") || "none"}.`,
+            `Flagged Nona timings with identical executable SHA-256: ${
                 report.regressions
                     .filter((r) => r.identicalImage)
                     .map((r) => `${r.id}/${r.metric}`)
                     .join(", ") || "none"
-            }.`,
+            }. These controls still fail the regression gate.`,
             "The sequential pair shares a hosted runner; OS caches, thermal state and frequency remain uncontrolled. Raw receipts include every sample, environment, source hash and command. QEMU traces are separate diagnostics, never timings.",
         ].join("\n\n") + "\n";
     writeFileSync(resolve(out, "comparison.md"), markdown);
@@ -322,7 +314,7 @@ if (
             );
         for (const { id, metric, slowerPairs, pairs } of report.regressions)
             console.error(
-                `${id}/${metric}: regression in ${slowerPairs}/${pairs} adjacent pairs`,
+                `${id}/${metric}: median regression over 10% with separated IQRs (${slowerPairs}/${pairs} pairs over 10%)`,
             );
         process.exitCode = 1;
     }

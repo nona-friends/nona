@@ -9,11 +9,7 @@ import { measurementPlan } from "./measurement-plan.mjs";
 import { summarize } from "../lib/stats.mjs";
 
 test("paired report requires complete comparable hosted inputs and demonstrated method wins", () => {
-    const receipt = (
-        revision,
-        value,
-        warmBuild = [100, 100, 100, 100, 100],
-    ) => {
+    const receipt = (revision, value, wallMs = [100, 100, 100, 100, 100]) => {
         const protocol = { smoke: false, runs: 10, builds: 5 };
         const plan = [...measurementPlan({ ...protocol, paired: true })].filter(
             (entry) => entry.revision === revision,
@@ -49,15 +45,17 @@ test("paired report requires complete comparable hosted inputs and demonstrated 
                               ? ["mono5M", "poly5M", "new1M"]
                               : ["elapsedMs"];
                     for (const { sample } of plan) {
-                        const warm = sample.cache === "warm";
                         samples.push({
                             case: id,
                             ...sample,
                             rc: 0,
                             timedOut: false,
-                            wall: warm
-                                ? (warmBuild[sample.sample - 1] ?? 100) / 1000
-                                : 0.1,
+                            wall:
+                                sample.cache === "disabled" || sample.warmup
+                                    ? 0.1
+                                    : wallMs[
+                                          (sample.sample - 1) % wallMs.length
+                                      ] / 1000,
                             ...(sample.kind === "run" && {
                                 metrics: Object.fromEntries(
                                     phases.map((phase) => [
@@ -86,12 +84,15 @@ test("paired report requires complete comparable hosted inputs and demonstrated 
                         summary: Object.fromEntries(
                             ["node", "nona"].map((rt) => [
                                 rt,
-                                Object.fromEntries(
-                                    phases.map((p) => [
-                                        p,
-                                        stats(rt, (s) => s.metrics[p]),
-                                    ]),
-                                ),
+                                {
+                                    wallMs: stats(rt, (s) => s.wall * 1000),
+                                    ...Object.fromEntries(
+                                        phases.map((p) => [
+                                            p,
+                                            stats(rt, (s) => s.metrics[p]),
+                                        ]),
+                                    ),
+                                },
                             ]),
                         ),
                         compileMs: {
@@ -109,6 +110,8 @@ test("paired report requires complete comparable hosted inputs and demonstrated 
     };
     const before = receipt(0, 20),
         after = receipt(1, 10, [109, 109, 111, 111, 111]);
+    for (const r of [before, after])
+        r.summary.cases[0].executable.sha256 = "a".repeat(64);
     const report = compareReceipts(before, after);
     assert.equal(report.demonstrated, true);
     assert.ok(
@@ -117,17 +120,14 @@ test("paired report requires complete comparable hosted inputs and demonstrated 
         ),
     );
     assert.equal(compareReceipts(before, receipt(1, 20)).demonstrated, false);
-    assert.equal(report.regressions.length, 0);
-    const unconfirmed = report.unconfirmed.find(
-        (r) => r.metric === "compile/warm",
-    );
-    assert.equal(unconfirmed.slowerPairs, 3);
-    assert.equal(unconfirmed.pairs, 5);
-    const control = receipt(1, 30, [109, 111, 111, 111, 111]);
-    const initial = structuredClone(before);
-    for (const r of [initial, control])
-        r.summary.cases[0].executable.sha256 = "a".repeat(64);
-    const flagged = compareReceipts(initial, control).regressions;
+    // The median is 11% slower with disjoint IQRs. Only 3/5 build pairs
+    // and 6/10 runtime pairs individually exceed 10%.
+    const flagged = report.regressions;
+    for (const metric of ["compile/warm", "node/wallMs", "nona/wallMs"])
+        assert.equal(
+            flagged.filter((r) => r.metric === metric).length,
+            before.summary.cases.length,
+        );
     assert.ok(flagged.some((r) => r.identicalImage));
     assert.ok(
         flagged.every((r) => !r.identicalImage || r.metric.startsWith("nona/")),
@@ -135,8 +135,14 @@ test("paired report requires complete comparable hosted inputs and demonstrated 
     assert.ok(flagged.some((r) => r.identicalImage === false));
     assert.equal(
         flagged.find((r) => r.metric === "compile/warm").slowerPairs,
-        4,
+        3,
     );
+    // Neither a smaller slowdown nor touching IQRs is enough.
+    for (const times of [[109], [100, 100, 111, 111, 111]])
+        assert.equal(
+            compareReceipts(before, receipt(1, 10, times)).regressions.length,
+            0,
+        );
     const bad = structuredClone(after);
     bad.summary.cases[0].sourceSha256 = "different";
     assert.throws(() => compareReceipts(before, bad), /different inputs/);

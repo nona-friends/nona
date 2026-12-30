@@ -274,19 +274,28 @@ Only an admitted site's single-definition temporary, used solely as that
 argument, may move into `invoke.jsonMaterialize`. Locals, parameters, aliases,
 captures, other reads (including terminators), handlers, exceptional edges,
 mapped arguments, generators and suspension prevent this move. A miss then
-builds one ordinary object from saved values. Representation analysis is
-refreshed after fusion. See [rooting](runtime-memory.md#json-output-ownership-and-reservation)
+builds one ordinary object from saved values. The [code generator](../src/backend/x64/codegen.ts)
+uses disjoint cache keys for UTF-16 records and tagged constants, including
+when it seeds the pool with runtime strings. Literal sites therefore retain
+the original property names even for keys such as `"\u0000constant:number:0"`.
+Representation analysis is refreshed after fusion. See [rooting](runtime-memory.md#json-output-ownership-and-reservation)
 and the [IR and Node regressions](../tests/json-templates.test.ts).
 
 Admission takes whole layout groups in first-seen order, skipping groups
-that do not fit. Charge the module 256 instruction units and 2,048 bytes
-once, then each site with `k` keys `40 + 6k` units and `192 + 36k` bytes.
-Both modes budget for packing, including cloned sites. The table costs eight
-bytes for termination plus eight per pointer and an eight-byte length with
-each escaped fragment's UTF-16 payload rounded up to eight bytes. Charge
-these records once per layout, ignoring cross-layout pooling. Allow 512 data
-bytes per site amortized within the group and 4,096 units and 32 KiB total
-per module. These are [x64 estimates](../bench/README.md#json-literal-templates-737),
+that do not fit. The shared helper costs 256 instruction units and 2,048
+bytes once per module. Each copy of a site with `k` keys costs `40 + 6k`
+units and `192 + 36k` bytes, including packing in both modes. For loops with
+an induction bound check, admission counts both register and generic copies
+even if the [backend](../src/backend/x64/register-loops.ts) declines the
+loop. Register-loop plans never overlap, so nested loops add at most one
+extra copy per IR site.
+
+The table costs eight bytes for termination plus eight per pointer and an
+eight-byte length with each escaped fragment's UTF-16 payload rounded up to
+eight bytes. Charge these records once per layout, ignoring cross-layout
+pooling. Allow 512 data bytes per IR site amortized within the group and
+4,096 units and 32 KiB total per module. These are
+[x64 estimates](../bench/README.md#json-literal-templates-737),
 not limits on linked image growth, ARM64 instruction counts or runtime work.
 
 ### Guarded record scalar replacement (#717)

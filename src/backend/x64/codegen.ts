@@ -283,6 +283,9 @@ function generateImage(
             })),
         }));
     const realmCodeTables = new Set<string>();
+    // Tag both namespaces in the cached pool. Every UTF-16 sequence,
+    // including a leading NUL, is legal string data.
+    const stringKey = (text: string) => "string:" + text;
     let fragments: NamedFragment[],
         functions: UnwindFunction[],
         imports: NativeProgram["imports"],
@@ -316,12 +319,11 @@ function generateImage(
         literals = new Map();
         // Program literals equal to a runtime string record use that record:
         // property keys then match by identity (`x.length`, global names).
-        for (const fragment of runtime.fragments)
-            if (
-                fragment.stringText !== undefined &&
-                !literals.has(fragment.stringText)
-            )
-                literals.set(fragment.stringText, fragment.name);
+        for (const fragment of runtime.fragments) {
+            if (fragment.stringText === undefined) continue;
+            const key = stringKey(fragment.stringText);
+            if (!literals.has(key)) literals.set(key, fragment.name);
+        }
         if (hasPrelude)
             fragments
                 .find((f) => f.name === "rt.regexpVmCell")!
@@ -334,18 +336,12 @@ function generateImage(
     }
     const runtime = { imports };
     // A constant Value in .rdata: {tag, payload}, one per distinct constant.
-    // Recorded in the literal table (under a key no string literal has), which
-    // a cached base image carries, so programs reuse the base's constants.
     const constantValue = (v: unknown): string => {
         const key =
-            "\u0000constant:" +
+            "constant:" +
             typeof v +
             ":" +
-            (typeof v === "number"
-                ? Object.is(v, -0)
-                    ? "-0"
-                    : String(v)
-                : String(v));
+            (Object.is(v, -0) ? "-0" : String(v));
         const existing = literals.get(key);
         if (existing) return existing;
         const tag =
@@ -386,7 +382,8 @@ function generateImage(
         return name;
     };
     const literal = (value: string): string => {
-        const existing = literals.get(value);
+        const key = stringKey(value);
+        const existing = literals.get(key);
         if (existing) return existing;
         const name = "literal." + literals.size,
             bytes = new Uint8Array(8 + value.length * 2),
@@ -394,7 +391,7 @@ function generateImage(
         v.setBigUint64(0, BigInt(value.length), true);
         for (let i = 0; i < value.length; i++)
             v.setUint16(8 + 2 * i, value.charCodeAt(i), true);
-        literals.set(value, name);
+        literals.set(key, name);
         fragments.push({
             name,
             section: ".rdata",

@@ -11,6 +11,21 @@ import { annotateRepresentations } from "./representations.js";
 
 type Invoke = Extract<Operation, { kind: "invoke" }>;
 
+/** Register-loop plans are disjoint. Only a bound check can add a generic
+ * copy, so charge at most one extra copy even for nested loop candidates.
+ * Pipeline fusion can discard the facts that literal elision will recompute.
+ * Elision preserves the CFG and induction definitions in each block. */
+function possiblyDuplicatedBlocks(fn: FunctionIR): Set<number> {
+    const blocks = new Set<number>();
+    if (fn.blocks.length === 1) return blocks;
+    const loops =
+        fn.representations ?? annotateRepresentations(fn).representations;
+    for (const loop of loops ?? [])
+        if (loop.induction.some((iv) => iv.entryCheck))
+            for (const id of loop.blocks) blocks.add(id);
+    return blocks;
+}
+
 /**
  * Run after inlining and loop versioning so cloned sites pay their own guard
  * cost. Only annotate a fresh literal consumed immediately by the original
@@ -28,10 +43,14 @@ export function specializeJson(
         mode !== "elided-template"
     )
         throw new Error("Invalid JSON specialization mode");
-    const layouts = new Map<string, { keys: string[]; calls: Invoke[] }>();
+    const layouts = new Map<
+        string,
+        { keys: string[]; calls: Invoke[]; copies: number }
+    >();
     let candidates = 0;
-    for (const fn of module.functions)
-        for (const { operations } of fn.blocks)
+    for (const fn of module.functions) {
+        let duplicated: Set<number> | undefined;
+        for (const { id: block, operations } of fn.blocks)
             for (const [i, op] of operations.entries()) {
                 if (op.kind !== "invoke" || op.intrinsic !== "jsonStringify")
                     continue;
@@ -62,20 +81,26 @@ export function specializeJson(
                 // a key cannot turn it into two different layout entries.
                 let id = "utf16";
                 for (const key of literal.keys) id += key.length + ":" + key;
-                const group = layouts.get(id);
-                if (group) group.calls.push(op);
-                else layouts.set(id, { keys: literal.keys, calls: [op] });
+                duplicated ??= possiblyDuplicatedBlocks(fn);
+                let group = layouts.get(id);
+                if (!group) {
+                    group = { keys: literal.keys, calls: [], copies: 0 };
+                    layouts.set(id, group);
+                }
+                group.calls.push(op);
+                group.copies += duplicated.has(block) ? 2 : 1;
             }
+    }
     if (!candidates) return module;
 
     // Charge the shared helper once, the two identity guards and dispatch
-    // per call, and a terminated pointer table plus aligned string records
+    // per emitted copy, and a terminated pointer table plus aligned string records
     // per layout. Ignore cross-layout string pooling for a conservative cost.
     const templates: JsonTemplateIR[] = [];
     let sites = 0,
         estimatedInstructions = 0,
         estimatedBytes = 0;
-    for (const { keys, calls } of layouts.values()) {
+    for (const { keys, calls, copies } of layouts.values()) {
         const fragments = keys.map((key) => JSON.stringify(key) + ":");
         const dataBytes =
             8 +
@@ -84,11 +109,9 @@ export function specializeJson(
         // select identical sites. Allow for four x64 moves per packed Value
         // plus frame/stack displacement growth in the #737 width probes.
         const instructions =
-            (sites ? 0 : 256) + (40 + 6 * keys.length) * calls.length;
+            (sites ? 0 : 256) + (40 + 6 * keys.length) * copies;
         const bytes =
-            (sites ? 0 : 2048) +
-            (192 + 36 * keys.length) * calls.length +
-            dataBytes;
+            (sites ? 0 : 2048) + (192 + 36 * keys.length) * copies + dataBytes;
         if (
             dataBytes > 512 * calls.length ||
             estimatedInstructions + instructions > 4096 ||

@@ -100,6 +100,47 @@ JSON.stringify({x:5,"a\"\n\\\ud800":6});
     );
 });
 
+test("tagged constant names survive JSON template hits and materialization byte for byte", () => {
+    const source = String.raw`
+function f(v) {
+    return JSON.stringify({
+        "\u0000constant:number:0":0, "😀\u0000x":"😀",
+        "constant:number:0":2, "\u0000constant:number:0":v
+    });
+}
+console.log(f(1));
+console.log(f({toJSON(key){console.log(JSON.stringify(key));return 1}}));
+`;
+    const expected = Buffer.from(runOracle(source).stdout);
+    for (const mode of ["elided-template", "retained-template", "generic"]) {
+        const result = withMode(mode, () =>
+            compile(source, {
+                fileName: "/app.js",
+                target: hostTarget,
+                gcStress: true,
+                callStats: true,
+            }),
+        );
+        assert.ok(
+            result.ok,
+            result.ok ? "" : JSON.stringify(result.diagnostics),
+        );
+        const run = runNative(result.image);
+        const report = run.stderr.toString();
+        assert.equal(run.status, 0, report);
+        assert.deepEqual(run.stdout, expected, mode);
+        if (mode !== "generic") {
+            assert.match(report, /^\s*1  event\.jsonTemplate\.hit\r?$/m);
+            assert.match(report, /^\s*1  event\.jsonTemplate\.fallback\r?$/m);
+        }
+        if (mode === "elided-template")
+            assert.match(
+                report,
+                /^\s*1  event\.jsonTemplate\.materialize\r?$/m,
+            );
+    }
+});
+
 test("elided templates keep the original literal only as a rooted cold definition", () => {
     const source =
         "function stringify(x,y,z){return JSON.stringify({x:0,y,z,x})}";
@@ -290,6 +331,54 @@ test("template admission charges packing, pooled data and whole layout groups", 
         assert.equal(result.candidates, 43);
         assert.equal(result.sites, 42);
         assert.equal(result.estimatedBytes, 2048 + 41 * 740 + 228 + 32);
+    }
+});
+
+test("template admission budgets both emitted copies of entry-checked loops", () => {
+    const loops = (count: number, fields: (i: number) => string) =>
+        Array.from(
+            { length: count },
+            (_, i) =>
+                `function f${i}(n){for(let i=0;i<n;i++) JSON.stringify({${fields(i)}})}`,
+        ).join("\n");
+    const wide = () => [..."abcdefghijklmnop"].map((k) => k + ":i").join(",");
+    for (const jsonMode of ["retained-template", "elided-template"] as const) {
+        const emit = (source: string) => {
+            const ir = compileToIR(source, undefined, undefined, hostTarget, {
+                jsonMode,
+            });
+            const { fragments } = generate({ ...ir, runtimePrelude: false });
+            const calls = fragments.reduce(
+                (n, f) =>
+                    n +
+                    f.fixups.filter(
+                        (fixup) => fixup.target === "rt.jsonTemplate",
+                    ).length,
+                0,
+            );
+            return { ...ir.jsonSpecialization!, calls };
+        };
+        // Pipeline fusion clears loop facts. Elision rebuilds them and can
+        // introduce the second copy. The call outside the loop stays single.
+        const mixed = emit(`
+            function f(n,a) {
+                JSON.stringify({i:0});
+                for(let i=0;i<n;i++) JSON.stringify({i});
+                return a.map(x=>x*2).filter(x=>x%3===0).reduce((s,x)=>s+x,0);
+            }`);
+        assert.equal(mixed.estimatedInstructions, 256 + 3 * 46);
+        if (jsonMode === "elided-template") assert.equal(mixed.calls, 3);
+        const fit = emit(loops(14, wide));
+        assert.equal(fit.sites, 14);
+        assert.equal(fit.calls, 28);
+        assert.equal(fit.estimatedInstructions, 256 + 28 * 136);
+        assert.equal(fit.estimatedBytes, 2048 + 28 * 768 + 392);
+        // One layout with 56 copies would cost 7,872 units. Reject it whole.
+        assert.equal(emit(loops(28, wide)).calls, 0);
+        // Distinct 512-byte layouts exhaust bytes before instruction units.
+        const big = emit(loops(32, (i) => ("x" + i).padEnd(241, "x") + ":i"));
+        assert.equal(big.calls, 62);
+        assert.equal(big.estimatedBytes, 2048 + 31 * (512 + 2 * 228));
     }
 });
 
