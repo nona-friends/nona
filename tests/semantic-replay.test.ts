@@ -740,14 +740,6 @@ test("recorder retains raw child failures and script global scope", () => {
     );
     assert.equal(missing.error.code, "ENOENT");
     assert.equal(missing.status, null);
-    const timeout = reporter.recordProcess(
-        process.execPath,
-        ["-e", 'process.stderr.write("before\\n");setInterval(()=>{},1000);'],
-        process.cwd(),
-        250,
-    );
-    assert.equal(timeout.error.code, "ETIMEDOUT");
-    assert.equal(timeout.stderr, "before\n");
     mkdirSync("work", { recursive: true });
     const directory = mkdtempSync(resolve("work/nona-replay-unit-"));
     try {
@@ -795,6 +787,29 @@ test("recorder retains raw child failures and script global scope", () => {
     } finally {
         rmSync(directory, { recursive: true, force: true });
     }
+});
+
+test("recorder retains exact stderr on child timeout", () => {
+    const timeout = reporter.recordProcess(
+        process.execPath,
+        [
+            "--input-type=commonjs",
+            "-e",
+            `const { writeSync } = require("node:fs");
+setTimeout(() => {
+    writeSync(2, "before\\n");
+    setInterval(() => {}, 1000);
+}, 500);`,
+        ],
+        process.cwd(),
+        3000,
+    );
+    assert.equal(timeout.error.code, "ETIMEDOUT");
+    assert.equal(timeout.stderr, "before\n");
+    assert.equal(
+        timeout.stderrBase64,
+        Buffer.from("before\n").toString("base64"),
+    );
 });
 
 test("inventory pins exact originals, every T01/T02 family and manifest sample", () => {
