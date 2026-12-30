@@ -65,6 +65,31 @@ that accounting remains zero and that collection and teardown tolerate the
 partially initialized wrapper. The record is counted and attached only after
 allocation succeeds; a failed allocation establishes no backing-store ownership.
 
+## KeyObject lifetime
+
+The [crypto factories](../src/lib/modules/crypto.js) associate each
+`KeyObject` with a record in a module-private `WeakMap`. The collector
+traces that record while its key is reachable. Secret bytes and asymmetric
+components use ordinary managed typed arrays. Import copies the selected
+range even for shared input. Export creates independent output that the
+caller can retain after the key dies.
+
+A private key and its derived public key can share public components.
+The public record must have no edge to the private record or to a buffer
+containing private bytes. In particular the [DER decoder](../src/lib/modules/crypto-key-der.js)
+copies public RSA magnitudes out of the input before the caller clears it.
+Dropping the private key therefore lets GC reclaim its private components
+while the public key remains usable. No key owns a native handle or needs
+a finalizer. Collection makes storage reusable without guaranteeing erasure
+or a reduction in process memory.
+
+The [lifetime tests](../tests/crypto-keys-lifetime.test.ts) add a test-only
+collection hook and read the backing-store count from the native heap
+snapshot. They check the live byte totals against the decoded key components,
+wait for the [WeakRef retention period](#weakref-и-keepduringjob) to end,
+and check recovery to the original count. Separate entropy probes check
+that a collection during an OS read cannot cause an extra close.
+
 ## Returning empty chunks to the operating system
 
 After marking a collection entered with at least 32 MiB of accounted managed
