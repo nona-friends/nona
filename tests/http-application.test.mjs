@@ -3,6 +3,7 @@ import { test } from "node:test";
 import { expected, routes } from "../bench/http/application-fixture.mjs";
 import {
     summarize,
+    validateApplicationReport,
     validateResponse,
 } from "../bench/http/application-metrics.mjs";
 
@@ -45,6 +46,105 @@ test("summary retains failed repeats and computes median and variability only fr
     assert.equal(result.failed, 1);
     assert.equal(result.successful, 2);
 });
+
+function applicationReport() {
+    const runtimes = ["nona", "node", "bun", "deno"];
+    const concurrency = [1, 16, 64];
+    const cells = [];
+    for (const runtime of runtimes)
+        for (const route of routes)
+            for (const level of concurrency)
+                cells.push({
+                    runtime,
+                    route,
+                    concurrency: level,
+                    status: "ok",
+                    errors: [],
+                    exit: { code: null, signal: "SIGTERM" },
+                    summary: { successful: 5, failed: 0 },
+                    samples: Array.from({ length: 6 }, (_, index) => ({
+                        phase: index === 0 ? "warmup" : "measure",
+                        ok: true,
+                        preflight: { error: null },
+                        postflight: { error: null },
+                        peakRssKiB: 1024,
+                        cpuPercent: 0,
+                        eventLoopMaxMs: 0,
+                    })),
+                });
+    return {
+        source: "measured",
+        status: "ok",
+        config: {
+            runtimes,
+            routes,
+            concurrency,
+            runs: 5,
+            seconds: 3,
+            warmup: 2,
+        },
+        versions: Object.fromEntries(runtimes.map((rt) => [rt, { status: 0 }])),
+        cells,
+    };
+}
+
+test("application evidence requires every matrix cell exactly once", () => {
+    const app = applicationReport();
+    assert.deepEqual(validateApplicationReport(app, "measured"), []);
+    app.cells[2].concurrency = 16;
+    const problems = validateApplicationReport(app, "measured").join("\n");
+    assert.match(problems, /nona\/static\/16/);
+    assert.match(problems, /nona\/static\/64/);
+    app.cells[2].concurrency = 64;
+    app.cells.pop();
+    assert.match(
+        validateApplicationReport(app, "measured").join("\n"),
+        /deno\/postgres\/64/,
+    );
+});
+
+test("application evidence checks individual samples even with successful summaries", () => {
+    const app = applicationReport();
+    const { samples } = app.cells[0];
+    for (const [index, invalid] of [
+        [0, { phase: "measure" }],
+        [1, { ok: false }],
+        [2, { preflight: { error: "wrong body" } }],
+        [5, { postflight: { error: "wrong body" } }],
+        [0, { peakRssKiB: 0 }],
+        [3, { cpuPercent: null }],
+        [4, { eventLoopMaxMs: -1 }],
+    ]) {
+        const valid = samples[index];
+        samples[index] = { ...valid, ...invalid };
+        assert.match(
+            validateApplicationReport(app, "measured").join("\n"),
+            /nona\/static\/1\b/,
+            JSON.stringify(invalid),
+        );
+        samples[index] = valid;
+    }
+    samples.pop();
+    assert.match(
+        validateApplicationReport(app, "measured").join("\n"),
+        /nona\/static\/1\b/,
+    );
+});
+
+test("application evidence retains source, runtime and cell failure checks", () => {
+    const app = applicationReport();
+    app.versions.bun.status = 1;
+    app.cells[0].summary.failed = 1;
+    app.cells[1].errors.push("cleanup failed");
+    delete app.cells[2].exit;
+    const problems = validateApplicationReport(app, "other").join("\n");
+    assert.match(problems, /source/);
+    assert.match(problems, /bun/);
+    assert.match(problems, /nona\/static\/1\b/);
+    assert.match(problems, /nona\/static\/16/);
+    assert.match(problems, /nona\/static\/64/);
+});
+
 import { request, load } from "../bench/http/application-run.mjs";
 import http from "node:http";
 import net from "node:net";
@@ -109,14 +209,31 @@ test("keep-alive samples reject wrong response bytes on a reused socket", async 
 
 for (const [problem, type, body, reason] of [
     ["empty body", "application/json", "", /bytes/],
+    ["missing content type", undefined, '{"ok":true}', /content-type/],
     ["wrong media type", "text/plain", '{"ok":true}', /content-type/],
+    [
+        "conflicting content types",
+        ["application/json; charset=utf-8", "text/plain"],
+        '{"ok":true}',
+        /content-type/,
+    ],
+    [
+        "repeated content type",
+        ["application/json", "application/json"],
+        '{"ok":true}',
+        /content-type/,
+    ],
     ["same-length corruption", "application/json", '{"ok":null}', /bytes/],
 ]) {
     test(`late reused responses fail validation for ${problem}`, async (t) => {
         let requests = 0;
         const port = await loopback(t, (req, res) => {
             const valid = ++requests <= 2;
-            res.setHeader("Content-Type", valid ? "application/json" : type);
+            if (valid || type !== undefined)
+                res.setHeader(
+                    "Content-Type",
+                    valid ? "application/json" : type,
+                );
             res.end(valid ? '{"ok":true}' : body);
         });
         const sample = await load(port, "/probe", 1, 0.1, "static");
@@ -134,7 +251,7 @@ for (const [problem, type, body, reason] of [
         assert.equal(sample.traffic.reused.error, null);
         const failure = sample.traffic.invalidReused;
         assert.match(failure.error, reason);
-        assert.equal(failure.contentType, type);
+        assert.deepEqual(failure.contentType, type);
         assert.equal(failure.bytes, Buffer.byteLength(body));
         assert.equal(
             failure.actualBase64,

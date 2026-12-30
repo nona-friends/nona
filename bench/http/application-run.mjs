@@ -46,10 +46,13 @@ export function request(port, path, agent, timeoutMs = requestTimeoutMs) {
                     if (performance.now() >= expires) return expire();
                     clearTimeout(timer);
                     timer = null;
+                    // Node's res.headers discards later Content-Type fields.
+                    // Keep duplicates intact for mismatch diagnostics.
+                    const types = res.headersDistinct["content-type"];
                     resolveRequest({
                         status: res.statusCode,
                         reused: req.reusedSocket,
-                        type: res.headers["content-type"],
+                        type: types?.length === 1 ? types[0] : types,
                         body: Buffer.concat(chunks, bytes),
                     });
                 });
