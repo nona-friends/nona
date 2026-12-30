@@ -371,6 +371,45 @@ test("rotating either arm of a shared test preserves the two loop origins", () =
     }
 });
 
+test("a threaded self-loop and the remaining shared test keep distinct origins", () => {
+    const call = "f(3,1)";
+    for (const [inner, outerContinue] of [
+        ["while(n){if(--n)continue outer;n=m--;}", true],
+        ["while(n){if(--n)continue;n=m--;continue outer;}", false],
+        // Both latches bypass the first test. Only the assignment reaches
+        // the right operand, and the inner for header is already gone.
+        [
+            "for(;;){if(n||(n=m--)){if(--n)continue outer;n=0;}else break;}",
+            true,
+        ],
+    ] as const) {
+        const outer = "for(;;){" + inner + "break;}";
+        const source = "function f(n,m){outer:" + outer + "} " + call + ";";
+        const edges = profile(source).sites.filter(
+            (s) => s.kind === "backedge",
+        );
+        for (const owner of [0, 1]) {
+            const pair = edges
+                .filter((s) => s.owner === owner)
+                .sort((a, b) => a.start - b.start);
+            assert.deepEqual(pair.map(slice(source)), [outer, inner]);
+            assert.notEqual(pair[0]!.block, pair[1]!.block);
+            assert.equal(new Set(pair.map((s) => "to" in s && s.to)).size, 1);
+            // Only the inline copy enters at --n. Its truthy arm returns
+            // directly to --n, and the assignment still goes via a test.
+            assert.deepEqual(
+                pair.map((s) => "to" in s && s.block === s.to),
+                owner === 0 ? [outerContinue, !outerContinue] : [false, false],
+            );
+            for (const edge of pair)
+                assert.deepEqual(
+                    edge.inline.map((f) => [slice(source)(f), f.target]),
+                    owner === 0 ? [[call, 1]] : [],
+                );
+        }
+    }
+});
+
 test("two inline sites keep UTF-16 call spans, inner origins and a shared target", () => {
     const source =
         "/*🚀*/ function run(g){return g(1)} run(first); run(second);";

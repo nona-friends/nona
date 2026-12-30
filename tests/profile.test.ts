@@ -207,6 +207,34 @@ test("rotating a shared inline test counts the inner and outer latches separatel
     );
 });
 
+test("an inlined outer self-loop counts separately from the rotated inner test", (t) => {
+    const inner = "while(n){if(--n)continue outer;n=m--;}";
+    const outer = "for(;;){" + inner + "break;}";
+    const call = "f(3,1)";
+    const source = "function f(n,m){outer:" + outer + "} " + call + ";";
+    const rows = check(temporary(t), source, true)
+        .filter((r) => r.kind === "backedge")
+        .sort((a, b) => a.site.start - b.site.start);
+    const start = source.indexOf(call);
+    const inline = [{ script: 0, start, end: start + call.length, target: 1 }];
+    // --n takes the outer continue at 2 and 1. Only the first assignment
+    // (n = 1) passes the remaining while test and returns to --n.
+    assert.deepEqual(
+        rows.map(({ text, site, count }) => [
+            site.owner,
+            site.script,
+            text,
+            site.inline,
+            count,
+        ]),
+        [
+            [0, 0, outer, inline, 2],
+            [0, 0, inner, inline, 1],
+        ],
+    );
+    assert.notEqual(rows[0]!.site.id, rows[1]!.site.id);
+});
+
 test("both sides of a rotated inline disjunction count returns to the same loop", (t) => {
     const loop = "while(n||m){n>>=1;m>>=1}";
     const source = "function f(n,m){" + loop + "} f(7,8)";

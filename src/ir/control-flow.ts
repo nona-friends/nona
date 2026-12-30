@@ -4,6 +4,7 @@ import {
     type Constant,
     type FunctionIR,
     type ProfileOrigin,
+    type ProfileSpan,
     type Terminator,
 } from "./model.js";
 import { definitions } from "./copies.js";
@@ -85,40 +86,92 @@ function invertNegations(block: BlockIR): BlockIR {
     return t === block.terminator ? block : { ...block, terminator: t };
 }
 
-// Threading can give nested loops a shared test with different origins on
-// its incoming edges. Start at the rotated edge's destination and look for
-// the old latch on that path. Crossing the test would mix the loops again.
+// For one old header, record the final successors of edges threaded through
+// it. The header itself can disappear, leaving part of its test as a latch.
+type Bypasses = Map<number, Set<number>>;
+
+// Inlining clones each latch's origin independently.
+function sameOrigin(a: ProfileOrigin, b: ProfileOrigin): boolean {
+    const sameSpan = (x: ProfileSpan, y: ProfileSpan) =>
+        x.script === y.script && x.start === y.start && x.end === y.end;
+    return (
+        sameSpan(a, b) &&
+        a.inline.length === b.inline.length &&
+        a.inline.every((frame, i) => {
+            const other = b.inline[i]!;
+            return frame.target === other.target && sameSpan(frame, other);
+        })
+    );
+}
+
+// A rotated edge closes a path from `to` back to `from`. Cut the threaded
+// graph at each return to the old header, including bypasses. Only latches
+// reachable from `to` whose successor still feeds `from` can own this edge.
 function rotatedOrigin(
-    header: number,
+    header: BlockIR,
+    from: number,
     to: number,
     members: ReadonlySet<number>,
-    byId: ReadonlyMap<number, BlockIR>,
+    threaded: ReadonlyMap<number, BlockIR>,
+    bypasses: Bypasses,
 ): ProfileOrigin | undefined {
-    const marked = byId.get(header)!.profileLoop;
-    // Set iteration visits newly added successors once, even on cycles.
-    const work = new Set([to]);
-    for (const id of work) {
-        const t = byId.get(id)!.terminator;
+    const crosses = (id: number, target: number) =>
+        target === header.id || bypasses.get(id)?.has(target);
+    const feeds = new Set([from]);
+    // When a later part of the test closes the loop, trace back to the
+    // surviving header or to the edges that skipped directly into the test.
+    if (from !== header.id) {
+        const predecessors = new Map<number, number[]>();
+        for (const id of members) {
+            const block = threaded.get(id);
+            if (!block || id === from) continue;
+            for (const target of terminatorTargets(block.terminator)) {
+                if (target === to || !members.has(target)) continue;
+                if (crosses(id, target)) continue;
+                if (!predecessors.has(target)) predecessors.set(target, []);
+                predecessors.get(target)!.push(id);
+            }
+        }
+        for (const id of feeds)
+            for (const pred of predecessors.get(id) ?? []) feeds.add(pred);
+    }
+
+    let origin: ProfileOrigin | undefined;
+    const body = new Set([to]);
+    for (const id of body) {
+        if (id === from) continue;
+        const t = threaded.get(id)!.terminator;
         for (const target of terminatorTargets(t)) {
-            if (target === header) {
-                const origin = t.profileEdges?.get(header) ?? marked;
-                if (origin) return origin;
-            } else if (members.has(target)) work.add(target);
+            if (!members.has(target) || target === to) continue;
+            if (!crosses(id, target)) {
+                body.add(target);
+                continue;
+            }
+            if (!feeds.has(target)) continue;
+            const latch = t.profileEdges?.get(target) ?? header.profileLoop;
+            if (!latch) continue;
+            // A single physical edge cannot distinguish conflicting inputs.
+            // Keep the test's own marker instead of picking by traversal order.
+            if (origin && !sameOrigin(origin, latch)) return header.profileLoop;
+            origin = latch;
         }
     }
-    return marked;
+    return origin ?? header.profileLoop;
 }
 
 export function simplifyControlFlow(fn: FunctionIR): FunctionIR {
     let blocks = fn.blocks.map(invertNegations);
     const byId = new Map<number, BlockIR>();
-    let threadedHeaders: Set<number> | undefined;
+    let threadedHeaders: Map<number, Bypasses> | undefined;
     for (const block of blocks) {
         byId.set(block.id, block);
         const { profileEdges } = block.terminator;
-        if (profileEdges)
+        if (profileEdges) {
+            threadedHeaders ??= new Map();
             for (const target of profileEdges.keys())
-                (threadedHeaders ??= new Set()).add(target);
+                if (!threadedHeaders.has(target))
+                    threadedHeaders.set(target, new Map());
+        }
     }
     let edges: Map<number, ProfileOrigin> | undefined;
     let bypassed: Set<number> | undefined;
@@ -143,6 +196,7 @@ export function simplifyControlFlow(fn: FunctionIR): FunctionIR {
         // Carry previously identified latches. Crossing a header alone can
         // just skip a zero-trip inner loop on the way to an outer latch.
         let loop = from.terminator.profileEdges?.get(target);
+        let crossed: Bypasses[] | undefined;
         for (let steps = 0; steps < 16; steps++) {
             const next = byId.get(target);
             if (!next || next.operations.length || next === from) break;
@@ -166,12 +220,20 @@ export function simplifyControlFlow(fn: FunctionIR): FunctionIR {
                         blocks,
                     ]),
                 );
-                if (originalLoops.get(next.id)?.has(from.id))
+                if (originalLoops.get(next.id)?.has(from.id)) {
                     loop ??= next.profileLoop;
+                    const paths = threadedHeaders?.get(next.id);
+                    if (paths) (crossed ??= []).push(paths);
+                }
             }
             loop ??= t.profileEdges?.get(target);
         }
         if (loop) (edges ??= new Map()).set(target, loop);
+        if (crossed)
+            for (const paths of crossed) {
+                if (!paths.has(from.id)) paths.set(from.id, new Set());
+                paths.get(from.id)!.add(target);
+            }
         return target;
     };
     const retarget = (block: BlockIR): BlockIR => {
@@ -217,7 +279,11 @@ export function simplifyControlFlow(fn: FunctionIR): FunctionIR {
     if (bypassed && originalLoops) {
         const threaded = new Map(blocks.map((b) => [b.id, b]));
         const returns = backedges({ ...fn, blocks }, threaded);
+        // Resolve every origin against the same post-threading graph.
+        const updated = new Map<number, BlockIR>();
         for (const [header, members] of originalLoops) {
+            const paths = threadedHeaders?.get(header);
+            const original = byId.get(header)!;
             for (const id of members) {
                 const targets = returns.get(id);
                 if (!targets) continue;
@@ -230,23 +296,30 @@ export function simplifyControlFlow(fn: FunctionIR): FunctionIR {
                 if (!bypassed.has(header)) continue;
                 for (const to of targets) {
                     if (to === header || !members.has(to)) continue;
-                    const block = threaded.get(id)!;
+                    const block = updated.get(id) ?? threaded.get(id)!;
                     const t = block.terminator;
                     if (t.profileEdges?.has(to)) continue;
-                    const origin = threadedHeaders?.has(header)
-                        ? rotatedOrigin(header, to, members, byId)
-                        : byId.get(header)!.profileLoop;
+                    const origin = paths
+                        ? rotatedOrigin(
+                              original,
+                              id,
+                              to,
+                              members,
+                              threaded,
+                              paths,
+                          )
+                        : original.profileLoop;
                     if (!origin) continue;
                     const profileEdges = new Map(t.profileEdges);
                     profileEdges.set(to, origin);
-                    threaded.set(id, {
+                    updated.set(id, {
                         ...block,
                         terminator: { ...t, profileEdges },
                     });
                 }
             }
         }
-        blocks = [...threaded.values()];
+        if (updated.size) blocks = blocks.map((b) => updated.get(b.id) ?? b);
     }
     return mergeBlocks(blocks === fn.blocks ? fn : { ...fn, blocks });
 }
