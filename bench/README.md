@@ -1020,19 +1020,17 @@ The artifact is named `release-benchmark-<commit>-<attempt>` (90-day retention).
 Record its run URL and exact source commit when publishing results; do not
 substitute local smoke measurements for hosted evidence.
 
-The [December 30 comparison](../PERFORMANCE.md#http-application-benchmarks-2026-12-30)
-is the latest published evidence for all 156 combinations. At
-[ebf48eb0](https://github.com/nona-friends/nona/commit/ebf48eb02bfce3fb3a640badd21974c1ed6af23a)
-the client checked every response after recording its latency, so throughput
-still included validation. The [December 27 comparison](../PERFORMANCE.md#http-application-benchmarks-2026-12-27)
+The [deferred-validation run](../PERFORMANCE.md#http-application-benchmarks-after-deferred-validation-2026-12-30)
+at [a6fab215](https://github.com/nona-friends/nona/commit/a6fab2157983818eb37c1f8aae5f0c528a7e3457)
+covers all 156 combinations. The client checked the responses after timing
+and server sampling. The [earlier December 30 run](../PERFORMANCE.md#http-application-benchmarks-2026-12-30)
+at [ebf48eb0](https://github.com/nona-friends/nona/commit/ebf48eb02bfce3fb3a640badd21974c1ed6af23a)
+checked every response during load, after recording its latency. The
+[December 27 run](../PERFORMANCE.md#http-application-benchmarks-2026-12-27)
 at [32cd71f7](https://github.com/nona-friends/nona/commit/32cd71f750ca4b8bf22f3cb95569d09a5e6a42d3)
 checked only the first fresh and first reused HTTP 200 responses during each
-interval, plus preflight and postflight.
-
-The current driver validates every response after timing and server resource
-sampling. No measurements have been published for this protocol. The three
-protocols have different client costs and their timings are not directly
-comparable. The revised driver needs a fresh hosted run. A release candidate
+interval, plus preflight and postflight. The three protocols have different
+client costs. Avoid comparing their timings directly. A release candidate
 needs its own run on the exact candidate commit.
 
 The [first hosted attempt](http/evidence/2026-12-20-hosted-failed/README.md)
@@ -1135,10 +1133,12 @@ client destroys the request on timeout or if the body exceeds 256 KiB.
 During load, the client records latency from just before issuing the request
 through receipt and assembly of the complete body. It buffers completed
 responses, drains in-flight requests and records actual elapsed time. After
-sampling server CPU, peak RSS and timer drift, it checks **every** complete
-response for HTTP 200, a single `application/json` media type before any `;`
-parameters and byte-for-byte equality with the route's precomputed UTF-8
-payload. Validation still runs if requests or resource probes fail. Only valid
+sampling server CPU, peak RSS and timer drift, the client checks the status
+of every complete response. A status other than 200 fails the request
+without a body comparison. For HTTP 200, the client checks that the body
+matches the route's precomputed UTF-8 payload byte for byte and that the
+single media type before any `;` parameters is `application/json`.
+Validation still runs if requests or resource probes fail. Only valid
 responses count toward `responses`, `reusedResponses`, RPS and P50/P95/P99/P99.9.
 RPS uses the full elapsed interval including buffering and draining. Client
 memory pressure, saturation and coordinated omission can affect this closed-loop
@@ -1153,7 +1153,7 @@ remain charged. The client releases the response list after validation. These
 logical limits exclude object overhead, temporary buffers and allocator costs,
 so client RSS can be higher.
 
-For capacity planning, the December 30 maximum of 30,173.52 requests/s gives
+For capacity planning, the earlier `ebf48eb0` maximum of 30,173.52 requests/s gives
 about 91,000 requests in three seconds allowing for 64 more in flight. At
 28 bytes per `Content-Type: application/json` name and value that is about
 2.4 MiB. The largest payload (`promises`, 48,977 bytes) at its own maximum
