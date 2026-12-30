@@ -42,7 +42,21 @@ import {
     modulesWebsocketWire,
 } from "../lib/sources.generated.js";
 import { x509ModuleSource, x509StoreModuleSource } from "./x509-module.js";
-import { modulesDer, modulesX509Core } from "../lib/sources.generated.js";
+import {
+    modulesCryptoAes,
+    modulesCryptoField,
+    modulesCryptoJwk,
+    modulesCryptoKeyBytes,
+    modulesCryptoKeyCurves,
+    modulesCryptoKeyDer,
+    modulesCryptoKeyMaterial,
+    modulesCryptoKeyPbe,
+    modulesCryptoKeyPem,
+    modulesCryptoKeyRsa,
+    modulesDer,
+    modulesKeyObject,
+    modulesX509Core,
+} from "../lib/sources.generated.js";
 import {
     nodeCompatModules,
     cryptoModuleSource,
@@ -201,6 +215,17 @@ const sources = new Map<string, (target: Target) => string>([
     ["nona:internal/websocket", () => modulesWebsocket],
     ["nona:internal/websocket-wire", () => modulesWebsocketWire],
     ["nona:internal/tls-crypto", () => tlsCryptoModuleSource],
+    ["nona:internal/crypto-aes", () => modulesCryptoAes],
+    ["nona:internal/crypto-field", () => modulesCryptoField],
+    ["nona:internal/crypto-key-bytes", () => modulesCryptoKeyBytes],
+    ["nona:internal/crypto-key-curves", () => modulesCryptoKeyCurves],
+    ["nona:internal/crypto-key-der", () => modulesCryptoKeyDer],
+    ["nona:internal/crypto-key-material", () => modulesCryptoKeyMaterial],
+    ["nona:internal/crypto-key-pbe", () => modulesCryptoKeyPbe],
+    ["nona:internal/crypto-key-pem", () => modulesCryptoKeyPem],
+    ["nona:internal/crypto-key-rsa", () => modulesCryptoKeyRsa],
+    ["nona:internal/crypto-jwk", () => modulesCryptoJwk],
+    ["nona:internal/key-object", () => modulesKeyObject],
     ["nona:internal/der", () => modulesDer],
     ["nona:internal/x509-core", () => modulesX509Core],
     ["nona:internal/x509", () => x509ModuleSource],
@@ -311,11 +336,20 @@ export function withBuiltinModules(
             ),
         );
     return {
-        resolve: (specifier, referrer) =>
-            aliases.get(specifier)?.path ??
-            (sources.has(specifier)
-                ? specifier
-                : host.resolve(specifier, referrer)),
+        resolve: (specifier, referrer) => {
+            // Only built-ins may install the KeyObject brand and comparator.
+            if (
+                specifier === "nona:internal/key-object" &&
+                !sources.has(referrer)
+            )
+                return undefined;
+            return (
+                aliases.get(specifier)?.path ??
+                (sources.has(specifier)
+                    ? specifier
+                    : host.resolve(specifier, referrer))
+            );
+        },
         read: (path) =>
             aliases.get(path)?.source ??
             sources.get(path)?.(target) ??

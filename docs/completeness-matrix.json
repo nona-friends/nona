@@ -89,6 +89,83 @@
                 "visibility": "public",
                 "issue": 649,
                 "note": "Windows settings module added after this audit; not covered by its frozen Win32 capability row."
+            },
+            {
+                "specifier": "nona:internal/crypto-field",
+                "aliases": [],
+                "visibility": "internal",
+                "issue": 864,
+                "note": "Portable field arithmetic shared by TLS and asymmetric keys on native targets."
+            },
+            {
+                "specifier": "nona:internal/crypto-key-bytes",
+                "aliases": [],
+                "visibility": "internal",
+                "issue": 864,
+                "note": "Shared internal key-byte conversion and copying helpers for node:crypto on native targets."
+            },
+            {
+                "specifier": "nona:internal/crypto-key-curves",
+                "aliases": [],
+                "visibility": "internal",
+                "issue": 864,
+                "note": "Internal point validation and public derivation for P-256, P-384 and Ed25519 on native targets."
+            },
+            {
+                "specifier": "nona:internal/crypto-key-rsa",
+                "aliases": [],
+                "visibility": "internal",
+                "issue": 864,
+                "note": "Internal RSA parameter validation for two-prime keys on native targets."
+            },
+            {
+                "specifier": "nona:internal/crypto-jwk",
+                "aliases": [],
+                "visibility": "internal",
+                "issue": 864,
+                "note": "Internal asymmetric JWK import, export and comparison for node:crypto on native targets."
+            },
+            {
+                "specifier": "nona:internal/crypto-aes",
+                "aliases": [],
+                "visibility": "internal",
+                "issue": 864,
+                "note": "Shared AES block encryption for TLS-GCM and AES-CBC for encrypted PKCS#8 on native targets."
+            },
+            {
+                "specifier": "nona:internal/crypto-key-der",
+                "aliases": [],
+                "visibility": "internal",
+                "issue": 864,
+                "note": "Internal DER import and export for PKCS#1, unencrypted PKCS#8, SEC1 and SPKI keys on native targets."
+            },
+            {
+                "specifier": "nona:internal/crypto-key-material",
+                "aliases": [],
+                "visibility": "internal",
+                "issue": 864,
+                "note": "Internal RSA, EC and Ed25519 key validation, public derivation and generation on native targets."
+            },
+            {
+                "specifier": "nona:internal/crypto-key-pbe",
+                "aliases": [],
+                "visibility": "internal",
+                "issue": 864,
+                "note": "Internal encrypted PKCS#8 import and export using PBES2 with PBKDF2-HMAC-SHA256 and AES-CBC on native targets."
+            },
+            {
+                "specifier": "nona:internal/crypto-key-pem",
+                "aliases": [],
+                "visibility": "internal",
+                "issue": 864,
+                "note": "Internal PEM import and export for keys, including certificate public-key import, on native targets."
+            },
+            {
+                "specifier": "nona:internal/key-object",
+                "aliases": [],
+                "visibility": "internal",
+                "issue": 864,
+                "note": "KeyObject recognition and comparison hooks for node:util and node:assert on native targets, without loading node:crypto."
             }
         ],
         "claim": {

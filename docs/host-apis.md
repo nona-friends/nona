@@ -564,7 +564,8 @@ startup. Each is available as `node:<name>` and `<name>`.
   Maps, Sets, typed arrays, functions, classes, errors, dates, boxed values,
   getters and circular references are shown, but colors, `showHidden`,
   `sorted` are not
-  reproduced exactly. `node:util/types` is `util.types`.
+  reproduced exactly. `node:util/types` is `util.types`. Both expose
+  [`isKeyObject`](#key-lifetime-and-compatibility).
 - `node:url`: `URL`, `URLSearchParams`, `fileURLToPath`, `pathToFileURL`
   (Windows drive letters and UNC hosts on Windows), `urlToHttpOptions`,
   `domainToASCII`/`domainToUnicode` (ASCII only), and the legacy `parse`,
@@ -579,8 +580,15 @@ startup. Each is available as `node:<name>` and `<name>`.
   read the operating system's random source (`BCryptGenRandom` on Windows,
   `/dev/urandom` elsewhere). `createHash` (`md5`, `sha1`, `sha256`, `sha384`,
   `sha512`, with `update`, `digest` in any Buffer encoding and `copy`),
-  `createHmac`, `hash`, `getHashes` and `timingSafeEqual`. `hkdf` and
-  `hkdfSync` derive keys with HKDF (RFC 5869) and return an `ArrayBuffer`.
+  `createHmac`, `hash`, `getHashes` and `timingSafeEqual`. `hkdfSync` returns
+  the derived key as an `ArrayBuffer` (RFC 5869). `hkdf` delivers it to a callback.
+  [Secret keys](#secret-keys) work with HMAC and HKDF.
+  [Asymmetric keys](#asymmetric-keys) support [key pair generation](#key-pair-generation),
+  import and export in JSON Web
+  Key (JWK), PEM and DER formats, [encrypted PKCS#8](#private-key-encryption),
+  public key derivation and extraction from PEM certificates.
+  See [key lifetime and compatibility](#key-lifetime-and-compatibility)
+  for disposal, provider dependencies and target coverage.
   `X509Certificate` provides a focused subset of
   [Node's certificate inspection API](https://nodejs.org/api/crypto.html#class-x509certificate):
   construction from PEM strings or PEM/DER `Buffer`, `TypedArray` and `DataView`
@@ -609,7 +617,8 @@ startup. Each is available as `node:<name>` and `<name>`.
   Other `X509Certificate` methods are not provided. The
   [oracle regressions](../tests/crypto-x509.test.ts) cover this subset and
   compilation on targets without networking.
-  Ciphers, keys, signatures, other key derivation functions and `crypto.subtle` are not provided. The global
+  General-purpose cipher and PBKDF2 APIs, signatures and `crypto.subtle`
+  are not provided. The global
   `crypto` is `webcrypto` (`getRandomValues` and `randomUUID`); a program
   that names `crypto` links `node:crypto`, which is evaluated on first access.
 - `node:querystring`: `parse`/`decode`, `stringify`/`encode`, `escape`,
@@ -650,6 +659,369 @@ startup. Each is available as `node:<name>` and `<name>`.
   throw `ERR_NONA_UNSUPPORTED`.
 - `Object.prototype.toString.call(process)` is `[object process]`, as in
   Node.js; libraries use it to detect Node.js.
+
+### Secret keys
+
+All native targets expose the secret-key subset of
+[Node.js 26 KeyObject](https://nodejs.org/download/release/latest-v26.x/docs/api/crypto.html#class-keyobject)
+through named and default imports and CommonJS, under both `crypto` and
+`node:crypto`. Use these factories to create a key. Direct construction throws.
+
+- `createSecretKey(key[, encoding])` accepts strings (UTF-8 by default),
+  `ArrayBuffer`, `SharedArrayBuffer`, `Buffer`, typed arrays and `DataView`.
+  It copies the supplied byte range, which may be empty.
+- `generateKeySync(type, { length })` and `generateKey(type, { length }, callback)`
+  use the OS random source above. Lengths are in bits. For `'aes'` choose
+  128, 192 or 256. For `'hmac'` use an integer from 8 to 2147483647.
+  Any partial byte is discarded. Both factories [reject short entropy reads](../tests/crypto-keys.test.ts)
+  before creating a key. Argument errors throw synchronously.
+  Nona runs the callback form on the event loop after pending microtasks,
+  so an entropy read can block that loop. The callback receives
+  `(null, key)` on success or the error on failure.
+- `key.type` is `'secret'` and `key.symmetricKeySize` counts bytes.
+  `key.equals(otherKeyObject)` compares key bytes. Each `key.export()`
+  or `key.export({ format: 'buffer' })` returns a new Buffer.
+  `key.export({ format: 'jwk' })` returns a fresh object with `kty: 'oct'`
+  and the unpadded base64url key in `k`. Both exports reveal the secret.
+  Nona rejects extra options on generation and export, including encryption
+  options that Node may ignore for secret keys.
+- `createHmac` accepts a secret key as its key argument. `hkdf` and
+  `hkdfSync` accept one as `ikm` only. These calls read the stored
+  bytes directly and never call a supplied `export` method. The module keeps
+  key bytes and HMAC pads in weak maps, outside object inspection. Garbage
+  collection reclaims them without a guarantee of immediate erasure.
+- `hkdf` snapshots mutable `ikm`, `salt` and `info` bytes before returning.
+  Callers may reuse the original buffers immediately. Nona runs the derivation
+  and callback on the event loop after pending microtasks. Argument errors
+  throw synchronously. For zero-length output, `hkdfSync` throws
+  `Error("HKDF derivation failed")` and `hkdf` passes that error alone to
+  the callback. See the [key tests](../tests/crypto-keys.test.ts).
+
+### Asymmetric keys
+
+All native targets expose `createPrivateKey` and `createPublicKey` through
+the same imports as [secret keys](#secret-keys). Pass PEM directly, specify
+`{ key, format: "der", type }` for binary DER or use `{ key, format: "jwk" }`
+for a JSON Web Key. To share just the public key, derive a separate
+`KeyObject` before exporting it.
+
+```js
+import { createPrivateKey, createPublicKey } from "node:crypto";
+
+function publicJwk(privateJwk) {
+    const key = createPrivateKey({ key: privateJwk, format: "jwk" });
+    return createPublicKey(key).export({ format: "jwk" });
+}
+
+function matchesCertificate(privatePem, certificatePem) {
+    const key = createPrivateKey(privatePem);
+    return createPublicKey(key).equals(createPublicKey(certificatePem));
+}
+```
+
+#### Key pair generation
+
+All native targets support the RSA, EC and Ed25519 subset of
+[Node.js 26 key pair generation](https://nodejs.org/download/release/latest-v26.x/docs/api/crypto.html#cryptogeneratekeypairtype-options-callback).
+`generateKeyPairSync(type, options)` returns `{ publicKey, privateKey }`.
+Both are `KeyObject` instances by default. To encode just one of them,
+specify only the corresponding encoding.
+
+```js
+import { generateKeyPairSync } from "node:crypto";
+
+function generateIdentity(passphrase) {
+    return generateKeyPairSync("ec", {
+        namedCurve: "P-256",
+        privateKeyEncoding: {
+            type: "pkcs8",
+            format: "pem",
+            cipher: "aes-256-cbc",
+            passphrase,
+        },
+    });
+}
+```
+
+- For `"rsa"`, set `modulusLength` in bits (512–16,384). The optional
+  `publicExponent` defaults to 65,537 and must be odd, from 3 to
+  2,147,483,647. Generation uses two independently sampled probable primes
+  and checks the resulting private and public components. Small RSA sizes
+  are for compatibility testing only.
+- For `"ec"`, set `namedCurve` to `"prime256v1"` or `"P-256"`, or to
+  `"secp384r1"` or `"P-384"`. The default `paramEncoding` is `"named"`.
+  Use `"explicit"` to include the complete domain parameters in PEM and
+  DER. Public derivation preserves this choice. JWK always names the curve.
+- For `"ed25519"`, you can omit `options` in either form. Generation uses
+  a fresh 32-byte seed. Curve scalars, seeds, RSA candidates and primality
+  test bases all use the operating system's random source.
+- `publicKeyEncoding` and `privateKeyEncoding` accept the [PEM and DER](#pem-and-der)
+  combinations below or `{ format: "jwk" }`. Use [encrypted PKCS#8](#private-key-encryption)
+  for password-protected private output. Nona rejects extra options, including
+  encryption options on the public key and algorithm-specific options for
+  another family.
+
+`generateKeyPair(type, options, callback)` validates arguments and copies
+passphrase bytes before returning `undefined`. Invalid argument types,
+unsupported curves and invalid encodings throw synchronously. The same
+applies to RSA numbers outside the unsigned 32-bit integer range and
+modulus lengths above 16,384 bits. A modulus below 512 bits, an invalid
+unsigned exponent, or an entropy or provider failure reaches
+`callback(error)` on a later turn. Success calls
+`callback(null, publicKey, privateKey)` once. Exceptions from the callback
+propagate to the event loop. `util.promisify(generateKeyPair)` resolves to
+`{ publicKey, privateKey }`. Nona defers the work with `setImmediate` and
+performs it on the event loop. RSA generation can block other tasks for
+a long time, especially for larger keys.
+
+The [generation tests](../tests/crypto-keys-generation.test.ts) run on
+Windows x64 and Linux x64 in CI. Node.js 26.9.0 re-imports the disposable
+native outputs, checks RSA factors, signs and verifies messages. The
+larger repeated RSA cases run only on GitHub-hosted runners.
+
+#### PEM and DER
+
+Both formats support the following `type` values for import and export.
+
+| Key family           | Private key      | Public key      |
+| -------------------- | ---------------- | --------------- |
+| RSA                  | `pkcs8`, `pkcs1` | `spki`, `pkcs1` |
+| EC (P-256 and P-384) | `pkcs8`, `sec1`  | `spki`          |
+| Ed25519              | `pkcs8`          | `spki`          |
+
+- PEM is the default for strings, Buffers, ArrayBuffers, typed arrays and
+  DataViews. The factories copy only the supplied byte range. The PEM label
+  selects the type. DER requires an explicit type. For strings, the
+  `encoding` option defaults to UTF-8. Use canonical input when passing
+  hex, base64 or base64url strings.
+- `createPublicKey` also accepts any supported private encoding or a PEM
+  `CERTIFICATE`. It validates the embedded SubjectPublicKeyInfo (SPKI)
+  using the same rules as standalone keys. Matching the keys in the example
+  above says nothing about certificate trust, signature or validity.
+- Specify both options for export. For example,
+  `publicKey.export({ format: "der", type: "spki" })` returns a fresh Buffer.
+  PEM export returns a string with 64-column base64 and a final newline.
+  When calling `export` with a different receiver, the encoding type must
+  be valid for both the method and the key. For example, the public key
+  method rejects `pkcs8` even when called on a private key.
+- Nona accepts one complete container with canonical DER lengths and integers
+  and, for PEM, matching labels and canonical base64. Extra objects, trailing
+  DER bytes and malformed key data throw `ERR_NONA_DER`. Certificate
+  inspection through `X509Certificate` retains its first-certificate behavior.
+- Use PKCS#8 version 0 without attributes, optionally encrypted. RSA private keys
+  must have two primes. RSA in PKCS#8 and SPKI requires the `rsaEncryption`
+  identifier with NULL parameters. EC uses uncompressed points and accepts
+  only named curves or the exact explicit parameters emitted for P-256 and
+  P-384, including the seed and cofactor. Standalone SEC1 requires curve
+  parameters. Inside PKCS#8 the outer curve suffices and any inner curve
+  must agree. Nona derives the EC public point if absent and checks it
+  when supplied. Ed25519 uses absent algorithm parameters and a nested
+  32-byte seed OCTET STRING in PKCS#8.
+
+The [native interoperability tests](../tests/crypto-keys-encoding.test.ts)
+use the [TLS fixtures](../tests/fixtures/tls/README.md) and published P-384
+and Ed25519 keys. Windows x64 and Linux x64 CI compare the encoded bytes,
+key metadata and canonical SPKI with Node.js 26.9.0. On Windows this Node
+build can import an RSA public PKCS#1 key and export its SPKI, but re-export
+as PKCS#1 can fail. Nona supports that round trip.
+
+#### Private key encryption
+
+On all native targets, `createPrivateKey` and `createPublicKey` accept an
+encrypted PKCS#8 private key. Pass the password on each import. The resulting
+`KeyObject` retains no password or encryption settings. Supply both
+`cipher` and `passphrase` on each private export that needs encryption.
+
+```js
+import { createPrivateKey, createPublicKey } from "node:crypto";
+
+function rewrap(pem, oldPassphrase, newPassphrase) {
+    const key = createPrivateKey({ key: pem, passphrase: oldPassphrase });
+    const options = { type: "pkcs8", format: "der" };
+    const der = key.export({
+        ...options,
+        cipher: "aes-256-cbc",
+        passphrase: newPassphrase,
+    });
+    const publicKey = createPublicKey({
+        ...options,
+        key: der,
+        passphrase: newPassphrase,
+    });
+    return { der, publicKey };
+}
+```
+
+- As in [Node.js 26](https://nodejs.org/download/release/latest-v26.x/docs/api/crypto.html#keyobjectexportoptions),
+  `key.export()` returns a Buffer for DER and an `ENCRYPTED PRIVATE KEY`
+  string for PEM when encrypting a private key.
+  Use `aes-128-cbc`, `aes-192-cbc` or `aes-256-cbc` (case insensitive).
+  An `undefined` import passphrase, export cipher or export passphrase
+  counts as omitted. This also applies to generation output options.
+  Import reads the cipher from the container. Nona rejects a supplied
+  import cipher, passphrases on plain keys, and encryption options for
+  public keys, JWK, PKCS#1 and SEC1. Legacy PEM encryption is unsupported.
+- Use a string (UTF-8 by default) or a Buffer of up to 1,024 bytes. On
+  import, `encoding` applies to both string inputs. A Buffer is always raw
+  bytes. An explicit empty passphrase works for interoperability. Choose a
+  strong, unique passphrase for storage.
+- Exports use [PBES2](https://www.rfc-editor.org/rfc/rfc8018#appendix-A.4)
+  with PBKDF2-HMAC-SHA256, 2,048 iterations as in Node.js 26.9.0, PKCS#7
+  padding and a fresh 16-byte salt and 16-byte IV from the OS. Import accepts
+  an 8–64 byte salt, 1–100,000 iterations, the explicit HMAC-SHA256 identifier
+  with NULL parameters, and an optional key length matching the AES key size
+  in bytes. Ciphertext must contain whole 16-byte blocks, from 16 bytes to
+  16 KiB. Nona rejects other algorithms and invalid parameters before
+  derivation with `ERR_NONA_DER`.
+- Missing passwords give `ERR_MISSING_PASSPHRASE` for either format.
+  Node's PEM error can vary. Bad passwords, invalid padding and invalid
+  decrypted keys share `ERR_OSSL_BAD_DECRYPT`. CBC provides no authentication.
+  Use a trusted source and check the expected public key separately.
+- The provider clears its mutable password copies, derived keys, AES
+  schedules and temporary plaintext buffers on return or error. This
+  cannot guarantee erasure of strings, BigInts or all runtime copies.
+  See [implementation provenance](../THIRD_PARTY_NOTICES.md#encrypted-pkcs8).
+
+The [interoperability tests](../tests/crypto-keys-encoding.test.ts) use
+[encrypted RFC test keys](../tests/fixtures/crypto-keys-encrypted.ts) and
+fresh Node exports. Windows x64 and Linux x64 CI check the recovered keys
+in both directions and test the salt and IV independently.
+
+#### JSON Web Keys
+
+| JWK family | Required public fields                | Additional private fields       | `asymmetricKeyType` and `asymmetricKeyDetails`                  |
+| ---------- | ------------------------------------- | ------------------------------- | --------------------------------------------------------------- |
+| `RSA`      | `n`, `e`                              | `d`, `p`, `q`, `dp`, `dq`, `qi` | `rsa`, with `modulusLength` in bits and BigInt `publicExponent` |
+| `EC`       | `crv: "P-256"` or `"P-384"`, `x`, `y` | `d`                             | `ec`, with `namedCurve` equal to `prime256v1` or `secp384r1`    |
+| `OKP`      | `crv: "Ed25519"`, `x`                 | `d` (32-byte seed)              | `ed25519`, with an empty details object                         |
+
+The `kty` member selects the family. `createPublicKey` accepts public or
+private JWK input. `createPrivateKey` requires a complete private JWK.
+
+#### Ownership and validation
+
+`createPublicKey` also accepts a private `KeyObject` or
+`{ key: privateKeyObject }`. It rejects public and secret `KeyObject` inputs.
+Asymmetric keys cannot be used as HMAC or HKDF keys.
+
+The factories copy decoded components into module-private records in a weak
+map. A public key retains only the validated public components and metadata.
+Derivation and `equals` consult those records directly, even when the caller
+replaces `export` or shadows `type`. Equality requires the same key type
+(`private` or `public`), algorithm and public parameters. Each read of
+`asymmetricKeyDetails` and each JWK export returns a fresh object.
+**Exporting a private key reveals all its private components.** The garbage
+collector reclaims key data without guaranteeing immediate erasure.
+
+Nona applies stricter input checks than
+[Node.js 26.9.0](https://nodejs.org/download/release/v26.9.0/docs/api/crypto.html#class-keyobject)
+in the following cases.
+
+- In a JWK, use canonical unpadded base64url. RSA JWK integers use minimal unsigned
+  big-endian encodings. The modulus must be odd and 512 to 16,384 bits long.
+  The public exponent must be odd and between 3 and 2,147,483,647. Nona
+  checks the product, private exponent, CRT values and factor separation for
+  two-prime private keys. Import does not test primality or assess key strength.
+- EC coordinates and scalars occupy exactly 32 or 48 bytes. Nona validates
+  points and scalar ranges. Ed25519 requires a canonical 32-byte encoding
+  of a nonidentity point in the prime-order subgroup. Both families require
+  the supplied public key to match the one computed from the private input.
+  Nona also checks private fields when importing a private key for public use.
+- Nona rejects mixed families, partial private keys, unsupported curves and
+  extra factory or export options. An optional `alg` must match the key.
+  RSA accepts `RS` or `PS` with 256, 384 or 512, `RSA1_5`, `RSA-OAEP` and
+  its `-256`, `-384` and `-512` variants. EC accepts `ES256` for P-256,
+  `ES384` for P-384 and `ECDH-ES` with or without AES key wrap. Ed25519
+  accepts `EdDSA` or `Ed25519`. Nona discards metadata including `kid`,
+  `alg`, `use` and `key_ops`. Applications must enforce usage policy separately.
+
+The [JWK comparison tests](../tests/crypto-keys-jwk.test.ts) use
+[RFC 7517 A.2](https://www.rfc-editor.org/rfc/rfc7517#appendix-A.2),
+[RFC 6979 A.2.6](https://www.rfc-editor.org/rfc/rfc6979#appendix-A.2.6)
+and [RFC 8037 A.1](https://www.rfc-editor.org/rfc/rfc8037#appendix-A.1).
+
+### Key lifetime and compatibility
+
+**Input views.** When a key comes from a `Buffer`, typed array or `DataView`,
+Nona copies the bytes within the view's actual bounds. Properties that
+shadow `buffer`, `byteOffset` or `byteLength` cannot redirect the import.
+See the [secret key](../tests/crypto-keys.test.ts) and
+[DER](../tests/crypto-keys-encoding.test.ts) tests.
+
+**Diagnostic hooks.** When `node:crypto` initializes, it captures the byte
+and integer conversions used for [key import, generation and export](../tests/crypto-keys-encoding.test.ts).
+Later wrappers around `Buffer.from`, `Buffer.alloc`, `Buffer.concat`,
+`Buffer.prototype.toString` and `BigInt.prototype.toString` do not receive
+private components or intermediate plaintext. RSA validation, DER and PKCS#8
+processing and [partial entropy reads](../tests/crypto-keys-lifetime.test.ts)
+use the original `Uint8Array.prototype.subarray` so later wrappers cannot
+retain views into private components or generated keys.
+[HMAC and HKDF](../tests/crypto-keys.test.ts)
+use the original `Uint8Array.prototype.set` so later wrappers cannot retain
+or overwrite the secret key's storage.
+AES-CBC and the hashes use captured `DataView` methods for 32-bit reads
+and writes. They also capture the `Int32Array` methods used to copy and
+clear working state. Later wrappers cannot observe private PKCS#8 plaintext,
+AES round keys or hash inputs through those methods.
+The module also binds its private weak map methods so later overrides of
+`WeakMap.prototype.get` and `set` do not see
+[key records or HMAC state](../tests/crypto-keys-jwk.test.ts).
+
+**Recognition and comparison.** `util.types.isKeyObject(value)` and the named
+`isKeyObject` export from `node:util/types` recognize secret, private and
+public keys by their stored records. Copying a key's prototype or wrapping
+the key in a proxy does not copy that record. `util.isDeepStrictEqual`,
+`assert.deepStrictEqual` and `assert.deepEqual` use the same key comparison
+as `key.equals` and also compare enumerable properties. Strict comparisons
+require matching enumerable own string and symbol keys, even when their
+values are `undefined`. Each Set or Map entry can match only once, including
+when distinct key objects contain the same material.
+These checks never call a key's own `equals` or `export` override. Nona
+rejects a prototype imitation on either side of a comparison with a real
+key. Node.js 26.9.0 can accept the imitation when it is the first argument.
+See the [Node.js comparison tests](../tests/crypto-keys-jwk.test.ts).
+
+**Structured cloning.** In Node.js 26.9.0, `structuredClone()` returns an
+equivalent `KeyObject` for secret, private and public keys.
+In Nona, [cloning a key](../tests/crypto-keys-jwk.test.ts) produces a plain
+object with the key's own enumerable string properties. The clone has no
+key material or key methods.
+
+**Disposal.** Release references to a key when finished. A derived public
+key can remain in use after the private key is collected. Each key owns
+managed data through a private weak map. There is no native key handle,
+explicit close method or guarantee of secure erasure. Input and exported
+copies have independent lifetimes. Clear sensitive mutable copies you own
+when finished. See [backing storage and lifetime tests](runtime-memory.md#keyobject-lifetime).
+
+**Provider.** Nona compiles the JavaScript key modules into the executable.
+The [RSA and curve implementations](../THIRD_PARTY_NOTICES.md#asymmetric-key-import-and-generation)
+adapt Go's RSA code (BSD-3-Clause) and `@noble/curves` 1.6.0 (MIT).
+[Encrypted PKCS#8](../THIRD_PARTY_NOTICES.md#encrypted-pkcs8) uses PBKDF2
+and AES-CBC code adapted from Go. Nona supplies the hashes and shares field
+arithmetic and AES with TLS. The ports run in variable time and have no
+independent audit or FIPS validation. No TLS client, OpenSSL installation
+or helper process is required. The [entropy adapter](../src/selfhost-adapters.ts)
+calls the system RNG on Windows without acquiring a handle. On other
+targets it closes each successfully opened `/dev/urandom` descriptor
+once per request, including on read failure.
+
+**Targets and linking.** All eight native targets support key management.
+The [linkage tests](../tests/crypto-keys-linkage.test.ts) compile a standalone
+key program for each target. On Linux x64 and Windows x64 they also check
+that programs using only Buffer, the utility and assertion checks above,
+or a named `createHash` import omit key provider functions and OS entropy
+calls. A global `crypto` reference, a transitive import or a dynamic built-in lookup can
+select the module even without an explicit import. The
+[check workflow](../.github/workflows/check.yml) runs native key fixtures
+against Node.js 26.9.0 on Linux x64 and Windows x64.
+
+**Node.js differences.** The [Node.js 26 key APIs](https://nodejs.org/download/release/latest-v26.x/docs/api/crypto.html#class-keyobject)
+also cover `raw-public`, `raw-private`, `raw-seed`, Web Crypto conversion
+and additional key families. Nona omits those formats, `KeyObject.from`,
+`toCryptoKey` and algorithms outside the lists above. Callback generation
+runs on the event loop. Key management alone does not provide signing,
+general-purpose encryption, key agreement or TLS server identities.
 
 ## Child processes
 

@@ -391,6 +391,7 @@
                 "net-send-source",
                 "tls",
                 "tls-crypto",
+                "crypto-keys*",
                 "crypto-x509",
                 "tls-handshake",
                 "https",
