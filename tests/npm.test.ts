@@ -2489,6 +2489,27 @@ for (const id of ['./pkg/', './sub/../pkg/', './other/']) {
         "main.mjs",
     ));
 
+test("computed createRequire never substitutes a sibling for a missing directory main", () =>
+    agree(
+        {
+            "main.mjs": `
+import { createRequire } from 'node:module';
+const req = createRequire(import.meta.url);
+if (false) req('./pkg');
+for (const id of ['./pkg/', './unused/../pkg/']) {
+    try { console.log(req.resolve(id)); } catch (e) { console.log(e.code); }
+    try { console.log(req(id)); } catch (e) { console.log(e.code); }
+}
+console.log('explicit load');
+const file = './pkg.cjs';
+console.log(req(file));
+`,
+            "pkg/package.json": '{"main":"missing.js"}',
+            "pkg.cjs": "console.log('initialized'); module.exports = 42;",
+        },
+        "main.mjs",
+    ));
+
 test("computed createRequire distinguishes resolve-only builtins from relative module keys", () =>
     agree(
         {

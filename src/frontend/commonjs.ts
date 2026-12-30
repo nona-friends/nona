@@ -1306,6 +1306,7 @@ export class NodeModuleHost implements ModuleHost {
         // here too, stopping at the nearest manifest or node_modules boundary.
         const scopes = new Map<string, string>();
         const directoryEntries = new Map<string, string>();
+        const siblingOverrides = new Map<string, string>();
         let hasInvalidScopes = false;
         const files = {
             isFile: (path: string) => entries.has(nativePath(path)),
@@ -1339,8 +1340,25 @@ export class NodeModuleHost implements ModuleHost {
                 hasInvalidScopes = true;
             }
             try {
-                const entry = this.resolver.directoryEntry(path, true, files);
-                if (entry) directoryEntries.set(directory, nativePath(entry));
+                // A trailing separator requires a directory decision. A
+                // sibling selected as an explicit package main is still valid.
+                const entry = this.resolver.directoryEntry(path, false, files);
+                if (!entry) continue;
+                directoryEntries.set(directory, nativePath(entry));
+                // The plain request may prefer an extension fallback to a
+                // nonstandard directory index. Store only differing choices.
+                if (
+                    files.isFile(path + ".mjs") ||
+                    files.isFile(path + ".cjs")
+                ) {
+                    const plain = this.resolver.directoryEntry(
+                        path,
+                        true,
+                        files,
+                    );
+                    if (plain && plain !== entry)
+                        siblingOverrides.set(directory, nativePath(plain));
+                }
             } catch (error) {
                 const key = "\0" + directory;
                 invalidConfig(key, error);
@@ -1360,6 +1378,7 @@ export class NodeModuleHost implements ModuleHost {
             scoped: packTable(scoped),
             scopes: packTable(scopes),
             directories: packTable(directoryEntries),
+            siblingOverrides: packTable(siblingOverrides),
         });
         const source = `hasInvalidScopes = ${hasInvalidScopes};
         discover = () => ({

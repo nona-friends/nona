@@ -328,6 +328,7 @@ function programModules() {
         scoped: table(data.scoped),
         scopes,
         directories: table(data.directories),
+        siblingOverrides: table(data.siblingOverrides),
     };
     return compiled;
 }
@@ -410,6 +411,7 @@ export function createRequire(filename) {
                 index.byName.get(base + ".js") ||
                 index.byName.get(base + ".json") ||
                 index.byName.get(base + ".node") ||
+                index.siblingOverrides.get(base) ||
                 index.directories.get(base) ||
                 index.byName.get(base + ".mjs") ||
                 index.byName.get(base + ".cjs")
