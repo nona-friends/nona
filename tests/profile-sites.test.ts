@@ -410,6 +410,41 @@ test("a threaded self-loop and the remaining shared test keep distinct origins",
     }
 });
 
+test("a shared backedge keeps each inline caller after both loop headers disappear", () => {
+    const outer = `for (;;) {
+        for (;;) {
+            if (n) {
+                if (n & 1) {
+                    n--;
+                    continue outer;
+                }
+                n--;
+            } else break;
+        }
+        break;
+    }`;
+    const source = `function f(n) {
+    outer: ${outer}
+}
+f(3);
+f(4);`;
+    const map = profile(source);
+    const text = checkSpans(map, [source]);
+    const edges = map.sites.filter(
+        (s) => s.kind === "backedge" && s.owner === 0,
+    );
+    assert.deepEqual(
+        edges.map((s) => [
+            text[s.id],
+            s.inline.map((f) => [slice(source)(f), f.target]),
+        ]),
+        [
+            [outer, [["f(3)", 1]]],
+            [outer, [["f(4)", 1]]],
+        ],
+    );
+});
+
 test("two inline sites keep UTF-16 call spans, inner origins and a shared target", () => {
     const source =
         "/*🚀*/ function run(g){return g(1)} run(first); run(second);";

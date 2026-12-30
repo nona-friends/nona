@@ -90,12 +90,12 @@ function invertNegations(block: BlockIR): BlockIR {
 // it. The header itself can disappear, leaving part of its test as a latch.
 type Bypasses = Map<number, Set<number>>;
 
-// Inlining clones each latch's origin independently.
-function sameOrigin(a: ProfileOrigin, b: ProfileOrigin): boolean {
+// Inlining clones each latch's frames independently.
+function sameContext(a: ProfileOrigin, b: ProfileOrigin): boolean {
     const sameSpan = (x: ProfileSpan, y: ProfileSpan) =>
         x.script === y.script && x.start === y.start && x.end === y.end;
     return (
-        sameSpan(a, b) &&
+        a.script === b.script &&
         a.inline.length === b.inline.length &&
         a.inline.every((frame, i) => {
             const other = b.inline[i]!;
@@ -150,10 +150,21 @@ function rotatedOrigin(
             if (!feeds.has(target)) continue;
             const latch = t.profileEdges?.get(target) ?? header.profileLoop;
             if (!latch) continue;
-            // A single physical edge cannot distinguish conflicting inputs.
-            // Keep the test's own marker instead of picking by traversal order.
-            if (origin && !sameOrigin(origin, latch)) return header.profileLoop;
-            origin = latch;
+            if (!origin) {
+                origin = latch;
+                continue;
+            }
+            if (!sameContext(origin, latch)) return header.profileLoop;
+            if (origin.start === latch.start && origin.end === latch.end)
+                continue;
+            // One physical edge counts all these returns. Prefer the test's
+            // marker, or cover all contributing loops in their common context.
+            if (header.profileLoop) return header.profileLoop;
+            origin = {
+                ...origin,
+                start: Math.min(origin.start, latch.start),
+                end: Math.max(origin.end, latch.end),
+            };
         }
     }
     return origin ?? header.profileLoop;

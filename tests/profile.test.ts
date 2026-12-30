@@ -235,6 +235,48 @@ test("an inlined outer self-loop counts separately from the rotated inner test",
     assert.notEqual(rows[0]!.site.id, rows[1]!.site.id);
 });
 
+test("a shared backedge counts both decrement paths once per return for each caller", (t) => {
+    const outer = `for (;;) {
+        for (;;) {
+            if (n) {
+                if (n & 1) {
+                    n--;
+                    continue outer;
+                }
+                n--;
+            } else break;
+        }
+        break;
+    }`;
+    const source = `function f(n) {
+    outer: ${outer}
+}
+f(3);
+f(4);`;
+    const rows = check(temporary(t), source, true).filter(
+        (r) => r.kind === "backedge",
+    );
+    // Initial entry skips the test. Both decrements return through its
+    // single truthy edge until n reaches zero.
+    assert.deepEqual(
+        rows.map(({ site, text, count }) => [
+            site.owner,
+            site.script,
+            text,
+            site.inline.map(({ script, start, end, target }) => [
+                script,
+                source.slice(start, end),
+                target,
+            ]),
+            count,
+        ]),
+        [
+            [0, 0, outer, [[0, "f(3)", 1]], 2],
+            [0, 0, outer, [[0, "f(4)", 1]], 3],
+        ],
+    );
+});
+
 test("both sides of a rotated inline disjunction count returns to the same loop", (t) => {
     const loop = "while(n||m){n>>=1;m>>=1}";
     const source = "function f(n,m){" + loop + "} f(7,8)";
