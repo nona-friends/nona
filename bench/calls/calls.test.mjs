@@ -5,17 +5,20 @@ import { cases, sourceFor } from "./matrix.mjs";
 import { traceEnvironment, traceReader } from "./trace-reader.mjs";
 import { textSize } from "./image-size.mjs";
 import { compareReceipts } from "./compare.mjs";
+import { measurementPlan } from "./measurement-plan.mjs";
+import { summarize } from "../lib/stats.mjs";
 
 test("paired report requires complete comparable hosted inputs and demonstrated method wins", () => {
-    const receipt = (value) => {
-        const stats = (v, n) => ({
-            n,
-            median: v,
-            q1: v - 1,
-            q3: v + 1,
-            min: v - 2,
-            max: v + 2,
-        });
+    const receipt = (
+        revision,
+        value,
+        warmBuild = [100, 100, 100, 100, 100],
+    ) => {
+        const protocol = { smoke: false, runs: 10, builds: 5 };
+        const plan = [...measurementPlan({ ...protocol, paired: true })].filter(
+            (entry) => entry.revision === revision,
+        );
+        const samples = [];
         return {
             environment: {
                 hosted: true,
@@ -29,8 +32,9 @@ test("paired report requires complete comparable hosted inputs and demonstrated 
                     coverage: false,
                     gcStress: false,
                 },
-                protocol: { smoke: false, runs: 10, builds: 5 },
+                protocol,
             },
+            samples,
             summary: {
                 complete: true,
                 cases: [
@@ -44,6 +48,37 @@ test("paired report requires complete comparable hosted inputs and demonstrated 
                             : id === "15_classes"
                               ? ["mono5M", "poly5M", "new1M"]
                               : ["elapsedMs"];
+                    for (const { sample } of plan) {
+                        const warm = sample.cache === "warm";
+                        samples.push({
+                            case: id,
+                            ...sample,
+                            rc: 0,
+                            timedOut: false,
+                            wall: warm
+                                ? (warmBuild[sample.sample - 1] ?? 100) / 1000
+                                : 0.1,
+                            ...(sample.kind === "run" && {
+                                metrics: Object.fromEntries(
+                                    phases.map((phase) => [
+                                        phase,
+                                        value + (sample.sample % 5) - 2,
+                                    ]),
+                                ),
+                            }),
+                        });
+                    }
+                    const retained = samples.filter(
+                        (s) => s.case === id && !s.warmup,
+                    );
+                    const stats = (key, read) =>
+                        summarize(
+                            retained
+                                .filter(
+                                    (s) => s.cache === key || s.runtime === key,
+                                )
+                                .map(read),
+                        );
                     return {
                         id,
                         sourceSha256: id,
@@ -52,13 +87,16 @@ test("paired report requires complete comparable hosted inputs and demonstrated 
                             ["node", "nona"].map((rt) => [
                                 rt,
                                 Object.fromEntries(
-                                    phases.map((p) => [p, stats(value, 10)]),
+                                    phases.map((p) => [
+                                        p,
+                                        stats(rt, (s) => s.metrics[p]),
+                                    ]),
                                 ),
                             ]),
                         ),
                         compileMs: {
-                            disabled: stats(100, 5),
-                            warm: stats(90, 5),
+                            disabled: stats("disabled", (s) => s.wall * 1000),
+                            warm: stats("warm", (s) => s.wall * 1000),
                         },
                         executable: {
                             bytes: 123,
@@ -69,8 +107,8 @@ test("paired report requires complete comparable hosted inputs and demonstrated 
             },
         };
     };
-    const before = receipt(20),
-        after = receipt(10);
+    const before = receipt(0, 20),
+        after = receipt(1, 10, [109, 109, 111, 111, 111]);
     const report = compareReceipts(before, after);
     assert.equal(report.demonstrated, true);
     assert.ok(
@@ -78,8 +116,14 @@ test("paired report requires complete comparable hosted inputs and demonstrated 
             (r) => r.id === "14_calls" && r.metric === "nona/closures1M",
         ),
     );
-    assert.equal(compareReceipts(before, before).demonstrated, false);
-    const control = receipt(30);
+    assert.equal(compareReceipts(before, receipt(1, 20)).demonstrated, false);
+    assert.equal(report.regressions.length, 0);
+    const unconfirmed = report.unconfirmed.find(
+        (r) => r.metric === "compile/warm",
+    );
+    assert.equal(unconfirmed.slowerPairs, 3);
+    assert.equal(unconfirmed.pairs, 5);
+    const control = receipt(1, 30, [109, 111, 111, 111, 111]);
     const initial = structuredClone(before);
     for (const r of [initial, control])
         r.summary.cases[0].executable.sha256 = "a".repeat(64);
@@ -89,6 +133,10 @@ test("paired report requires complete comparable hosted inputs and demonstrated 
         flagged.every((r) => !r.identicalImage || r.metric.startsWith("nona/")),
     );
     assert.ok(flagged.some((r) => r.identicalImage === false));
+    assert.equal(
+        flagged.find((r) => r.metric === "compile/warm").slowerPairs,
+        4,
+    );
     const bad = structuredClone(after);
     bad.summary.cases[0].sourceSha256 = "different";
     assert.throws(() => compareReceipts(before, bad), /different inputs/);
@@ -109,6 +157,24 @@ test("paired report requires complete comparable hosted inputs and demonstrated 
     assert.throws(
         () => compareReceipts(before, missing),
         /missing candidate workloads/,
+    );
+    const missingPair = structuredClone(after);
+    missingPair.samples.pop();
+    assert.throws(
+        () => compareReceipts(before, missingPair),
+        /missing or extra samples/,
+    );
+    const wrongOrder = structuredClone(after);
+    wrongOrder.samples[0].position ^= 1;
+    assert.throws(
+        () => compareReceipts(before, wrongOrder),
+        /invalid sample pair/,
+    );
+    const inconsistent = structuredClone(after);
+    inconsistent.samples.find((s) => s.cache === "warm" && !s.warmup).wall *= 2;
+    assert.throws(
+        () => compareReceipts(before, inconsistent),
+        /sample summary differs/,
     );
 });
 

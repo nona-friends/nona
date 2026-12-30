@@ -220,8 +220,12 @@ The [`call-benchmark` workflow](../.github/workflows/call-benchmark.yml) runs th
 matrix concurrently on separate GitHub-hosted Ubuntu x64 and Windows x64 runners with
 Node 26.9.0. Each host retains 30 fresh-process runs and 12 builds per cache
 condition for each revision and case. Both sample counts balance which revision
-runs first. Measurements on each host remain serial. All cases, including Node
-controls, use the same regression criteria as before.
+runs first. Measurements on each host remain serial. The comparison checks the
+timing summaries against the recorded sample pairs. A regression fails the
+comparison when the median slowdown exceeds 10%, the timing IQRs are separated,
+and at least 75% of adjacent pairs exceed 10%. The report lists
+shifts that meet the first two criteria with weaker paired evidence. The same
+criteria apply to the Node controls.
 Linux additionally collects traces using the current reader and trace
 runner for both compilers, leaving baseline compiler sources unchanged. Timing
 comparison runs before tracing, and both diagnostic passes run independently even

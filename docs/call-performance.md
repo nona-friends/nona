@@ -451,7 +451,10 @@ per-site QEMU traces. `bench/calls/compare.mjs` rejects incomplete receipts,
 different inputs/protocols/machines and smoke runs. It emits every Node/Nona phase,
 compile medians and IQRs, executable/text sizes, and changes in a Markdown/JSON
 report. Required inherited/polymorphic cases must improve with separated IQRs;
-regressions over 10% with separated IQRs fail the job for investigation.
+a slowdown over 10% with separated IQRs fails the job when at least 75% of
+adjacent pairs also exceed 10%. The comparison validates the pairs and checks
+the summaries against them. It reports shifts with weaker paired evidence
+alongside confirmed regressions.
 
 The paired Linux results and raw artifact reference are recorded above. Windows
 timings and the complete per-site trace matrix remain pending. The artifact's
