@@ -25,6 +25,27 @@ A built-in module is pruned when every request for it is one of:
 
 The requests of the whole module graph are unioned: the module keeps the units that any of them reaches.
 
+### Key providers
+
+For [key management](host-apis.md#key-lifetime-and-compatibility), the pruner keeps
+`Object.defineProperty` symbol metadata with the immediately preceding declaration.
+It recognizes a literal `Symbol.for` key on a function and `Symbol.toStringTag`
+on a class prototype, with plain data descriptors. This keeps the custom
+`promisify` behavior when a program imports `generateKeyPair` by name.
+An unused subclass can also be removed when its base is an earlier local
+class that is never reassigned and the subclass has no static initialization
+or computed expressions to evaluate.
+
+The providers listed in `providersWithPrivateSetup` in
+[the pruner](../src/frontend/builtin-pruning.ts) only initialize their own
+tables, constants and prototypes. The first demand for any export keeps that
+setup, including when TLS imports a shared provider. Remove a provider from
+the list if its initialization acquires externally observable effects.
+The [linkage tests](../tests/crypto-keys-linkage.test.ts) check that a named
+`createHash` import leaves out provider functions and entropy calls. Empty
+module records and the original source text for `Function.prototype.toString`
+can remain in the image.
+
 ## Conservative cases
 
 A built-in module is kept whole when anything can observe it as an object:

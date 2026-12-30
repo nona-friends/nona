@@ -1,4 +1,5 @@
 import { inspect, isDeepStrictEqual, types } from "node:util";
+import { keyObjectsDiffer } from "nona:internal/key-object";
 export class AssertionError extends Error {
     constructor(options) {
         const { message, actual, expected, operator } = options || {};
@@ -86,6 +87,7 @@ function looseEqual(a, b, seen) {
     if (!isObject(a))
         return isObject(b) ? false : a == b || (a !== a && b !== b);
     if (!isObject(b)) return false;
+    if (keyObjectsDiffer(a, b)) return false;
     if (toStringTag(a) !== toStringTag(b)) return false;
     if (Array.isArray(a) !== Array.isArray(b)) return false;
     for (const [x, y] of seen) if (x === a && y === b) return true;
