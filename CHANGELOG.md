@@ -68,6 +68,10 @@
   cancel the unreferenced server checker on close
   ([#726](https://github.com/nona-friends/nona/issues/726)).
 
+- Give the semantic replay timeout test time for slow Windows child startup
+  and verify the exact diagnostic bytes after the deadline
+  ([#854](https://github.com/nona-friends/nona/issues/854)).
+
 ## v0.39.0 — 2026-12-22
 
 - Extend fixed frame entry to functions with five through eight parameters
