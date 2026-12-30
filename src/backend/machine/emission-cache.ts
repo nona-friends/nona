@@ -301,17 +301,16 @@ export function cachedEmission(
         },
         dependencies: { version: 1, entries: [] },
     };
-    const found = readStageSnapshot(
+    const p = readStageSnapshot(
         cache,
         request,
         (v): v is ApplicationEmission =>
             validEmission(v, state, fn.id, bindings),
         copy,
     );
-    if (found.status === "hit") {
+    if (p) {
         // Relocation mutates labels. Only a private decode can be relocated in place.
-        const p = found.value,
-            first = assemblerSerial();
+        const first = assemblerSerial();
         const labels = new Map(
             p.fragments.flatMap((f) =>
                 Object.keys(f.symbols).map(

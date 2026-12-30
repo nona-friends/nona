@@ -140,18 +140,17 @@ export interface StageCache {
 
 /** Decide ownership using the reader that actually produced the value. A
  * getter can supply a different callback on every access. */
-export function readStageSnapshot<T>(
+export function readStageSnapshot<T extends object>(
     cache: { store: StageCache; freshReader?: StageCache["get"] },
     request: StageRequest,
     validate: (value: unknown) => value is T,
     copy: (value: T) => T,
-): CacheLookup<T> {
+): T | undefined {
     const store = cache.store;
     const read = store.get<T>;
     const found = Reflect.apply(read, store, [request, validate]);
-    if (found.status === "hit" && read !== cache.freshReader)
-        return { ...found, value: copy(found.value) };
-    return found;
+    if (found.status !== "hit") return undefined;
+    return read === cache.freshReader ? found.value : copy(found.value);
 }
 
 /** Callers keep mutating IR and machine fragments after publication. A wrapper

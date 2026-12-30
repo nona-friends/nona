@@ -257,7 +257,7 @@ export function cachedLowering(
         request &&
         readStageSnapshot(cache!, request, validate, cloneFrontendValue);
     let value: Lowered;
-    if (found?.status === "hit") value = found.value;
+    if (found) value = found;
     else {
         const allocation: AllocationState = { next: templateBase, ffi: [] };
         value = {
@@ -394,7 +394,7 @@ export function cachedOptimization<T extends FunctionIR | ModuleIR>(
         validate,
         cloneFrontendValue,
     );
-    if (found.status === "hit") return found.value;
+    if (found) return found;
     const result = produce();
     writeStageSnapshot(cache.store, request, result, cloneFrontendValue);
     return result;

@@ -483,6 +483,31 @@ test("fresh disk IR hits transfer ownership only for the designated reader", () 
         assert.notEqual(switched, decoded);
         assert.deepEqual(switched, fn);
         assert.equal(reads, 1);
+        for (const enumerable of [true, false]) {
+            let values = 0;
+            const once = run({
+                ...store,
+                get(request, validate) {
+                    const hit = store.get(request, validate);
+                    if (hit.status !== "hit") return hit;
+                    const result = {
+                        status: hit.status,
+                        key: hit.key,
+                        get value() {
+                            assert.equal(++values, 1);
+                            return hit.value;
+                        },
+                    };
+                    return Object.defineProperty(result, "status", {
+                        enumerable,
+                    });
+                },
+            });
+            assert.equal(values, 1);
+            assert.notEqual(once, decoded);
+            assert.notEqual(once, fn);
+            assert.deepEqual(once, fn);
+        }
     }));
 
 test("IR payload validation rejects malformed graphs and never shares mutable cache data", () =>
