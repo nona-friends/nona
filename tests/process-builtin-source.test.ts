@@ -523,17 +523,25 @@ test("module graph checks load only with module records", () => {
     );
     runInContext(moduleRecordsPreludeSource, context);
     runInContext(
-        '__nonaRegexpVm.registerModule(0,"a",function(){},[1],{},[],[]);' +
+        '__nonaRegexpVm.registerModule(0,"a",function(){},[1],{},["b"],[1]);' +
             '__nonaRegexpVm.registerModule(1,"b",function(){},[0],{},[],[]);',
         context,
     );
     const check =
-        "__nonaRegexpVm.moduleCore.linkError(0,Object.create(null),true)";
+        "var seen = Object.create(null); __nonaRegexpVm.moduleCore.linkError(0,seen,true)";
     assert.equal(runInContext(check, context), undefined);
+    assert.equal(runInContext("seen.cycle", context), undefined);
     runInContext("__nonaRegexpVm.moduleCore.table[1].status=1", context);
-    assert.throws(() => runInContext(check, context), {
+    assert.equal(runInContext(check, context), undefined);
+    assert.equal(runInContext("seen.cycle", context), "b");
+
+    // Only a synchronous graph rejects an active back edge as a cycle.
+    const load = '__nonaRegexpVm.dynamicImport("b",0,true)';
+    assert.throws(() => runInContext(load, context), {
         code: "ERR_REQUIRE_CYCLE_MODULE",
     });
+    runInContext("__nonaRegexpVm.moduleCore.table[0].hasTLA=true", context);
+    assert.equal(runInContext(load, context), undefined);
 });
 
 test("Nona-only providers without a default return their real namespace and linking errors precede evaluation", () => {
