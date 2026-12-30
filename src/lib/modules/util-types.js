@@ -7,6 +7,7 @@ export const {
     isSet,
     isWeakMap,
     isWeakSet,
+    isKeyObject,
     isPromise,
     isNativeError,
     isArrayBuffer,
