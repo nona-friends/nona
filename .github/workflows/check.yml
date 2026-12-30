@@ -52,6 +52,7 @@ jobs:
             - run: npm run build
             - run: node scripts/run-shard.mjs --shard ${{ matrix.shard }}/4 --exclude "program-corpus*" --timings-out work/test-timings-${{ matrix.shard }}.json
               env:
+                  RUNNER_ENVIRONMENT: ${{ runner.environment }}
                   # Pull requests: GC stress only for tests/gc-stress.json
                   # unless the gc-stress label is set; main: everything (#372).
                   NONA_GC_STRESS_SCOPE: ${{ github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'gc-stress') && 'marked' || 'all' }}
@@ -295,6 +296,15 @@ jobs:
               run: node --test --test-name-pattern="^CLI protects " dist/tests/cli.test.js
             - run: node scripts/run-suite.mjs frontend elf async events
             - run: node scripts/run-suite.mjs path child-process
+            - name: Compare secret keys, JWK, key generation, PEM, DER and certificate keys with Node
+              env:
+                  RUNNER_ENVIRONMENT: ${{ runner.environment }}
+              run: >-
+                  node --test --test-concurrency=1
+                  dist/tests/crypto-keys.test.js dist/tests/crypto-keys-jwk.test.js
+                  dist/tests/crypto-keys-encoding.test.js dist/tests/crypto-keys-generation.test.js
+            - name: Verify key lifetime and native provider isolation
+              run: node --test --test-concurrency=1 dist/tests/crypto-keys-lifetime.test.js dist/tests/crypto-keys-linkage.test.js
             - name: Certificate inspection and shared X.509/TLS-crypto regressions
               run: node --test --test-concurrency=1 dist/tests/crypto-x509.test.js dist/tests/x509.test.js dist/tests/tls-crypto.test.js
             - name: Existing TLS and HTTPS suites, including live peer pinning
