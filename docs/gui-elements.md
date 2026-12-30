@@ -1177,9 +1177,13 @@ still owns the gesture. When a press reaches a native control or a primary
 press reaches a track, the [window pointer router](../tests/gui-pointer.test.ts)
 leaves motion and release to GTK even over an interactive drawing. This
 preserves button presses, text selection and scrollbar drags across scene
-updates. Releasing the initiating button refreshes hover at the release
-point. A broken grab, queue overflow, hiding, unmapping or closing the window
-clears GTK gesture ownership and scene capture.
+updates. GTK also receives additional button presses during the gesture.
+Each release ends ownership of that button only. The last release refreshes
+scene hover at the release point. A fresh press of the only remaining button
+starts a new hit test. If the router cannot allocate space for another held
+button, it cancels the gesture and hit-tests the new press. A broken grab,
+queue overflow, hiding, unmapping or closing the window clears GTK gesture
+ownership and scene capture.
 Native popups keep their own surface.
 
 Layout intersects rectangular control viewports, hit regions and accessible

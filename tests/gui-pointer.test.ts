@@ -246,21 +246,104 @@ test("scene pointer eligibility and capture are explicit validated properties", 
     panel.update({ pointerEvents: false, dragCapture: false });
 });
 
-for (const stress of [false, true])
-    test(
-        `native scene pointer routing and capture gcStress=${stress}`,
-        { skip: !canRunGuiProbe },
-        () => {
-            const source =
-                guiWrapper +
-                `
+const pointerScene = `
 const a=new Element('stack',{width:40,height:30,pointerEvents:true,dragCapture:true});
 const b=new Element('stack',{x:10,width:15,height:15,pointerEvents:true});
 const control=new Element('button',{x:50,width:25,height:25,text:'native'});
 const root=new Element('stack',{width:100,height:50,clip:true},[a,b,control]);
 const w=new Window().setRoot(root).open();
-for(const e of [a,b]) for(const type of ['pointerenter','pointerleave','pointerdown','pointermove','pointerup']) e.on(type,v=>console.log(e===a?'a':'b',v.type,v.button,v.x,v.y,v.modifiers));
 function drain(){let n=0;do{n=poller.poll(0);for(let i=0;i<n;i++)poller.run(i);}while(n);}
+`;
+
+test(
+    "GTK keeps overlapping button presses until both releases in either order",
+    { skip: !canRunGuiProbe },
+    () => {
+        const source = `${guiWrapper}${pointerScene}
+for(const e of [a,b]) for(const type of ['pointerenter','pointerleave','pointerdown','pointermove','pointerup'])
+    e.on(type,v=>console.log(e===a?'a':'b',v.type,v.button));
+function forward(type,x,button,modifiers){
+    if(guiPointer(type,x,5,button,modifiers))console.log('consumed',type,button);
+}
+for(const [first,last,held] of [[2,1,256],[1,2,512]]){
+    console.log('first',first);
+    forward(2,60,2,0);
+    forward(1,5,0,512);
+    forward(2,5,1,512);
+    forward(3,5,first,768);
+    forward(1,12,0,held);
+    forward(3,12,last,held);
+    drain();
+}
+w.dispose();`;
+        const result = runGuiProbe(guiPointerProbe(source, false));
+        assert.equal(result.status, 0, result.stderr + result.stdout);
+        assert.equal(
+            result.stdout.replace(/\r/g, ""),
+            "first 2\nb pointerenter 0\nfirst 1\nb pointerleave 0\nb pointerenter 0\n",
+        );
+    },
+);
+
+test(
+    "GTK distinguishes extra buttons and resets ownership on cancellation or a fresh press",
+    { skip: !canRunGuiProbe },
+    () => {
+        const source = `${guiWrapper}${pointerScene}
+function check(v,label){if(!v)throw Error(label);}
+check(!guiPointer(2,60,5,1,0),'native primary');
+check(!guiPointer(2,5,5,65,256),'extra button');
+check(!guiPointer(2,5,5,4294967295,256),'highest button');
+check(!guiPointer(2,5,5,65,256),'repeat with other buttons down');
+check(!guiPointer(2,5,5,0,256),'zero cannot start a gesture');
+for(let i=2;i<=32;i++)check(!guiPointer(2,5,5,i,256),'overlapping presses');
+check(!guiPointer(3,5,5,129,256),'unmatched release');
+check(!guiPointer(3,5,5,1,256),'primary release');
+for(let i=32;i>=2;i--)check(!guiPointer(3,5,5,i,0),'overlapping releases');
+check(!guiPointer(1,5,5,0,0),'extra buttons still held');
+check(!guiPointer(3,5,5,65,0),'extra release');
+check(!guiPointer(3,12,5,4294967295,0),'last release');
+check(guiPointerState(${P.hover})===b.id,'final hover');
+check(guiPointer(1,5,5,0,0),'motion resumed');
+guiPointer(2,60,5,2,0);
+guiPointer(2,5,5,1,512);
+guiPointer(16,0,0,0,0);
+check(guiPointer(1,5,5,0,0),'cancel cleared all buttons');
+guiPointer(2,60,5,1,0);
+check(guiPointer(2,5,5,1,0),'fresh press');
+check(guiPointerState(${P.capture})===a.id,'scene capture');
+check(guiPointer(3,60,5,1,256),'captured release');
+w.dispose();`;
+        const result = runGuiProbe(guiPointerProbe(source, false));
+        assert.equal(result.status, 0, result.stderr + result.stdout);
+    },
+);
+
+test(
+    "GTK cancels before routing a press that would overflow button storage",
+    { skip: !canRunGuiProbe },
+    () => {
+        const source = `${guiWrapper}${pointerScene}
+const capacity=(${P.size}-${P.inlineButtons})/4;
+for(let i=1;i<=capacity;i++)guiPointer(2,60,5,i,0);
+guiPointerSignal(3);
+if(!guiPointer(2,5,5,65,0)||guiPointerState(${P.capture})!==a.id)
+    throw Error('untracked press after allocation failure');
+if(!guiPointer(3,12,5,65,0)||guiPointerState(${P.hover})!==b.id)
+    throw Error('lost capture after allocation failure');
+w.dispose();`;
+        const result = runGuiProbe(guiPointerProbe(source, false));
+        assert.equal(result.status, 0, result.stderr + result.stdout);
+    },
+);
+
+for (const stress of [false, true])
+    test(
+        `native scene pointer routing and capture gcStress=${stress}`,
+        { skip: !canRunGuiProbe },
+        () => {
+            const source = `${guiWrapper}${pointerScene}
+for(const e of [a,b]) for(const type of ['pointerenter','pointerleave','pointerdown','pointermove','pointerup']) e.on(type,v=>console.log(e===a?'a':'b',v.type,v.button,v.x,v.y,v.modifiers));
 guiPointer(1,12,5,0,4); drain();
 guiPointer(2,5,5,1,4);
 guiPointer(1,60,5,0,256);

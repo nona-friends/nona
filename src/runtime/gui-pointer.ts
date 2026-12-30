@@ -30,7 +30,10 @@ export const GuiPointer = {
     enterSignal: 160,
     leaveSignal: 168,
     refreshInputRegion: 176,
-    gtkButton: 184,
+    gtkButtonBytes: 184,
+    gtkButtons: 192,
+    gtkButtonCapacity: 200,
+    inlineButtons: 208,
 } as const;
 export const GuiHit = {
     size: 128,
@@ -82,7 +85,7 @@ function clear(a: Assembler) {
         P.capture,
         P.captureEpoch,
         P.captureButton,
-        P.gtkButton,
+        P.gtkButtonBytes,
         P.hover,
         P.hoverEpoch,
     ])
@@ -427,6 +430,103 @@ function pointerTables(b: RuntimeBuilder, C: typeof GuiControl) {
         });
 }
 
+// Only the first 12 simultaneous buttons fit in the window record. Double
+// the array on demand and reuse it across gestures until window destruction.
+function growGtkButtons(a: Assembler, ordinary: string) {
+    const allocated = a.unique("allocated"),
+        copied = a.unique("copied");
+    a.mov("rcx", "rax");
+    a.add("rcx", "rax");
+    a.store(slot(120), "rcx");
+    call(a, "g_try_malloc0", ["rcx"]);
+    a.load("r10", slot(56));
+    a.test("rax", "rax");
+    a.jcc("ne", allocated);
+    // Cancel and hit-test this press afresh instead of forwarding an
+    // untracked press whose release could reach a scene listener.
+    clear(a);
+    a.jmp(ordinary);
+    a.label(allocated);
+    a.store(slot(128), "rax");
+    a.load("rdx", f(P.gtkButtons));
+    a.mov("rcx", "rax");
+    a.load("r8", f(P.gtkButtonBytes));
+    a.call("rt.copyBytes");
+    a.load("r10", slot(56));
+    a.lea("rax", f(P.inlineButtons));
+    a.load("rcx", f(P.gtkButtons));
+    a.cmp("rcx", "rax");
+    a.jcc("e", copied);
+    call(a, "g_free", ["rcx"]);
+    a.load("r10", slot(56));
+    a.label(copied);
+    a.load("r11", slot(128));
+    a.store(f(P.gtkButtons), "r11");
+    a.load("rax", slot(120));
+    a.store(f(P.gtkButtonCapacity), "rax");
+    a.load("rax", f(P.gtkButtonBytes));
+    a.add("r11", "rax");
+    a.load("r8", slot(72));
+}
+
+// Keep exact guint button numbers across hit-table replacements. No borrowed
+// hit records or GTK objects survive dispatch. R10 = pointer state, RDX = event
+// type, R8 = button (zero on motion/crossing).
+function routeGtkButtons(
+    a: Assembler,
+    ordinary: string,
+    refresh: string,
+    no: string,
+) {
+    const scan = a.unique("scan"),
+        found = a.unique("found"),
+        append = a.unique("append");
+    a.load("rax", f(P.gtkButtonBytes));
+    a.test("rax", "rax");
+    a.jcc("e", ordinary);
+    a.test("r8", "r8");
+    a.jcc("e", no);
+    a.load("rcx", f(P.gtkButtons));
+    a.mov("r11", "rcx");
+    a.add("r11", "rax");
+    a.label(scan);
+    a.load("r9", { base: "rcx" }, 32);
+    a.cmp("r9", "r8");
+    a.jcc("e", found);
+    a.add("rcx", 4);
+    a.cmp("rcx", "r11");
+    a.jcc("b", scan);
+    a.cmp("rdx", 2);
+    a.jcc("ne", no); // unrelated release
+    a.load("r9", f(P.gtkButtonCapacity));
+    a.cmp("rax", "r9");
+    a.jcc("b", append);
+    growGtkButtons(a, ordinary);
+    a.label(append);
+    a.store({ base: "r11" }, "r8", 32);
+    a.add("rax", 4);
+    a.store(f(P.gtkButtonBytes), "rax");
+    a.jmp(no);
+
+    // Swap the last button into the released slot. A repeated press is a
+    // fresh hit test only if no other forwarded button is still held.
+    a.label(found);
+    a.cmp("rdx", 3);
+    const remove = a.unique("remove");
+    a.jcc("e", remove);
+    a.cmp("rax", 4);
+    a.jcc("ne", no);
+    a.label(remove);
+    a.sub("rax", 4);
+    a.load("r9", { base: "r11", disp: -4 }, 32);
+    a.store({ base: "rcx" }, "r9", 32);
+    a.store(f(P.gtkButtonBytes), "rax");
+    a.test("rax", "rax");
+    a.jcc("ne", no);
+    a.cmp("rdx", 3);
+    a.jcc("e", refresh); // propagate the last release after updating hover
+}
+
 function pointerRouting(
     b: RuntimeBuilder,
     C: typeof GuiControl,
@@ -563,18 +663,7 @@ function pointerRouting(
             a.load("rax", slot(src));
             a.store(f(dest), "rax");
         }
-        // Keep a GTK gesture across hit-table replacements. Only the button
-        // number survives dispatch, never a borrowed hit record or widget.
-        a.load("rax", f(P.gtkButton));
-        a.test("rax", "rax");
-        a.jcc("e", ordinary);
-        a.cmp("r8", "rax");
-        a.jcc("ne", no);
-        a.mov("rax", 0);
-        a.store(f(P.gtkButton), "rax");
-        a.cmp("rdx", 3);
-        a.jcc("e", refresh); // update hover, propagate the release to GTK
-        // A fresh press of the same button starts a new hit test.
+        routeGtkButtons(a, ordinary, refresh, no);
         a.label(ordinary);
         a.mov("rcx", "r10");
         a.load("rdx", f(P.capture));
@@ -596,6 +685,8 @@ function pointerRouting(
         a.load("r11", slot(72));
         // Controls listen to every button. GtkGestureDrag uses only primary.
         const own = a.unique("own");
+        a.test("r11", "r11");
+        a.jcc("e", motion);
         a.cmp("r11", 1);
         a.jcc("e", own);
         a.load("r10", { base: "rdx", disp: H.layeredOp });
@@ -603,7 +694,10 @@ function pointerRouting(
         a.jcc("e", motion);
         a.label(own);
         a.load("r10", slot(56));
-        a.store(f(P.gtkButton), "r11");
+        a.load("rcx", f(P.gtkButtons));
+        a.store({ base: "rcx" }, "r11", 32);
+        a.mov("r11", 4);
+        a.store(f(P.gtkButtonBytes), "r11");
         a.label(motion);
         a.store(slot(104), "rax");
         a.load("rcx", slot(56));
@@ -930,6 +1024,10 @@ function pointerCallbacks(b: RuntimeBuilder) {
         a.store(slot(48), "rcx");
         pointerState(a);
         clear(a);
+        a.lea("rax", f(P.inlineButtons));
+        a.store(f(P.gtkButtons), "rax");
+        a.mov("rax", P.size - P.inlineButtons);
+        a.store(f(P.gtkButtonCapacity), "rax");
         a.store(f(P.owner), "rcx");
         a.load("rax", { base: "rcx", disp: 16 });
         a.store(f(P.generation), "rax");
@@ -1020,5 +1118,14 @@ function pointerCallbacks(b: RuntimeBuilder) {
             a.label(skip);
         }
         call(a, "g_free", [slot(64)]);
+        a.load("r10", slot(56));
+        a.load("rcx", f(P.gtkButtons));
+        a.lea("rax", f(P.inlineButtons));
+        const inline = a.unique("inline");
+        a.cmp("rcx", "rax");
+        a.jcc("e", inline);
+        a.store(f(P.gtkButtons), "rax");
+        call(a, "g_free", ["rcx"]);
+        a.label(inline);
     });
 }

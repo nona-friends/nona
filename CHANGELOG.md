@@ -15,8 +15,9 @@
   sizing for style-only overrides.
   Keep committed styles on reopen after a failed `VirtualList` update.
   Use `stacking: "scene"` for shared paint and pointer order. Passive scroll
-  panels let presses reach underlying scrollbars. GTK keeps motion and release
-  for native controls and scrollbar drags across interactive drawings.
+  panels let presses reach underlying scrollbars. GTK keeps motion and all
+  overlapping button releases when a control press or scrollbar drag crosses
+  an interactive drawing.
   Reject incomplete canvas dimensions before replacing layers. See
   [capabilities and pending Windows/macOS support](docs/gui.md#control-appearance-and-backend-support)
   ([#786](https://github.com/nona-friends/nona/issues/786)).
