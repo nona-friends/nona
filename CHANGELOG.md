@@ -20,6 +20,24 @@
   report reproduction. Thresholds remain provisional and findings non-gating
   ([#741](https://github.com/nona-friends/nona/issues/741)).
 
+- Add `node:crypto` key management on all eight native targets
+  ([#864](https://github.com/nona-friends/nona/issues/864)). Import or generate
+  secret `KeyObject`s for HMAC and HKDF, and generate, compare and exchange
+  RSA, EC (P-256 and P-384) and Ed25519 keys in JWK, PEM and DER. Private
+  keys support encrypted PKCS#8. Imports respect the original byte range of
+  a Buffer, typed array or DataView. Derive a public key without retaining the
+  private bytes or extract one from a PEM certificate. `util.types.isKeyObject`
+  recognizes keys, and deep comparisons in `util` and `assert` check their
+  contents and enumerable properties. Exports use independent buffers.
+  PEM and DER exports check the encoding against both the method and the key.
+  Key conversion, AES-CBC and hashing use captured methods so later diagnostic
+  wrappers cannot retain private components, round keys or HMAC and HKDF input keys.
+  Secret key generation rejects incomplete reads from the OS random source.
+  Later overrides of `WeakMap` methods cannot inspect HMAC state. Callback
+  HKDF snapshots mutable inputs and runs after pending microtasks. Both
+  HKDF APIs reject zero-length output. See
+  [key lifetime and compatibility](docs/host-apis.md#key-lifetime-and-compatibility).
+
 - Define and validate 415 candidate x86-64 instruction contracts. Report
   direct encoders, coverage gaps, macro and raw observations and ARM64
   fallbacks from a pinned revision. Check the 400-ID independent verification
@@ -74,6 +92,10 @@
   `ERR_HTTP_REQUEST_TIMEOUT`/408 handling. Retire completed receptions and
   cancel the unreferenced server checker on close
   ([#726](https://github.com/nona-friends/nona/issues/726)).
+
+- Give the semantic replay timeout test time for slow Windows child startup
+  and verify the exact diagnostic bytes after the deadline
+  ([#854](https://github.com/nona-friends/nona/issues/854)).
 
 ## v0.39.0 — 2026-12-22
 
