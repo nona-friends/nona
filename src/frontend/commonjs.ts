@@ -234,8 +234,28 @@ type RequireFailure = [
 ];
 interface RequireDecision {
     base?: Resolution["packageBase"];
+    addonPath?: string;
     entry: RequireTarget | RequireFailure;
 }
+
+// Each field is prefixed by its UTF-16 length. Paths, specifiers and error
+// messages may contain delimiters, including the NUL in a lookup key.
+function packTable(
+    table: ReadonlyMap<string, string | number | RequireFailure>,
+): string {
+    const fields: string[] = [];
+    const write = (value: string) => fields.push(value.length + ":", value);
+    for (const [key, value] of table) {
+        write(key);
+        if (Array.isArray(value)) {
+            write(value[0]);
+            write(value[3]);
+            write(value[4] ?? "");
+        } else write(String(value));
+    }
+    return fields.join("");
+}
+
 type RequireAnalysis = Pick<
     CommonJsAnalysis,
     "requires" | "resolves" | "sites"
@@ -466,10 +486,11 @@ export function nativePath(path: string): string {
 }
 const nativeDirectory = (path: string): string =>
     nativePath(/^\/[A-Za-z]:$/.test(path) ? path + "/" : path);
-const nativeDirname = (path: string): string => {
+const dirname = (path: string): string => {
     const at = path.lastIndexOf("/");
-    return nativeDirectory(at <= 0 ? "/" : path.slice(0, at));
+    return at <= 0 ? "/" : path.slice(0, at);
 };
+const nativeDirname = (path: string): string => nativeDirectory(dirname(path));
 
 /** Only errors from validating the file contents become SyntaxError on require.
  * Keep the original diagnostic code for entry points and static imports. */
@@ -1090,6 +1111,7 @@ export class NodeModuleHost implements ModuleHost {
                 entries.push(JSON.stringify([specifier, failure]));
                 targets.set(specifier, {
                     base: result.packageBase,
+                    addonPath: result.addonPath,
                     entry: failure,
                 });
                 return undefined;
@@ -1110,7 +1132,11 @@ export class NodeModuleHost implements ModuleHost {
                     entry.syntaxError = this.requiredSyntaxError(resolved);
                 }
             }
-            targets.set(specifier, { base: result.packageBase, entry });
+            targets.set(specifier, {
+                base: result.packageBase,
+                addonPath: resolved.endsWith(".node") ? resolved : undefined,
+                entry,
+            });
             return entry;
         };
         analysis.requires.forEach((specifier, index) => {
@@ -1154,19 +1180,24 @@ export class NodeModuleHost implements ModuleHost {
     /** Give createRequire lazy getters for already compiled targets. These
      * lookups must not extend any module's static evaluation graph. */
     linkCreateRequire(records: ModuleRecord[]): void {
-        if (!records.some((record) => record.path === "node:module")) return;
+        const moduleBuiltin = records.find(
+            (record) => record.path === "node:module",
+        );
+        if (!moduleBuiltin) return;
         const loader = records.find(
             (record) => record.path === "nona:internal/commonjs",
         );
         if (!loader) return;
         // A filename has one lazy getter (or one deferred syntax error).
+        // Known addons (3) participate in file probing but have no loader.
         // Requests refer to it by name, never by evaluating their importer.
-        const entries = new Map<string, RequireTarget["kind"] | string>();
+        const entries = new Map<string, RequireTarget["kind"] | 3 | string>();
         const failures = new Map<string, RequireFailure>();
         const requests = new Map<string, string>();
         const packages = new Map<string, string>();
         const scoped = new Map<string, string>();
         const scopeRoots = new Set<string>();
+        const directories = new Set<string>();
         const add = (
             name: string,
             index: number,
@@ -1175,7 +1206,15 @@ export class NodeModuleHost implements ModuleHost {
             loader.runtimeRequests.set(name, index);
             entries.set(name, kind);
         };
+        // createRequire can request its own builtin by a computed name even
+        // when only the named ESM export was imported. Keep the namespace
+        // available without adding a static import cycle through the loader.
+        add(moduleBuiltin.path, moduleBuiltin.index, 2);
+        if (!loader.dynamicRequests.includes(moduleBuiltin.index))
+            loader.dynamicRequests.push(moduleBuiltin.index);
         for (const record of records) {
+            if (record.path.startsWith("/"))
+                directories.add(dirname(record.path));
             if (
                 !synthesized(record.path) ||
                 record.loadError !== undefined ||
@@ -1188,18 +1227,29 @@ export class NodeModuleHost implements ModuleHost {
             const targets = this.requireTargets.get(path);
             if (!targets) continue;
             const prefix = path.slice(0, path.lastIndexOf("/") + 1);
-            for (const [specifier, { base, entry }] of targets) {
+            for (const [specifier, { base, entry, addonPath }] of targets) {
                 let lookup: string;
+                if (addonPath) {
+                    directories.add(dirname(addonPath));
+                    entries.set(nativePath(addonPath), 3);
+                }
                 if (Array.isArray(entry)) {
                     // Failures include the importing file's source location.
                     lookup = nativePath(path) + "\0" + specifier;
                     failures.set(lookup, entry);
+                    // A miss without a package decision belongs to this file.
+                    // Share an addon's resolved filename, not the failed load.
+                    if (!base) {
+                        if (!entry[4]) continue;
+                        lookup = entry[4];
+                    }
                 } else {
                     lookup = entry.native;
                     const index = record.runtimeRequests.get(entry.path);
-                    if (entry.syntaxError !== undefined)
+                    if (entry.syntaxError !== undefined) {
+                        directories.add(dirname(entry.path));
                         entries.set(entry.native, entry.syntaxError);
-                    else if (index !== undefined && entry.kind !== 0)
+                    } else if (index !== undefined && entry.kind !== 0)
                         add(entry.native, index, entry.kind);
                     // Exact file names and builtins already have a direct key.
                     if (
@@ -1226,31 +1276,60 @@ export class NodeModuleHost implements ModuleHost {
                     table.set(key, lookup);
             }
         }
-        // Only share self-references and imports across a known package scope.
+        // Explicit extensions do not need a format lookup. Resolve their scope
+        // here too, stopping at the nearest manifest or node_modules boundary.
         const scopes = new Map<string, string>();
-        if (scopeRoots.size)
-            for (const record of records) {
-                if (!record.path.startsWith("/")) continue;
-                const scope = this.resolver.packageScope(record.path, true);
-                if (!scope) continue;
-                const directory = nativeDirname(record.path);
-                const root = nativeDirname(scope.path);
-                if (root !== directory && scopeRoots.has(root))
-                    scopes.set(directory, root);
+        const directoryEntries = new Map<string, string>();
+        const files = {
+            isFile: (path: string) => entries.has(nativePath(path)),
+        };
+        const invalidConfig = (key: string, error: unknown) => {
+            if (!(error instanceof PackageConfigError)) throw error;
+            failures.set(key, [
+                error.message,
+                null,
+                4,
+                "ERR_INVALID_PACKAGE_CONFIG",
+            ]);
+        };
+        for (const path of directories) {
+            const directory = nativeDirectory(path);
+            try {
+                const scope = this.resolver.scopeAt(path);
+                if (scope) {
+                    const root = nativeDirname(scope.path);
+                    if (scope.main) directories.add(dirname(scope.path));
+                    if (root !== directory && scopeRoots.has(root))
+                        scopes.set(directory, root);
+                }
+            } catch (error) {
+                // Defer this error until a non-builtin request from this scope.
+                invalidConfig(directory, error);
             }
+            try {
+                const entry = this.resolver.directoryEntry(path, true, files);
+                if (entry) directoryEntries.set(directory, nativePath(entry));
+            } catch (error) {
+                const key = "\0" + directory;
+                invalidConfig(key, error);
+                directoryEntries.set(directory, key);
+            }
+        }
         // parseTable marks this one getter synchronous. Its argument always
         // comes from the index, never directly from a computed specifier.
-        // Keep the index as data, without compiling an array literal per request.
+        // Keep a constant number of string literals. Even the loader's first
+        // evaluation can follow user code that has already replaced JSON.parse.
         const data = JSON.stringify({
-            entries: [...entries],
-            failures: [...failures],
-            requests: [...requests],
-            packages: [...packages],
-            scoped: [...scoped],
-            scopes: [...scopes],
+            entries: packTable(entries),
+            failures: packTable(failures),
+            requests: packTable(requests),
+            packages: packTable(packages),
+            scoped: packTable(scoped),
+            scopes: packTable(scopes),
+            directories: packTable(directoryEntries),
         });
         const source = `discover = () => ({
-            data: JSON.parse(${JSON.stringify(data)}),
+            data: ${data},
             get: name => import(name)
         });`;
         loader.ast.body.push(...this.parseTable(source).body);

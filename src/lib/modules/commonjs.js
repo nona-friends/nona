@@ -252,6 +252,18 @@ function fileUrlPath(url) {
     return path;
 }
 
+// Read the length-prefixed fields written by packTable in the frontend.
+function unpack(text, visit) {
+    let at = 0;
+    function read() {
+        const colon = text.indexOf(":", at);
+        const length = +text.slice(at, colon);
+        at = colon + 1 + length;
+        return text.slice(colon + 1, at);
+    }
+    while (text && at < text.length) visit(read(), read);
+}
+
 // The compiler supplies getters for compiled files, including those behind
 // lazy imports. Building the index must not evaluate any of their imports.
 let discover, compiled;
@@ -259,16 +271,22 @@ function programModules() {
     if (compiled) return compiled;
     const byName = new Map(),
         bySpecifier = new Map();
-    const { data, get } = discover ? discover() : { data: { entries: [] } };
-    for (const [name, kind] of data.entries) {
+    const { data, get } = discover ? discover() : { data: {} };
+    unpack(data.entries, (name, read) => {
+        const value = read();
+        if (value === "3") {
+            byName.set(name, [name]);
+            return;
+        }
+        const kind = value === "2" ? 2 : value === "1" ? 1 : 0;
         const entry = [
             name,
             () => {
-                if (typeof kind === "string") throw new SyntaxError(kind);
+                if (kind === 0 && value !== "0") throw new SyntaxError(value);
                 if (kind === 0) return records.get(name) || get(name).default;
                 return get(name);
             },
-            typeof kind === "string" ? 0 : kind,
+            kind,
         ];
         if (kind === 2) {
             bySpecifier.set(name, entry);
@@ -278,14 +296,24 @@ function programModules() {
             if (!bySpecifier.has(other))
                 bySpecifier.set(other, [other, entry[1], kind]);
         } else byName.set(name, entry);
-    }
-    const failures = new Map(data.failures);
+    });
+    const failures = new Map();
+    unpack(data.failures, (key, read) => {
+        const detail = read(),
+            code = read(),
+            addon = read();
+        failures.set(key, [detail, null, 4, code, addon || undefined]);
+    });
+    const scopes = new Map();
+    unpack(data.scopes, (key, read) => scopes.set(key, read()));
     // Each decision names a compiled file, an importer-specific failure or
     // a resolve-only filename. Only compiled files have a getter.
     function table(lookups) {
         const result = new Map();
-        for (const [key, name] of lookups || [])
+        unpack(lookups, (key, read) => {
+            const name = read();
             result.set(key, byName.get(name) || failures.get(name) || [name]);
+        });
         return result;
     }
     compiled = {
@@ -295,7 +323,8 @@ function programModules() {
         requests: table(data.requests),
         packages: table(data.packages),
         scoped: table(data.scoped),
-        scopes: new Map(data.scopes),
+        scopes,
+        directories: table(data.directories),
     };
     return compiled;
 }
@@ -335,12 +364,16 @@ export function createRequire(filename) {
     const table = {
         get(id) {
             const entry = own && own.get(id);
-            if (entry !== undefined) return entry;
+            if (entry !== undefined && entry[2] === 2) return entry;
             const index = programModules();
             const key = "\0" + id;
+            // Builtins skip package discovery. A malformed importer scope
+            // also blocks relative and absolute requests, even to valid files.
             const local =
-                index.failures.get(path + key) ||
                 index.bySpecifier.get(id) ||
+                index.failures.get(directory) ||
+                entry ||
+                index.failures.get(path + key) ||
                 index.requests.get(directory + key);
             if (local !== undefined) return local;
             if (!relative(id) && !isAbsolute(id)) {
@@ -356,21 +389,18 @@ export function createRequire(filename) {
                     base = parent;
                 }
             }
-            const base = resolvePath(directory, id),
-                separator = windowsPath(base) ? "\\" : "/";
-            for (const suffix of [
-                "",
-                ".js",
-                ".json",
-                ".cjs",
-                ".mjs",
-                separator + "index.js",
-                separator + "index.json",
-            ]) {
-                const entry = index.byName.get(base + suffix);
-                if (entry !== undefined) return entry;
-            }
-            return undefined;
+            // LOAD_AS_FILE precedes the compiler's main/index decision.
+            // Only then may a non-standard sibling extension match.
+            const base = resolvePath(directory, id);
+            return (
+                index.byName.get(base) ||
+                index.byName.get(base + ".js") ||
+                index.byName.get(base + ".json") ||
+                index.byName.get(base + ".node") ||
+                index.directories.get(base) ||
+                index.byName.get(base + ".mjs") ||
+                index.byName.get(base + ".cjs")
+            );
         },
     };
     const module = {

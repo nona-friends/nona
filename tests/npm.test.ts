@@ -2313,6 +2313,156 @@ try { console.log(other(alias)); } catch (e) { console.log(e.code); }
         "main.mjs",
     ));
 
+test("computed createRequire discovery ignores JSON.parse replacements before and after node:module", () =>
+    agree(
+        {
+            "setup.mjs": `
+export let reads = 0;
+const parse = JSON.parse;
+JSON.parse = text => { reads++; return parse(text); };
+`,
+            "main.mjs": `
+import { reads } from './setup.mjs';
+import { createRequire } from 'node:module';
+if (false) import('./lazy.cjs');
+const req = createRequire(import.meta.url);
+const id = './lazy.cjs';
+const parse = JSON.parse;
+let calls = 0;
+JSON.parse = text => { calls++; return parse(text); };
+const filename = req.resolve(id);
+console.log(req.cache[filename] === undefined);
+const first = req(id);
+console.log(first.value, reads, calls);
+delete req.cache[filename];
+console.log(req(id) !== first, reads, calls);
+`,
+            "lazy.cjs": "module.exports = { value: 'lazy' };",
+        },
+        "main.mjs",
+    ));
+
+test("computed createRequire inherits self and imports only within the reader's package scope", () => {
+    const reader = `
+import { createRequire } from 'node:module';
+export default createRequire(import.meta.url);
+`;
+    agree(
+        {
+            "main.mjs": `
+import './seed.cjs';
+import nested from './sub/deep/reader.mjs';
+import other from './sub/other/reader.mjs';
+import installed from './node_modules/child/reader.mjs';
+if (false) import('./node_modules/seed/index.cjs');
+for (const req of [nested, other, installed]) {
+    for (const id of ['pkg', '#dep']) {
+        try { console.log(req.resolve(id), req(id)); } catch (e) { console.log(e.code); }
+    }
+}
+`,
+            "package.json":
+                '{"name":"pkg","exports":"./self.cjs","imports":{"#dep":"./self.cjs"}}',
+            "seed.cjs":
+                "module.exports = () => [require('pkg'), require('#dep')];",
+            "self.cjs": "module.exports = 'self';",
+            "sub/deep/reader.mjs": reader,
+            "sub/other/package.json": '{"name":"other"}',
+            "sub/other/reader.mjs": reader,
+            "node_modules/seed/index.cjs":
+                "module.exports = () => require('pkg');",
+            "node_modules/child/reader.mjs": reader,
+            "node_modules/pkg/index.cjs": "module.exports = 'installed';",
+            "node_modules/pkg/package.json": '{"main":"index.cjs"}',
+        },
+        "main.mjs",
+    );
+});
+
+test("computed createRequire defers invalid package boundaries until a non-builtin lookup", () =>
+    agree(
+        {
+            "main.mjs": `
+import { createRequire } from 'node:module';
+import './seed.cjs';
+if (false) import('./broken/lib/reader.mjs');
+const root = createRequire(import.meta.url);
+const req = createRequire(root.resolve('./broken/lib/reader.mjs'));
+const builtin = 'node:module';
+console.log(req.resolve(builtin), req(builtin).createRequire === createRequire);
+for (const id of ['../../self.cjs', '#dep', 'pkg', root.resolve('./self.cjs'), './missing']) {
+    try { console.log(req.resolve(id)); } catch (e) { console.log(e.code); }
+    try { console.log(req(id)); } catch (e) { console.log(e.code); }
+}
+`,
+            "package.json":
+                '{"name":"pkg","exports":"./self.cjs","imports":{"#dep":"./self.cjs"}}',
+            "seed.cjs":
+                "module.exports = () => [require('pkg'), require('#dep')];",
+            "self.cjs": "module.exports = 'self';",
+            "broken/package.json": "{",
+            "broken/lib/reader.mjs": "export {};",
+        },
+        "main.mjs",
+    ));
+
+test("computed createRequire probes files and directory entries before deferred syntax errors in siblings", () =>
+    agree(
+        {
+            "main.mjs": `
+import { createRequire } from 'node:module';
+import './x/index.js';
+import './y/index.js';
+import './y/main.cjs';
+import './z.js';
+import './z/index.js';
+import './addon/index.js';
+if (false) import('./lazy.cjs');
+const req = createRequire(import.meta.url);
+for (const id of ['./x', './y', './z', './x.cjs']) {
+    console.log(req.resolve(id));
+    try { console.log(req(id)); } catch (e) { console.log(e.name); }
+}
+const addon = './addon';
+console.log(req.resolve(addon));
+`,
+            "lazy.cjs":
+                "module.exports = () => [require('./x.cjs'), require('./y.cjs'), require('./addon.node')];",
+            "x.cjs": "const = ;",
+            "x/index.js": "module.exports = 42;",
+            "y.cjs": "const = ;",
+            "y/package.json": '{"main":"main.cjs"}',
+            "y/main.cjs": "module.exports = 'main';",
+            "y/index.js": "module.exports = 'index';",
+            "z.js": "module.exports = 'file';",
+            "z/index.js": "module.exports = 'index';",
+            "addon.node": "@",
+            "addon/index.js": "module.exports = 'index';",
+        },
+        "main.mjs",
+    ));
+
+test(
+    "a failed literal in another factory cannot shadow a computed Windows path",
+    { skip: process.platform !== "win32" },
+    () =>
+        agree(
+            {
+                "main.mjs": String.raw`
+import { createRequire } from 'node:module';
+import './dep.cjs';
+if (false) import('./lazy.cjs');
+const req = createRequire(import.meta.url);
+const id = '.\\dep.cjs';
+console.log(req.resolve(id), req(id));
+`,
+                "lazy.cjs": String.raw`module.exports = () => require('.\\dep.cjs');`,
+                "dep.cjs": "module.exports = 42;",
+            },
+            "main.mjs",
+        ),
+);
+
 test("factory discovery skips builtin initializers of unused CommonJS files", () =>
     agree(
         {

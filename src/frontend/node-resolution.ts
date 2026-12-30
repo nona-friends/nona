@@ -35,6 +35,8 @@ export interface NodeFileSystem {
     realpath(path: string): string;
 }
 
+type FileProbe = Pick<NodeFileSystem, "isFile">;
+
 /** `import`/`import()` versus `require()`: they select different `exports` conditions. */
 export type ResolutionKind = "import" | "require";
 
@@ -257,16 +259,14 @@ export class NodeResolver {
     }
 
     /** The nearest package.json at or above a file's directory (the package scope). */
-    packageScope(path: string, cachedOnly = false): PackageJson | undefined {
-        let directory = dirname(path);
+    packageScope(path: string): PackageJson | undefined {
+        return this.scopeAt(dirname(path));
+    }
+
+    scopeAt(directory: string): PackageJson | undefined {
         for (;;) {
             if (directory.endsWith("/node_modules")) return undefined;
-            // Linking computed requests must not probe new package boundaries.
-            const found = cachedOnly
-                ? this.packages.get(join(directory, "package.json"))
-                : this.packageAt(directory);
-            // null means a checked directory with no manifest.
-            if (cachedOnly && found === undefined) return undefined;
+            const found = this.packageAt(directory);
             if (found) return found;
             const parent = dirname(directory);
             if (parent === directory) return undefined;
@@ -427,19 +427,28 @@ export class NodeResolver {
         return this.loadFile(path) ?? this.loadDirectory(path, true);
     }
 
-    private loadFile(path: string): string | undefined {
-        return this.fs.isFile(path) ? path : this.loadWithExtension(path);
+    private loadFile(
+        path: string,
+        files: FileProbe = this.fs,
+    ): string | undefined {
+        return files.isFile(path) ? path : this.loadWithExtension(path, files);
     }
 
-    private loadWithExtension(path: string): string | undefined {
+    private loadWithExtension(
+        path: string,
+        files: FileProbe,
+    ): string | undefined {
         for (const extension of [".js", ".json", ".node"])
-            if (this.fs.isFile(path + extension)) return path + extension;
+            if (files.isFile(path + extension)) return path + extension;
         return undefined;
     }
 
-    private extraFile(path: string): string | undefined {
+    private extraFile(
+        path: string,
+        files: FileProbe = this.fs,
+    ): string | undefined {
         for (const extension of [".mjs", ".cjs"])
-            if (this.fs.isFile(path + extension)) return path + extension;
+            if (files.isFile(path + extension)) return path + extension;
         return undefined;
     }
 
@@ -449,28 +458,35 @@ export class NodeResolver {
     ): string | undefined {
         if (!this.fs.isDirectory(path))
             return probeSibling ? this.extraFile(path) : undefined;
+        return this.directoryEntry(path, probeSibling, this.fs);
+    }
+
+    /** Probe a known directory, optionally within just the linked program's files. */
+    directoryEntry(
+        path: string,
+        probeSibling: boolean,
+        files: FileProbe,
+    ): string | undefined {
         const pkg = this.packageAt(path);
         const main = pkg?.main
             ? normalizePath(join(path, pkg.main))
             : undefined;
+        const index = (directory: string) =>
+            this.loadWithExtension(join(directory, "index"), files);
         if (main !== undefined) {
-            const found = this.loadFile(main) ?? this.loadIndex(main);
+            const found = this.loadFile(main, files) ?? index(main);
             if (found) return found;
         }
         // A sibling x.mjs must not hide a Node-resolvable x/index.js.
         return (
-            this.loadIndex(path) ??
-            (probeSibling ? this.extraFile(path) : undefined) ??
+            index(path) ??
+            (probeSibling ? this.extraFile(path, files) : undefined) ??
             (main === undefined
                 ? undefined
-                : (this.extraFile(main) ??
-                  this.extraFile(join(main, "index")))) ??
-            this.extraFile(join(path, "index"))
+                : (this.extraFile(main, files) ??
+                  this.extraFile(join(main, "index"), files))) ??
+            this.extraFile(join(path, "index"), files)
         );
-    }
-
-    private loadIndex(directory: string): string | undefined {
-        return this.loadWithExtension(join(directory, "index"));
     }
 
     private resolvePackage(
