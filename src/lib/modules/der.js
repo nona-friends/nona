@@ -1,4 +1,7 @@
-// Dependency-free DER reader shared by certificate inspection and TLS.
+// Dependency-free DER reader shared by certificate inspection, TLS and keys.
+// Even a public field can share a backing store with private key material.
+const subarray = Function.prototype.call.bind(Uint8Array.prototype.subarray);
+
 function bytesToBigInt(bytes) {
     let hex = "";
     for (let i = 0; i < bytes.length; i++)
@@ -8,7 +11,7 @@ function bytesToBigInt(bytes) {
 function stripZeros(bytes) {
     let i = 0;
     while (i < bytes.length - 1 && bytes[i] === 0) i++;
-    return bytes.subarray(i);
+    return subarray(bytes, i);
 }
 
 export function derError(message) {
@@ -68,11 +71,11 @@ export function derChildren(bytes, node) {
     return items;
 }
 export function derValue(bytes, node) {
-    return bytes.subarray(node.start, node.end);
+    return subarray(bytes, node.start, node.end);
 }
 /** The whole encoding of a TLV (header included), for example to hash a TBSCertificate. */
 export function derEncoding(bytes, node) {
-    return bytes.subarray(node.offset, node.end);
+    return subarray(bytes, node.offset, node.end);
 }
 /** A two's-complement INTEGER as a BigInt. */
 export function derInteger(bytes, node) {
@@ -134,7 +137,7 @@ export function derOid(bytes, node) {
 export function derBitString(bytes, node) {
     const value = derValue(bytes, node);
     if (value.length === 0 || value[0] > 7) throw derError("bad BIT STRING");
-    return { unusedBits: value[0], bytes: value.subarray(1) };
+    return { unusedBits: value[0], bytes: subarray(value, 1) };
 }
 /** UTCTime or GeneralizedTime (Z form) as milliseconds since the epoch. */
 export function derTime(bytes, node) {

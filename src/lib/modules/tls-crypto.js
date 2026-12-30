@@ -8,7 +8,20 @@
 // come from node:crypto. The table-based AES and the limb arithmetic of the
 // NIST curves and RSA do not run in constant time; X25519, Poly1305 and the
 // tag comparison do not branch on secret data.
+import { aesExpandKey, aesEncryptBlock } from "nona:internal/crypto-aes";
 import { createHash, createHmac, randomBytes } from "node:crypto";
+import {
+    bytesOf,
+    stripZeros,
+    bytesBitLength,
+    bitOf,
+    limbsFromBytes,
+    limbsSub,
+    limbsCompare,
+    limbsIsZero,
+    MontgomeryField,
+    nistParameters,
+} from "nona:internal/crypto-field";
 
 import {
     derError,
@@ -42,15 +55,6 @@ export {
 
 // ---------------------------------------------------------------- helpers
 
-function bytesOf(value) {
-    if (value === undefined || value === null) return new Uint8Array(0);
-    if (typeof value === "string") return new TextEncoder().encode(value);
-    if (value instanceof Uint8Array) return value;
-    if (value instanceof ArrayBuffer) return new Uint8Array(value);
-    if (ArrayBuffer.isView(value))
-        return new Uint8Array(value.buffer, value.byteOffset, value.byteLength);
-    throw new TypeError("Expected a string, ArrayBuffer or typed array");
-}
 export function concatBytes(...parts) {
     let length = 0;
     for (let i = 0; i < parts.length; i++) length += parts[i].length;
@@ -154,142 +158,6 @@ export function deriveSecret(hash, secret, label, messages) {
 
 // -------------------------------------------------------------- AES-GCM
 
-// The S-box and the four encryption T-tables, computed once.
-const aesSbox = new Uint8Array(256);
-const aesT0 = new Int32Array(256),
-    aesT1 = new Int32Array(256),
-    aesT2 = new Int32Array(256),
-    aesT3 = new Int32Array(256);
-(function () {
-    const exp = new Uint8Array(256),
-        log = new Uint8Array(256);
-    for (let i = 0, x = 1; i < 255; i++) {
-        exp[i] = x;
-        log[x] = i;
-        x ^= (x << 1) ^ (x & 0x80 ? 0x11b : 0); // x *= 3
-        x &= 255;
-    }
-    for (let i = 0; i < 256; i++) {
-        let b = i === 0 ? 0 : exp[(255 - log[i]) % 255];
-        let s = b;
-        for (let r = 0; r < 4; r++) {
-            b = ((b << 1) | (b >> 7)) & 255;
-            s ^= b;
-        }
-        aesSbox[i] = s ^ 0x63;
-    }
-    for (let i = 0; i < 256; i++) {
-        const s = aesSbox[i],
-            s2 = ((s << 1) ^ (s & 0x80 ? 0x11b : 0)) & 255,
-            s3 = s2 ^ s;
-        const t = (s2 << 24) | (s << 16) | (s << 8) | s3;
-        aesT0[i] = t;
-        aesT1[i] = (t >>> 8) | (t << 24);
-        aesT2[i] = (t >>> 16) | (t << 16);
-        aesT3[i] = (t >>> 24) | (t << 8);
-    }
-})();
-
-function aesExpandKey(key) {
-    const nk = key.length / 4;
-    if (nk !== 4 && nk !== 6 && nk !== 8)
-        throw new RangeError("Invalid AES key length");
-    const rounds = nk + 6,
-        words = new Int32Array(4 * (rounds + 1));
-    for (let i = 0; i < nk; i++)
-        words[i] =
-            (key[4 * i] << 24) |
-            (key[4 * i + 1] << 16) |
-            (key[4 * i + 2] << 8) |
-            key[4 * i + 3];
-    let rcon = 1;
-    for (let i = nk; i < words.length; i++) {
-        let t = words[i - 1];
-        if (i % nk === 0) {
-            t =
-                ((aesSbox[(t >>> 16) & 255] << 24) |
-                    (aesSbox[(t >>> 8) & 255] << 16) |
-                    (aesSbox[t & 255] << 8) |
-                    aesSbox[t >>> 24]) ^
-                (rcon << 24);
-            rcon = ((rcon << 1) ^ (rcon & 0x80 ? 0x11b : 0)) & 255;
-        } else if (nk > 6 && i % nk === 4) {
-            t =
-                (aesSbox[t >>> 24] << 24) |
-                (aesSbox[(t >>> 16) & 255] << 16) |
-                (aesSbox[(t >>> 8) & 255] << 8) |
-                aesSbox[t & 255];
-        }
-        words[i] = words[i - nk] ^ t;
-    }
-    return { words, rounds };
-}
-/** Encrypt the block in state (four big-endian words) in place. */
-function aesEncryptBlock(schedule, state) {
-    const rk = schedule.words,
-        rounds = schedule.rounds;
-    let s0 = state[0] ^ rk[0],
-        s1 = state[1] ^ rk[1],
-        s2 = state[2] ^ rk[2],
-        s3 = state[3] ^ rk[3];
-    let k = 4;
-    for (let r = 1; r < rounds; r++) {
-        const t0 =
-                aesT0[s0 >>> 24] ^
-                aesT1[(s1 >>> 16) & 255] ^
-                aesT2[(s2 >>> 8) & 255] ^
-                aesT3[s3 & 255] ^
-                rk[k],
-            t1 =
-                aesT0[s1 >>> 24] ^
-                aesT1[(s2 >>> 16) & 255] ^
-                aesT2[(s3 >>> 8) & 255] ^
-                aesT3[s0 & 255] ^
-                rk[k + 1],
-            t2 =
-                aesT0[s2 >>> 24] ^
-                aesT1[(s3 >>> 16) & 255] ^
-                aesT2[(s0 >>> 8) & 255] ^
-                aesT3[s1 & 255] ^
-                rk[k + 2],
-            t3 =
-                aesT0[s3 >>> 24] ^
-                aesT1[(s0 >>> 16) & 255] ^
-                aesT2[(s1 >>> 8) & 255] ^
-                aesT3[s2 & 255] ^
-                rk[k + 3];
-        s0 = t0;
-        s1 = t1;
-        s2 = t2;
-        s3 = t3;
-        k += 4;
-    }
-    const S = aesSbox;
-    state[0] =
-        ((S[s0 >>> 24] << 24) |
-            (S[(s1 >>> 16) & 255] << 16) |
-            (S[(s2 >>> 8) & 255] << 8) |
-            S[s3 & 255]) ^
-        rk[k];
-    state[1] =
-        ((S[s1 >>> 24] << 24) |
-            (S[(s2 >>> 16) & 255] << 16) |
-            (S[(s3 >>> 8) & 255] << 8) |
-            S[s0 & 255]) ^
-        rk[k + 1];
-    state[2] =
-        ((S[s2 >>> 24] << 24) |
-            (S[(s3 >>> 16) & 255] << 16) |
-            (S[(s0 >>> 8) & 255] << 8) |
-            S[s1 & 255]) ^
-        rk[k + 2];
-    state[3] =
-        ((S[s3 >>> 24] << 24) |
-            (S[(s0 >>> 16) & 255] << 16) |
-            (S[(s1 >>> 8) & 255] << 8) |
-            S[s2 & 255]) ^
-        rk[k + 3];
-}
 /** Encrypt one 16-byte block (exported for the FIPS-197 test vectors). */
 export function aesEncrypt(key, block) {
     const state = new Int32Array(4);
@@ -882,212 +750,15 @@ export function x25519SharedSecret(privateKey, peerPublicKey) {
     return secret;
 }
 
-// ------------------------------------------------ Montgomery arithmetic
-
-// Residues modulo an odd number on 24-bit limbs (little-endian) in
-// Float64Arrays: a product of two limbs stays below 2^48, so every sum in
-// the Montgomery multiplication is an exact double. (BigInt division is
-// slow in Nona, so the NIST curves and RSA do not use BigInt.)
-const LIMB = 16777216;
-function limbsFromBytes(bytes, n) {
-    const out = new Float64Array(n);
-    for (let k = 0; k < bytes.length; k++) {
-        const value = bytes[bytes.length - 1 - k];
-        if (value) out[(k / 3) | 0] += value * (1 << (8 * (k % 3)));
-    }
-    return out;
-}
-function limbsToBytes(limbs, length) {
-    const out = new Uint8Array(length);
-    for (let k = 0; k < length; k++)
-        out[length - 1 - k] = (limbs[(k / 3) | 0] >>> (8 * (k % 3))) & 255;
-    return out;
-}
-function limbsCompare(a, b, n) {
-    for (let i = n - 1; i >= 0; i--)
-        if (a[i] !== b[i]) return a[i] > b[i] ? 1 : -1;
-    return 0;
-}
-function limbsIsZero(a) {
-    for (let i = 0; i < a.length; i++) if (a[i] !== 0) return false;
-    return true;
-}
-/** out = a - b over n limbs; returns the borrow (0 or 1). */
-function limbsSub(a, b, out, n) {
-    let borrow = 0;
-    for (let i = 0; i < n; i++) {
-        const v = a[i] - b[i] - borrow;
-        borrow = v < 0 ? 1 : 0;
-        out[i] = v + borrow * LIMB;
-    }
-    return borrow;
-}
-function limbsAdd(a, b, out, n) {
-    let carry = 0;
-    for (let i = 0; i < n; i++) {
-        const v = a[i] + b[i] + carry;
-        carry = v >= LIMB ? 1 : 0;
-        out[i] = v - carry * LIMB;
-    }
-    return carry;
-}
-/** The big-endian bytes without leading zeros. */
-function stripZeros(bytes) {
-    let i = 0;
-    while (i < bytes.length - 1 && bytes[i] === 0) i++;
-    return bytes.subarray(i);
-}
-function bytesBitLength(bytes) {
-    bytes = stripZeros(bytes);
-    let top = bytes[0],
-        bits = 0;
-    while (top) {
-        bits++;
-        top >>= 1;
-    }
-    return (bytes.length - 1) * 8 + bits;
-}
-/** Big-endian bytes minus a small number (the value must be larger). */
-function bytesMinus(bytes, small) {
-    const out = new Uint8Array(bytes);
-    for (let i = out.length - 1; i >= 0 && small; i--) {
-        const v = out[i] - small;
-        out[i] = v;
-        small = v < 0 ? 1 : 0;
-    }
-    return out;
-}
-function bitOf(bytes, i) {
-    const at = bytes.length - 1 - (i >> 3);
-    return at < 0 ? 0 : (bytes[at] >> (i & 7)) & 1;
-}
-
-class MontgomeryField {
-    constructor(modulus) {
-        modulus = stripZeros(bytesOf(modulus));
-        if (!(modulus[modulus.length - 1] & 1) || bytesBitLength(modulus) < 2)
-            throw new RangeError("Montgomery modulus must be odd");
-        const n = Math.ceil(modulus.length / 3);
-        this.n = n;
-        this.modulus = modulus;
-        this.byteLength = modulus.length;
-        this.m = limbsFromBytes(modulus, n);
-        // mPrime = -m^-1 mod 2^24 (Newton iteration doubles the correct bits).
-        const m0 = this.m[0];
-        let x = 1;
-        for (let i = 0; i < 5; i++) {
-            const p = (m0 * x) % LIMB;
-            x = (x * ((2 - p + LIMB) % LIMB)) % LIMB;
-        }
-        this.mPrime = (LIMB - x) % LIMB;
-        this.t = new Float64Array(n + 2);
-        // R^2 mod m, R = 2^(24n), by doubling 1.
-        const r2 = new Float64Array(n);
-        r2[0] = 1;
-        for (let i = 0; i < 48 * n; i++) this.add(r2, r2, r2);
-        this.r2 = r2;
-        this.unit = new Float64Array(n);
-        this.unit[0] = 1;
-        this.one = this.toMont(this.unit);
-    }
-    element() {
-        return new Float64Array(this.n);
-    }
-    /** out = a * b / R mod m (inputs below m; out may alias them). */
-    mul(a, b, out) {
-        const n = this.n,
-            m = this.m,
-            t = this.t,
-            mp = this.mPrime;
-        t.fill(0);
-        for (let i = 0; i < n; i++) {
-            const ai = a[i];
-            let c = 0,
-                v;
-            if (ai !== 0) {
-                for (let j = 0; j < n; j++) {
-                    v = t[j] + ai * b[j] + c;
-                    c = Math.floor(v / LIMB);
-                    t[j] = v - c * LIMB;
-                }
-                v = t[n] + c;
-                c = Math.floor(v / LIMB);
-                t[n] = v - c * LIMB;
-                t[n + 1] += c;
-            }
-            v = t[0] * mp;
-            const q = v - Math.floor(v / LIMB) * LIMB;
-            v = t[0] + q * m[0];
-            c = Math.floor(v / LIMB);
-            for (let j = 1; j < n; j++) {
-                v = t[j] + q * m[j] + c;
-                c = Math.floor(v / LIMB);
-                t[j - 1] = v - c * LIMB;
-            }
-            v = t[n] + c;
-            c = Math.floor(v / LIMB);
-            t[n - 1] = v - c * LIMB;
-            t[n] = t[n + 1] + c;
-            t[n + 1] = 0;
-        }
-        if (t[n] !== 0 || limbsCompare(t, m, n) >= 0) limbsSub(t, m, out, n);
-        else for (let i = 0; i < n; i++) out[i] = t[i];
-        return out;
-    }
-    add(a, b, out) {
-        if (
-            limbsAdd(a, b, out, this.n) ||
-            limbsCompare(out, this.m, this.n) >= 0
-        )
-            limbsSub(out, this.m, out, this.n);
-        return out;
-    }
-    sub(a, b, out) {
-        if (limbsSub(a, b, out, this.n)) limbsAdd(out, this.m, out, this.n);
-        return out;
-    }
-    toMont(a) {
-        return this.mul(a, this.r2, this.element());
-    }
-    fromMont(a) {
-        return this.mul(a, this.unit, this.element());
-    }
-    /** base^exponent for a Montgomery-form base and big-endian exponent bytes. */
-    pow(base, exponent) {
-        const result = new Float64Array(this.one);
-        for (let i = exponent.length * 8 - 1, started = false; i >= 0; i--) {
-            if (started) this.mul(result, result, result);
-            if (bitOf(exponent, i)) {
-                this.mul(result, base, result);
-                started = true;
-            }
-        }
-        return result;
-    }
-    /** a^-1 for a prime modulus (Fermat), in Montgomery form. */
-    invert(a) {
-        if (!this._minusTwo) this._minusTwo = bytesMinus(this.modulus, 2);
-        return this.pow(a, this._minusTwo);
-    }
-    /** The limbs of big-endian bytes, or null when the value is not below the modulus. */
-    fromBytes(bytes) {
-        bytes = stripZeros(bytesOf(bytes));
-        if (bytes.length > this.byteLength) return null;
-        const limbs = limbsFromBytes(bytes, this.n);
-        return limbsCompare(limbs, this.m, this.n) < 0 ? limbs : null;
-    }
-    toBytes(limbs) {
-        return limbsToBytes(limbs, this.byteLength);
-    }
-}
-
 // ------------------------------------------------------ NIST P-256, P-384
 
 // Short Weierstrass curves y^2 = x^3 - 3x + b in Jacobian coordinates with
 // coordinates in Montgomery form. A point is [X, Y, Z]; Z = 0 is the point
 // at infinity. The ladder and the field operations branch on data, so this
 // code does not run in constant time.
-function curve(name, size, p, n, b, gx, gy) {
+function curve(name) {
+    const { p, n, b, gx, gy } = nistParameters(name);
+    const size = p.length / 2;
     const F = new MontgomeryField(hexBytes(p)),
         N = new MontgomeryField(hexBytes(n));
     const c = { name, size, F, N, b: F.toMont(F.fromBytes(hexBytes(b))) };
@@ -1112,24 +783,8 @@ function curve(name, size, p, n, b, gx, gy) {
 let curveTable = null;
 function curveOf(name) {
     if (!curveTable) {
-        const p256 = curve(
-            "P-256",
-            32,
-            "ffffffff00000001000000000000000000000000ffffffffffffffffffffffff",
-            "ffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551",
-            "5ac635d8aa3a93e7b3ebbd55769886bc651d06b0cc53b0f63bce3c3e27d2604b",
-            "6b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a13945d898c296",
-            "4fe342e2fe1a7f9b8ee7eb4a7c0f9e162bce33576b315ececbb6406837bf51f5",
-        );
-        const p384 = curve(
-            "P-384",
-            48,
-            "fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffeffffffff0000000000000000ffffffff",
-            "ffffffffffffffffffffffffffffffffffffffffffffffffc7634d81f4372ddf581a0db248b0a77aecec196accc52973",
-            "b3312fa7e23ee7e4988e056be3f82d19181d9c6efe8141120314088f5013875ac656398d8a2ed19d2a85c8edd3ec2aef",
-            "aa87ca22be8b05378eb1c71ef320ad746e1d3b628ba79b9859f741e082542a385502f25dbf55296c3a545e3872760ab7",
-            "3617de4a96262c6f5d9e98bf9292dc29f8f41dbd289a147ce9da3113b5f0b8c00a60b1ce1d7e819d7a431d7c90ea0e5f",
-        );
+        const p256 = curve("P-256");
+        const p384 = curve("P-384");
         curveTable = {
             "P-256": p256,
             prime256v1: p256,
