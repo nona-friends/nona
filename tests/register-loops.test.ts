@@ -17,8 +17,7 @@ import {
 // GPRs, proven Number accumulators in XMM registers, written back as boxed
 // Numbers at calls, safepoints and exits.
 
-/** The register copy of fn's first planned loop (its `.r` blocks). */
-function registerCopy(source: string, fn = "js.fn.0"): string {
+function functionAssembly(source: string, fn = "js.fn.0"): string {
     const result = compile(source, {
         fileName: "/app.js",
         target: "linux-x64",
@@ -26,10 +25,15 @@ function registerCopy(source: string, fn = "js.fn.0"): string {
     });
     assert.ok(result.ok);
     const assembly = result.assembly!;
-    const body = assembly.slice(
+    return assembly.slice(
         assembly.indexOf(fn + ":"),
         assembly.indexOf(fn + ".end:"),
     );
+}
+
+/** The register copy of fn's first planned loop (its `.r` blocks). */
+function registerCopy(source: string, fn = "js.fn.0"): string {
+    const body = functionAssembly(source, fn);
     const start = body.search(/\.block\.\d+\.r:/);
     assert.ok(start >= 0, "the loop has a register copy");
     const rest = body.slice(start),
@@ -77,6 +81,115 @@ test("782: guarded scalar inputs remove per-iteration arithmetic and comparison 
     assert.equal(hot.match(/movsd xmm0, \[r11\+rax\*8\]/g)?.length, 2);
     assert.doesNotMatch(hot, /cmp rax, 3\n|\$ropeCheck\$/);
     assert.doesNotMatch(loop, /\$generic\$|\$branchSlow\$|ymm\d/);
+});
+
+const stencil = `
+function stencil(buffer, n, gain) {
+    const data = new Int32Array(buffer, 4, n);
+    for (let gap = 1; gap < n; gap++) {
+        for (let i = 0; i < n - gap; i++) {
+            data[i] = data[i + gap] + data[i] * gain;
+        }
+    }
+    return data;
+}`;
+
+test("782: a checked local view avoids per-element kind dispatch in the inner loop", () => {
+    const hot = registerCopy(stencil);
+    assert.doesNotMatch(hot, /\$elementOther\$|cmp r9, 9/);
+    assert.equal(hot.match(/movsxd rax, dword \[r11\+rax\*4\]/g)?.length, 2);
+    assert.match(hot, /mov \[r11\+rax\*4\], r10d/);
+    assert.match(hot, /mulsd [\s\S]*addsd /);
+    assert.match(hot, /\$elementSlow\$/, "overflow still has a slow store");
+
+    const unknown = registerCopy(
+        stencil.replace("new Int32Array(buffer, 4, n)", "buffer"),
+    );
+    assert.equal(unknown.match(/\$elementOther\$/g)?.length, 3);
+    const calls = functionAssembly(stencil.replace("* gain", "* gain()"));
+    assert.doesNotMatch(calls, /call rt\.typedLoopGuard/);
+    assert.match(calls, /call rt\.elementGet/);
+});
+
+const rescale = (type: string) => `
+function rescale${type}(values, divisor) {
+    const view = new ${type}(values);
+    for (let i = 0; i < 3; i++) view[i] = view[i] / divisor;
+    return view;
+}`;
+
+test("782: a kind miss has a boxed loop even with a constant bound", () => {
+    const body = functionAssembly(rescale("Uint32Array"));
+    const entry = body.slice(0, body.search(/\.block\.\d+\.r:/));
+    assert.match(
+        entry,
+        /call rt\.typedLoopGuard[\s\S]*cmp rax, 6\n.*jne .*\.generic\n/,
+    );
+    assert.match(
+        body,
+        /mov eax, \[r11\+rax\*4\][\s\S]*\.generic:[\s\S]*\$elementOther\$/,
+    );
+    const redefined = rescale("Uint32Array")
+        .replace("const view", "let view")
+        .replace("for (let", "if (divisor < 0) view = values; for (let");
+    assert.match(registerCopy(redefined), /\$elementOther\$/);
+});
+
+test("782: local view kinds, conversion misses and replaced constructors agree with Node", () => {
+    const types = [
+        "Uint8Array",
+        "Uint32Array",
+        "Int32Array",
+        "Float32Array",
+        "Float64Array",
+    ];
+    const source =
+        stencil +
+        types.map(rescale).join("") +
+        `
+for (const scale of [${types.map((t) => "rescale" + t).join(",")}]) {
+    for (const divisor of [3, -2, 0, NaN, 1e-30]) {
+        const view = scale([4294967295, -2147483648, 0], divisor);
+        console.log(view.join(), Object.is(view[2], -0));
+    }
+}
+const original = Int32Array;
+function combine(buffer, input) {
+    const out = new Int32Array(buffer, 4, 4);
+    for (let i = 0; i < 4; i++) out[i] = out[i] / 2 + input[i];
+}
+for (const offset of [0, 1, 5]) {
+    const words = new original([21, 4, -2, 8, 12, 3, 5, 6, 9]);
+    combine(words.buffer, words.subarray(offset, offset + 4));
+    console.log(words.join());
+}
+for (const gain of [-1.5, 2 ** 33, -(2 ** 63), NaN, Infinity]) {
+    const words = new original([99, 1, 2147483647, -3, -2147483648, 7, 88]);
+    stencil(words.buffer, 5, gain);
+    console.log(words.join());
+}
+// A replacement can return another fixed layout, a shorter view, a
+// BigInt view, or an ordinary object with observable element accesses.
+let replacement, events = "";
+globalThis.Int32Array = function () { return replacement; };
+for (const view of [new Float64Array([-0, -0, 3.25, 9.5]),
+                    new Uint32Array([4294967295, 2, 3, 4]),
+                    new original([9, 8]), new BigInt64Array(4),
+                    {get 0(){events += "r"; return 3}, set 0(v){events += v}, 1:4, 2:5, 3:6}]) {
+    replacement = view;
+    try {
+        const result = stencil(null, 4, 0.5);
+        console.log(result[0], result[1], result[2], events);
+    } catch (e) { console.log(e.name); }
+}
+globalThis.Int32Array = original;
+`;
+    const expected = runOracle(source).stdout;
+    for (const gcStress of [false, true]) {
+        const run = runOnHost(source, { gcStress });
+        assert.equal(run.status, 0, run.stderr);
+        assert.equal(run.stdout, expected, `gcStress=${gcStress}`);
+    }
 });
 
 test("782: word loads, exact products and low-word stores stay in GPRs", () => {

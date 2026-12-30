@@ -12,6 +12,7 @@ import {
 import { destinations } from "../../ir/locations.js";
 import type { Reg, Xmm } from "./assembler.js";
 import { canEmitAvx2 } from "../machine/context.js";
+import { typedElementSite, type ElementType } from "./element-sites.js";
 import { planPackedLoop } from "./packed-loops.js";
 
 /**
@@ -65,6 +66,8 @@ export interface RegisterLoop {
     integers: Map<number, { reg: Reg; kind: IntegerKind }>;
     /** Invariant views narrowed once on entry to 32-bit integer elements. */
     integerViews: ReadonlySet<number>;
+    /** Exact element kinds to check before entering the scalar register copy. */
+    elementTypes: Map<number, ElementType>;
     /** Double slots. */
     doubles: Map<number, Xmm>;
     /** Read-only bound slots held as int64s from the entry (their frame slots stay current). */
@@ -98,6 +101,47 @@ const int32Constant = (value: unknown): value is number =>
     value < 2 ** 31 &&
     !Object.is(value, -0);
 
+// Element tags from runtime/typed-array.ts. A global constructor can be
+// replaced, so this is only a prediction for the entry test.
+const viewConstructors = new Map<string, ElementType>([
+    ["Uint8Array", 1],
+    ["Uint32Array", 6],
+    ["Int32Array", 7],
+    ["Float32Array", 8],
+    ["Float64Array", 9],
+]);
+
+function localViewHints(fn: FunctionIR) {
+    // Keep the last write in a single defining block. In particular a
+    // pinned local can have a dead-zone marker before its initializer.
+    const defs = new Map<number, { block: number; op: Operation } | null>();
+    for (const block of fn.blocks)
+        for (const op of block.operations)
+            for (const d of destinations(op)) {
+                const prior = defs.get(d);
+                defs.set(
+                    d,
+                    prior === undefined || prior?.block === block.id
+                        ? { block: block.id, op }
+                        : null,
+                );
+            }
+    return (object: number, members: ReadonlySet<number>) => {
+        const def = defs.get(object);
+        // The actual receiver slot must be invariant, even when its
+        // initializer reads another slot that can change later.
+        if (!def || members.has(def.block)) return;
+        const result =
+            def.op.kind === "copy" ? defs.get(def.op.source)?.op : def.op;
+        if (result?.kind !== "constructorResult") return;
+        const instance = defs.get(result.instance)?.op;
+        if (instance?.kind !== "newInstance") return;
+        const callee = defs.get(instance.callee)?.op;
+        if (callee?.kind === "readGlobalProperty")
+            return viewConstructors.get(callee.name);
+    };
+}
+
 /** The plan of every loop of fn that keeps Numbers in registers (see above). */
 export function planRegisterLoops(
     fn: FunctionIR,
@@ -110,28 +154,41 @@ export function planRegisterLoops(
     if (disabled || !loops?.length || fn.generator) return [];
     const byId = new Map(fn.blocks.map((b) => [b.id, b]));
     const handlerTargets = new Set<number>();
-    const guarded = new Map<number, number>();
+    // Checked header -> counter for packing, or undefined for scalar only.
+    const guarded = new Map<number, number | undefined>();
+    let hasConstructor = false;
     const vectorize = canEmitAvx2();
     for (const block of fn.blocks) {
         const call = block.operations.at(-1),
             t = block.terminator;
         if (
-            vectorize &&
             t.kind === "branch" &&
             call?.kind === "call" &&
             call.target === "rt.typedLoopGuard" &&
             call.dest === t.condition
-        )
+        ) {
             // Only direct guard-to-header edges permit packing. A dynamic
             // subtraction preheader admits ordered same-view dependencies.
-            guarded.set(t.yes, call.arguments[1]!);
+            const entry = byId.get(t.yes)!;
+            if (entry.terminator.kind === "branch")
+                guarded.set(t.yes, vectorize ? call.arguments[1] : undefined);
+            else if (
+                entry.terminator.kind === "jump" &&
+                entry.operations.length === 1 &&
+                entry.operations[0]?.kind === "binary" &&
+                entry.operations[0].operator === "-"
+            )
+                guarded.set(entry.terminator.target, undefined);
+        }
         if (block.exceptionTarget !== undefined)
             handlerTargets.add(block.exceptionTarget);
         for (const op of block.operations) {
             if (suspendKinds.has(op.kind)) return [];
             if (op.kind === "pushHandler") handlerTargets.add(op.target);
+            if (op.kind === "newInstance") hasConstructor = true;
         }
     }
+    let hint: ReturnType<typeof localViewHints> | undefined;
     const plans: RegisterLoop[] = [];
     const taken = new Set<number>();
     const ordered = [...loops].sort(
@@ -185,6 +242,34 @@ export function planRegisterLoops(
                 liveness.get(loop.header)!.liveIn,
                 floor,
             );
+        if (
+            hasConstructor &&
+            guarded.has(loop.header) &&
+            !plan.packed &&
+            !plan.integerViews.size
+        ) {
+            // Amortize an entry check over repeated accesses. The checked
+            // loop already proves each receiver is a fixed Number view.
+            const seen = new Set<number>();
+            const live = liveness.get(loop.header)!.liveIn;
+            for (const block of loopBlocks)
+                for (const op of block.operations) {
+                    if (
+                        !typedElementSite(fn.id, op) ||
+                        !op.unchecked ||
+                        !op.typedAccess ||
+                        !isLive(live, op.object, floor)
+                    )
+                        continue;
+                    if (seen.has(op.object)) {
+                        hint ??= localViewHints(fn);
+                        const type = hint(op.object, members);
+                        if (type !== undefined)
+                            plan.elementTypes.set(op.object, type);
+                    }
+                    seen.add(op.object);
+                }
+        }
         for (const id of members) taken.add(id);
         plans.push(plan);
     }
@@ -477,6 +562,7 @@ function planLoop(
         members,
         integers,
         integerViews,
+        elementTypes: new Map(),
         doubles,
         bounds,
         checks,

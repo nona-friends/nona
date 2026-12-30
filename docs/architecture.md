@@ -584,6 +584,20 @@ a failed outer guard. An inner loop repeats admission for each enclosing
 iteration. A slow individual conversion completes at its original site,
 so an earlier store is never replayed.
 
+For scalar loops without packed or word specialization, the
+[register planner](../src/backend/x64/register-loops.ts) can also check an
+exact element kind once per entry. It looks for repeated checked accesses
+to a live receiver defined in one block outside the loop. It predicts
+the layout from a local construction of `Uint8Array`, `Uint32Array`,
+`Int32Array`, `Float32Array` or `Float64Array`. JavaScript can replace the constructor,
+so only a match against the actual view's element type authorizes direct
+loads and stores. A mismatch enters the boxed copy with per-site dispatch.
+The [element emitter](../src/backend/x64/element-sites.ts) reloads the
+backing address and view offset at each access, keeps arithmetic in its
+original representation and preserves store conversion checks. The
+[nested stencil test](../tests/register-loops.test.ts) covers overlapping
+views, nonzero offsets, replaced constructors and conversion overflow.
+
 [`representations.ts`](../src/ir/representations.ts) bounds each word load
 between −2^31 and 2^32−1. It combines all definitions of a slot, requiring an
 independent int32 proof for a live incoming value. Each addition, subtraction
@@ -594,8 +608,9 @@ retain binary64 arithmetic even if a later shift discards high bits.
 The shared emitter sign-extends signed loads, zero-extends unsigned loads,
 uses 64-bit arithmetic for exact intermediates and takes low bits only for
 the specified conversions and stores. Float64 and Float32 accesses can feed
-double registers directly. Other kinds retain per-site dispatch and runtime
-fallback. Calls and safepoints retain the [register write-back rules](#register-resident-numbers-424).
+double registers directly. Accesses without a layout proof retain per-site
+dispatch and runtime fallback. Calls and safepoints retain the
+[register write-back rules](#register-resident-numbers-424).
 
 [`if-conversion.ts`](../src/ir/if-conversion.ts) matches two single-entry
 arms of up to eight operations each with the same continuation and exception

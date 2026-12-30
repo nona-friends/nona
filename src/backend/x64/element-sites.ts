@@ -8,6 +8,9 @@ import {
     TypedArrayLayout,
 } from "../../runtime/array-buffer-layout.js";
 
+/** Numeric layouts with direct scalar loads and stores. */
+export type ElementType = 1 | 6 | 7 | 8 | 9;
+
 /** What the element and literal store paths need of the function being emitted (operations.ts). */
 export interface SiteEmitter {
     a: Assembler;
@@ -18,6 +21,8 @@ export interface SiteEmitter {
     pushCold(emit: () => void): void;
     /** The GPR that holds slot n as an integer inside a register loop (register-loops.ts). */
     integerKey?(n: number): Reg | undefined;
+    /** Exact kind checked at register-loop entry for an invariant view. */
+    elementType?(n: number): ElementType | undefined;
 }
 type PropertyOp = Extract<Operation, { kind: "property" }>;
 type SetPropertyOp = Extract<Operation, { kind: "setProperty" }>;
@@ -47,8 +52,9 @@ function checkedIndex(s: SiteEmitter, key: number, slow: string) {
  * array path of rt.elementGet / rt.elementSet (array-elements.ts): a typed
  * array over a fixed-length buffer that is not detached and an integer index
  * below its length, with -0 as 0. R10 = the typed array, RAX = the index,
- * R9 = the element type, R11 = the address of element 0; anything else jumps
- * to slow before any slot is written. Changes RCX and XMM0-1. A key held as
+ * R9 = the element type unless returned statically, R11 = the address of
+ * element 0. Anything else jumps to slow before any slot is written.
+ * Changes RCX and XMM0-1. A key held as
  * an integer in a register (register-loops.ts) is the index as it is: a
  * negative one fails the unsigned length test.
  */
@@ -58,14 +64,14 @@ function typedElement(
     key: number,
     slow: string | undefined,
     ordinary?: string,
-): void {
+): ElementType | undefined {
     const { a } = s,
         integer = s.integerKey?.(key);
     // In a loop versioned by src/ir/typed-loops.ts the guard has established
     // both endpoints of this affine key. Use its original value (including
-    // -0), never recompute it with wrapping integer arithmetic. Element
-    // kind dispatch and store conversions remain at the individual sites.
+    // -0), never recompute it with wrapping integer arithmetic.
     if (slow === undefined) {
+        const type = s.elementType?.(object);
         a.load("r10", s.payload(object));
         a.load("r11", { base: "r10", disp: TypedArrayLayout.buffer });
         if (integer) a.mov("rax", integer);
@@ -73,11 +79,12 @@ function typedElement(
             a.movsd("xmm0", s.payload(key));
             a.cvttsd2si("rax", "xmm0");
         }
-        a.load("r9", { base: "r10", disp: TypedArrayLayout.elementType });
+        if (type === undefined)
+            a.load("r9", { base: "r10", disp: TypedArrayLayout.elementType });
         a.load("r11", { base: "r11", disp: ArrayBufferLayout.bytes });
         a.load("rcx", { base: "r10", disp: TypedArrayLayout.byteOffset });
         a.add("r11", "rcx");
-        return;
+        return type;
     }
     a.load("rax", s.value(object));
     a.cmp("rax", 5);
@@ -110,6 +117,19 @@ function indexed(a: Assembler, scale: 1 | 4 | 8): Mem {
     if (scale !== 1) a.shl("rax", scale === 8 ? 3 : 2);
     a.add("r11", "rax");
     return { base: "r11" };
+}
+
+/** Only reached after the outer guard proved a stable Number view. */
+export function checkElementType(
+    a: Assembler,
+    object: Mem,
+    type: ElementType,
+    slow: string,
+) {
+    a.load("r10", object);
+    a.load("rax", { base: "r10", disp: TypedArrayLayout.elementType });
+    a.cmp("rax", type);
+    a.jcc("ne", slow);
 }
 
 /** The outer typed guard proved a stable Number view and the original
@@ -165,9 +185,9 @@ export function typedElementSite(
 }
 
 /**
- * `object[i]` with a Number i in program code: Float64 elements inline, Int32,
- * Float32, Uint8 and dense own elements out of line, misses via rt.elementGet. False
- * when the site does not qualify (nothing is emitted).
+ * `object[i]` with a Number i in program code. An exact entry check lets
+ * the load write its destination directly. Otherwise try Float64 inline,
+ * Int32, Float32, Uint8 and dense own elements out of line, then rt.elementGet.
  */
 export function emitTypedElementGet(
     s: SiteEmitter,
@@ -188,16 +208,27 @@ export function emitTypedElementGet(
         number = a.unique("elementNumber"),
         dense = target || op.unchecked ? undefined : a.unique("elementDense"),
         done = a.unique("elementDone");
-    typedElement(
+    const type = typedElement(
         s,
         op.object,
         op.key,
         op.unchecked && op.typedAccess ? undefined : slow,
         dense,
     );
-    a.cmp("r9", 9);
-    a.jcc("ne", other);
-    a.movsd("xmm0", indexed(a, 8));
+    if (type === undefined) {
+        a.cmp("r9", 9);
+        a.jcc("ne", other);
+    }
+    const result = type !== undefined && target ? target : "xmm0";
+    if (type === undefined || type === 9) a.movsd(result, indexed(a, 8));
+    else if (type === 8) a.cvtss2sd(result, indexed(a, 4));
+    else {
+        if (type === 7) a.loadSigned32("rax", indexed(a, 4));
+        else if (type === 6) a.load("rax", indexed(a, 4), 32);
+        else a.load("rax", indexed(a, 1), 8);
+        a.cvtsi2sd(result, "rax");
+    }
+    if (type !== undefined && target) return true;
     a.label(number);
     if (target) a.movsd(target, "xmm0");
     else {
@@ -205,6 +236,7 @@ export function emitTypedElementGet(
         a.store(s.value(op.dest), "rax");
         a.storesd(s.payload(op.dest), "xmm0");
     }
+    if (type !== undefined) return true;
     s.pushCold(() => {
         const uint8 = a.unique("elementUint8"),
             integer = a.unique("elementInteger");
@@ -263,11 +295,30 @@ export function emitTypedElementGet(
     return true;
 }
 
+/** XMM0 holds the Number. Conversion failures go to this store's stub,
+ * never back to loop entry after earlier writes. */
+function storeNumber(a: Assembler, type: ElementType, slow: string) {
+    if (type === 9) a.storesd(indexed(a, 8), "xmm0");
+    else if (type === 8) {
+        a.cvtsd2ss("xmm0", "xmm0");
+        a.movqFromXmm("r10", "xmm0");
+        a.store(indexed(a, 4), "r10", 32);
+    } else {
+        // NaN, infinities and magnitudes from 2^63 give the indefinite
+        // integer. RCX held the consumed view offset. Keep RAX as index.
+        a.cvttsd2si("r10", "xmm0");
+        a.mov("rcx", 0x8000000000000000n);
+        a.cmp("r10", "rcx");
+        a.jcc("e", slow);
+        if (type === 1) a.store(indexed(a, 1), "r10", 8);
+        else a.store(indexed(a, 4), "r10", 32);
+    }
+}
+
 /**
- * `object[i] = value` with a Number i and a Number value in program code:
- * Float64 elements inline, Float32 and 8- and 32-bit integers (the low bits of the
- * truncated value) out of line, everything else (clamped and BigInt elements,
- * other values) rt.elementSet (#240). False when the site does not qualify.
+ * `object[i] = value` with a Number i in program code. Inline the checked
+ * layout or try Float64 first. Other supported layouts use the same
+ * conversions out of line. Non-Numbers and misses use rt.elementSet (#240).
  */
 export function emitTypedElementSet(
     s: SiteEmitter,
@@ -291,49 +342,41 @@ export function emitTypedElementSet(
         a.cmp("rax", 3);
         a.jcc("ne", slow);
     }
-    typedElement(
+    const type = typedElement(
         s,
         op.object,
         op.key,
         op.unchecked && op.typedAccess ? undefined : slow,
     );
     a.movsd("xmm0", source ?? s.payload(op.source));
-    a.cmp("r9", 9);
-    a.jcc("ne", other);
-    a.storesd(indexed(a, 8), "xmm0");
+    if (type === undefined) {
+        a.cmp("r9", 9);
+        a.jcc("ne", other);
+    }
+    storeNumber(a, type ?? 9, slow);
+    if (source && (type === 8 || type === 9)) return true;
     s.pushCold(() => {
-        const byte = a.unique("elementByte");
-        // NaN, infinities and magnitudes from 2^63 (the indefinite integer)
-        // go to the stub.
-        const truncate = () => {
-            a.cvttsd2si("r10", "xmm0");
-            // RCX held the consumed view offset. Keep the index in RAX.
-            a.mov("rcx", 0x8000000000000000n);
-            a.cmp("r10", "rcx");
-            a.jcc("e", slow);
-        };
-        a.label(other);
-        const word = a.unique("elementWord");
-        a.cmp("r9", 8);
-        a.jcc("ne", word);
-        a.cvtsd2ss("xmm0", "xmm0");
-        a.movqFromXmm("r10", "xmm0");
-        a.store(indexed(a, 4), "r10", 32);
-        a.jmp(done);
-        a.label(word);
-        a.cmp("r9", 6);
-        a.jcc("b", byte);
-        a.cmp("r9", 7);
-        a.jcc("a", slow);
-        truncate();
-        a.store(indexed(a, 4), "r10", 32);
-        a.jmp(done);
-        a.label(byte);
-        a.cmp("r9", 2);
-        a.jcc("a", slow);
-        truncate();
-        a.store(indexed(a, 1), "r10", 8);
-        a.jmp(done);
+        if (type === undefined) {
+            const byte = a.unique("elementByte");
+            a.label(other);
+            const word = a.unique("elementWord");
+            a.cmp("r9", 8);
+            a.jcc("ne", word);
+            storeNumber(a, 8, slow);
+            a.jmp(done);
+            a.label(word);
+            a.cmp("r9", 6);
+            a.jcc("b", byte);
+            a.cmp("r9", 7);
+            a.jcc("a", slow);
+            storeNumber(a, 7, slow);
+            a.jmp(done);
+            a.label(byte);
+            a.cmp("r9", 2);
+            a.jcc("a", slow);
+            storeNumber(a, 1, slow);
+            a.jmp(done);
+        }
         a.label(slow);
         s.pointer("rcx", op.object);
         s.pointer("rdx", op.key);

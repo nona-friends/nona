@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Check the element type of eligible local typed arrays once per scalar
+  loop entry. Repeated reads and writes then use the verified layout,
+  with per-access dispatch retained on a mismatch
+  ([#782](https://github.com/nona-friends/nona/issues/782)).
+
 - Define and validate 415 candidate x86-64 instruction contracts. Report
   direct encoders, coverage gaps, macro and raw observations and ARM64
   fallbacks from a pinned revision. Check the 400-ID independent verification

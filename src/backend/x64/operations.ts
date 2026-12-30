@@ -24,6 +24,7 @@ import {
 } from "../../runtime/shapes.js";
 import {
     emitLiteralStore,
+    checkElementType,
     checkWordView,
     emitWordElement,
     emitTypedElementGet,
@@ -869,6 +870,7 @@ export function emitFunction(context: EmitContext, fn: FunctionIR): void {
         pointer,
         pushCold,
         integerKey: (n) => region?.integers.get(n)?.reg,
+        elementType: (n) => region?.elementTypes.get(n),
     };
     const frame = { a, value, payload, pointer, pushCold };
     // A derived constructor's this starts uninitialized, in a cell that its
@@ -955,7 +957,11 @@ export function emitFunction(context: EmitContext, fn: FunctionIR): void {
                         copy: "register",
                         loop,
                     });
-                if (loop.checks.length || loop.integerViews.size)
+                if (
+                    loop.checks.length ||
+                    loop.integerViews.size ||
+                    loop.elementTypes.size
+                )
                     for (const id of loop.blocks)
                         emissions.push({
                             block: byId.get(id)!,
@@ -1024,6 +1030,8 @@ export function emitFunction(context: EmitContext, fn: FunctionIR): void {
         a.label(fn.id + ".block." + loop.header);
         for (const object of loop.integerViews)
             checkWordView(a, payload(object), generic);
+        for (const [object, type] of loop.elementTypes)
+            checkElementType(a, payload(object), type, generic);
         for (const c of loop.checks) {
             a.load("rax", value(c.slot));
             a.cmp("rax", 3);
