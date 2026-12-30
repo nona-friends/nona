@@ -16,6 +16,7 @@ import { compile, modulePath, nodeModuleHost } from "../src/compiler.js";
 import { resolutionErrorCode } from "../src/diagnostics.js";
 import { requireHostTarget, type Target } from "../src/target.js";
 import { withBuiltinModules } from "../src/frontend/builtin-modules.js";
+import { loadModuleGraph } from "../src/frontend/modules.js";
 import {
     NodeResolver,
     parsePackageSpecifier,
@@ -827,6 +828,34 @@ console.log("continued");
     assert.equal(native, oracle);
 });
 
+test("require checks early and linking errors before rejecting top-level await", () =>
+    agree(
+        {
+            "main.cjs": `
+try { require("./direct.mjs"); } catch (e) { console.log("direct", e.name); }
+try { require("./outer.mjs"); } catch (e) { console.log("nested", e.name); }
+try { require("./link.mjs"); } catch (e) { console.log("link", e.name); }
+try { require("./missing.mjs"); } catch (e) { console.log("missing", e.code); }
+function probe() {
+    try { require("./valid.mjs"); } catch (e) { console.log("valid", e.code); }
+}
+probe();
+console.log("import");
+import("./valid.mjs").then(probe);
+`,
+            "direct.mjs": "let x; let x; await 0;",
+            "outer.mjs": "import './effect.mjs'; import './nested.mjs';",
+            "nested.mjs": "function f() { let x; let x; } await 0;",
+            "link.mjs":
+                "import './valid.mjs'; import { absent } from './effect.mjs';",
+            "missing.mjs": "await 0; import './absent.mjs';",
+            "valid.mjs": "import './effect.mjs'; import './async.mjs';",
+            "async.mjs": "console.log('async'); await 0;",
+            "effect.mjs": "console.log('effect');",
+        },
+        "main.cjs",
+    ));
+
 test("deferred import errors identify the physical CommonJS package and chain", () => {
     const { native } = runProject(
         {
@@ -893,6 +922,23 @@ test("require.resolve alone never reads the plugin source", () => {
     );
     assert.ok(host.program("/app.cjs" + factorySuffix));
     assert.deepEqual(resolved, ["/node_modules/plugin/index.mjs"]);
+});
+
+test("dynamic imports protect resolved source files even if reading fails", () => {
+    const resolved: string[] = [];
+    const host = new NodeModuleHost(
+        {
+            ...virtualFs({ "/plugin.mjs": "" }),
+            read: () => undefined,
+        },
+        { onResolvedFile: (path) => resolved.push(path) },
+    );
+    loadModuleGraph(
+        "/app.mjs",
+        'import("./plugin.mjs"); import("./missing.mjs");',
+        host,
+    );
+    assert.deepEqual(resolved, ["/plugin.mjs"]);
 });
 
 test("require.resolve protects a filename even when a shared load cannot read it", () => {
@@ -1428,6 +1474,26 @@ export { entry };
         "main.cjs",
     ));
 
+test("failed synchronous ESM cycles reject later imports of completed members", () =>
+    agree(
+        {
+            "main.cjs": `
+let failure;
+try { require('./a.mjs'); } catch (e) { failure = e; console.log(e.message); }
+console.log('leaf', require('./leaf.mjs').value);
+import('./b.mjs').then(
+    () => console.log('unexpected'),
+    e => console.log(e.message, e === failure)
+);
+`,
+            "a.mjs": "import './b.mjs'; throw new Error('boom');",
+            "b.mjs":
+                "import './a.mjs'; import './leaf.mjs'; export const value = 1;",
+            "leaf.mjs": "console.log('once'); export const value = 42;",
+        },
+        "main.cjs",
+    ));
+
 test("require(esm) runs at the call site and shares evaluation with import()", () =>
     agree(
         {
@@ -1701,6 +1767,9 @@ test("diagnostics channels share subscriptions and trace synchronous results", (
             "main.cjs": `
 const dc = require("node:diagnostics_channel");
 const ch = require("diagnostics_channel").channel("sample");
+const { builtinModules, isBuiltin } = require("node:module");
+console.log(builtinModules.includes("diagnostics_channel"),
+    isBuiltin("diagnostics_channel"), isBuiltin("node:diagnostics_channel"));
 function receive(data, name) { console.log(name, data); }
 dc.subscribe("sample", receive);
 console.log(ch.hasSubscribers, ch === dc.channel("sample"));
@@ -2085,6 +2154,33 @@ test("import.meta has the url, filename and dirname of the module file", () =>
                 "export const meta = {filename: import.meta.filename};\n",
         },
         "dir with space~[x]/main.mjs",
+    ));
+
+test("createRequire finds compiled CommonJS factories before their lazy ESM importer runs", () =>
+    agree(
+        {
+            "main.mjs": `
+import { createRequire } from "node:module";
+const req = createRequire(import.meta.url);
+const filename = req.resolve("./dep.cjs");
+console.log("before", req.cache[filename] === undefined);
+const id = "./dep.cjs";
+const dep = req(id);
+console.log("loaded", dep.value, req.cache[filename].exports === dep);
+const other = "./other.cjs";
+console.log("computed", req(other));
+console.log("shared", req("./lazy.mjs").default === dep);
+if (false) import("./unused.mjs");
+`,
+            "lazy.mjs":
+                "import dep from './dep.cjs'; console.log('lazy'); export default dep;",
+            "dep.cjs": "console.log('dep'); module.exports = { value: 42 };",
+            "unused.mjs":
+                "import './other.cjs'; import './unused.cjs'; throw Error('unused');",
+            "other.cjs": "module.exports = 7;",
+            "unused.cjs": "throw Error('unused');",
+        },
+        "main.mjs",
     ));
 
 test("inline createRequire.resolve preserves computed loads of compiled targets", () =>

@@ -5,6 +5,7 @@ export const builtinModules = [
     "buffer",
     "child_process",
     "constants",
+    "diagnostics_channel",
     "events",
     "fs",
     "fs/promises",

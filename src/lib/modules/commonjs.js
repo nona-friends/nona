@@ -53,8 +53,8 @@ function asyncModule(filename, module) {
     return error;
 }
 
-// Every CommonJS file of the program by file name: factory records are all
-// defined before the program's own code runs (see src/frontend/commonjs.ts).
+// node:module links the compiled factory records for createRequire. Only
+// load() runs the wrapper and adds the module to require.cache.
 const records = new Map();
 
 export function define(filename, dirname, factory, table) {
@@ -114,8 +114,6 @@ function makeRequire(record, module, getProgramModules) {
         let entry = record.table.get(id);
         if (entry !== undefined && entry[2] === 4)
             throw notFound(id, module, entry[0], entry[3]);
-        if (entry !== undefined && entry[2] === 3)
-            throw asyncModule(entry[0], module);
         // A resolve-only entry fixes the filename. For createRequire, a
         // different module may have already compiled that exact target.
         if (getProgramModules && entry !== undefined && entry[1] === undefined)
@@ -130,6 +128,8 @@ function makeRequire(record, module, getProgramModules) {
         // A builtin module's require() value is its default export (fs, events, path ...).
         if (entry[2] === 2)
             return "default" in target ? target.default : target;
+        // A synchronous ESM getter returns no namespace for an async graph.
+        if (target === undefined) throw asyncModule(entry[0], module);
         return requiredNamespace(target);
     };
     require.resolve = function resolve(id) {

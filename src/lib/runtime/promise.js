@@ -1322,6 +1322,24 @@ var __nonaPromiseDrainJobs = (function () {
             instantiateModule(record.requests[i]);
     }
     function evaluateModule(index) {
+        var stack = [];
+        try {
+            evaluateSync(index, stack);
+        } catch (error) {
+            // Only unfinished components share the failure. Dependencies
+            // popped before the throw keep their successful evaluation.
+            for (var i = 0; i < stack.length; i++) {
+                var failed = stack[i];
+                failed.status = 2;
+                failed.failed = true;
+                failed.error = error;
+            }
+            throw error;
+        }
+    }
+    // As in top-level-await.js, a cycle completes at its earliest member.
+    // Stack positions suffice as DFS indices while the members are pending.
+    function evaluateSync(index, stack) {
         var record = moduleTable[index];
         if (record.status === 2) {
             if (record.failed) throw record.error;
@@ -1330,18 +1348,27 @@ var __nonaPromiseDrainJobs = (function () {
         // Evaluating, or evaluating-async (3, see top-level-await.js).
         if (record.status !== 0) return;
         record.status = 1;
-        try {
-            instantiateModule(index);
-            for (var i = 0; i < record.requests.length; i++)
-                evaluateModule(record.requests[i]);
-            record.body.call(undefined);
-        } catch (error) {
-            record.status = 2;
-            record.failed = true;
-            record.error = error;
-            throw error;
+        record.dfsIndex = record.dfsAncestorIndex = stack.length;
+        append(stack, record);
+        instantiateModule(index);
+        for (var i = 0; i < record.requests.length; i++) {
+            var child = record.requests[i],
+                required = moduleTable[child];
+            evaluateSync(child, stack);
+            if (
+                required.status === 1 &&
+                stack[required.dfsIndex] === required &&
+                required.dfsAncestorIndex < record.dfsAncestorIndex
+            )
+                record.dfsAncestorIndex = required.dfsAncestorIndex;
         }
-        record.status = 2;
+        record.body.call(undefined);
+        if (record.dfsAncestorIndex === record.dfsIndex) {
+            while (stack.length > record.dfsIndex) {
+                stack[stack.length - 1].status = 2;
+                stack.length--;
+            }
+        }
     }
     __nonaRegexpVm.evaluateModule = evaluateModule;
     __nonaRegexpVm.getBuiltinModule = function (id) {

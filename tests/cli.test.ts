@@ -94,6 +94,17 @@ test("CLI protects a transitive module", () =>
         );
     }));
 
+test("CLI protects a native addon reached only by dynamic import", () =>
+    fixture((dir) => {
+        const input = join(dir, "main.mjs"),
+            addon = join(dir, "plugin.node");
+        writeFileSync(input, 'import("./plugin.node").catch(() => {});');
+        writeFileSync(addon, Buffer.from([0, 255, 42]));
+        assertProtected(dir, [input, addon], addon, () =>
+            cli(["build", input, "-o", addon, "--target", "linux-x64"]),
+        );
+    }));
+
 test("CLI protects files consumed only by require.resolve and top-level-await analysis", () =>
     fixture((dir) => {
         const input = join(dir, "main.mjs"),

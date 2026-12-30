@@ -22,6 +22,9 @@
         if (seen[index]) return undefined;
         seen[index] = true;
         var record = moduleTable[index];
+        // Finish checking siblings for early and link errors before rejecting
+        // a graph with top-level await. The visited keys are numeric indices.
+        if (requiring && record.hasTLA) seen.hasTLA = true;
         // A require(esm) graph may contain ordinary ESM cycles, but it
         // cannot reach back into a module already evaluating on this stack.
         if (requiring && record.status === 1) {
@@ -285,13 +288,17 @@
         // Use one entry point so ESM-only programs do not allocate a second
         // function at startup. Only generated require getters pass this flag.
         if (requireSync) {
-            // The require table rejects graphs with top-level await before
-            // reaching here. Share evaluation and the namespace with import().
             var index = moduleTable[referrer].resolved[specifier],
                 record = moduleTable[index];
-            if (record.status !== 2) {
-                var failure = graphLinkError(index, objectCreate(null), true);
+            // Even a graph already evaluated by import() may be async.
+            if (record.status !== 2 || !record.requiredSync) {
+                var seen = objectCreate(null),
+                    failure = graphLinkError(index, seen, true);
                 if (failure !== undefined) throw new SyntaxError(failure);
+                // Only the require getter uses this sentinel. The caller
+                // supplies both native filenames in ERR_REQUIRE_ASYNC_MODULE.
+                if (seen.hasTLA) return undefined;
+                record.requiredSync = true;
             }
             evaluateModule(index);
             return record.namespace;

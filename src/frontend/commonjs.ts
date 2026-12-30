@@ -531,7 +531,7 @@ export function hostFileSystem(
 
 export interface NodeHostOptions {
     onResolution?(event: ResolutionEvent): void;
-    /** Protect physical filenames returned by require.resolve without reading them. */
+    /** Protect resolved physical files even when a load skips or fails a read. */
     onResolvedFile?(path: string): void;
     /** Whether a specifier names a builtin module this target provides (`fs`, `node:path`, ...). */
     isBuiltin?(specifier: string): boolean;
@@ -710,6 +710,11 @@ export class NodeModuleHost implements ModuleHost {
                 importer,
                 kind === "import()" ? "import" : kind,
             );
+        // A selected file remains an input even when a lazy load fails,
+        // require.resolve skips the read or an addon cannot be loaded.
+        const file = result.addonPath ?? result.path;
+        if (file?.startsWith("/") && !this.options.overrides?.has(file))
+            this.options.onResolvedFile?.(nativePath(file));
         if (
             !resourcePrefix &&
             result.path?.startsWith("/") &&
@@ -773,7 +778,7 @@ export class NodeModuleHost implements ModuleHost {
         return text;
     }
 
-    // Speculative re-export and await scans must leave configuration
+    // Speculative re-export scans must leave configuration
     // failures to the graph loader, which knows whether the edge is lazy.
     private probeFormat(path: string): ModuleFormat | PackageConfigError {
         let format = this.formats.get(path);
@@ -1012,57 +1017,10 @@ export class NodeModuleHost implements ModuleHost {
         return lines.join("\n") + "\n";
     }
 
-    private asyncGraphs = new Map<string, boolean>();
-    /** Only reject an async graph after checking its static imports. A load
-     * error takes precedence over top-level await, even in a later sibling. */
-    private rejectAsyncRequire(path: string): boolean {
-        const cached = this.asyncGraphs.get(path);
-        if (cached !== undefined) return cached;
-        let hasAwait = false;
-        const seen = new Set<string>();
-        const visit = (module: string): boolean => {
-            if (seen.has(module) || this.options.isBuiltin?.(module))
-                return true;
-            seen.add(module);
-            const format = this.probeFormat(module);
-            if (format instanceof PackageConfigError) return false;
-            if (format !== "module") return true;
-            const text = this.text(module);
-            if (text === undefined) return false;
-            let program: A.Program;
-            try {
-                program = parse(lex(text, { module: true }), { module: true });
-            } catch {
-                // The error is reported when the module itself is compiled.
-                return false;
-            }
-            if (program.topLevelAwait) hasAwait = true;
-            for (const statement of program.body) {
-                const source =
-                    statement.kind === "Import" || statement.kind === "Export"
-                        ? statement.source
-                        : undefined;
-                if (
-                    source === undefined ||
-                    this.options.isBuiltin?.(source) ||
-                    resourceKind(source)
-                )
-                    continue;
-                const resolved = this.resolve(source, module);
-                if (resolved === undefined || !visit(resolved)) return false;
-            }
-            return true;
-        };
-        const reject = visit(path) && hasAwait;
-        this.asyncGraphs.set(path, reject);
-        return reject;
-    }
-
     /**
      * The imports and the `require` table entries of a file. Each entry tells
      * how the required file is reached: its own factory (0), as an ES module
-     * namespace (1), as a builtin (2) or as an ES module graph with
-     * top-level await (3), which require() rejects. A failed lookup (4)
+     * namespace (1) or as a builtin (2). A failed lookup (4)
      * keeps its explanation and error code. An optional fifth field gives
      * require.resolve() the filename of an unsupported addon.
      */
@@ -1087,9 +1045,7 @@ export class NodeModuleHost implements ModuleHost {
         const target = (
             specifier: string,
             kind: RequireSite["kind"],
-        ):
-            | { path: string; kind: 0 | 1 | 2 | 3; native: string }
-            | undefined => {
+        ): { path: string; kind: 0 | 1 | 2; native: string } | undefined => {
             const span = sites.get(specifier)!;
             const result = this.request(specifier, path, kind, span);
             const resolved = result.path;
@@ -1109,7 +1065,6 @@ export class NodeModuleHost implements ModuleHost {
                 // addon load still has a valid filename for the latter.
                 const filename =
                     result.addonPath && nativePath(result.addonPath);
-                if (filename) this.options.onResolvedFile?.(filename);
                 entries.push(
                     `[${JSON.stringify(specifier)}, [${JSON.stringify(detail)}, undefined, 4, ${JSON.stringify(code)}, ${JSON.stringify(filename)}]]`,
                 );
@@ -1117,14 +1072,6 @@ export class NodeModuleHost implements ModuleHost {
             }
             if (this.options.isBuiltin?.(specifier))
                 return { path: specifier, kind: 2, native: specifier };
-            // A shared require/resolve entry also protects its filename if
-            // the load later fails before the file can be read.
-            if (
-                resolved.startsWith("/") &&
-                (kind === "require.resolve" ||
-                    analysis.resolves.includes(specifier))
-            )
-                this.options.onResolvedFile?.(nativePath(resolved));
             // A resolution-only entry needs a filename and no getter.
             if (kind === "require.resolve") {
                 return {
@@ -1134,12 +1081,6 @@ export class NodeModuleHost implements ModuleHost {
                 };
             }
             const format = this.probeFormat(resolved);
-            if (format === "module" && this.rejectAsyncRequire(resolved))
-                return {
-                    path: resolved,
-                    kind: 3,
-                    native: nativePath(resolved),
-                };
             // Let the lazy graph report an invalid package scope on load.
             return format === "module" || format instanceof PackageConfigError
                 ? { path: resolved, kind: 1, native: nativePath(resolved) }
@@ -1152,14 +1093,6 @@ export class NodeModuleHost implements ModuleHost {
         analysis.requires.forEach((specifier, index) => {
             const found = target(specifier, "require");
             if (!found) return;
-            // An ES module graph with top-level await is not imported: its
-            // require() throws ERR_REQUIRE_ASYNC_MODULE before it runs.
-            if (found.kind === 3) {
-                entries.push(
-                    `[${JSON.stringify(specifier)}, [${JSON.stringify(found.native)}, undefined, 3]]`,
-                );
-                return;
-            }
             // Use the already selected require target, not the package's import
             // condition. A static namespace import would run it before the call.
             if (found.kind === 1) {

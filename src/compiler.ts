@@ -37,6 +37,7 @@ import {
 import { readFileSync, statSync, realpathSync } from "node:fs";
 import {
     NodeModuleHost,
+    factorySuffix,
     hostFileSystem,
     hasModuleSyntax,
     type FileReadObserver,
@@ -92,7 +93,7 @@ export interface CompileOptions {
     moduleHost?: ModuleHost;
     /** Observe successful disk reads by the default Node host (native paths, excluding virtual modules and entry overrides). */
     onReadFile?: FileReadObserver;
-    /** Native filenames available to require.resolve without a source read. */
+    /** Native filenames selected by resolution, even without a successful read. */
     onResolvedFile?: (path: string) => void;
     /** Source-level decisions of the default Node host, including deferred failures. */
     onResolution?: (event: ResolutionEvent) => void;
@@ -196,6 +197,18 @@ function prunedModuleGraph(
     records: ModuleRecord[],
     requested: (string | undefined)[],
 ): ModuleRecord[] {
+    // createRequire can look up any compiled CommonJS file, including one
+    // behind a lazy ESM edge. Register only the factories, never the facades
+    // that run user code. Leave failed records on their original lazy edges.
+    const loader = records.find((record) => record.path === "node:module");
+    if (loader)
+        for (const record of records)
+            if (
+                record.path.endsWith(factorySuffix) &&
+                record.requests.has("nona:internal/commonjs") &&
+                record.loadError === undefined
+            )
+                loader.staticRequests.push(record.index);
     pruneBuiltinModules(records, {
         fullDemand: records
             .filter((record) => requested.includes(record.path))
