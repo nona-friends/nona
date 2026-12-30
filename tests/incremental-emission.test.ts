@@ -592,6 +592,45 @@ test("replay rejects foreign source contributions, colliding symbols and empty l
         assert.equal(stats().hits, 3);
     }));
 
+for (const field of [
+    "functions",
+    "savedRegisters",
+    "pushedRegisters",
+    "literals",
+    "sources",
+    "realmCodeTables",
+] as const)
+    test(`emission replay rejects sparse ${field}`, () =>
+        fixture((root) => {
+            const cache = cacheAt(root);
+            const writer: StageCache = {
+                ...cache.store,
+                set(request, value) {
+                    const p = value as ApplicationEmission;
+                    const fn = p.functions[0]!;
+                    if (field === "functions") delete p.functions[0];
+                    else if (field === "savedRegisters")
+                        fn.savedRegisters.length++;
+                    else if (field === "pushedRegisters")
+                        (fn.pushedRegisters ??= []).length++;
+                    else p[field].length++;
+                    return cache.store.set(request, p);
+                },
+            };
+            const run = (store: StageCache = cache.store) =>
+                image('console.log("test")', {
+                    emissionCache: { ...cache, store },
+                });
+            const cold = run(writer);
+            const stats = () => cache.store.statistics()["emitted-fragments"];
+            const rebuilt = run();
+            assert.equal(stats().reasons["payload-invalid"], 1);
+            assert.equal(stats().hits, 0);
+            assert.deepEqual(rebuilt, cold);
+            assert.deepEqual(run(), cold);
+            assert.equal(stats().hits, 1);
+        }));
+
 test("a relocated fragment followed by a miss preserves the next allocation key", () =>
     fixture((root) => {
         const cache = cacheAt(root);

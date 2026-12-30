@@ -4,6 +4,7 @@ import {
     encodeStageValue,
 } from "../../incremental-cache-codec.js";
 import {
+    everyDense,
     readStageSnapshot,
     writeStageSnapshot,
     type EffectiveFlags,
@@ -152,7 +153,7 @@ function validEmission(
         !Array.isArray(p.fragments) ||
         !Array.isArray(p.functions) ||
         !Array.isArray(p.realmCodeTables) ||
-        !p.realmCodeTables.every(text)
+        !everyDense(p.realmCodeTables, text)
     )
         return false;
     const incoming = incomingNames(state);
@@ -206,7 +207,8 @@ function validEmission(
     const pairs = (entries: unknown, table: Map<string, string>): boolean => {
         if (!Array.isArray(entries)) return false;
         const keys = new Set<string>();
-        return entries.every(
+        return everyDense(
+            entries,
             (pair) =>
                 Array.isArray(pair) &&
                 pair.length === 2 &&
@@ -227,7 +229,8 @@ function validEmission(
                     bindings.get(source) === null && names.has(name),
             )) &&
         p.functions.length > 0 &&
-        p.functions.every(
+        everyDense(
+            p.functions,
             (fn) =>
                 fn &&
                 names.has(fn.begin) &&
@@ -238,7 +241,8 @@ function validEmission(
                 (fn.allocationCodeOffset === undefined ||
                     integer(fn.allocationCodeOffset)) &&
                 Array.isArray(fn.savedRegisters) &&
-                fn.savedRegisters.every(
+                everyDense(
+                    fn.savedRegisters,
                     (r) =>
                         r &&
                         integer(r.register) &&
@@ -248,7 +252,8 @@ function validEmission(
                 ) &&
                 (fn.pushedRegisters === undefined ||
                     (Array.isArray(fn.pushedRegisters) &&
-                        fn.pushedRegisters.every(
+                        everyDense(
+                            fn.pushedRegisters,
                             (r) =>
                                 r &&
                                 integer(r.register) &&

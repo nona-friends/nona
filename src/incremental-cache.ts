@@ -138,6 +138,17 @@ export interface StageCache {
     statistics(): Record<CacheStage, StageStatistics>;
 }
 
+/** The codec preserves holes, but replay tables require every index.
+ * Array.prototype.every skips missing entries. */
+export function everyDense<T>(
+    items: readonly T[],
+    valid: (item: T, index: number) => boolean,
+): boolean {
+    for (let i = 0; i < items.length; i++)
+        if (!Object.hasOwn(items, i) || !valid(items[i]!, i)) return false;
+    return true;
+}
+
 /** Decide ownership using the reader that actually produced the value. A
  * getter can supply a different callback on every access. */
 export function readStageSnapshot<T extends object>(

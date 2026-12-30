@@ -1,3 +1,4 @@
+import { everyDense } from "../incremental-cache.js";
 import { operationUses } from "./liveness.js";
 import { destinations } from "./locations.js";
 import { terminatorTargets, terminatorUse, type FunctionIR } from "./model.js";
@@ -194,7 +195,7 @@ export function validFunctionIR(value: unknown): value is FunctionIR {
                     } else if (strings.has(name)) {
                         if (typeof item !== "string") return false;
                     } else if (arrays.has(name)) {
-                        if (!Array.isArray(item) || !item.every(integer))
+                        if (!Array.isArray(item) || !everyDense(item, integer))
                             return false;
                     } else if (
                         booleans.has(name) ||
@@ -204,7 +205,7 @@ export function validFunctionIR(value: unknown): value is FunctionIR {
                     } else if (name === "keys") {
                         if (
                             !Array.isArray(item) ||
-                            !item.every((s) => typeof s === "string")
+                            !everyDense(item, (s) => typeof s === "string")
                         )
                             return false;
                     } else if (name === "sourceRange") {
@@ -234,8 +235,8 @@ export function validFunctionIR(value: unknown): value is FunctionIR {
                             !r ||
                             !Array.isArray(r.keys) ||
                             !Array.isArray(r.values) ||
-                            !r.keys.every(slot) ||
-                            !r.values.every(slot) ||
+                            !everyDense(r.keys, slot) ||
+                            !everyDense(r.values, slot) ||
                             r.keys.length !== r.values.length ||
                             typeof r.strict !== "boolean"
                         )
@@ -286,7 +287,7 @@ export function validFunctionIR(value: unknown): value is FunctionIR {
                     !ids.has(loop.header) ||
                     !Array.isArray(loop.blocks) ||
                     loop.blocks[0] !== loop.header ||
-                    !loop.blocks.every((id) => ids.has(id)) ||
+                    !everyDense(loop.blocks, (id) => ids.has(id)) ||
                     ![loop.induction, loop.unboxed, loop.escapes].every(
                         Array.isArray,
                     )

@@ -598,6 +598,63 @@ test("IR payload validation rejects malformed graphs and never shares mutable ca
         );
     }));
 
+for (const field of ["parameters", "keys", "loop blocks"] as const)
+    test(`IR replay rejects sparse ${field} in a function`, () => {
+        const fn = compileToIR(
+            field === "loop blocks"
+                ? "function f(){let s=0;for(let i=0;i<100;i++)s+=i;return s;}"
+                : "function f(n){return {arg:arguments[0]};}",
+        ).functions[1]!;
+        assert.ok(validFunctionIR(fn));
+        const ops = fn.blocks.flatMap((b) => b.operations);
+        const entries =
+            field === "parameters"
+                ? ops.find((op) => op.kind === "newArguments")!.parameters
+                : field === "keys"
+                  ? ops.find((op) => op.kind === "newObject")!.keys!
+                  : fn.representations![0]!.blocks;
+        entries.length++;
+        assert.equal(validFunctionIR(fn), false);
+    });
+
+for (const [stage, field] of [
+    ["lowering", "ffi"],
+    ["optimization", "functions"],
+] as const)
+    test(`IR replay rejects sparse ${field} in ${stage}`, () =>
+        fixture((root, cache) => {
+            const run = (frontendCache?: FrontendCache) =>
+                compileModuleToIR(
+                    'import {define} from "nona:ffi"; export const tick=define("KERNEL32.dll","GetTickCount","u32()");',
+                    join(root, "entry.mjs"),
+                    undefined,
+                    "",
+                    "win32-x64",
+                    { inline: true },
+                    frontendCache,
+                );
+            const writer: StageCache = {
+                ...cache.store,
+                set(request, value) {
+                    if (request.stage === stage) {
+                        const entries = (value as Partial<ModuleIR>)[field];
+                        if (entries?.length) delete entries[0];
+                    }
+                    return cache.store.set(request, value);
+                },
+            };
+            const clean = run();
+            assert.deepEqual(run({ ...cache, store: writer }), clean);
+            const rebuilt = run(cache);
+            const before = cache.store.statistics()[stage];
+            assert.equal(before.reasons["payload-invalid"], 1);
+            assert.deepEqual(rebuilt, clean);
+            assert.deepEqual(run(cache), clean);
+            const after = cache.store.statistics()[stage];
+            assert.equal(after.misses, before.misses);
+            assert.ok(after.hits > before.hits);
+        }));
+
 test("template and FFI allocation replay preserves deterministic assembly", () =>
     fixture((root, cache) => {
         writeFileSync(

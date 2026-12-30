@@ -11,6 +11,7 @@ import {
 } from "../frontend/parse-cache.js";
 import { encodeStageValue } from "../incremental-cache-codec.js";
 import {
+    everyDense,
     readStageSnapshot,
     writeStageSnapshot,
     type EffectiveFlags,
@@ -214,7 +215,8 @@ export function cachedLowering(
             Number.isSafeInteger(p.templates) &&
             p.templates >= 0 &&
             Array.isArray(p.ffi) &&
-            p.ffi.every(
+            everyDense(
+                p.ffi,
                 (f) =>
                     !!f &&
                     typeof f.dll === "string" &&
@@ -370,7 +372,8 @@ export function cachedOptimization<T extends FunctionIR | ModuleIR>(
             p.globalCount === input.globalCount &&
             Array.isArray(p.functions) &&
             p.functions.length === input.functions.length &&
-            p.functions.every(
+            everyDense(
+                p.functions,
                 (fn, i) =>
                     validFunctionIR(fn) &&
                     sameSource(fn, input.functions[i]!) &&
