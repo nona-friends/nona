@@ -64,52 +64,41 @@
     function sameValue(a, b) {
         return a === b ? a !== 0 || 1 / a === 1 / b : a !== a && b !== b;
     }
-    // A builtin gets its registration index instead of a file URL. Capture
-    // host bindings before user code runs, without evaluating the namespace
-    // or reading a lazy global process getter during registration.
-    function builtinBindings(path) {
-        switch (path) {
-            case "node:process":
-                return { process: __nonaRegexpVm.processBuiltin };
-            case "node:timers":
-            case "node:timers/promises":
-                return {
-                    setTimeout: globalThis.setTimeout,
-                    clearTimeout: globalThis.clearTimeout,
-                    setInterval: globalThis.setInterval,
-                    clearInterval: globalThis.clearInterval,
-                    setImmediate: globalThis.setImmediate,
-                    clearImmediate: globalThis.clearImmediate,
-                };
-            case "node:buffer":
-                return {
-                    buffer: globalThis.Buffer[Symbol.for("nona.buffer.module")],
-                };
-            case "node:url":
-                return {
-                    URL: globalThis.URL,
-                    URLSearchParams: globalThis.URLSearchParams,
-                };
-            case "node:util":
-                return {
-                    TextEncoder: globalThis.TextEncoder,
-                    TextDecoder: globalThis.TextDecoder,
-                };
-            case "node:worker_threads":
-                return {
-                    MessageChannel: globalThis.MessageChannel,
-                    MessagePort: globalThis.MessagePort,
-                    BroadcastChannel: globalThis.BroadcastChannel,
-                };
-            case "node:perf_hooks":
-                return {
-                    performance: globalThis.performance,
-                    PerformanceEntry: globalThis.PerformanceEntry,
-                    PerformanceMark: globalThis.PerformanceMark,
-                    PerformanceMeasure: globalThis.PerformanceMeasure,
-                };
-        }
-    }
+    // Classic scripts can hoist declarations over globals before registration.
+    // Capture references here, after the optional runtime providers have run.
+    // Namespaces and the global process getter stay lazy.
+    var builtinBindings = objectCreate(null);
+    builtinBindings["node:process"] = {
+        process: __nonaRegexpVm.processBuiltin,
+    };
+    builtinBindings["node:buffer"] = { buffer: __nonaRegexpVm.bufferModule };
+    builtinBindings["node:timers"] = builtinBindings["node:timers/promises"] = {
+        setTimeout: globalThis.setTimeout,
+        clearTimeout: globalThis.clearTimeout,
+        setInterval: globalThis.setInterval,
+        clearInterval: globalThis.clearInterval,
+        setImmediate: globalThis.setImmediate,
+        clearImmediate: globalThis.clearImmediate,
+    };
+    builtinBindings["node:url"] = {
+        URL: globalThis.URL,
+        URLSearchParams: globalThis.URLSearchParams,
+    };
+    builtinBindings["node:util"] = {
+        TextEncoder: globalThis.TextEncoder,
+        TextDecoder: globalThis.TextDecoder,
+    };
+    builtinBindings["node:worker_threads"] = {
+        MessageChannel: globalThis.MessageChannel,
+        MessagePort: globalThis.MessagePort,
+        BroadcastChannel: globalThis.BroadcastChannel,
+    };
+    builtinBindings["node:perf_hooks"] = {
+        performance: globalThis.performance,
+        PerformanceEntry: globalThis.PerformanceEntry,
+        PerformanceMark: globalThis.PerformanceMark,
+        PerformanceMeasure: globalThis.PerformanceMeasure,
+    };
     __nonaRegexpVm.createImportMeta = function (url, filename, dirname) {
         var meta = objectCreate(null);
         if (typeof url === "number") {
@@ -240,7 +229,7 @@
         };
         modulePaths[path] = index;
         if (aliases && aliases.length)
-            moduleTable[index].host = builtinBindings(path);
+            moduleTable[index].host = builtinBindings[path];
         if (aliases)
             for (var i = 0; i < aliases.length; i++) {
                 builtinModules[aliases[i]] = index;

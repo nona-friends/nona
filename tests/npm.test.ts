@@ -2705,6 +2705,30 @@ console.log(req.resolve(id), req(id));
         ),
 );
 
+test("CommonJS builtin getters ignore a classic script's hoisted Symbol for an unused import", () =>
+    agree(
+        {
+            "main.js": `
+function Symbol() {}
+if (false) import('node:buffer');
+console.log('ok');
+`,
+        },
+        "main.js",
+    ));
+
+test("CommonJS builtin getters retain timers when a classic script shadows globalThis", () =>
+    agree(
+        {
+            "main.js": `
+function globalThis() {}
+globalThis = this;
+import('node:timers').then(m => console.log(typeof m.setTimeout));
+`,
+        },
+        "main.js",
+    ));
+
 test("CommonJS builtin getters retain original timers and process after global replacement", () =>
     agree(
         {
