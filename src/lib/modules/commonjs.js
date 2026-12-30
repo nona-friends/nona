@@ -255,16 +255,20 @@ function fileUrlPath(url) {
 // The compiler supplies getters for compiled files, including those behind
 // lazy imports. Building the index must not evaluate any of their imports.
 let discover, compiled;
-function compiledModules() {
+function programModules() {
+    if (compiled) return compiled;
     const byName = new Map(),
         bySpecifier = new Map();
-    if (!discover) return { byName, bySpecifier, packages: new Map() };
-    const { entries, packages, get } = discover();
-    for (const [name, kind] of entries) {
+    const { data, get } = discover ? discover() : { data: { entries: [] } };
+    for (const [name, kind] of data.entries) {
         const entry = [
             name,
-            () => (kind === 0 ? get(name).default : get(name)),
-            kind,
+            () => {
+                if (typeof kind === "string") throw new SyntaxError(kind);
+                if (kind === 0) return records.get(name) || get(name).default;
+                return get(name);
+            },
+            typeof kind === "string" ? 0 : kind,
         ];
         if (kind === 2) {
             bySpecifier.set(name, entry);
@@ -275,25 +279,24 @@ function compiledModules() {
                 bySpecifier.set(other, [other, entry[1], kind]);
         } else byName.set(name, entry);
     }
-    return { byName, bySpecifier, packages };
-}
-function programModules() {
-    if (!compiled) compiled = compiledModules();
-    const { byName, bySpecifier } = compiled;
-    // Keep table-only getters, including deferred CommonJS syntax errors.
-    const tables = [...moduleTables.values()];
-    for (const record of records.values()) {
-        byName.set(record.filename, [record.filename, () => record, 0]);
-        tables.push(record.table);
+    const failures = new Map(data.failures);
+    // Each decision names a compiled file, an importer-specific failure or
+    // a resolve-only filename. Only compiled files have a getter.
+    function table(lookups) {
+        const result = new Map();
+        for (const [key, name] of lookups || [])
+            result.set(key, byName.get(name) || failures.get(name) || [name]);
+        return result;
     }
-    for (const table of tables)
-        for (const [specifier, entry] of table) {
-            if (entry[1] === undefined) continue;
-            if (entry[2] !== 2 && !byName.has(entry[0]))
-                byName.set(entry[0], entry);
-            if (specifier.startsWith("#") && !bySpecifier.has(specifier))
-                bySpecifier.set(specifier, entry);
-        }
+    compiled = {
+        byName,
+        bySpecifier,
+        failures,
+        requests: table(data.requests),
+        packages: table(data.packages),
+        scoped: table(data.scoped),
+        scopes: new Map(data.scopes),
+    };
     return compiled;
 }
 
@@ -333,13 +336,21 @@ export function createRequire(filename) {
         get(id) {
             const entry = own && own.get(id);
             if (entry !== undefined) return entry;
-            const { byName, bySpecifier, packages } = programModules();
+            const index = programModules();
+            const key = "\0" + id;
+            const local =
+                index.failures.get(path + key) ||
+                index.bySpecifier.get(id) ||
+                index.requests.get(directory + key);
+            if (local !== undefined) return local;
             if (!relative(id) && !isAbsolute(id)) {
-                if (bySpecifier.has(id)) return bySpecifier.get(id);
+                const scope = index.scopes.get(directory) || directory;
+                const scoped = index.scoped.get(scope + key);
+                if (scoped !== undefined) return scoped;
                 let base = directory;
                 for (;;) {
-                    const name = packages.get(base + "\0" + id);
-                    if (name !== undefined) return byName.get(name);
+                    const lookup = index.packages.get(base + key);
+                    if (lookup !== undefined) return lookup;
                     const parent = resolvePath(base, "..");
                     if (parent === base) return undefined;
                     base = parent;
@@ -356,7 +367,7 @@ export function createRequire(filename) {
                 separator + "index.js",
                 separator + "index.json",
             ]) {
-                const entry = byName.get(base + suffix);
+                const entry = index.byName.get(base + suffix);
                 if (entry !== undefined) return entry;
             }
             return undefined;

@@ -136,8 +136,8 @@ export type PackageIdentity = Pick<PackageJson, "path" | "name" | "version">;
 
 export interface Resolution {
     path?: string;
-    /** Directory supplying a package or self-reference, before realpath. */
-    packageBase?: string;
+    /** A require lookup belongs to a package scope or a node_modules search directory. */
+    packageBase?: { directory: string; scoped: boolean };
     /** A successful filename lookup whose target cannot be loaded. */
     addonPath?: string;
     package?: PackageIdentity;
@@ -257,11 +257,16 @@ export class NodeResolver {
     }
 
     /** The nearest package.json at or above a file's directory (the package scope). */
-    packageScope(path: string): PackageJson | undefined {
+    packageScope(path: string, cachedOnly = false): PackageJson | undefined {
         let directory = dirname(path);
         for (;;) {
             if (directory.endsWith("/node_modules")) return undefined;
-            const found = this.packageAt(directory);
+            // Linking computed requests must not probe new package boundaries.
+            const found = cachedOnly
+                ? this.packages.get(join(directory, "package.json"))
+                : this.packageAt(directory);
+            // null means a checked directory with no manifest.
+            if (cachedOnly && found === undefined) return undefined;
             if (found) return found;
             const parent = dirname(directory);
             if (parent === directory) return undefined;
@@ -304,11 +309,7 @@ export class NodeResolver {
                     path: found,
                     package: result.package,
                 };
-                if (
-                    kind === "require" &&
-                    result.packageBase &&
-                    !specifier.startsWith("#")
-                )
+                if (result.packageBase)
                     resolved.packageBase = result.packageBase;
                 return resolved;
             }
@@ -499,7 +500,11 @@ export class NodeResolver {
             scope.exports !== undefined
         ) {
             result.package = identify(scope);
-            if (kind === "require") result.packageBase = dirname(scope.path);
+            if (kind === "require")
+                result.packageBase ??= {
+                    directory: dirname(scope.path),
+                    scoped: true,
+                };
             return this.resolveExports(
                 dirname(scope.path),
                 parsed.subpath,
@@ -516,7 +521,8 @@ export class NodeResolver {
                     parsed.name,
                 );
                 if (this.fs.isDirectory(packageDirectory)) {
-                    if (kind === "require") result.packageBase = directory;
+                    if (kind === "require")
+                        result.packageBase ??= { directory, scoped: false };
                     const pkg = this.packageAt(packageDirectory);
                     if (pkg) result.package = identify(pkg);
                     if (pkg?.exports !== undefined)
@@ -558,6 +564,12 @@ export class NodeResolver {
         result.reason = `Package imports do not define '${specifier}' for ${kind}`;
         if (specifier === "#" || specifier.startsWith("#/")) return undefined;
         const scope = this.packageScope(referrer);
+        // Keep the imports scope even when the alias selects an external package.
+        if (scope && kind === "require")
+            result.packageBase = {
+                directory: dirname(scope.path),
+                scoped: true,
+            };
         if (
             !scope ||
             scope.imports === null ||

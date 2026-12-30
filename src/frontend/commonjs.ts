@@ -223,7 +223,18 @@ interface RequireTarget {
     path: string;
     native: string;
     kind: 0 | 1 | 2;
-    base?: string;
+    syntaxError?: string;
+}
+type RequireFailure = [
+    detail: string,
+    getter: null,
+    kind: 4,
+    code: string,
+    addon?: string,
+];
+interface RequireDecision {
+    base?: Resolution["packageBase"];
+    entry: RequireTarget | RequireFailure;
 }
 type RequireAnalysis = Pick<
     CommonJsAnalysis,
@@ -1021,9 +1032,9 @@ export class NodeModuleHost implements ModuleHost {
         return lines.join("\n") + "\n";
     }
 
-    // Keep the original bare names and their lookup directories. A generated
-    // import alone only retains the physical target, possibly behind a symlink.
-    private requireTargets = new Map<string, Map<string, RequireTarget>>();
+    // Keep the decisions made while building each table. A generated import
+    // loses aliases and directory lookups, and failed requests have no edge.
+    private requireTargets = new Map<string, Map<string, RequireDecision>>();
 
     /**
      * The imports and the `require` table entries of a file. Each entry tells
@@ -1050,7 +1061,7 @@ export class NodeModuleHost implements ModuleHost {
             )
                 sites.set(site.specifier, span);
         }
-        const targets = new Map<string, RequireTarget>();
+        const targets = new Map<string, RequireDecision>();
         this.requireTargets.set(path, targets);
         const target = (
             specifier: string,
@@ -1073,38 +1084,38 @@ export class NodeModuleHost implements ModuleHost {
                 const code = resolutionErrorCode(result.failure, "require");
                 // require and require.resolve share a table entry. A rejected
                 // addon load still has a valid filename for the latter.
-                const filename =
-                    result.addonPath && nativePath(result.addonPath);
-                entries.push(
-                    `[${JSON.stringify(specifier)}, [${JSON.stringify(detail)}, undefined, 4, ${JSON.stringify(code)}, ${JSON.stringify(filename)}]]`,
-                );
+                const failure: RequireFailure = [detail, null, 4, code];
+                if (result.addonPath)
+                    failure.push(nativePath(result.addonPath));
+                entries.push(JSON.stringify([specifier, failure]));
+                targets.set(specifier, {
+                    base: result.packageBase,
+                    entry: failure,
+                });
                 return undefined;
             }
-            if (this.options.isBuiltin?.(specifier))
-                return { path: specifier, kind: 2, native: specifier };
-            // A resolution-only entry needs a filename and no getter.
-            if (kind === "require.resolve") {
-                return {
-                    path: resolved,
-                    kind: 0,
-                    native: nativePath(resolved),
-                };
-            }
-            const format = this.probeFormat(resolved);
-            // Let the lazy graph report an invalid package scope on load.
-            const esm =
-                format === "module" || format instanceof PackageConfigError;
-            return {
-                path: esm ? resolved : resolved + factorySuffix,
-                kind: esm ? 1 : 0,
+            const entry: RequireTarget = {
+                path: resolved,
                 native: nativePath(resolved),
-                base: result.packageBase,
+                kind: 0,
             };
+            if (this.options.isBuiltin?.(specifier)) entry.kind = 2;
+            else if (kind === "require") {
+                // Resolution alone needs no format probe or source read.
+                const format = this.probeFormat(resolved);
+                if (format === "module" || format instanceof PackageConfigError)
+                    entry.kind = 1;
+                else {
+                    entry.path += factorySuffix;
+                    entry.syntaxError = this.requiredSyntaxError(resolved);
+                }
+            }
+            targets.set(specifier, { base: result.packageBase, entry });
+            return entry;
         };
         analysis.requires.forEach((specifier, index) => {
             const found = target(specifier, "require");
             if (!found) return;
-            if (found.kind !== 0 || found.base) targets.set(specifier, found);
             // Use the already selected require target, not the package's import
             // condition. A static namespace import would run it before the call.
             if (found.kind === 1) {
@@ -1113,15 +1124,11 @@ export class NodeModuleHost implements ModuleHost {
                 );
                 return;
             }
-            if (found.kind === 0) {
-                const file = physicalPath(found.path);
-                const error = this.requiredSyntaxError(file);
-                if (error !== undefined) {
-                    entries.push(
-                        `[${JSON.stringify(specifier)}, [${JSON.stringify(found.native)}, () => { throw new SyntaxError(${JSON.stringify(error)}); }, 0]]`,
-                    );
-                    return;
-                }
+            if (found.syntaxError !== undefined) {
+                entries.push(
+                    `[${JSON.stringify(specifier)}, [${JSON.stringify(found.native)}, () => { throw new SyntaxError(${JSON.stringify(found.syntaxError)}); }, 0]]`,
+                );
+                return;
             }
             const local = `__nona_cjs_d${index}`;
             imports.push(
@@ -1152,8 +1159,14 @@ export class NodeModuleHost implements ModuleHost {
             (record) => record.path === "nona:internal/commonjs",
         );
         if (!loader) return;
-        const entries = new Map<string, RequireTarget["kind"]>();
+        // A filename has one lazy getter (or one deferred syntax error).
+        // Requests refer to it by name, never by evaluating their importer.
+        const entries = new Map<string, RequireTarget["kind"] | string>();
+        const failures = new Map<string, RequireFailure>();
+        const requests = new Map<string, string>();
         const packages = new Map<string, string>();
+        const scoped = new Map<string, string>();
+        const scopeRoots = new Set<string>();
         const add = (
             name: string,
             index: number,
@@ -1174,21 +1187,70 @@ export class NodeModuleHost implements ModuleHost {
                 add(nativePath(path), record.index, 0);
             const targets = this.requireTargets.get(path);
             if (!targets) continue;
-            for (const [specifier, target] of targets) {
-                if (target.base) {
-                    const base = nativeDirectory(target.base);
-                    packages.set(base + "\0" + specifier, target.native);
+            const prefix = path.slice(0, path.lastIndexOf("/") + 1);
+            for (const [specifier, { base, entry }] of targets) {
+                let lookup: string;
+                if (Array.isArray(entry)) {
+                    // Failures include the importing file's source location.
+                    lookup = nativePath(path) + "\0" + specifier;
+                    failures.set(lookup, entry);
+                } else {
+                    lookup = entry.native;
+                    const index = record.runtimeRequests.get(entry.path);
+                    if (entry.syntaxError !== undefined)
+                        entries.set(entry.native, entry.syntaxError);
+                    else if (index !== undefined && entry.kind !== 0)
+                        add(entry.native, index, entry.kind);
+                    // Exact file names and builtins already have a direct key.
+                    if (
+                        index !== undefined &&
+                        (entry.kind === 2 ||
+                            (specifier.startsWith("./") &&
+                                prefix + specifier.slice(2) ===
+                                    physicalPath(entry.path)))
+                    )
+                        continue;
                 }
-                const index = record.runtimeRequests.get(target.path);
-                if (target.kind !== 0 && index !== undefined)
-                    add(target.native, index, target.kind);
+                const directory = base
+                    ? nativeDirectory(base.directory)
+                    : nativeDirname(path);
+                const key = directory + "\0" + specifier;
+                if (base?.scoped) scopeRoots.add(directory);
+                const table = !base
+                    ? requests
+                    : base.scoped
+                      ? scoped
+                      : packages;
+                // A failed addon load also carries its resolve-only filename.
+                if (Array.isArray(entry) || !table.has(key))
+                    table.set(key, lookup);
             }
         }
+        // Only share self-references and imports across a known package scope.
+        const scopes = new Map<string, string>();
+        if (scopeRoots.size)
+            for (const record of records) {
+                if (!record.path.startsWith("/")) continue;
+                const scope = this.resolver.packageScope(record.path, true);
+                if (!scope) continue;
+                const directory = nativeDirname(record.path);
+                const root = nativeDirname(scope.path);
+                if (root !== directory && scopeRoots.has(root))
+                    scopes.set(directory, root);
+            }
         // parseTable marks this one getter synchronous. Its argument always
         // comes from the index, never directly from a computed specifier.
+        // Keep the index as data, without compiling an array literal per request.
+        const data = JSON.stringify({
+            entries: [...entries],
+            failures: [...failures],
+            requests: [...requests],
+            packages: [...packages],
+            scoped: [...scoped],
+            scopes: [...scopes],
+        });
         const source = `discover = () => ({
-            entries: ${JSON.stringify([...entries])},
-            packages: new Map(${JSON.stringify([...packages])}),
+            data: JSON.parse(${JSON.stringify(data)}),
             get: name => import(name)
         });`;
         loader.ast.body.push(...this.parseTable(source).body);

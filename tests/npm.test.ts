@@ -2235,6 +2235,84 @@ export const nested = createRequire(import.meta.url);
         "main.mjs",
     ));
 
+test("computed createRequire separates self-references from packages installed alongside them", () =>
+    agree(
+        {
+            "main.mjs": `
+import { createRequire } from 'node:module';
+import './seed.cjs';
+if (false) import('./other/seed.cjs');
+const req = createRequire(import.meta.url);
+const other = createRequire(req.resolve('./other/seed.cjs'));
+const id = 'pkg';
+console.log(req(id), other(id), req.resolve(id) === other.resolve(id));
+`,
+            "package.json": '{"name":"pkg","exports":"./self.cjs"}',
+            "self.cjs": "module.exports = 'self';",
+            "seed.cjs": "module.exports = () => require('pkg');",
+            "other/package.json": '{"name":"other"}',
+            "other/seed.cjs": "module.exports = () => require('pkg');",
+            "node_modules/pkg/index.js": "module.exports = 'installed';",
+        },
+        "main.mjs",
+    ));
+
+test("computed createRequire keeps blocked exports and directory mains of an unevaluated factory", () =>
+    agree(
+        {
+            "main.mjs": `
+import { createRequire } from 'node:module';
+import './seed.cjs';
+if (false) import('./sub/lazy.cjs');
+const root = createRequire(import.meta.url);
+const filename = root.resolve('./sub/lazy.cjs');
+const req = createRequire(filename);
+for (const id of ['pkg/private', './dir']) {
+    try { console.log(req.resolve(id)); } catch (e) { console.log(e.code); }
+    try { console.log(req(id)); } catch (e) { console.log(e.code); }
+}
+console.log(req.cache[filename] === undefined);
+`,
+            "seed.cjs": "module.exports = () => require('pkg/private');",
+            "node_modules/pkg/private.js": "module.exports = 'root';",
+            "sub/lazy.cjs":
+                "module.exports = () => [require('pkg/private'), require('./dir')];",
+            "sub/node_modules/pkg/package.json":
+                '{"exports":{"./private":null}}',
+            "sub/dir/package.json": '{"main":"actual.cjs"}',
+            "sub/dir/actual.cjs": "module.exports = 'directory';",
+        },
+        "main.mjs",
+    ));
+
+test("computed createRequire shares scoped aliases and deferred syntax errors from lazy factories", () =>
+    agree(
+        {
+            "main.mjs": `
+import { createRequire } from 'node:module';
+if (false) import('./lazy.cjs');
+if (false) import('./other/lib/lazy.cjs');
+const req = createRequire(import.meta.url);
+const other = createRequire(req.resolve('./other/lib/lazy.cjs'));
+for (const id of ['#dep', './bad.cjs']) {
+    try { console.log(req.resolve(id)); } catch (e) { console.log(e.code); }
+    try { console.log(req(id)); } catch (e) { console.log(e.name, e.code); }
+}
+const alias = '#dep';
+try { console.log(other(alias)); } catch (e) { console.log(e.code); }
+`,
+            "package.json": '{"imports":{"#dep":"./dep.cjs"}}',
+            "lazy.cjs":
+                "module.exports = () => [require('#dep'), require('./bad.cjs')];",
+            "dep.cjs": "module.exports = 'dep';",
+            "bad.cjs": "const = ;",
+            "other/package.json": '{"imports":{"#dep":"external"}}',
+            "other/lib/lazy.cjs": "module.exports = () => require('#dep');",
+            "node_modules/external/index.js": "module.exports = 'external';",
+        },
+        "main.mjs",
+    ));
+
 test("factory discovery skips builtin initializers of unused CommonJS files", () =>
     agree(
         {
