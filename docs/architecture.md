@@ -576,6 +576,23 @@ the checked bound makes `j >= d` and `j - d` numeric. Checking the addend
 also lets `a[j - d] + v` feed an ordered comparison directly. The store
 stays conditional and each access still uses the view's actual byte offset.
 
+For a typed loop entered directly from the successful view guard,
+[`representations.ts`](../src/ir/representations.ts) can request
+`entryCheck.checkStart` when the counter starts at a dynamic value and
+has a variable bound. A numeric increment or decrement can read an
+immediately preceding copy of the tested counter. The same direction,
+single-step and final-step limits apply. The register copy checks that
+the start round-trips bit for bit through a signed int32, excluding −0.
+Failure enters the boxed copy before the first iteration. The additional
+check supplies no int32 fact to other loops or the fallback.
+
+For a checked key such as `i - distance` or `i + gap`, the register planner
+can reuse the bound register or put an invariant offset in a spare one.
+The key needs a single numeric definition and no incoming value. Both
+operands must be proven or checked signed int32 values. Their sum or
+difference is exact in 64 bits, even when it exceeds the signed int32
+range. The view guard still checks both endpoints and byte spans.
+
 After the view and alias guard succeeds, the register planner may add an
 entry check for invariant views read by a loop with bitwise operations.
 Each such receiver must be an Int32Array or Uint32Array. Failure enters the
@@ -619,6 +636,10 @@ can execute speculatively in fresh slots. Both arms must define the same
 result or end in a guarded store to the same receiver and index with the
 same strictness. In the latter case one store follows the selection.
 `selectNumber` tests an ordered comparison and selects all 64 payload bits.
+The emitter consumes the comparison operands and both payloads before
+writing the result, with no intervening call. The result can therefore
+reuse a register whose input dies at the selection. Inputs live past
+the selection retain separate storage.
 An unordered comparison chooses the false arm. This preserves signed zeros
 and prevents an unchosen NaN from contaminating the result. Calls, getters, coercions and
 other side effects keep their original branches.

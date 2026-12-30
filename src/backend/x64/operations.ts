@@ -1021,8 +1021,7 @@ export function emitFunction(context: EmitContext, fn: FunctionIR): void {
                 : plain;
         return plain + (emitting.copy === "register" ? ".r" : ".generic");
     };
-    // The entry stub: the bound tests (an integral Number within the limit,
-    // so that the induction variables stay int32 and compare as integers),
+    // The entry stub: tests for integral bounds, starts and index offsets,
     // then the saved GPRs and the registers of the slots live into the header.
     const emitEntryStub = (loop: RegisterLoop) => {
         const generic = fn.id + ".block." + loop.header + ".generic",
@@ -1039,14 +1038,25 @@ export function emitFunction(context: EmitContext, fn: FunctionIR): void {
             a.movsd("xmm0", payload(c.slot));
             a.cvttsd2si("rax", "xmm0");
             a.cvtsi2sd("xmm1", "rax");
-            a.ucomisd("xmm0", "xmm1");
-            a.jcc("p", generic);
-            a.jcc("ne", generic);
+            if (c.int32) {
+                // Compare the round-trip bits, since a dynamic counter
+                // may also be read as a Number and -0 must survive.
+                a.movqFromXmm("r10", "xmm1");
+                a.cmpMemory("r10", payload(c.slot));
+                a.jcc("ne", generic);
+                a.movsxd("r10", "rax");
+                a.cmp("rax", "r10");
+                a.jcc("ne", generic);
+            } else {
+                a.ucomisd("xmm0", "xmm1");
+                a.jcc("p", generic);
+                a.jcc("ne", generic);
+            }
             if (c.max !== undefined) {
                 a.cmp("rax", c.max);
                 a.jcc("g", generic);
-            } else {
-                a.cmp("rax", c.min!);
+            } else if (c.min !== undefined) {
+                a.cmp("rax", c.min);
                 a.jcc("l", generic);
             }
         }
@@ -1102,8 +1112,8 @@ export function emitFunction(context: EmitContext, fn: FunctionIR): void {
             ? c
             : undefined;
     };
-    // An integer comparand: a register, the bound converted on entry or a constant.
-    const integerComparand = (n: number): Reg | number | undefined =>
+    // Integer register, invariant converted on entry or int32 constant.
+    const integerOperand = (n: number): Reg | number | undefined =>
         intReg(n) ?? region!.bounds.get(n) ?? staticInt32(n);
     // dest <- the integer in reg (exact as a double).
     const integerResult = (dest: number, reg: Reg) => {
@@ -1327,8 +1337,8 @@ export function emitFunction(context: EmitContext, fn: FunctionIR): void {
                     }
                 }
                 if (di && op.numeric && ["+", "-", "*"].includes(op.operator)) {
-                    const left = intReg(op.left) ?? staticInt32(op.left);
-                    const right = intReg(op.right) ?? staticInt32(op.right);
+                    const left = integerOperand(op.left);
+                    const right = integerOperand(op.right);
                     if (left !== undefined && right !== undefined) {
                         exactIntegerBinary(a, di, op.operator, left, right);
                         return "done";
@@ -1352,8 +1362,8 @@ export function emitFunction(context: EmitContext, fn: FunctionIR): void {
                     op.operator in signed &&
                     (loop.compares.has(op) || op.numeric)
                 ) {
-                    const l = integerComparand(op.left),
-                        r = integerComparand(op.right);
+                    const l = integerOperand(op.left),
+                        r = integerOperand(op.right);
                     if (typeof l === "string" && r !== undefined)
                         return {
                             fuseInteger: {

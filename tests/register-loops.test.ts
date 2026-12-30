@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { compile } from "../src/compiler.js";
+import { compile, compileToIR } from "../src/compiler.js";
 import { supportedNativeTargets } from "../src/target.js";
 import { runOnHost } from "./helpers/host.js";
 import { runOracle } from "./helpers/oracle.js";
@@ -72,15 +72,174 @@ test("782: guarded scalar inputs remove per-iteration arithmetic and comparison 
     const loop = registerCopy(
         "function relax(a,n,d,v){for(let j=n;j>=d;j--){const x=a[j-d]+v;if(x>a[j])a[j]=x}}",
     );
-    // The conditional store can still need a boxed source when locals are
-    // pinned. The two comparisons and arithmetic precede that branch.
+    // The loop test and index use integers. Element arithmetic and the
+    // ordered comparison still use Numbers.
     const decision = loop.search(/\bja .*\.block\.\d+\.r\n/);
     assert.ok(decision > 0);
     const hot = loop.slice(0, decision);
-    assert.match(hot, /ucomisd [\s\S]*subsd [\s\S]*addsd [\s\S]*ucomisd /);
+    assert.match(
+        hot,
+        /cmp r12, r13[\s\S]*sub r10, r13[\s\S]*addsd [\s\S]*ucomisd /,
+    );
     assert.equal(hot.match(/movsd xmm0, \[r11\+rax\*8\]/g)?.length, 2);
     assert.doesNotMatch(hot, /cmp rax, 3\n|\$ropeCheck\$/);
     assert.doesNotMatch(loop, /\$generic\$|\$branchSlow\$|ymm\d/);
+});
+
+const sweep = `
+function sweep(input, count) {
+    const state = new Int32Array(count);
+    for (let gap = 1; gap < count; gap++) {
+        for (let k = 0; k < count - gap; k++) {
+            const left = state[k + 1] + input[k];
+            const right = state[k] - input[k + gap];
+            if (left < right) state[k] = left;
+            else state[k] = right;
+        }
+    }
+    return state;
+}`;
+
+const blend = `
+function blend(shifts, offsets, last) {
+    const state = new Int32Array(last + 1);
+    for (let row = 0; row < shifts.length; row++) {
+        const jump = shifts[row] + 1, amount = offsets[row] - 3;
+        for (let k = last; k >= jump; k--) {
+            const updated = state[k - jump] + amount;
+            if (updated < state[k]) state[k] = updated;
+        }
+    }
+    return state;
+}`;
+
+for (const [name, source] of [
+    ["ascending selection", sweep],
+    ["descending update", blend],
+] as const)
+    test(`782: guarded affine indices stay in registers for a nested ${name}`, () => {
+        const hot = registerCopy(source);
+        assert.match(hot, /movsxd rax, dword \[r11\+rax\*4\]/);
+        assert.equal(hot.match(/mov \[r11\+rax\*4\], r10d/g)?.length, 1);
+        // Only the selected Number needs truncating for the Int32 store.
+        assert.deepEqual(hot.match(/cvttsd2si .*/g), ["cvttsd2si r10, xmm0"]);
+        assert.match(hot, /cmp r12, r13/);
+        assert.doesNotMatch(hot, /cmp rax, 3\n|\$ropeCheck\$/);
+        if (source === sweep) {
+            assert.match(hot, /add r10, r1[45]/);
+            assert.match(hot, /seta al[\s\S]*and r10, rax/);
+        } else assert.match(hot, /sub r10, r13[\s\S]*add r12, -1/);
+    });
+
+const stamp = `
+function stamp(a, start, base) {
+    let i = start;
+    for (; i >= base; i--) a[i - base] = i;
+    return i;
+}`;
+
+test("782: dynamic start and final step checks belong only to the guarded copy", () => {
+    const f = compileToIR(stamp).functions.find((fn) => fn.name === "stamp")!;
+    const guard = f.blocks.find((b) =>
+        b.operations.some(
+            (op) => op.kind === "call" && op.target === "rt.typedLoopGuard",
+        ),
+    )!.terminator;
+    assert.ok(guard.kind === "branch");
+    const iv = f.representations!.find((l) => l.header === guard.yes)!
+        .induction[0]!;
+    assert.equal(iv.int32, false);
+    assert.deepEqual(iv.entryCheck, { min: -(2 ** 31) + 1, checkStart: true });
+    assert.ok(
+        !f.representations!.some(
+            (l) => l.header === guard.no && l.induction.length,
+        ),
+    );
+    const body = functionAssembly(stamp);
+    const entry = body.slice(
+        body.indexOf("call rt.typedLoopGuard"),
+        body.search(/\.block\.\d+\.r:/),
+    );
+    assert.match(
+        entry,
+        /movq r10, xmm1\n.*cmp r10, \[rbp.*\n.*jne .*\.generic/,
+    );
+    assert.match(entry, /movsxd r10, eax\n.*cmp rax, r10\n.*jne .*\.generic/);
+    assert.match(entry, /cmp rax, -0x7fffffff\n.*jl .*\.generic/);
+    for (const changed of [
+        stamp.replace("i--", "i--, i--"),
+        stamp.replace("i--", "i--, base++"),
+        stamp.replace("= i;", "= observe(i);"),
+    ])
+        assert.doesNotMatch(
+            functionAssembly(changed),
+            /call rt\.typedLoopGuard/,
+        );
+});
+
+test("782: affine conditional stores, live inputs and guard misses agree with Node", () => {
+    const source =
+        sweep +
+        blend +
+        stamp +
+        `
+for (const C of [Int32Array, Uint32Array, Uint8Array, Float64Array]) {
+    const a = new C([17, -2147483648, 2147483647, -3, 4294967295, 1, 18]);
+    console.log(sweep(a.subarray(1, 6), 5).join());
+}
+console.log(sweep(new Float64Array([NaN, Infinity, -Infinity, -0, 2 ** 64]), 5).join());
+console.log(sweep(new Int32Array([5, 2]), 4).join());
+try { sweep(new BigInt64Array(3), 3); } catch (e) { console.log(e.name); }
+console.log(blend([0, 2, 1, 0, 4], [-9, 3, 4, -2147483648, -Infinity], 6).join());
+for (const [start, base] of [[-0, 0], [2, -0], [2, 1], [1, 2], [4, 1],
+        [2147483648, 2147483647], [-2147483647, -2147483648], [2.5, 1.5], ["2", 0]]) {
+    const a = new Float64Array(3);
+    console.log(stamp(a, start, base), a.join(), Object.is(a[0], -0));
+}
+function retain(a, b, n) {
+    for (let k = 0; k < n; k++) {
+        const x = a[k], y = b[k];
+        if (x > y) a[k] = x; else a[k] = y;
+        b[k] = x;
+    }
+}
+const a = new Float64Array([-0, 2, 3, NaN]), b = new Float64Array([0, 5, -3, 1]);
+retain(a, b, 4);
+console.log(a.join(), b.join(), Object.is(a[0], -0), Object.is(b[0], -0));
+function choose(out, extra, start, d) {
+    for (let k = start; k >= d; k--) {
+        const v = out[k - d];
+        if (v < 0) out[k] = v;
+        else out[k] = extra[k];
+    }
+}
+const out = new Int32Array([9, -1, 0]);
+choose(out, {get 2(){throw Error("unchosen")}, get 1(){return 7}}, 2, 1);
+console.log(out.join());
+const Original = Int32Array;
+let state, events = "";
+globalThis.Int32Array = function() { return state; };
+for (const shift of [0, 1, 4]) {
+    const data = new Original([77, 1, 2, -3, 4, 5, 6, 7, 8, 88]);
+    state = data.subarray(1, 5);
+    sweep(shift ? data.subarray(1 + shift, 5 + shift) : state, 4);
+    console.log(data.join());
+}
+state = new Float64Array([-0, -0, -0]);
+console.log(sweep(new Float64Array([0, 0, 0]), 3).join(), Object.is(state[0], -0));
+state = {get 1(){events += "a"; return 2}, get 0(){events += "b"; return 5},
+    set 0(v){events += "w" + v}};
+const input = {get 0(){events += "c"; return 1}, get 1(){events += "d"; return 4}};
+sweep(input, 2);
+console.log(events);
+globalThis.Int32Array = Original;
+`;
+    const expected = runOracle(source).stdout;
+    for (const gcStress of [false, true]) {
+        const run = runOnHost(source, { gcStress });
+        assert.equal(run.status, 0, run.stderr);
+        assert.equal(run.stdout, expected, `gcStress=${gcStress}`);
+    }
 });
 
 const stencil = `

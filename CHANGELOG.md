@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Keep dynamic counters and affine indices in integer registers in eligible
+  guarded typed-array loops. Conditional stores can reuse a register after
+  its last input is read, avoiding a boxed temporary
+  ([#782](https://github.com/nona-friends/nona/issues/782)).
+
 - Check the element type of eligible local typed arrays once per scalar
   loop entry. Repeated reads and writes then use the verified layout,
   with per-access dispatch retained on a mismatch

@@ -390,8 +390,9 @@ export interface InductionVariableIR {
      * Without `int32`: i holds an int32 in the loop and after it when, on
      * entry to the loop, bound is a Number no greater than `max` (counting
      * up) or no less than `min` (counting down). NaN fails the check.
+     * With checkStart, the initial counter must also be an int32 other than -0.
      */
-    entryCheck?: { max: number } | { min: number };
+    entryCheck?: ({ max: number } | { min: number }) & { checkStart?: true };
 }
 /** Where an unboxed slot's value is read as a Value or must be in its stack slot (src/ir/representations.ts). */
 export interface UnboxedEscapeIR {

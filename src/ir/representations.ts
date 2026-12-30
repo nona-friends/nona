@@ -51,7 +51,8 @@ import { LoopAnalysis } from "./typed-loops.js";
  *     second step per test, no step reached through an exception edge),
  *   - the loop does not change bound (or sets it to one constant in the
  *     header before the test),
- *   - i holds an int32 on every edge entering the loop,
+ *   - i holds an int32 on every edge entering the loop (or a guarded
+ *     typed loop checks its start before entering the register copy),
  * keeps i in int32 range when bound is at most U (counting up) or at least
  * L (counting down): counting up by at most c, `i < bound <= 2^31 - c`
  * gives i <= 2^31 - c - 1 for the integer i, so i + c <= 2^31 - 1, and
@@ -63,7 +64,8 @@ import { LoopAnalysis } from "./typed-loops.js";
  * here and i is marked `int32` (with its steps); `i < n; i++` with an int32
  * n always qualifies, `i <= n` never does (n may be 2^31 - 1). Otherwise
  * the fact records an `entryCheck`: i stays int32 when bound is a Number
- * within the limit on entry to the loop. As bound does not change in the
+ * within the limit and the start is proven or checked as an int32 on
+ * entry to the loop. As bound does not change in the
  * loop, one test before the loop decides it and the comparison then calls
  * no user code; no guard is needed inside the loop and nothing is
  * deoptimized (the code generator keeps the generic loop for a failed test).
@@ -217,6 +219,7 @@ function inductionShape(
     blocks: Set<number>,
     allDefs: ReadonlyMap<number, Operation[]>,
     handlerTargets: ReadonlySet<number>,
+    guarded: boolean,
 ): Candidate | undefined {
     if (header === fn.blocks[0]!.id || handlerTargets.has(header))
         return undefined;
@@ -257,23 +260,35 @@ function inductionShape(
     const up = operator === "<" || operator === "<=";
     const steps: Step[] = [];
     let largest = 0;
-    for (const op of loopDefs.get(slot)!) {
-        const step = matchStep(op, slot, (s) => constantSlot(fn, s, allDefs));
-        if (!step) return undefined;
-        const { delta, constant } = step;
-        if ((delta > 0 && !up) || (delta < 0 && up)) return undefined;
-        largest = Math.max(largest, Math.abs(delta));
-        steps.push({ op, constant });
-    }
     // Every step is taken where the comparison held, i unchanged since.
     const checkedIn = testedEntries(byId, blocks, header, body, slot);
     for (const id of blocks) {
         let checked = checkedIn.get(id)!;
-        for (const op of byId.get(id)!.operations) {
-            if (definitions(op).includes(slot)) {
-                if (!checked) return undefined;
-                checked = false;
-            }
+        const operations = byId.get(id)!.operations;
+        for (const [i, op] of operations.entries()) {
+            if (!definitions(op).includes(slot)) continue;
+            if (!checked) return undefined;
+            checked = false;
+            // After the view guard, ToNumeric can be an adjacent snapshot
+            // of the counter. Keep both operations and prove the same step.
+            const prev = operations[i - 1];
+            const update =
+                guarded &&
+                op.kind === "unary" &&
+                op.numeric &&
+                prev?.kind === "copy" &&
+                prev.source === slot &&
+                prev.dest === op.argument
+                    ? { ...op, argument: slot }
+                    : op;
+            const step = matchStep(update, slot, (s) =>
+                constantSlot(fn, s, allDefs),
+            );
+            if (!step) return undefined;
+            const { delta, constant } = step;
+            if ((delta > 0 && !up) || (delta < 0 && up)) return undefined;
+            largest = Math.max(largest, Math.abs(delta));
+            steps.push({ op, constant });
         }
     }
     return {
@@ -374,8 +389,18 @@ export function annotateRepresentations(
     // Int32 induction variables.
     const byId = analysis.byId(fn),
         allDefs = new Map<number, Operation[]>(),
-        handlerTargets = new Set<number>();
+        handlerTargets = new Set<number>(),
+        guardedHeaders = new Set<number>();
     for (const block of fn.blocks) {
+        const last = block.operations.at(-1),
+            t = block.terminator;
+        if (
+            t.kind === "branch" &&
+            last?.kind === "call" &&
+            last.target === "rt.typedLoopGuard" &&
+            last.dest === t.condition
+        )
+            guardedHeaders.add(t.yes);
         if (block.exceptionTarget !== undefined)
             handlerTargets.add(block.exceptionTarget);
         for (const op of block.operations) {
@@ -395,6 +420,7 @@ export function annotateRepresentations(
             blocks,
             allDefs,
             handlerTargets,
+            guardedHeaders.has(header),
         );
         if (c) candidates.push(c);
     }
@@ -423,17 +449,25 @@ export function annotateRepresentations(
         for (let j = 0; j < k; j++) stepInt32(ops[j]!, state);
         return state;
     };
+    type Verdict = "int32" | "check" | "checkStart" | "no";
     /** Whether c's start and steps hold up; then whether its bound needs no check. */
-    const verdict = (c: Candidate): "int32" | "check" | "no" => {
-        // i holds an int32 on every edge into the loop.
-        let entries = 0;
+    const verdict = (c: Candidate): Verdict => {
+        // Require an int32 start on every entry or check it at runtime.
+        let entries = 0,
+            checkStart = false;
         for (const block of fn.blocks) {
             if (c.blocks.has(block.id)) continue;
             if (!terminatorTargets(block.terminator).includes(c.header))
                 continue;
             const out = int32Before(block.id, block.operations.length);
             if (out === null) continue;
-            if (!out.has(c.slot)) return "no";
+            if (!out.has(c.slot)) {
+                // The view guard admits -0 and starts outside int32. Only
+                // the register copy can rely on an additional range check.
+                if (!guardedHeaders.has(c.header) || c.boundValue !== undefined)
+                    return "no";
+                checkStart = true;
+            }
             entries++;
         }
         if (!entries) return "no";
@@ -447,6 +481,7 @@ export function annotateRepresentations(
                 if (before && !before.has(s.constant)) return "no";
             }
         }
+        if (checkStart) return "checkStart";
         const l = limit(c);
         if (c.boundValue !== undefined)
             return within(c.boundValue, l) ? "int32" : "no";
@@ -458,7 +493,7 @@ export function annotateRepresentations(
             return "int32";
         return "check";
     };
-    let verdicts = new Map<Candidate, "int32" | "check" | "no">();
+    let verdicts = new Map<Candidate, Verdict>();
     for (;;) {
         assumedSteps = new Set(
             [...assumed].flatMap((c) => c.steps.map((s) => s.op)),
@@ -478,17 +513,6 @@ export function annotateRepresentations(
 
     // Unboxed slots per loop.
     const representations: LoopRepresentationIR[] = [];
-    const guardedHeaders = new Set<number>();
-    for (const { operations, terminator: t } of fn.blocks) {
-        const last = operations.at(-1);
-        if (
-            t.kind === "branch" &&
-            last?.kind === "call" &&
-            last.target === "rt.typedLoopGuard" &&
-            last.dest === t.condition
-        )
-            guardedHeaders.add(t.yes);
-    }
     const floor = liveFloor(fn);
     for (const { header, blocks: members } of loops) {
         const h = index.get(header)!,
@@ -503,7 +527,7 @@ export function annotateRepresentations(
             if (c.header !== header) continue;
             const v = verdicts.get(c);
             if (v === "no" || v === undefined) continue;
-            induction.push({
+            const iv: InductionVariableIR = {
                 slot: c.slot,
                 operator: c.operator,
                 bound: c.bound,
@@ -512,8 +536,12 @@ export function annotateRepresentations(
                     : {}),
                 step: c.step,
                 int32: v === "int32",
-                ...(v === "check" ? { entryCheck: limit(c) } : {}),
-            });
+            };
+            if (v !== "int32") {
+                iv.entryCheck = limit(c);
+                if (v === "checkStart") iv.entryCheck.checkStart = true;
+            }
+            induction.push(iv);
         }
         const facts = unboxedSlots(
             loopBlocks,

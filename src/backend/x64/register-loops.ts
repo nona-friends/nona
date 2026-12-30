@@ -45,9 +45,9 @@ import { planPackedLoop } from "./packed-loops.js";
  * handler, are entered by one or suspend are not planned, nor are slots live
  * into a handler.
  *
- * An induction variable whose int32 range depends on its bound (an
- * `entryCheck`) gets its register copy only when the bound is, on entry, an
- * integral Number within the limit: the loop is then emitted twice, and a
+ * An induction variable with an `entryCheck` gets its register copy only
+ * when its bound is an integral Number within the limit and any dynamic
+ * start passes the int32 test. The loop is then emitted twice, and a
  * failed test runs the unchanged copy. Nothing is deoptimized inside a loop.
  * Integer comparisons of the induction variable with its bound (a constant,
  * or the bound converted once on entry) replace the double ones: an integral
@@ -70,10 +70,10 @@ export interface RegisterLoop {
     elementTypes: Map<number, ElementType>;
     /** Double slots. */
     doubles: Map<number, Xmm>;
-    /** Read-only bound slots held as int64s from the entry (their frame slots stay current). */
+    /** Read-only bounds and index offsets held as int64s (their frame slots stay current). */
     bounds: Map<number, Reg>;
-    /** Bounds tested on entry: an integral Number within the limit, or the unchanged copy runs. */
-    checks: { slot: number; reg: Reg; max?: number; min?: number }[];
+    /** Entry tests for integral bounds and exact signed int32 inputs. */
+    checks: { slot: number; max?: number; min?: number; int32?: boolean }[];
     /** Induction steps (`i++`, `i += c`) that are int32 adds in the register copy. */
     steps: Set<Operation>;
     /** The header's comparisons of an induction variable with its bound that only decide its branch: of two Numbers in the register copy, fused into the branch. */
@@ -325,6 +325,7 @@ function planLoop(
             ? last
             : undefined;
     const free = [...gprs];
+    const snapshots = new Set<number>();
     // Induction variables: the steps are int32 adds once the bound holds.
     for (const iv of induction) {
         if (!candidate(iv.slot) || !eligible.has(iv.slot) || !free.length)
@@ -334,7 +335,6 @@ function planLoop(
         const ok = (defs.get(iv.slot) ?? []).every((op) => {
             if (
                 op.kind === "unary" &&
-                op.argument === iv.slot &&
                 (op.operator === "increment" || op.operator === "decrement")
             ) {
                 ivSteps.push(op);
@@ -377,14 +377,19 @@ function planLoop(
         if (boundReg) {
             free.splice(free.indexOf(boundReg), 1);
             bounds.set(iv.bound, boundReg);
-            if (iv.entryCheck)
-                checks.push({
-                    slot: iv.bound,
-                    reg: boundReg,
-                    ...iv.entryCheck,
-                });
+            if (iv.entryCheck) {
+                const { checkStart, ...limit } = iv.entryCheck;
+                if (checkStart) checks.push({ slot: iv.slot, int32: true });
+                checks.push({ slot: iv.bound, ...limit });
+            }
         }
-        for (const s of ivSteps) steps.add(s);
+        for (const s of ivSteps) {
+            steps.add(s);
+            // inductionShape proves the argument is the counter or its
+            // immediately preceding snapshot. Keep the latter exact too.
+            if (s.kind === "unary" && s.argument !== iv.slot)
+                snapshots.add(s.argument);
+        }
         if (
             compare &&
             ((compare.left === iv.slot && compare.right === iv.bound) ||
@@ -408,6 +413,12 @@ function planLoop(
             )
                 k = "int32";
             else if (op.kind === "binary" && op.uint32) k = "uint32";
+            else if (
+                op.kind === "copy" &&
+                snapshots.has(slot) &&
+                integers.has(op.source)
+            )
+                k = "int32";
             else if (
                 op.kind === "binary" &&
                 op.numeric &&
@@ -485,6 +496,51 @@ function planLoop(
             kinds.set(u.slot, kind);
             temporaries.push(u.slot);
         }
+    // A checked key i +/- d can use a second int32 input. Keep the sum
+    // or difference in 64 bits, including when it is also used as a value.
+    // The offset must be invariant and the key must have no incoming value.
+    const offsets = new Map<number, number>();
+    if (integers.size && free.length)
+        for (const block of loopBlocks)
+            for (const site of block.operations) {
+                if (
+                    !typedElementSite(fn.id, site) ||
+                    !site.unchecked ||
+                    !site.typedAccess
+                )
+                    continue;
+                const key = site.key,
+                    writes = defs.get(key);
+                if (
+                    kinds.has(key) ||
+                    !candidate(key) ||
+                    !eligible.has(key) ||
+                    isLive(liveIn, key, floor) ||
+                    writes?.length !== 1
+                )
+                    continue;
+                const op = writes[0]!;
+                if (
+                    op.kind !== "binary" ||
+                    !op.numeric ||
+                    (op.operator !== "+" && op.operator !== "-")
+                )
+                    continue;
+                const offset = integers.has(op.left)
+                    ? op.right
+                    : op.operator === "+" && integers.has(op.right)
+                      ? op.left
+                      : undefined;
+                if (
+                    offset === undefined ||
+                    defs.has(offset) ||
+                    !eligible.get(offset)?.liveIn
+                )
+                    continue;
+                offsets.set(key, offset);
+                kinds.set(key, "int53");
+                temporaries.push(key);
+            }
     // Double slots written in the loop whose reads take the double as it is
     // (a slot read as a Value in every iteration would be written back in
     // every iteration).
@@ -524,7 +580,7 @@ function planLoop(
         )
         .map((u) => u.slot);
     // Temporaries share registers when their live ranges in the loop do not
-    // meet (a definition meets every slot live before or after it).
+    // meet (see interference below).
     const meets = interference(
         loopBlocks,
         liveness,
@@ -542,8 +598,27 @@ function planLoop(
         }
         return result;
     };
-    for (const [slot, reg] of assign(temporaries, free))
+    const assigned = assign(temporaries, free);
+    const occupied = new Set(assigned.values());
+    const spare = free.filter((reg) => !occupied.has(reg));
+    for (const [slot, reg] of assigned) {
+        const offset = offsets.get(slot);
+        if (offset !== undefined) {
+            // Reuse a checked bound such as d in i >= d. Otherwise spend
+            // only a spare register and never evict another temporary.
+            if (!bounds.has(offset)) {
+                const extra = spare.pop();
+                if (!extra) continue;
+                bounds.set(offset, extra);
+                checks.push({ slot: offset, int32: true });
+            } else {
+                const check = checks.find((c) => c.slot === offset);
+                // A register bound with no entry check is already int32.
+                if (check) check.int32 = true;
+            }
+        }
         integers.set(slot, { reg, kind: kinds.get(slot)! });
+    }
     for (const [slot, reg] of assign(doubleCandidates, xmms))
         doubles.set(slot, reg);
     if (!integers.size && !doubles.size) return undefined;
@@ -598,11 +673,15 @@ function interference(
                     add(live[i]!, live[j]!);
         }
         block.operations.forEach((op, k) => {
+            // selectNumber reads both comparison operands and both payloads
+            // into scratch registers before writing its result. It has no
+            // cold path, so a dying input can hold the selected Number.
             for (const d of destinations(op)) {
                 if (!slots.has(d)) continue;
                 for (const n of list)
                     if (
-                        isLive(points[k]!, n, floor) ||
+                        (op.kind !== "selectNumber" &&
+                            isLive(points[k]!, n, floor)) ||
                         isLive(points[k + 1]!, n, floor)
                     )
                         add(d, n);
