@@ -72,9 +72,39 @@ export function frozenPlan(compiler, tooling, cases) {
 }
 export const planBytes = (plan) => JSON.stringify(plan, null, 2) + "\n";
 
+const isDigest = (value) =>
+    typeof value === "string" && /^[a-f0-9]{64}$/.test(value);
+function digestMap(files) {
+    return (
+        files &&
+        typeof files === "object" &&
+        !Array.isArray(files) &&
+        Object.keys(files).length > 0 &&
+        Object.entries(files).every(
+            ([name, hash]) => name.length > 0 && isDigest(hash),
+        )
+    );
+}
+
+export function validToolchain({ compiler, node, tools }) {
+    if (!tools || typeof tools !== "object" || Array.isArray(tools))
+        return false;
+    // The runner records adapter scripts directly and the YAML package as
+    // a nested tree. Native hashes may legitimately differ across platforms.
+    const { yaml, ...scripts } = tools;
+    return (
+        digestMap(compiler?.inputs) &&
+        digestMap(compiler?.outputs) &&
+        isDigest(node?.executableHash) &&
+        digestMap(scripts) &&
+        (yaml === undefined || digestMap(yaml))
+    );
+}
+
 export function verifyShardProvenance(provenance, plan, planHash) {
     const { files, blobs } = provenance.test262;
     if (
+        !validToolchain(provenance) ||
         provenance.compiler.revision !== plan.compiler ||
         provenance.toolingRevision !== plan.tooling ||
         provenance.arch !== "x64" ||
@@ -86,13 +116,10 @@ export function verifyShardProvenance(provenance, plan, planHash) {
         Object.keys(files).length !== Object.keys(blobs).length ||
         Object.keys(files).some(
             (path) =>
-                typeof files[path] !== "string" ||
+                !isDigest(files[path]) ||
                 typeof blobs[path] !== "string" ||
-                !/^[a-f0-9]{64}$/.test(files[path]) ||
                 !/^[a-f0-9]{40}$/.test(blobs[path]),
         ) ||
-        !Object.keys(provenance.compiler.inputs).length ||
-        !Object.keys(provenance.tools).length ||
         !equal(provenance.config, plan.config) ||
         !equal(provenance.filters, plan.filters) ||
         provenance.node?.version !== plan.execution.node ||

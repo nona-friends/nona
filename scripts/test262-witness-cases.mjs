@@ -88,6 +88,9 @@ export const witnessCases = [
 ];
 
 export function witnessSource(row) {
+    // A parse control must diagnose the original bytes on both sides.
+    if (row.expectedPhase === "parse")
+        return { prelude: "", source: row.source };
     // A separate prelude keeps module and script bodies in their original mode.
     const prelude = `var effects = [], identity = [];\nfunction observe(completion) { console.log("NONA_WITNESS:" + JSON.stringify({completion: completion, effects: effects, identity: identity})); }\nprocess.setUncaughtExceptionCaptureCallback(function(e) { observe({kind:"throw",type:e.constructor.name}); process.exit(1); });\n`;
     return { prelude, source: row.source + '\nobserve({kind:"normal"});\n' };

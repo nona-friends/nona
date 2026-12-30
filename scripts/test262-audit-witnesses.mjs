@@ -10,6 +10,7 @@ import { isDeepStrictEqual as equal } from "node:util";
 import { witnessCases, witnessSource } from "./test262-witness-cases.mjs";
 import { boundedProcess, sha256 } from "./test262-audit-helpers.mjs";
 import { supportedContract } from "./test262-audit-config.mjs";
+import { returnedResult } from "./test262-audit-outcomes.mjs";
 import {
     auditEnvironment,
     auditEnvironmentProvenance,
@@ -72,7 +73,12 @@ export function runWitnesses(directory, compiler, revisions) {
                 : ["-e", scriptCheck, file],
             { timeout: 5000, env, outputDirectory: join(folder, "node-parse") },
         );
-        if (check.timedOut || check.error || check.signal)
+        if (
+            check.timedOut ||
+            check.error ||
+            check.signal ||
+            ![0, 1].includes(check.status)
+        )
             throw Error(`Node witness parsing did not complete: ${row.id}`);
         let oracle;
         if (check.status === 0) {
@@ -81,6 +87,9 @@ export function runWitnesses(directory, compiler, revisions) {
             const scriptRun = `require('node:vm').runInThisContext(require('node:fs').readFileSync(process.argv[1],'utf8'));`;
             oracle = {
                 phase: "runtime",
+                parse: check,
+                parseSourceHash: sha256(source),
+                sourceHash: sha256(prelude + source),
                 process: boundedProcess(
                     process.execPath,
                     row.mode === "module"
@@ -97,10 +106,12 @@ export function runWitnesses(directory, compiler, revisions) {
         } else
             oracle = {
                 phase: "parse",
+                sourceHash: sha256(source),
                 process: check,
                 observation:
                     observation(check) ||
-                    (/SyntaxError/.test(check.stderr)
+                    (row.mode === "module" &&
+                    /^SyntaxError:/m.test(check.stderr)
                         ? {
                               completion: {
                                   kind: "throw",
@@ -124,28 +135,16 @@ export function runWitnesses(directory, compiler, revisions) {
         const result = join(folder, "compiled.json"),
             request = join(folder, "request.json");
         // A module uses scriptPrelude; scripts receive the prelude before the source.
-        writeFileSync(
-            request,
-            JSON.stringify({
-                compiler,
-                mode: row.mode,
-                file,
-                image,
-                result,
-                source:
-                    row.expectedPhase === "parse"
-                        ? row.source
-                        : row.mode === "module"
-                          ? source
-                          : prelude + source,
-                prelude:
-                    row.expectedPhase === "parse"
-                        ? ""
-                        : row.mode === "module"
-                          ? prelude
-                          : "",
-            }),
-        );
+        const input = {
+            compiler,
+            mode: row.mode,
+            file,
+            image,
+            result,
+            source: row.mode === "module" ? source : prelude + source,
+            prelude: row.mode === "module" ? prelude : "",
+        };
+        writeFileSync(request, JSON.stringify(input));
         const compile = boundedProcess(
             process.execPath,
             ["scripts/test262-witness-compile.mjs", request],
@@ -155,11 +154,19 @@ export function runWitnesses(directory, compiler, revisions) {
                 outputDirectory: join(folder, "compile"),
             },
         );
-        const compiled = existsSync(result)
-            ? JSON.parse(readFileSync(result, "utf8"))
-            : null;
-        let native = { phase: "compile", observation: null, compile, compiled };
-        if (compiled?.ok) {
+        const compiled =
+            returnedResult(compile) && existsSync(result)
+                ? JSON.parse(readFileSync(result, "utf8"))
+                : null;
+        const native = {
+            phase: "compile",
+            observation: null,
+            compile,
+            compiled,
+            sourceHash: sha256(input.source),
+            preludeHash: sha256(input.prelude),
+        };
+        if (compiled?.ok === true && !compiled.error && !compiled.diagnostics) {
             native.phase = "runtime";
             native.process = boundedProcess(image, [], {
                 timeout: 5000,
@@ -168,9 +175,13 @@ export function runWitnesses(directory, compiler, revisions) {
             });
             native.observation = observation(native.process);
         } else if (
-            compiled?.diagnostics?.length &&
-            compiled.diagnostics.every((d) =>
-                ["E_LEX", "E_SYNTAX"].includes(d.code),
+            compiled?.ok === false &&
+            !compiled.error &&
+            Array.isArray(compiled.diagnostics) &&
+            compiled.diagnostics.length &&
+            compiled.diagnostics.every(
+                (d) =>
+                    d?.file === file && ["E_LEX", "E_SYNTAX"].includes(d.code),
             )
         ) {
             native.phase = "parse";

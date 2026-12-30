@@ -253,9 +253,43 @@ test("raw and strict sources retain the original source bytes", () => {
     assert.ok(strict.toString().startsWith('"use strict";\n'));
 });
 
-test("negative parse success requires only attributable syntax diagnostics", () => {
-    const expected = { phase: "parse", type: "SyntaxError" };
+test("parse-negative script variants bind diagnostics to their exact harness-free inputs", () => {
+    const bytes = Buffer.from(
+        "/*---\nnegative: {phase: parse, type: SyntaxError}\n---*/\nlet = ;\r\n",
+    );
+    const [sloppy, strict] = audit.selectCases(
+        ["language/a.js"],
+        () => bytes,
+        {},
+    );
+    assert.equal(sloppy.parseSourceHash, audit.sha256("\n" + bytes));
     assert.equal(
+        strict.parseSourceHash,
+        audit.sha256('"use strict";\n\n' + bytes),
+    );
+    const compiled = {
+        ok: false,
+        entryFile: "/test/language/a.js",
+        diagnostics: [{ code: "E_SYNTAX", file: "/test/language/a.js" }],
+        used: ["test/language/a.js"],
+        preludeHash: audit.sha256(""),
+        effectiveSourceHash: strict.parseSourceHash,
+        effectiveStrict: true,
+    };
+    const negative = strict.metadata.negative;
+    assert.equal(
+        audit.compileOutcome(negative, compiled, strict).outcome,
+        "pass",
+    );
+    assert.notEqual(
+        audit.compileOutcome(negative, compiled, sloppy).outcome,
+        "pass",
+    );
+});
+
+test("negative parse success requires attributable syntax diagnostics and input proof", () => {
+    const expected = { phase: "parse", type: "SyntaxError" };
+    assert.notEqual(
         audit.compileOutcome(expected, {
             ok: false,
             diagnostics: [{ code: "E_SYNTAX" }],
@@ -744,6 +778,14 @@ test("AOT agent extraction refuses partial programs while preserving filtered mo
     assert.deepEqual(host.agentSources('$262.agent.start("static");', true), [
         "static",
     ]);
+    assert.deepEqual(
+        host.agentSources('$262.agent /*gap*/ .start("static");', true),
+        ["static"],
+    );
+    assert.throws(
+        () => host.agentSources('$262.agent .start(String("dynamic"));', true),
+        /statically/,
+    );
 });
 
 test("isolated compiler rejects a changed input manifest before compiling", () => {
@@ -818,6 +860,44 @@ test("isolated adapter installs the agent before Atomics helpers extend it", () 
             includes: ["atomicsHelper.js"],
             outcome: "pass",
         },
+        {
+            text: 'assert($262.agent.timeouts.small === 200); $262.agent .start("$262.agent.leaving();");',
+            includes: ["atomicsHelper.js"],
+            outcome: "pass",
+        },
+    ]);
+});
+
+test("Atomics helpers can extend the main agent without an extracted worker", () => {
+    runAdapterFixtures([
+        {
+            text: "assert($262.agent.timeouts.small === 200); assert(typeof $262.agent.monotonicNow() === 'number');",
+            includes: ["atomicsHelper.js"],
+            outcome: "pass",
+        },
+    ]);
+});
+
+test("unavailable agent methods cannot satisfy a runtime negative", () => {
+    runAdapterFixtures([
+        {
+            text: "var agent = $262.agent; agent.start('');",
+            negative: { phase: "runtime", type: "EvalError" },
+            outcome: "skip",
+        },
+    ]);
+});
+
+test("isolated adapter separates preparation failures from parse diagnostics in each mode", () => {
+    const text = "let = ;";
+    runAdapterFixtures([
+        { text, outcome: "fail", stage: "preparation" },
+        ...["sloppy", "strict", "raw", "module"].map((variant) => ({
+            text,
+            variant,
+            negative: { phase: "parse", type: "SyntaxError" },
+            outcome: "pass",
+        })),
     ]);
 });
 
@@ -828,6 +908,7 @@ function runAdapterFixtures(
         flags?: string[];
         includes?: string[];
         negative?: { phase: string; type: string };
+        stage?: string;
         outcome: string;
     }[],
 ) {
@@ -866,6 +947,20 @@ function runAdapterFixtures(
             const row = {
                 path: "language/case.js",
                 variant: f.variant ?? "sloppy",
+                sourceHash: audit.sha256(f.text),
+                ...(f.negative?.phase === "parse" &&
+                f.variant !== "raw" &&
+                f.variant !== "module"
+                    ? {
+                          parseSourceHash: audit.sha256(
+                              audit.prepareSource(
+                                  Buffer.from(f.text),
+                                  f.variant ?? "sloppy",
+                                  "",
+                              ),
+                          ),
+                      }
+                    : {}),
                 metadata: {
                     flags: f.flags ?? [],
                     includes: f.includes ?? [],
@@ -900,6 +995,7 @@ function runAdapterFixtures(
             );
             assert.equal(compilation.status, 0, JSON.stringify(compilation));
             const compiled = JSON.parse(readFileSync(result, "utf8"));
+            assert.equal(compiled.stage, f.stage);
             if (f.variant === "raw") {
                 assert.equal(
                     compiled.effectiveSourceHash,
@@ -907,7 +1003,7 @@ function runAdapterFixtures(
                 );
                 assert.equal(compiled.preludeHash, audit.sha256(""));
             }
-            let actual = audit.compileOutcome(f.negative, compiled);
+            let actual = audit.compileOutcome(f.negative, compiled, row);
             if (!actual) {
                 const run = audit.boundedProcess(image, [], { timeout: 5000 });
                 actual = audit.runtimeOutcome(
@@ -959,11 +1055,6 @@ test("isolated adapter executes scripts, modules, raw bytes, async and typed neg
         {
             text: "throw new TypeError('expected');",
             negative: { phase: "runtime", type: "TypeError" },
-            outcome: "pass",
-        },
-        {
-            text: "let = ;",
-            negative: { phase: "parse", type: "SyntaxError" },
             outcome: "pass",
         },
         {

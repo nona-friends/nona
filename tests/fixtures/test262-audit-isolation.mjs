@@ -1,6 +1,6 @@
 // Exercise production launch sites with tiny synthetic inputs. Source/host
 // admission is replaced; the hosted launcher probes its child environment
-// without starting an audit. Compiler/native and witness execution remain real.
+// without starting an audit. Only witness-results simulates process outcomes.
 import assert from "node:assert/strict";
 import { mock } from "node:test";
 import {
@@ -95,6 +95,49 @@ try {
                 };
             },
             boundedProcess(command, args, options) {
+                if (mode === "witness-results") {
+                    if (args[0] !== "scripts/test262-witness-compile.mjs") {
+                        if (command !== process.execPath) {
+                            launches.push(command);
+                            return { status: 0, stdout: "" };
+                        }
+                        return helpers.boundedProcess(command, args, options);
+                    }
+                    const request = JSON.parse(readFileSync(args[1], "utf8"));
+                    const id = request.file.split(/[\\/]/).at(-2);
+                    const diagnostic = {
+                        ok: false,
+                        diagnostics: [{ code: "E_SYNTAX", file: request.file }],
+                    };
+                    const runs = {
+                        timeout: {
+                            status: null,
+                            timedOut: true,
+                            error: "timeout",
+                            errorCode: "ETIMEDOUT",
+                        },
+                        crash: { status: null, signal: "SIGTERM" },
+                        nonzero: { status: 2 },
+                        image: { status: 1 },
+                        error: { error: "spawn failed", errorCode: "EIO" },
+                    };
+                    if (id === "image") writeFileSync(request.image, "unused");
+                    if (id !== "missing")
+                        writeFileSync(
+                            request.result,
+                            JSON.stringify(
+                                id === "image" ? { ok: true } : diagnostic,
+                            ),
+                        );
+                    return {
+                        status: 0,
+                        signal: null,
+                        timedOut: false,
+                        stdout: "",
+                        stderr: "",
+                        ...runs[id],
+                    };
+                }
                 const result = spawnSync(process.execPath, ["-e", probe], {
                     env: options.env,
                     encoding: "utf8",
@@ -184,6 +227,54 @@ try {
                     : (expected[key] ?? null),
                 key,
             );
+    } else if (mode === "witness-results") {
+        const syntax = witnesses.witnessCases.find(
+            (row) => row.id === "escaped-keyword",
+        );
+        mock.module("../../scripts/test262-witness-cases.mjs", {
+            namedExports: {
+                ...witnesses,
+                witnessCases: [
+                    ...[
+                        "timeout",
+                        "crash",
+                        "nonzero",
+                        "error",
+                        "missing",
+                        "image",
+                        "valid",
+                    ].map((id) => ({ ...syntax, id })),
+                    witnesses.witnessCases.find(
+                        (row) => row.id === "module-strict",
+                    ),
+                ],
+            },
+        });
+        const { runWitnesses } =
+            await import("../../scripts/test262-audit-witnesses.mjs");
+        const report = runWitnesses(root, resolve("."), {});
+        assert.deepEqual(launches, []);
+        for (const row of report.cases) {
+            const valid = row.id === "valid" || row.id === "module-strict";
+            assert.equal(row.equivalent, valid, row.id);
+            assert.equal(row.native.phase, valid ? "parse" : "compile");
+            assert.equal(row.native.process, undefined);
+            if (!valid) {
+                assert.equal(row.native.observation, null);
+                assert.equal(row.native.compiled, null);
+            }
+            const request = JSON.parse(
+                readFileSync(join(root, row.id, "request.json")),
+            );
+            assert.equal(request.source, row.source);
+            assert.equal(readFileSync(request.file, "utf8"), row.source);
+            assert.equal(row.oracle.sourceHash, helpers.sha256(row.source));
+            assert.equal(row.native.sourceHash, helpers.sha256(request.source));
+            assert.equal(
+                row.native.preludeHash,
+                helpers.sha256(request.prelude),
+            );
+        }
     } else if (mode === "witnesses") {
         process.env.node_options = "--require=untrusted.cjs";
         mock.module("../../scripts/test262-witness-cases.mjs", {
@@ -204,6 +295,13 @@ try {
             await import("../../scripts/test262-audit-witnesses.mjs");
         const report = runWitnesses(root, resolve("."), {});
         assert.equal(report.cases[0].equivalent, true, JSON.stringify(report));
+        const { native, oracle } = report.cases[0];
+        const effective = helpers.sha256(
+            readFileSync(join(root, "environment/node.mjs")),
+        );
+        assert.equal(oracle.sourceHash, effective);
+        assert.equal(native.sourceHash, effective);
+        assert.equal(native.preludeHash, helpers.sha256(""));
         assert.equal(launches.length, 4);
         for (const key of keys)
             assert.equal(

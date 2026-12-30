@@ -22,8 +22,13 @@ try {
         );
     const directory = resolve(output);
     mkdirSync(directory, { recursive: true });
-    if (existsSync(join(directory, "audit-set.json"))) loadAudit(directory);
-    const report = join(directory, "t262-supported-contract.json");
+    const setPath = join(directory, "audit-set.json");
+    const shard = {
+        id: "supported-contract",
+        report: "t262-supported-contract.json",
+    };
+    if (existsSync(setPath)) loadAudit(directory, { resumeShard: shard });
+    const report = join(directory, shard.report);
     const run = spawnSync(
         process.execPath,
         ["scripts/test262-smoke.mjs", ...(group ? [group] : [])],
@@ -39,20 +44,19 @@ try {
             },
         },
     );
+    if (run.error) throw run.error;
+    if (!existsSync(report))
+        throw Error(
+            "Audit stopped before its first snapshot. Retain the manifest and journal for resumption.",
+        );
     const manifest = validateManifest(
         JSON.parse(readFileSync(report + ".inputs/manifest.json", "utf8")),
     );
     const set = {
         schema: 1,
-        shards: [
-            {
-                id: "supported-contract",
-                report: "t262-supported-contract.json",
-            },
-        ],
+        shards: [shard],
         cases: manifest.cases.map((row) => row.id),
     };
-    const setPath = join(directory, "audit-set.json");
     if (existsSync(setPath)) {
         if (!isDeepStrictEqual(JSON.parse(readFileSync(setPath, "utf8")), set))
             throw Error("Incompatible retained shard inventory");
@@ -63,12 +67,7 @@ try {
         ["scripts/test262-summary.mjs", directory],
         { stdio: "inherit", windowsHide: true },
     );
-    if (
-        run.error ||
-        run.status !== 0 ||
-        !audit.complete ||
-        summary.status !== 0
-    )
+    if (run.status !== 0 || !audit.complete || summary.status !== 0)
         process.exitCode = 1;
 } catch (error) {
     console.error(error.stack || error);

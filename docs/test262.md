@@ -92,6 +92,12 @@ source hashes, harness/tool hashes, compiler build provenance and all selection
 settings. Resumption verifies frozen inputs and reconciles an existing report
 against the append-only `.progress` journal before accepting it. A final report
 is an atomic JSON snapshot; its presence alone never means execution completed.
+
+If a local run stops before its first snapshot, keep the manifest, journal and
+attempt files. Correct any invalid rerun IDs and repeat the same scoped wrapper
+command with identical provenance. Preflight can resume a registered shard
+from that evidence after validation. A conflicting snapshot still blocks
+resumption. Standalone summaries and hosted coverage require the snapshot.
 Schema-1 execution evidence and legacy path-only reports must be retained as
 originals rather than silently upgraded or merged into schema 2.
 
@@ -146,7 +152,12 @@ frozen SHA-256. Only this verified inventory qualifies for `coverage.fullSelecti
 The summary also checks the exact union of registered case IDs, rejecting
 duplicates, extra reports, missing shards, inconsistent counts and incompatible
 compiler/source/harness/host/selection metadata.
-It needs no live Test262 checkout. `summary.json` includes disjoint outcome totals,
+
+For multiple shards the standalone summary records shared inputs once in
+`commonProvenance`. Each `provenance` entry carries the common hash, shard
+selection hash, identity, execution and a manifest path relative to the audit
+directory. Single-shard summaries keep the original inline provenance.
+Recovery needs no live Test262 checkout. `summary.json` includes disjoint outcome totals,
 separate `intl402`, all exclusion settings, current and superseded infrastructure
 attempts, and a non-additive supported-later-feature tag view. `complete` describes
 execution accounting; `coverage.fullSelection` separately identifies scoped runs.
@@ -198,13 +209,23 @@ defect diagnosis. For recovered legacy originals, it reconciles original counts
 and reports missing identity evidence instead of inventing regression counts.
 Original reports and ZIPs under `docs/evidence/test262/739/raw/` remain unchanged.
 
-Parse negatives accept only attributable lexical/syntax diagnostics of the
-expected `SyntaxError` type. Other diagnostics and compiler crashes never count
-as negative success. Runtime negatives use the public uncaught-exception
+Parse negatives require lexical or syntax diagnostics for the entry file,
+the expected `SyntaxError` type and evidence that the compiler consumed only
+that entry with an empty prelude and the requested strictness. Selection
+records the SHA-256 of the prepared script as `parseSourceHash` for each
+strict or sloppy parse negative. Modules and raw scripts use the original
+source hash. A diagnostic from the adapter's initial directive scan has
+`stage: "preparation"` and cannot establish a negative pass. Retain older
+evidence lacking the required input proof separately.
+
+Runtime negatives use the public uncaught-exception
 capture callback and require the expected constructor name after successful
 harness setup, followed by exit code 1; matching diagnostic text is insufficient.
-The adapter installs the AOT agent host before helpers can extend it. After
-the harness and includes finish, it emits a case-specific readiness marker.
+The adapter installs the main agent before helpers can extend it, even when
+there are no extracted workers. In that case helpers can use the clock, and
+calls requiring unavailable native bindings (`start`, `broadcast`, `getReport`
+or `sleep`) produce an adapter skip. After the harness and includes finish,
+the adapter emits a case-specific readiness marker.
 Instrumented positives require exactly one such marker and exit status zero.
 Async positives also require exactly one successful `$DONE` after readiness
 and no async failure. Raw scripts keep their original bytes, with no prelude
@@ -269,8 +290,10 @@ the exact case union, original manifests/journals and compatible provenance.
 It compares compiler inputs, the entire Test262 source and harness hash and
 Git blob maps, tooling and shared settings across Linux and Windows. The
 compiler request and report must target `linux-x64` or `win32-x64` for the
-respective platform. Build outputs and Node binaries may differ between
-platforms and must agree within each platform.
+respective platform. Each platform must supply a Node executable SHA-256 and
+nonempty SHA-256 maps for compiler inputs, build outputs and tooling, including
+the files in any recorded YAML package tree. Build outputs and Node binaries
+may differ between platforms and must agree within each platform.
 It publishes `coverage.json`, per-platform `summary.json`, `core.json` excluding
 Intl, and separate `intl402.json`. For incomplete platforms both category
 files carry `complete: false` and `counts: null`. The summary retains partial
@@ -343,6 +366,12 @@ Each pair retains source bytes/hashes, source mode, parse/compile/runtime phase,
 completion kind/type, ordered effects and in-process identity assertions before
 serialization. Node parsing is checked separately from execution; native
 ambiguous compiler errors retain phase `compile` and no inferred completion.
+Parse controls give both parsers the original source without instrumentation.
+The oracle records the hash of its actual input and, for runtime cases, the
+separate parse input hash. Native records hash the exact compiler source and
+separate script prelude. Only a successful compiler process can supply a
+diagnostic or launch a native image. A timeout, signal or nonzero exit stays
+in phase `compile` even if the compiler wrote a result before termination.
 Timeouts/missing observations never count as equivalent. `appendix.json` stores
 both processes and a comparison, outside all Test262 inventories and totals.
 Differences are evidence for review, not infrastructure test failures or

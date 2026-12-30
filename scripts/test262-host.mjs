@@ -34,7 +34,11 @@ export const realmHarness =
 // $262.agent.start(source) arguments must be static strings: each is compiled
 // into the image as a separate agent program (AOT has no runtime compilation).
 export function agentSources(source, requireComplete = false) {
-    if (!source.includes("agent.start")) return [];
+    // In audit mode let the AST match whitespace, comments and computed
+    // literal properties. Keep the filtered runner's fast path unchanged.
+    if (!requireComplete && !source.includes("agent.start")) return [];
+    if (requireComplete && !source.includes("agent") && !source.includes("\\u"))
+        return [];
     let ast;
     try {
         ast = parse(lex(source));
@@ -166,14 +170,24 @@ export function agentSources(source, requireComplete = false) {
     visit(ast.body);
     return found;
 }
-export function agentHarness(sources) {
-    if (!sources.length) return "";
+export function agentHarness(sources, unavailable) {
+    if (!sources.length) {
+        if (!unavailable) return "";
+        // Without worker programs codegen installs no native agent bindings.
+        // Helpers may still extend the main agent or use its clock.
+        return `$262.agent={start:${unavailable("agent.start")},broadcast:${unavailable("agent.broadcast")},getReport:${unavailable("agent.getReport")},sleep:${unavailable("agent.sleep")},monotonicNow:function(){return Date.now()}};\n`;
+    }
+    const missing = unavailable
+        ? `return (${unavailable("agent.start")})()`
+        : 'throw new Error("agent source was not compiled")';
     return (
         "var __nonaAgentSources=" +
         JSON.stringify(sources) +
         ";$262.agent={start:function(source){var index=-1;for(var k=0;k<__nonaAgentSources.length;k++)" +
         "if(__nonaAgentSources[k]===source){index=k;__nonaAgentSources[k]=null;break}" +
-        'if(index<0)throw new Error("agent source was not compiled");__nonaAgentStart(index)},broadcast:function(sab,id){__nonaAgentBroadcast(sab,id)},' +
+        "if(index<0)" +
+        missing +
+        ";__nonaAgentStart(index)},broadcast:function(sab,id){__nonaAgentBroadcast(sab,id)}," +
         "getReport:function(){return __nonaAgentGetReport()},sleep:function(ms){__nonaAgentSleep(ms)},monotonicNow:function(){return Date.now()}};\n"
     );
 }

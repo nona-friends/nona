@@ -79,6 +79,7 @@ const moduleHost = {
             .map((path) => "./" + path.slice(directory.length + 1));
     },
 };
+let prepared = false;
 try {
     const raw = row.variant === "raw";
     const parseNegative = row.metadata.negative?.phase === "parse";
@@ -117,7 +118,7 @@ try {
         raw || parseNegative
             ? ""
             : host +
-              agentHarness(agents) +
+              agentHarness(agents, unavailable) +
               harnessNames
                   .map((name) => readText("harness/" + name))
                   .join("\n") +
@@ -138,6 +139,7 @@ try {
         );
     const realms = Math.min(4, requestedRealms);
     const program = prepareSource(source, row.variant, prelude, ownStrict);
+    prepared = true;
     const compiled = compile(program.toString("utf8"), {
         ...options,
         fileName,
@@ -169,9 +171,10 @@ try {
         JSON.stringify(
             error.adapter
                 ? { adapter: error.message }
-                : error.diagnostics
+                : !prepared && error.diagnostics
                   ? {
                         ok: false,
+                        stage: "preparation",
                         entryFile: fileName,
                         diagnostics: error.diagnostics.map((d) => ({
                             ...d,

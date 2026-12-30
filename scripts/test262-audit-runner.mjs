@@ -475,7 +475,11 @@ export function runAudit() {
                                     compiled.infrastructure ||
                                     "Missing compiler result",
                             }
-                          : compileOutcome(row.metadata.negative, compiled);
+                          : compileOutcome(
+                                row.metadata.negative,
+                                compiled,
+                                row,
+                            );
                 let runtime;
                 if (!outcome) {
                     chmodSync(image, 0o755);

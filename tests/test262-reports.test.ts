@@ -4,6 +4,7 @@ import {
     mkdtempSync,
     mkdirSync,
     readFileSync,
+    existsSync,
     writeFileSync,
     rmSync,
     readdirSync,
@@ -62,8 +63,8 @@ function fixture() {
     const provenance: any = {
         compiler: {
             revision: "compiler-a",
-            inputs: { "src/compiler.ts": "input" },
-            outputs: { "dist/src/compiler.js": "output" },
+            inputs: { "src/compiler.ts": helpers.sha256("input") },
+            outputs: { "dist/src/compiler.js": helpers.sha256("output") },
         },
         test262: {
             revision: "pin",
@@ -77,7 +78,7 @@ function fixture() {
                 ),
             },
         },
-        tools: { adapter: "same" },
+        tools: { adapter: helpers.sha256("same") },
         config: {
             unsupportedFeatures: ["unsupported"],
             unsupportedPaths: [],
@@ -91,7 +92,7 @@ function fixture() {
             fullRuntime: false,
             unhandledRejections: "ignore",
         },
-        node: { version: "test" },
+        node: { version: "test", executableHash: helpers.sha256("node") },
         platform: "win32",
         arch: "x64",
         selectionHash: helpers.identity(cases),
@@ -162,7 +163,7 @@ function store(directory: string, manifest: any, events: any[]) {
     );
     reports.atomicJSON(join(directory, "audit-set.json"), {
         schema: 1,
-        shards: [{ id: "all", report: name }],
+        shards: [{ id: "supported-contract", report: name }],
         cases: manifest.cases.map((c: any) => c.id),
     });
     return reports.loadAudit(directory);
@@ -210,6 +211,8 @@ test("attributable parse and typed runtime negatives reconcile only with matchin
         phase: "parse",
         type: "SyntaxError",
     };
+    const entry = manifest.cases[0];
+    entry.parseSourceHash = helpers.sha256("\n" + entry.path);
     manifest.cases[1].metadata.negative = {
         phase: "runtime",
         type: "TypeError",
@@ -224,6 +227,10 @@ test("attributable parse and typed runtime negatives reconcile only with matchin
     parse.compiled = {
         ok: false,
         entryFile: parse.compiled.entryFile,
+        used: ["test/" + entry.path],
+        preludeHash: helpers.sha256(""),
+        effectiveSourceHash: entry.parseSourceHash,
+        effectiveStrict: false,
         diagnostics: [{ code: "E_SYNTAX", file: parse.compiled.entryFile }],
     };
     const run = own[3].result;
@@ -240,6 +247,45 @@ test("attributable parse and typed runtime negatives reconcile only with matchin
         store(temporary(t), manifest, own).shards[0].state.counts.pass,
         3,
     );
+    const strictHash = helpers.sha256('"use strict";\n\n' + entry.path);
+    for (const replacement of [
+        { used: ["harness/assert.js"] },
+        { used: ["test/" + entry.path, "harness/assert.js"] },
+        { effectiveStrict: true },
+        { preludeHash: helpers.sha256("injected harness") },
+        { effectiveSourceHash: helpers.sha256("different source") },
+        { effectiveStrict: true, effectiveSourceHash: strictHash },
+        { effectiveSourceHash: undefined },
+        { used: undefined },
+        { preludeHash: undefined },
+        { effectiveStrict: undefined },
+        { stage: "preparation" },
+    ]) {
+        const changed = copy(own);
+        Object.assign(changed[1].result.compiled, replacement);
+        assert.throws(() => reports.reconcile(manifest, changed), /evidence/);
+    }
+    const exchanged = copy(own);
+    Object.assign(exchanged[1].result.compiled, {
+        used: ["harness/assert.js"],
+        effectiveSourceHash: helpers.sha256("different source"),
+        preludeHash: helpers.sha256("injected harness"),
+        effectiveStrict: true,
+    });
+    assert.throws(() => store(temporary(t), manifest, exchanged), /evidence/);
+    const ambiguous = copy(own);
+    const skip = ambiguous[1].result;
+    skip.compiled.diagnostics[0].code = "E_BIND";
+    delete skip.completion;
+    Object.assign(skip, {
+        outcome: "skip",
+        phase: "compile",
+        reasonKind: "adapter",
+        reason: "Compiler diagnostic does not expose an unambiguous ECMAScript phase and exception type",
+    });
+    assert.equal(reports.reconcile(manifest, ambiguous).counts.skip, 2);
+    skip.compiled.effectiveStrict = true;
+    assert.throws(() => reports.reconcile(manifest, ambiguous), /evidence/);
     for (const tamper of [
         (e: any) =>
             (e[1].result.compiled.diagnostics[0].file = "dependency.js"),
@@ -444,6 +490,11 @@ test("interrupted and resumed attempts never fall back to older passes", (t) => 
         summary = reports.summarize(audit);
     assert.equal(summary.complete, true);
     assert.equal(summary.counts.fail, 2);
+    const preparation = events.at(-1).result.compiled;
+    preparation.stage = "preparation";
+    assert.equal(reports.reconcile(manifest, events).counts.fail, 2);
+    preparation.used = ["test/" + start.id.split("#")[0]];
+    assert.throws(() => reports.reconcile(manifest, events), /evidence/);
     assert.equal(summary.attemptInfrastructure[0].superseded, true);
     assert.equal(audit.shards[0].state.attempts.length, 8);
     assert.equal(audit.shards[0].state.attempts[0].result.outcome, "pass");
@@ -536,8 +587,6 @@ test("existing report counts, complete flags, attempts and provenance are checke
         const changed = copy(manifest);
         changed.provenance[key] = { incompatible: true };
         reidentify(changed);
-        // Empty tools/filters are valid synthetic values only when their exact
-        // identity matches; they still cannot impersonate the retained report.
         assert.throws(() => reports.validateReport(changed, report));
     }
     const changed = copy(manifest);
@@ -606,7 +655,33 @@ test("different shards must partition cases and share all execution provenance",
     reports.atomicJSON(join(directory, "audit-set.json"), set);
     writeShard(a, left);
     writeShard(b, right);
-    assert.equal(reports.loadAudit(directory).complete, true);
+    const audit = reports.loadAudit(directory);
+    assert.equal(audit.complete, true);
+    const summary = reports.summarize(audit);
+    assert.equal(JSON.stringify(summary).split('"blobs":').length - 1, 1);
+    for (const [index, shard] of audit.shards.entries()) {
+        const ref = summary.provenance[index];
+        assert.equal(
+            ref.commonHash,
+            helpers.identity(summary.commonProvenance),
+        );
+        assert.deepEqual(
+            { ...summary.commonProvenance, selectionHash: ref.selectionHash },
+            shard.manifest.provenance,
+        );
+        assert.deepEqual(
+            JSON.parse(readFileSync(join(directory, ref.manifest), "utf8")),
+            shard.manifest,
+        );
+        assert.equal(
+            summary.provenance[index].selectionHash,
+            shard.manifest.provenance.selectionHash,
+        );
+        assert.equal(
+            summary.provenance[index].identity,
+            shard.manifest.header.identity,
+        );
+    }
     const otherExecution = copy(right);
     otherExecution.header.execution = randomUUID();
     writeShard(b, otherExecution);
@@ -614,7 +689,7 @@ test("different shards must partition cases and share all execution provenance",
     writeShard(b, right);
     for (const field of ["compiler", "test262", "tools", "filters"]) {
         const changed = copy(right);
-        changed.provenance[field].incompatible = true;
+        changed.provenance[field].incompatible = helpers.sha256("different");
         writeShard(b, changed);
         assert.throws(
             () => reports.loadAudit(directory),
@@ -652,6 +727,74 @@ test("a journal start cannot borrow a result after a valid snapshot", (t) => {
     assert.equal(reports.loadAudit(directory).complete, false);
     writeFileSync(path, started + JSON.stringify(events.at(-1)) + "\n");
     assert.equal(reports.loadAudit(directory).complete, true);
+});
+
+test("wrapper resumes a registered first journal without a snapshot and rejects contradictions before launch", (t) => {
+    const directory = temporary(t),
+        { manifest, events } = fixture();
+    const report = join(directory, "t262-supported-contract.json");
+    const set = join(directory, "audit-set.json");
+    const wrapper = resolve("scripts/test262-audit.mjs");
+    const launch = join(directory, "launched");
+    const run = () =>
+        spawnSync(process.execPath, [wrapper, directory, "language"], {
+            cwd: directory,
+            encoding: "utf8",
+            windowsHide: true,
+            timeout: 5000,
+            env: { ...process.env, JOBS: "1", TAG: "" },
+        });
+    // Stand in for the child only. Do not consult Git or a Test262 checkout.
+    mkdirSync(join(directory, "scripts"));
+    writeFileSync(
+        join(directory, "scripts/test262-smoke.mjs"),
+        `
+      import {writeFileSync, copyFileSync, existsSync} from "node:fs";
+      writeFileSync("launched", "");
+      if (!existsSync("snapshot")) process.exit(1);
+      copyFileSync("snapshot", process.env.TEST262_REPORT);
+    `,
+    );
+    writeFileSync(
+        join(directory, "scripts/test262-summary.mjs"),
+        "import " +
+            JSON.stringify(
+                pathToFileURL(resolve("scripts/test262-summary.mjs")).href,
+            ),
+    );
+    store(directory, manifest, events.slice(0, 3));
+    const inventory = readFileSync(set);
+    const snapshot = readFileSync(report);
+    rmSync(report);
+    rmSync(set);
+    assert.match(run().stderr, /before its first snapshot/);
+    assert.equal(existsSync(set), false);
+    rmSync(launch);
+    // Older wrappers could have registered the shard here.
+    writeFileSync(set, inventory);
+    writeFileSync(join(directory, "snapshot"), snapshot);
+    assert.throws(() => reports.loadAudit(directory), /ENOENT/);
+    const progress = report + ".progress";
+    const journal = readFileSync(progress, "utf8");
+    writeFileSync(progress, journal.trimEnd());
+    const torn = run();
+    assert.match(torn.stderr, /Truncated/);
+    assert.equal(existsSync(launch), false);
+    writeFileSync(progress, journal);
+    const resumed = run();
+    assert.equal(existsSync(launch), true, resumed.stderr);
+    assert.equal(resumed.status, 1); // the stub preserves the unfinished start
+    assert.equal(
+        reports.loadAudit(directory).shards[0].state.attempts.length,
+        2,
+    );
+    assert.equal(readFileSync(progress, "utf8"), journal);
+    rmSync(launch);
+    const changed = JSON.parse(snapshot.toString());
+    changed.counts.pass++;
+    reports.atomicJSON(report, changed);
+    assert.match(run().stderr, /reconciliation/);
+    assert.equal(existsSync(launch), false);
 });
 
 test("journal evidence overrides a stale complete snapshot and mismatches are rejected", (t) => {
@@ -943,6 +1086,24 @@ test("identical fresh execution inputs reject earlier Intl classifications for d
     const legacy = copy(first.manifest);
     delete legacy.header.execution;
     assert.throws(() => reports.validateManifest(legacy), /execution identity/);
+});
+
+test("comparison serializes shared inputs once per shard, independently on each side", (t) => {
+    const { manifest, events } = fixture();
+    const audit = store(temporary(t), manifest, events);
+    let reads = 0;
+    const files = audit.shards[0].manifest.provenance.test262.files;
+    Object.defineProperty(files, "toJSON", {
+        value() {
+            reads++;
+            return { ...files };
+        },
+    });
+    assert.equal(
+        reports.compareAudits(audit, audit).equivalent.length,
+        manifest.cases.length,
+    );
+    assert.equal(reads, 2);
 });
 
 test("historical comparisons require equivalent variant/source/harness/selection identities", (t) => {

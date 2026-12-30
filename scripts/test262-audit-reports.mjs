@@ -20,6 +20,7 @@ import {
     frozenPlan,
     planBytes,
     shardCount,
+    validToolchain,
     verifyShardProvenance,
 } from "./test262-audit-plan.mjs";
 
@@ -75,12 +76,10 @@ export function validateManifest(manifest) {
     );
     ensure(
         provenance.compiler?.revision &&
-            provenance.compiler.inputs &&
-            provenance.compiler.outputs &&
+            validToolchain(provenance) &&
             provenance.test262?.revision &&
             provenance.test262.files &&
             provenance.test262.blobs &&
-            provenance.tools &&
             provenance.filters &&
             provenance.settings &&
             provenance.config,
@@ -425,13 +424,18 @@ function verifySelection(shards, caseCount, { execution, provenance }) {
     return true;
 }
 
-export function loadAudit(directory) {
+export function loadAudit(directory, { resumeShard } = {}) {
     const root = resolve(directory),
         set = read(join(root, "audit-set.json"));
     ensure(
         set.schema === 1 && Array.isArray(set.shards) && set.shards.length > 0,
         "Missing shard inventory",
     );
+    if (resumeShard)
+        ensure(
+            equal(set.shards, [resumeShard]),
+            "Incompatible retained shard inventory",
+        );
     const ids = new Set(),
         reports = new Set(),
         caseIds = new Set(),
@@ -454,16 +458,29 @@ export function loadAudit(directory) {
         reports.add(shard.report);
         const path = join(root, shard.report);
         const manifest = validateManifest(read(path + ".inputs/manifest.json"));
-        const report = read(path);
-        const state = validateRetainedReport(
-            manifest,
-            report,
-            readFileSync(path + ".progress", "utf8"),
-        );
+        let report;
+        try {
+            report = read(path);
+        } catch (error) {
+            // Only a local wrapper preflight can resume before the first
+            // snapshot. Summaries and frozen shards still require the file.
+            if (
+                !resumeShard ||
+                error.code !== "ENOENT" ||
+                manifest.provenance.selection ||
+                manifest.header.execution.startsWith("github:")
+            )
+                throw error;
+        }
+        const journal = readFileSync(path + ".progress", "utf8");
+        const state =
+            report === undefined
+                ? readJournal(manifest, journal)
+                : validateRetainedReport(manifest, report, journal);
         // An audit set is one immutable selection and execution environment.
         // Shards partition its inventory, rather than changing filters.
         const { selectionHash, ...provenance } = manifest.provenance;
-        if (common)
+        if (common) {
             ensure(
                 equal(common, {
                     execution: manifest.header.execution,
@@ -471,7 +488,20 @@ export function loadAudit(directory) {
                 }),
                 "Mismatched compiler/source/harness/selection/execution metadata across shards",
             );
-        common = { execution: manifest.header.execution, provenance };
+            // Intern only after independently validating this shard. Object
+            // equality ignores key order, but the request's filesHash does not.
+            for (const key of ["files", "blobs"]) {
+                const prior = common.provenance.test262[key];
+                if (
+                    equal(
+                        Object.keys(prior),
+                        Object.keys(provenance.test262[key]),
+                    )
+                )
+                    provenance.test262[key] = prior;
+            }
+        } else common = { execution: manifest.header.execution, provenance };
+        if (report) report.provenance = manifest.provenance;
         for (const row of manifest.cases) {
             ensure(
                 !caseIds.has(row.id),
@@ -634,6 +664,12 @@ export function summarize(audit, annotations = { schema: 1, entries: [] }) {
                 revision: shard.manifest.provenance.test262.revision,
             });
         }
+    // Keep the single-shard summary format. loadAudit has checked all
+    // shared fields independently before a multi-shard summary can use them.
+    const shared = audit.shards.length > 1;
+    const { selectionHash, ...commonProvenance } =
+        audit.shards[0].manifest.provenance;
+    const commonHash = shared ? hash(commonProvenance) : undefined;
     return {
         schema: 1,
         complete: audit.complete,
@@ -668,20 +704,28 @@ export function summarize(audit, annotations = { schema: 1, entries: [] }) {
         classificationCounts,
         classifications,
         reviewedDispositions: annotations.entries,
-        provenance: audit.shards.map((s) => ({
+        ...(shared ? { commonProvenance } : {}),
+        provenance: audit.shards.map((s, index) => ({
             shard: s.id,
             identity: s.manifest.header.identity,
             execution: s.manifest.header.execution,
-            ...s.manifest.provenance,
+            ...(shared
+                ? {
+                      commonHash,
+                      selectionHash: s.manifest.provenance.selectionHash,
+                      manifest:
+                          audit.set.shards[index].report +
+                          ".inputs/manifest.json",
+                  }
+                : s.manifest.provenance),
         })),
     };
 }
 
-function comparable(row, provenance) {
+function comparisonInputs(provenance) {
     // Compiler deliberately omitted: this is a compiler regression comparison.
     // Everything that defines the test/host/harness selection must be equal.
     return hash({
-        row,
         test262: provenance.test262,
         tools: provenance.tools,
         config: provenance.config,
@@ -697,11 +741,12 @@ export function compareAudits(current, baseline) {
     const index = (audit) =>
         new Map(
             audit.shards.flatMap((s) => {
+                const inputs = comparisonInputs(s.manifest.provenance);
                 const results = new Map(s.state.results.map((r) => [r.id, r]));
                 return s.manifest.cases.map((row) => [
                     row.id,
                     {
-                        key: comparable(row, s.manifest.provenance),
+                        key: hash([inputs, row]),
                         result: results.get(row.id),
                     },
                 ]);

@@ -20,6 +20,7 @@ import {
     partitionCases,
     verifyHosted,
     hostedExecution,
+    verifyShardProvenance,
 } from "../scripts/test262-audit-plan.mjs";
 import {
     checkedPlan,
@@ -34,6 +35,7 @@ import {
     attemptStart,
     attemptFinish,
     loadAudit,
+    validateManifest,
     makeReport,
     summarize,
 } from "../scripts/test262-audit-reports.mjs";
@@ -50,6 +52,19 @@ import {
 
 const compiler = "a".repeat(40),
     tooling = "b".repeat(40);
+
+test("witnesses disregard diagnostics and images left by a terminated compiler", () => {
+    const child = spawnSync(
+        process.execPath,
+        [
+            "--experimental-test-module-mocks",
+            "tests/fixtures/test262-audit-isolation.mjs",
+            "witness-results",
+        ],
+        { encoding: "utf8", windowsHide: true, timeout: 10000 },
+    );
+    assert.equal(child.status, 0, child.stdout + child.stderr);
+});
 
 test("production witnesses isolate Node parsing, oracle, compiler and native execution", () => {
     const child = spawnSync(
@@ -392,6 +407,15 @@ for (const [field, change] of [
         (p) => delete p.test262.blobs["harness/assert.js"],
     ],
     ["target", (p) => (p.settings.target = "linux-x64")],
+    [
+        "missing executable identities",
+        (p) => {
+            if (p.platform === "win32") {
+                p.compiler.outputs = {};
+                delete p.node.executableHash;
+            }
+        },
+    ],
 ])
     test("hosted input checks reject inconsistent " + field, (t) => {
         const root = temporary(t),
@@ -402,6 +426,41 @@ for (const [field, change] of [
             /Incomplete win32/,
         );
     });
+
+test("each platform needs valid input, output, tooling and Node digests", (t) => {
+    const root = temporary(t),
+        plan = fixture(0);
+    store(root, plan);
+    const manifest = JSON.parse(
+        readFileSync(
+            join(root, "win32/shard-0/t262-0.json.inputs/manifest.json"),
+        ),
+    );
+    const check = (p) =>
+        verifyShardProvenance(p, plan, manifest.provenance.selection.hash);
+    manifest.provenance.tools.yaml = {
+        "node_modules/yaml/index.js": digest("yaml"),
+    };
+    check(manifest.provenance);
+    for (const change of [
+        (p) => delete p.node.executableHash,
+        (p) => (p.node.executableHash = [digest("node")]),
+        (p) => (p.compiler.inputs = {}),
+        (p) => (p.compiler.inputs.x = "invalid"),
+        (p) => (p.compiler.outputs = {}),
+        (p) => (p.compiler.outputs.y = "0".repeat(63)),
+        (p) => (p.compiler.outputs = [digest("compiler")]),
+        (p) => (p.tools.runner = "invalid"),
+        (p) => (p.tools.yaml = {}),
+        (p) => (p.tools.yaml["node_modules/yaml/index.js"] = ["invalid"]),
+    ]) {
+        const bad = structuredClone(manifest);
+        change(bad.provenance);
+        bad.header.identity = identity(bad.provenance);
+        assert.throws(() => check(bad.provenance), /provenance/);
+        assert.throws(() => validateManifest(bad), /provenance/);
+    }
+});
 
 test("missing Windows evidence leaves core and Intl explicitly unmeasured", (t) => {
     const root = temporary(t);

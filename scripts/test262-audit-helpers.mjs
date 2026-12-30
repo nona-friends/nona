@@ -189,6 +189,12 @@ export function selectCases(
             category,
             sourceMode: variant === "module" ? "module" : "script",
             sourceHash: sha256(bytes),
+            // Script parse negatives have a variant-specific prefix but no
+            // harness. Coverage artifacts omit the original source bytes.
+            ...(metadata.negative?.phase === "parse" &&
+            (variant === "strict" || variant === "sloppy")
+                ? { parseSourceHash: sha256(prepareSource(bytes, variant, "")) }
+                : {}),
             metadata,
             reasons: [...reasons],
         }));

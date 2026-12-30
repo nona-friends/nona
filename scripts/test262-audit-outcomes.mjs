@@ -27,7 +27,7 @@ export const inputFailureStatus = 66;
 
 // E_BIND and E_MODULE currently conflate early errors, linker restrictions and
 // unsupported operations. They cannot by themselves attest phase + error type.
-export function compileOutcome(negative, compiled) {
+export function compileOutcome(negative, compiled, row) {
     if (compiled.timedOut) return { outcome: "timeout", phase: "compile" };
     if (compiled.adapter)
         return {
@@ -74,17 +74,26 @@ export function compileOutcome(negative, compiled) {
     if (
         negative?.phase === "parse" &&
         negative.type === "SyntaxError" &&
+        compiled.ok === false &&
+        message(compiled.entryFile) &&
         diagnostics.every(
             (d) =>
                 ["E_LEX", "E_SYNTAX"].includes(d.code) &&
-                (!compiled.entryFile || d.file === compiled.entryFile),
+                d.file === compiled.entryFile,
         )
-    )
+    ) {
+        if (!matchingParseInput(row, compiled) || compiled.used.length !== 1)
+            return {
+                outcome: null,
+                phase: "compile",
+                infrastructure: "Missing or inconsistent parse input evidence",
+            };
         return {
             outcome: "pass",
             phase: "parse",
             completion: { kind: "throw", type: "SyntaxError" },
         };
+    }
     if (
         negative &&
         negative.phase !== "runtime" &&
@@ -176,8 +185,35 @@ export function runtimeOutcome(negative, asyncCase, run, token, variant) {
 const message = (value) => typeof value === "string" && value.length > 0;
 const sha256 = (value) =>
     typeof value === "string" && /^[a-f0-9]{64}$/.test(value);
+
+function matchingParseInput(row, compiled) {
+    if (row?.metadata?.negative?.phase !== "parse") return false;
+    const { variant, path } = row;
+    const expected =
+        variant === "raw" || variant === "module"
+            ? row.sourceHash
+            : row.parseSourceHash;
+    return (
+        compiled.stage === undefined &&
+        compiled.entryFile.replaceAll("\\", "/").endsWith("/test/" + path) &&
+        Array.isArray(compiled.used) &&
+        compiled.used[0] === "test/" + path &&
+        compiled.used.every(
+            (file) => typeof file === "string" && file.startsWith("test/"),
+        ) &&
+        compiled.preludeHash === digest("") &&
+        sha256(expected) &&
+        compiled.effectiveSourceHash === expected &&
+        compiled.effectiveStrict ===
+            (variant === "raw" ? null : variant !== "sloppy")
+    );
+}
 export const returnedResult = (run) =>
-    run.status === 0 && !run.signal && !run.error && !run.timedOut;
+    run.status === 0 &&
+    run.signal === null &&
+    run.timedOut === false &&
+    run.error === undefined &&
+    run.errorCode === undefined;
 
 // Spawn failures are infrastructure. A deadline can also produce an exit
 // status or signal, so retain ETIMEDOUT precedence on both platforms.
@@ -218,16 +254,43 @@ function validAdapterResult(row, compiled, files) {
         ].some((key) => Object.hasOwn(compiled, key))
     )
         return false;
-    if (compiled.ok === false)
+    if (compiled.ok === false) {
+        const { stage, entryFile, diagnostics } = compiled;
+        if (
+            !Array.isArray(diagnostics) ||
+            !diagnostics.every((d) => message(d?.code))
+        )
+            return false;
+        // The directive scan can fail before the adapter builds a program.
+        // Older such failures had no stage. Neither form can prove a parse negative.
+        if (compiled.used === undefined)
+            return (
+                ["strict", "sloppy"].includes(row.variant) &&
+                row.metadata.negative?.phase !== "parse" &&
+                diagnostics.length > 0 &&
+                diagnostics.every((d) =>
+                    ["E_LEX", "E_SYNTAX"].includes(d.code),
+                ) &&
+                equal(compiled, {
+                    ok: false,
+                    entryFile,
+                    diagnostics,
+                    ...(stage === undefined ? {} : { stage: "preparation" }),
+                })
+            );
+    } else if (compiled.ok !== true || compiled.diagnostics !== undefined)
+        return false;
+    // An accepted module or ambiguous linker diagnostic can involve other
+    // test files. Only an entry-only syntax error can prove a negative pass.
+    if (row.metadata.negative?.phase === "parse")
         return (
-            Array.isArray(compiled.diagnostics) &&
-            compiled.diagnostics.every((d) => message(d?.code))
+            matchingParseInput(row, compiled) &&
+            compiled.used.every((path) => sha256(files[path]))
         );
     const raw = row.variant === "raw";
     const harness = auditHarness(row);
     return (
-        compiled.ok === true &&
-        compiled.diagnostics === undefined &&
+        compiled.stage === undefined &&
         Array.isArray(compiled.used) &&
         compiled.used[0] === "test/" + row.path &&
         compiled.used.every((path) => sha256(files[path])) &&
@@ -277,6 +340,7 @@ export function verifyOutcome({ header, provenance }, row, result) {
                   signal: compilerProcess.signal,
                   timedOut: compilerProcess.timedOut,
               },
+        row,
     );
     if (expected) check(!expected.infrastructure && runtime === undefined);
     else {
