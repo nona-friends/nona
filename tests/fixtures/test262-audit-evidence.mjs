@@ -8,7 +8,28 @@ export function tokenFor(header, row) {
     return "NONA_TEST262_" + digest(JSON.stringify([header.identity, row.id]));
 }
 
-export function observedResult(header, row, outcome = "pass") {
+function requestText(manifest, row, attempt) {
+    const { settings, test262, platform } = manifest.provenance;
+    const directory = "/attempts/" + attempt;
+    return JSON.stringify({
+        row,
+        attempt,
+        snapshot: "/sources",
+        filesHash: digest(JSON.stringify(test262.files) + "\n"),
+        filesPath: "/files.json",
+        result: directory + "/compiled.json",
+        image: directory + (platform === "win32" ? "/case.exe" : "/case"),
+        options: {
+            target: settings.target,
+            gcStress: settings.gcStress,
+            fullRuntime: settings.fullRuntime,
+            unhandledRejections: settings.unhandledRejections,
+        },
+        token: tokenFor(manifest.header, row),
+    });
+}
+
+export function observedResult(manifest, row, outcome = "pass", sequence = 1) {
     if (row.reasons.length)
         return { ...row, outcome: "skip", phase: "selection" };
     const ok = {
@@ -18,7 +39,40 @@ export function observedResult(header, row, outcome = "pass") {
         stderr: "",
         timedOut: false,
     };
+    const { header } = manifest;
     const token = tokenFor(header, row);
+    const attempt = digest(
+        JSON.stringify([header.execution, header.identity, row.id, sequence]),
+    );
+    const compiled = {
+        ok: true,
+        entryFile: "/sources/test/" + row.path,
+        used: [
+            "test/" + row.path,
+            "harness/assert.js",
+            "harness/sta.js",
+            ...(row.metadata.flags.includes("async")
+                ? ["harness/doneprintHandle.js"]
+                : []),
+        ],
+        effectiveSourceHash: digest(token + row.path),
+        preludeHash: digest(token),
+        ownStrict: false,
+        effectiveStrict: row.variant === "strict",
+        requestHash: digest(requestText(manifest, row, attempt)),
+    };
+    compiled.inputHash = digest(
+        JSON.stringify([
+            token,
+            attempt,
+            compiled.requestHash,
+            compiled.ownStrict,
+            compiled.effectiveStrict,
+            compiled.effectiveSourceHash,
+            compiled.preludeHash,
+            compiled.used,
+        ]),
+    );
     const runtime = {
         ...ok,
         stdout: token + ":ready\n",
@@ -48,21 +102,12 @@ export function observedResult(header, row, outcome = "pass") {
               }
             : {}),
         compilerProcess: ok,
-        compiled: {
-            ok: true,
-            entryFile: "/sources/test/" + row.path,
-            used: ["test/" + row.path, "harness/assert.js", "harness/sta.js"],
-            effectiveSourceHash: digest(token + row.path),
-            preludeHash: digest(token),
-            effectiveStrict: row.variant === "strict",
-        },
+        compiled,
         runtime,
     };
 }
 
 export function writeAttemptFiles(directory, manifest, events) {
-    const { settings, test262 } = manifest.provenance;
-    const filesHash = digest(JSON.stringify(test262.files) + "\n");
     const sums = [];
     for (const { attempt, result } of events) {
         if (!result || result.infrastructure || result.reasons.length) continue;
@@ -73,29 +118,7 @@ export function writeAttemptFiles(directory, manifest, events) {
             writeFileSync(join(directory, path), bytes);
             sums.push([path, digest(bytes)]);
         };
-        put(
-            "request.json",
-            JSON.stringify({
-                row,
-                snapshot: "/sources",
-                filesHash,
-                filesPath: "/files.json",
-                result: "/attempts/" + attempt + "/compiled.json",
-                image:
-                    "/attempts/" +
-                    attempt +
-                    (manifest.provenance.platform === "win32"
-                        ? "/case.exe"
-                        : "/case"),
-                options: {
-                    target: settings.target,
-                    gcStress: settings.gcStress,
-                    fullRuntime: settings.fullRuntime,
-                    unhandledRejections: settings.unhandledRejections,
-                },
-                token: tokenFor(manifest.header, row),
-            }),
-        );
+        put("request.json", requestText(manifest, row, attempt));
         if (
             result.compilerProcess.status === 0 &&
             !result.compilerProcess.timedOut

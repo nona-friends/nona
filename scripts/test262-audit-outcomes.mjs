@@ -233,7 +233,25 @@ function validProcess(run) {
     );
 }
 
-function validAdapterResult(row, compiled, files) {
+// Coverage archives omit the frozen source tree. Bind the adapter's prepared
+// inputs to the original request bytes and the independently derived case
+// token and attempt, without serializing the shared file map per result.
+export function instrumentedInputHash(token, attempt, compiled) {
+    return digest(
+        JSON.stringify([
+            token,
+            attempt,
+            compiled.requestHash,
+            compiled.ownStrict,
+            compiled.effectiveStrict,
+            compiled.effectiveSourceHash,
+            compiled.preludeHash,
+            compiled.used,
+        ]),
+    );
+}
+
+export function validAdapterResult(row, compiled, files, token, attempt) {
     if (message(compiled?.adapter))
         return equal(compiled, { adapter: compiled.adapter });
     if (message(compiled?.error))
@@ -287,29 +305,42 @@ function validAdapterResult(row, compiled, files) {
             matchingParseInput(row, compiled) &&
             compiled.used.every((path) => sha256(files[path]))
         );
-    const raw = row.variant === "raw";
-    const harness = auditHarness(row);
+    if (
+        compiled.stage !== undefined ||
+        !Array.isArray(compiled.used) ||
+        compiled.used[0] !== "test/" + row.path ||
+        !compiled.used.every((path) => sha256(files[path])) ||
+        !sha256(compiled.effectiveSourceHash)
+    )
+        return false;
+    if (row.variant === "raw")
+        return (
+            compiled.preludeHash === digest("") &&
+            compiled.effectiveSourceHash === row.sourceHash &&
+            compiled.effectiveStrict === null
+        );
     return (
-        compiled.stage === undefined &&
-        Array.isArray(compiled.used) &&
-        compiled.used[0] === "test/" + row.path &&
-        compiled.used.every((path) => sha256(files[path])) &&
-        harness.every((name) => compiled.used.includes("harness/" + name)) &&
-        sha256(compiled.effectiveSourceHash) &&
+        auditHarness(row).every((name) =>
+            compiled.used.includes("harness/" + name),
+        ) &&
         sha256(compiled.preludeHash) &&
-        (compiled.preludeHash === digest("")) === (harness.length === 0) &&
-        ((!raw && row.variant !== "module") ||
-            compiled.effectiveSourceHash === row.sourceHash) &&
-        (raw
-            ? compiled.effectiveStrict === null
-            : typeof compiled.effectiveStrict === "boolean" &&
-              (row.variant === "sloppy" || compiled.effectiveStrict))
+        compiled.preludeHash !== digest("") &&
+        (row.variant !== "module" ||
+            (!compiled.ownStrict &&
+                compiled.effectiveSourceHash === row.sourceHash)) &&
+        typeof compiled.ownStrict === "boolean" &&
+        compiled.effectiveStrict ===
+            (row.variant !== "sloppy" || compiled.ownStrict) &&
+        message(token) &&
+        sha256(attempt) &&
+        sha256(compiled.requestHash) &&
+        compiled.inputHash === instrumentedInputHash(token, attempt, compiled)
     );
 }
 
 // Recompute the whole disposition, including the phase, observed completion,
 // async counts and skip reasons. A compiler terminal result precludes a run.
-export function verifyOutcome({ header, provenance }, row, result) {
+export function verifyOutcome({ header, provenance }, row, result, attempt) {
     const check = (ok) => {
         if (!ok)
             throw Error(
@@ -323,9 +354,16 @@ export function verifyOutcome({ header, provenance }, row, result) {
     const { compilerProcess, compiled, runtime, ...reported } = result;
     check(validProcess(compilerProcess));
     const returned = returnedResult(compilerProcess);
+    const token = caseToken(header, row);
     check(
         returned
-            ? validAdapterResult(row, compiled, provenance.test262.files)
+            ? validAdapterResult(
+                  row,
+                  compiled,
+                  provenance.test262.files,
+                  token,
+                  attempt,
+              )
             : equal(compiled, compilerProcess),
     );
     const { negative, flags } = row.metadata;
@@ -349,7 +387,7 @@ export function verifyOutcome({ header, provenance }, row, result) {
             negative,
             flags.includes("async"),
             runtime,
-            caseToken(header, row),
+            token,
             row.variant,
         );
     }

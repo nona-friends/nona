@@ -167,7 +167,12 @@ export function reconcile(manifest, events) {
                 "Excluded case must remain a skip",
             );
             if (row.outcome !== null)
-                verifyOutcome(manifest, inventory.get(event.id), row);
+                verifyOutcome(
+                    manifest,
+                    inventory.get(event.id),
+                    row,
+                    event.attempt,
+                );
             attempt.result = row;
             attempt.finished = event.time;
         }
@@ -337,9 +342,10 @@ export function validateAttemptFiles(directory, manifest, state, verify) {
             const name = "attempts/" + attempt + "/" + file;
             const bytes = readFileSync(join(directory, name));
             verify?.(name, bytes);
-            return bytes.toString("utf8");
+            return bytes;
         };
-        const request = JSON.parse(load("request.json"));
+        const requestBytes = load("request.json");
+        const request = JSON.parse(requestBytes.toString("utf8"));
         const snapshot = request.snapshot.replaceAll("\\", "/");
         const base = snapshot.slice(0, -"/sources".length);
         const scratch = base + "/attempts/" + attempt;
@@ -363,7 +369,13 @@ export function validateAttemptFiles(directory, manifest, state, verify) {
         const { compilerProcess, compiled, runtime } = result;
         if (returnedResult(compilerProcess)) {
             ensure(
-                equal(JSON.parse(load("compiled.json")), compiled) &&
+                equal(
+                    JSON.parse(load("compiled.json").toString("utf8")),
+                    compiled,
+                ) &&
+                    (compiled.requestHash === undefined ||
+                        (request.attempt === attempt &&
+                            compiled.requestHash === digest(requestBytes))) &&
                     (!compiled.entryFile ||
                         compiled.entryFile.replaceAll("\\", "/") ===
                             snapshot + "/test/" + row.path),
@@ -377,7 +389,7 @@ export function validateAttemptFiles(directory, manifest, state, verify) {
             if (!run) continue;
             for (const stream of ["stdout", "stderr"])
                 ensure(
-                    load(phase + "/" + stream) === run[stream],
+                    load(phase + "/" + stream).toString("utf8") === run[stream],
                     "Mismatched " + phase + " output evidence: " + id,
                 );
         }

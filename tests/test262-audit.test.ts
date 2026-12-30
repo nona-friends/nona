@@ -17,6 +17,9 @@ const audit = await import(
 const runner = await import(
     pathToFileURL(resolve("scripts/test262-audit-runner.mjs")).href
 );
+const { validAdapterResult } = await import(
+    pathToFileURL(resolve("scripts/test262-audit-outcomes.mjs")).href
+);
 const metadata = (text = "") => audit.parseMetadata(`/*---\n${text}\n---*/\n`);
 
 test("audit children cannot inherit unrecorded compiler switches or disable requested GC stress", () => {
@@ -788,6 +791,22 @@ test("AOT agent extraction refuses partial programs while preserving filtered mo
     );
 });
 
+test("AOT extraction ignores ordinary receivers and keeps computed host calls", async () => {
+    const host = await import(
+        pathToFileURL(resolve("scripts/test262-host.mjs")).href
+    );
+    const source = `
+        local.agent .start("let = ;");
+        local["agent"]["start"](String("dynamic"));
+        local.$262.agent.start("nested");
+        function call($262) { $262.agent.start("shadowed"); }
+        $262 ["agent"] /*gap*/ ["start"] ("worker");
+        globalThis["$262"].agent ["start"]("other");
+    `;
+    assert.deepEqual(host.agentSources(source, true), ["worker", "other"]);
+    assert.deepEqual(host.agentSources('local.agent.start("ordinary")'), []);
+});
+
 test("isolated compiler rejects a changed input manifest before compiling", () => {
     const dir = mkdtempSync(resolve("work-test262-manifest-"));
     try {
@@ -888,6 +907,47 @@ test("unavailable agent methods cannot satisfy a runtime negative", () => {
     ]);
 });
 
+test("ordinary agent methods can receive strings that are invalid programs", () => {
+    runAdapterFixtures([
+        {
+            text: 'var local = {agent: {start: function(value){assert(value === "let = ;")}}}; local.agent .start("let = ;");',
+            outcome: "pass",
+        },
+    ]);
+});
+
+test("realm exhaustion cannot satisfy a RangeError negative", () => {
+    runAdapterFixtures([
+        {
+            text: "for (var i = 0; i < 2; i++) $262.createRealm();",
+            negative: { phase: "runtime", type: "RangeError" },
+            outcome: "skip",
+            limitation: "createRealm",
+        },
+    ]);
+});
+
+test("an unavailable realm cannot satisfy an Error negative", () => {
+    runAdapterFixtures([
+        {
+            text: "$262.createRealm ();",
+            negative: { phase: "runtime", type: "Error" },
+            outcome: "skip",
+            limitation: "createRealm",
+        },
+    ]);
+});
+
+test("a real RangeError after successful realm creation still satisfies a negative", () => {
+    runAdapterFixtures([
+        {
+            text: 'assert($262.createRealm().global !== globalThis); throw new RangeError("expected");',
+            negative: { phase: "runtime", type: "RangeError" },
+            outcome: "pass",
+        },
+    ]);
+});
+
 test("isolated adapter separates preparation failures from parse diagnostics in each mode", () => {
     const text = "let = ;";
     runAdapterFixtures([
@@ -905,9 +965,11 @@ function runAdapterFixtures(
     fixtures: {
         text: string;
         variant?: string;
+        ownStrict?: boolean;
         flags?: string[];
         includes?: string[];
         negative?: { phase: string; type: string };
+        limitation?: string;
         stage?: string;
         outcome: string;
     }[],
@@ -944,6 +1006,7 @@ function runAdapterFixtures(
             );
             const result = join(dir, "compiled.json");
             const request = join(dir, "request.json");
+            const attempt = audit.sha256("attempt " + i);
             const row = {
                 path: "language/case.js",
                 variant: f.variant ?? "sloppy",
@@ -971,6 +1034,7 @@ function runAdapterFixtures(
                 request,
                 JSON.stringify({
                     row,
+                    attempt,
                     snapshot: dir,
                     filesPath: join(dir, "files.json"),
                     filesHash: audit.sha256(
@@ -996,6 +1060,25 @@ function runAdapterFixtures(
             assert.equal(compilation.status, 0, JSON.stringify(compilation));
             const compiled = JSON.parse(readFileSync(result, "utf8"));
             assert.equal(compiled.stage, f.stage);
+            assert.ok(
+                validAdapterResult(row, compiled, files, "fixture", attempt),
+                JSON.stringify(compiled),
+            );
+            if (
+                compiled.ok &&
+                row.variant !== "raw" &&
+                f.negative?.phase !== "parse"
+            ) {
+                assert.equal(compiled.ownStrict, f.ownStrict ?? false);
+                assert.equal(
+                    compiled.requestHash,
+                    audit.sha256(readFileSync(request)),
+                );
+                assert.equal(
+                    validAdapterResult(row, compiled, files, "other", attempt),
+                    false,
+                );
+            }
             if (f.variant === "raw") {
                 assert.equal(
                     compiled.effectiveSourceHash,
@@ -1024,19 +1107,33 @@ function runAdapterFixtures(
                     f.outcome,
                     `fixture ${i}: ${JSON.stringify(compiled)}`,
                 );
+            if (f.limitation) {
+                assert.equal(actual.phase, "runtime");
+                assert.equal(actual.reasonKind, "adapter");
+                assert.equal(
+                    actual.reason,
+                    "Unavailable host capability: " + f.limitation,
+                );
+            }
         }
     } finally {
         rmSync(dir, { recursive: true, force: true });
     }
 }
 
-test("isolated adapter executes scripts, modules, raw bytes, async and typed negatives", () => {
+test("instrumented sloppy input retains its own strict directive and matching evidence", () => {
     runAdapterFixtures([
         {
-            text: '"use strict";assert((function(){return this})()===undefined);',
+            text: '"directive"; "use strict";assert((function(){return this})()===undefined);',
             variant: "sloppy",
+            ownStrict: true,
             outcome: "pass",
         },
+    ]);
+});
+
+test("isolated adapter executes scripts, modules, raw bytes, async and typed negatives", () => {
+    runAdapterFixtures([
         {
             text: "assert((function(){return this})()===globalThis);",
             variant: "sloppy",

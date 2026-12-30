@@ -116,7 +116,7 @@ function fixture() {
             reports.attemptFinish(
                 start,
                 observedResult(
-                    manifest.header,
+                    manifest,
                     row,
                     ["pass", "fail", "skip", "timeout", "crash", "pass"][i],
                 ),
@@ -138,9 +138,10 @@ function rebind(manifest: any, events: any[]) {
         ...(event.result
             ? {
                   result: observedResult(
-                      manifest.header,
+                      manifest,
                       manifest.cases.find((row: any) => row.id === event.id),
                       event.result.outcome,
+                      event.sequence,
                   ),
               }
             : {}),
@@ -192,6 +193,16 @@ const invalidClaims: Record<string, (result: any) => void> = {
     "missing harness input": (r: any) => r.compiled.used.pop(),
     "empty instrumented prelude": (r: any) =>
         (r.compiled.preludeHash = helpers.sha256("")),
+    "substituted instrumented prelude": (r: any) =>
+        (r.compiled.preludeHash = helpers.sha256("another prelude")),
+    "substituted instrumented source": (r: any) =>
+        (r.compiled.effectiveSourceHash = helpers.sha256("another script")),
+    "missing instrumented input binding": (r: any) =>
+        delete r.compiled.inputHash,
+    "substituted request digest": (r: any) =>
+        (r.compiled.requestHash = helpers.sha256("another request")),
+    "unexplained strictness in sloppy input": (r: any) =>
+        (r.compiled.effectiveStrict = true),
     "wrong completion": (r: any) =>
         (r.completion = { kind: "throw", type: "Error" }),
     "false timeout": (r: any) => (r.outcome = "timeout"),
@@ -204,6 +215,35 @@ for (const [problem, mutate] of Object.entries(invalidClaims))
         mutate(events[1].result);
         assert.throws(() => reports.reconcile(manifest, events), /evidence/);
     });
+
+test("retained instrumented results cannot be exchanged between variants of one file", (t) => {
+    const { manifest, events } = fixture();
+    events[1].result.compiled = copy(events[11].result.compiled);
+    assert.throws(() => store(temporary(t), manifest, events), /evidence/);
+});
+
+test("instrumented results cannot borrow another case token with matching strictness", () => {
+    const { manifest, events } = fixture();
+    const other = copy(manifest);
+    other.provenance.compiler.revision = "other";
+    reidentify(other);
+    events[1].result.compiled = rebind(other, events)[1].result.compiled;
+    assert.throws(() => reports.reconcile(manifest, events), /evidence/);
+});
+
+test("instrumented compiler evidence belongs to a single attempt", () => {
+    const { manifest, events } = fixture();
+    const retry = reports.attemptStart(manifest.header, events[0].id, 2);
+    events.push(retry, reports.attemptFinish(retry, copy(events[1].result)));
+    assert.throws(() => reports.reconcile(manifest, events), /evidence/);
+    events.at(-1).result = observedResult(
+        manifest,
+        manifest.cases[0],
+        "pass",
+        2,
+    );
+    assert.equal(reports.reconcile(manifest, events).counts.pass, 2);
+});
 
 test("attributable parse and typed runtime negatives reconcile only with matching observations", (t) => {
     const { manifest, events } = fixture();
@@ -234,7 +274,6 @@ test("attributable parse and typed runtime negatives reconcile only with matchin
         diagnostics: [{ code: "E_SYNTAX", file: parse.compiled.entryFile }],
     };
     const run = own[3].result;
-    run.compiled.used.push("harness/doneprintHandle.js");
     const token = tokenFor(manifest.header, run);
     run.runtime.stdout = token + ":ready\n" + token + ":throw:TypeError\n";
     Object.assign(run, {
@@ -376,6 +415,7 @@ test("standalone summaries require original requests, results and process output
         { options: { ...request.options, target: "linux-x64" } },
         { token: "another token" },
         { result: "/attempts/another/compiled.json" },
+        { extra: "not in the original request" },
     ]) {
         reports.atomicJSON(path, { ...request, ...change });
         assert.throws(() => reports.loadAudit(directory), /evidence/);
@@ -905,7 +945,7 @@ test("execution resumption checks retained snapshots before changing any evidenc
     const start = reports.attemptStart(first.header, first.cases[0].id, 1);
     const done = reports.attemptFinish(
         start,
-        observedResult(first.header, first.cases[0]),
+        observedResult(manifest, first.cases[0]),
     );
     const events = [start, done];
     writeAttemptFiles(evidence, manifest, events);
@@ -1043,11 +1083,7 @@ test("identical fresh execution inputs reject earlier Intl classifications for d
         later.manifest.header.execution,
     );
     for (const { manifest, events } of [first, later])
-        events[9].result = observedResult(
-            manifest.header,
-            manifest.cases[4],
-            "fail",
-        );
+        events[9].result = observedResult(manifest, manifest.cases[4], "fail");
     // Keep the same case and outcome; only the observed failure has changed.
     later.events[9].result.runtime.stderr = "different algorithm failure";
     const before = store(temporary(t), first.manifest, first.events);

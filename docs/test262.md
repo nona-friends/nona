@@ -124,6 +124,18 @@ adapter result and each launched process's stdout and stderr, including
 empty files. A compiler timeout or abnormal exit can leave no result file.
 A terminal compiler verdict requires no native process.
 
+For instrumented scripts and modules the adapter records the SHA-256 of the
+exact `request.json` bytes as `requestHash`. Its `inputHash` binds that digest
+to the case token, attempt ID, consumed files, prepared source and prelude
+hashes, and both strictness flags. The adapter records the script's own
+directive as `ownStrict`, so a sloppy variant can still have
+`effectiveStrict: true`. The runner checks this evidence before native
+execution. Reconciliation derives the expected token and attempt from the
+inventory and journal, and recovery also checks the original request bytes.
+Keep older instrumented results without this evidence separate. These checks
+detect substitutions within retained evidence. Coverage archives omit the
+source tree, so recovery cannot independently regenerate the program.
+
 An interrupted start stays in the journal; ordinary resumption starts another
 attempt for each missing or infrastructure-failed case. To repeat completed
 cases, set `TEST262_RERUN_IDS` to a UTF-8 file with one exact `path#variant` per
@@ -224,7 +236,18 @@ harness setup, followed by exit code 1; matching diagnostic text is insufficient
 The adapter installs the main agent before helpers can extend it, even when
 there are no extracted workers. In that case helpers can use the clock, and
 calls requiring unavailable native bindings (`start`, `broadcast`, `getReport`
-or `sleep`) produce an adapter skip. After the harness and includes finish,
+or `sleep`) produce an adapter skip. Worker extraction recognizes unshadowed
+`$262.agent.start` and `globalThis.$262.agent.start` calls, including intervening
+comments, whitespace and literal bracket access. Calls on ordinary objects
+leave their arguments as application data. Aliases are not resolved statically.
+
+The adapter estimates realm demand from literal `createRealm(` occurrences in
+the test and harness, with a maximum of four. The host shares that budget
+across the main and returned realm objects. An unavailable or exhausted
+`createRealm` emits an adapter marker before throwing, so a loop or a missed
+call site can cause a skip but cannot satisfy a runtime negative. Exceptions
+from successful realm use still go through the normal runtime observer.
+After the harness and includes finish,
 the adapter emits a case-specific readiness marker.
 Instrumented positives require exactly one such marker and exit status zero.
 Async positives also require exactly one successful `$DONE` after readiness

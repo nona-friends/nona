@@ -23,14 +23,33 @@ export const moduleHost = {
 };
 import { lex } from "../dist/src/frontend/lexer.js";
 import { parse } from "../dist/src/frontend/parser.js";
+import { bind } from "../dist/src/frontend/binder.js";
 
 // Realms are compiled in only for tests that create them (each adds a full runtime copy).
-export const realmHarness =
-    '(function(){var create=typeof __nonaCreateRealm==="function"?__nonaCreateRealm:undefined;delete globalThis.__nonaCreateRealm;' +
-    "function wrap(g){var detach=g.ArrayBuffer.__nonaDetachInternal;delete g.ArrayBuffer.__nonaDetachInternal;" +
-    'return {global:g,detachArrayBuffer:detach,gc:function(){},createRealm:createRealm,evalScript:function(){throw new g.SyntaxError("evalScript requires dynamic code")}}}' +
-    'function createRealm(){if(!create)throw new Error("createRealm is unavailable");return wrap(create())}' +
-    "$262.createRealm=createRealm;$262.global=globalThis;$262.gc=function(){}})();\n";
+export function makeRealmHarness(realms, unavailable) {
+    const gc = unavailable ? unavailable("gc") : "function(){}";
+    const evaluate = unavailable
+        ? unavailable("evalScript")
+        : 'function(){throw new g.SyntaxError("evalScript requires dynamic code")}';
+    // The audit host shares one budget across all wrappers. Guard the native
+    // call itself so genuine exceptions during creation or use propagate.
+    const budget = unavailable
+        ? `var remaining=${realms},missing=${unavailable("createRealm")};`
+        : "";
+    const guard = unavailable
+        ? "if(!create||remaining===0)return missing();remaining--;"
+        : 'if(!create)throw new Error("createRealm is unavailable");';
+    return (
+        '(function(){var create=typeof __nonaCreateRealm==="function"?__nonaCreateRealm:undefined;delete globalThis.__nonaCreateRealm;' +
+        budget +
+        "function wrap(g){var detach=g.ArrayBuffer.__nonaDetachInternal;delete g.ArrayBuffer.__nonaDetachInternal;" +
+        `return {global:g,detachArrayBuffer:detach,gc:${gc},createRealm:createRealm,evalScript:${evaluate}}}` +
+        `function createRealm(){${guard}return wrap(create())}` +
+        `$262.createRealm=createRealm;$262.global=globalThis;$262.gc=${gc}})();\n`
+    );
+}
+export const realmHarness = makeRealmHarness();
+
 // $262.agent.start(source) arguments must be static strings: each is compiled
 // into the image as a separate agent program (AOT has no runtime compilation).
 export function agentSources(source, requireComplete = false) {
@@ -39,12 +58,25 @@ export function agentSources(source, requireComplete = false) {
     if (!requireComplete && !source.includes("agent.start")) return [];
     if (requireComplete && !source.includes("agent") && !source.includes("\\u"))
         return [];
-    let ast;
+    let ast, bound;
     try {
         ast = parse(lex(source));
+        bound = bind(ast);
     } catch {
         return [];
     }
+    // An ordinary method (including a locally bound $262) can take arbitrary
+    // strings. Only extract calls rooted at an unshadowed host reference.
+    const globalName = (node, name) =>
+        node.kind === "Identifier" &&
+        node.name === name &&
+        bound.bindings.get(node)?.kind === "globalProperty" &&
+        !bound.withChains.has(node);
+    const host = (node) =>
+        globalName(node, "$262") ||
+        (node.kind === "Member" &&
+            node.property?.value === "$262" &&
+            globalName(node.object, "globalThis"));
     const found = [],
         constants = new Map();
     // Top-level `const NAME = literal` values may appear in agent templates.
@@ -151,7 +183,8 @@ export function agentSources(source, requireComplete = false) {
             node.callee?.kind === "Member" &&
             node.callee.property?.value === "start" &&
             node.callee.object?.kind === "Member" &&
-            node.callee.object.property?.value === "agent"
+            node.callee.object.property?.value === "agent" &&
+            host(node.callee.object.object)
         ) {
             const value = constant(node.arguments[0]);
             if (typeof value === "string")

@@ -206,7 +206,7 @@ function store(
                 const start = attemptStart(header, row.id, 1);
                 events.push(
                     start,
-                    attemptFinish(start, observedResult(header, row)),
+                    attemptFinish(start, observedResult(manifest, row)),
                 );
             }
             if (cancelled && index === 0)

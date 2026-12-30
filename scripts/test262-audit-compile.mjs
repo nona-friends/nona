@@ -3,10 +3,17 @@
 import { readFileSync, writeFileSync, writeSync } from "node:fs";
 import { resolve, relative, dirname, join } from "node:path";
 import { compile, fileModuleHost } from "../dist/src/compiler.js";
-import { agentSources, agentHarness, realmHarness } from "./test262-host.mjs";
+import {
+    agentSources,
+    agentHarness,
+    makeRealmHarness,
+} from "./test262-host.mjs";
 import { lex } from "../dist/src/frontend/lexer.js";
 import { parse } from "../dist/src/frontend/parser.js";
-import { auditHarness } from "./test262-audit-outcomes.mjs";
+import {
+    auditHarness,
+    instrumentedInputHash,
+} from "./test262-audit-outcomes.mjs";
 import {
     inputFailureStatus,
     prepareSource,
@@ -24,9 +31,8 @@ function verifiedInput(load) {
     }
 }
 
-const request = verifiedInput(() =>
-    JSON.parse(readFileSync(process.argv[2], "utf8")),
-);
+const requestBytes = verifiedInput(() => readFileSync(process.argv[2]));
+const request = verifiedInput(() => JSON.parse(requestBytes.toString("utf8")));
 const { row, snapshot, filesPath, filesHash, options, token, image, result } =
     request;
 const files = verifiedInput(() => {
@@ -99,45 +105,32 @@ try {
             : "";
     const unavailable = (name) =>
         `(function(write){return function(){write(${JSON.stringify(token + ":adapter:" + name)});throw new EvalError("Unavailable audit host capability")}})(console.log)`;
-    const realmHost = realmHarness
-        .replace(
-            'evalScript:function(){throw new g.SyntaxError("evalScript requires dynamic code")}',
-            "evalScript:" + unavailable("evalScript"),
-        )
-        .replace("gc:function(){}", "gc:" + unavailable("gc"))
-        .replace("$262.gc=function(){}", "$262.gc=" + unavailable("gc"));
+    const harness = auditHarness(row).map((name) =>
+        readText("harness/" + name),
+    );
+    const realms = [text, ...harness].reduce(
+        (n, part) => n + (part.match(/createRealm\(/g) || []).length,
+        0,
+    );
+    if (realms > 4)
+        throw Object.assign(
+            new Error("Adapter can preallocate at most four realms"),
+            { adapter: true },
+        );
     const host =
         print +
         "Object.defineProperty(globalThis,'$262',{configurable:true,writable:true,value:{detachArrayBuffer:ArrayBuffer.__nonaDetachInternal,evalScript:" +
         unavailable("evalScript") +
         "}});delete ArrayBuffer.__nonaDetachInternal;\n" +
-        realmHost +
+        makeRealmHarness(realms, unavailable) +
         observer;
-    const harnessNames = auditHarness(row);
     const prelude =
         raw || parseNegative
             ? ""
             : host +
               agentHarness(agents, unavailable) +
-              harnessNames
-                  .map((name) => readText("harness/" + name))
-                  .join("\n") +
+              harness.join("\n") +
               `\nconsole.log(${JSON.stringify(token + ":ready")});\n`;
-    const requestedRealms =
-        (text.match(/createRealm\(/g) || []).length +
-        harnessNames.reduce(
-            (n, name) =>
-                n +
-                (readText("harness/" + name).match(/createRealm\(/g) || [])
-                    .length,
-            0,
-        );
-    if (requestedRealms > 4)
-        throw Object.assign(
-            new Error("Adapter can preallocate at most four realms"),
-            { adapter: true },
-        );
-    const realms = Math.min(4, requestedRealms);
     const program = prepareSource(source, row.variant, prelude, ownStrict);
     prepared = true;
     const compiled = compile(program.toString("utf8"), {
@@ -147,24 +140,29 @@ try {
         scriptPrelude: row.variant === "module" ? prelude : "",
         moduleHost,
         agents,
-        realms: Math.max(0, realms),
+        realms,
     });
     if (compiled.ok) writeFileSync(image, compiled.image, { mode: 0o755 });
-    writeFileSync(
-        result,
-        JSON.stringify({
-            ...(compiled.ok ? { ok: true } : compiled),
-            entryFile: fileName,
-            used: [...used],
-            effectiveSourceHash: sha256(program),
-            preludeHash: sha256(prelude),
-            effectiveStrict: raw
-                ? null
-                : ownStrict ||
-                  row.variant === "strict" ||
-                  row.variant === "module",
-        }),
-    );
+    const evidence = {
+        ...(compiled.ok ? { ok: true } : compiled),
+        entryFile: fileName,
+        used: [...used],
+        effectiveSourceHash: sha256(program),
+        preludeHash: sha256(prelude),
+        effectiveStrict: raw
+            ? null
+            : ownStrict || row.variant === "strict" || row.variant === "module",
+    };
+    if (!raw && !parseNegative) {
+        evidence.ownStrict = ownStrict;
+        evidence.requestHash = sha256(requestBytes);
+        evidence.inputHash = instrumentedInputHash(
+            token,
+            request.attempt,
+            evidence,
+        );
+    }
+    writeFileSync(result, JSON.stringify(evidence));
 } catch (error) {
     writeFileSync(
         result,

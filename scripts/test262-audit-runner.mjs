@@ -22,6 +22,7 @@ import {
     caseToken,
     compilerOptions,
     returnedResult,
+    validAdapterResult,
 } from "./test262-audit-outcomes.mjs";
 import {
     attemptStart,
@@ -409,26 +410,25 @@ export function runAudit() {
                 const requestPath = join(scratch, "request.json");
                 rmSync(resultPath, { force: true });
                 rmSync(image, { force: true });
-                writeFileSync(
-                    requestPath,
-                    JSON.stringify({
-                        row,
-                        snapshot,
-                        filesPath,
-                        filesHash,
-                        options: compilerOptions(settings),
-                        token,
-                        image,
-                        result: resultPath,
-                    }),
-                );
+                const request = JSON.stringify({
+                    row,
+                    attempt: start.attempt,
+                    snapshot,
+                    filesPath,
+                    filesHash,
+                    options: compilerOptions(settings),
+                    token,
+                    image,
+                    result: resultPath,
+                });
+                writeFileSync(requestPath, request);
                 // This marker survives termination even if compilation never returns.
                 writeFileSync(
                     join(evidence, "active-case.json"),
                     JSON.stringify({
                         id: row.id,
                         phase: "compile",
-                        request: readFileSync(requestPath, "utf8"),
+                        request,
                     }) + "\n",
                 );
                 const compilerProcess = boundedProcess(
@@ -452,6 +452,21 @@ export function runAudit() {
                 if (returnedResult(compilerProcess) && existsSync(resultPath)) {
                     try {
                         compiled = JSON.parse(readFileSync(resultPath, "utf8"));
+                        if (
+                            !validAdapterResult(
+                                row,
+                                compiled,
+                                provenance.test262.files,
+                                token,
+                                start.attempt,
+                            ) ||
+                            (compiled.requestHash !== undefined &&
+                                compiled.requestHash !== sha256(request))
+                        )
+                            compiled = {
+                                infrastructure:
+                                    "Inconsistent compiler input evidence",
+                            };
                     } catch {
                         compiled = {
                             infrastructure: "Malformed compiler result",
