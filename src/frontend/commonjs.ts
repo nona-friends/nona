@@ -16,6 +16,7 @@ import {
 import {
     NodeResolver,
     PackageConfigError,
+    normalizePath,
     resourceKind,
     type Resolution,
     type PackageIdentity,
@@ -251,7 +252,13 @@ function packTable(
             write(value[0]);
             write(value[3]);
             write(value[4] ?? "");
-        } else write(String(value));
+        } else {
+            write(String(value));
+            // Supply the other spelling without calling string methods in
+            // the loader. Only compiled builtin entries have numeric kind 2.
+            if (value === 2)
+                write(key.startsWith("node:") ? key.slice(5) : "node:" + key);
+        }
     }
     return fields.join("");
 }
@@ -1237,9 +1244,21 @@ export class NodeModuleHost implements ModuleHost {
                     // Failures include the importing file's source location.
                     lookup = nativePath(path) + "\0" + specifier;
                     failures.set(lookup, entry);
-                    // A miss without a package decision belongs to this file.
-                    // Share an addon's resolved filename, not the failed load.
                     if (!base) {
+                        // A bad manifest may leave no compiled file inside the
+                        // directory. Index that path so equivalent requests see
+                        // the error without sharing this importer's location.
+                        if (
+                            entry[3] === "ERR_INVALID_PACKAGE_CONFIG" &&
+                            (specifier.startsWith(".") ||
+                                specifier.startsWith("/"))
+                        ) {
+                            const target = specifier.startsWith("/")
+                                ? specifier
+                                : prefix + specifier;
+                            directories.add(normalizePath(target));
+                        }
+                        // Ordinary misses and addon load failures stay local.
                         if (!entry[4]) continue;
                         lookup = entry[4];
                     }
@@ -1280,6 +1299,7 @@ export class NodeModuleHost implements ModuleHost {
         // here too, stopping at the nearest manifest or node_modules boundary.
         const scopes = new Map<string, string>();
         const directoryEntries = new Map<string, string>();
+        let hasInvalidScopes = false;
         const files = {
             isFile: (path: string) => entries.has(nativePath(path)),
         };
@@ -1305,6 +1325,7 @@ export class NodeModuleHost implements ModuleHost {
             } catch (error) {
                 // Defer this error until a non-builtin request from this scope.
                 invalidConfig(directory, error);
+                hasInvalidScopes = true;
             }
             try {
                 const entry = this.resolver.directoryEntry(path, true, files);
@@ -1328,7 +1349,8 @@ export class NodeModuleHost implements ModuleHost {
             scopes: packTable(scopes),
             directories: packTable(directoryEntries),
         });
-        const source = `discover = () => ({
+        const source = `hasInvalidScopes = ${hasInvalidScopes};
+        discover = () => ({
             data: ${data},
             get: name => import(name)
         });`;

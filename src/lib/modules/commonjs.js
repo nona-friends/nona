@@ -252,21 +252,25 @@ function fileUrlPath(url) {
     return path;
 }
 
-// Read the length-prefixed fields written by packTable in the frontend.
+// Read packTable's UTF-16 fields by index. Even before the loader runs,
+// application code can replace methods on String.prototype.
 function unpack(text, visit) {
     let at = 0;
     function read() {
-        const colon = text.indexOf(":", at);
-        const length = +text.slice(at, colon);
-        at = colon + 1 + length;
-        return text.slice(colon + 1, at);
+        let length = 0;
+        while (text[at] !== ":") length = length * 10 + +text[at++];
+        at++;
+        const end = at + length;
+        let field = "";
+        while (at < end) field += text[at++];
+        return field;
     }
     while (text && at < text.length) visit(read(), read);
 }
 
 // The compiler supplies getters for compiled files, including those behind
 // lazy imports. Building the index must not evaluate any of their imports.
-let discover, compiled;
+let discover, compiled, hasInvalidScopes;
 function programModules() {
     if (compiled) return compiled;
     const byName = new Map(),
@@ -290,9 +294,7 @@ function programModules() {
         ];
         if (kind === 2) {
             bySpecifier.set(name, entry);
-            const other = name.startsWith("node:")
-                ? name.slice(5)
-                : "node:" + name;
+            const other = read();
             if (!bySpecifier.has(other))
                 bySpecifier.set(other, [other, entry[1], kind]);
         } else byName.set(name, entry);
@@ -364,17 +366,24 @@ export function createRequire(filename) {
     const table = {
         get(id) {
             const entry = own && own.get(id);
-            if (entry !== undefined && entry[2] === 2) return entry;
+            // In a graph with valid importer scopes the caller's literal
+            // table is conclusive. Leave discovery lazy for these requests.
+            if (entry !== undefined && (!hasInvalidScopes || entry[2] === 2))
+                return entry;
             const index = programModules();
             const key = "\0" + id;
-            // Builtins skip package discovery. A malformed importer scope
-            // also blocks relative and absolute requests, even to valid files.
-            const local =
-                index.bySpecifier.get(id) ||
-                index.failures.get(directory) ||
-                entry ||
-                index.failures.get(path + key) ||
-                index.requests.get(directory + key);
+            const builtin = index.bySpecifier.get(id);
+            if (builtin !== undefined) return builtin;
+            const request = index.requests.get(directory + key);
+            const invalid = hasInvalidScopes && index.failures.get(directory);
+            if (invalid) {
+                // A resolve-only builtin has no getter. It is the only
+                // non-file request that resolves to its own spelling here.
+                if (request && request[0] === id && !isAbsolute(id))
+                    return request;
+                return invalid;
+            }
+            const local = entry || index.failures.get(path + key) || request;
             if (local !== undefined) return local;
             if (!relative(id) && !isAbsolute(id)) {
                 const scope = index.scopes.get(directory) || directory;
@@ -389,9 +398,14 @@ export function createRequire(filename) {
                     base = parent;
                 }
             }
+            const base = resolvePath(directory, id);
+            // Normalization drops a trailing separator, which rules out
+            // LOAD_AS_FILE even if a sibling addon was linked for resolve().
+            const last = id[id.length - 1];
+            if (last === "/" || (last === "\\" && windowsPath(directory)))
+                return index.directories.get(base);
             // LOAD_AS_FILE precedes the compiler's main/index decision.
             // Only then may a non-standard sibling extension match.
-            const base = resolvePath(directory, id);
             return (
                 index.byName.get(base) ||
                 index.byName.get(base + ".js") ||

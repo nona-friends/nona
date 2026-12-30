@@ -2342,6 +2342,32 @@ console.log(req(id) !== first, reads, calls);
         "main.mjs",
     ));
 
+test("computed createRequire discovery ignores replaced string methods", () =>
+    agree(
+        {
+            "main.mjs": `
+import { createRequire } from 'node:module';
+import './dep.cjs';
+const req = createRequire(import.meta.url);
+const original = String.prototype.indexOf;
+const slice = String.prototype.slice;
+String.prototype.indexOf = function (needle, start) {
+    if (needle === ':') throw Error('unexpected discovery');
+    return original.call(this, needle, start);
+};
+String.prototype.slice = function () { throw Error('unexpected slice'); };
+const filename = req.resolve('./dep.cjs');
+const builtin = 'node:module';
+const resolved = req.resolve(builtin);
+String.prototype.indexOf = original;
+String.prototype.slice = slice;
+console.log(filename, resolved);
+`,
+            "dep.cjs": "module.exports = require('module');",
+        },
+        "main.mjs",
+    ));
+
 test("computed createRequire inherits self and imports only within the reader's package scope", () => {
     const reader = `
 import { createRequire } from 'node:module';
@@ -2402,6 +2428,61 @@ for (const id of ['../../self.cjs', '#dep', 'pkg', root.resolve('./self.cjs'), '
             "self.cjs": "module.exports = 'self';",
             "broken/package.json": "{",
             "broken/lib/reader.mjs": "export {};",
+        },
+        "main.mjs",
+    ));
+
+test("computed createRequire resolves a lazy factory's builtin before an invalid importer scope", () =>
+    agree(
+        {
+            "main.mjs": `
+import { createRequire } from 'node:module';
+if (false) import('./broken/lib/reader.cjs');
+const root = createRequire(import.meta.url);
+const req = createRequire(root.resolve('./broken/lib/reader.cjs'));
+const id = 'node:path';
+console.log(req.resolve(id));
+`,
+            "broken/package.json": "{",
+            "broken/lib/reader.cjs":
+                "module.exports = () => require.resolve('node:path');",
+        },
+        "main.mjs",
+    ));
+
+test("computed createRequire keeps an invalid directory manifest ahead of a compiled sibling", () =>
+    agree(
+        {
+            "main.mjs": `
+import { createRequire } from 'node:module';
+if (false) import('./lazy.cjs');
+if (false) import('./broken.cjs');
+const req = createRequire(import.meta.url);
+const id = './broken';
+try { console.log(req.resolve(id)); } catch (e) { console.log(e.code); }
+try { console.log(req(id)); } catch (e) { console.log(e.code); }
+`,
+            "lazy.cjs": "module.exports = () => require('./broken');",
+            "broken/package.json": "{",
+            "broken.cjs": "module.exports = 42;",
+        },
+        "main.mjs",
+    ));
+
+test("computed createRequire with a trailing slash skips a sibling native addon", () =>
+    agree(
+        {
+            "main.mjs": `
+import { createRequire } from 'node:module';
+import './addon/index.js';
+if (false) import('./lazy.cjs');
+const req = createRequire(import.meta.url);
+const directory = './addon/';
+console.log(req.resolve(directory), req(directory));
+`,
+            "lazy.cjs": "module.exports = () => require('./addon.node');",
+            "addon.node": "@",
+            "addon/index.js": "module.exports = 'index';",
         },
         "main.mjs",
     ));
