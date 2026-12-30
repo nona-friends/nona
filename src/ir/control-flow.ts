@@ -85,20 +85,28 @@ function invertNegations(block: BlockIR): BlockIR {
     return t === block.terminator ? block : { ...block, terminator: t };
 }
 
-// An earlier pass may have threaded away the marked header. Only a
-// surviving return from inside the loop identifies its replacement.
-function loopOrigin(
+// Threading can give nested loops a shared test with different origins on
+// its incoming edges. Start at the rotated edge's destination and look for
+// the old latch on that path. Crossing the test would mix the loops again.
+function rotatedOrigin(
     header: number,
+    to: number,
     members: ReadonlySet<number>,
     byId: ReadonlyMap<number, BlockIR>,
 ): ProfileOrigin | undefined {
     const marked = byId.get(header)!.profileLoop;
-    if (marked) return marked;
-    for (const id of members) {
+    // Set iteration visits newly added successors once, even on cycles.
+    const work = new Set([to]);
+    for (const id of work) {
         const t = byId.get(id)!.terminator;
-        const origin = t.profileEdges?.get(header);
-        if (origin && terminatorTargets(t).includes(header)) return origin;
+        for (const target of terminatorTargets(t)) {
+            if (target === header) {
+                const origin = t.profileEdges?.get(header) ?? marked;
+                if (origin) return origin;
+            } else if (members.has(target)) work.add(target);
+        }
     }
+    return marked;
 }
 
 export function simplifyControlFlow(fn: FunctionIR): FunctionIR {
@@ -210,9 +218,6 @@ export function simplifyControlFlow(fn: FunctionIR): FunctionIR {
         const threaded = new Map(blocks.map((b) => [b.id, b]));
         const returns = backedges({ ...fn, blocks }, threaded);
         for (const [header, members] of originalLoops) {
-            const origin = bypassed.has(header)
-                ? loopOrigin(header, members, byId)
-                : undefined;
             for (const id of members) {
                 const targets = returns.get(id);
                 if (!targets) continue;
@@ -222,12 +227,16 @@ export function simplifyControlFlow(fn: FunctionIR): FunctionIR {
                     id,
                     targets.filter((to) => !members.has(to)),
                 );
-                if (!origin) continue;
+                if (!bypassed.has(header)) continue;
                 for (const to of targets) {
                     if (to === header || !members.has(to)) continue;
                     const block = threaded.get(id)!;
                     const t = block.terminator;
                     if (t.profileEdges?.has(to)) continue;
+                    const origin = threadedHeaders?.has(header)
+                        ? rotatedOrigin(header, to, members, byId)
+                        : byId.get(header)!.profileLoop;
+                    if (!origin) continue;
                     const profileEdges = new Map(t.profileEdges);
                     profileEdges.set(to, origin);
                     threaded.set(id, {

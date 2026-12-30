@@ -341,6 +341,36 @@ test("threading nested headers keeps the loop of each transferred edge", () => {
     }
 });
 
+test("rotating either arm of a shared test preserves the two loop origins", () => {
+    // The for header disappears. The while test keeps its inner marker
+    // even when the outer latch also returns to it.
+    for (const inner of ["for(;;){if(n)n--;else break;}", "while(n)n--;"]) {
+        const outer = "do{" + inner + "n=m--;}while(m);";
+        for (const call of ["f(0,3)", "f(1,3)"]) {
+            const source = "function f(n,m){" + outer + "} " + call + ";";
+            const edges = profile(source)
+                .sites.filter((s) => s.kind === "backedge")
+                .sort((a, b) => a.start - b.start);
+            for (const owner of [0, 1]) {
+                const pair = edges.filter((s) => s.owner === owner);
+                assert.deepEqual(pair.map(slice(source)), [outer, inner]);
+                assert.equal(new Set(pair.map((s) => s.block)).size, 2);
+                // The callee shares a header. Inlining rotates one latch
+                // onto the test itself, leaving the other pointing to it.
+                assert.equal(
+                    new Set(pair.map((s) => "to" in s && s.to)).size,
+                    owner === 0 ? 2 : 1,
+                );
+                for (const edge of pair)
+                    assert.deepEqual(
+                        edge.inline.map((f) => [slice(source)(f), f.target]),
+                        owner === 0 ? [[call, 1]] : [],
+                    );
+            }
+        }
+    }
+});
+
 test("two inline sites keep UTF-16 call spans, inner origins and a shared target", () => {
     const source =
         "/*🚀*/ function run(g){return g(1)} run(first); run(second);";

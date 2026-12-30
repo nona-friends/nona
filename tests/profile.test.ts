@@ -182,6 +182,31 @@ test("rotating an inlined loop after threading its header preserves both callers
     );
 });
 
+test("rotating a shared inline test counts the inner and outer latches separately", (t) => {
+    const inner = "for(;;){if(n)n--;else break;}";
+    const outer = "do{" + inner + "n=m--;}while(m);";
+    const source = "function f(n,m){" + outer + "} f(0,3);";
+    const rows = check(temporary(t), source, true)
+        .filter((r) => r.kind === "backedge")
+        .sort((a, b) => a.site.start - b.site.start);
+    const inline = [{ script: 0, start: 66, end: 72, target: 1 }];
+    // The first test skips the inner body. The two outer returns start
+    // countdowns from 3 and 2, each decrement returning to the shared test.
+    assert.deepEqual(
+        rows.map(({ text, site, count }) => [
+            site.owner,
+            site.script,
+            text,
+            site.inline,
+            count,
+        ]),
+        [
+            [0, 0, outer, inline, 2],
+            [0, 0, inner, inline, 5],
+        ],
+    );
+});
+
 test("both sides of a rotated inline disjunction count returns to the same loop", (t) => {
     const loop = "while(n||m){n>>=1;m>>=1}";
     const source = "function f(n,m){" + loop + "} f(7,8)";
