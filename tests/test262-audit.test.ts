@@ -1628,6 +1628,25 @@ test("AOT spread callbacks survive indexed arguments and opaque consumers", asyn
              if (ready) $262.agent.start("inherited slot");`,
             ["inherited slot"],
         ],
+        [
+            `var globalThis = { source: "normal field", $262: null };
+             globalThis.$262 = $262;
+             globalThis.$262.agent.start(globalThis.source);`,
+            ["normal field"],
+        ],
+        [
+            `const state = { source: "retained source" };
+             Promise.resolve().then(() => $262.agent.start(state.source));
+             assert.sameValue(typeof state.source, "string");`,
+            ["retained source"],
+        ],
+        [
+            `Array.prototype[1] = true;
+             function F([x = y, y]) { $262.agent.start("dead"); }
+             try { F([, 1]); } catch { $262.agent.start("parameter TDZ"); }
+             delete Array.prototype[1];`,
+            ["parameter TDZ"],
+        ],
     ]);
 });
 
