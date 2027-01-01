@@ -1883,6 +1883,44 @@ test("AOT spread callbacks survive indexed arguments and opaque consumers", asyn
             ["retained mapped callable"],
         ],
         [
+            `function run(value) {
+                 arguments[0] ||= 1;
+                 if (value) $262.agent.start("taken logical assignment");
+             }
+             run(0);`,
+            ["taken logical assignment"],
+        ],
+        [
+            `let ready = false;
+             function run(value) {
+                 arguments[0] ??= 1;
+                 arguments[1]();
+             }
+             run(0, () => { ready = true; });
+             if (ready) $262.agent.start("skipped logical assignment");`,
+            ["skipped logical assignment"],
+        ],
+        [
+            `function run(...args) { args[0](); }
+             run(function () {
+                 queueMicrotask(() => {
+                     const [, ready] = this;
+                     if (ready) $262.agent.start("updated receiver");
+                 });
+                 this[1] = true;
+             }, false);`,
+            ["updated receiver"],
+        ],
+        [
+            `function run() { arguments[0](); }
+             run(function () {
+                 Array.prototype[Symbol.iterator] = null;
+                 const [callback] = this;
+                 $262.agent.start("arguments iterator");
+             });`,
+            ["arguments iterator"],
+        ],
+        [
             `function run(value) { arguments[1](); }
              run(undefined, function () {
                  const [source = $262.agent.start("mapped receiver default")] = this;

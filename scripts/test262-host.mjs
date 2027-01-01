@@ -253,7 +253,11 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
             if (!slot || typeof slot !== "object") return slot;
             if (slot.kind === "mapped") return ["mapped", cellKey(slot.cell)];
             if (slot.items)
-                return ["items", identity(slot.ref), slot.items.map(key)];
+                return [
+                    slot.argumentsObject ? "arguments" : "items",
+                    identity(slot.ref),
+                    slot.items.map(key),
+                ];
             if (slot.fields)
                 return [
                     "fields",
@@ -547,6 +551,11 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
     // path. Reading its operands again could observe a different globalThis.
     const logical = (node) =>
         node.kind === "Binary" && ["&&", "||", "??"].includes(node.operator);
+    const logicalMemberAssignment = (node) =>
+        node.kind === "Assignment" &&
+        node.left.kind === "Member" &&
+        !qualifiedName(node.left) &&
+        ["&&=", "||=", "??="].includes(node.operator);
     const negation = (node) => node.kind === "Unary" && node.operator === "!";
     const patternAssignment = (node) =>
         node.kind === "Assignment" &&
@@ -643,6 +652,7 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
             (node.kind === "Binary" && node.operator === "+") ||
             negation(node) ||
             logical(node) ||
+            logicalMemberAssignment(node) ||
             (node.kind === "Assignment" && node.operator === "=")
         )
             return;
@@ -1030,7 +1040,9 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
             const string =
                 value.kind === "Literal" && typeof value.value === "string";
             const iterator = value.items
-                ? path.arrayIterator
+                ? value.argumentsObject
+                    ? undefined
+                    : path.arrayIterator
                 : string
                   ? path.stringIterator
                   : "unknown";
@@ -1095,7 +1107,7 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
                     };
             }
         }
-        return input;
+        return { ...input, argumentsObject: true };
     };
     const resolveItem = (path, value, index) => {
         if (value?.kind !== "mapped") return resolveHole(path, value, index);
@@ -1892,6 +1904,40 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
                 : path;
         });
     };
+    const visitLogicalMemberAssignment = ({ left, right, operator }, live) => {
+        captureMemberWrite(left, live);
+        mayThrow(live);
+        live.paths = live.paths.map((path) => {
+            const [receiver, key] = path.saved.slice(-2);
+            const name =
+                key?.kind === "Literal" ? String(key.value) : undefined;
+            let value = receiver?.fields?.get(name);
+            if (
+                receiver?.items &&
+                /^(0|[1-9]\d*)$/.test(name) &&
+                (receiver.spread < 0 || Number(name) < receiver.spread) &&
+                Object.hasOwn(receiver.items, name)
+            ) {
+                const item = receiver.items[name];
+                if (item !== arrayHole) value = resolveItem(path, item, name);
+            }
+            return { ...path, value: value ?? { kind: "unknown" } };
+        });
+        const [assign, skip] = split(live, (path) => {
+            if (path.value.kind === "unknown") return;
+            if (operator === "??=")
+                return (
+                    path.value.kind === "Literal" && path.value.value == null
+                );
+            return operator === "&&=" ? truthy(path) : !truthy(path);
+        });
+        visitEscaping(right, assign);
+        mayThrow(assign);
+        commitMemberWrite(left, assign, "assign");
+        restore(skip, (path) => ({ ...path, saved: path.saved.slice(0, -2) }));
+        live.paths = skip.paths;
+        merge(live, assign.paths);
+    };
     const assignIdentifier = (target, live) => {
         const binding = bound.bindings.get(target);
         if (bound.withChains.has(target)) mayThrow(live);
@@ -1928,6 +1974,12 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
             return;
         }
         if (!node || typeof node !== "object") return;
+        if (node.kind === "This" && observing) {
+            for (const path of live.paths)
+                if (path.cells.has(receiverBinding))
+                    observe(path, receiverBinding, undefined, true);
+            return;
+        }
         if (node.kind === "Member" && patternAssignment(node.object))
             return evaluate(node, live);
         if (visitOwnData(node, live, visit)) return;
@@ -2292,6 +2344,8 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
             }
             return;
         }
+        if (logicalMemberAssignment(node))
+            return visitLogicalMemberAssignment(node, live);
         if (node.kind === "Assignment" && node.operator === "=") {
             const { left, right } = node;
             const name = qualifiedName(left);
