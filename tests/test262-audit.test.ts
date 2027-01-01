@@ -1394,6 +1394,31 @@ test("AOT extraction binds pattern leaves before later keys and defaults", async
         ]);
 });
 
+test("AOT pattern reads preserve allocation identity and allow inherited properties", async () => {
+    const launch = "function launch() { $262.agent.start(ARG); }";
+    const match = "switch (x) { case y: launch(); }";
+    await checkAgentCalls(
+        [
+            `${launch} function F({a: x, a: y}) { ${match} } F({a: []});`,
+            `${launch} function F({a: x, ["a"]: y}) { ${match} } F({a: {}});`,
+            `${launch} function F({toString}) { if (toString) launch(); } F({});`,
+            `${launch} function F({other}) { if (other) launch(); } F({});`,
+            `${launch} function F({a = launch()}) {} F({a: undefined});`,
+            `${launch} function F({other}) {} try { F({}); } catch { launch(); }`,
+        ],
+        [
+            `${launch} function F({x, y}) { ${match} } F({x: [], y: []});`,
+            `${launch} function F({a: x, a: y}) {
+                switch (x) { case y: break; default: launch(); }
+             } F({a: {}});`,
+            `${launch} function F({toString}) { if (toString) launch(); }
+             F({toString: false});`,
+            `${launch} function F({a = launch()}) {}
+             try { F({a: null}); } catch { launch(); }`,
+        ],
+    );
+});
+
 test("AOT defaults keep unbound arguments and their captured cells alive", async () => {
     const setup = `let cb;
         function save(k) { cb = () => k(); }
@@ -1487,6 +1512,88 @@ test("AOT extraction preserves spread positions and inspects uncertain callbacks
         ]);
 });
 
+test("AOT spread callbacks survive indexed arguments and opaque consumers", async () => {
+    const launch = "function launch() { $262.agent.start(ARG); }";
+    await checkAgentCalls(
+        [
+            `${launch} function F() { arguments[0](); } F(...[launch]);`,
+            `${launch} function F() { arguments[index](); } new F(...[launch]);`,
+            `${launch} function F(...fs) { fs.forEach(f => f()); } F(...[launch]);`,
+            `${launch} new Unknown(...[launch]);`,
+        ],
+        [
+            `${launch} function F() { arguments[1](); } F(...[launch, () => {}]);`,
+            `${launch} function F() { return arguments.length; } F(...[launch]);`,
+            `${launch} function F(arguments) { arguments(); } F(...[() => {}, launch]);`,
+        ],
+    );
+    await checkAgentSources([
+        [
+            `function F() { arguments[1]("one"); arguments[1]("two"); }
+             F(...[0, s => $262.agent.start(s)], $262.agent.start("argument"));`,
+            ["argument", "one", "two"],
+        ],
+        [
+            `let source = "before";
+             function F() { arguments[(source = "key", 0)](source); }
+             F(...[s => $262.agent.start(s)]);`,
+            ["key"],
+        ],
+        [
+            `function F(run) { run = () => $262.agent.start("mapped"); arguments[0](); }
+             function G(run) { "use strict"; run = () => {}; arguments[0](); }
+             F(...[() => {}]); G(...[() => $262.agent.start("original")]);`,
+            ["mapped", "original"],
+        ],
+    ]);
+});
+
+test("AOT iterator acquisition precedes later arguments and parameter binding", async () => {
+    const launch = "function launch() { $262.agent.start(ARG); }";
+    const disable = "Array.prototype[Symbol.iterator] = null;";
+    await checkAgentCalls(
+        [
+            `${launch} ${disable} function F() {} try { F(...[]); } catch { launch(); }`,
+            `${launch} const proto = String.prototype, key = Symbol.iterator;
+             proto[key] = undefined; function F() {}
+             try { F(...""); } catch { launch(); }`,
+            `${launch} ${disable} function F([]) {} try { new F([]); } catch { launch(); }`,
+            `${launch} Array.prototype[Symbol.iterator] = replacement;
+             function F(x = launch()) {} F(...[1]);`,
+            `${launch} Object.defineProperty(Array.prototype, Symbol.iterator, {value: null});
+             function F() {} try { F(...[]); } catch { launch(); }`,
+        ],
+        [
+            `${launch} function F() {} try { F(...[]); } catch { launch(); }`,
+            `${launch} if (false) { ${disable} }
+             function F(x = launch()) {} F(...[1]);`,
+            `${launch} function change(Array) { ${disable} }
+             change({prototype: {}});
+             function F() {} try { F(...[]); } catch { launch(); }`,
+            `${launch} ${disable} function F() { launch(); }
+             try { F(...[launch], launch()); } catch {}`,
+        ],
+    );
+    await checkAgentSources([
+        [
+            `let src = "before";
+             function F() { src = "body"; }
+             ${disable}
+             try { F(...[src = "operand"], src = "later"); }
+             catch { $262.agent.start(src); }`,
+            ["operand"],
+        ],
+        [
+            `let result;
+             function F(x) { result = x; }
+             if (choice) { ${disable} }
+             try { F(...["intact"]); } catch { result = "caught"; }
+             $262.agent.start(result);`,
+            ["intact", "caught"],
+        ],
+    ]);
+});
+
 test("AOT extraction follows callable constructor results at invocation", async () => {
     await checkAgentSources([
         [
@@ -1523,6 +1630,73 @@ test("AOT extraction follows callable constructor results at invocation", async 
              invoke(() => $262.agent.start("unused"));
              $262.agent.start("after");`,
             ["after"],
+        ],
+    ]);
+});
+
+test("AOT callable constructor results retain their invocation and activation", async () => {
+    const launch = "function launch() { $262.agent.start(ARG); }";
+    const ctor = "function C() { return launch; }";
+    await checkAgentCalls(
+        [
+            `${launch} ${ctor} const f = new C(); f.call(null);`,
+            `${launch} ${ctor} const f = new C(); f.apply(null, []);`,
+        ],
+        [
+            `${launch} ${ctor} const f = new C();`,
+            `${launch} ${ctor} let f = new C(); f = () => {}; f.call(null);`,
+            `${launch} ${ctor} const f = new C(); f.call(null, $262 = {});`,
+            `${launch} ${ctor} const f = new C(); f.apply(null, [], $262 = {});`,
+        ],
+    );
+    await checkAgentSources([
+        [
+            `function C() { return s => $262.agent.start(s); }
+             let f = new C();
+             f.apply(f = null, ["forwarded"], $262.agent.start("argument"));`,
+            ["argument", "forwarded"],
+        ],
+        [
+            `function C() { return (s = "default") => $262.agent.start(s); }
+             new C().apply(null);`,
+            ["default"],
+        ],
+        [
+            `function C() { return () => $262.agent.start("body"); }
+             try { new C().apply(null, "not an object"); }
+             catch { $262.agent.start("caught"); }`,
+            ["caught"],
+        ],
+        [
+            `function C() { return s => $262.agent.start(s); }
+             let f = new C();
+             f["call"](f = null, ...["forwarded"], $262.agent.start("argument"));`,
+            ["argument", "forwarded"],
+        ],
+        [
+            `function C() { return () => { throw 0; }; }
+             try { new C().call(null); $262.agent.start("dead"); }
+             catch { $262.agent.start("caught"); }`,
+            ["caught"],
+        ],
+        [
+            `function launch() { $262.agent.start("void 0"); }
+             function C() { return () => launch(); }
+             function F(...fs) { fs[0](); fs[1](); }
+             F(new C(), new C());`,
+            ["void 0", "void 0"],
+        ],
+        [
+            `function C(s) { return () => $262.agent.start(s); }
+             function F(...fs) { fs[1](); fs[0](); fs[1](); }
+             F(new C("first"), new C("second"), new C("unused"));`,
+            ["second", "first", "second"],
+        ],
+        [
+            `function C() { return () => $262.agent.start(source); }
+             register(new C(), new C());
+             const source = "later";`,
+            ["later", "later"],
         ],
     ]);
 });

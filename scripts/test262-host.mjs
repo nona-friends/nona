@@ -100,7 +100,9 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
     }
     // Nonlexical script globals alias properties of the global object. A
     // script var $262 uses a slot, while var globalThis reuses a built-in.
-    const tracked = new Set(["$262", "globalThis", "Object", "Promise"]);
+    const iteratorBuiltins = new Set(["Array", "String", "Symbol"]);
+    const builtins = ["Object", "Promise", ...iteratorBuiltins];
+    const tracked = new Set(["$262", "globalThis", ...builtins]);
     const globalSlot = (binding) => {
         if (!tracked.has(binding?.name)) return;
         if (
@@ -138,11 +140,16 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
         }
         return { ...path, cells, bindings };
     };
-    const closure = (node, path) => {
+    // One creation site can supply several callbacks to the same opaque
+    // consumer. Use the bounded invocation path, also on callback retries.
+    const origins = new Map();
+    const closure = (node, path, instance) => {
         const captures = new Map();
         for (const binding of bound.functionNodes.get(node)?.captures ?? [])
             captures.set(binding, bindingKey(path, binding));
-        return { kind: "closure", node, captures };
+        if (!origins.has(instance)) origins.set(instance, origins.size);
+        const origin = origins.get(instance);
+        return { kind: "closure", node, captures, origin };
     };
     const callable = (value) => value?.kind === "closure";
     const constructible = (node) =>
@@ -150,8 +157,14 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
         !node.async &&
         !node.generator &&
         (!node.method || !!node.classConstructor);
-    // Only fresh inputs have known contents. Once a value is bound as an
-    // object, its properties can be mutated through aliases.
+    // A fresh input can be read more than once. Forgetting its contents
+    // on escape must give every alias the same opaque object.
+    const aggregate = (data) => ({
+        kind: "object",
+        ref: { kind: "object" },
+        ...data,
+    });
+    const reference = (value) => value?.ref ?? value;
     const contents = (value) => value?.items ?? value?.fields?.values();
     // Retain cells reachable from active frames, suspended arguments and
     // escaping closures. A retained closure can itself capture a closure.
@@ -159,6 +172,8 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
         const keep = new Map();
         const retain = (value, depth = 0) => {
             for (const item of contents(value) ?? []) retain(item, depth);
+            if (value?.kind === "mapped" && !keep.has(value.cell))
+                keep.set(value.cell, depth);
             if (callable(value))
                 for (const cell of value.captures.values())
                     if (!keep.has(cell)) keep.set(cell, depth);
@@ -181,6 +196,8 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
             const value = path.bindings.get(key);
             if (depth >= maxDepth && callable(value))
                 bindings.set(key, { kind: "unknown" });
+            else if (depth >= maxDepth && contents(value))
+                bindings.set(key, reference(value));
             else {
                 bindings.set(key, value);
                 retain(value, depth + 1);
@@ -200,8 +217,7 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
             {
                 globalThis: "root",
                 $262: "host",
-                Object: "Object",
-                Promise: "Promise",
+                ...Object.fromEntries(builtins.map((name) => [name, name])),
                 cells: new Map(),
                 bindings: new Map(),
                 saved: [],
@@ -226,10 +242,13 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
                 : bindingId(cell);
         const key = (slot) => {
             if (!slot || typeof slot !== "object") return slot;
-            if (slot.items) return ["items", slot.items.map(key)];
+            if (slot.kind === "mapped") return ["mapped", cellKey(slot.cell)];
+            if (slot.items)
+                return ["items", identity(slot.ref), slot.items.map(key)];
             if (slot.fields)
                 return [
                     "fields",
+                    identity(slot.ref),
                     [...slot.fields].map(([name, value]) => [name, key(value)]),
                 ];
             if (callable(slot))
@@ -237,6 +256,7 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
                     "fn",
                     identity(slot),
                     slot.node.span.start,
+                    slot.origin,
                     [...slot.captures.values()].map(cellKey),
                 ];
             if (slot.kind === "Literal")
@@ -252,8 +272,9 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
         const slots = [
             globalThis,
             $262,
-            path.Object,
-            path.Promise,
+            ...builtins.map((name) => path[name]),
+            path.arrayIterator,
+            path.stringIterator,
             detached,
             value,
             ...saved,
@@ -307,6 +328,10 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
         globalName(node.object) === "globalThis"
             ? node.property.value
             : undefined;
+    const iteratorSlots = new Map([
+        ["Array.prototype", "arrayIterator"],
+        ["String.prototype", "stringIterator"],
+    ]);
     const read = (node, path) => {
         const name = globalName(node);
         if (name) return path[name];
@@ -314,6 +339,19 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
             const binding = bound.bindings.get(node);
             if (globalUndefined(binding)) return undefinedValue;
             if (binding) return load(path, binding);
+        }
+        if (node.kind === "Member" && node.property.kind === "Literal") {
+            const key = node.property.value;
+            if (key === "prototype" || key === "iterator") {
+                const base = read(node.object, path);
+                if (key === "iterator" && base === "Symbol")
+                    return "Symbol.iterator";
+                if (
+                    key === "prototype" &&
+                    (base === "Array" || base === "String")
+                )
+                    return base + ".prototype";
+            }
         }
         const key = qualifiedName(node);
         if (!key) return;
@@ -343,8 +381,9 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
             value?.kind === "Literal" ||
             value?.kind === "object" ||
             value?.kind === "constructed" ||
-            value === "Object" ||
-            value === "Promise";
+            builtins.includes(value) ||
+            iteratorSlots.has(value) ||
+            value === "Symbol.iterator";
         if (!known && !path.bindings.has(key)) return path;
         const bindings = new Map(path.bindings);
         if (known) bindings.set(key, value);
@@ -423,7 +462,8 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
                 ? { kind: "Literal", value: undefined, span: node.span }
                 : "root";
         if (node.kind === "Literal") return node;
-        if (node.kind === "FunctionExpression") return closure(node, path);
+        if (node.kind === "FunctionExpression")
+            return closure(node, path, live.instance);
         if (objectResults.has(node.kind)) return { kind: "object" };
         if (node.kind !== "Identifier") {
             const value = constant(node, path);
@@ -449,6 +489,19 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
         if (node.kind === "Binary" && node.operator === ",") {
             evaluate(node.left, live);
             return evaluate(node.right, live);
+        }
+        if (node.kind === "Member" && node.object.kind === "Identifier") {
+            const [indexed, other] = split(
+                live,
+                (path) => !!read(node.object, path)?.items,
+            );
+            if (indexed.paths.length) {
+                readIndex(node, indexed);
+                if (other.paths.length) evaluate(node, other);
+                live.paths = indexed.paths;
+                merge(live, other.paths);
+                return;
+            }
         }
         // Function creation produces a value. Its defaults and body run
         // only after the caller has finished evaluating the arguments.
@@ -563,7 +616,11 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
                 path.bindings.set(bindingKey(path, binding), null);
             for (const { declaration } of functions ?? []) {
                 const binding = bound.bindings.get(declaration.id);
-                path = store(path, binding, closure(declaration, path));
+                path = store(
+                    path,
+                    binding,
+                    closure(declaration, path, live.instance),
+                );
             }
             return path;
         });
@@ -597,7 +654,7 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
                     (key.kind === "constructed" || value.kind === "constructed")
                 )
                     return;
-                return key === value;
+                return reference(key) === reference(value);
             });
             entries.set(clause, match);
             unmatched = miss;
@@ -631,6 +688,17 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
         const seen = new Set();
         const constants = new Map();
         const widen = (binding, value) => {
+            // A retained arguments object or rest array can carry the
+            // changing folded value around the back edge.
+            const nested = (item) => widen(binding, item);
+            if (value?.items)
+                return { ...value, items: value.items.map(nested) };
+            if (value?.fields) {
+                const fields = new Map();
+                for (const [key, item] of value.fields)
+                    fields.set(key, nested(item));
+                return { ...value, fields };
+            }
             if (!value?.folded) return value;
             const slot = binding.binding ?? binding;
             if (!constants.has(slot)) constants.set(slot, new Set());
@@ -661,35 +729,60 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
         };
     };
     const unknownSpread = { kind: "spread" };
-    const sequence = (items) => ({
-        kind: "object",
-        items,
-        spread: items.indexOf(unknownSpread),
-    });
+    const sequence = (items) =>
+        aggregate({ items, spread: items.indexOf(unknownSpread) });
     // When the consumer can access untracked properties, keep the same
     // callback coverage as for ordinary array and object literals.
     const forgetContents = (path, instance) => {
         if (!contents(path.value)) return path;
         path = escape(path, path.value, instance);
-        return { ...path, value: { kind: "object" } };
+        return { ...path, value: reference(path.value) };
     };
+    const exposeList = (path, binding, input, instance) => {
+        path = escape(path, input, instance);
+        // Computing the key may already have replaced the binding.
+        return load(path, binding) === input
+            ? store(path, binding, reference(input))
+            : path;
+    };
+    const iteratorWrite = (path, slot, key, value) => {
+        if (!slot || key?.kind === "Literal") return path;
+        // A computed key may alias @@iterator. A definite store of a
+        // primitive to that key makes acquisition fail, even for [].
+        const invalid = key === "Symbol.iterator" && value?.kind === "Literal";
+        return { ...path, [slot]: invalid ? "invalid" : "unknown" };
+    };
+    // GetIterator runs after evaluating the operand but before any later
+    // argument or binding. Only flatten an intact intrinsic iterator.
     const prepareIterable = (live) => {
-        live.paths = live.paths.map((path) => {
+        const throwing = [];
+        live.paths = live.paths.flatMap((path) => {
             const { value } = path;
-            if (value.fields) return forgetContents(path, live.instance);
-            if (value.kind !== "Literal" || typeof value.value !== "string")
-                return path;
+            const string =
+                value.kind === "Literal" && typeof value.value === "string";
+            const iterator = value.items
+                ? path.arrayIterator
+                : string
+                  ? path.stringIterator
+                  : "unknown";
+            if (iterator) {
+                throwing.push(path);
+                if (
+                    iterator === "invalid" ||
+                    (value.kind === "Literal" && !string)
+                )
+                    return [];
+                if (string) return { ...path, value: { kind: "unknown" } };
+                return forgetContents(path, live.instance);
+            }
+            if (value.items) return path;
             const items = Array.from(value.value, (value) => ({
                 kind: "Literal",
                 value,
             }));
             return { ...path, value: sequence(items) };
         });
-        mayThrow(
-            live,
-            live.paths.filter((path) => !path.value.items),
-        );
-        live.paths = live.paths.filter(({ value }) => value.kind !== "Literal");
+        mayThrow(live, throwing);
     };
     const itemAt = (input, i) =>
         !input.items || (input.spread >= 0 && i >= input.spread)
@@ -700,6 +793,73 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
         if (input.spread < 0) return sequence(input.items.slice(i));
         // The uncertain suffix has already been inspected for callbacks.
         return sequence([...input.items.slice(i, input.spread), unknownSpread]);
+    };
+    const argumentsObject = (fn, path, args) => {
+        const input = restFrom(args, 0);
+        const node = fn.declaration;
+        // Only simple sloppy parameters alias supplied argument slots.
+        // As in the binder, the last duplicate name owns the mapping.
+        if (
+            !fn.strict &&
+            !node.rest &&
+            !node.defaults?.some(Boolean) &&
+            node.parameters.every((p) => p.kind === "Identifier")
+        ) {
+            const last = new Map(fn.parameters.map((p) => [p.name, p]));
+            for (const parameter of last.values()) {
+                const i = parameter.index;
+                if (i < input.items.length && input.items[i] !== unknownSpread)
+                    input.items[i] = {
+                        kind: "mapped",
+                        cell: bindingKey(path, parameter),
+                    };
+            }
+        }
+        return input;
+    };
+    const resolveItem = (path, value) => {
+        if (value?.kind !== "mapped") return value;
+        observe(path, value.cell.binding, value.cell);
+        return path.bindings.get(value.cell) ?? { kind: "unknown" };
+    };
+    // The arguments object and a rest array start private to their binding.
+    // Read own slots at the point of use, so calls retain their arguments,
+    // order and multiplicity. A general use of the binding loses this view.
+    const readIndex = (node, live) => {
+        const throwing = [];
+        const binding = bound.bindings.get(node.object);
+        save(live, (path) => {
+            observe(path, binding);
+            return load(path, binding);
+        });
+        evaluate(node.property, live);
+        restore(live, (path, input) => {
+            const name =
+                path.value.kind === "Literal" ? String(path.value.value) : null;
+            if (name === "length") {
+                const value =
+                    input.spread < 0
+                        ? { kind: "Literal", value: input.items.length }
+                        : { kind: "unknown" };
+                return { ...path, value };
+            }
+            // An untracked method receives the entire list as its receiver.
+            if (name === null || !/^(0|[1-9]\d*)$/.test(name)) {
+                throwing.push(path);
+                path = exposeList(path, binding, input, live.instance);
+                return { ...path, value: { kind: "unknown" } };
+            }
+            if (
+                !Object.hasOwn(input.items, name) ||
+                input.items[name] === unknownSpread
+            ) {
+                throwing.push(path);
+                return { ...path, value: { kind: "unknown" } };
+            }
+            const value = resolveItem(path, input.items[name]);
+            return forgetContents({ ...path, value }, live.instance);
+        });
+        mayThrow(live, throwing);
     };
     // Keep one temporary per expression until the whole list is evaluated.
     // Spread lengths can differ by path. Never evaluate an element twice.
@@ -747,14 +907,14 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
             live.paths = live.paths.map((path) => {
                 const fields = new Map();
                 for (const [i, p] of node.properties.entries())
-                    fields.set(p.key.value, path.value.items[i]);
-                return { ...path, value: { kind: "object", fields } };
+                    fields.set(String(p.key.value), path.value.items[i]);
+                return { ...path, value: aggregate({ fields }) };
             });
             return;
         }
         evaluate(node, live);
     };
-    const bindParameter = (body, parameter, select, init) => {
+    const bindParameter = (body, parameter, select, init, rest = false) => {
         if (!body.paths.length) return;
         body.paths = body.paths.map((path) => ({
             ...path,
@@ -771,9 +931,10 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
             merge(body, fallback.paths);
         }
         if (parameter.kind === "Identifier") {
-            body.paths = body.paths.map((path) =>
-                forgetContents(path, body.instance),
-            );
+            if (!rest)
+                body.paths = body.paths.map((path) =>
+                    forgetContents(path, body.instance),
+                );
             writeBinding(parameter, body);
             return;
         }
@@ -796,8 +957,12 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
                         element.init,
                     );
             if (parameter.rest)
-                bindParameter(body, parameter.rest, (path) =>
-                    restFrom(input(path), parameter.elements.length),
+                bindParameter(
+                    body,
+                    parameter.rest,
+                    (path) => restFrom(input(path), parameter.elements.length),
+                    undefined,
+                    true,
                 );
         } else {
             mayThrow(
@@ -828,19 +993,22 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
                 // Rest excludes the actual keys, even if later defaults
                 // change the bindings used to compute them.
                 const name = (path) => (computed ? path.value : key);
+                // Only own data properties are known. An inherited read
+                // can supply a value or invoke a throwing getter.
+                const own = (path) => {
+                    const property = name(path);
+                    if (property.kind === "Literal")
+                        return input(path).fields?.get(String(property.value));
+                };
+                mayThrow(
+                    body,
+                    body.paths.filter((path) => !own(path)),
+                );
                 if (parameter.rest) save(body, name);
                 bindParameter(
                     body,
                     value.id,
-                    (path) => {
-                        const property = name(path);
-                        const { fields } = input(path);
-                        if (!fields || property.kind !== "Literal")
-                            return { kind: "unknown" };
-                        return (
-                            fields.get(String(property.value)) ?? undefinedValue
-                        );
-                    },
+                    (path) => own(path) ?? { kind: "unknown" },
                     value.init,
                 );
             }
@@ -850,7 +1018,7 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
                     for (const key of path.saved.slice(depth + 1))
                         if (key.kind === "Literal")
                             fields.delete(String(key.value));
-                    return { kind: "object", fields };
+                    return aggregate({ fields });
                 });
         }
         body.paths = body.paths.map((path) => ({
@@ -890,6 +1058,12 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
             fn.locals.filter((binding) => !binding.lexical),
         );
         if (fn.self) path = store(path, fn.self, target);
+        if (fn.argumentsBinding)
+            path = store(
+                path,
+                fn.argumentsBinding,
+                argumentsObject(fn, path, args),
+            );
         // Initializers can read earlier parameters. Later parameters are
         // still in the temporal dead zone even if an argument was supplied.
         for (const binding of fn.locals)
@@ -909,8 +1083,12 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
                 node.defaults?.[i],
             );
         if (node.rest)
-            bindParameter(body, node.rest, () =>
-                restFrom(args, node.parameters.length),
+            bindParameter(
+                body,
+                node.rest,
+                () => restFrom(args, node.parameters.length),
+                undefined,
+                true,
             );
         if (body.parameterExpressions) {
             // The binder reuses parameter slots for var-scoped declarations.
@@ -958,16 +1136,28 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
     // changes. Remember which bindings the callback actually read, including
     // reads stopped by the TDZ. A retry is still the same potential call.
     let observing;
+    const observe = (path, binding, cell) => {
+        if (!observing) return;
+        const key = cell ?? bindingKey(path, binding);
+        if (
+            observing.bindings.has(key) &&
+            (binding.mutable !== false || observing.bindings.get(key) === null)
+        )
+            observing.reads.add(key);
+    };
     const escape = (path, fn, instance) => {
+        // Unknown code with access to a prototype can replace its iterator.
+        if (iteratorSlots.has(fn))
+            return { ...path, [iteratorSlots.get(fn)]: "unknown" };
         for (const item of contents(fn) ?? [])
-            path = escape(path, item, instance);
+            path = escape(path, resolveItem(path, item), instance);
         if (!callable(fn)) return path;
         const outer = observing;
         const reads = new Set();
         observing = { bindings: path.bindings, reads };
-        visitFunction(fn, { ...path, callbacks: undefined }, instance);
+        const id = instance + "@" + fn.origin + ":" + fn.node.span.start;
+        visitFunction(fn, { ...path, callbacks: undefined }, id);
         observing = outer;
-        const id = instance + ":" + fn.node.span.start;
         if (!reads.size && !path.callbacks?.has(id)) return path;
         const callbacks = new Map(path.callbacks);
         if (reads.size) callbacks.set(id, { fn, instance, reads });
@@ -1016,9 +1206,22 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
         }
     };
     const visitCall = (node, live) => {
-        evaluate(node.callee, live);
         const construct = node.kind === "New";
         const { callee } = node;
+        const forwarding =
+            !construct &&
+            callee.kind === "Member" &&
+            (callee.property?.value === "call" ||
+                callee.property?.value === "apply")
+                ? callee.property.value
+                : undefined;
+        // Capture the receiver before evaluating thisArg or forwarded arguments.
+        evaluate(forwarding ? callee.object : callee, live);
+        if (forwarding)
+            mayThrow(
+                live,
+                live.paths.filter((path) => !callable(path.value)),
+            );
         const start =
             !construct &&
             callee.kind === "Member" &&
@@ -1028,10 +1231,13 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
         save(live, (path) =>
             start && read(callee.object.object, path) === "host"
                 ? "start"
-                : path.value,
+                : forwarding && !callable(path.value)
+                  ? { kind: "unknown" }
+                  : path.value,
         );
         // Save each argument as evaluated. A later argument can replace
         // the executor's binding, the constructor or the host itself.
+        const spread = node.arguments.some((a) => a.kind === "SpreadElement");
         evaluateList(node.arguments, live);
         const instance = live.instance + "/" + node.span.start;
         const throwing = [];
@@ -1046,12 +1252,40 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
                     throwing.push(path);
                     return [];
                 }
-                path = escapeSuffix(path, args, instance);
+                // A recursion cutoff cannot consume even a known spread
+                // through parameter or arguments bindings.
+                path =
+                    spread && active.has(target.node)
+                        ? escape(path, args, instance)
+                        : escapeSuffix(path, args, instance);
+                let supplied = forwarding === "call" ? restFrom(args, 1) : args;
+                if (forwarding === "apply") {
+                    const array = itemAt(args, 1);
+                    if (array.kind === "Literal" && array.value != null) {
+                        throwing.push(path);
+                        return [];
+                    }
+                    if (array.items) {
+                        supplied = sequence(
+                            array.items.map((item) => resolveItem(path, item)),
+                        );
+                        path = active.has(target.node)
+                            ? escape(path, supplied, instance)
+                            : escapeSuffix(path, supplied, instance);
+                    } else if (array.kind === "Literal") {
+                        supplied = sequence([]);
+                    } else {
+                        // Reading an opaque array-like argument may throw.
+                        throwing.push(path);
+                        path = escape(path, array, instance);
+                        supplied = sequence([unknownSpread]);
+                    }
+                }
                 const call = visitFunction(
                     target,
                     path,
                     instance,
-                    args,
+                    supplied,
                     construct,
                 );
                 normal = call.normal;
@@ -1068,11 +1302,12 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
                 // either completion are visible after construction.
                 normal = [...call.normal, ...call.thrown];
             } else {
+                const opaque =
+                    target.kind === "unknown" || iteratorBuiltins.has(target);
                 if (target === "start") recordSource(instance, first);
                 else if (
                     target.kind === "constructed" ||
-                    (target.kind === "unknown" &&
-                        (!construct || args.spread >= 0))
+                    (opaque && (!construct || spread))
                 )
                     path = escape(path, args, instance);
                 else if (construct && target === "Promise" && args.spread === 0)
@@ -1091,9 +1326,8 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
                 if (callable(result.value)) return result;
                 if (target !== "Object" || first.kind === "unknown")
                     value = { kind: "constructed" };
-                else if (first.kind === "Literal" || contents(first))
-                    value = { kind: "object" };
-                else value = first;
+                else if (first.kind === "Literal") value = { kind: "object" };
+                else value = reference(first);
                 return { ...result, value };
             });
         });
@@ -1124,7 +1358,7 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
         if (node.kind === "FunctionExpression") {
             // Method bodies and other callbacks stored in untracked objects.
             live.paths = live.paths.map((path) =>
-                escape(path, closure(node, path), live.instance),
+                escape(path, closure(node, path, live.instance), live.instance),
             );
             return;
         }
@@ -1433,9 +1667,17 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
                     return path;
                 });
             } else {
+                const computed =
+                    left.kind === "Member" && left.property.kind !== "Literal";
                 if (left.kind === "Member") {
                     visit(left.object, live);
+                    if (computed)
+                        save(live, (path) =>
+                            iteratorSlots.get(read(left.object, path)),
+                        );
                     visit(left.property, live);
+                    if (computed)
+                        save(live, (path) => read(left.property, path));
                 } else if (left.kind !== "Identifier") visit(left, live);
                 if (left.kind === "Identifier") evaluate(right, live);
                 else visitEscaping(right, live);
@@ -1458,7 +1700,15 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
                     )
                         mayThrow(live);
                     writeBinding(left, live);
-                } else mayThrow(live);
+                } else {
+                    mayThrow(live);
+                    if (computed)
+                        restore(live, (path, key) => {
+                            const slot = path.saved.at(-1);
+                            path.saved = path.saved.slice(0, -1);
+                            return iteratorWrite(path, slot, key, path.value);
+                        });
+                }
             }
             return;
         }
@@ -1466,16 +1716,13 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
             return visitCall(node, live);
         if (node.kind === "Identifier") {
             const binding = bound.bindings.get(node);
-            if (observing && binding)
-                for (const path of live.paths) {
-                    const key = bindingKey(path, binding);
-                    if (
-                        observing.bindings.has(key) &&
-                        (binding.mutable !== false ||
-                            observing.bindings.get(key) === null)
-                    )
-                        observing.reads.add(key);
-                }
+            if (binding)
+                live.paths = live.paths.map((path) => {
+                    observe(path, binding);
+                    const input = load(path, binding);
+                    if (!input?.items) return path;
+                    return exposeList(path, binding, input, live.instance);
+                });
             if (
                 bound.withChains.has(node) ||
                 !binding ||
@@ -1500,9 +1747,22 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
                 mayThrow(live);
         }
         // Do not retain a stale literal or callable across an unmodelled write.
-        if (node.kind === "Update" || node.kind === "Assignment") {
+        if (
+            node.kind === "Update" ||
+            node.kind === "Assignment" ||
+            (node.kind === "Unary" && node.operator === "delete")
+        ) {
             const target = node.argument ?? node.left;
-            if (target.kind === "Identifier") writeBinding(target, live, false);
+            if (node.kind !== "Unary" && target.kind === "Identifier")
+                writeBinding(target, live, false);
+            if (target.kind === "Member" && target.property.kind !== "Literal")
+                live.paths = live.paths.map((path) =>
+                    iteratorWrite(
+                        path,
+                        iteratorSlots.get(read(target.object, path)),
+                        read(target.property, path),
+                    ),
+                );
         }
         // GetValue and coercions can fail after their operands have changed
         // the globals. Sequencing alone introduces no exceptional edge.
