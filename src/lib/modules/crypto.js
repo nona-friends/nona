@@ -881,7 +881,7 @@ function readKeyContainer(
     type,
     encoding,
     requirePrivate,
-    streaming,
+    forSignature,
 ) {
     let bytes, container;
     try {
@@ -911,14 +911,14 @@ function readKeyContainer(
         return { ...container, params };
     } catch {
         if (container) fillBytes(container.der, 0);
-        if (streaming && format === "pem")
+        if (forSignature && format === "pem")
             signatureError("ERR_OSSL_UNSUPPORTED", "Unsupported key data");
         keyDataError(false);
     } finally {
         if (format === "pem" && bytes) fillBytes(bytes, 0);
     }
 }
-function importEncodedKey(key, options, requirePrivate, streaming) {
+function importEncodedKey(key, options, requirePrivate, forSignature) {
     const { format = "pem", type, encoding } = options;
     if (format !== "pem" && format !== "der")
         keyError("ERR_INVALID_ARG_VALUE", "Unsupported key import format");
@@ -947,7 +947,7 @@ function importEncodedKey(key, options, requirePrivate, streaming) {
         type,
         encoding,
         requirePrivate,
-        streaming,
+        forSignature,
     );
     const { der, params } = container;
     let password;
@@ -1328,17 +1328,13 @@ function signatureOptions(key, streaming) {
 function signatureData(algorithm, data, callback, signing) {
     if (algorithm != null && typeof algorithm !== "string")
         keyError("ERR_INVALID_ARG_TYPE", "Expected a digest name");
-    if (callback !== undefined) {
-        if (typeof callback !== "function")
-            keyError("ERR_INVALID_ARG_TYPE", "Expected a callback function");
-        signatureError(
-            "ERR_NONA_UNSUPPORTED",
-            "Signature callbacks are unsupported",
-        );
-    }
+    if (callback !== undefined && typeof callback !== "function")
+        keyError("ERR_INVALID_ARG_TYPE", "Expected a callback function");
     return {
         algorithm,
         bytes: toBytes(data, undefined, "data"),
+        ownsBytes: typeof data === "string",
+        callback,
         signing,
         streaming: false,
     };
@@ -1362,7 +1358,7 @@ function signatureKey(input, signing) {
     return { key, record, params: raw ? {} : input };
 }
 
-function signatureOperation(state, input, operation, signature, sigEncoding) {
+function prepareSignature(job, state, input, signature, sigEncoding) {
     const { algorithm, signing, streaming } = state;
     if (signing && !input)
         signatureError(
@@ -1373,13 +1369,15 @@ function signatureOperation(state, input, operation, signature, sigEncoding) {
     // methods validate the options and signature first.
     const prepared = streaming ? signatureKey(input, signing) : undefined;
     const options = signatureOptions(input, streaming);
-    const sig = signing
-        ? undefined
-        : toBytes(
-              signature,
-              sigEncoding === "buffer" ? undefined : sigEncoding,
-              "signature",
-          );
+    job.options = options;
+    if (!signing) {
+        job.sig = toBytes(
+            signature,
+            sigEncoding === "buffer" ? undefined : sigEncoding,
+            "signature",
+        );
+        job.ownsSig = typeof signature === "string";
+    }
     const {
         key,
         record: existing,
@@ -1388,34 +1386,90 @@ function signatureOperation(state, input, operation, signature, sigEncoding) {
     const record =
         existing ??
         (isEncodedKey(key)
-            ? importEncodedKey(key, params, signing, streaming)
+            ? importEncodedKey(key, params, signing, true)
             : importJwkInput(key, params, signing));
+    // Only imported records transfer ownership. Verification never needs to
+    // keep private components alive, even if given a private JWK or KeyObject.
+    const pub = record.publicKey;
+    if (!existing && hasOwn(record, "privateKey") && record.privateKey) {
+        if (signing) job.privateKey = record.privateKey;
+        else clearPrivateKey(record.privateKey);
+    }
+    job.record = signing ? record : { publicKey: pub };
+    // An unknown digest is an argument error. A recognized digest used
+    // with Ed25519 is instead a provider error, delivered on execution.
+    if (algorithm != null || pub.algorithm !== "ed25519")
+        job.name = streaming ? algorithm : signatureDigest(algorithm);
+    if (streaming) {
+        if (pub.algorithm === "ed25519")
+            signatureError(
+                "ERR_CRYPTO_UNSUPPORTED_OPERATION",
+                "Unsupported crypto operation",
+            );
+        if (
+            !signing &&
+            pub.algorithm === "ec" &&
+            options.dsaEncoding === "ieee-p1363" &&
+            job.sig.length !== 2 * pub.x.length
+        )
+            signatureError(
+                "ERR_CRYPTO_OPERATION_FAILED",
+                "Malformed signature",
+            );
+        // Argument failures leave the stream usable. Once taken, the chunks
+        // are consumed even when the provider fails.
+        const chunks = signatureChunks(state);
+        state.chunks = null;
+        try {
+            job.bytes = concat(chunks);
+            job.ownsBytes = true;
+        } finally {
+            for (let i = 0; i < chunks.length; i++) fillBytes(chunks[i], 0);
+        }
+    } else if (state.callback) {
+        // Snapshot after option getters and key import, before returning.
+        // Strings were already encoded into independent byte arrays.
+        if (!job.ownsBytes) {
+            job.bytes = new Uint8Array(job.bytes);
+            job.ownsBytes = true;
+        }
+        if (!signing && !job.ownsSig) {
+            job.sig = new Uint8Array(job.sig);
+            job.ownsSig = true;
+        }
+        if (options.context) {
+            options.context = new Uint8Array(options.context);
+            job.ownsContext = true;
+        }
+    }
+}
+
+function clearSignatureJob(job) {
+    if (job.privateKey) clearPrivateKey(job.privateKey);
+    if (job.ownsBytes) fillBytes(job.bytes, 0);
+    if (job.ownsSig) fillBytes(job.sig, 0);
+    if (job.ownsContext) fillBytes(job.options.context, 0);
+}
+
+function executeSignature(job) {
+    const { record, name, operation, options, bytes, sig } = job;
+    const pub = record.publicKey;
+    let digest;
     try {
-        const pub = record.publicKey;
-        // Ed25519 signs the message directly, including with Ed25519ctx.
-        // Validate explicit names before rejecting a recognized digest.
         if (pub.algorithm === "ed25519") {
-            if (streaming)
-                signatureError(
-                    "ERR_CRYPTO_UNSUPPORTED_OPERATION",
-                    "Unsupported crypto operation",
-                );
-            if (algorithm != null) {
-                signatureDigest(algorithm);
+            if (name !== undefined)
                 signatureError("ERR_OSSL_INVALID_DIGEST", "Invalid digest");
-            }
             const sha512 = algorithms.sha512.hash;
-            return signing
+            return job.signing
                 ? signEd25519(
                       pub,
                       record.privateKey,
-                      state.bytes,
+                      bytes,
                       options.context,
                       sha512,
                   )
-                : verifyEd25519(pub, state.bytes, sig, options.context, sha512);
+                : verifyEd25519(pub, bytes, sig, options.context, sha512);
         }
-        const name = streaming ? algorithm : signatureDigest(algorithm);
         if (pub.algorithm !== "rsa" && pub.algorithm !== "ec")
             signatureError(
                 "ERR_NONA_UNSUPPORTED",
@@ -1427,38 +1481,52 @@ function signatureOperation(state, input, operation, signature, sigEncoding) {
                 "Context parameter is unsupported",
             );
         const hash = algorithms[name].hash;
-        // Node leaves the digest usable after key and argument failures,
-        // including a malformed fixed-width signature. Once the digest is
-        // taken, even a failed provider operation consumes the stream.
-        let bytes;
-        if (streaming) {
-            if (
-                !signing &&
-                pub.algorithm === "ec" &&
-                options.dsaEncoding === "ieee-p1363" &&
-                sig.length !== 2 * pub.x.length
-            )
-                signatureError(
-                    "ERR_CRYPTO_OPERATION_FAILED",
-                    "Malformed signature",
-                );
-            const chunks = signatureChunks(state);
-            state.chunks = null;
-            bytes = concat(chunks);
-        } else bytes = state.bytes;
-        let digest;
-        try {
-            digest = hash(bytes);
-            return operation(record, name, hash, digest, options, sig);
-        } finally {
-            if (digest) fillBytes(digest, 0);
-            if (streaming) fillBytes(bytes, 0);
-        }
+        digest = hash(bytes);
+        return operation(record, name, hash, digest, options, sig);
     } finally {
-        // Encoded inputs are transient. A genuine KeyObject owns its bytes.
-        if (!existing && hasOwn(record, "privateKey") && record.privateKey)
-            clearPrivateKey(record.privateKey);
+        if (digest) fillBytes(digest, 0);
+        clearSignatureJob(job);
     }
+}
+
+function queueSignature(job, callback) {
+    setImmediate(() => {
+        // A completed immediate can remain reachable. Take the job and its
+        // callback out of the closure before invoking either one.
+        if (!job) return;
+        const pending = job;
+        const done = callback;
+        job = callback = undefined;
+        let result;
+        try {
+            result = executeSignature(pending);
+        } catch (error) {
+            done(error);
+            return;
+        }
+        done(null, result);
+    });
+}
+
+function signatureOperation(state, input, operation, signature, sigEncoding) {
+    const job = Object.create(null);
+    job.operation = operation;
+    job.signing = state.signing;
+    if (!state.streaming) {
+        job.bytes = state.bytes;
+        job.ownsBytes = state.ownsBytes;
+    }
+    try {
+        prepareSignature(job, state, input, signature, sigEncoding);
+        if (!state.streaming && state.callback) {
+            queueSignature(job, state.callback);
+            return;
+        }
+    } catch (error) {
+        clearSignatureJob(job);
+        throw error;
+    }
+    return executeSignature(job);
 }
 
 // null selects PKCS#1 v1.5. For PSS, undefined requests automatic salt

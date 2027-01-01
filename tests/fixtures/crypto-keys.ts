@@ -1,5 +1,18 @@
 import { modulesCrypto } from "../../src/lib/sources.generated.js";
 
+// The execution recorder saves both module sources and native images. Neither
+// may be retained when it embeds a private key, even for a failed test.
+export function withoutKeyEvidence<T>(run: () => T): T {
+    const root = process.env.NONA_EXECUTION_EVIDENCE;
+    if (!root) return run();
+    delete process.env.NONA_EXECUTION_EVIDENCE;
+    try {
+        return run();
+    } finally {
+        process.env.NONA_EXECUTION_EVIDENCE = root;
+    }
+}
+
 // Entropy failure tests compile the crypto source as an application module.
 // Only the real built-in can install key checks in util and assert.
 export const isolatedCrypto = modulesCrypto.replace(

@@ -12,6 +12,7 @@ import {
     guardCryptoWords,
     isolatedCrypto,
     vectors,
+    withoutKeyEvidence,
 } from "./fixtures/crypto-keys.js";
 import { encrypted } from "./fixtures/crypto-keys-encrypted.js";
 import { runModulesOnHost } from "./helpers/host.js";
@@ -32,15 +33,17 @@ function run(
     oracleSource?: string,
     files: Record<string, string> = {},
 ) {
-    const result = runModulesOnHost(
-        { "main.mjs": source, ...files },
-        "main.mjs",
-        // As in TLS verification, avoid a collection per field operation.
-        { gcStress: false, oracleSource },
+    const result = withoutKeyEvidence(() =>
+        runModulesOnHost(
+            { "main.mjs": source, ...files },
+            "main.mjs",
+            // As in TLS verification, avoid a collection per field operation.
+            { gcStress: false, oracleSource },
+        ),
     );
     assert.equal(result.native.error, undefined);
-    assert.equal(result.native.status, 0, result.native.stderr);
-    assert.equal(result.oracleStatus, 0, result.oracleStderr);
+    assert.equal(result.native.status, 0, "native signature fixture failed");
+    assert.equal(result.oracleStatus, 0, "Node signature fixture failed");
     assert.equal(result.native.stdout, result.oracle);
 }
 
@@ -55,6 +58,181 @@ const pss = (key, saltLength) => ({key,padding:constants.RSA_PKCS1_PSS_PADDING,s
 
 const ed = createPrivateKey({ key: vectors[3], format: "jwk" });
 const edPublic = createPublicKey(ed);
+
+test("signature callbacks: exact input snapshots, return and microtask ordering", () => {
+    const expected = sign(null, message, { key: ed, context: message });
+    const pkcs8 = ed.export({ format: "der", type: "pkcs8" });
+    const spki = edPublic.export({ format: "der", type: "spki" });
+    run(
+        imports +
+            `
+const expected = Buffer.from('${expected.toString("hex")}','hex');
+function range(bytes, View) {
+    const region = new Uint8Array(bytes.length + 4).fill(99);
+    region.set(bytes,2);
+    return new View(region.buffer,2,bytes.length / (View.BYTES_PER_ELEMENT || 1));
+}
+let calls = 0;
+function submit(signing) {
+    const data = range(message,Uint16Array);
+    const context = range(message,DataView);
+    const key = signing
+        ? range(Buffer.from('${pkcs8.toString("base64")}','base64'),DataView)
+        : range(Buffer.from('${spki.toString("base64")}','base64'),Uint16Array);
+    const options = {key,format:'der',type:signing ? 'pkcs8' : 'spki',context};
+    const signature = range(expected,Uint16Array);
+    function done(error,value) {
+        console.log('callback',++calls,arguments.length,error === null,
+            signing ? Buffer.isBuffer(value) && value.equals(expected) : value === true);
+        if (signing && calls === 1) submit(false);
+    }
+    const result = signing ? sign(null,data,options,done) :
+        verify(undefined,data,options,signature,done);
+    console.log('returned',result === undefined,calls);
+    for (const view of [key,data,context,signature]) new Uint8Array(view.buffer).fill(0);
+    options.key = options.context = null;
+    options.type = 'invalid';
+    queueMicrotask(() => console.log('microtask',calls));
+}
+submit(true);
+`,
+    );
+});
+
+test("signature callbacks: synchronous validation, provider errors and false results match Node", () => {
+    const sig = sign("sha256", message, rsa);
+    run(
+        imports +
+            `
+const key = createPrivateKey(jwk(${JSON.stringify(vectors[0])}));
+const pub = createPublicKey(key);
+const ed = createPrivateKey(jwk(${JSON.stringify(vectors[3])}));
+const ec = createPublicKey(jwk(${JSON.stringify(vectors[1])}));
+const sig = Buffer.from('${sig.toString("hex")}','hex');
+const unexpected = () => console.log('unexpected callback');
+function check(fn) {
+    try { fn(); console.log('no throw'); }
+    catch (e) { console.log('sync',e.name,e.code); }
+}
+for (const [name,k] of [['bad-digest',key],['bad-digest',ed],[false,key],['sha256',{}],
+    ['sha256','invalid PEM'],['sha256',{key,padding:'3'}],['sha256',{key,saltLength:0.5}],
+    [null,{key:ed,context:'bad'}],[null,{key:ed,context:new Uint8Array(256)}],
+    ['sha256',{key,dsaEncoding:'invalid'}]]) {
+    check(() => sign(name,message,k,unexpected));
+    check(() => verify(name,message,k,sig,unexpected));
+}
+check(() => sign(null,message,pub,unexpected));
+check(() => sign(null,message,null,unexpected));
+check(() => sign(null,{},key,unexpected));
+check(() => verify(null,message,pub,{},unexpected));
+check(() => verify(null,message,crypto.createSecretKey(message),sig,unexpected));
+check(() => sign(null,message,key,null));
+check(() => verify(null,message,pub,sig,42));
+// Submit one at a time. Node's worker pool does not order independent jobs.
+const jobs = [
+    cb => sign('sha256',message,{key,padding:3},cb),
+    cb => verify('sha256',message,{key:pub,padding:3},sig,cb),
+    cb => sign('sha256',message,pss(key,500),cb),
+    cb => verify('sha256',message,pss(pub,500),sig,cb),
+    cb => sign('sha256',message,ed,cb),
+    cb => verify('sha256',message,ed,sig,cb),
+    cb => verify('sha256',message,{key:pub,context:message},sig,cb),
+    cb => verify('sha256',message,{key:ec,dsaEncoding:'ieee-p1363'},sig,cb),
+    cb => verify('sha256','modified',pub,sig,cb),
+    cb => sign('sha256',message,key,cb),
+    cb => verify('sha256',message,pub,sig,cb),
+];
+let calls = 0;
+function next() {
+    if (!jobs.length) { console.log('done',calls); return; }
+    const result = jobs.shift()(function(error,value) {
+        console.log(++calls,arguments.length,error === null,error?.name,error?.code,
+            Buffer.isBuffer(value) ? value.equals(sig) : value);
+        next();
+    });
+    console.log('returned',result === undefined);
+    queueMicrotask(() => console.log('microtask',calls));
+}
+next();
+`,
+    );
+});
+
+test("signature callbacks: exceptions from success and error callbacks escape once", () => {
+    run(
+        imports +
+            `
+const key = createPrivateKey(jwk(${JSON.stringify(vectors[3])}));
+let calls = 0;
+process.on('uncaughtException',error => {
+    console.log('caught',error.message,calls);
+    if (calls === 1) verify('sha256',message,key,Buffer.alloc(64),done);
+});
+function done(error) {
+    console.log('callback',++calls,arguments.length);
+    throw new Error(error ? 'failure callback' : 'success callback');
+}
+sign(null,message,key,done);
+`,
+    );
+});
+
+test("signature callbacks: transient keys and snapshots are wiped before delivery", () => {
+    // Inspect the isolated provider at the point of release. Only counters
+    // cross the module boundary, never references to the captured bytes.
+    const source =
+        "function randomBytes() { throw new Error('unexpected entropy'); }\n" +
+        isolatedCrypto.replace(
+            "function clearSignatureJob(",
+            "function wipe(",
+        ) +
+        `
+let releases = 0;
+export function count() { return releases; }
+function clearSignatureJob(job) {
+    const bytes = [job.record.privateKey?.d, job.bytes, job.sig, job.options.context];
+    wipe(job);
+    for (const view of bytes)
+        if (view && !view.every(byte => byte === 0)) throw new Error('uncleared snapshot');
+    releases++;
+}
+`;
+    run(
+        `
+import { count, sign, verify } from './crypto.mjs';
+import { Buffer } from 'node:buffer';
+const data = Buffer.from('data');
+const context = Buffer.from('context');
+const input = {key:${JSON.stringify(vectors[3])},format:'jwk'};
+const options = {...input,context};
+function unexpected() { throw new Error('unexpected callback'); }
+try { sign('unknown','data',input,unexpected); }
+catch (error) { if (error.code !== 'ERR_CRYPTO_INVALID_DIGEST') throw error; }
+if (count() !== 1) throw new Error('digest rejection');
+const schedule = globalThis.setImmediate;
+globalThis.setImmediate = () => { throw new Error('schedule'); };
+try { sign(null,data,options,unexpected); }
+catch (error) { if (error.message !== 'schedule') throw error; }
+finally { globalThis.setImmediate = schedule; }
+if (count() !== 2) throw new Error('scheduler rejection');
+sign('sha256',data,input,error => {
+    if (error?.code !== 'ERR_OSSL_INVALID_DIGEST' || count() !== 3) throw new Error('provider rejection');
+    sign(null,data,options,(error,sig) => {
+        if (error || count() !== 4) throw new Error('sign');
+        verify(null,data,options,sig,(error,valid) => {
+            if (error || !valid || count() !== 5 || data.toString() !== 'data' ||
+                context.toString() !== 'context' || !sig.some(byte => byte !== 0))
+                throw new Error('verify');
+            console.log('complete');
+        });
+    });
+});
+if (count() !== 2) throw new Error('early execution');
+`,
+        "console.log('complete');",
+        { "crypto.mjs": source },
+    );
+});
 
 test("streaming signatures: mixed chunks, imports, encodings and Writable completion", () => {
     const bytes = Buffer.concat([
