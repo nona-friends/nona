@@ -1746,6 +1746,20 @@ test("AOT spread callbacks survive indexed arguments and opaque consumers", asyn
             ["computed mutation"],
         ],
         [
+            `let value;
+             const list = ([value] = [0, false]);
+             function change() { list[1] = true; }
+             function nested() { change(); }
+             if (list[(nested(), 1)]) $262.agent.start("nested mutation");`,
+            ["nested mutation"],
+        ],
+        [
+            `let list, value;
+             [$262] = [...(list = ([value] = [$262])), list[0] = null];
+             $262.agent.start("copied spread");`,
+            ["copied spread"],
+        ],
+        [
             `const xs = [0, true];
              let value;
              if (([value] = [...xs, false])[1]) $262.agent.start("unknown spread");`,
@@ -1762,6 +1776,12 @@ test("AOT spread callbacks survive indexed arguments and opaque consumers", asyn
              [globalThis.Promise] = [() => $262.agent.start("replacement callback")];
              globalThis.Promise();`,
             ["replacement callback"],
+        ],
+        [
+            `globalThis = {};
+             globalThis.Promise = () => $262.agent.start("assigned callback");
+             globalThis.Promise();`,
+            ["assigned callback"],
         ],
         [
             `let i = 0;
@@ -2106,6 +2126,12 @@ test("AOT loop convergence preserves concrete countdowns and possible exits", as
         [`let n = 40; while (n) n = n - 1; ${start}`, ["void 0;"]],
         [
             `for (const i of [0]) [globalThis.Promise] = [[globalThis.Promise]];
+             ${start}`,
+            ["void 0;"],
+        ],
+        [
+            `globalThis.Promise = "";
+             for (const i of [0]) [globalThis.Promise] = [[...globalThis.Promise, 0]];
              ${start}`,
             ["void 0;"],
         ],

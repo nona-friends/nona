@@ -279,9 +279,10 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
         };
         // Anchor identities to the suspended caller. Two otherwise identical
         // exits may differ in whether a pending store still targets globalThis.
+        const suspended = [];
         for (let caller = path.caller; caller; caller = caller.caller) {
             for (const cell of caller.cells.values()) identity(cell);
-            for (const value of caller.saved) key(value);
+            suspended.push(caller.saved.map(key));
         }
         const slots = [
             globalThis,
@@ -293,6 +294,7 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
             value,
             ...saved,
         ].map(key);
+        slots.push(suspended);
         slots.push(
             path.arrayIndexes instanceof Set
                 ? [...path.arrayIndexes].sort()
@@ -804,12 +806,26 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
     const loopHead = (instance) => {
         const seen = new Set();
         const constants = new Map();
+        const initialWidths = new Map();
+        let firstHead = true;
         const widen = (binding, value, forgotten, depth = 0) => {
             // A retained arguments object or rest array can carry the
             // changing folded value around the back edge.
-            if (depth >= loopBudget && contents(value)) {
-                forgotten.add(value);
-                return reference(value);
+            const slot = binding.binding ?? binding;
+            if (contents(value)) {
+                const width = value.items?.length ?? value.fields.size;
+                const widths = initialWidths.get(slot) ?? [];
+                if (firstHead) {
+                    widths[depth] = Math.max(widths[depth] ?? 0, width);
+                    initialWidths.set(slot, widths);
+                }
+                if (
+                    depth >= loopBudget ||
+                    width > Math.max(loopBudget, widths[depth] ?? 0)
+                ) {
+                    forgotten.add(value);
+                    return reference(value);
+                }
             }
             const nested = (item) => widen(binding, item, forgotten, depth + 1);
             if (value?.items)
@@ -821,7 +837,6 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
                 return { ...value, fields };
             }
             if (!value?.folded) return value;
-            const slot = binding.binding ?? binding;
             if (!constants.has(slot)) constants.set(slot, new Set());
             const values = constants.get(slot);
             if (values.size >= loopBudget && !values.has(value.value))
@@ -852,6 +867,7 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
                 seen.add(key);
                 fresh.push(head);
             }
+            firstHead = false;
             return fresh;
         };
     };
@@ -877,18 +893,20 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
         const slot = globalSlot(binding);
         return slot ? path[slot] : load(path, binding);
     };
+    const invalidateSavedReceivers = (path, opaque) => ({
+        ...path,
+        saved: path.saved.map((value) =>
+            reference(value) === opaque ? opaque : value,
+        ),
+        caller: path.caller && invalidateSavedReceivers(path.caller, opaque),
+    });
     const exposeList = (path, binding, input, instance) => {
         path = escape(path, input, instance);
         const opaque = reference(input);
         const stillBound = readInput(path, binding) === input;
         if (stillBound) path = store(path, binding, opaque);
         // A computed property may have saved this receiver before the write.
-        path = {
-            ...path,
-            saved: path.saved.map((value) =>
-                reference(value) === opaque ? opaque : value,
-            ),
-        };
+        path = invalidateSavedReceivers(path, opaque);
         return stillBound ? revisitCallbacks(path, binding) : path;
     };
     const iteratorWrite = (path, slot, key, value) => {
@@ -1056,8 +1074,22 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
             if (node.kind === "SpreadElement") {
                 evaluateInput(node.argument, live);
                 prepareIterable(live);
-            } else evaluateInput(node, live);
-            save(live, (path) => path.value);
+                // Record the values already obtained from the iterator, not
+                // a pending reference to the source array.
+                save(live, (path) => {
+                    const { value } = path;
+                    return value.items
+                        ? sequence(
+                              value.items.map((item, index) =>
+                                  resolveItem(path, item, index),
+                              ),
+                          )
+                        : value;
+                });
+            } else {
+                evaluateInput(node, live);
+                save(live, (path) => path.value);
+            }
         }
         live.paths = live.paths.map(({ saved, ...path }) => {
             const start = saved.length - nodes.length;
@@ -1365,10 +1397,10 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
         const resume = (result, value) =>
             compact({
                 ...result,
-                caller: caller.caller,
-                cells: caller.cells,
-                saved: caller.saved,
-                deferredReads: caller.deferredReads,
+                caller: result.caller.caller,
+                cells: result.caller.cells,
+                saved: result.caller.saved,
+                deferredReads: result.caller.deferredReads,
                 value,
             });
         return {
@@ -2101,7 +2133,7 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
                         live.paths.filter((p) => p.saved.at(-1) !== "root"),
                     );
                 restore(live, (path, receiver) =>
-                    writeQualified(path, name, receiver),
+                    writeQualified(path, name, receiver, live.instance),
                 );
             } else {
                 if (left.kind === "Member") captureMemberWrite(left, live);
