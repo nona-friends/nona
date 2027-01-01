@@ -801,13 +801,17 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
     // results, run the test again with an unknown value so both a further
     // iteration and an exit remain possible. A stable true test stays true.
     const loopBudget = 16;
-    const loopHead = () => {
+    const loopHead = (instance) => {
         const seen = new Set();
         const constants = new Map();
-        const widen = (binding, value) => {
+        const widen = (binding, value, forgotten, depth = 0) => {
             // A retained arguments object or rest array can carry the
             // changing folded value around the back edge.
-            const nested = (item) => widen(binding, item);
+            if (depth >= loopBudget && contents(value)) {
+                forgotten.add(value);
+                return reference(value);
+            }
+            const nested = (item) => widen(binding, item, forgotten, depth + 1);
             if (value?.items)
                 return { ...value, items: value.items.map(nested) };
             if (value?.fields) {
@@ -828,15 +832,21 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
         return (paths) => {
             const fresh = [];
             for (const path of paths) {
-                const head = compact(
+                let head = compact(
                     { ...path, value: undefined },
                     Math.max(loopBudget, bound.functions.length),
                 );
+                const forgotten = new Set();
                 for (const name of tracked)
-                    head[name] = widen(name, head[name]);
-                head.detached = widen("detached", head.detached);
+                    head[name] = widen(name, head[name], forgotten);
+                head.detached = widen("detached", head.detached, forgotten);
                 for (const [binding, value] of head.bindings)
-                    head.bindings.set(binding, widen(binding, value));
+                    head.bindings.set(
+                        binding,
+                        widen(binding, value, forgotten),
+                    );
+                for (const value of forgotten)
+                    head = escape(head, value, instance);
                 const key = pathKey(head);
                 if (seen.has(key)) continue;
                 seen.add(key);
@@ -869,10 +879,17 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
     };
     const exposeList = (path, binding, input, instance) => {
         path = escape(path, input, instance);
-        // Computing the key may already have replaced the binding.
-        if (readInput(path, binding) !== input) return path;
-        const exposed = store(path, binding, reference(input));
-        return revisitCallbacks(exposed, binding);
+        const opaque = reference(input);
+        const stillBound = readInput(path, binding) === input;
+        if (stillBound) path = store(path, binding, opaque);
+        // A computed property may have saved this receiver before the write.
+        path = {
+            ...path,
+            saved: path.saved.map((value) =>
+                reference(value) === opaque ? opaque : value,
+            ),
+        };
+        return stillBound ? revisitCallbacks(path, binding) : path;
     };
     const iteratorWrite = (path, slot, key, value) => {
         if (!slot) return path;
@@ -994,6 +1011,10 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
         });
         evaluate(node.property, live);
         restore(live, (path, input) => {
+            if (!input?.items) {
+                throwing.push(path);
+                return { ...path, value: { kind: "unknown" } };
+            }
             const name =
                 path.value.kind === "Literal" ? String(path.value.value) : null;
             if (name === "length") {
@@ -1012,6 +1033,7 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
                 return { ...path, value: { kind: "unknown" } };
             }
             if (
+                (input.spread >= 0 && Number(name) >= input.spread) ||
                 !Object.hasOwn(input.items, name) ||
                 input.items[name] === unknownSpread
             ) {
@@ -1594,7 +1616,7 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
         evaluate(node, reading);
         live.paths = reading.paths;
     };
-    const writeQualified = (path, name, receiver) => {
+    const writeQualified = (path, name, receiver, instance) => {
         if (receiver === "root")
             return revisitCallbacks(write(path, name, path.value), {
                 kind: "globalProperty",
@@ -1604,8 +1626,10 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
             name === "$262" &&
             reference(receiver) === reference(path.globalThis)
         )
-            path.detached = path.value;
-        return path;
+            return { ...path, detached: path.value };
+        return instance === undefined
+            ? path
+            : escape(path, path.value, instance);
     };
     const captureMemberWrite = (target, live, qualifiedAssignment = false) => {
         if (qualifiedAssignment && qualifiedName(target)) {
@@ -1650,7 +1674,7 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
         restore(live, (path, key) => {
             const [input, slot] = path.saved.slice(-2);
             path.saved = path.saved.slice(0, -2);
-            if (name) return writeQualified(path, name, input);
+            if (name) return writeQualified(path, name, input, live.instance);
             if (!deleting || key?.kind !== "Literal")
                 path = iteratorWrite(
                     path,
@@ -1672,7 +1696,11 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
                 (load(path, binding) !== null || canResumeRead(path, binding));
             mayThrow(
                 live,
-                live.paths.filter((path) => !writable(path)),
+                live.paths.filter(
+                    (path) =>
+                        binding.mutable === false ||
+                        load(path, binding) === null,
+                ),
             );
             live.paths = live.paths.filter(writable);
         } else if (
@@ -1984,7 +2012,7 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
 
             // Only new states at the loop head need another pass. The
             // previous expression result is dead here, unlike saved values.
-            const next = loopHead();
+            const next = loopHead(loop.instance);
             const perIteration =
                 node.kind === "For" && node.init?.declarationKind === "let"
                     ? bound.lexicalScopes.get(node)

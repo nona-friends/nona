@@ -1715,6 +1715,15 @@ test("AOT spread callbacks survive indexed arguments and opaque consumers", asyn
             ["deferred assignment"],
         ],
         [
+            `function* run() {
+                 try { [value] = [1]; }
+                 catch { $262.agent.start("deferred exception"); }
+             }
+             run().next();
+             let value;`,
+            ["deferred exception"],
+        ],
+        [
             `let value;
              const list = ([value] = [0, () => $262.agent.start("remaining slot")]);
              list[1]();
@@ -1731,10 +1740,28 @@ test("AOT spread callbacks survive indexed arguments and opaque consumers", asyn
             ["mutated array"],
         ],
         [
+            `let value;
+             const list = ([value] = [0, false]);
+             if (list[(list[1] = true, 1)]) $262.agent.start("computed mutation");`,
+            ["computed mutation"],
+        ],
+        [
+            `const xs = [0, true];
+             let value;
+             if (([value] = [...xs, false])[1]) $262.agent.start("unknown spread");`,
+            ["unknown spread"],
+        ],
+        [
             `const ordinary = { agent: { start(value) { return value; } } };
              [$262, globalThis.$262] = [$262, ordinary];
              $262.agent.start("let = ;");`,
             [],
+        ],
+        [
+            `globalThis = {};
+             [globalThis.Promise] = [() => $262.agent.start("replacement callback")];
+             globalThis.Promise();`,
+            ["replacement callback"],
         ],
         [
             `let i = 0;
@@ -2077,6 +2104,11 @@ test("AOT loop convergence preserves concrete countdowns and possible exits", as
     await checkAgentSources([
         [`let n = 2; while (n) n = n - 1; ${start}`, ["void 0;"]],
         [`let n = 40; while (n) n = n - 1; ${start}`, ["void 0;"]],
+        [
+            `for (const i of [0]) [globalThis.Promise] = [[globalThis.Promise]];
+             ${start}`,
+            ["void 0;"],
+        ],
         [
             `let fn = () => {};
              while (again) { const previous = fn; fn = () => previous(); }
