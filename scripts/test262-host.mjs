@@ -289,6 +289,7 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
             ...builtins.map((name) => path[name]),
             path.arrayIterator,
             path.stringIterator,
+            path.arrayIndexed,
             detached,
             value,
             ...saved,
@@ -342,9 +343,10 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
         globalName(node.object) === "globalThis"
             ? node.property.value
             : undefined;
-    const iteratorSlots = new Map([
+    const prototypeSlots = new Map([
         ["Array.prototype", "arrayIterator"],
         ["String.prototype", "stringIterator"],
+        ["Object.prototype", "objectPrototype"],
     ]);
     const ownDataMember = (node, path) =>
         node.kind === "Member" && node.property.kind === "Literal"
@@ -368,7 +370,7 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
                     return "Symbol.iterator";
                 if (
                     key === "prototype" &&
-                    (base === "Array" || base === "String")
+                    (base === "Array" || base === "String" || base === "Object")
                 )
                     return base + ".prototype";
             }
@@ -394,7 +396,7 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
     // installed global slots, even if a local happens to be named $262.
     const store = (path, binding, value) => {
         const name = globalSlot(binding);
-        if (name) return write(path, name, value);
+        if (name) return write(path, name, reference(value));
         const key = bindingKey(path, binding);
         const known =
             callable(value) ||
@@ -402,7 +404,7 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
             value?.kind === "object" ||
             value?.kind === "constructed" ||
             builtins.includes(value) ||
-            iteratorSlots.has(value) ||
+            prototypeSlots.has(value) ||
             value === "Symbol.iterator";
         if (!known && !path.bindings.has(key)) return path;
         const bindings = new Map(path.bindings);
@@ -533,7 +535,7 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
                 while (root.kind === "Member") root = root.object;
                 const binding = bound.bindings.get(root);
                 data.paths = data.paths.map((path) => {
-                    if (binding) observe(path, binding);
+                    if (binding) observe(path, binding, undefined, true);
                     // An array leaf stays an object, but its slots may escape.
                     return {
                         ...path,
@@ -786,6 +788,13 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
         };
     };
     const unknownSpread = { kind: "spread" };
+    const arrayHole = { kind: "hole" };
+    const resolveHole = (path, value) =>
+        value !== arrayHole
+            ? value
+            : path.arrayIndexed
+              ? { kind: "unknown" }
+              : undefinedValue;
     const sequence = (items) =>
         aggregate({ items, spread: items.indexOf(unknownSpread) });
     // When the consumer can access untracked properties, keep the same
@@ -798,12 +807,21 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
     const exposeList = (path, binding, input, instance) => {
         path = escape(path, input, instance);
         // Computing the key may already have replaced the binding.
-        return load(path, binding) === input
-            ? store(path, binding, reference(input))
-            : path;
+        if (load(path, binding) !== input) return path;
+        const exposed = store(path, binding, reference(input));
+        return input.fields ? revisitCallbacks(exposed, binding) : exposed;
     };
     const iteratorWrite = (path, slot, key, value) => {
-        if (!slot || key?.kind === "Literal") return path;
+        if (!slot) return path;
+        // Either prototype may supply an inherited value for an array hole.
+        const literal = key?.kind === "Literal";
+        if (
+            slot !== "stringIterator" &&
+            key !== "Symbol.iterator" &&
+            (!literal || /^(0|[1-9]\d*)$/.test(String(key.value)))
+        )
+            path = { ...path, arrayIndexed: true };
+        if (slot === "objectPrototype" || literal) return path;
         // A computed key may alias @@iterator. A definite store of a
         // primitive to that key makes acquisition fail, even for [].
         const invalid = key === "Symbol.iterator" && value?.kind === "Literal";
@@ -832,7 +850,18 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
                 if (string) return { ...path, value: { kind: "unknown" } };
                 return forgetContents(path, live.instance);
             }
-            if (value.items) return path;
+            if (value.items) {
+                if (!value.items.includes(arrayHole)) return path;
+                return {
+                    ...path,
+                    value: {
+                        ...value,
+                        items: value.items.map((item) =>
+                            resolveHole(path, item),
+                        ),
+                    },
+                };
+            }
             const items = Array.from(value.value, (value) => ({
                 kind: "Literal",
                 value,
@@ -875,7 +904,7 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
         return input;
     };
     const resolveItem = (path, value) => {
-        if (value?.kind !== "mapped") return value;
+        if (value?.kind !== "mapped") return resolveHole(path, value);
         observe(path, value.cell.binding, value.cell);
         return path.bindings.get(value.cell) ?? { kind: "unknown" };
     };
@@ -923,7 +952,7 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
     const evaluateList = (nodes, live) => {
         for (const node of nodes) {
             if (!node) {
-                save(live, () => undefinedValue);
+                save(live, () => arrayHole);
                 continue;
             }
             if (node.kind === "SpreadElement") {
@@ -1232,19 +1261,21 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
     // changes. Remember which bindings the callback actually read, including
     // reads stopped by the TDZ. A retry is still the same potential call.
     let observing;
-    const observe = (path, binding, cell) => {
+    const observe = (path, binding, cell, mutableContents = false) => {
         if (!observing) return;
         const key = cell ?? bindingKey(path, binding);
         if (
             observing.bindings.has(key) &&
-            (binding.mutable !== false || observing.bindings.get(key) === null)
+            (mutableContents ||
+                binding.mutable !== false ||
+                observing.bindings.get(key) === null)
         )
             observing.reads.add(key);
     };
     const escape = (path, fn, instance) => {
         // Unknown code with access to a prototype can replace its iterator.
-        if (iteratorSlots.has(fn))
-            return { ...path, [iteratorSlots.get(fn)]: "unknown" };
+        if (prototypeSlots.has(fn))
+            return iteratorWrite(path, prototypeSlots.get(fn));
         for (const item of contents(fn) ?? [])
             path = escape(path, resolveItem(path, item), instance);
         if (!callable(fn)) return path;
@@ -1650,7 +1681,10 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
             const classBinding = bound.lexicalScopes.get(node)?.[0];
             if (classBinding && node.id && node.id.name !== "*default*")
                 live.paths = live.paths.map((path) =>
-                    store(path, classBinding, { kind: "object" }),
+                    revisitCallbacks(
+                        store(path, classBinding, { kind: "object" }),
+                        classBinding,
+                    ),
                 );
             for (const method of node.methods) visit(method.value, live);
             visit(node.constructorMethod, live);
@@ -1837,17 +1871,17 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
                     return path;
                 });
             } else {
-                const computed =
-                    left.kind === "Member" && left.property.kind !== "Literal";
                 if (left.kind === "Member") {
                     visit(left.object, live);
-                    if (computed)
-                        save(live, (path) =>
-                            iteratorSlots.get(read(left.object, path)),
-                        );
+                    save(live, (path) =>
+                        prototypeSlots.get(read(left.object, path)),
+                    );
                     visit(left.property, live);
-                    if (computed)
-                        save(live, (path) => read(left.property, path));
+                    save(live, (path) =>
+                        left.property.kind === "Literal"
+                            ? left.property
+                            : read(left.property, path),
+                    );
                 } else if (left.kind !== "Identifier") visit(left, live);
                 if (left.kind === "Identifier") evaluate(right, live);
                 else visitEscaping(right, live);
@@ -1872,7 +1906,7 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
                     writeBinding(left, live);
                 } else {
                     mayThrow(live);
-                    if (computed)
+                    if (left.kind === "Member")
                         restore(live, (path, key) => {
                             const slot = path.saved.at(-1);
                             path.saved = path.saved.slice(0, -1);
@@ -1925,12 +1959,17 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
             const target = node.argument ?? node.left;
             if (node.kind !== "Unary" && target.kind === "Identifier")
                 writeBinding(target, live, false);
-            if (target.kind === "Member" && target.property.kind !== "Literal")
+            if (
+                target.kind === "Member" &&
+                (node.kind !== "Unary" || target.property.kind !== "Literal")
+            )
                 live.paths = live.paths.map((path) =>
                     iteratorWrite(
                         path,
-                        iteratorSlots.get(read(target.object, path)),
-                        read(target.property, path),
+                        prototypeSlots.get(read(target.object, path)),
+                        target.property.kind === "Literal"
+                            ? target.property
+                            : read(target.property, path),
                     ),
                 );
         }

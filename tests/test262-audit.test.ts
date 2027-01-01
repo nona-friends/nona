@@ -1598,6 +1598,36 @@ test("AOT spread callbacks survive indexed arguments and opaque consumers", asyn
              try { run().next(); } catch { $262.agent.start("helper TDZ"); }`,
             ["helper TDZ"],
         ],
+        [
+            `var globalThis = { $262: null };
+             globalThis.$262 = $262;
+             globalThis.$262.agent.start("qualified write");`,
+            ["qualified write"],
+        ],
+        [
+            `const state = { ready: false };
+             Promise.resolve().then(() => {
+                 if (state.ready) $262.agent.start("updated field");
+             });
+             state.ready = true;`,
+            ["updated field"],
+        ],
+        [
+            `class C {
+                 [Promise.resolve().then(() => {
+                     if (!C) return;
+                     $262.agent.start("initialized class");
+                 })]() {}
+             }`,
+            ["initialized class"],
+        ],
+        [
+            `Array.prototype[0] = true;
+             const [ready] = [,];
+             delete Array.prototype[0];
+             if (ready) $262.agent.start("inherited slot");`,
+            ["inherited slot"],
+        ],
     ]);
 });
 
