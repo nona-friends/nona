@@ -1573,6 +1573,15 @@ test("AOT spread callbacks survive indexed arguments and opaque consumers", asyn
              catch { $262.agent.start("caught"); }`,
             ["caught"],
         ],
+        [
+            `const [first, second = !first] = [1];
+             class C { static { !C; $262.agent.start("static block"); } }
+             function* run() { if (!ready) return; $262.agent.start("resumed"); }
+             const iterator = run();
+             const ready = true;
+             iterator.next();`,
+            ["static block", "resumed"],
+        ],
     ]);
 });
 
@@ -1729,6 +1738,16 @@ test("AOT callable constructor results retain their invocation and activation", 
              new C()(new C());
              $262.agent.start("after");`,
             ["after"],
+        ],
+        [
+            `const config = { timeouts: { small: [] } };
+             function run(again) {
+                 if (again)
+                     run.apply(...[() => $262.agent.start("valid list"), config.timeouts.small]);
+                 else this();
+             }
+             run(true);`,
+            ["valid list"],
         ],
         [
             `function F() { try { return this; } finally { throw 0; } }

@@ -127,6 +127,8 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
     };
     const hasTDZ = (binding) =>
         binding?.lexical || binding?.kind === "parameter";
+    // Some visitors traverse syntax without modeling every initialization.
+    const partialInitializers = new Set();
     // Each activation gets fresh cells for the same binder slots.
     // Closures share cell identities, while each path owns its cell values.
     // Global properties have a fresh binder record per use of the same name.
@@ -269,7 +271,12 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
                     [...slot.captures.values()].map(cellKey),
                 ];
             if (slot.kind === "Literal")
-                return ["literal", typeof slot.value, String(slot.value)];
+                return [
+                    "literal",
+                    typeof slot.value,
+                    String(slot.value),
+                    !!slot.estimated,
+                ];
             return slot.kind + identity(slot);
         };
         // Anchor identities to the suspended caller. Two otherwise identical
@@ -415,6 +422,14 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
     };
     const found = new Map();
     const timeouts = { yield: 100, small: 200, long: 1000, huge: 10000 }; // harness/atomicsHelper.js
+    const timeoutEstimate = (node) =>
+        node.kind === "Member" &&
+        !node.computed &&
+        node.object?.kind === "Member" &&
+        node.object.property?.value === "timeouts" &&
+        Object.hasOwn(timeouts, node.property?.value)
+            ? timeouts[node.property.value]
+            : undefined;
     const constant = (node, path) => {
         if (!node) return undefined;
         if (node.kind === "Identifier") {
@@ -422,14 +437,8 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
             if (value?.kind === "Literal") return constant(value, path);
             return undefined;
         }
-        if (
-            node.kind === "Member" &&
-            !node.computed &&
-            node.object?.kind === "Member" &&
-            node.object.property?.value === "timeouts" &&
-            Object.hasOwn(timeouts, node.property?.value)
-        )
-            return timeouts[node.property.value];
+        const estimate = timeoutEstimate(node);
+        if (estimate !== undefined) return estimate;
         if (node.kind === "Literal" && typeof node.value === "number")
             return node.value;
         if (node.kind === "Template") {
@@ -484,6 +493,7 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
                     value,
                     span: node.span,
                     folded: true,
+                    estimated: timeoutEstimate(node) !== undefined,
                 };
         }
         return read(node, path) ?? { kind: "unknown" };
@@ -527,7 +537,12 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
             const binding = bound.bindings.get(node);
             if (hasTDZ(binding))
                 live.paths = live.paths.filter(
-                    (path) => load(path, binding) !== null,
+                    (path) =>
+                        load(path, binding) !== null ||
+                        (live.allowUncertainRead &&
+                            ((path.deferredExecution &&
+                                binding.owner !== live.functionOwner) ||
+                                partialInitializers.has(binding))),
                 );
         }
         if (
@@ -1065,6 +1080,7 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
                 caller,
                 cells: captures,
                 callbacks: deferred ? undefined : caller.callbacks,
+                deferredExecution: deferred || caller.deferredExecution,
                 // All actuals are roots, including those not yet bound. A
                 // nested call in a default can compact the current path.
                 saved: args.items,
@@ -1095,6 +1111,7 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
             topLevelThis: !receiver,
             instance,
             construct,
+            functionOwner: fn.index,
         });
         for (const [i, parameter] of node.parameters.entries())
             bindParameter(
@@ -1147,6 +1164,7 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
                 caller: caller.caller,
                 cells: caller.cells,
                 saved: caller.saved,
+                deferredExecution: caller.deferredExecution,
                 value,
             });
         return {
@@ -1286,7 +1304,9 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
                 let supplied = forwarding === "call" ? restFrom(args, 1) : args;
                 if (forwarding === "apply") {
                     const array = itemAt(args, 1);
-                    if (array.kind === "Literal" && array.value != null) {
+                    const primitive =
+                        array.kind === "Literal" && !array.estimated;
+                    if (primitive && array.value != null) {
                         throwing.push(path);
                         return [];
                     }
@@ -1310,7 +1330,7 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
                         path = current
                             ? escape(path, supplied, instance)
                             : escapeSuffix(path, supplied, instance);
-                    } else if (array.kind === "Literal") {
+                    } else if (primitive) {
                         supplied = sequence([]);
                     } else {
                         // Reading an opaque array-like argument may throw.
@@ -1502,9 +1522,10 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
                 indexedInput(node.argument, path),
             );
             if (indexed.paths.length) readIndex(node.argument, indexed);
+            other.allowUncertainRead = true;
             evaluate(node.argument, other);
             live.paths = indexed.paths.map((path) => {
-                const value = truthy(path);
+                const value = path.value.estimated ? undefined : truthy(path);
                 return {
                     ...path,
                     value:
@@ -1570,6 +1591,8 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
                     (path) => validNull(path) || path.value.kind !== "Literal",
                 );
             }
+            for (const binding of bound.lexicalScopes.get(node) ?? [])
+                partialInitializers.add(binding);
             visit(node.methods, live);
             visit(node.constructorMethod, live);
             visit(node.instanceInitializer, live);
@@ -1708,7 +1731,11 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
                         { kind: "Literal", value: undefined, span: id.span },
                         live,
                     );
-                if (id.kind !== "Identifier") visit(id, live);
+                if (id.kind !== "Identifier") {
+                    for (const name of boundNames(id))
+                        partialInitializers.add(bound.bindings.get(name));
+                    visit(id, live);
+                }
                 writeBinding(id, live);
             }
             return;
