@@ -464,12 +464,7 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
         const name = globalSlot(binding);
         if (name) return write(path, name, value);
         const key = bindingKey(path, binding);
-        if (
-            observing?.prefixReads &&
-            !path.asyncInvocation?.suspended &&
-            observing.bindings.has(key)
-        )
-            observing.prefixReads.add(key);
+        observePrefixWrite(path, key);
         const known =
             callable(value) ||
             value?.kind === "Literal" ||
@@ -499,6 +494,8 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
         }
     };
     const found = new Map();
+    let recordInvocation;
+    let inspectingYieldEffects = false;
     const timeouts = { yield: 100, small: 200, long: 1000, huge: 10000 }; // harness/atomicsHelper.js
     const timeoutEstimate = (node, path) =>
         node.kind === "Member" &&
@@ -849,6 +846,7 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
     // results, run the test again with an unknown value so both a further
     // iteration and an exit remain possible. A stable true test stays true.
     const loopBudget = 16;
+    const maxYieldEffectStringLength = 4096;
     const loopHead = (instance) => {
         const seen = new Set();
         const constants = new Map();
@@ -883,6 +881,12 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
                 return { ...value, fields };
             }
             if (!value?.folded) return value;
+            if (
+                inspectingYieldEffects &&
+                typeof value.value === "string" &&
+                value.value.length > maxYieldEffectStringLength
+            )
+                return { kind: "unknown" };
             if (!constants.has(slot)) constants.set(slot, new Set());
             const values = constants.get(slot);
             if (values.size >= loopBudget && !values.has(value.value))
@@ -1003,6 +1007,7 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
         if (mapped?.kind === "mapped") {
             const bindings = new Map(path.bindings);
             bindings.set(mapped.cell, edit.value);
+            observePrefixWrite(path, mapped.cell);
             return revisitCallbacks(
                 { ...path, bindings },
                 undefined,
@@ -1026,7 +1031,10 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
         for (const [cell, value] of path.bindings) {
             const replacement = invalidateShape(value, opaque, edit);
             next.bindings.set(cell, replacement);
-            if (replacement !== value) changed.add(cell);
+            if (replacement !== value) {
+                changed.add(cell);
+                observePrefixWrite(path, cell);
+            }
         }
         path = next;
         for (const key of changed)
@@ -1588,6 +1596,10 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
     // changes. Remember which bindings the callback actually read, including
     // reads stopped by the TDZ. A retry is still the same potential call.
     let observing;
+    const observePrefixWrite = (path, cell) => {
+        if (!path.asyncInvocation?.suspended && observing?.bindings.has(cell))
+            observing.prefixReads?.add(cell);
+    };
     const observe = (path, binding, cell, mutableContents = false) => {
         if (!observing) return;
         const slot = globalSlot(binding);
@@ -1765,15 +1777,21 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
         };
         let results = ends(completion);
         inspect(path, results);
-        while (results.length && affected.size < captured.length) {
-            const current = next(results);
-            results = current.flatMap((state) => {
-                const after = ends(
-                    visitFunction(fn, state, invocationId(fn, instance)),
-                );
-                inspect(state, after);
-                return after;
-            });
+        const outer = inspectingYieldEffects;
+        inspectingYieldEffects = true;
+        try {
+            while (results.length && affected.size < captured.length) {
+                const current = next(results);
+                results = current.flatMap((state) => {
+                    const after = ends(
+                        visitFunction(fn, state, invocationId(fn, instance)),
+                    );
+                    inspect(state, after);
+                    return after;
+                });
+            }
+        } finally {
+            inspectingYieldEffects = outer;
         }
         return affected;
     };
@@ -1794,9 +1812,13 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
             return path;
         }
         const outer = observing;
+        const outerRecord = recordInvocation;
         const reads = new Set();
         const prefixReads = prefix ? new Set() : undefined;
+        const workers = prefix ? [] : undefined;
         observing = { bindings: path.bindings, reads, prefixReads };
+        if (workers)
+            recordInvocation = (site, source) => workers.push([site, source]);
         const invocation = invocationId(fn, instance, args);
         const input = prefix
             ? {
@@ -1813,7 +1835,11 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
             args,
         );
         observing = outer;
+        recordInvocation = outerRecord;
         inspect?.(fn, completion);
+        if (outer?.prefixReads && !path.asyncInvocation?.suspended)
+            for (const cell of prefixReads ?? [])
+                if (outer.bindings.has(cell)) outer.prefixReads.add(cell);
         if (outer)
             for (const read of reads)
                 if (typeof read === "string" || outer.bindings.has(read)) {
@@ -1831,6 +1857,11 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
                 ),
             };
         const id = invocationId(fn, instance, args, prefix);
+        // Keep the evaluation identity bounded. Distinguish worker slots
+        // using the prefix needed by this pending invocation.
+        if (workers)
+            for (const [site, source] of workers)
+                retainSource([id, site], source);
         if (!reads.size && (!retry || !path.callbacks?.has(id))) return path;
         const callbacks = new Map(path.callbacks);
         if (reads.size)
@@ -1892,15 +1923,21 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
             escape(path, path.value, live.instance),
         );
     };
+    const retainSource = (instance, source) => {
+        if (recordInvocation) recordInvocation(instance, source);
+        else found.set(JSON.stringify([instance, source]), source);
+    };
     const recordSource = (instance, argument) => {
+        // Replaying a yielded callback discovers writes only. Its caller
+        // may invoke it once, so additional sources may be unreachable.
+        if (inspectingYieldEffects) return;
         if (
             argument?.kind === "Literal" &&
             typeof argument.value === "string"
         ) {
             // A loop back edge or deferred callback may revisit this call.
             // Distinct invocations and distinct possible sources both count.
-            const key = JSON.stringify([instance, argument.value]);
-            found.set(key, argument.value);
+            retainSource(instance, argument.value);
         } else if (requireComplete) {
             const error = new Error(
                 "Agent source is not a statically extractable string",

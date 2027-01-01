@@ -2443,6 +2443,93 @@ test("AOT spread callbacks survive indexed arguments and opaque consumers", asyn
     ]);
 });
 
+test("AOT extraction retains prefix writes and separate pending worker slots", async () => {
+    await checkAgentSources([
+        [
+            `const box = { ready: false };
+             let go = false;
+             async function later() {
+                 box.ready = true;
+                 await 0;
+                 if (go && box.ready) $262.agent.start("0");
+             }
+             later?.();
+             go = true;`,
+            ["0"],
+        ],
+        [
+            `const source = "0";
+             let ready = false;
+             async function send() { $262.agent.start(source); }
+             async function later() {
+                 send?.();
+                 await 0;
+                 if (ready) $262.agent.start("1");
+             }
+             later?.();
+             ready = true;`,
+            ["0", "1"],
+        ],
+        [
+            `let n = 2, ready = false;
+             async function later() {
+                 if (n) {
+                     await 0;
+                     if (ready) $262.agent.start("0");
+                 }
+             }
+             while (n) {
+                 later?.();
+                 n = n - 1;
+             }
+             ready = true;`,
+            ["0", "0"],
+        ],
+    ]);
+});
+
+test("AOT extraction bounds yielded effect analysis without adding workers", async () => {
+    await checkAgentSources([
+        [
+            `var source = "0";
+             function* run() {
+                 const box = { enabled: true };
+                 yield () => {
+                     if (box.enabled) $262.agent.start(source);
+                     source = "(";
+                 };
+             }
+             run().next().value();`,
+            ["0"],
+        ],
+    ]);
+    const source = `function* run() {
+        const box = { enabled: true };
+        let s = "a";
+        yield () => { if (box.enabled) s = s + s + s + s; };
+        $262.agent.start("0");
+    }
+    const it = run();
+    it.next().value();
+    it.next();`;
+    const url = pathToFileURL(resolve("scripts/test262-host.mjs")).href;
+    const child = spawnSync(
+        process.execPath,
+        [
+            "--input-type=module",
+            "--eval",
+            "const { agentSources } = await import(process.argv[1]);" +
+                "console.log(JSON.stringify(agentSources(process.argv[2], true)));",
+            url,
+            source,
+        ],
+        { encoding: "utf8", timeout: 5000, windowsHide: true },
+    );
+    assert.ifError(child.error);
+    assert.equal(child.status, 0, child.stderr);
+    assert.deepEqual(JSON.parse(child.stdout), ["0"]);
+});
+
 test("AOT iterator acquisition precedes later arguments and parameter binding", async () => {
     const launch = "function launch() { $262.agent.start(ARG); }";
     const disable = "Array.prototype[Symbol.iterator] = null;";
