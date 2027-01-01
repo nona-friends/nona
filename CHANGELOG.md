@@ -10,6 +10,10 @@
   Add a [three-mode comparison](bench/README.md#json-literal-templates-737)
   ([#737](https://github.com/nona-friends/nona/issues/737)).
 
+- Verify that POSIX benchmark descendants with detached stdio stop within a
+  bounded cleanup window after the execution deadline
+  ([#850](https://github.com/nona-friends/nona/issues/850)).
+
 - Add `node:crypto` key management on all eight native targets
   ([#864](https://github.com/nona-friends/nona/issues/864)). Import or generate
   secret `KeyObject`s for HMAC and HKDF, and generate, compare and exchange
