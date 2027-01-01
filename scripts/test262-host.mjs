@@ -544,6 +544,13 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
     const logical = (node) =>
         node.kind === "Binary" && ["&&", "||", "??"].includes(node.operator);
     const negation = (node) => node.kind === "Unary" && node.operator === "!";
+    const patternAssignment = (node) =>
+        node.kind === "Assignment" &&
+        node.operator === "=" &&
+        (node.left.kind === "ArrayPattern" ||
+            node.left.kind === "ObjectPattern");
+    const canResumeRead = (path, binding) =>
+        path.deferredReads?.has(bindingKey(path, binding));
     const indexedInput = (node, path) =>
         node.kind === "Member" &&
         node.object.kind === "Identifier" &&
@@ -575,6 +582,30 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
             return evaluate(node.right, live);
         }
         if (visitOwnData(node, live, evaluate)) return;
+        if (node.kind === "Member" && patternAssignment(node.object)) {
+            evaluate(node.object, live);
+            const [indexed, other] = split(live, (path) => !!path.value?.items);
+            if (indexed.paths.length) readIndex(node, indexed, true);
+            if (other.paths.length) {
+                save(other, (path) => path.value);
+                evaluate(node.property, other);
+                restore(other, (path, input) => {
+                    const value =
+                        path.value?.kind === "Literal"
+                            ? input?.fields?.get(String(path.value.value))
+                            : undefined;
+                    if (value) return { ...path, value: reference(value) };
+                    return {
+                        ...escape(path, input, live.instance),
+                        value: { kind: "unknown" },
+                    };
+                });
+                mayThrow(other);
+            }
+            live.paths = indexed.paths;
+            merge(live, other.paths);
+            return;
+        }
         if (node.kind === "Member" && node.object.kind === "Identifier") {
             const [indexed, other] = split(live, (path) =>
                 indexedInput(node, path),
@@ -599,7 +630,7 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
                     (path) =>
                         load(path, binding) !== null ||
                         (live.allowUncertainRead &&
-                            path.deferredReads?.has(bindingKey(path, binding))),
+                            canResumeRead(path, binding)),
                 );
         }
         if (
@@ -841,7 +872,7 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
         // Computing the key may already have replaced the binding.
         if (readInput(path, binding) !== input) return path;
         const exposed = store(path, binding, reference(input));
-        return input.fields ? revisitCallbacks(exposed, binding) : exposed;
+        return revisitCallbacks(exposed, binding);
     };
     const iteratorWrite = (path, slot, key, value) => {
         if (!slot) return path;
@@ -951,11 +982,14 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
     // The arguments object and a rest array start private to their binding.
     // Read own slots at the point of use, so calls retain their arguments,
     // order and multiplicity. A general use of the binding loses this view.
-    const readIndex = (node, live) => {
+    const readIndex = (node, live, evaluatedReceiver = false) => {
         const throwing = [];
-        const binding = bound.bindings.get(node.object);
+        const binding = evaluatedReceiver
+            ? undefined
+            : bound.bindings.get(node.object);
         save(live, (path) => {
-            observe(path, binding);
+            if (!binding) return path.value;
+            observe(path, binding, undefined, true);
             return readInput(path, binding);
         });
         evaluate(node.property, live);
@@ -972,7 +1006,9 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
             // An untracked method receives the entire list as its receiver.
             if (name === null || !/^(0|[1-9]\d*)$/.test(name)) {
                 throwing.push(path);
-                path = exposeList(path, binding, input, live.instance);
+                path = binding
+                    ? exposeList(path, binding, input, live.instance)
+                    : escape(path, input, live.instance);
                 return { ...path, value: { kind: "unknown" } };
             }
             if (
@@ -1064,7 +1100,7 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
         const incoming = body.paths[0].saved.length;
         if (member) {
             save(body, select);
-            captureMemberWrite(parameter, body);
+            captureMemberWrite(parameter, body, true);
         }
         body.paths = body.paths.map((path) => ({
             ...path,
@@ -1081,9 +1117,10 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
             merge(body, fallback.paths);
         }
         if (member) {
-            body.paths = body.paths.map((path) =>
-                escape(path, path.value, body.instance),
-            );
+            if (!qualifiedName(parameter))
+                body.paths = body.paths.map((path) =>
+                    escape(path, path.value, body.instance),
+                );
             mayThrow(body);
             commitMemberWrite(parameter, body, true);
             restore(body, (path) => path);
@@ -1557,7 +1594,26 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
         evaluate(node, reading);
         live.paths = reading.paths;
     };
-    const captureMemberWrite = (target, live) => {
+    const writeQualified = (path, name, receiver) => {
+        if (receiver === "root")
+            return revisitCallbacks(write(path, name, path.value), {
+                kind: "globalProperty",
+                name,
+            });
+        if (
+            name === "$262" &&
+            reference(receiver) === reference(path.globalThis)
+        )
+            path.detached = path.value;
+        return path;
+    };
+    const captureMemberWrite = (target, live, qualifiedAssignment = false) => {
+        if (qualifiedAssignment && qualifiedName(target)) {
+            save(live, (path) => path.globalThis);
+            save(live, () => undefined);
+            save(live, () => target.property);
+            return;
+        }
         // A known data receiver remains intact until the write. Its computed
         // key, the right side and a pattern default can still read old slots.
         const [borrowed, other] = split(
@@ -1590,9 +1646,11 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
         deleting = false,
     ) => {
         const { binding } = dataOwner(target.object);
+        const name = assigned ? qualifiedName(target) : undefined;
         restore(live, (path, key) => {
             const [input, slot] = path.saved.slice(-2);
             path.saved = path.saved.slice(0, -2);
+            if (name) return writeQualified(path, name, input);
             if (!deleting || key?.kind !== "Literal")
                 path = iteratorWrite(
                     path,
@@ -1610,7 +1668,8 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
         if (bound.withChains.has(target)) mayThrow(live);
         else if (hasTDZ(binding)) {
             const writable = (path) =>
-                binding.mutable !== false && load(path, binding) !== null;
+                binding.mutable !== false &&
+                (load(path, binding) !== null || canResumeRead(path, binding));
             mayThrow(
                 live,
                 live.paths.filter((path) => !writable(path)),
@@ -1636,6 +1695,8 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
             return;
         }
         if (!node || typeof node !== "object") return;
+        if (node.kind === "Member" && patternAssignment(node.object))
+            return evaluate(node, live);
         if (visitOwnData(node, live, visit)) return;
         if (qualifiedName(node)) {
             mayThrow(live);
@@ -1994,14 +2055,11 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
         if (node.kind === "Assignment" && node.operator === "=") {
             const { left, right } = node;
             const name = qualifiedName(left);
-            if (left.kind === "ArrayPattern" || left.kind === "ObjectPattern") {
+            if (patternAssignment(node)) {
                 evaluateInput(right, live);
                 save(live, (path) => path.value);
                 bindAssignedPattern(left, live, (path) => path.saved.at(-1));
-                restore(live, (path, value) => ({
-                    ...path,
-                    value: reference(value),
-                }));
+                restore(live, (path, value) => ({ ...path, value }));
             } else if (name) {
                 // Each nested assignment keeps its own receiver, even if
                 // evaluating the RHS changes globalThis or forks a path.
@@ -2014,19 +2072,9 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
                         live,
                         live.paths.filter((p) => p.saved.at(-1) !== "root"),
                     );
-                restore(live, (path, receiver) => {
-                    if (receiver === "root")
-                        return revisitCallbacks(write(path, name, path.value), {
-                            kind: "globalProperty",
-                            name,
-                        });
-                    if (
-                        name === "$262" &&
-                        reference(receiver) === reference(path.globalThis)
-                    )
-                        path.detached = path.value;
-                    return path;
-                });
+                restore(live, (path, receiver) =>
+                    writeQualified(path, name, receiver),
+                );
             } else {
                 if (left.kind === "Member") captureMemberWrite(left, live);
                 else if (left.kind !== "Identifier") visit(left, live);

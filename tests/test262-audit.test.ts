@@ -1705,6 +1705,38 @@ test("AOT spread callbacks survive indexed arguments and opaque consumers", asyn
             ["old member", "nested default"],
         ],
         [
+            `function* run() {
+                 [value] = [1];
+                 $262.agent.start("deferred assignment");
+             }
+             const iterator = run();
+             let value;
+             iterator.next();`,
+            ["deferred assignment"],
+        ],
+        [
+            `let value;
+             const list = ([value] = [0, () => $262.agent.start("remaining slot")]);
+             list[1]();
+             ([value] = [0, source => $262.agent.start(source)])[1]("direct result");`,
+            ["remaining slot", "direct result"],
+        ],
+        [
+            `let value;
+             const list = ([value] = [0, false]);
+             Promise.resolve().then(() => {
+                 if (list[1]) $262.agent.start("mutated array");
+             });
+             list[1] = true;`,
+            ["mutated array"],
+        ],
+        [
+            `const ordinary = { agent: { start(value) { return value; } } };
+             [$262, globalThis.$262] = [$262, ordinary];
+             $262.agent.start("let = ;");`,
+            [],
+        ],
+        [
             `let i = 0;
              Array.prototype[i] ??= (i = 1);
              const [ready] = [,];
