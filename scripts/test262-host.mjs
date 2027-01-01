@@ -1605,6 +1605,7 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
         instance,
         mayChangePrototype = true,
         ancestors,
+        inspect,
     ) => {
         // Unknown code with access to a prototype can replace its iterator.
         if (prototypeSlots.has(fn))
@@ -1624,10 +1625,19 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
                     instance,
                     mayChangePrototype,
                     ancestors,
+                    inspect,
                 );
             ancestors.delete(fn);
         }
-        return observeInvocation(path, fn, instance);
+        return observeInvocation(
+            path,
+            fn,
+            instance,
+            undefined,
+            undefined,
+            false,
+            inspect,
+        );
     };
     const asyncSlots = [
         ...tracked,
@@ -1636,25 +1646,50 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
         "stringIterator",
         "arrayIndexes",
     ];
+    const asyncGlobals = new WeakMap();
+    const referencedGlobals = (node) => {
+        if (!asyncGlobals.has(node)) {
+            const bindings = new Set();
+            const visit = (part) => {
+                if (!part || typeof part !== "object") return;
+                const binding = bound.bindings.get(part);
+                if (
+                    binding?.kind === "global" ||
+                    binding?.kind === "globalProperty"
+                )
+                    bindings.add(binding);
+                for (const [name, child] of Object.entries(part))
+                    if (name !== "span") visit(child);
+            };
+            visit(node);
+            asyncGlobals.set(node, bindings);
+        }
+        return asyncGlobals.get(node);
+    };
     const captureAsyncPrefix = (path, fn, args) => {
-        const bindings = new Map(
-            [...path.bindings].filter(([cell]) => !cell.binding),
-        );
+        const bindings = new Map();
         const visited = new Set();
         const retain = (value) => {
             if (!value || visited.has(value)) return;
             visited.add(value);
-            if (callable(value))
-                for (const cell of value.captures.values()) {
+            if (callable(value)) {
+                const cells = [
+                    ...value.captures.values(),
+                    ...[...referencedGlobals(value.node)].map((binding) =>
+                        bindingKey(path, binding),
+                    ),
+                ];
+                for (const cell of cells) {
+                    if (!path.bindings.has(cell)) continue;
                     const captured = path.bindings.get(cell);
                     bindings.set(cell, captured);
                     retain(captured);
                 }
+            }
             for (const item of contents(value) ?? []) retain(item);
         };
         retain(fn);
         retain(args);
-        for (const value of bindings.values()) retain(value);
         for (const name of asyncSlots) retain(path[name]);
         return {
             bindings,
@@ -1694,25 +1729,6 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
                 return true;
         return false;
     };
-    const invalidateYieldedCaptures = (path, value, instance, visited) => {
-        if (!value || visited.has(value)) return path;
-        visited.add(value);
-        if (callable(value))
-            for (const cell of value.captures.values())
-                path = invalidateMutation(
-                    path,
-                    reference(path.bindings.get(cell)),
-                    instance,
-                );
-        for (const child of contents(value) ?? [])
-            path = invalidateYieldedCaptures(
-                path,
-                resolveItem(path, child),
-                instance,
-                visited,
-            );
-        return path;
-    };
     const observeInvocation = (
         path,
         fn,
@@ -1720,14 +1736,19 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
         args,
         prefix,
         retry = false,
+        inspect,
     ) => {
         // A recursive retry cannot collect fresh reads. Keep its existing
         // callback registration until the next independent notification.
-        if (!callable(fn) || active.has(fn.node)) return path;
+        if (!callable(fn)) return path;
+        if (active.has(fn.node)) {
+            inspect?.(fn);
+            return path;
+        }
         const outer = observing;
         const reads = new Set();
         observing = { bindings: path.bindings, reads, afterAwait: !!prefix };
-        const id = invocationId(fn, instance, args);
+        const id = invocationId(fn, instance, args, prefix);
         const input = prefix
             ? {
                   ...path,
@@ -1736,8 +1757,14 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
                   asyncInvocation: { prefix, latest: path },
               }
             : resumeAsync(path);
-        visitFunction(fn, { ...input, callbacks: undefined }, id, args);
+        const completion = visitFunction(
+            fn,
+            { ...input, callbacks: undefined },
+            id,
+            args,
+        );
         observing = outer;
+        inspect?.(fn, completion);
         if (outer)
             for (const read of reads)
                 if (typeof read === "string" || outer.bindings.has(read))
@@ -1749,7 +1776,7 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
         else callbacks.delete(id);
         return { ...path, callbacks };
     };
-    const invocationId = (fn, instance, args) => {
+    const invocationId = (fn, instance, args, prefix) => {
         const id = instance + "@" + fn.origin + ":" + fn.node.span.start;
         if (!args) return id;
         return (
@@ -1758,7 +1785,8 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
             pathKey({
                 cells: new Map(),
                 saved: [],
-                bindings: new Map(),
+                ...prefix?.slots,
+                bindings: prefix?.bindings ?? new Map(),
                 value: args,
             })
         );
@@ -2645,13 +2673,41 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
                               )
                             : undefined;
                     for (const item of delegateItems ?? [value]) {
-                        path = escape(path, item, live.instance);
-                        path = invalidateYieldedCaptures(
+                        const affected = new Set();
+                        const inspect = (fn, completion) => {
+                            for (const cell of fn.captures.values()) {
+                                const before = path.bindings.get(cell);
+                                if (
+                                    contents(before) &&
+                                    (!completion ||
+                                        fn.node.async ||
+                                        fn.node.generator ||
+                                        [
+                                            ...completion.normal,
+                                            ...completion.thrown,
+                                        ].some(
+                                            (result) =>
+                                                result.bindings.get(cell) !==
+                                                before,
+                                        ))
+                                )
+                                    affected.add(reference(before));
+                            }
+                        };
+                        path = escape(
                             path,
                             item,
                             live.instance,
-                            new Set(),
+                            true,
+                            undefined,
+                            inspect,
                         );
+                        for (const capture of affected)
+                            path = invalidateMutation(
+                                path,
+                                capture,
+                                live.instance,
+                            );
                         path = invalidateMutation(
                             path,
                             reference(item),

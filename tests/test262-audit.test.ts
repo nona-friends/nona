@@ -2132,6 +2132,49 @@ test("AOT spread callbacks survive indexed arguments and opaque consumers", asyn
             ["pending earlier invocation"],
         ],
         [
+            `let first = true, ready = false, other = false;
+             function launch() {
+                 if (ready) $262.agent.start("distinct pending invocation");
+             }
+             async function later(callback) {
+                 if (first) { await 0; callback(); }
+                 else { await 0; if (other) callback(); }
+             }
+             while (true) {
+                 later?.(launch);
+                 if (first) first = false;
+                 else break;
+             }
+             ready = true;`,
+            ["distinct pending invocation"],
+        ],
+        [
+            `function outer() {
+                 var launch;
+                 async function later() {
+                     launch = () => $262.agent.start("assignment before await");
+                     await 0;
+                     launch();
+                 }
+                 later?.();
+             }
+             outer();`,
+            ["assignment before await"],
+        ],
+        [
+            `var source = "0";
+             function* run() {
+                 const box = { bad: false };
+                 yield () => box.bad;
+                 if (box.bad) source = "(";
+                 $262.agent.start(source);
+             }
+             const iterator = run();
+             iterator.next().value();
+             iterator.next();`,
+            ["0"],
+        ],
+        [
             `function* run() {
                  const [...values] = [{}, false];
                  yield () => { values[1] = true; };
