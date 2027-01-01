@@ -194,9 +194,16 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
         for (const name of tracked) retain(path[name]);
         retain(path.detached);
         retain(path.value);
-        for (const { fn, args } of path.callbacks?.values() ?? []) {
+        for (const { fn, args, prefix } of path.callbacks?.values() ?? []) {
             retain(fn);
             retain(args);
+            if (prefix) {
+                for (const [cell, value] of prefix.bindings) {
+                    keep.set(cell, 0);
+                    retain(value);
+                }
+                for (const value of Object.values(prefix.slots)) retain(value);
+            }
         }
         for (const key of path.bindings.keys())
             if (!key.binding) keep.set(key, 0);
@@ -1647,6 +1654,8 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
         };
         retain(fn);
         retain(args);
+        for (const value of bindings.values()) retain(value);
+        for (const name of asyncSlots) retain(path[name]);
         return {
             bindings,
             slots: Object.fromEntries(
@@ -1659,6 +1668,8 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
         if (!invocation || invocation.suspended) return path;
         const { prefix, latest } = invocation;
         const bindings = new Map(path.bindings);
+        for (const cell of prefix.bindings.keys())
+            if (!latest.bindings.has(cell)) bindings.delete(cell);
         for (const [cell, value] of latest.bindings)
             if (value !== prefix.bindings.get(cell) || !bindings.has(cell))
                 bindings.set(cell, value);
@@ -1683,7 +1694,33 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
                 return true;
         return false;
     };
-    const observeInvocation = (path, fn, instance, args, prefix) => {
+    const invalidateYieldedCaptures = (path, value, instance, visited) => {
+        if (!value || visited.has(value)) return path;
+        visited.add(value);
+        if (callable(value))
+            for (const cell of value.captures.values())
+                path = invalidateMutation(
+                    path,
+                    reference(path.bindings.get(cell)),
+                    instance,
+                );
+        for (const child of contents(value) ?? [])
+            path = invalidateYieldedCaptures(
+                path,
+                resolveItem(path, child),
+                instance,
+                visited,
+            );
+        return path;
+    };
+    const observeInvocation = (
+        path,
+        fn,
+        instance,
+        args,
+        prefix,
+        retry = false,
+    ) => {
         // A recursive retry cannot collect fresh reads. Keep its existing
         // callback registration until the next independent notification.
         if (!callable(fn) || active.has(fn.node)) return path;
@@ -1705,7 +1742,7 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
             for (const read of reads)
                 if (typeof read === "string" || outer.bindings.has(read))
                     outer.reads.add(read);
-        if (!reads.size && !path.callbacks?.has(id)) return path;
+        if (!reads.size && (!retry || !path.callbacks?.has(id))) return path;
         const callbacks = new Map(path.callbacks);
         if (reads.size)
             callbacks.set(id, { fn, instance, args, prefix, reads });
@@ -1738,7 +1775,14 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
             reads,
         } of path.callbacks.values())
             if (reads.has(key))
-                path = observeInvocation(path, fn, instance, args, prefix);
+                path = observeInvocation(
+                    path,
+                    fn,
+                    instance,
+                    args,
+                    prefix,
+                    true,
+                );
         return path;
     };
     // An unknown-length spread leaves every later position uncertain.
@@ -2600,12 +2644,20 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
                                   resolveItem(path, item, index),
                               )
                             : undefined;
-                    for (const item of delegateItems ?? [value])
+                    for (const item of delegateItems ?? [value]) {
+                        path = escape(path, item, live.instance);
+                        path = invalidateYieldedCaptures(
+                            path,
+                            item,
+                            live.instance,
+                            new Set(),
+                        );
                         path = invalidateMutation(
-                            escape(path, item, live.instance),
+                            path,
                             reference(item),
                             live.instance,
                         );
+                    }
                     if (
                         delegateItems?.some((item) =>
                             mayExposeCallable(path, item, new Set()),

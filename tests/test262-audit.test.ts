@@ -2094,6 +2094,59 @@ test("AOT spread callbacks survive indexed arguments and opaque consumers", asyn
             ["resumed callback argument"],
         ],
         [
+            `let ready = 0;
+             async function later(callback) { await 0; callback(); }
+             later?.(() => {
+                 if (ready) $262.agent.start("resumed unknown update");
+             });
+             ready++;`,
+            ["resumed unknown update"],
+        ],
+        [
+            `var source = "0", launch;
+             function install(bad) {
+                 launch = () => {
+                     if (bad) source = "(";
+                     $262.agent.start(source);
+                 };
+             }
+             install(false);
+             async function run() { launch(); await 0; }
+             run?.();`,
+            ["0"],
+        ],
+        [
+            `let first = true, ready = false;
+             function launch() {
+                 if (ready) $262.agent.start("pending earlier invocation");
+             }
+             async function later(callback) {
+                 if (first) { await 0; callback(); }
+             }
+             while (true) {
+                 later?.(launch);
+                 if (first) first = false;
+                 else break;
+             }
+             ready = true;`,
+            ["pending earlier invocation"],
+        ],
+        [
+            `function* run() {
+                 const [...values] = [{}, false];
+                 yield () => { values[1] = true; };
+                 yield* values;
+                 if (values[1]) $262.agent.start("yielded external writer");
+             }
+             const iterator = run();
+             const enable = iterator.next().value;
+             iterator.next();
+             enable();
+             iterator.next();
+             iterator.next();`,
+            ["yielded external writer"],
+        ],
+        [
             `let ready = false;
              async function later(callback) {
                  try { await Promise.reject(0); }
