@@ -1656,7 +1656,7 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
             throw error;
         }
     };
-    const visitCall = (node, live) => {
+    const visitCall = (node, live, optional = false) => {
         const construct = node.kind === "New";
         const { callee } = node;
         const forwarding =
@@ -1752,9 +1752,14 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
                     if (opaqueCall && !target.node.arrow)
                         path = escape(path, first, instance);
                 } else
-                    path = opaqueCall
-                        ? escape(path, args, instance)
-                        : escapeSuffix(path, args, instance);
+                    // An optional deferred call can consume callbacks after
+                    // the current bindings have changed.
+                    path =
+                        opaqueCall ||
+                        (optional &&
+                            (target.node.async || target.node.generator))
+                            ? escape(path, args, instance)
+                            : escapeSuffix(path, args, instance);
                 // Array slots support destructuring and mapped arguments.
                 // For other objects keep the write identity without making
                 // speculative reads of receiver fields precise.
@@ -2443,6 +2448,19 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
         }
         if (node.kind === "Call" || node.kind === "New")
             return visitCall(node, live);
+        if (node.kind === "Yield") {
+            if (node.argument) {
+                evaluateDestructuringInput(node.argument, live);
+                live.paths = live.paths.map((path) =>
+                    invalidateMutation(
+                        escape(path, path.value, live.instance),
+                        reference(path.value),
+                        live.instance,
+                    ),
+                );
+            }
+            return;
+        }
         if (
             node.kind === "OptionalChain" &&
             node.base.kind === "Identifier" &&
@@ -2451,10 +2469,9 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
         ) {
             // A known callable cannot short-circuit. Keep the generic
             // visitor for paths with an uncertain target.
-            const [call, other] = split(live, (path) => {
-                const fn = read(node.base, path);
-                return callable(fn) && !fn.node.async && !fn.node.generator;
-            });
+            const [call, other] = split(live, (path) =>
+                callable(read(node.base, path)),
+            );
             if (call.paths.length) {
                 visitCall(
                     {
@@ -2464,6 +2481,7 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
                         span: node.span,
                     },
                     call,
+                    true,
                 );
                 if (other.paths.length) visit(node, other);
                 live.paths = call.paths;

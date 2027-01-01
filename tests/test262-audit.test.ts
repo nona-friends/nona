@@ -1989,6 +1989,34 @@ test("AOT spread callbacks survive indexed arguments and opaque consumers", asyn
             ["optional generator callback"],
         ],
         [
+            `function* run() {
+                 $262.agent.start("optional generator body");
+             }
+             const iterator = run?.();
+             iterator.next();`,
+            ["optional generator body"],
+        ],
+        [
+            `async function run() {
+                 await 0;
+                 $262.agent.start("optional async body");
+             }
+             run?.();`,
+            ["optional async body"],
+        ],
+        [
+            `function* run() {
+                 const box = { values: [false] };
+                 yield box.values;
+                 const [ready] = box.values;
+                 if (ready) $262.agent.start("updated yielded array");
+             }
+             const iterator = run();
+             iterator.next().value[0] = true;
+             iterator.next();`,
+            ["updated yielded array"],
+        ],
+        [
             `let ready = false;
              function run() {
                  const [value] = [,];
