@@ -302,7 +302,7 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
             ...saved,
         ].map(key);
         slots.push(suspended);
-        slots.push(path.deferredCall?.afterSuspension);
+        slots.push(path.asyncInvocation?.suspended);
         slots.push(
             path.arrayIndexes instanceof Set
                 ? [...path.arrayIndexes].sort()
@@ -312,8 +312,24 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
         for (const [binding, contents] of bindings)
             slots.push([cellKey(binding), key(contents)]);
         if (path.callbacks)
-            for (const [id, { fn, args, reads }] of path.callbacks)
-                slots.push([id, key(fn), key(args), [...reads].map(cellKey)]);
+            for (const [id, { fn, args, prefix, reads }] of path.callbacks)
+                slots.push([
+                    id,
+                    key(fn),
+                    key(args),
+                    prefix && [
+                        Object.entries(prefix.slots).map(([name, value]) =>
+                            name === "arrayIndexes" && value instanceof Set
+                                ? [...value].sort()
+                                : key(value),
+                        ),
+                        [...prefix.bindings].map(([cell, value]) => [
+                            cellKey(cell),
+                            key(value),
+                        ]),
+                    ],
+                    [...reads].map(cellKey),
+                ]);
         return JSON.stringify(slots);
     };
     const merge = (live, paths) => {
@@ -1437,7 +1453,6 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
         args = sequence([unknownSpread]),
         construct = false,
         thisValue,
-        optional = false,
     ) => {
         const { node, captures } = target;
         const opaque = { normal: [caller], thrown: [caller] };
@@ -1445,10 +1460,6 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
         if (!fn || active.has(node)) return opaque;
         active.set(node, target);
         const deferred = node.async || node.generator;
-        const deferredTargets =
-            optional && deferred
-                ? new Set(args.items.filter(callable))
-                : undefined;
         let deferredReads = caller.deferredReads;
         if (deferred) {
             deferredReads = new Set(deferredReads);
@@ -1463,12 +1474,6 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
                 caller,
                 cells: captures,
                 callbacks: deferred ? undefined : caller.callbacks,
-                deferredCall: deferredTargets?.size
-                    ? {
-                          targets: deferredTargets,
-                          afterSuspension: !!node.generator,
-                      }
-                    : caller.deferredCall,
                 deferredReads,
                 // All actuals are roots, including those not yet bound. A
                 // nested call in a default can compact the current path.
@@ -1546,21 +1551,7 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
         active.delete(node);
         // Inspect deferred bodies for sources, without committing their
         // speculative writes as synchronous effects.
-        if (deferred) {
-            if (!deferredTargets?.size) return opaque;
-            // Caller-supplied callbacks can outlive this invocation. Keep
-            // their registrations without committing speculative writes.
-            const callbacks = new Map(caller.callbacks);
-            for (const path of [
-                ...body.paths,
-                ...returned,
-                ...take(body, "Throw"),
-            ])
-                for (const [id, pending] of path.callbacks ?? [])
-                    if (deferredTargets.has(pending.fn))
-                        callbacks.set(id, pending);
-            return { ...opaque, normal: [{ ...caller, callbacks }] };
-        }
+        if (deferred) return opaque;
         const resume = (result, value) =>
             compact({
                 ...result,
@@ -1568,7 +1559,6 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
                 cells: result.caller.cells,
                 saved: result.caller.saved,
                 deferredReads: result.caller.deferredReads,
-                deferredCall: result.caller.deferredCall,
                 value,
             });
         return {
@@ -1587,6 +1577,7 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
     let observing;
     const observe = (path, binding, cell, mutableContents = false) => {
         if (!observing) return;
+        if (observing.afterAwait && !path.asyncInvocation?.suspended) return;
         const slot = globalSlot(binding);
         const key = slot ?? cell ?? bindingKey(path, binding);
         if (mutableContents && slot) {
@@ -1631,31 +1622,123 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
         }
         return observeInvocation(path, fn, instance);
     };
-    const observeInvocation = (path, fn, instance, args) => {
+    const asyncSlots = [
+        ...tracked,
+        "detached",
+        "arrayIterator",
+        "stringIterator",
+        "arrayIndexes",
+    ];
+    const captureAsyncPrefix = (path, fn, args) => {
+        const bindings = new Map(
+            [...path.bindings].filter(([cell]) => !cell.binding),
+        );
+        const visited = new Set();
+        const retain = (value) => {
+            if (!value || visited.has(value)) return;
+            visited.add(value);
+            if (callable(value))
+                for (const cell of value.captures.values()) {
+                    const captured = path.bindings.get(cell);
+                    bindings.set(cell, captured);
+                    retain(captured);
+                }
+            for (const item of contents(value) ?? []) retain(item);
+        };
+        retain(fn);
+        retain(args);
+        return {
+            bindings,
+            slots: Object.fromEntries(
+                asyncSlots.map((name) => [name, path[name]]),
+            ),
+        };
+    };
+    const resumeAsync = (path) => {
+        const invocation = path.asyncInvocation;
+        if (!invocation || invocation.suspended) return path;
+        const { prefix, latest } = invocation;
+        const bindings = new Map(path.bindings);
+        for (const [cell, value] of latest.bindings)
+            if (value !== prefix.bindings.get(cell) || !bindings.has(cell))
+                bindings.set(cell, value);
+        const resumed = {
+            ...path,
+            bindings,
+            asyncInvocation: { ...invocation, suspended: true },
+        };
+        for (const name of asyncSlots)
+            if (latest[name] !== prefix.slots[name])
+                resumed[name] = latest[name];
+        return resumed;
+    };
+    const mayExposeCallable = (path, value, visited) => {
+        if (!value || value.kind === "Literal" || visited.has(value))
+            return false;
+        const children = contents(value);
+        if (!children) return true;
+        visited.add(value);
+        for (const child of children)
+            if (mayExposeCallable(path, resolveItem(path, child), visited))
+                return true;
+        return false;
+    };
+    const observeInvocation = (path, fn, instance, args, prefix) => {
         // A recursive retry cannot collect fresh reads. Keep its existing
         // callback registration until the next independent notification.
         if (!callable(fn) || active.has(fn.node)) return path;
         const outer = observing;
         const reads = new Set();
-        observing = { bindings: path.bindings, reads };
-        const id = invocationId(fn, instance);
-        visitFunction(fn, { ...path, callbacks: undefined }, id, args);
+        observing = { bindings: path.bindings, reads, afterAwait: !!prefix };
+        const id = invocationId(fn, instance, args);
+        const input = prefix
+            ? {
+                  ...path,
+                  ...prefix.slots,
+                  bindings: prefix.bindings,
+                  asyncInvocation: { prefix, latest: path },
+              }
+            : resumeAsync(path);
+        visitFunction(fn, { ...input, callbacks: undefined }, id, args);
         observing = outer;
+        if (outer)
+            for (const read of reads)
+                if (typeof read === "string" || outer.bindings.has(read))
+                    outer.reads.add(read);
         if (!reads.size && !path.callbacks?.has(id)) return path;
         const callbacks = new Map(path.callbacks);
-        if (reads.size) callbacks.set(id, { fn, instance, args, reads });
+        if (reads.size)
+            callbacks.set(id, { fn, instance, args, prefix, reads });
         else callbacks.delete(id);
         return { ...path, callbacks };
     };
-    const invocationId = (fn, instance) =>
-        instance + "@" + fn.origin + ":" + fn.node.span.start;
+    const invocationId = (fn, instance, args) => {
+        const id = instance + "@" + fn.origin + ":" + fn.node.span.start;
+        if (!args) return id;
+        return (
+            id +
+            ":" +
+            pathKey({
+                cells: new Map(),
+                saved: [],
+                bindings: new Map(),
+                value: args,
+            })
+        );
+    };
     const revisitCallbacks = (path, binding, observedKey) => {
         if (!path.callbacks) return path;
         const key =
             observedKey ?? globalSlot(binding) ?? bindingKey(path, binding);
-        for (const { fn, instance, args, reads } of path.callbacks.values())
+        for (const {
+            fn,
+            instance,
+            args,
+            prefix,
+            reads,
+        } of path.callbacks.values())
             if (reads.has(key))
-                path = observeInvocation(path, fn, instance, args);
+                path = observeInvocation(path, fn, instance, args, prefix);
         return path;
     };
     // An unknown-length spread leaves every later position uncertain.
@@ -1791,15 +1874,20 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
                     path = opaqueCall
                         ? escape(path, args, instance)
                         : escapeSuffix(path, args, instance);
-                let invocation = instance;
-                if (
-                    path.deferredCall?.afterSuspension &&
-                    path.deferredCall.targets.has(target)
-                ) {
-                    // Register the reached callback with the actual
-                    // arguments, without replaying the enclosing function.
-                    path = observeInvocation(path, target, instance, supplied);
-                    invocation = invocationId(target, instance);
+                if (optional && (target.node.async || target.node.generator)) {
+                    const prefix =
+                        target.node.async && !target.node.generator
+                            ? captureAsyncPrefix(path, target, supplied)
+                            : undefined;
+                    path = observeInvocation(
+                        path,
+                        target,
+                        instance,
+                        supplied,
+                        prefix,
+                    );
+                    throwing.push(path);
+                    return [path];
                 }
                 // Array slots support destructuring and mapped arguments.
                 // For other objects keep the write identity without making
@@ -1817,11 +1905,10 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
                 const call = visitFunction(
                     target,
                     path,
-                    invocation,
+                    instance,
                     supplied,
                     construct,
                     knownReceiver ? thisValue : undefined,
-                    optional,
                 );
                 normal = call.normal;
                 throwing.push(...call.thrown);
@@ -2492,21 +2579,11 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
             return visitCall(node, live);
         if (
             node.kind === "Await" &&
-            live.paths.some((path) => path.deferredCall)
+            live.paths.some((path) => path.asyncInvocation)
         ) {
             visit(node.argument, live);
+            live.paths = live.paths.map(resumeAsync);
             mayThrow(live);
-            live.paths = live.paths.map((path) =>
-                path.deferredCall
-                    ? {
-                          ...path,
-                          deferredCall: {
-                              ...path.deferredCall,
-                              afterSuspension: true,
-                          },
-                      }
-                    : path,
-            );
             return;
         }
         if (node.kind === "Yield") {
@@ -2529,7 +2606,11 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
                             reference(item),
                             live.instance,
                         );
-                    if (delegateItems?.some((item) => item?.kind !== "Literal"))
+                    if (
+                        delegateItems?.some((item) =>
+                            mayExposeCallable(path, item, new Set()),
+                        )
+                    )
                         path = invalidateMutation(
                             path,
                             reference(value),

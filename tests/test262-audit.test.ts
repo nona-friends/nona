@@ -2073,6 +2073,83 @@ test("AOT spread callbacks survive indexed arguments and opaque consumers", asyn
             ["nested deferred callback"],
         ],
         [
+            `let ready = false;
+             async function later(callback) {
+                 await 0;
+                 if (ready) callback(true);
+             }
+             later?.(ok => {
+                 if (ready && ok) $262.agent.start("resumed callback guard");
+             });
+             ready = true;`,
+            ["resumed callback guard"],
+        ],
+        [
+            `let ready = false;
+             async function later(callback) { await 0; callback(ready); }
+             later?.(ok => {
+                 if (ready && ok) $262.agent.start("resumed callback argument");
+             });
+             ready = true;`,
+            ["resumed callback argument"],
+        ],
+        [
+            `let ready = false;
+             async function later(callback) {
+                 try { await Promise.reject(0); }
+                 catch { callback(); }
+             }
+             later?.(() => {
+                 if (ready) $262.agent.start("after rejected await");
+             });
+             ready = true;`,
+            ["after rejected await"],
+        ],
+        [
+            `let ready = false;
+             async function later(callback) {
+                 await 0;
+                 let first = true;
+                 while (true) {
+                     callback(first);
+                     if (first) first = false;
+                     else break;
+                 }
+             }
+             later?.(first => {
+                 if (ready && first) $262.agent.start("first callback arguments");
+             });
+             ready = true;`,
+            ["first callback arguments"],
+        ],
+        [
+            `var source = "0";
+             async function later(...args) {
+                 await 0;
+                 args[0]();
+             }
+             later?.(function () {
+                 const [, bad] = this;
+                 if (bad) source = "(";
+                 $262.agent.start(source);
+             }, false);`,
+            ["0"],
+        ],
+        [
+            `var source = "0";
+             function* run() {
+                 const [...values] = [{}, false];
+                 yield* values;
+                 if (values[1]) source = "(";
+                 $262.agent.start(source);
+             }
+             const iterator = run();
+             iterator.next();
+             iterator.next();
+             iterator.next();`,
+            ["0"],
+        ],
+        [
             `let ready = false, count = 2;
              async function later(callback) { await 0; callback(); }
              while (count) {
