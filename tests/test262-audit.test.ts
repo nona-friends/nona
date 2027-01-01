@@ -1859,6 +1859,30 @@ test("AOT spread callbacks survive indexed arguments and opaque consumers", asyn
             ["mapped update"],
         ],
         [
+            `function run(value) {
+                 arguments[1]();
+                 if (value) $262.agent.start("mapped receiver write");
+             }
+             run(0, function () { this[0] = 1; });`,
+            ["mapped receiver write"],
+        ],
+        [
+            `function run(...args) { args[0](); }
+             run(function () {
+                 const [, callback] = this;
+                 callback();
+             }, () => $262.agent.start("receiver callable"));`,
+            ["receiver callable"],
+        ],
+        [
+            `function run(callback) {
+                 arguments[0] ??= () => {};
+                 arguments[0]();
+             }
+             run(() => $262.agent.start("retained mapped callable"));`,
+            ["retained mapped callable"],
+        ],
+        [
             `function run(value) { arguments[1](); }
              run(undefined, function () {
                  const [source = $262.agent.start("mapped receiver default")] = this;

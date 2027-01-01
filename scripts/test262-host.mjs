@@ -1264,7 +1264,7 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
                     escape(path, path.value, body.instance),
                 );
             mayThrow(body);
-            commitMemberWrite(parameter, body, true);
+            commitMemberWrite(parameter, body, "assign");
             restore(body, (path) => path);
             return;
         }
@@ -1703,10 +1703,14 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
                     path = opaqueCall
                         ? escape(path, args, instance)
                         : escapeSuffix(path, args, instance);
-                // Keep the receiver identity for writes, but use an opaque
-                // value for reads through this. A receiver may have aliases
-                // or a mapped arguments object beyond the tracked fields.
-                const thisValue = forwarding ? first : reference(receiver);
+                // Array slots support destructuring and mapped arguments.
+                // For other objects keep the write identity without making
+                // speculative reads of receiver fields precise.
+                const thisValue = forwarding
+                    ? first
+                    : receiver?.items
+                      ? receiver
+                      : reference(receiver);
                 const knownReceiver =
                     callable(thisValue) ||
                     (!forwarding &&
@@ -1847,12 +1851,9 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
         evaluateReferenceInput(target.property, live);
         save(live, (path) => path.value);
     };
-    const commitMemberWrite = (
-        target,
-        live,
-        assigned = false,
-        deleting = false,
-    ) => {
+    const commitMemberWrite = (target, live, operation) => {
+        const assigned = operation === "assign";
+        const deleting = operation === "delete";
         const { binding } = dataOwner(target.object);
         const name = assigned ? qualifiedName(target) : undefined;
         restore(live, (path, key) => {
@@ -1873,7 +1874,8 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
                 const name =
                     key?.kind === "Literal" ? String(key.value) : undefined;
                 const mappedUpdate =
-                    !deleting && receiver.items?.[name]?.kind === "mapped";
+                    operation === "update" &&
+                    receiver.items?.[name]?.kind === "mapped";
                 const edit =
                     name !== undefined && (assigned || mappedUpdate)
                         ? {
@@ -2322,7 +2324,7 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
                 else {
                     mayThrow(live);
                     if (left.kind === "Member")
-                        commitMemberWrite(left, live, true);
+                        commitMemberWrite(left, live, "assign");
                 }
             }
             return;
@@ -2373,8 +2375,15 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
         if (target) {
             if (node.kind !== "Unary" && target.kind === "Identifier")
                 writeBinding(target, live, false);
-            if (target.kind === "Member")
-                commitMemberWrite(target, live, false, node.kind === "Unary");
+            if (target.kind === "Member") {
+                const operation =
+                    node.kind === "Unary"
+                        ? "delete"
+                        : ["&&=", "||=", "??="].includes(node.operator)
+                          ? "conditional"
+                          : "update";
+                commitMemberWrite(target, live, operation);
+            }
         }
         // GetValue and coercions can fail after their operands have changed
         // the globals. Sequencing alone introduces no exceptional edge.
