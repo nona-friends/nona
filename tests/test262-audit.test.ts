@@ -1901,6 +1901,30 @@ test("AOT spread callbacks survive indexed arguments and opaque consumers", asyn
             ["skipped logical assignment"],
         ],
         [
+            `const state = { ready: false };
+             queueMicrotask(() => {
+                 state.ready &&= $262.agent.start("deferred logical write");
+             });
+             state.ready = true;`,
+            ["deferred logical write"],
+        ],
+        [
+            `function run() {
+                 let source = "(";
+                 arguments.length &&= (source = "0");
+                 $262.agent.start(source);
+             }
+             run(1);`,
+            ["0"],
+        ],
+        [
+            `function launch(source) { $262.agent.start(source); }
+             const box = { callback: null };
+             box.callback ||= launch;
+             launch("known stored callback");`,
+            ["known stored callback"],
+        ],
+        [
             `function run(...args) { args[0](); }
              run(function () {
                  queueMicrotask(() => {

@@ -364,7 +364,8 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
         const name = qualifiedReceiverName(node);
         let root = node;
         while (root.kind === "Member") root = root.object;
-        const rootBinding = bound.bindings.get(root);
+        const rootBinding =
+            root.kind === "This" ? receiverBinding : bound.bindings.get(root);
         return {
             qualified: !!name,
             binding: name ? { kind: "globalProperty", name } : rootBinding,
@@ -1114,6 +1115,10 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
         observe(path, value.cell.binding, value.cell);
         return path.bindings.get(value.cell) ?? { kind: "unknown" };
     };
+    const listLength = (input) =>
+        input.spread < 0
+            ? { kind: "Literal", value: input.items.length }
+            : { kind: "unknown" };
     // The arguments object and a rest array start private to their binding.
     // Read own slots at the point of use, so calls retain their arguments,
     // order and multiplicity. A general use of the binding loses this view.
@@ -1136,11 +1141,7 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
             const name =
                 path.value.kind === "Literal" ? String(path.value.value) : null;
             if (name === "length") {
-                const value =
-                    input.spread < 0
-                        ? { kind: "Literal", value: input.items.length }
-                        : { kind: "unknown" };
-                return { ...path, value };
+                return { ...path, value: listLength(input) };
             }
             // An untracked method receives the entire list as its receiver.
             if (name === null || !/^(0|[1-9]\d*)$/.test(name)) {
@@ -1904,23 +1905,34 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
                 : path;
         });
     };
+    const capturedDataSlot = (path) => {
+        const [receiver, key] = path.saved.slice(-2);
+        if (key?.kind !== "Literal") return {};
+        const name = String(key.value);
+        let item = receiver?.fields?.get(name);
+        if (
+            receiver?.items &&
+            /^(0|[1-9]\d*)$/.test(name) &&
+            (receiver.spread < 0 || Number(name) < receiver.spread) &&
+            Object.hasOwn(receiver.items, name) &&
+            receiver.items[name] !== arrayHole
+        )
+            item = receiver.items[name];
+        return { receiver, name, item };
+    };
     const visitLogicalMemberAssignment = ({ left, right, operator }, live) => {
         captureMemberWrite(left, live);
         mayThrow(live);
+        const { binding, qualified, rootBinding } = dataOwner(left.object);
         live.paths = live.paths.map((path) => {
-            const [receiver, key] = path.saved.slice(-2);
-            const name =
-                key?.kind === "Literal" ? String(key.value) : undefined;
-            let value = receiver?.fields?.get(name);
-            if (
-                receiver?.items &&
-                /^(0|[1-9]\d*)$/.test(name) &&
-                (receiver.spread < 0 || Number(name) < receiver.spread) &&
-                Object.hasOwn(receiver.items, name)
-            ) {
-                const item = receiver.items[name];
-                if (item !== arrayHole) value = resolveItem(path, item, name);
-            }
+            if (binding) observe(path, binding, undefined, true);
+            if (qualified && rootBinding)
+                observe(path, rootBinding, undefined, true);
+            const { receiver, name, item } = capturedDataSlot(path);
+            const value =
+                receiver?.items && name === "length"
+                    ? listLength(receiver)
+                    : resolveItem(path, item, name);
             return { ...path, value: value ?? { kind: "unknown" } };
         });
         const [assign, skip] = split(live, (path) => {
@@ -1931,7 +1943,14 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
                 );
             return operator === "&&=" ? truthy(path) : !truthy(path);
         });
-        visitEscaping(right, assign);
+        evaluate(right, assign);
+        assign.paths = assign.paths.map((path) => {
+            const { receiver, item } = capturedDataSlot(path);
+            return item !== undefined &&
+                (!receiver.items || receiver.spread < 0)
+                ? path
+                : escape(path, path.value, live.instance);
+        });
         mayThrow(assign);
         commitMemberWrite(left, assign, "assign");
         restore(skip, (path) => ({ ...path, saved: path.saved.slice(0, -2) }));
