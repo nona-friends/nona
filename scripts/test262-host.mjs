@@ -194,7 +194,10 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
         for (const name of tracked) retain(path[name]);
         retain(path.detached);
         retain(path.value);
-        for (const { fn } of path.callbacks?.values() ?? []) retain(fn);
+        for (const { fn, args } of path.callbacks?.values() ?? []) {
+            retain(fn);
+            retain(args);
+        }
         for (const key of path.bindings.keys())
             if (!key.binding) keep.set(key, 0);
         const bindings = new Map();
@@ -308,8 +311,8 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
         for (const [binding, contents] of bindings)
             slots.push([cellKey(binding), key(contents)]);
         if (path.callbacks)
-            for (const [id, { fn, reads }] of path.callbacks)
-                slots.push([id, key(fn), [...reads].map(cellKey)]);
+            for (const [id, { fn, args, reads }] of path.callbacks)
+                slots.push([id, key(fn), key(args), [...reads].map(cellKey)]);
         return JSON.stringify(slots);
     };
     const merge = (live, paths) => {
@@ -1599,6 +1602,9 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
                 );
             ancestors.delete(fn);
         }
+        return observeInvocation(path, fn, instance);
+    };
+    const observeInvocation = (path, fn, instance, args) => {
         // A recursive retry cannot collect fresh reads. Keep its existing
         // callback registration until the next independent notification.
         if (!callable(fn) || active.has(fn.node)) return path;
@@ -1606,11 +1612,11 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
         const reads = new Set();
         observing = { bindings: path.bindings, reads };
         const id = instance + "@" + fn.origin + ":" + fn.node.span.start;
-        visitFunction(fn, { ...path, callbacks: undefined }, id);
+        visitFunction(fn, { ...path, callbacks: undefined }, id, args);
         observing = outer;
         if (!reads.size && !path.callbacks?.has(id)) return path;
         const callbacks = new Map(path.callbacks);
-        if (reads.size) callbacks.set(id, { fn, instance, reads });
+        if (reads.size) callbacks.set(id, { fn, instance, args, reads });
         else callbacks.delete(id);
         return { ...path, callbacks };
     };
@@ -1618,8 +1624,9 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
         if (!path.callbacks) return path;
         const key =
             observedKey ?? globalSlot(binding) ?? bindingKey(path, binding);
-        for (const { fn, instance, reads } of path.callbacks.values())
-            if (reads.has(key)) path = escape(path, fn, instance);
+        for (const { fn, instance, args, reads } of path.callbacks.values())
+            if (reads.has(key))
+                path = observeInvocation(path, fn, instance, args);
         return path;
     };
     // An unknown-length spread leaves every later position uncertain.
@@ -1752,14 +1759,16 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
                     if (opaqueCall && !target.node.arrow)
                         path = escape(path, first, instance);
                 } else
-                    // An optional deferred call can consume callbacks after
-                    // the current bindings have changed.
-                    path =
-                        opaqueCall ||
-                        (optional &&
-                            (target.node.async || target.node.generator))
-                            ? escape(path, args, instance)
-                            : escapeSuffix(path, args, instance);
+                    path = opaqueCall
+                        ? escape(path, args, instance)
+                        : escapeSuffix(path, args, instance);
+                if (optional && (target.node.async || target.node.generator)) {
+                    // Revisit only reads actually made by the deferred body.
+                    // Preserve its arguments without assuming they are called.
+                    path = observeInvocation(path, target, instance, supplied);
+                    throwing.push(path);
+                    return [path];
+                }
                 // Array slots support destructuring and mapped arguments.
                 // For other objects keep the write identity without making
                 // speculative reads of receiver fields precise.
@@ -2450,14 +2459,26 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
             return visitCall(node, live);
         if (node.kind === "Yield") {
             if (node.argument) {
-                evaluateDestructuringInput(node.argument, live);
-                live.paths = live.paths.map((path) =>
-                    invalidateMutation(
-                        escape(path, path.value, live.instance),
-                        reference(path.value),
-                        live.instance,
-                    ),
-                );
+                const operand = { ...live, allowUncertainRead: true };
+                evaluateDestructuringInput(node.argument, operand);
+                live.paths = operand.paths.map((path) => {
+                    const value = path.value;
+                    const items =
+                        node.delegate &&
+                        value.items &&
+                        (value.argumentsObject || !path.arrayIterator)
+                            ? value.items.map((item, index) =>
+                                  resolveItem(path, item, index),
+                              )
+                            : [value];
+                    for (const item of items)
+                        path = invalidateMutation(
+                            escape(path, item, live.instance),
+                            reference(item),
+                            live.instance,
+                        );
+                    return path;
+                });
             }
             return;
         }

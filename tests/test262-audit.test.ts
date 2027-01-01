@@ -2017,6 +2017,54 @@ test("AOT spread callbacks survive indexed arguments and opaque consumers", asyn
             ["updated yielded array"],
         ],
         [
+            `function* run() {
+                 yield ready;
+                 $262.agent.start("resumed after initialization");
+             }
+             const iterator = run();
+             const ready = true;
+             iterator.next();
+             iterator.next();`,
+            ["resumed after initialization"],
+        ],
+        [
+            `var source = "0";
+             function launch(bad) {
+                 if (bad) source = "(";
+                 $262.agent.start(source);
+             }
+             async function later(callback, enabled) {
+                 await 0;
+                 if (enabled) callback(false);
+             }
+             later?.(launch, false);
+             launch(false);`,
+            ["0"],
+        ],
+        [
+            `let ready = false;
+             async function later(callback) { await 0; callback("0"); }
+             later?.(source => {
+                 if (ready) $262.agent.start(source);
+             });
+             ready = true;`,
+            ["0"],
+        ],
+        [
+            `var source = "0";
+             function* run() {
+                 const box = { values: [false] };
+                 yield* box.values;
+                 const [bad] = box.values;
+                 if (bad) source = "(";
+                 $262.agent.start(source);
+             }
+             const iterator = run();
+             iterator.next();
+             iterator.next();`,
+            ["0"],
+        ],
+        [
             `let ready = false;
              function run() {
                  const [value] = [,];
