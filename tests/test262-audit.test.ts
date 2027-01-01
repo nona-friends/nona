@@ -1760,6 +1760,22 @@ test("AOT spread callbacks survive indexed arguments and opaque consumers", asyn
             ["copied spread"],
         ],
         [
+            `let list, first;
+             const [[ready]] = [
+                 ...(list = ([first] = [[false]])),
+                 list[0][0] = true
+             ];
+             if (ready) $262.agent.start("nested spread reference");`,
+            ["nested spread reference"],
+        ],
+        [
+            `const [...list] = [$262];
+             function inspect() { void list; }
+             $262 = list[(inspect(), 0)];
+             $262.agent.start("read-only helper");`,
+            ["read-only helper"],
+        ],
+        [
             `const xs = [0, true];
              let value;
              if (([value] = [...xs, false])[1]) $262.agent.start("unknown spread");`,
@@ -1782,6 +1798,13 @@ test("AOT spread callbacks survive indexed arguments and opaque consumers", asyn
              globalThis.Promise = () => $262.agent.start("assigned callback");
              globalThis.Promise();`,
             ["assigned callback"],
+        ],
+        [
+            `var globalThis = { Array: null };
+             globalThis.Array = Array.prototype;
+             [$262] = [$262];
+             $262.agent.start("retained iterator");`,
+            ["retained iterator"],
         ],
         [
             `let i = 0;
@@ -2132,6 +2155,16 @@ test("AOT loop convergence preserves concrete countdowns and possible exits", as
         [
             `globalThis.Promise = "";
              for (const i of [0]) [globalThis.Promise] = [[...globalThis.Promise, 0]];
+             ${start}`,
+            ["void 0;"],
+        ],
+        [
+            `let once = true, list;
+             while (once) {
+                 [...list] = [$262, ..."0123456789abcdef"];
+                 once = false;
+             }
+             $262 = list[0];
              ${start}`,
             ["void 0;"],
         ],

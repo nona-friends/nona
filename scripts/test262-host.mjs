@@ -815,7 +815,7 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
             if (contents(value)) {
                 const width = value.items?.length ?? value.fields.size;
                 const widths = initialWidths.get(slot) ?? [];
-                if (firstHead) {
+                if (firstHead || widths[depth] === undefined) {
                     widths[depth] = Math.max(widths[depth] ?? 0, width);
                     initialWidths.set(slot, widths);
                 }
@@ -893,20 +893,63 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
         const slot = globalSlot(binding);
         return slot ? path[slot] : load(path, binding);
     };
+    const invalidateShape = (value, opaque) => {
+        if (reference(value) === opaque) return opaque;
+        if (value?.items) {
+            const items = value.items.map((item) =>
+                invalidateShape(item, opaque),
+            );
+            if (items.some((item, index) => item !== value.items[index]))
+                return { ...value, items };
+        }
+        if (value?.fields) {
+            const fields = new Map();
+            let changed = false;
+            for (const [name, item] of value.fields) {
+                const next = invalidateShape(item, opaque);
+                fields.set(name, next);
+                changed ||= next !== item;
+            }
+            if (changed) return { ...value, fields };
+        }
+        return value;
+    };
     const invalidateSavedReceivers = (path, opaque) => ({
         ...path,
-        saved: path.saved.map((value) =>
-            reference(value) === opaque ? opaque : value,
-        ),
+        saved: path.saved.map((value) => invalidateShape(value, opaque)),
         caller: path.caller && invalidateSavedReceivers(path.caller, opaque),
     });
-    const exposeList = (path, binding, input, instance) => {
+    const invalidateMutation = (path, receiver, instance) => {
+        const opaque = reference(receiver);
+        if (opaque?.kind !== "object" && opaque?.kind !== "constructed")
+            return path;
+        if (contents(receiver)) path = escape(path, receiver, instance, false);
+        const changed = new Set();
+        const next = invalidateSavedReceivers(path, opaque);
+        for (const name of [...tracked, "detached"]) {
+            next[name] = invalidateShape(path[name], opaque);
+            if (next[name] !== path[name])
+                changed.add(name === "detached" ? "globalThis" : name);
+        }
+        next.value = invalidateShape(path.value, opaque);
+        next.bindings = new Map();
+        for (const [cell, value] of path.bindings) {
+            const replacement = invalidateShape(value, opaque);
+            next.bindings.set(cell, replacement);
+            if (replacement !== value) changed.add(cell);
+        }
+        path = next;
+        for (const key of changed)
+            path = revisitCallbacks(path, undefined, key);
+        return path;
+    };
+    const exposeList = (path, binding, input, instance, mayMutate = false) => {
         path = escape(path, input, instance);
         const opaque = reference(input);
         const stillBound = readInput(path, binding) === input;
         if (stillBound) path = store(path, binding, opaque);
         // A computed property may have saved this receiver before the write.
-        path = invalidateSavedReceivers(path, opaque);
+        if (mayMutate) path = invalidateSavedReceivers(path, opaque);
         return stillBound ? revisitCallbacks(path, binding) : path;
     };
     const iteratorWrite = (path, slot, key, value) => {
@@ -1046,7 +1089,7 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
             if (name === null || !/^(0|[1-9]\d*)$/.test(name)) {
                 throwing.push(path);
                 path = binding
-                    ? exposeList(path, binding, input, live.instance)
+                    ? exposeList(path, binding, input, live.instance, true)
                     : escape(path, input, live.instance);
                 return { ...path, value: { kind: "unknown" } };
             }
@@ -1433,12 +1476,19 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
         )
             observing.reads.add(key);
     };
-    const escape = (path, fn, instance) => {
+    const escape = (path, fn, instance, mayChangePrototype = true) => {
         // Unknown code with access to a prototype can replace its iterator.
         if (prototypeSlots.has(fn))
-            return iteratorWrite(path, prototypeSlots.get(fn));
+            return mayChangePrototype
+                ? iteratorWrite(path, prototypeSlots.get(fn))
+                : path;
         for (const item of contents(fn) ?? [])
-            path = escape(path, resolveItem(path, item), instance);
+            path = escape(
+                path,
+                resolveItem(path, item),
+                instance,
+                mayChangePrototype,
+            );
         if (!callable(fn)) return path;
         const outer = observing;
         const reads = new Set();
@@ -1452,9 +1502,10 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
         else callbacks.delete(id);
         return { ...path, callbacks };
     };
-    const revisitCallbacks = (path, binding) => {
+    const revisitCallbacks = (path, binding, observedKey) => {
         if (!path.callbacks) return path;
-        const key = globalSlot(binding) ?? bindingKey(path, binding);
+        const key =
+            observedKey ?? globalSlot(binding) ?? bindingKey(path, binding);
         for (const { fn, instance, reads } of path.callbacks.values())
             if (reads.has(key)) path = escape(path, fn, instance);
         return path;
@@ -1624,6 +1675,9 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
                 else
                     for (const arg of args.items)
                         if (contents(arg)) path = escape(path, arg, instance);
+                if (opaque || target.kind === "constructed")
+                    for (const argument of args.items)
+                        path = invalidateMutation(path, argument, instance);
                 if (target !== "Object") throwing.push(path);
                 normal = [path];
             }
@@ -1661,7 +1715,7 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
             return { ...path, detached: path.value };
         return instance === undefined
             ? path
-            : escape(path, path.value, instance);
+            : escape(path, path.value, instance, !receiver?.fields?.has(name));
     };
     const captureMemberWrite = (target, live, qualifiedAssignment = false) => {
         if (qualifiedAssignment && qualifiedName(target)) {
@@ -1691,7 +1745,7 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
                 ? readInput(path, binding)
                 : undefined,
         );
-        save(live, (path) => prototypeSlots.get(path.value));
+        save(live, (path) => path.value);
         evaluateReferenceInput(target.property, live);
         save(live, (path) => path.value);
     };
@@ -1704,18 +1758,20 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
         const { binding } = dataOwner(target.object);
         const name = assigned ? qualifiedName(target) : undefined;
         restore(live, (path, key) => {
-            const [input, slot] = path.saved.slice(-2);
+            const [input, receiver] = path.saved.slice(-2);
             path.saved = path.saved.slice(0, -2);
             if (name) return writeQualified(path, name, input, live.instance);
             if (!deleting || key?.kind !== "Literal")
                 path = iteratorWrite(
                     path,
-                    slot,
+                    prototypeSlots.get(receiver),
                     key,
                     assigned ? path.value : undefined,
                 );
+            if (receiver?.kind === "object" || receiver?.kind === "constructed")
+                return invalidateMutation(path, receiver, live.instance);
             return binding && contents(input)
-                ? exposeList(path, binding, input, live.instance)
+                ? exposeList(path, binding, input, live.instance, true)
                 : path;
         });
     };
