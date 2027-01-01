@@ -24,7 +24,10 @@ export const moduleHost = {
 import { lex } from "../dist/src/frontend/lexer.js";
 import { parse } from "../dist/src/frontend/parser.js";
 import { bind } from "../dist/src/frontend/binder.js";
-import { boundNames } from "../dist/src/frontend/declarations.js";
+import {
+    boundNames,
+    collectDeclarations,
+} from "../dist/src/frontend/declarations.js";
 import { loadModuleGraph } from "../dist/src/frontend/modules.js";
 
 // Realms are compiled in only for tests that create them (each adds a full runtime copy).
@@ -147,11 +150,15 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
         !node.async &&
         !node.generator &&
         (!node.method || !!node.classConstructor);
+    // Only fresh inputs have known contents. Once a value is bound as an
+    // object, its properties can be mutated through aliases.
+    const contents = (value) => value?.items ?? value?.fields?.values();
     // Retain cells reachable from active frames, suspended arguments and
     // escaping closures. A retained closure can itself capture a closure.
     const compact = (path, maxDepth = Infinity) => {
         const keep = new Map();
         const retain = (value, depth = 0) => {
+            for (const item of contents(value) ?? []) retain(item, depth);
             if (callable(value))
                 for (const cell of value.captures.values())
                     if (!keep.has(cell)) keep.set(cell, depth);
@@ -219,6 +226,12 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
                 : bindingId(cell);
         const key = (slot) => {
             if (!slot || typeof slot !== "object") return slot;
+            if (slot.items) return ["items", slot.items.map(key)];
+            if (slot.fields)
+                return [
+                    "fields",
+                    [...slot.fields].map(([name, value]) => [name, key(value)]),
+                ];
             if (callable(slot))
                 return [
                     "fn",
@@ -477,6 +490,11 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
             live.exits.get(reason),
             paths.map(({ value, saved, ...path }) => ({
                 ...path,
+                // An explicit callable return replaces the new receiver.
+                value:
+                    live.construct && reason === "Return" && callable(value)
+                        ? value
+                        : undefined,
                 saved: saved.slice(0, live.depth),
             })),
         );
@@ -642,27 +660,214 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
             return fresh;
         };
     };
-    const bindParameter = (body, parameter, value, init) => {
-        body.paths = body.paths.map((path) => ({ ...path, value }));
-        if (init && value.kind === "unknown") {
-            // Either the supplied value survives or it is undefined and
-            // the initializer supplies both the effects and the value.
-            const fallback = { ...body };
-            evaluate(init, fallback);
+    const unknownSpread = { kind: "spread" };
+    const sequence = (items) => ({
+        kind: "object",
+        items,
+        spread: items.indexOf(unknownSpread),
+    });
+    // When the consumer can access untracked properties, keep the same
+    // callback coverage as for ordinary array and object literals.
+    const forgetContents = (path, instance) => {
+        if (!contents(path.value)) return path;
+        path = escape(path, path.value, instance);
+        return { ...path, value: { kind: "object" } };
+    };
+    const prepareIterable = (live) => {
+        live.paths = live.paths.map((path) => {
+            const { value } = path;
+            if (value.fields) return forgetContents(path, live.instance);
+            if (value.kind !== "Literal" || typeof value.value !== "string")
+                return path;
+            const items = Array.from(value.value, (value) => ({
+                kind: "Literal",
+                value,
+            }));
+            return { ...path, value: sequence(items) };
+        });
+        mayThrow(
+            live,
+            live.paths.filter((path) => !path.value.items),
+        );
+        live.paths = live.paths.filter(({ value }) => value.kind !== "Literal");
+    };
+    const itemAt = (input, i) =>
+        !input.items || (input.spread >= 0 && i >= input.spread)
+            ? { kind: "unknown" }
+            : (input.items[i] ?? undefinedValue);
+    const restFrom = (input, i) => {
+        if (!input.items) return sequence([unknownSpread]);
+        if (input.spread < 0) return sequence(input.items.slice(i));
+        // The uncertain suffix has already been inspected for callbacks.
+        return sequence([...input.items.slice(i, input.spread), unknownSpread]);
+    };
+    // Keep one temporary per expression until the whole list is evaluated.
+    // Spread lengths can differ by path. Never evaluate an element twice.
+    const evaluateList = (nodes, live) => {
+        for (const node of nodes) {
+            if (!node) {
+                save(live, () => undefinedValue);
+                continue;
+            }
+            if (node.kind === "SpreadElement") {
+                evaluateInput(node.argument, live);
+                prepareIterable(live);
+            } else evaluateInput(node, live);
+            save(live, (path) => path.value);
+        }
+        live.paths = live.paths.map(({ saved, ...path }) => {
+            const start = saved.length - nodes.length;
+            const items = saved
+                .slice(start)
+                .flatMap((value, i) =>
+                    nodes[i]?.kind === "SpreadElement"
+                        ? (value.items ?? [unknownSpread])
+                        : [value],
+                );
+            return {
+                ...path,
+                saved: saved.slice(0, start),
+                value: sequence(items),
+            };
+        });
+    };
+    const evaluateInput = (node, live) => {
+        if (node.kind === "ArrayLiteral")
+            return evaluateList(node.elements, live);
+        if (
+            node.kind === "ObjectLiteral" &&
+            node.properties.every(
+                (p) => !p.spread && !p.computed && !p.prototype && !p.accessor,
+            )
+        ) {
+            evaluateList(
+                node.properties.map((p) => p.value),
+                live,
+            );
+            live.paths = live.paths.map((path) => {
+                const fields = new Map();
+                for (const [i, p] of node.properties.entries())
+                    fields.set(p.key.value, path.value.items[i]);
+                return { ...path, value: { kind: "object", fields } };
+            });
+            return;
+        }
+        evaluate(node, live);
+    };
+    const bindParameter = (body, parameter, select, init) => {
+        if (!body.paths.length) return;
+        body.paths = body.paths.map((path) => ({
+            ...path,
+            value: select(path),
+        }));
+        if (init) {
+            body.parameterExpressions = true;
+            const [supplied, fallback] = split(body, ({ value }) => {
+                if (value.kind === "unknown") return;
+                return value.kind !== "Literal" || value.value !== undefined;
+            });
+            evaluateInput(init, fallback);
+            body.paths = supplied.paths;
             merge(body, fallback.paths);
-        } else if (
-            init &&
-            value.kind === "Literal" &&
-            value.value === undefined
-        )
-            evaluate(init, body);
-        if (parameter.kind !== "Identifier") visit(parameter, body);
-        writeBinding(parameter, body);
+        }
+        if (parameter.kind === "Identifier") {
+            body.paths = body.paths.map((path) =>
+                forgetContents(path, body.instance),
+            );
+            writeBinding(parameter, body);
+            return;
+        }
+        // A nested default may call another function or fork the path.
+        // Suspend the input while binding each leaf, in specification order.
+        const depth = body.paths[0]?.saved.length;
+        const input = (path) => path.saved[depth];
+        if (parameter.kind === "ArrayPattern") {
+            prepareIterable(body);
+            body.paths = body.paths.map((path) =>
+                escapeSuffix(path, path.value, body.instance),
+            );
+            save(body, (path) => path.value);
+            for (const [i, element] of parameter.elements.entries())
+                if (element)
+                    bindParameter(
+                        body,
+                        element.id,
+                        (path) => itemAt(input(path), i),
+                        element.init,
+                    );
+            if (parameter.rest)
+                bindParameter(body, parameter.rest, (path) =>
+                    restFrom(input(path), parameter.elements.length),
+                );
+        } else {
+            mayThrow(
+                body,
+                body.paths.filter((p) => !p.value.fields),
+            );
+            body.paths = body.paths.filter(
+                ({ value }) => value.kind !== "Literal" || value.value != null,
+            );
+            body.paths = body.paths.map((path) =>
+                path.value.items ? forgetContents(path, body.instance) : path,
+            );
+            save(body, (path) => path.value);
+            for (const { key, computed, value } of parameter.properties) {
+                if (computed) {
+                    body.parameterExpressions = true;
+                    evaluate(key, body);
+                    mayThrow(
+                        body,
+                        body.paths.filter((p) => p.value.kind !== "Literal"),
+                    );
+                    body.paths = body.paths.map((path) =>
+                        path.value.kind === "Literal"
+                            ? path
+                            : escape(path, input(path), body.instance),
+                    );
+                }
+                // Rest excludes the actual keys, even if later defaults
+                // change the bindings used to compute them.
+                const name = (path) => (computed ? path.value : key);
+                if (parameter.rest) save(body, name);
+                bindParameter(
+                    body,
+                    value.id,
+                    (path) => {
+                        const property = name(path);
+                        const { fields } = input(path);
+                        if (!fields || property.kind !== "Literal")
+                            return { kind: "unknown" };
+                        return (
+                            fields.get(String(property.value)) ?? undefinedValue
+                        );
+                    },
+                    value.init,
+                );
+            }
+            if (parameter.rest)
+                bindParameter(body, parameter.rest, (path) => {
+                    const fields = new Map(input(path).fields);
+                    for (const key of path.saved.slice(depth + 1))
+                        if (key.kind === "Literal")
+                            fields.delete(String(key.value));
+                    return { kind: "object", fields };
+                });
+        }
+        body.paths = body.paths.map((path) => ({
+            ...path,
+            saved: path.saved.slice(0, depth),
+        }));
     };
     // Arguments have already been evaluated. The callee uses its closure's
     // cells and a private stack of temporaries and abrupt completions.
     const active = new Set();
-    const visitFunction = (target, caller, instance, argumentAt) => {
+    const visitFunction = (
+        target,
+        caller,
+        instance,
+        args = sequence([unknownSpread]),
+        construct = false,
+    ) => {
         const { node, captures } = target;
         const opaque = { normal: [caller], thrown: [caller] };
         const fn = bound.functionNodes.get(node);
@@ -677,7 +882,9 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
                 caller,
                 cells: captures,
                 callbacks: deferred ? undefined : caller.callbacks,
-                saved: [],
+                // All actuals are roots, including those not yet bound. A
+                // nested call in a default can compact the current path.
+                saved: args.items,
                 value: undefined,
             },
             fn.locals.filter((binding) => !binding.lexical),
@@ -692,30 +899,59 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
             paths: [path],
             topLevelThis: !receiver,
             instance,
+            construct,
         });
-        for (const [i, parameter] of node.parameters.entries()) {
-            // Escaping callbacks have no known argument list.
-            const value = argumentAt?.(i) ?? { kind: "unknown" };
-            bindParameter(body, parameter, value, node.defaults?.[i]);
+        for (const [i, parameter] of node.parameters.entries())
+            bindParameter(
+                body,
+                parameter,
+                () => itemAt(args, i),
+                node.defaults?.[i],
+            );
+        if (node.rest)
+            bindParameter(body, node.rest, () =>
+                restFrom(args, node.parameters.length),
+            );
+        if (body.parameterExpressions) {
+            // The binder reuses parameter slots for var-scoped declarations.
+            // Copy just those slots before hoisting. Closures created during
+            // initialization retain the original parameter cells.
+            const { vars, bodyFunctions } = collectDeclarations(
+                node.body.body,
+                "var",
+            );
+            const names = new Set(vars.map((id) => id.name));
+            for (const declaration of bodyFunctions)
+                names.add(declaration.id.name);
+            const reused = fn.locals.filter(
+                (binding) =>
+                    binding.kind === "parameter" && names.has(binding.name),
+            );
+            if (reused.length)
+                body.paths = body.paths.map((path) =>
+                    activate(path, reused, true),
+                );
         }
-        if (node.rest) bindParameter(body, node.rest, { kind: "object" });
         enter(node.body, body, fn.declarations);
         visit(node.body.body, body);
         active.delete(node);
         // Inspect deferred bodies for sources, without committing their
         // speculative writes as synchronous effects.
         if (deferred) return opaque;
-        const resume = (result) =>
+        const resume = (result, value) =>
             compact({
                 ...result,
                 caller: caller.caller,
                 cells: caller.cells,
                 saved: caller.saved,
-                value: undefined,
+                value,
             });
         return {
-            normal: [...body.paths, ...take(body, "Return")].map(resume),
-            thrown: take(body, "Throw").map(resume),
+            normal: [
+                ...body.paths.map((path) => resume(path)),
+                ...take(body, "Return").map((path) => resume(path, path.value)),
+            ],
+            thrown: take(body, "Throw").map((path) => resume(path)),
         };
     };
     // Unknown code may call a callback now or after a captured binding
@@ -723,6 +959,8 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
     // reads stopped by the TDZ. A retry is still the same potential call.
     let observing;
     const escape = (path, fn, instance) => {
+        for (const item of contents(fn) ?? [])
+            path = escape(path, item, instance);
         if (!callable(fn)) return path;
         const outer = observing;
         const reads = new Set();
@@ -743,8 +981,16 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
             if (reads.has(key)) path = escape(path, fn, instance);
         return path;
     };
-    // The extractor does not model arbitrary object properties or return
-    // values. A callable passed out this way can still be invoked later.
+    // An unknown-length spread leaves every later position uncertain.
+    // Don't lose callbacks by replacing that suffix with unknown values.
+    const escapeSuffix = (path, input, instance) => {
+        if (input.spread >= 0)
+            for (const arg of input.items.slice(input.spread + 1))
+                path = escape(path, arg, instance);
+        return path;
+    };
+    // The extractor does not model arbitrary object properties or ordinary
+    // call results. A callable passed out this way can still be invoked later.
     const visitEscaping = (node, live) => {
         if (!node) return;
         evaluate(node, live);
@@ -786,21 +1032,13 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
         );
         // Save each argument as evaluated. A later argument can replace
         // the executor's binding, the constructor or the host itself.
-        const spread = node.arguments.findIndex(
-            (argument) => argument.kind === "SpreadElement",
-        );
-        for (const argument of node.arguments) {
-            evaluate(argument, live);
-            save(live, (path) => path.value);
-        }
+        evaluateList(node.arguments, live);
         const instance = live.instance + "/" + node.span.start;
         const throwing = [];
-        live.paths = live.paths.flatMap(({ saved, ...path }) => {
-            const index = saved.length - node.arguments.length - 1;
-            const target = saved[index];
-            const args = saved.slice(index + 1);
-            path.saved = saved.slice(0, index);
-            const first = args[0];
+        live.paths = live.paths.flatMap(({ saved, value: args, ...path }) => {
+            const target = saved.at(-1);
+            path.saved = saved.slice(0, -1);
+            const first = itemAt(args, 0);
             let normal;
             if (callable(target)) {
                 // Check the saved target only after evaluating all arguments.
@@ -808,26 +1046,40 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
                     throwing.push(path);
                     return [];
                 }
-                // A spread leaves the remaining argument positions unknown.
-                const call = visitFunction(target, path, instance, (i) =>
-                    spread >= 0 && i >= spread
-                        ? { kind: "unknown" }
-                        : (args[i] ?? undefinedValue),
+                path = escapeSuffix(path, args, instance);
+                const call = visitFunction(
+                    target,
+                    path,
+                    instance,
+                    args,
+                    construct,
                 );
                 normal = call.normal;
                 throwing.push(...call.thrown);
             } else if (construct && target === "Promise" && callable(first)) {
                 // Both resolving functions are present and distinct.
-                const call = visitFunction(first, path, instance, (i) =>
-                    i < 2 ? { kind: "object" } : undefinedValue,
+                const call = visitFunction(
+                    first,
+                    path,
+                    instance,
+                    sequence([{ kind: "object" }, { kind: "object" }]),
                 );
                 // Executor exceptions reject the promise. Effects up to
                 // either completion are visible after construction.
                 normal = [...call.normal, ...call.thrown];
             } else {
                 if (target === "start") recordSource(instance, first);
-                else if (!construct && target.kind === "unknown")
-                    for (const arg of args) path = escape(path, arg, instance);
+                else if (
+                    target.kind === "constructed" ||
+                    (target.kind === "unknown" &&
+                        (!construct || args.spread >= 0))
+                )
+                    path = escape(path, args, instance);
+                else if (construct && target === "Promise" && args.spread === 0)
+                    path = escapeSuffix(path, args, instance);
+                else
+                    for (const arg of args.items)
+                        if (contents(arg)) path = escape(path, arg, instance);
                 if (target !== "Object") throwing.push(path);
                 normal = [path];
             }
@@ -836,9 +1088,10 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
             // before later arguments can replace either global.
             return normal.map((result) => {
                 let value;
-                if (target !== "Object" || first?.kind === "unknown")
+                if (callable(result.value)) return result;
+                if (target !== "Object" || first.kind === "unknown")
                     value = { kind: "constructed" };
-                else if (!first || first.kind === "Literal")
+                else if (first.kind === "Literal" || contents(first))
                     value = { kind: "object" };
                 else value = first;
                 return { ...result, value };
@@ -884,7 +1137,9 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
             return;
         }
         if (["Throw", "Break", "Continue", "Return"].includes(node.kind)) {
-            if (node.kind === "Return") visitEscaping(node.argument, live);
+            if (node.kind === "Return" && live.construct)
+                evaluate(node.argument ?? undefinedValue, live);
+            else if (node.kind === "Return") visitEscaping(node.argument, live);
             else visit(node.argument, live);
             leave(live, node.kind + (node.label ? " " + node.label.name : ""));
             live.paths = [];
@@ -925,13 +1180,17 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
             live.paths = body.paths;
             save(live, () => "normal");
             for (const [reason, group] of body.exits) {
-                save(group, () => reason);
+                // Only a constructor return can carry a callable through
+                // the finalizer. It must stay rooted until we resume it.
+                save(group, (path) => path.value ?? reason);
                 merge(live, group.paths);
             }
             visit(node.finalizer, live);
             restore(live, (path, reason) => {
                 if (reason === "normal") return path;
-                leave(live, reason, [path]);
+                if (callable(reason))
+                    leave(live, "Return", [{ ...path, value: reason }]);
+                else leave(live, reason, [{ ...path, value: undefined }]);
             });
             live.paths = live.paths.filter(Boolean);
             return;

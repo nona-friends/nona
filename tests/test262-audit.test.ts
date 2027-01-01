@@ -1356,6 +1356,177 @@ test("AOT extraction initializes parameters in order from saved arguments", asyn
     ]);
 });
 
+test("AOT extraction binds pattern leaves before later keys and defaults", async () => {
+    for (const call of ["F", "new F"])
+        await checkAgentSources([
+            [
+                `function F([x, y = x + 1]) { $262.agent.start("void 0"); }
+                 ${call}([1]);`,
+                ["void 0"],
+            ],
+            [
+                `function F({key, [key]: [x, , y = x + "1"]}, z = y + "2") {
+                     $262.agent.start(z);
+                 }
+                 ${call}({key: "items", items: ["void "]});`,
+                ["void 12"],
+            ],
+            [
+                `function F([x = $262.agent.start("skipped"),
+                             y = ($262.agent.start(x), x + "1")]) {
+                     $262.agent.start(y);
+                 }
+                 ${call}(["void ", undefined], $262.agent.start("argument"));`,
+                ["argument", "void ", "void 1"],
+            ],
+            [
+                `function F([x = y, y]) { $262.agent.start("dead"); }
+                 try { ${call}([, 1]); } catch { $262.agent.start("caught"); }`,
+                ["caught"],
+            ],
+            [
+                `function F({key, [key]: run, ...rest}, ...[x, y = x + "0"]) {
+                     run(y);
+                 }
+                 ${call}({key: "cb", cb: s => $262.agent.start(s)}, "void ");`,
+                ["void 0"],
+            ],
+        ]);
+});
+
+test("AOT defaults keep unbound arguments and their captured cells alive", async () => {
+    const setup = `let cb;
+        function save(k) { cb = () => k(); }
+        save(() => $262.agent.start("void 0"));
+        function noop() {}`;
+    for (const call of ["F", "new F"])
+        await checkAgentSources([
+            [
+                `${setup}
+                 function F(a = noop(), b) { b(); }
+                 ${call}(undefined, cb, cb = null);`,
+                ["void 0"],
+            ],
+            [
+                `${setup}
+                 function nested() { noop(); }
+                 function F([a = nested(), b]) { b(); b(); }
+                 ${call}([undefined, cb], cb = null);`,
+                ["void 0", "void 0"],
+            ],
+            [
+                `${setup}
+                 function F(a = noop(), b) { if (b) b(); }
+                 ${call}(undefined, cb = null, cb);
+                 $262.agent.start("after");`,
+                ["after"],
+            ],
+        ]);
+});
+
+test("AOT default closures retain parameters across body var declarations", async () => {
+    for (const call of ["F", "new F"])
+        await checkAgentSources([
+            [
+                `function F(x, g = () => { if (x) $262.agent.start("void 0"); }) {
+                     var x = 0;
+                     g();
+                 }
+                 ${call}(1);`,
+                ["void 0"],
+            ],
+            [
+                `function F(x, g = () => { $262.agent.start(x); x = "changed"; }) {
+                     var x;
+                     function read() { $262.agent.start(x); }
+                     read(); x = "body"; g(); read(); g();
+                 }
+                 ${call}("parameter");`,
+                ["parameter", "parameter", "body", "changed"],
+            ],
+            [
+                `function F(x, g = () => $262.agent.start(x)) {
+                     x = "shared"; g();
+                 }
+                 ${call}("parameter");`,
+                ["shared"],
+            ],
+        ]);
+});
+
+test("AOT extraction preserves spread positions and inspects uncertain callbacks", async () => {
+    for (const call of ["F", "new F"])
+        await checkAgentSources([
+            [
+                `function F(x, run) { run(); }
+                 ${call}(...[0], () => $262.agent.start("void 0"));`,
+                ["void 0"],
+            ],
+            [
+                `function F(x, run) { run(x); run(x); }
+                 ${call}(...[], ...["void 0", s => $262.agent.start(s)],
+                         $262.agent.start("argument"));`,
+                ["argument", "void 0", "void 0"],
+            ],
+            [
+                `function F(x, run) { run(); }
+                 ${call}(...[0, () => {}], () => $262.agent.start("unused"));
+                 $262.agent.start("after");`,
+                ["after"],
+            ],
+            [
+                `function F(x, run) { run(); }
+                 ${call}(...input(), () => $262.agent.start("possible"));`,
+                ["possible"],
+            ],
+            [
+                `function F([x, run]) { run(); }
+                 ${call}([...input(), () => $262.agent.start("possible")]);`,
+                ["possible"],
+            ],
+        ]);
+});
+
+test("AOT extraction follows callable constructor results at invocation", async () => {
+    await checkAgentSources([
+        [
+            `function C() { return f => f(); }
+             const invoke = new C();
+             invoke(() => $262.agent.start("void 0"));`,
+            ["void 0"],
+        ],
+        [
+            `function noop() {}
+             function C(src) {
+                 try { return f => { f(src); f(src); }; } finally { noop(); }
+             }
+             const invoke = new C("void 0");
+             $262.agent.start("before");
+             invoke(s => $262.agent.start(s));`,
+            ["before", "void 0", "void 0"],
+        ],
+        [
+            `function C() { return function (run) { run(); }; }
+             const Invoke = new C();
+             new Invoke(() => $262.agent.start("constructed"));`,
+            ["constructed"],
+        ],
+        [
+            `function C() { return input(); }
+             const invoke = new C();
+             invoke(() => $262.agent.start("possible"));`,
+            ["possible"],
+        ],
+        [
+            `function C() { return f => {}; }
+             const invoke = new C();
+             invoke(() => $262.agent.start("unused"));
+             $262.agent.start("after");`,
+            ["after"],
+        ],
+    ]);
+});
+
 test("AOT extraction checks constructibility after evaluating arguments", async () => {
     await checkAgentSources([
         [
