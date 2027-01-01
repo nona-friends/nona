@@ -2052,6 +2052,52 @@ test("AOT spread callbacks survive indexed arguments and opaque consumers", asyn
         ],
         [
             `var source = "0";
+             async function run() {
+                 $262.agent.start(source);
+                 await 0;
+             }
+             run?.();
+             source = "(";`,
+            ["0"],
+        ],
+        [
+            `let ready = false;
+             async function later(callback) {
+                 await 0;
+                 queueMicrotask(callback);
+             }
+             later?.(() => {
+                 if (ready) $262.agent.start("nested deferred callback");
+             });
+             ready = true;`,
+            ["nested deferred callback"],
+        ],
+        [
+            `let ready = false, count = 2;
+             async function later(callback) { await 0; callback(); }
+             while (count) {
+                 count = count - 1;
+                 later?.(count ? () => {
+                     if (ready) $262.agent.start("first pending callback");
+                 } : () => {});
+             }
+             ready = true;`,
+            ["first pending callback"],
+        ],
+        [
+            `function* run() {
+                 const [...values] = [() => { values[1] = true; }, false];
+                 yield* values;
+                 if (values[1]) $262.agent.start("delegated callback mutation");
+             }
+             const iterator = run();
+             iterator.next().value();
+             iterator.next();
+             iterator.next();`,
+            ["delegated callback mutation"],
+        ],
+        [
+            `var source = "0";
              function* run() {
                  const box = { values: [false] };
                  yield* box.values;

@@ -302,6 +302,7 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
             ...saved,
         ].map(key);
         slots.push(suspended);
+        slots.push(path.deferredCall?.afterSuspension);
         slots.push(
             path.arrayIndexes instanceof Set
                 ? [...path.arrayIndexes].sort()
@@ -1436,6 +1437,7 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
         args = sequence([unknownSpread]),
         construct = false,
         thisValue,
+        optional = false,
     ) => {
         const { node, captures } = target;
         const opaque = { normal: [caller], thrown: [caller] };
@@ -1443,6 +1445,10 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
         if (!fn || active.has(node)) return opaque;
         active.set(node, target);
         const deferred = node.async || node.generator;
+        const deferredTargets =
+            optional && deferred
+                ? new Set(args.items.filter(callable))
+                : undefined;
         let deferredReads = caller.deferredReads;
         if (deferred) {
             deferredReads = new Set(deferredReads);
@@ -1457,6 +1463,12 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
                 caller,
                 cells: captures,
                 callbacks: deferred ? undefined : caller.callbacks,
+                deferredCall: deferredTargets?.size
+                    ? {
+                          targets: deferredTargets,
+                          afterSuspension: !!node.generator,
+                      }
+                    : caller.deferredCall,
                 deferredReads,
                 // All actuals are roots, including those not yet bound. A
                 // nested call in a default can compact the current path.
@@ -1534,7 +1546,21 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
         active.delete(node);
         // Inspect deferred bodies for sources, without committing their
         // speculative writes as synchronous effects.
-        if (deferred) return opaque;
+        if (deferred) {
+            if (!deferredTargets?.size) return opaque;
+            // Caller-supplied callbacks can outlive this invocation. Keep
+            // their registrations without committing speculative writes.
+            const callbacks = new Map(caller.callbacks);
+            for (const path of [
+                ...body.paths,
+                ...returned,
+                ...take(body, "Throw"),
+            ])
+                for (const [id, pending] of path.callbacks ?? [])
+                    if (deferredTargets.has(pending.fn))
+                        callbacks.set(id, pending);
+            return { ...opaque, normal: [{ ...caller, callbacks }] };
+        }
         const resume = (result, value) =>
             compact({
                 ...result,
@@ -1542,6 +1568,7 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
                 cells: result.caller.cells,
                 saved: result.caller.saved,
                 deferredReads: result.caller.deferredReads,
+                deferredCall: result.caller.deferredCall,
                 value,
             });
         return {
@@ -1611,7 +1638,7 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
         const outer = observing;
         const reads = new Set();
         observing = { bindings: path.bindings, reads };
-        const id = instance + "@" + fn.origin + ":" + fn.node.span.start;
+        const id = invocationId(fn, instance);
         visitFunction(fn, { ...path, callbacks: undefined }, id, args);
         observing = outer;
         if (!reads.size && !path.callbacks?.has(id)) return path;
@@ -1620,6 +1647,8 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
         else callbacks.delete(id);
         return { ...path, callbacks };
     };
+    const invocationId = (fn, instance) =>
+        instance + "@" + fn.origin + ":" + fn.node.span.start;
     const revisitCallbacks = (path, binding, observedKey) => {
         if (!path.callbacks) return path;
         const key =
@@ -1762,12 +1791,15 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
                     path = opaqueCall
                         ? escape(path, args, instance)
                         : escapeSuffix(path, args, instance);
-                if (optional && (target.node.async || target.node.generator)) {
-                    // Revisit only reads actually made by the deferred body.
-                    // Preserve its arguments without assuming they are called.
+                let invocation = instance;
+                if (
+                    path.deferredCall?.afterSuspension &&
+                    path.deferredCall.targets.has(target)
+                ) {
+                    // Register the reached callback with the actual
+                    // arguments, without replaying the enclosing function.
                     path = observeInvocation(path, target, instance, supplied);
-                    throwing.push(path);
-                    return [path];
+                    invocation = invocationId(target, instance);
                 }
                 // Array slots support destructuring and mapped arguments.
                 // For other objects keep the write identity without making
@@ -1785,10 +1817,11 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
                 const call = visitFunction(
                     target,
                     path,
-                    instance,
+                    invocation,
                     supplied,
                     construct,
                     knownReceiver ? thisValue : undefined,
+                    optional,
                 );
                 normal = call.normal;
                 throwing.push(...call.thrown);
@@ -2457,24 +2490,49 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
         }
         if (node.kind === "Call" || node.kind === "New")
             return visitCall(node, live);
+        if (
+            node.kind === "Await" &&
+            live.paths.some((path) => path.deferredCall)
+        ) {
+            visit(node.argument, live);
+            mayThrow(live);
+            live.paths = live.paths.map((path) =>
+                path.deferredCall
+                    ? {
+                          ...path,
+                          deferredCall: {
+                              ...path.deferredCall,
+                              afterSuspension: true,
+                          },
+                      }
+                    : path,
+            );
+            return;
+        }
         if (node.kind === "Yield") {
             if (node.argument) {
                 const operand = { ...live, allowUncertainRead: true };
                 evaluateDestructuringInput(node.argument, operand);
                 live.paths = operand.paths.map((path) => {
                     const value = path.value;
-                    const items =
+                    const delegateItems =
                         node.delegate &&
                         value.items &&
                         (value.argumentsObject || !path.arrayIterator)
                             ? value.items.map((item, index) =>
                                   resolveItem(path, item, index),
                               )
-                            : [value];
-                    for (const item of items)
+                            : undefined;
+                    for (const item of delegateItems ?? [value])
                         path = invalidateMutation(
                             escape(path, item, live.instance),
                             reference(item),
+                            live.instance,
+                        );
+                    if (delegateItems?.some((item) => item?.kind !== "Literal"))
+                        path = invalidateMutation(
+                            path,
+                            reference(value),
                             live.instance,
                         );
                     return path;
