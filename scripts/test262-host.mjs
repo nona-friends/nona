@@ -1249,6 +1249,28 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
         }
         evaluate(node, live);
     };
+    const evaluateDestructuringInput = (node, live) => {
+        if (node.kind !== "Identifier" && node.kind !== "Member")
+            return evaluateInput(node, live);
+        const select = node.kind === "Identifier" ? read : ownDataMember;
+        const [known, other] = split(
+            live,
+            (path) => !!contents(select(node, path)),
+        );
+        if (!known.paths.length) return evaluateInput(node, live);
+        // Destructuring reads particular slots. Keep their contents and
+        // revisit deferred reads when a retained slot is later changed.
+        const { binding, qualified, rootBinding } = dataOwner(node);
+        known.paths = known.paths.map((path) => {
+            if (binding) observe(path, binding, undefined, true);
+            if (qualified && rootBinding)
+                observe(path, rootBinding, undefined, true);
+            return { ...path, value: select(node, path) };
+        });
+        if (other.paths.length) evaluateInput(node, other);
+        live.paths = known.paths;
+        merge(live, other.paths);
+    };
     const bindPattern = (body, parameter, select, init, rest = false) => {
         if (!body.paths.length) return;
         const member = parameter.kind === "Member";
@@ -1267,7 +1289,12 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
                 if (value.kind === "unknown") return;
                 return value.kind !== "Literal" || value.value !== undefined;
             });
-            evaluateInput(init, fallback);
+            if (
+                parameter.kind === "ArrayPattern" ||
+                parameter.kind === "ObjectPattern"
+            )
+                evaluateDestructuringInput(init, fallback);
+            else evaluateInput(init, fallback);
             body.paths = supplied.paths;
             merge(body, fallback.paths);
         }
@@ -2346,7 +2373,7 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
             // declarator in the same statement observes the write.
             for (const { id, init } of node.declarations) {
                 if (id.kind !== "Identifier" && init) {
-                    evaluateInput(init, live);
+                    evaluateDestructuringInput(init, live);
                     bindPattern(live, id, ({ value }) => value);
                     continue;
                 }
@@ -2369,7 +2396,7 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
             const { left, right } = node;
             const name = qualifiedName(left);
             if (patternAssignment(node)) {
-                evaluateInput(right, live);
+                evaluateDestructuringInput(right, live);
                 save(live, (path) => path.value);
                 bindAssignedPattern(left, live, (path) => path.saved.at(-1));
                 restore(live, (path, value) => ({ ...path, value }));

@@ -1925,6 +1925,22 @@ test("AOT spread callbacks survive indexed arguments and opaque consumers", asyn
             ["known stored callback"],
         ],
         [
+            `const box = { callbacks: [null] };
+             box.callbacks[0] ||= (source) => $262.agent.start(source);
+             const [run] = box.callbacks;
+             run("destructured callback");`,
+            ["destructured callback"],
+        ],
+        [
+            `const box = { run: null };
+             queueMicrotask(() => {
+                 const { run } = box;
+                 run();
+             });
+             box.run ||= () => $262.agent.start("deferred destructured callback");`,
+            ["deferred destructured callback"],
+        ],
+        [
             `function run(...args) { args[0](); }
              run(function () {
                  queueMicrotask(() => {
