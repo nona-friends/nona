@@ -497,15 +497,18 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
     const logical = (node) =>
         node.kind === "Binary" && ["&&", "||", "??"].includes(node.operator);
     const negation = (node) => node.kind === "Unary" && node.operator === "!";
+    const indexedInput = (node, path) =>
+        node.kind === "Member" &&
+        node.object.kind === "Identifier" &&
+        !!read(node.object, path)?.items;
     const evaluate = (node, live) => {
         if (node.kind === "Binary" && node.operator === ",") {
             evaluate(node.left, live);
             return evaluate(node.right, live);
         }
         if (node.kind === "Member" && node.object.kind === "Identifier") {
-            const [indexed, other] = split(
-                live,
-                (path) => !!read(node.object, path)?.items,
+            const [indexed, other] = split(live, (path) =>
+                indexedInput(node, path),
             );
             if (indexed.paths.length) {
                 readIndex(node, indexed);
@@ -556,11 +559,9 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
             live.exits.get(reason),
             paths.map(({ value, saved, ...path }) => ({
                 ...path,
-                // An explicit callable return replaces the new receiver.
+                // Keep a callable return alive until finalizers complete.
                 value:
-                    live.construct && reason === "Return" && callable(value)
-                        ? value
-                        : undefined,
+                    reason === "Return" && callable(value) ? value : undefined,
                 saved: saved.slice(0, live.depth),
             })),
         );
@@ -1041,7 +1042,7 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
     };
     // Arguments have already been evaluated. The callee uses its closure's
     // cells and a private stack of temporaries and abrupt completions.
-    const active = new Set();
+    const active = new Map();
     const visitFunction = (
         target,
         caller,
@@ -1054,7 +1055,7 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
         const opaque = { normal: [caller], thrown: [caller] };
         const fn = bound.functionNodes.get(node);
         if (!fn || active.has(node)) return opaque;
-        active.add(node);
+        active.set(node, target);
         const deferred = node.async || node.generator;
         let receiver = fn;
         while (receiver?.declaration.arrow) receiver = receiver.parent;
@@ -1132,6 +1133,10 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
         }
         enter(node.body, body, fn.declarations);
         visit(node.body.body, body);
+        const returned = take(body, "Return");
+        const completed = construct
+            ? returned
+            : returned.map((path) => escape(path, path.value, instance));
         active.delete(node);
         // Inspect deferred bodies for sources, without committing their
         // speculative writes as synchronous effects.
@@ -1147,7 +1152,9 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
         return {
             normal: [
                 ...body.paths.map((path) => resume(path)),
-                ...take(body, "Return").map((path) => resume(path, path.value)),
+                ...completed.map((path) =>
+                    resume(path, construct ? path.value : undefined),
+                ),
             ],
             thrown: take(body, "Throw").map((path) => resume(path)),
         };
@@ -1272,10 +1279,11 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
                     throwing.push(path);
                     return [];
                 }
-                // A recursion cutoff cannot consume even a known spread
-                // through parameter or arguments bindings.
+                // At a recursion cutoff, preserve callbacks from a spread or
+                // from an opaque invocation of another closure at this site.
+                const current = active.get(target.node);
                 path =
-                    spread && active.has(target.node)
+                    current && (spread || current !== target)
                         ? escape(path, args, instance)
                         : escapeSuffix(path, args, instance);
                 let supplied = forwarding === "call" ? restFrom(args, 1) : args;
@@ -1392,10 +1400,15 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
             return;
         }
         if (["Throw", "Break", "Continue", "Return"].includes(node.kind)) {
-            if (node.kind === "Return" && live.construct)
+            if (node.kind === "Return") {
                 evaluate(node.argument ?? undefinedValue, live);
-            else if (node.kind === "Return") visitEscaping(node.argument, live);
-            else visit(node.argument, live);
+                if (!live.construct)
+                    live.paths = live.paths.map((path) =>
+                        callable(path.value)
+                            ? path
+                            : escape(path, path.value, live.instance),
+                    );
+            } else visit(node.argument, live);
             leave(live, node.kind + (node.label ? " " + node.label.name : ""));
             live.paths = [];
             return;
@@ -1435,8 +1448,7 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
             live.paths = body.paths;
             save(live, () => "normal");
             for (const [reason, group] of body.exits) {
-                // Only a constructor return can carry a callable through
-                // the finalizer. It must stay rooted until we resume it.
+                // A pending callable return is rooted through the finalizer.
                 save(group, (path) => path.value ?? reason);
                 merge(live, group.paths);
             }
@@ -1469,8 +1481,14 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
         if (node.kind === "Unary" && node.operator === "void")
             return evaluate(node.argument, live);
         if (negation(node)) {
-            evaluate(node.argument, live);
-            live.paths = live.paths.map((path) => {
+            // Keep the conservative branch split for arbitrary expressions.
+            // Timeout estimates for worker sources are not branch facts.
+            const [indexed, other] = split(live, (path) =>
+                indexedInput(node.argument, path),
+            );
+            if (indexed.paths.length) readIndex(node.argument, indexed);
+            visit(node.argument, other);
+            live.paths = indexed.paths.map((path) => {
                 const value = truthy(path);
                 return {
                     ...path,
@@ -1480,6 +1498,13 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
                             : { kind: "Literal", value: !value },
                 };
             });
+            merge(
+                live,
+                other.paths.map((path) => ({
+                    ...path,
+                    value: { kind: "unknown" },
+                })),
+            );
             return;
         }
         if (node.kind === "Binary") {

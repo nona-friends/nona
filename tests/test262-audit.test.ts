@@ -1562,6 +1562,11 @@ test("AOT spread callbacks survive indexed arguments and opaque consumers", asyn
              F(...[() => $262.agent.start("once")]);`,
             ["once"],
         ],
+        [
+            `const config = { timeouts: { small: 0 } };
+             if (!config.timeouts.small) $262.agent.start("ordinary property");`,
+            ["ordinary property"],
+        ],
     ]);
 });
 
@@ -1688,6 +1693,22 @@ test("AOT callable constructor results retain their invocation and activation", 
              }
              new C().apply(() => $262.agent.start("lexical receiver"), []);`,
             ["lexical receiver"],
+        ],
+        [
+            `function C() {
+                 return function (cb) {
+                     if (cb) cb();
+                     else this(() => $262.agent.start("second closure"));
+                 };
+             }
+             new C().call(new C());`,
+            ["second closure"],
+        ],
+        [
+            `function F() { try { return this; } finally { throw 0; } }
+             try { F.call(s => $262.agent.start(s)); }
+             catch { $262.agent.start("caught"); }`,
+            ["caught"],
         ],
         [
             `function C() { return (s = "default") => $262.agent.start(s); }
