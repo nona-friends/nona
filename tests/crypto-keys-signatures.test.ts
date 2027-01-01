@@ -56,6 +56,207 @@ const pss = (key, saltLength) => ({key,padding:constants.RSA_PKCS1_PSS_PADDING,s
 const ed = createPrivateKey({ key: vectors[3], format: "jwk" });
 const edPublic = createPublicKey(ed);
 
+test("streaming signatures: mixed chunks, imports, encodings and Writable completion", () => {
+    const bytes = Buffer.concat([
+        Buffer.from("prefix"),
+        Buffer.from([0, 1, 128, 255]),
+        Buffer.from("é", "latin1"),
+        Buffer.from([42, 0]),
+        Buffer.from("end"),
+    ]);
+    const expected = sign("sha256", bytes, rsa);
+    run(
+        imports +
+            `
+import { Sign, Verify, createSign, createVerify } from 'node:crypto';
+import bare, { createVerify as bareVerify } from 'crypto';
+import common from './common.cjs';
+import { Writable, Readable } from 'node:stream';
+console.log(Sign('sha256') instanceof Sign, Verify('sha256') instanceof Verify,
+    Sign.prototype.update === Verify.prototype.update);
+for (const mod of [crypto,bare,common])
+    console.log(mod.Sign === Sign,mod.Verify === Verify,
+        mod.createSign === createSign,mod.createVerify === createVerify);
+const priv = createPrivateKey(jwk(${JSON.stringify(vectors[0])}));
+const pub = createPublicKey(priv);
+const expected = Buffer.from('${expected.toString("base64")}','base64');
+const s = createSign('RSA-SHA256',{highWaterMark:7,decodeStrings:false,defaultEncoding:'hex'});
+console.log(s instanceof Writable,s instanceof Sign,s.writableHighWaterMark);
+const region = new Uint8Array([99,99,0,1,128,255,42,0,99]);
+const words = new Uint16Array(region.buffer,2,2);
+const view = new DataView(region.buffer,6,2);
+console.log(s.update('prefix').update(words) === s);
+region.fill(23,2,6);
+console.log(s.write('e9'),s.write(view));
+region.fill(77);
+console.log(s.end('ZW5k','base64') === s);
+const sig = s.sign(priv,'base64url');
+console.log(sig === expected.toString('base64url'));
+const v = new common.Verify('sha-256');
+console.log(v instanceof Verify,v instanceof Writable);
+v.end(Buffer.from('${bytes.toString("hex")}','hex'));
+v.on('close', () => {
+    console.log('closed',v.writableFinished,v.destroyed,v.verify(pub,sig,'base64url'));
+    const piped = bareVerify('sha256',{highWaterMark:1});
+    piped.on('finish', () => console.log('piped',piped.verify(pub,expected.toString('hex'),'hex')));
+    Readable.from(['prefix',Buffer.from([0,1,128,255,233,42,0]),'end']).pipe(piped);
+});
+const empty = new Sign('sha256');
+empty.end();
+const hex = empty.sign(priv,'hex');
+console.log(hex === '${sign("sha256", Buffer.alloc(0), rsa).toString("hex")}',
+    new Verify('sha256').verify(pub,hex,'hex'));
+const writer = common.createSign('sha256',{autoDestroy:false});
+writer.on('finish', () => {
+    const buf = writer.update('c').sign(priv,'buffer');
+    console.log('finish',writer.destroyed,Buffer.isBuffer(buf),
+        crypto.createVerify('sha256').update('abc').verify(pub,buf));
+});
+Readable.from(['a','b']).pipe(writer);
+`,
+        undefined,
+        { "common.cjs": "module.exports = require('crypto');" },
+    );
+});
+
+test("streaming signatures: Node and Nona exchange RSA-PSS and both ECDSA encodings", () => {
+    const cases = [
+        {
+            index: 0,
+            hash: "sha256",
+            options: {
+                padding: constants.RSA_PKCS1_PSS_PADDING,
+                saltLength: 12,
+            },
+        },
+        { index: 1, hash: "sha384", options: { dsaEncoding: "der" } },
+        { index: 2, hash: "sha512", options: { dsaEncoding: "ieee-p1363" } },
+    ] as const;
+    const inputs = cases.map(({ index, hash, options }) => {
+        const key = createPrivateKey({ format: "jwk", key: vectors[index] });
+        return {
+            hash,
+            options,
+            pem: key.export({ format: "pem", type: "pkcs8" }).toString(),
+            pub: createPublicKey(key)
+                .export({ format: "der", type: "spki" })
+                .toString("base64"),
+            sig: sign(hash, message, { key, ...options }).toString("base64"),
+        };
+    });
+    // Only named imports here, so the compiler must retain the prototype
+    // setup without a default or CommonJS reference to the entire module.
+    const shared = `
+import { createSign, createVerify } from 'node:crypto';
+import { Buffer } from 'node:buffer';
+import { readFileSync, writeFileSync } from 'node:fs';
+const message = Buffer.from('${message.toString("hex")}','hex');
+const inputs = ${JSON.stringify(inputs)};
+for (const {hash,options,pem,pub,sig} of inputs) {
+    const key = {key:Buffer.from(pub,'base64'),format:'der',type:'spki',...options};
+`;
+    run(
+        shared +
+            `
+    const bytes = Buffer.from(sig,'base64');
+    const region = new Uint8Array(bytes.length+4).fill(99);
+    region.set(bytes,2);
+    const exact = new DataView(region.buffer,2,bytes.length);
+    const verifyStream = createVerify(hash);
+    verifyStream.write(message.subarray(0,2));
+    verifyStream.end('80ff2a00','hex');
+    if (!verifyStream.verify(key,exact) || createVerify(hash).update('changed').verify(key,bytes))
+        throw new Error('Node signature ' + hash);
+    const copy = new Uint8Array(10).fill(77);
+    copy.set(message,2);
+    const view = new DataView(copy.buffer,2,message.length);
+    Object.defineProperty(view,'byteOffset',{value:0});
+    Object.defineProperty(view,'byteLength',{value:10});
+    Object.defineProperty(view,'buffer',{value:new ArrayBuffer(10)});
+    const stream = createSign(hash).update(view);
+    copy.fill(0);
+    const result = stream.sign({key:pem,...options},'base64');
+    writeFileSync(hash,Buffer.from(result,'base64'));
+}
+`,
+        "import { verify } from 'node:crypto';\n" +
+            shared +
+            `
+    const result = readFileSync(hash);
+    if (!verify(hash,message,key,result) || verify(hash,'changed',key,result))
+        throw new Error('Native signature ' + hash);
+    if (options.padding && verify(hash,message,{...key,saltLength:13},result))
+        throw new Error('Incorrect PSS salt length');
+}
+`,
+    );
+});
+
+test("streaming signatures: validation, retry and finalization match Node", () => {
+    const sig = sign("sha256", message, rsa);
+    run(
+        imports +
+            `
+import { createSign, createVerify } from 'node:crypto';
+const key = createPrivateKey(jwk(${JSON.stringify(vectors[0])}));
+const pub = createPublicKey(key);
+const ed = createPrivateKey(jwk(${JSON.stringify(vectors[3])}));
+const ec = createPublicKey(jwk(${JSON.stringify(vectors[1])}));
+const sig = Buffer.from('${sig.toString("hex")}','hex');
+function check(fn) {
+    try {
+        const value = fn();
+        console.log(typeof value === 'boolean' ? value : Buffer.isBuffer(value) ? value.equals(sig) : 'ok');
+    } catch (e) { console.log(e.name,e.code); }
+}
+for (const factory of [createSign,createVerify]) {
+    for (const name of [null,undefined,42,'','constructor','Ed25519','no-digest'])
+        check(() => factory(name));
+    check(() => factory('sha256',{highWaterMark:-1}));
+    check(() => factory('sha256',{defaultEncoding:'bad'}));
+}
+const s = createSign('sha256');
+const v = createVerify('sha256');
+for (const stream of [s,v]) {
+    for (const data of [null,{},new ArrayBuffer(1)]) check(() => stream.update(data));
+    check(() => stream.update('a','HEX'));
+    stream.update('0001','hex').update(message.subarray(2));
+}
+for (const bad of [null,{},'bad key',pub,ed,{key,dsaEncoding:'raw'},{key,saltLength:1.5}])
+    check(() => s.sign(bad));
+check(() => v.verify(createPublicKey(ed),sig));
+check(() => v.verify({key:pub,padding:'6'},sig));
+check(() => v.verify(pub,{}));
+check(() => v.verify(pub,'abc','bad'));
+check(() => v.verify({key:ec,dsaEncoding:'ieee-p1363'},sig));
+check(() => s.update('').sign({key,context:'ignored'}));
+check(() => v.update('').verify({key:pub,context:'ignored'},sig));
+check(() => s.sign(key));
+check(() => v.verify(pub,sig));
+for (const stream of [s,v]) {
+    check(() => stream.update(null));
+    check(() => stream.update('x'));
+    check(() => stream.write('x'));
+}
+for (const options of [{padding:3},{padding:5},{padding:42},{padding:-1},{padding:6,saltLength:-5},
+    {padding:6,saltLength:500}]) {
+    const bad = createSign('sha256').update(message);
+    check(() => bad.sign({key,...options}));
+    check(() => bad.update(''));
+    const invalid = createVerify('sha256').update(message);
+    check(() => invalid.verify({key:pub,...options},sig));
+    check(() => invalid.verify(pub,sig));
+}
+const invalid = createVerify('sha256');
+check(() => invalid.verify(pub,sig));
+check(() => invalid.update(message));
+const encoded = createSign('sha256');
+check(() => encoded.sign(key,'bad'));
+check(() => encoded.sign(key));
+`,
+    );
+});
+
 test("Ed25519 signatures: RFC 8032 sections 7.1 and 7.2 and RFC 8037 Appendix A.4 compact JWS", () => {
     // The first RFC 8032 key is also the RFC 8037 Appendix A.1 JWK.
     const token =

@@ -77,6 +77,21 @@ for (const target of ["linux-x64", "win32-x64"] as const)
             assert.ok(!ir.functions.some((f) => f.name === "generateKeyPair"));
             if (source === hashOnly) {
                 assert.ok(ir.functions.some((f) => f.name === "createHash"));
+                for (const name of [
+                    "Sign",
+                    "Verify",
+                    "signatureOperation",
+                    "signDigest",
+                    "verifyDigest",
+                ])
+                    assert.ok(
+                        !ir.functions.some(
+                            (f) =>
+                                f.name === name &&
+                                f.origin?.script === "node:crypto",
+                        ),
+                        name,
+                    );
                 for (const { path, kept } of pruning)
                     if (path.startsWith("nona:internal/crypto-"))
                         assert.deepEqual(kept, [], path);

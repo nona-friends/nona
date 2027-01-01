@@ -1007,6 +1007,21 @@ function analyze(
     ): [string, string][] | undefined => {
         const targets: [string, string][] = [];
         let e: A.Expression = statement.expression;
+        // Like the private crypto providers, these callable Writable
+        // constructors only install methods on their own fresh prototypes.
+        // Keeping the setup unconditionally would link signing into hashes.
+        if (
+            record.path === "node:crypto" &&
+            e.kind === "Call" &&
+            e.callee.kind === "Identifier" &&
+            e.callee.name === "installSignaturePrototype" &&
+            e.arguments.length === 3 &&
+            e.arguments[0]?.kind === "Identifier" &&
+            ["Sign", "Verify"].includes(e.arguments[0].name) &&
+            e.arguments[1]?.kind === "Literal" &&
+            e.arguments[2]?.kind === "FunctionExpression"
+        )
+            return [[e.arguments[0].name, "prototype"]];
         if (e.kind === "Call") return symbolInitializer(e, context);
         while (e.kind === "Assignment" && e.operator === "=") {
             const left = e.left;
