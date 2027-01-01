@@ -100,20 +100,41 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
     // the direct binding only on paths where its base is the global object.
     // Paths are immutable so a branch can share its initial state.
     const globals = {
-        paths: [{ globalThis: "root", $262: "host" }],
+        paths: [{ globalThis: "root", $262: "host", saved: [] }],
         scriptThis: !moduleEntry,
     };
-    const same = (a, b) =>
-        a.globalThis === b.globalThis &&
-        a.$262 === b.$262 &&
-        a.detached === b.detached &&
-        a.base === b.base &&
-        a.value === b.value;
-    const merge = (live, other) => {
-        const paths = [];
-        for (const path of [...live.paths, ...other.paths])
-            if (!paths.some((p) => same(p, path))) paths.push(path);
-        live.paths = paths;
+    // Ordinary values have fresh identities. Only aliasing between live
+    // slots matters, so number them by first use at a join. The state space
+    // depends on nesting depth, not the number of preceding replacements.
+    const pathKey = ({ globalThis, $262, detached, value, saved }) => {
+        const ids = new Map();
+        return [globalThis, $262, detached, value, ...saved]
+            .map((slot) => {
+                if (typeof slot !== "symbol") return slot;
+                if (!ids.has(slot)) ids.set(slot, ids.size);
+                return ids.get(slot);
+            })
+            .join(",");
+    };
+    const merge = (live, paths) => {
+        const unique = new Map();
+        for (const path of [...live.paths, ...paths])
+            unique.set(pathKey(path), path);
+        live.paths = [...unique.values()];
+    };
+    // Nested evaluation can fork a path. Keep its suspended values with
+    // that path until the enclosing operation consumes them.
+    const save = (live, select) => {
+        live.paths = live.paths.map((path) => ({
+            ...path,
+            saved: [...path.saved, select(path)],
+        }));
+    };
+    const restore = (live, finish) => {
+        live.paths = live.paths.map(({ saved, ...path }) => {
+            path.saved = saved.slice(0, -1);
+            return finish(path, saved.at(-1));
+        });
     };
     const qualifiedName = (node) =>
         node.kind === "Member" &&
@@ -131,11 +152,11 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
     };
     // A replacement receiver can itself be given the host. Its $262 is
     // independent of the direct binding until globalThis changes again.
-    const write = (path, name, value) => {
+    const write = (path, name, value = Symbol()) => {
         if (name === "globalThis" && value !== path.globalThis)
             return {
                 ...path,
-                globalThis: value ?? "other",
+                globalThis: value,
                 detached: undefined,
             };
         return { ...path, [name]: value };
@@ -227,9 +248,37 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
             value:
                 node.kind === "This" && live.scriptThis
                     ? "root"
-                    : read(node, path),
+                    : (read(node, path) ?? Symbol()),
         }));
     };
+    // Snapshot completed operand effects before committing a pending write.
+    // Unwind expression temporaries to the enclosing try.
+    const mayThrow = (live, paths = live.paths) => {
+        const { thrown } = live;
+        if (!thrown || !paths.length) return;
+        merge(
+            thrown,
+            paths.map(({ globalThis, $262, detached, saved }) => ({
+                globalThis,
+                $262,
+                detached,
+                saved: saved.slice(0, thrown.depth),
+            })),
+        );
+    };
+    const throwingOperations = new Set([
+        "Throw",
+        "Call",
+        "New",
+        "Member",
+        "property", // individual optional chain links
+        "call",
+        "TaggedTemplate",
+        "SpreadElement",
+        "Await",
+        "Update",
+        "Assignment",
+    ]);
     const visit = (node, live) => {
         if (Array.isArray(node)) {
             for (const item of node) visit(item, live);
@@ -238,31 +287,55 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
         if (!node || typeof node !== "object") return;
         // A deferred body or a skipped branch must not hide a later host call.
         if (node.kind === "Function" || node.kind === "FunctionExpression")
-            live = { ...live, scriptThis: live.scriptThis && !!node.arrow };
+            live = {
+                paths: live.paths,
+                scriptThis: live.scriptThis && !!node.arrow,
+            };
         if (node.kind === "If" || node.kind === "Conditional") {
             visit(node.test, live);
-            const alternate = { ...live };
+            // Inspect both arms for workers. Only reachable arms contribute
+            // normal or exceptional states to the enclosing statement.
+            const known = node.test.kind === "Literal";
+            const consequent = { ...live },
+                alternate = { ...live };
+            if (known) {
+                const skipped = node.test.value ? alternate : consequent;
+                skipped.thrown = undefined;
+            }
             const arm = node.kind === "Conditional" ? evaluate : visit;
-            arm(node.consequent, live);
+            arm(node.consequent, consequent);
             arm(node.alternate, alternate);
-            // Inspect both arms for workers. After an unknown test, retain
-            // a host reference if either arm could have preserved it.
-            if (node.test.kind !== "Literal") merge(live, alternate);
-            else if (!node.test.value) Object.assign(live, alternate);
+            live.paths =
+                known && !node.test.value ? alternate.paths : consequent.paths;
+            if (!known) merge(live, alternate.paths);
             return;
         }
         if (node.kind === "Try") {
-            // A throw may precede a write in the try body. Inspect the catch
-            // on its own path, then run finally on the joined state.
-            const caught = { ...live };
-            visit(node.body, live);
+            const thrown = { paths: [], depth: live.paths[0]?.saved.length };
+            const body = { ...live, thrown };
+            visit(node.body, body);
+            live.paths = body.paths;
             if (node.handler) {
-                merge(caught, live);
-                visit(node.parameter, caught);
+                const caught = { ...live, paths: thrown.paths, thrown };
+                thrown.paths = [];
+                if (node.parameter?.kind !== "Identifier")
+                    visit(node.parameter, caught);
                 visit(node.handler, caught);
-                merge(live, caught);
+                merge(live, caught.paths);
             }
-            visit(node.finalizer, live);
+            // Visit finally once, even when an exception is still in flight.
+            // Only normal completions continue beyond this statement.
+            if (node.finalizer && thrown.paths.length) {
+                save(live, () => false);
+                save(thrown, () => true);
+                merge(live, thrown.paths);
+                visit(node.finalizer, live);
+                const pending = (path) => path.saved.at(-1);
+                thrown.paths = live.paths.filter(pending);
+                live.paths = live.paths.filter((path) => !pending(path));
+                restore(live, (path) => path);
+            } else visit(node.finalizer, live);
+            mayThrow(live, thrown.paths);
             return;
         }
         if (
@@ -271,6 +344,13 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
         ) {
             visit(node.left, live);
             visit(node.right, { ...live });
+            return;
+        }
+        if (node.kind === "Template") {
+            for (const expression of node.expressions) {
+                visit(expression, live);
+                mayThrow(live); // ToString precedes the next substitution.
+            }
             return;
         }
         if (
@@ -311,7 +391,7 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
                 const writes = init && node.declarationKind === "var";
                 if (writes && globalName(id)) evaluate(init, live);
                 else visit(init, live);
-                visit(id, live);
+                if (id.kind !== "Identifier") visit(id, live);
                 if (writes) writeBinding(id, live);
                 if (loopValues.size && id.kind === "Identifier") {
                     const value = constant(init);
@@ -325,27 +405,36 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
             const name = qualifiedName(left);
             if (left.kind === "ArrayPattern" || left.kind === "ObjectPattern") {
                 evaluate(right, live);
+                save(live, (path) => path.value);
                 visit(left, live);
                 writeBinding(left, live);
+                restore(live, (path, value) => ({ ...path, value }));
             } else if (name) {
                 // Each nested assignment keeps its own receiver, even if
                 // evaluating the RHS changes globalThis or forks a path.
-                live.paths = live.paths.map((path) => ({
-                    ...path,
-                    base: { receiver: path.globalThis, outer: path.base },
-                }));
+                save(live, (path) => path.globalThis);
                 evaluate(right, live);
-                live.paths = live.paths.map(({ base, ...path }) => {
-                    path.base = base.outer;
-                    if (base.receiver === "root")
+                // The root write is the same store as a direct assignment.
+                // A replacement may instead invoke a throwing setter.
+                if (live.thrown)
+                    mayThrow(
+                        live,
+                        live.paths.filter((p) => p.saved.at(-1) !== "root"),
+                    );
+                restore(live, (path, receiver) => {
+                    if (receiver === "root")
                         return write(path, name, path.value);
-                    if (name === "$262" && base.receiver === path.globalThis)
+                    if (name === "$262" && receiver === path.globalThis)
                         path.detached = path.value;
                     return path;
                 });
             } else {
-                visit(left, live);
+                if (left.kind === "Member") {
+                    visit(left.object, live);
+                    visit(left.property, live);
+                } else if (left.kind !== "Identifier") visit(left, live);
                 evaluate(right, live);
+                if (!globalName(left)) mayThrow(live);
                 if (left.kind === "Identifier") writeBinding(left, live);
             }
             return;
@@ -371,13 +460,30 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
                 throw error;
             }
         }
+        if (node.kind === "ArrayPattern" || node.kind === "ObjectPattern")
+            mayThrow(live);
         // Outside the counting-loop case, the body and update may never run.
         const loop = ["For", "ForIn", "ForOf", "While"].includes(node.kind);
         for (const [key, value] of Object.entries(node)) {
             if (key === "span") continue;
             const optional = loop && (key === "body" || key === "update");
             visit(value, optional ? { ...live } : live);
+            if (key === "spread" || (key === "key" && node.computed))
+                mayThrow(live);
         }
+        // GetValue, calls and coercions can fail after their operands have
+        // changed the globals. Simple writes to the two installed bindings
+        // and sequencing by themselves introduce no exceptional edge.
+        if (
+            throwingOperations.has(node.kind) ||
+            (node.kind === "Identifier" && !globalName(node)) ||
+            (node.kind === "Binary" &&
+                ![",", "===", "!=="].includes(node.operator)) ||
+            (node.kind === "Unary" &&
+                ["+", "-", "~", "delete"].includes(node.operator))
+        )
+            mayThrow(live);
+        if (node.kind === "Throw") live.paths = [];
     };
     visit(ast.body, globals);
     return found;

@@ -934,6 +934,44 @@ test("AOT extraction keeps normal and caught paths separate until finally", asyn
     );
 });
 
+test("AOT extraction catches throws after a receiver change but before the store", async () => {
+    const host = await import(
+        pathToFileURL(resolve("scripts/test262-host.mjs")).href
+    );
+    const worker = "$262.agent.leaving();";
+    for (const body of [
+        "globalThis = {}; $262 = null.x;",
+        "$262 = (function () { throw 0; })(globalThis = {});",
+        "try { $262 = null.x; } finally { globalThis = {}; }",
+    ]) {
+        const prefix = `try { ${body} } catch {} globalThis.$262 = {};`;
+        const source = `${prefix} $262.agent.start("${worker}");`;
+        for (const auditMode of [false, true])
+            assert.deepEqual(host.agentSources(source, auditMode), [worker]);
+        const dynamic = `${prefix} $262.agent.start(String("dynamic"));`;
+        assert.deepEqual(host.agentSources(dynamic), []);
+        assert.throws(() => host.agentSources(dynamic, true), {
+            adapter: true,
+            message: /statically/,
+        });
+    }
+    for (const target of ["$262", "globalThis.$262"]) {
+        const source = `
+            $262.agent.start("before");
+            try {
+                ${target} = (globalThis = {}, {
+                    agent: { start(v) { return v; } }
+                });
+            } catch {}
+            globalThis.$262 = {};
+            $262.agent.start(String("data"));
+            $262.agent.start("let = ;");
+        `;
+        for (const auditMode of [false, true])
+            assert.deepEqual(host.agentSources(source, auditMode), ["before"]);
+    }
+});
+
 test("AOT extraction distinguishes direct and qualified writes after branches join", async () => {
     const host = await import(
         pathToFileURL(resolve("scripts/test262-host.mjs")).href
@@ -995,6 +1033,51 @@ test("AOT extraction resolves the assignment receiver before evaluating the RHS"
         ]);
 });
 
+test("an outer write stays on its original replacement receiver", async () => {
+    const host = await import(
+        pathToFileURL(resolve("scripts/test262-host.mjs")).href
+    );
+    const source = `
+        globalThis = {};
+        globalThis.$262 = (
+            globalThis = { $262: { agent: { start(v) { return v; } } } },
+            $262
+        );
+        globalThis.$262.agent.start(String("data"));
+        globalThis.$262.agent.start("let = ;");
+        $262.agent.start("direct");
+        globalThis.$262 = (globalThis = globalThis, $262);
+        $262 = {};
+        globalThis.$262.agent.start("qualified");
+    `;
+    for (const auditMode of [false, true])
+        assert.deepEqual(host.agentSources(source, auditMode), [
+            "direct",
+            "qualified",
+        ]);
+});
+
+test("pattern defaults and computed keys preserve the evaluated assignment result", async () => {
+    const host = await import(
+        pathToFileURL(resolve("scripts/test262-host.mjs")).href
+    );
+    for (const pattern of [
+        "{ x = (globalThis = $262) }",
+        "{ [(globalThis = $262, 'x')]: x }",
+        "{ x = ([y = (globalThis = $262)] = []) }",
+    ]) {
+        const source = `
+            let x, y;
+            $262.agent.start("before");
+            $262 = (${pattern} = { agent: { start(v) { return v; } } });
+            $262.agent.start(String("data"));
+            $262.agent.start("let = ;");
+        `;
+        for (const auditMode of [false, true])
+            assert.deepEqual(host.agentSources(source, auditMode), ["before"]);
+    }
+});
+
 test("chained assignments return the host read before replacing globalThis", async () => {
     const host = await import(
         pathToFileURL(resolve("scripts/test262-host.mjs")).href
@@ -1004,6 +1087,7 @@ test("chained assignments return the host read before replacing globalThis", asy
         "globalThis.$262 = globalThis = $262;",
         'globalThis["$262"] = globalThis = globalThis.$262;',
         "var $262 = globalThis = globalThis.$262;",
+        "let x, y; globalThis.$262 = ({ x = ([y = (globalThis = {})] = []) } = $262);",
     ]) {
         const source = `${assignment} $262.agent.start("${worker}");`;
         for (const auditMode of [false, true])
