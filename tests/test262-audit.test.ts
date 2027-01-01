@@ -1672,6 +1672,39 @@ test("AOT spread callbacks survive indexed arguments and opaque consumers", asyn
             ["for-of write"],
         ],
         [
+            `const state = { ready: false };
+             for (state.ready in { key: 0 }) {}
+             if (state.ready) $262.agent.start("for-in write");`,
+            ["for-in write"],
+        ],
+        [
+            `var Array = { ready: false };
+             Promise.resolve().then(() => {
+                 if (globalThis.Array.ready) $262.agent.start("new global receiver");
+             });
+             globalThis = { Array: { ready: true } };`,
+            ["new global receiver"],
+        ],
+        [
+            `function* run() {
+                 const obj = {};
+                 obj[key] = 1;
+                 $262.agent.start("deferred write key");
+             }
+             const iterator = run();
+             const key = "x";
+             iterator.next();`,
+            ["deferred write key"],
+        ],
+        [
+            `const state = { source: "old member" };
+             [state.source = $262.agent.start(state.source)] = [];
+             function fail() { throw 0; }
+             let x;
+             [[x = $262.agent.start("nested default")] = fail()] = [[]];`,
+            ["old member", "nested default"],
+        ],
+        [
             `let i = 0;
              Array.prototype[i] ??= (i = 1);
              const [ready] = [,];
