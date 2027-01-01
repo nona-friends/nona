@@ -118,6 +118,13 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
     const globalUndefined = (binding) =>
         binding?.kind === "globalProperty" && binding.name === "undefined";
     const undefinedValue = { kind: "Literal", value: undefined };
+    // Explicit callable receivers share the same lifetime as lexical cells.
+    const receiverBinding = {
+        kind: "this",
+        owner: 0,
+        index: 0,
+        mutable: false,
+    };
     const hasTDZ = (binding) =>
         binding?.lexical || binding?.kind === "parameter";
     // Each activation gets fresh cells for the same binder slots.
@@ -147,6 +154,8 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
         const captures = new Map();
         for (const binding of bound.functionNodes.get(node)?.captures ?? [])
             captures.set(binding, bindingKey(path, binding));
+        if (node.arrow && path.cells.has(receiverBinding))
+            captures.set(receiverBinding, bindingKey(path, receiverBinding));
         if (!origins.has(instance)) origins.set(instance, origins.size);
         const origin = origins.get(instance);
         return { kind: "closure", node, captures, origin };
@@ -461,6 +470,8 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
             return moduleEntry
                 ? { kind: "Literal", value: undefined, span: node.span }
                 : "root";
+        if (node.kind === "This" && path.cells.has(receiverBinding))
+            return load(path, receiverBinding) ?? { kind: "unknown" };
         if (node.kind === "Literal") return node;
         if (node.kind === "FunctionExpression")
             return closure(node, path, live.instance);
@@ -485,6 +496,7 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
     // path. Reading its operands again could observe a different globalThis.
     const logical = (node) =>
         node.kind === "Binary" && ["&&", "||", "??"].includes(node.operator);
+    const negation = (node) => node.kind === "Unary" && node.operator === "!";
     const evaluate = (node, live) => {
         if (node.kind === "Binary" && node.operator === ",") {
             evaluate(node.left, live);
@@ -519,6 +531,7 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
             node.kind === "Conditional" ||
             node.kind === "New" ||
             (node.kind === "Binary" && node.operator === "+") ||
+            negation(node) ||
             logical(node) ||
             (node.kind === "Assignment" && node.operator === "=")
         )
@@ -1035,6 +1048,7 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
         instance,
         args = sequence([unknownSpread]),
         construct = false,
+        callableReceiver,
     ) => {
         const { node, captures } = target;
         const opaque = { normal: [caller], thrown: [caller] };
@@ -1057,6 +1071,12 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
             },
             fn.locals.filter((binding) => !binding.lexical),
         );
+        if (!node.arrow && callableReceiver)
+            path = store(
+                activate(path, [receiverBinding]),
+                receiverBinding,
+                callableReceiver,
+            );
         if (fn.self) path = store(path, fn.self, target);
         if (fn.argumentsBinding)
             path = store(
@@ -1287,6 +1307,7 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
                     instance,
                     supplied,
                     construct,
+                    forwarding && callable(first) ? first : undefined,
                 );
                 normal = call.normal;
                 throwing.push(...call.thrown);
@@ -1447,6 +1468,20 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
             return visitAddition(node, live);
         if (node.kind === "Unary" && node.operator === "void")
             return evaluate(node.argument, live);
+        if (negation(node)) {
+            evaluate(node.argument, live);
+            live.paths = live.paths.map((path) => {
+                const value = truthy(path);
+                return {
+                    ...path,
+                    value:
+                        value === undefined
+                            ? { kind: "unknown" }
+                            : { kind: "Literal", value: !value },
+                };
+            });
+            return;
+        }
         if (node.kind === "Binary") {
             evaluate(node.left, live);
             evaluate(node.right, live);
