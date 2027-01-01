@@ -1582,6 +1582,22 @@ test("AOT spread callbacks survive indexed arguments and opaque consumers", asyn
              iterator.next();`,
             ["static block", "resumed"],
         ],
+        [
+            `try { const [x = !(x === 0)] = []; $262.agent.start("dead pattern"); }
+             catch { $262.agent.start("pattern TDZ"); }
+             try { class C { [!(C === 0)]() {} } $262.agent.start("dead class"); }
+             catch { $262.agent.start("class TDZ"); }
+             for (const [x, y = !x] of [[1]]) $262.agent.start("loop binding");`,
+            ["pattern TDZ", "class TDZ", "loop binding"],
+        ],
+        [
+            `function* run() {
+                 (() => { !(x === 0); $262.agent.start("dead helper"); })();
+                 let x;
+             }
+             try { run().next(); } catch { $262.agent.start("helper TDZ"); }`,
+            ["helper TDZ"],
+        ],
     ]);
 });
 
@@ -1748,6 +1764,12 @@ test("AOT callable constructor results retain their invocation and activation", 
              }
              run(true);`,
             ["valid list"],
+        ],
+        [
+            `const config = { timeouts: { small: 0 } };
+             try { (() => $262.agent.start("dead apply")).apply(null, config.timeouts.small); }
+             catch { $262.agent.start("invalid property"); }`,
+            ["invalid property"],
         ],
         [
             `function F() { try { return this; } finally { throw 0; } }
