@@ -384,7 +384,9 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
         const qualified = qualifiedName(node);
         if (qualified) {
             if (path.globalThis === "root") return path[qualified];
-            return qualified === "$262" ? path.detached : undefined;
+            if (qualified === "$262" && path.detached !== undefined)
+                return path.detached;
+            return path.globalThis?.fields?.get(qualified);
         }
         if (node.kind === "Identifier" && !bound.withChains.has(node)) {
             const binding = bound.bindings.get(node);
@@ -893,11 +895,34 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
         const slot = globalSlot(binding);
         return slot ? path[slot] : load(path, binding);
     };
-    const invalidateShape = (value, opaque) => {
-        if (reference(value) === opaque) return opaque;
+    const updateOwnShape = (value, opaque, edit) => {
+        if (!edit) return opaque;
+        if (
+            value?.items &&
+            value.spread < 0 &&
+            /^(0|[1-9]\d*)$/.test(edit.name) &&
+            Object.hasOwn(value.items, edit.name) &&
+            value.items[edit.name] !== arrayHole
+        ) {
+            if (value.items[edit.name] === edit.value) return value;
+            const items = value.items.slice();
+            items[edit.name] = edit.value;
+            return { ...value, items };
+        }
+        if (value?.fields?.has(edit.name)) {
+            if (value.fields.get(edit.name) === edit.value) return value;
+            const fields = new Map(value.fields);
+            fields.set(edit.name, edit.value);
+            return { ...value, fields };
+        }
+        return opaque;
+    };
+    const invalidateShape = (value, opaque, edit) => {
+        if (reference(value) === opaque)
+            return updateOwnShape(value, opaque, edit);
         if (value?.items) {
             const items = value.items.map((item) =>
-                invalidateShape(item, opaque),
+                invalidateShape(item, opaque, edit),
             );
             if (items.some((item, index) => item !== value.items[index]))
                 return { ...value, items };
@@ -906,7 +931,7 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
             const fields = new Map();
             let changed = false;
             for (const [name, item] of value.fields) {
-                const next = invalidateShape(item, opaque);
+                const next = invalidateShape(item, opaque, edit);
                 fields.set(name, next);
                 changed ||= next !== item;
             }
@@ -914,27 +939,32 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
         }
         return value;
     };
-    const invalidateSavedReceivers = (path, opaque) => ({
+    const invalidateSavedReceivers = (path, opaque, edit) => ({
         ...path,
-        saved: path.saved.map((value) => invalidateShape(value, opaque)),
-        caller: path.caller && invalidateSavedReceivers(path.caller, opaque),
+        saved: path.saved.map((value) => invalidateShape(value, opaque, edit)),
+        caller:
+            path.caller && invalidateSavedReceivers(path.caller, opaque, edit),
     });
-    const invalidateMutation = (path, receiver, instance) => {
+    const invalidateMutation = (path, receiver, instance, edit) => {
         const opaque = reference(receiver);
         if (opaque?.kind !== "object" && opaque?.kind !== "constructed")
             return path;
-        if (contents(receiver)) path = escape(path, receiver, instance, false);
+        if (
+            contents(receiver) &&
+            !contents(updateOwnShape(receiver, opaque, edit))
+        )
+            path = escape(path, receiver, instance, false);
         const changed = new Set();
-        const next = invalidateSavedReceivers(path, opaque);
+        const next = invalidateSavedReceivers(path, opaque, edit);
         for (const name of [...tracked, "detached"]) {
-            next[name] = invalidateShape(path[name], opaque);
+            next[name] = invalidateShape(path[name], opaque, edit);
             if (next[name] !== path[name])
                 changed.add(name === "detached" ? "globalThis" : name);
         }
-        next.value = invalidateShape(path.value, opaque);
+        next.value = invalidateShape(path.value, opaque, edit);
         next.bindings = new Map();
         for (const [cell, value] of path.bindings) {
-            const replacement = invalidateShape(value, opaque);
+            const replacement = invalidateShape(value, opaque, edit);
             next.bindings.set(cell, replacement);
             if (replacement !== value) changed.add(cell);
         }
@@ -1554,6 +1584,8 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
                 callee.property?.value === "apply")
                 ? callee.property.value
                 : undefined;
+        const method = !construct && !forwarding && callee.kind === "Member";
+        if (method) save(live, (path) => read(callee.object, path));
         // Capture the receiver before evaluating thisArg or forwarded arguments.
         evaluate(forwarding ? callee.object : callee, live);
         if (forwarding)
@@ -1582,7 +1614,8 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
         const throwing = [];
         live.paths = live.paths.flatMap(({ saved, value: args, ...path }) => {
             const target = saved.at(-1);
-            path.saved = saved.slice(0, -1);
+            const receiver = method ? saved.at(-2) : undefined;
+            path.saved = saved.slice(0, method ? -2 : -1);
             const first = itemAt(args, 0);
             let normal;
             if (callable(target)) {
@@ -1675,9 +1708,14 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
                 else
                     for (const arg of args.items)
                         if (contents(arg)) path = escape(path, arg, instance);
-                if (opaque || target.kind === "constructed")
+                if (
+                    target.kind === "unknown" ||
+                    target.kind === "constructed"
+                ) {
+                    path = invalidateMutation(path, receiver, instance);
                     for (const argument of args.items)
                         path = invalidateMutation(path, argument, instance);
+                }
                 if (target !== "Object") throwing.push(path);
                 normal = [path];
             }
@@ -1708,11 +1746,21 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
                 kind: "globalProperty",
                 name,
             });
-        if (
-            name === "$262" &&
-            reference(receiver) === reference(path.globalThis)
-        )
-            return { ...path, detached: path.value };
+        if (reference(receiver) === reference(path.globalThis)) {
+            if (name === "$262") return { ...path, detached: path.value };
+            const current = path.globalThis;
+            if (receiver?.fields?.has(name) && current.fields?.has(name)) {
+                const fields = new Map(current.fields);
+                fields.set(name, reference(path.value));
+                return revisitCallbacks(
+                    write(path, "globalThis", { ...current, fields }),
+                    {
+                        kind: "globalProperty",
+                        name: "globalThis",
+                    },
+                );
+            }
+        }
         return instance === undefined
             ? path
             : escape(path, path.value, instance, !receiver?.fields?.has(name));
@@ -1768,8 +1816,19 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
                     key,
                     assigned ? path.value : undefined,
                 );
-            if (receiver?.kind === "object" || receiver?.kind === "constructed")
-                return invalidateMutation(path, receiver, live.instance);
+            if (
+                receiver?.kind === "object" ||
+                receiver?.kind === "constructed"
+            ) {
+                const edit =
+                    assigned && key?.kind === "Literal"
+                        ? {
+                              name: String(key.value),
+                              value: reference(path.value),
+                          }
+                        : undefined;
+                return invalidateMutation(path, receiver, live.instance, edit);
+            }
             return binding && contents(input)
                 ? exposeList(path, binding, input, live.instance, true)
                 : path;

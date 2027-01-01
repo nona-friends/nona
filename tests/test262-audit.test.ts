@@ -1776,6 +1776,27 @@ test("AOT spread callbacks survive indexed arguments and opaque consumers", asyn
             ["read-only helper"],
         ],
         [
+            `const [...list] = [false, true];
+             function change() { void list; list.reverse(); }
+             if (list[(change(), 0)]) $262.agent.start("method receiver");`,
+            ["method receiver"],
+        ],
+        [
+            `let list, first;
+             const [[source]] = [
+                 ...(list = ([first] = [["preserved source", 0]])),
+                 list[0][1] = 1
+             ];
+             $262.agent.start(source);`,
+            ["preserved source"],
+        ],
+        [
+            `let list, first;
+             Array(list = ([first] = ["intrinsic Array"]));
+             $262.agent.start(list[0]);`,
+            ["intrinsic Array"],
+        ],
+        [
             `const xs = [0, true];
              let value;
              if (([value] = [...xs, false])[1]) $262.agent.start("unknown spread");`,
@@ -1805,6 +1826,14 @@ test("AOT spread callbacks survive indexed arguments and opaque consumers", asyn
              [$262] = [$262];
              $262.agent.start("retained iterator");`,
             ["retained iterator"],
+        ],
+        [
+            `var globalThis = { Array: null };
+             globalThis.Array = Array.prototype;
+             globalThis.Array[Symbol.iterator] = null;
+             try { const [x] = [1]; }
+             catch { $262.agent.start("known prototype write"); }`,
+            ["known prototype write"],
         ],
         [
             `let i = 0;
