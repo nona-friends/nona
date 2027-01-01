@@ -8,6 +8,7 @@ import {
     sign,
 } from "node:crypto";
 import { readFileSync } from "node:fs";
+import { modulesCryptoJwk } from "../src/lib/sources.generated.js";
 import {
     guardCryptoWords,
     isolatedCrypto,
@@ -182,6 +183,47 @@ sign(null,message,key,done);
     );
 });
 
+test("signature imports: rejected RSA and EC JWKs clear decoded private components", () => {
+    // Observe the owned copies after base64url decoding, including an integer
+    // rejected before it can be added to the private key record.
+    const source =
+        modulesCryptoJwk.replace("function component(", "function decode(") +
+        `
+let copies = [];
+function component(jwk, name, max) {
+    const bytes = decode(jwk, name, max);
+    if (['d','p','q','dp','dq','qi'].includes(name)) copies.push(bytes);
+    return bytes;
+}
+export function cleared(count) {
+    const ok = copies.length === count && copies.every(bytes => bytes.every(b => b === 0));
+    copies = [];
+    return ok;
+}
+`;
+    run(
+        `
+import { importJwk, cleared } from './jwk.mjs';
+const rsa = ${JSON.stringify(vectors[0])};
+const ec = ${JSON.stringify(vectors[1])};
+for (const [key,count] of [
+    [{...rsa,qi:undefined},5],
+    [{...rsa,dq:'AAE'},5],
+    [{...rsa,qi:'AQ'},6],
+    [{...ec,d:'AQ'},1],
+    [{...ec,x:ec.y},1],
+]) {
+    let code;
+    try { importJwk(key,true); } catch (error) { code = error.code; }
+    if (code !== 'ERR_CRYPTO_INVALID_JWK' || !cleared(count))
+        throw new Error('failed JWK import cleanup');
+}
+`,
+        "",
+        { "jwk.mjs": source },
+    );
+});
+
 test("signature callbacks: transient keys and snapshots are wiped before delivery", () => {
     // Inspect the isolated provider at the point of release. Only counters
     // cross the module boundary, never references to the captured bytes.
@@ -306,6 +348,39 @@ Readable.from(['a','b']).pipe(writer);
 `,
         undefined,
         { "common.cjs": "module.exports = require('crypto');" },
+    );
+});
+
+test("streaming signatures: update, write and end use the intrinsic view range", () => {
+    const expected = sign(
+        "sha256",
+        Buffer.concat([message, message, message]),
+        rsa,
+    );
+    run(
+        imports +
+            `
+const priv = createPrivateKey(jwk(${JSON.stringify(vectors[0])}));
+const pub = createPublicKey(priv);
+const expected = Buffer.from('${expected.toString("hex")}','hex');
+const region = new Uint8Array(message.length + 4).fill(99);
+region.set(message,2);
+for (const view of [new DataView(region.buffer,2,message.length),
+    new Uint16Array(region.buffer,2,message.length / 2)]) {
+    for (const name of ['buffer','byteOffset','byteLength',Symbol.toStringTag])
+        Object.defineProperty(view,name,{get() { throw new Error('shadowed view property'); }});
+    const signer = crypto.createSign('sha256');
+    const verifier = crypto.createVerify('sha256');
+    for (const stream of [signer,verifier]) {
+        stream.update(view);
+        stream.write(view);
+        stream.end(view);
+    }
+    if (!signer.sign(priv).equals(expected) || !verifier.verify(pub,expected))
+        throw new Error('incorrect view range');
+}
+`,
+        "",
     );
 });
 
@@ -912,6 +987,50 @@ assert.equal(raw[0],0);
 assert.ok(verify(null,'test',pub,sig));
 assert.ok(verify(null,'test',{key:pub,dsaEncoding:'ieee-p1363'},raw));
 `,
+        { "crypto.mjs": source },
+    );
+});
+
+test("RSA signatures: MD5 and SHA-1 clear padded messages and schedules even on failure", () => {
+    const cases = ["md5", "sha1"].map((name) => [
+        name,
+        sign(name, message, rsa).toString("hex"),
+    ]);
+    const source =
+        "function randomBytes() { throw new Error('unexpected entropy'); }\n" +
+        isolatedCrypto
+            .replace("return md5Blocks(", "return observe(md5Blocks, ")
+            .replace("return sha1Blocks(", "return observe(sha1Blocks, ") +
+        `
+let scratch, fail;
+export function reset(shouldFail) { scratch = []; fail = shouldFail; }
+function observe(blocks, ...arrays) {
+    scratch = arrays;
+    const result = blocks(...arrays);
+    if (fail) throw new Error('digest failure');
+    return result;
+}
+export function cleared() {
+    return scratch.length >= 2 && scratch.every(array => array.every(word => word === 0));
+}
+`;
+    run(
+        `
+import { createPublicKey, verify, reset, cleared } from './crypto.mjs';
+import { Buffer } from 'node:buffer';
+const pub = createPublicKey({key:${JSON.stringify(publicKey.export({ format: "jwk" }))},format:'jwk'});
+const data = Buffer.from('${message.toString("hex")}','hex');
+for (const [name,hex] of ${JSON.stringify(cases)}) {
+    const sig = Buffer.from(hex,'hex');
+    reset(false);
+    if (!verify(name,data,pub,sig) || !cleared()) throw new Error(name + ' verification');
+    reset(true);
+    let error;
+    try { verify(name,data,pub,sig); } catch (e) { error = e.message; }
+    if (error !== 'digest failure' || !cleared()) throw new Error(name + ' cleanup');
+}
+`,
+        "",
         { "crypto.mjs": source },
     );
 });

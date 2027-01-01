@@ -1082,8 +1082,10 @@ loop. Node.js uses the libuv worker pool for its callback forms. See the
 `createVerify(algorithm[, options])` return `Sign` and `Verify` writables
 for RSA and ECDSA. `update(data[, encoding])` accepts strings or byte views,
 returns the same stream and copies each chunk. Strings default to UTF-8.
-`write()` and `end()` also feed the message. Nona buffers the entire message
-and hashes it at finalization, so memory use grows with total input size.
+`write()` and `end()` also feed the message. All three methods use the view's
+actual byte range even if it shadows `buffer`, `byteOffset` or `byteLength`.
+Nona buffers the entire message and hashes it at finalization, so memory use
+grows with total input size.
 Writable completion and `autoDestroy` are independent of cryptographic
 finalization.
 `signer.sign(key[, outputEncoding])` returns a Buffer by default or a string

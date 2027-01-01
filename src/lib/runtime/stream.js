@@ -3,6 +3,16 @@
  var define=Object.defineProperty,own=Object.prototype.hasOwnProperty,apply=Reflect.apply,setPrototype=Object.setPrototypeOf,create=Object.create;
  var weakGet=WeakMap.prototype.get,weakSet=WeakMap.prototype.set;
  var isInteger=Number.isInteger,isView=ArrayBuffer.isView,toString=String;
+ // Capture view accessors before lazy stream initialization. A writable
+ // must use the actual byte range even when a chunk shadows its properties.
+ var descriptor=Object.getOwnPropertyDescriptor;
+ function viewGetter(proto,name){return Function.prototype.call.bind(descriptor(proto,name).get)}
+ function viewRange(proto){
+  var buffer=viewGetter(proto,'buffer'),offset=viewGetter(proto,'byteOffset'),length=viewGetter(proto,'byteLength');
+  return function(view){return [buffer(view),offset(view),length(view)]}
+ }
+ var typedProto=Object.getPrototypeOf(Uint8Array.prototype),typedTag=viewGetter(typedProto,Symbol.toStringTag);
+ var typedRange=viewRange(typedProto),dataRange=viewRange(DataView.prototype);
  var startupDefine=define,Promise=globalThis.Promise,arrayPush=Array.prototype.push,arrayShift=Array.prototype.shift,arraySplice=Array.prototype.splice;
  function initialize(){if(initialized)return initialized;
  var vm=__nonaRegexpVm,EventEmitter=vm.eventEmitterModule,Bytes=vm.bufferModule.Buffer;

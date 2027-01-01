@@ -146,13 +146,21 @@ const md5Table = [];
 for (let i = 0; i < 64; i++)
     md5Table.push(Math.floor(Math.abs(Math.sin(i + 1)) * 0x100000000) >>> 0);
 function md5(input) {
-    const data = pad(input, true, 64),
-        view = new DataView(data.buffer);
+    const data = pad(input, true, 64);
+    const m = new Array(16);
+    try {
+        return md5Blocks(data, m);
+    } finally {
+        fillBytes(data, 0);
+        fillArray(m, 0);
+    }
+}
+function md5Blocks(data, m) {
+    const view = new DataView(data.buffer);
     let a0 = 0x67452301,
         b0 = 0xefcdab89,
         c0 = 0x98badcfe,
         d0 = 0x10325476;
-    const m = new Array(16);
     for (let offset = 0; offset < data.length; offset += 64) {
         for (let i = 0; i < 16; i++)
             m[i] = getUint32(view, offset + i * 4, true);
@@ -202,25 +210,30 @@ function shaOutput(words, length) {
     return out;
 }
 function sha1(input) {
-    const data = pad(input, false, 64),
-        view = new DataView(data.buffer);
-    let h0 = 0x67452301,
-        h1 = 0xefcdab89,
-        h2 = 0x98badcfe,
-        h3 = 0x10325476,
-        h4 = 0xc3d2e1f0;
+    const data = pad(input, false, 64);
+    const h = [0x67452301, 0xefcdab89, 0x98badcfe, 0x10325476, 0xc3d2e1f0];
     const w = new Int32Array(80);
+    try {
+        return sha1Blocks(data, h, w);
+    } finally {
+        fillBytes(data, 0);
+        fillWords(w, 0);
+        fillArray(h, 0);
+    }
+}
+function sha1Blocks(data, h, w) {
+    const view = new DataView(data.buffer);
     for (let offset = 0; offset < data.length; offset += 64) {
         for (let i = 0; i < 16; i++) w[i] = getInt32(view, offset + i * 4);
         for (let i = 16; i < 80; i++) {
             const x = w[i - 3] ^ w[i - 8] ^ w[i - 14] ^ w[i - 16];
             w[i] = (x << 1) | (x >>> 31);
         }
-        let a = h0,
-            b = h1,
-            c = h2,
-            d = h3,
-            e = h4;
+        let a = h[0],
+            b = h[1],
+            c = h[2],
+            d = h[3],
+            e = h[4];
         for (let i = 0; i < 80; i++) {
             const f =
                 i < 20
@@ -245,13 +258,13 @@ function sha1(input) {
             b = a;
             a = t;
         }
-        h0 = (h0 + a) | 0;
-        h1 = (h1 + b) | 0;
-        h2 = (h2 + c) | 0;
-        h3 = (h3 + d) | 0;
-        h4 = (h4 + e) | 0;
+        h[0] = (h[0] + a) | 0;
+        h[1] = (h[1] + b) | 0;
+        h[2] = (h[2] + c) | 0;
+        h[3] = (h[3] + d) | 0;
+        h[4] = (h[4] + e) | 0;
     }
-    return shaOutput([h0, h1, h2, h3, h4], 20);
+    return shaOutput(h, 20);
 }
 const sha256K = [
     0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1,

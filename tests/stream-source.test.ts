@@ -84,7 +84,7 @@ test("stream constructors remain lazy and preserve startup object intrinsics", a
     );
     assert.equal(
         runInContext(
-            "var originalMap=WeakMap;WeakMap=function(){throw Error('replacement')};Object.defineProperty=function(){throw Error('replacement')};Reflect.apply=function(){throw Error('replacement')};var loaded=Buffer[Symbol.for('nona.stream.module')];loaded===Buffer[Symbol.for('nona.stream.module')]&&new loaded.Readable({read:function(){}}) instanceof loaded.Readable",
+            "var originalMap=WeakMap;WeakMap=function(){throw Error('replacement')};Object.defineProperty=Object.getOwnPropertyDescriptor=function(){throw Error('replacement')};Reflect.apply=function(){throw Error('replacement')};var loaded=Buffer[Symbol.for('nona.stream.module')];loaded===Buffer[Symbol.for('nona.stream.module')]&&new loaded.Readable({read:function(){}}) instanceof loaded.Readable",
             context,
         ),
         true,

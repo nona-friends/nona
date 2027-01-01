@@ -415,11 +415,13 @@ Writable.prototype.write = function (chunk, encoding, callback) {
             }
         } else if (isView(chunk)) {
             if (!apply(bufferIsBuffer, Bytes, [chunk]))
-                chunk = apply(bufferFrom, Bytes, [
-                    chunk.buffer,
-                    chunk.byteOffset,
-                    chunk.byteLength,
-                ]);
+                chunk = apply(
+                    bufferFrom,
+                    Bytes,
+                    typedTag(chunk) === undefined
+                        ? dataRange(chunk)
+                        : typedRange(chunk),
+                );
             encoding = "buffer";
         } else
             throw error(

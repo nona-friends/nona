@@ -89,12 +89,20 @@ private components during preparation. A signing job owns the private
 components of any key it imports for that call and clears them on failure
 or completion. Existing `KeyObject`s remain reusable.
 
+The [JWK decoder](../src/lib/modules/crypto-jwk.js) owns each decoded
+private component until validation succeeds. If a later field or the key
+provider rejects the import, the decoder clears the private bytes already
+decoded. No key record reaches the signature job in that case.
+
 A pending callback job owns copies of the selected message, signature and
 context bytes as applicable. It retains the key components needed to finish
 without retaining the caller's views or key wrapper. The immediate releases
 its references to the job and callback as it takes them for execution. The
 provider clears owned mutable input copies and digest scratch before calling
-back. Synchronous operations can borrow caller-owned views for the duration
+back. The [signature tests](../tests/crypto-keys-signatures.test.ts) check
+rejected JWK imports and the cleanup of padded messages and working schedules
+for MD5 and SHA-1 on success and failure.
+Synchronous operations can borrow caller-owned views for the duration
 of the call. Callers own the returned signature Buffer, which has independent
 storage from the input bytes and key.
 

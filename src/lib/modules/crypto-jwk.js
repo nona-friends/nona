@@ -8,6 +8,7 @@ import {
     keyBufferString,
 } from "nona:internal/crypto-key-bytes";
 import {
+    clearPrivateKey,
     ecMaterial,
     ed25519Material,
     rsaMaterial,
@@ -49,7 +50,10 @@ function fixedBytes(jwk, name, size) {
 }
 function unsignedInteger(jwk, name, max) {
     const bytes = component(jwk, name, max);
-    if (bytes[0] === 0) invalid();
+    if (bytes[0] === 0) {
+        fillKeyBytes(bytes, 0);
+        invalid();
+    }
     return bytes;
 }
 function rejectFields(jwk, names) {
@@ -81,14 +85,20 @@ function rsaKey(jwk, hasPrivate) {
     const n = unsignedInteger(jwk, "n", 2048);
     const e = unsignedInteger(jwk, "e", 4);
     if (!hasPrivate) return rsaMaterial(n, e);
-    return rsaMaterial(n, e, {
-        d: unsignedInteger(jwk, "d", n.length),
-        p: unsignedInteger(jwk, "p", n.length),
-        q: unsignedInteger(jwk, "q", n.length),
-        dp: unsignedInteger(jwk, "dp", n.length),
-        dq: unsignedInteger(jwk, "dq", n.length),
-        qi: unsignedInteger(jwk, "qi", n.length),
-    });
+    // Own each magnitude as soon as it decodes. A later field or the
+    // provider can reject the key before the caller receives a record.
+    const privateKey = Object.create(null);
+    const names = ["d", "p", "q", "dp", "dq", "qi"];
+    try {
+        for (let i = 0; i < names.length; i++) {
+            const name = names[i];
+            privateKey[name] = unsignedInteger(jwk, name, n.length);
+        }
+        return rsaMaterial(n, e, privateKey);
+    } catch (error) {
+        clearPrivateKey(privateKey);
+        throw error;
+    }
 }
 
 function ecKey(jwk, crv, hasPrivate) {
@@ -104,7 +114,12 @@ function ecKey(jwk, crv, hasPrivate) {
     const x = fixedBytes(jwk, "x", size);
     const y = fixedBytes(jwk, "y", size);
     const d = hasPrivate ? fixedBytes(jwk, "d", size) : undefined;
-    return ecMaterial(crv, { x, y }, d);
+    try {
+        return ecMaterial(crv, { x, y }, d);
+    } catch (error) {
+        if (d) fillKeyBytes(d, 0);
+        throw error;
+    }
 }
 
 function edKey(jwk, crv, hasPrivate, sha512) {
