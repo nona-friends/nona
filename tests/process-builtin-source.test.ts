@@ -13,6 +13,7 @@ import {
 import {
     moduleRecordsPreludeSource,
     promisePreludeSource,
+    topLevelAwaitPreludeSource,
 } from "../src/runtime/promise-source.js";
 import { supportedNativeTargets } from "../src/target.js";
 import {
@@ -513,6 +514,14 @@ for (const target of supportedNativeTargets)
 
 test("module graph checks load only with module records", () => {
     const context = boundary(false);
+    const vm = context.__nonaRegexpVm;
+    assert.equal(vm.evaluateModule, undefined);
+    assert.equal(vm.moduleCore.evaluate, undefined);
+    assert.equal(vm.moduleCore.instantiate, undefined);
+    assert.equal(vm.moduleCore.table, undefined);
+    assert.throws(() => vm.getBuiltinModule(null), {
+        code: "ERR_INVALID_ARG_TYPE",
+    });
     assert.equal(
         runInContext('__nonaRegexpVm.getBuiltinModule("missing")', context),
         undefined,
@@ -522,6 +531,8 @@ test("module graph checks load only with module records", () => {
         undefined,
     );
     runInContext(moduleRecordsPreludeSource, context);
+    assert.equal(typeof vm.evaluateModule, "function");
+    assert.equal(vm.evaluateModule, vm.moduleCore.evaluate);
     runInContext(
         '__nonaRegexpVm.registerModule(0,"a",function(){},[1],{},["b"],[1]);' +
             '__nonaRegexpVm.registerModule(1,"b",function(){},[0],{},[],[]);',
@@ -542,6 +553,31 @@ test("module graph checks load only with module records", () => {
     });
     runInContext("__nonaRegexpVm.moduleCore.table[0].hasTLA=true", context);
     assert.equal(runInContext(load, context), undefined);
+});
+
+test("lazy builtin metadata retains original timers with top-level await linked", () => {
+    const context = boundary(false);
+    const original = () => {};
+    context.setTimeout = original;
+    runInContext(moduleRecordsPreludeSource, context);
+    const vm = context.__nonaRegexpVm;
+    const sync = vm.evaluateModule;
+    runInContext(topLevelAwaitPreludeSource, context);
+    assert.notEqual(vm.evaluateModule, sync);
+    assert.equal(vm.moduleCore.evaluate, sync);
+
+    context.setTimeout = () => {};
+    runInContext(
+        `__nonaRegexpVm.registerModule(0, "node:timers", () => {}, [],
+            undefined, [], [], undefined, ["timers", "node:timers"],
+            () => ({ default: __nonaRegexpVm.createImportMeta(0).host }));`,
+        context,
+    );
+    assert.equal(Object.hasOwn(vm.moduleCore.table[0], "host"), false);
+    const timers = vm.getBuiltinModule("timers");
+    assert.equal(timers.setTimeout, original);
+    assert.equal(Object.hasOwn(timers, "process"), false);
+    assert.equal(vm.getBuiltinModule("node:timers"), timers);
 });
 
 test("Nona-only providers without a default return their real namespace and linking errors precede evaluation", () => {

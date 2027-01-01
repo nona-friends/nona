@@ -24,8 +24,8 @@ export interface RuntimeLink {
  * Preludes that only install globals or built-in methods. Each is linked when
  * one of its trigger names appears in a source: as an identifier, a property
  * name or a string literal (computed access such as globalThis['Proxy']).
- * Reflect and Promise (which also carries the module and script machinery)
- * are always linked.
+ * Reflect and Promise are always linked. Module evaluation lives in the
+ * optional moduleRecords prelude.
  */
 export const preludeTriggers = {
     eventEmitter: ["EventEmitter", "nona.events.emitter"],
@@ -449,6 +449,7 @@ export const syntaxHelperParts: Readonly<Record<string, OptionalPrelude>> = {
     createImportMeta: "moduleRecords",
     createNamespace: "moduleRecords",
     registerModule: "moduleRecords",
+    evaluateModule: "moduleRecords",
     registerScript: "moduleRecords",
     dynamicImport: "moduleRecords",
     endJson: "jsonResponse",

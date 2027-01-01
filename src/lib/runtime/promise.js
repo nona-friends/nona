@@ -1297,114 +1297,37 @@ var __nonaPromiseDrainJobs = (function () {
                 "'";
         throw new failureTypeError(message);
     };
-    var moduleTable = [],
-        modulePaths = objectCreate(null),
-        builtinModules = objectCreate(null);
-    function instantiateModule(index) {
-        var record = moduleTable[index];
-        if (record.instantiated) return;
-        if (record.failed) throw record.error;
-        try {
-            if (record.namespaceFactory) {
-                record.namespace = record.namespaceFactory();
-                record.namespaceFactory = undefined;
-            }
-        } catch (error) {
-            record.status = 2;
-            record.failed = true;
-            record.error = error;
-            throw error;
-        }
-        record.instantiated = true;
-        // The whole static graph must exist before bodies run, including siblings
-        // that a cyclic dependency can reach through a re-exported namespace.
-        for (var i = 0; i < record.requests.length; i++)
-            instantiateModule(record.requests[i]);
-    }
-    function evaluateModule(index) {
-        var stack = [];
-        try {
-            evaluateSync(index, stack);
-        } catch (error) {
-            // Only unfinished components share the failure. Dependencies
-            // popped before the throw keep their successful evaluation.
-            for (var i = 0; i < stack.length; i++) {
-                var failed = stack[i];
-                failed.status = 2;
-                failed.failed = true;
-                failed.error = error;
-            }
-            throw error;
-        }
-    }
-    // As in top-level-await.js, a cycle completes at its earliest member.
-    // Stack positions suffice as DFS indices while the members are pending.
-    function evaluateSync(index, stack) {
-        var record = moduleTable[index];
-        if (record.status === 2) {
-            if (record.failed) throw record.error;
-            return;
-        }
-        // Evaluating, or evaluating-async (3, see top-level-await.js).
-        if (record.status !== 0) return;
-        record.status = 1;
-        record.dfsIndex = record.dfsAncestorIndex = stack.length;
-        append(stack, record);
-        instantiateModule(index);
-        for (var i = 0; i < record.requests.length; i++) {
-            var child = record.requests[i],
-                required = moduleTable[child];
-            evaluateSync(child, stack);
-            if (
-                required.status === 1 &&
-                stack[required.dfsIndex] === required &&
-                required.dfsAncestorIndex < record.dfsAncestorIndex
-            )
-                record.dfsAncestorIndex = required.dfsAncestorIndex;
-        }
-        record.body.call(undefined);
-        if (record.dfsAncestorIndex === record.dfsIndex) {
-            while (stack.length > record.dfsIndex) {
-                stack[stack.length - 1].status = 2;
-                stack.length--;
-            }
-        }
-    }
-    __nonaRegexpVm.evaluateModule = evaluateModule;
-    __nonaRegexpVm.getBuiltinModule = function (id) {
+    // process.getBuiltinModule also validates ids in scripts without a graph.
+    __nonaRegexpVm.getBuiltinModule = (id) => {
         if (typeof id !== "string") {
             var error = new TypeError('The "id" argument must be a string');
             error.code = "ERR_INVALID_ARG_TYPE";
             throw error;
         }
-        if (!hasOwn.call(builtinModules, id)) return undefined;
+        var core = __nonaRegexpVm.moduleCore,
+            builtinModules = core.builtins;
+        if (!builtinModules || !hasOwn.call(builtinModules, id))
+            return undefined;
         var index = builtinModules[id],
-            failure = __nonaRegexpVm.moduleCore.linkError(
-                index,
-                objectCreate(null),
-            );
+            record = core.table[index],
+            failure = core.linkError(index, objectCreate(null));
         if (failure !== undefined) throw new SyntaxError(failure);
         // Process already has a private lazy factory. Its CommonJS default does
         // not require allocating the ESM namespace's individual export getters.
         if (
-            moduleTable[index].path === "node:process" &&
+            record.path === "node:process" &&
             typeof __nonaRegexpVm.processBuiltin === "function"
         )
             return __nonaRegexpVm.processBuiltin();
-        evaluateModule(index);
-        var namespace = moduleTable[index].namespace;
+        core.evaluate(index);
+        var namespace = record.namespace;
         return hasOwn.call(namespace, "default")
             ? namespace.default
             : namespace;
     };
-    // The module records part (module-records.js) registers modules and
-    // implements import() over these.
+    // module-records.js installs the registry and synchronous evaluator.
     __nonaRegexpVm.moduleCore = {
-        table: moduleTable,
-        paths: modulePaths,
-        builtins: builtinModules,
-        evaluate: evaluateModule,
-        instantiate: instantiateModule,
+        builtins: undefined,
         newPromise: newPromise,
         promiseGet: promiseGet,
         enqueue: enqueueCallback,

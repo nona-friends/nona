@@ -1,6 +1,6 @@
 // Top-level await (#306): the evaluation of cyclic module records in ECMA-262
 // 2022 (16.2.1.5.3), linked only when some module of the program has an await
-// at its top level (src/link.ts). Without it, promise.js evaluates every
+// at its top level (src/link.ts). Without it, module-records.js evaluates every
 // module synchronously. A module body with top-level await is an async
 // function: its call returns the promise of its evaluation.
 //
@@ -20,7 +20,7 @@
     // The order in which modules start their asynchronous evaluation
     // (IncrementModuleAsyncEvaluationCount).
     var asyncEvaluationCount = 0;
-    // Modules that promise.js evaluated synchronously have no cycle root.
+    // Modules evaluated synchronously by module-records.js have no cycle root.
     function cycleRoot(module) {
         return module.cycleRoot === undefined ? module : module.cycleRoot;
     }

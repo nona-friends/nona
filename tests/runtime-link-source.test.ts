@@ -14,6 +14,7 @@ import { parse } from "../src/frontend/parser.js";
 import {
     preludeSet,
     requiredSyntaxParts,
+    syntaxHelperParts,
     syntaxOnlyPreludes,
 } from "../src/link.js";
 import { fullRegexpVmPrelude } from "../src/runtime/regexp-vm-source.js";
@@ -468,6 +469,8 @@ test("syntax helpers are linked by the calls of the lowered program", () => {
     const parts = (source: string) =>
         [...requiredSyntaxParts([compileToIR(source)])].sort();
     assert.deepEqual(parts('console.log("hi");'), []);
+    // Registration also selects this part in a complete module graph.
+    assert.equal(syntaxHelperParts.evaluateModule, "moduleRecords");
     assert.deepEqual(parts("with ({ a: 1 }) a;"), ["withStatement"]);
     assert.deepEqual(parts('eval("1 + 1");'), ["evalCode"]);
     assert.deepEqual(parts("class A { static { g(); } }"), ["classElements"]);
