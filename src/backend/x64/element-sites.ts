@@ -23,6 +23,8 @@ export interface SiteEmitter {
     integerKey?(n: number): Reg | undefined;
     /** Exact kind checked at register-loop entry for an invariant view. */
     elementType?(n: number): ElementType | undefined;
+    /** Slot of the invariant view whose offset-adjusted base is live in R11. */
+    r11View?: number;
 }
 type PropertyOp = Extract<Operation, { kind: "property" }>;
 type SetPropertyOp = Extract<Operation, { kind: "setProperty" }>;
@@ -47,16 +49,29 @@ function checkedIndex(s: SiteEmitter, key: number, slow: string) {
     }
 }
 
+type ElementBase = "r11" | "r8";
+
+function loadViewBuffer(s: SiteEmitter, object: number, base: ElementBase) {
+    s.a.load("r10", s.payload(object));
+    s.a.load(base, { base: "r10", disp: TypedArrayLayout.buffer });
+}
+
+function finishViewBase(a: Assembler, base: ElementBase) {
+    a.load(base, { base, disp: ArrayBufferLayout.bytes });
+    a.load("rcx", { base: "r10", disp: TypedArrayLayout.byteOffset });
+    a.add(base, "rcx");
+}
+
 /**
  * The inline part of an element site with a Number key (#240), as the typed
  * array path of rt.elementGet / rt.elementSet (array-elements.ts): a typed
  * array over a fixed-length buffer that is not detached and an integer index
- * below its length, with -0 as 0. R10 = the typed array, RAX = the index,
- * R9 = the element type unless returned statically, R11 = the address of
- * element 0. Anything else jumps to slow before any slot is written.
- * Changes RCX and XMM0-1. A key held as
- * an integer in a register (register-loops.ts) is the index as it is: a
- * negative one fails the unsigned length test.
+ * below its length, with -0 as 0. RAX = the index, R9 = the element type
+ * unless returned statically, base = the address of element 0. R10 holds
+ * the view unless reusing R11. Anything else jumps to slow before any slot
+ * is written. Changes RCX and XMM0-1. A key held as an integer in a
+ * register (register-loops.ts) is the index as it is. A negative one fails
+ * the unsigned length test.
  */
 function typedElement(
     s: SiteEmitter,
@@ -64,6 +79,7 @@ function typedElement(
     key: number,
     slow: string | undefined,
     ordinary?: string,
+    base: ElementBase = "r11",
 ): ElementType | undefined {
     const { a } = s,
         integer = s.integerKey?.(key);
@@ -71,9 +87,9 @@ function typedElement(
     // both endpoints of this affine key. Use its original value (including
     // -0), never recompute it with wrapping integer arithmetic.
     if (slow === undefined) {
-        const type = s.elementType?.(object);
-        a.load("r10", s.payload(object));
-        a.load("r11", { base: "r10", disp: TypedArrayLayout.buffer });
+        const type = s.elementType?.(object),
+            reuse = type !== undefined && s.r11View === object;
+        if (!reuse) loadViewBuffer(s, object, base);
         if (integer) a.mov("rax", integer);
         else {
             a.movsd("xmm0", s.payload(key));
@@ -81,9 +97,7 @@ function typedElement(
         }
         if (type === undefined)
             a.load("r9", { base: "r10", disp: TypedArrayLayout.elementType });
-        a.load("r11", { base: "r11", disp: ArrayBufferLayout.bytes });
-        a.load("rcx", { base: "r10", disp: TypedArrayLayout.byteOffset });
-        a.add("r11", "rcx");
+        if (!reuse) finishViewBase(a, base);
         return type;
     }
     a.load("rax", s.value(object));
@@ -105,18 +119,20 @@ function typedElement(
     a.cmp("rax", "r9");
     a.jcc("ae", slow);
     a.load("r9", { base: "r10", disp: TypedArrayLayout.elementType });
-    a.load("r11", { base: "r11", disp: ArrayBufferLayout.bytes });
-    a.load("rcx", { base: "r10", disp: TypedArrayLayout.byteOffset });
-    a.add("r11", "rcx");
+    finishViewBase(a, "r11");
 }
 
-// typedElement has already included the view's byteOffset in R11. RAX
+// typedElement has already included the view's byteOffset in base. RAX
 // remains the element index until the memory instruction on x64.
-function indexed(a: Assembler, scale: 1 | 4 | 8): Mem {
-    if (a.scaledIndex) return { base: "r11", raxScale: scale };
+function indexed(
+    a: Assembler,
+    scale: 1 | 4 | 8,
+    base: ElementBase = "r11",
+): Mem {
+    if (a.scaledIndex) return { base, raxScale: scale };
     if (scale !== 1) a.shl("rax", scale === 8 ? 3 : 2);
-    a.add("r11", "rax");
-    return { base: "r11" };
+    a.add(base, "rax");
+    return { base };
 }
 
 /** Only reached after the outer guard proved a stable Number view. */
@@ -208,24 +224,30 @@ export function emitTypedElementGet(
         number = a.unique("elementNumber"),
         dense = target || op.unchecked ? undefined : a.unique("elementDense"),
         done = a.unique("elementDone");
+    // Capture the live receiver now. Cold stubs are emitted after all
+    // blocks, when the site's per-operation state is no longer current.
+    const guarded = op.unchecked && op.typedAccess;
+    const restore = guarded && s.r11View !== op.object ? s.r11View : undefined;
+    const base = restore === undefined ? "r11" : "r8";
     const type = typedElement(
         s,
         op.object,
         op.key,
-        op.unchecked && op.typedAccess ? undefined : slow,
+        guarded ? undefined : slow,
         dense,
+        base,
     );
     if (type === undefined) {
         a.cmp("r9", 9);
         a.jcc("ne", other);
     }
     const result = type !== undefined && target ? target : "xmm0";
-    if (type === undefined || type === 9) a.movsd(result, indexed(a, 8));
-    else if (type === 8) a.cvtss2sd(result, indexed(a, 4));
+    if (type === undefined || type === 9) a.movsd(result, indexed(a, 8, base));
+    else if (type === 8) a.cvtss2sd(result, indexed(a, 4, base));
     else {
-        if (type === 7) a.loadSigned32("rax", indexed(a, 4));
-        else if (type === 6) a.load("rax", indexed(a, 4), 32);
-        else a.load("rax", indexed(a, 1), 8);
+        if (type === 7) a.loadSigned32("rax", indexed(a, 4, base));
+        else if (type === 6) a.load("rax", indexed(a, 4, base), 32);
+        else a.load("rax", indexed(a, 1, base), 8);
         a.cvtsi2sd(result, "rax");
     }
     if (type !== undefined && target) return true;
@@ -244,17 +266,17 @@ export function emitTypedElementGet(
         const word = a.unique("elementWord");
         a.cmp("r9", 8);
         a.jcc("ne", word);
-        a.cvtss2sd("xmm0", indexed(a, 4));
+        a.cvtss2sd("xmm0", indexed(a, 4, base));
         a.jmp(number);
         a.label(word);
         a.cmp("r9", 7);
         a.jcc("ne", uint8);
-        a.loadSigned32("rax", indexed(a, 4));
+        a.loadSigned32("rax", indexed(a, 4, base));
         a.jmp(integer);
         a.label(uint8);
         a.cmp("r9", 1);
         a.jcc("ne", slow);
-        a.load("rax", indexed(a, 1), 8);
+        a.load("rax", indexed(a, 1, base), 8);
         a.label(integer);
         a.cvtsi2sd("xmm0", "rax");
         a.jmp(number);
@@ -288,6 +310,12 @@ export function emitTypedElementGet(
         s.pointer("rdx", op.object);
         s.pointer("r8", op.key);
         a.call("rt.elementGet");
+        if (restore !== undefined) {
+            // Only guarded Number reads can interleave. Rebuild from
+            // the live Value after the call. No raw address is spilled.
+            loadViewBuffer(s, restore, "r11");
+            finishViewBase(a, "r11");
+        }
         if (target) a.movsd(target, s.payload(op.dest));
         a.jmp(done);
     });
@@ -305,7 +333,7 @@ function storeNumber(a: Assembler, type: ElementType, slow: string) {
         a.store(indexed(a, 4), "r10", 32);
     } else {
         // NaN, infinities and magnitudes from 2^63 give the indefinite
-        // integer. RCX held the consumed view offset. Keep RAX as index.
+        // integer. RCX is free once the base is ready. Keep RAX as index.
         a.cvttsd2si("r10", "xmm0");
         a.mov("rcx", 0x8000000000000000n);
         a.cmp("r10", "rcx");

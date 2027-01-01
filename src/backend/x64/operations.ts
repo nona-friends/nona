@@ -33,7 +33,11 @@ import {
     typedElementSite,
     type SiteEmitter,
 } from "./element-sites.js";
-import { planRegisterLoops, type RegisterLoop } from "./register-loops.js";
+import {
+    planElementBases,
+    planRegisterLoops,
+    type RegisterLoop,
+} from "./register-loops.js";
 import { emitNewObject } from "./literals.js";
 import { ElementsLayout } from "../../runtime/array-elements.js";
 import { exactIntegerBinary, toInt32Operand } from "./integer-ops.js";
@@ -495,9 +499,11 @@ export function emitFunction(context: EmitContext, fn: FunctionIR): void {
                         }
             }
     }
+    // A slot held in a register loop's register is a Number.
+    const needsFlatten = (n: number) =>
+        !staticConstant(n) && ropeSlots.has(n) && !held(n);
     const flattenSlot = (n: number) => {
-        // (A slot held in a register loop's register is a Number.)
-        if (staticConstant(n) || !ropeSlots.has(n) || held(n)) return;
+        if (!needsFlatten(n)) return;
         const flat = a.unique("flat"),
             check = a.unique("ropeCheck");
         a.load("rax", value(n));
@@ -581,11 +587,12 @@ export function emitFunction(context: EmitContext, fn: FunctionIR): void {
         a.neg("rax");
         numberInto("xmm0", op.yes);
         numberInto("xmm1", op.no);
+        const scratch = sites.r11View === undefined ? "r11" : "r8";
         a.movqFromXmm("r10", "xmm0");
-        a.movqFromXmm("r11", "xmm1");
-        a.xor("r10", "r11");
+        a.movqFromXmm(scratch, "xmm1");
+        a.xor("r10", scratch);
         a.and("r10", "rax");
-        a.xor("r10", "r11");
+        a.xor("r10", scratch);
         a.movqToXmm("xmm0", "r10");
         setNumberDest(op.dest);
     };
@@ -1427,7 +1434,15 @@ export function emitFunction(context: EmitContext, fn: FunctionIR): void {
             { other: number; k: number; negate: boolean } | undefined;
         let fusedGuard:
             Extract<Operation, { kind: "isFunctionCode" }> | undefined;
+        // The normal poll precedes the block's first operation. Stress
+        // inserts a safepoint before every operation. ARM64 consumes its
+        // base while forming the indexed address.
+        const bases =
+            a.scaledIndex && !options.gcStress && region?.elementTypes.size
+                ? planElementBases(fn.id, block, region, needsFlatten)
+                : undefined;
         for (const [index, op] of block.operations.entries()) {
+            sites.r11View = bases?.[index];
             if (promiseDiagnostic)
                 emitPromiseAllocation(a, promiseDiagnostic, op);
             const live = liveness.get(block.id)!.before[index]!,

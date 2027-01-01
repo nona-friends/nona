@@ -276,6 +276,60 @@ export function planRegisterLoops(
     return plans;
 }
 
+/**
+ * For each operation, the invariant view whose element-zero address must
+ * arrive in R11. Only mark spans between actual uses in one x64 block.
+ * elementTypes requires the fixed-view guard, an exact kind check and no
+ * writes to the receiver slot in the loop. Its next use keeps the Value
+ * live in the ordinary stack map, including on a dynamic read's cold path.
+ */
+export function planElementBases(
+    fnId: string,
+    block: BlockIR,
+    loop: RegisterLoop,
+    needsFlatten: (slot: number) => boolean,
+): (number | undefined)[] {
+    const bases: (number | undefined)[] = new Array(
+        block.operations.length,
+    ).fill(undefined);
+    let receiver: number | undefined;
+    let start = 0;
+    for (const [i, op] of block.operations.entries()) {
+        if (typedElementSite(fnId, op) && op.unchecked && op.typedAccess) {
+            // A rope test before the site has its own cold call.
+            if (receiver !== undefined && operationUses(op).some(needsFlatten))
+                receiver = undefined;
+            if (loop.elementTypes.has(op.object)) {
+                if (receiver === op.object) bases.fill(receiver, start, i + 1);
+                // A store can consume the base, but its conversion may
+                // call the runtime. Only an exact load starts a new span.
+                receiver = op.kind === "property" ? op.object : undefined;
+                start = i + 1;
+                continue;
+            }
+            // Interleaved guarded reads use R8 and reconstruct R11 on
+            // return from rt.elementGet. No other cold call is allowed.
+            if (op.kind === "property") continue;
+        }
+        // Both the frame and register forms must preserve R11. Integer
+        // multiplication can use it for an immediate. selectNumber uses
+        // alternate scratch when marked. Everything else ends the span.
+        if (
+            op.kind === "copy" ||
+            op.kind === "constant" ||
+            op.kind === "uninitialized" ||
+            op.kind === "selectNumber" ||
+            (op.kind === "binary" &&
+                op.numeric &&
+                ["+", "-", "*", "/"].includes(op.operator) &&
+                !(op.operator === "*" && loop.integers.has(op.dest)))
+        )
+            continue;
+        receiver = undefined;
+    }
+    return bases;
+}
+
 function planLoop(
     fn: FunctionIR,
     header: number,

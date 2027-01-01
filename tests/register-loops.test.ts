@@ -17,11 +17,16 @@ import {
 // GPRs, proven Number accumulators in XMM registers, written back as boxed
 // Numbers at calls, safepoints and exits.
 
-function functionAssembly(source: string, fn = "js.fn.0"): string {
+function functionAssembly(
+    source: string,
+    fn = "js.fn.0",
+    gcStress = false,
+): string {
     const result = compile(source, {
         fileName: "/app.js",
         target: "linux-x64",
         printAsm: true,
+        gcStress,
     });
     assert.ok(result.ok);
     const assembly = result.assembly!;
@@ -33,7 +38,10 @@ function functionAssembly(source: string, fn = "js.fn.0"): string {
 
 /** The register copy of fn's first planned loop (its `.r` blocks). */
 function registerCopy(source: string, fn = "js.fn.0"): string {
-    const body = functionAssembly(source, fn);
+    return firstRegisterCopy(functionAssembly(source, fn));
+}
+
+function firstRegisterCopy(body: string): string {
     const start = body.search(/\.block\.\d+\.r:/);
     assert.ok(start >= 0, "the loop has a register copy");
     const rest = body.slice(start),
@@ -118,7 +126,8 @@ for (const [name, source] of [
     ["descending update", blend],
 ] as const)
     test(`782: guarded affine indices stay in registers for a nested ${name}`, () => {
-        const hot = registerCopy(source);
+        const body = functionAssembly(source);
+        const hot = firstRegisterCopy(body);
         assert.match(hot, /movsxd rax, dword \[r11\+rax\*4\]/);
         assert.equal(hot.match(/mov \[r11\+rax\*4\], r10d/g)?.length, 1);
         // Only the selected Number needs truncating for the Int32 store.
@@ -128,7 +137,22 @@ for (const [name, source] of [
         if (source === sweep) {
             assert.match(hot, /add r10, r1[45]/);
             assert.match(hot, /seta al[\s\S]*and r10, rax/);
-        } else assert.match(hot, /sub r10, r13[\s\S]*add r12, -1/);
+            assert.equal(hot.match(/add r11, rcx/g)?.length, 1);
+            assert.equal(hot.match(/movsd xmm0, \[r8\+rax\*8\]/g)?.length, 2);
+            assert.match(hot, /movq r8, xmm1/);
+            // Both dynamic loads can miss. Each stub must reconstruct
+            // the local view's base before rejoining the register copy.
+            const restores = body
+                .split("call rt.elementGet\n")
+                .slice(1)
+                .map((s) => s.split("jmp ", 1)[0]!)
+                .filter((s) => s.includes("add r11, rcx"));
+            assert.equal(restores.length, 2);
+        } else {
+            assert.match(hot, /sub r10, r13[\s\S]*add r12, -1/);
+            // The conditional store starts a separate block.
+            assert.equal(hot.match(/add r11, rcx/g)?.length, 2);
+        }
     });
 
 const stamp = `
@@ -256,18 +280,68 @@ function stencil(buffer, n, gain) {
 test("782: a checked local view avoids per-element kind dispatch in the inner loop", () => {
     const hot = registerCopy(stencil);
     assert.doesNotMatch(hot, /\$elementOther\$|cmp r9, 9/);
+    assert.equal(hot.match(/mov r11, \[r11\+/g)?.length, 1);
+    assert.equal(hot.match(/add r11, rcx/g)?.length, 1);
     assert.equal(hot.match(/movsxd rax, dword \[r11\+rax\*4\]/g)?.length, 2);
-    assert.match(hot, /mov \[r11\+rax\*4\], r10d/);
+    assert.equal(hot.match(/mov \[r11\+rax\*4\], r10d/g)?.length, 1);
     assert.match(hot, /mulsd [\s\S]*addsd /);
     assert.match(hot, /\$elementSlow\$/, "overflow still has a slow store");
 
+    if (process.env.NONA_GC_STRESS !== "off") {
+        const stress = firstRegisterCopy(
+            functionAssembly(stencil, "js.fn.0", true),
+        );
+        assert.match(stress, /call rt\.collect/);
+        assert.equal(stress.match(/add r11, rcx/g)?.length, 3);
+    }
     const unknown = registerCopy(
         stencil.replace("new Int32Array(buffer, 4, n)", "buffer"),
     );
     assert.equal(unknown.match(/\$elementOther\$/g)?.length, 3);
+    assert.equal(unknown.match(/add r11, rcx/g)?.length, 3);
     const calls = functionAssembly(stencil.replace("* gain", "* gain()"));
     assert.doesNotMatch(calls, /call rt\.typedLoopGuard/);
     assert.match(calls, /call rt\.elementGet/);
+});
+
+test("782: a guarded view reloads after a slow store and matches Node at nonzero offsets", () => {
+    const update = `
+function update(buffer, n, gap, input) {
+    const a = new Int32Array(buffer, 4, n);
+    for (let i = 0; i < n - gap; i++) {
+        a[i] = a[i] - input[i];
+        a[i] = a[i + gap] - a[i];
+    }
+}`;
+    const hot = registerCopy(update);
+    assert.equal(hot.match(/add r11, rcx/g)?.length, 2);
+    assert.equal(hot.match(/mov \[r11\+rax\*4\], r10d/g)?.length, 2);
+    assert.match(
+        hot,
+        /cmp r10, rcx\n.*je .*\$elementSlow\$[\s\S]*add r11, rcx/,
+    );
+
+    const source =
+        update +
+        `
+for (const C of [Int16Array, Uint32Array, Float32Array, Float64Array]) {
+    const words = new Int32Array([77, 2147483647, -2147483648, 5, -7, 3, 88]);
+    const input = new C([99, -1, 4294967295, NaN, Infinity, 33]);
+    update(words.buffer, 5, 1, input.subarray(1, 5));
+    console.log(words.join());
+}
+// A short input and a shifted overlap both miss the outer guard.
+const words = new Int32Array([77, -4, 3, 1, -9, 11, 88]);
+for (const input of [new Int16Array([7, 2]), words.subarray(0, 4)]) {
+    update(words.buffer, 5, 1, input);
+    console.log(words.join());
+}`;
+    const expected = runOracle(source).stdout;
+    for (const gcStress of [false, true]) {
+        const run = runOnHost(source, { gcStress });
+        assert.equal(run.status, 0, run.stderr);
+        assert.equal(run.stdout, expected, `gcStress=${gcStress}`);
+    }
 });
 
 const rescale = (type: string) => `

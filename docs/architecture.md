@@ -609,9 +609,14 @@ the layout from a local construction of `Uint8Array`, `Uint32Array`,
 `Int32Array`, `Float32Array` or `Float64Array`. JavaScript can replace the constructor,
 so only a match against the actual view's element type authorizes direct
 loads and stores. A mismatch enters the boxed copy with per-site dispatch.
-The [element emitter](../src/backend/x64/element-sites.ts) reloads the
-backing address and view offset at each access, keeps arithmetic in its
-original representation and preserves store conversion checks. The
+The [element emitter](../src/backend/x64/element-sites.ts) can reuse a
+guarded, offset-adjusted backing address between accesses to the same
+invariant view within one x64 register-loop block. Other sites compute
+their own addresses. An interleaved slow read reconstructs the cached
+address from the rooted receiver after returning from the runtime. The
+cache ends at block boundaries and before operations that can invalidate
+it, and is disabled under GC stress. Arithmetic keeps its original
+representation and stores still check conversions. The
 [nested stencil test](../tests/register-loops.test.ts) covers overlapping
 views, nonzero offsets, replaced constructors and conversion overflow.
 

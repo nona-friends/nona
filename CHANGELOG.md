@@ -9,7 +9,8 @@
 
 - Check the element type of eligible local typed arrays once per scalar
   loop entry. Repeated reads and writes then use the verified layout,
-  with per-access dispatch retained on a mismatch
+  with per-access dispatch retained on a mismatch. On x64, eligible nearby
+  accesses to the same view can share its offset-adjusted address
   ([#782](https://github.com/nona-friends/nona/issues/782)).
 
 - Verify that POSIX benchmark descendants with detached stdio stop within a
