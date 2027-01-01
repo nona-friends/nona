@@ -291,33 +291,58 @@ setImmediate(() => {
     );
 });
 
-test("signature lifetime: deferred verification and streaming updates survive GC stress", () => {
-    // Exercise the real provider under allocation stress. A short signature
-    // reaches the RSA length check without an expensive exponentiation.
-    const pub = createPublicKey({ key: vectors[0], format: "jwk" }).export({
+test("signature lifetime: deferred signing failure, verification and streaming updates survive GC stress", () => {
+    // Both RSA paths stop before exponentiation: signing rejects a context
+    // in the provider, and verification rejects a short signature.
+    const rsa = vectors[0];
+    const pub = createPublicKey({ key: rsa, format: "jwk" }).export({
         format: "jwk",
     });
+    const size = (...values: string[]) =>
+        values.reduce((sum, v) => sum + Buffer.byteLength(v, "base64url"), 0);
+    const publicBytes = size(rsa.n, rsa.e);
+    const privateBytes = size(rsa.d, rsa.p, rsa.q, rsa.dp, rsa.dq, rsa.qi);
     const output = runWithCollection(
         `
-import { createPublicKey, createVerify, verify } from 'node:crypto';
+import { createPublicKey, createVerify, sign, verify } from 'node:crypto';
 const baseline = globalThis.collectKeyBytes();
+let calls = 0, failure, rejected;
 function submit() {
     const key = createPublicKey({key:${JSON.stringify(pub)},format:'jwk'});
-    const data = new Uint8Array(4);
+    const region = new Uint8Array(64).fill(42);
+    const data = region.subarray(2,6);
+    const context = new DataView(region.buffer,6,3);
     const stream = createVerify('sha256').update(data);
-    verify('sha256',data,key,data,done);
-    return new WeakRef(stream);
+    const input = {key:${JSON.stringify(rsa)},format:'jwk',context};
+    sign('sha256',data,input,failed);
+    verify('sha256',data,key,data,verified);
+    return [input,key,region.buffer,stream].map(value => new WeakRef(value));
 }
-function done(err,value) {
-    console.log(err === null,value === false);
-    setImmediate(() => console.log(globalThis.collectKeyBytes() - baseline,
-        ref.deref() === undefined));
+function failed(error) {
+    failure = arguments.length === 1 && error.code;
+    complete();
 }
-const ref = submit();
+function verified(error,value) {
+    rejected = arguments.length === 2 && error === null && value === false;
+    complete();
+}
+function complete() {
+    if (++calls === 2) setImmediate(() => console.log('released',calls,failure,rejected,
+        globalThis.collectKeyBytes() - baseline));
+}
+setImmediate(() => console.log('pending',globalThis.collectKeyBytes() - baseline,
+    refs.every(ref => ref.deref() === undefined),calls));
+const refs = submit();
 `,
         true,
     );
-    assert.equal(output, "true true\n0 true\n");
+    // Two public records, one private import, two four-byte messages,
+    // a three-byte context and a four-byte signature. No abandoned updates.
+    const pending = 2 * publicBytes + privateBytes + 2 * 4 + 3 + 4;
+    assert.equal(
+        output,
+        `pending ${pending} true 0\nreleased 2 ERR_CRYPTO_OPERATION_FAILED true 0\n`,
+    );
 });
 
 // Keys have no native handles. Intercept only the FFI boundary of the real

@@ -1308,13 +1308,6 @@ function signatureOptions(key, streaming) {
         if (!isView(context))
             keyError("ERR_INVALID_ARG_TYPE", "Expected a context byte view");
         contextBytes = toBytes(context, undefined, "context");
-        if (contextBytes.length > 255) {
-            const error = new RangeError(
-                "context string must be at most 255 bytes",
-            );
-            error.code = "ERR_OUT_OF_RANGE";
-            throw error;
-        }
     }
     return {
         padding,
@@ -1400,6 +1393,15 @@ function prepareSignature(job, state, input, signature, sigEncoding) {
     // with Ed25519 is instead a provider error, delivered on execution.
     if (algorithm != null || pub.algorithm !== "ed25519")
         job.name = streaming ? algorithm : signatureDigest(algorithm);
+    // Node checks the context type with the options, but its size only
+    // after validating the signature, key and digest, before queueing.
+    if (options.context?.length > 255) {
+        const error = new RangeError(
+            "context string must be at most 255 bytes",
+        );
+        error.code = "ERR_OUT_OF_RANGE";
+        throw error;
+    }
     if (streaming) {
         if (pub.algorithm === "ed25519")
             signatureError(

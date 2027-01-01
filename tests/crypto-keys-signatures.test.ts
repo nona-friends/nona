@@ -104,11 +104,13 @@ test("signature callbacks: synchronous validation, provider errors and false res
     run(
         imports +
             `
-const key = createPrivateKey(jwk(${JSON.stringify(vectors[0])}));
+const input = jwk(${JSON.stringify(vectors[0])});
+const key = createPrivateKey(input);
 const pub = createPublicKey(key);
 const ed = createPrivateKey(jwk(${JSON.stringify(vectors[3])}));
 const ec = createPublicKey(jwk(${JSON.stringify(vectors[1])}));
 const sig = Buffer.from('${sig.toString("hex")}','hex');
+const longContext = new Uint8Array(256);
 const unexpected = () => console.log('unexpected callback');
 function check(fn) {
     try { fn(); console.log('no throw'); }
@@ -116,7 +118,8 @@ function check(fn) {
 }
 for (const [name,k] of [['bad-digest',key],['bad-digest',ed],[false,key],['sha256',{}],
     ['sha256','invalid PEM'],['sha256',{key,padding:'3'}],['sha256',{key,saltLength:0.5}],
-    [null,{key:ed,context:'bad'}],[null,{key:ed,context:new Uint8Array(256)}],
+    [null,{key:ed,context:'bad'}],[null,{key:ed,context:longContext}],
+    ['bad-digest',{key:ed,context:longContext}],[null,{key:{},context:longContext}],
     ['sha256',{key,dsaEncoding:'invalid'}]]) {
     check(() => sign(name,message,k,unexpected));
     check(() => verify(name,message,k,sig,unexpected));
@@ -125,6 +128,7 @@ check(() => sign(null,message,pub,unexpected));
 check(() => sign(null,message,null,unexpected));
 check(() => sign(null,{},key,unexpected));
 check(() => verify(null,message,pub,{},unexpected));
+check(() => verify(null,message,{key:ed,context:longContext},{},unexpected));
 check(() => verify(null,message,crypto.createSecretKey(message),sig,unexpected));
 check(() => sign(null,message,key,null));
 check(() => verify(null,message,pub,sig,42));
@@ -136,6 +140,7 @@ const jobs = [
     cb => verify('sha256',message,pss(pub,500),sig,cb),
     cb => sign('sha256',message,ed,cb),
     cb => verify('sha256',message,ed,sig,cb),
+    cb => sign('sha256',message,{...input,context:message},cb),
     cb => verify('sha256',message,{key:pub,context:message},sig,cb),
     cb => verify('sha256',message,{key:ec,dsaEncoding:'ieee-p1363'},sig,cb),
     cb => verify('sha256','modified',pub,sig,cb),
@@ -190,7 +195,10 @@ test("signature callbacks: transient keys and snapshots are wiped before deliver
 let releases = 0;
 export function count() { return releases; }
 function clearSignatureJob(job) {
-    const bytes = [job.record.privateKey?.d, job.bytes, job.sig, job.options.context];
+    const bytes = [job.record.privateKey?.d, job.bytes, job.sig];
+    // Only the oversized context is still borrowed when validation throws.
+    const context = job.options.context;
+    if (context && context.length <= 255) bytes.push(context);
     wipe(job);
     for (const view of bytes)
         if (view && !view.every(byte => byte === 0)) throw new Error('uncleared snapshot');
@@ -209,25 +217,29 @@ function unexpected() { throw new Error('unexpected callback'); }
 try { sign('unknown','data',input,unexpected); }
 catch (error) { if (error.code !== 'ERR_CRYPTO_INVALID_DIGEST') throw error; }
 if (count() !== 1) throw new Error('digest rejection');
+const longContext = new Uint8Array(256).fill(42);
+try { sign(null,'data',{...input,context:longContext},unexpected); }
+catch (error) { if (error.code !== 'ERR_OUT_OF_RANGE') throw error; }
+if (count() !== 2 || !longContext.every(byte => byte === 42)) throw new Error('context rejection');
 const schedule = globalThis.setImmediate;
 globalThis.setImmediate = () => { throw new Error('schedule'); };
 try { sign(null,data,options,unexpected); }
 catch (error) { if (error.message !== 'schedule') throw error; }
 finally { globalThis.setImmediate = schedule; }
-if (count() !== 2) throw new Error('scheduler rejection');
+if (count() !== 3) throw new Error('scheduler rejection');
 sign('sha256',data,input,error => {
-    if (error?.code !== 'ERR_OSSL_INVALID_DIGEST' || count() !== 3) throw new Error('provider rejection');
+    if (error?.code !== 'ERR_OSSL_INVALID_DIGEST' || count() !== 4) throw new Error('provider rejection');
     sign(null,data,options,(error,sig) => {
-        if (error || count() !== 4) throw new Error('sign');
+        if (error || count() !== 5) throw new Error('sign');
         verify(null,data,options,sig,(error,valid) => {
-            if (error || !valid || count() !== 5 || data.toString() !== 'data' ||
+            if (error || !valid || count() !== 6 || data.toString() !== 'data' ||
                 context.toString() !== 'context' || !sig.some(byte => byte !== 0))
                 throw new Error('verify');
             console.log('complete');
         });
     });
 });
-if (count() !== 2) throw new Error('early execution');
+if (count() !== 3) throw new Error('early execution');
 `,
         "console.log('complete');",
         { "crypto.mjs": source },
