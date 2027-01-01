@@ -1282,10 +1282,7 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
                 // At a recursion cutoff, preserve callbacks from a spread or
                 // from an opaque invocation of another closure at this site.
                 const current = active.get(target.node);
-                path =
-                    current && (spread || current !== target)
-                        ? escape(path, args, instance)
-                        : escapeSuffix(path, args, instance);
+                const opaqueCall = current && (spread || current !== target);
                 let supplied = forwarding === "call" ? restFrom(args, 1) : args;
                 if (forwarding === "apply") {
                     const array = itemAt(args, 1);
@@ -1293,11 +1290,24 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
                         throwing.push(path);
                         return [];
                     }
+                    // Only the receiver and the list can be consumed. When
+                    // a spread hides their positions, keep the possible inputs.
+                    if (args.spread >= 0 && args.spread < 2) {
+                        let earliestIndex = args.spread;
+                        for (const argument of args.items.slice(
+                            args.spread + 1,
+                        )) {
+                            if (earliestIndex === 2) break;
+                            if (argument === unknownSpread) continue;
+                            path = escape(path, argument, instance);
+                            earliestIndex++;
+                        }
+                    }
                     if (array.items) {
                         supplied = sequence(
                             array.items.map((item) => resolveItem(path, item)),
                         );
-                        path = active.has(target.node)
+                        path = current
                             ? escape(path, supplied, instance)
                             : escapeSuffix(path, supplied, instance);
                     } else if (array.kind === "Literal") {
@@ -1308,7 +1318,12 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
                         path = escape(path, array, instance);
                         supplied = sequence([unknownSpread]);
                     }
-                }
+                    if (opaqueCall && !target.node.arrow)
+                        path = escape(path, first, instance);
+                } else
+                    path = opaqueCall
+                        ? escape(path, args, instance)
+                        : escapeSuffix(path, args, instance);
                 const call = visitFunction(
                     target,
                     path,
@@ -1487,7 +1502,7 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
                 indexedInput(node.argument, path),
             );
             if (indexed.paths.length) readIndex(node.argument, indexed);
-            visit(node.argument, other);
+            evaluate(node.argument, other);
             live.paths = indexed.paths.map((path) => {
                 const value = truthy(path);
                 return {
