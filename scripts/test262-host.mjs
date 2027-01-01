@@ -379,6 +379,8 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
             ? read(node.object, path)?.fields?.get(String(node.property.value))
             : undefined;
     const read = (node, path) => {
+        if (node.kind === "This" && path.cells.has(receiverBinding))
+            return load(path, receiverBinding);
         const name = globalName(node);
         if (name) return path[name];
         const qualified = qualifiedName(node);
@@ -520,8 +522,6 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
             return moduleEntry
                 ? { kind: "Literal", value: undefined, span: node.span }
                 : "root";
-        if (node.kind === "This" && path.cells.has(receiverBinding))
-            return load(path, receiverBinding) ?? { kind: "unknown" };
         if (node.kind === "Literal") return node;
         if (node.kind === "FunctionExpression")
             return closure(node, path, live.instance);
@@ -904,7 +904,12 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
             Object.hasOwn(value.items, edit.name) &&
             value.items[edit.name] !== arrayHole
         ) {
-            if (value.items[edit.name] === edit.value) return value;
+            // A mapped arguments slot writes the parameter cell instead.
+            if (
+                value.items[edit.name]?.kind === "mapped" ||
+                value.items[edit.name] === edit.value
+            )
+                return value;
             const items = value.items.slice();
             items[edit.name] = edit.value;
             return { ...value, items };
@@ -949,6 +954,16 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
         const opaque = reference(receiver);
         if (opaque?.kind !== "object" && opaque?.kind !== "constructed")
             return path;
+        const mapped = edit && receiver.items?.[edit.name];
+        if (mapped?.kind === "mapped") {
+            const bindings = new Map(path.bindings);
+            bindings.set(mapped.cell, edit.value);
+            return revisitCallbacks(
+                { ...path, bindings },
+                undefined,
+                mapped.cell,
+            );
+        }
         if (
             contents(receiver) &&
             !contents(updateOwnShape(receiver, opaque, edit))
@@ -1368,7 +1383,7 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
         instance,
         args = sequence([unknownSpread]),
         construct = false,
-        callableReceiver,
+        thisValue,
     ) => {
         const { node, captures } = target;
         const opaque = { normal: [caller], thrown: [caller] };
@@ -1398,11 +1413,11 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
             },
             fn.locals.filter((binding) => !binding.lexical),
         );
-        if (!node.arrow && callableReceiver)
+        if (!node.arrow && thisValue)
             path = store(
                 activate(path, [receiverBinding]),
                 receiverBinding,
-                callableReceiver,
+                thisValue,
             );
         if (fn.self) path = store(path, fn.self, target);
         if (fn.argumentsBinding)
@@ -1673,13 +1688,19 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
                     path = opaqueCall
                         ? escape(path, args, instance)
                         : escapeSuffix(path, args, instance);
+                const thisValue = forwarding ? first : receiver;
+                const knownReceiver =
+                    callable(thisValue) ||
+                    (!forwarding &&
+                        (thisValue?.kind === "object" ||
+                            thisValue?.kind === "constructed"));
                 const call = visitFunction(
                     target,
                     path,
                     instance,
                     supplied,
                     construct,
-                    forwarding && callable(first) ? first : undefined,
+                    knownReceiver ? thisValue : undefined,
                 );
                 normal = call.normal;
                 throwing.push(...call.thrown);
@@ -1715,6 +1736,13 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
                     path = invalidateMutation(path, receiver, instance);
                     for (const argument of args.items)
                         path = invalidateMutation(path, argument, instance);
+                } else if (
+                    target === "String" ||
+                    (target === "Symbol" && !construct)
+                ) {
+                    // These builtins can invoke user code while coercing the
+                    // first argument. Array does not coerce its elements.
+                    path = invalidateMutation(path, first, instance);
                 }
                 if (target !== "Object") throwing.push(path);
                 normal = [path];
@@ -1747,18 +1775,22 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
                 name,
             });
         if (reference(receiver) === reference(path.globalThis)) {
-            if (name === "$262") return { ...path, detached: path.value };
+            if (name === "$262")
+                return revisitCallbacks(
+                    { ...path, detached: path.value },
+                    undefined,
+                    "globalThis",
+                );
             const current = path.globalThis;
             if (receiver?.fields?.has(name) && current.fields?.has(name)) {
-                const fields = new Map(current.fields);
-                fields.set(name, reference(path.value));
-                return revisitCallbacks(
-                    write(path, "globalThis", { ...current, fields }),
-                    {
-                        kind: "globalProperty",
-                        name: "globalThis",
-                    },
-                );
+                // The stored identity is still useful after an aggregate
+                // escapes. Inspect any callables before discarding its shape.
+                if (contents(path.value))
+                    path = escape(path, path.value, instance, false);
+                return invalidateMutation(path, current, instance, {
+                    name,
+                    value: reference(path.value),
+                });
             }
         }
         return instance === undefined
@@ -1873,7 +1905,14 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
         if (node.kind === "Member" && patternAssignment(node.object))
             return evaluate(node, live);
         if (visitOwnData(node, live, visit)) return;
-        if (qualifiedName(node)) {
+        const qualified = qualifiedName(node);
+        if (qualified) {
+            observing?.reads.add("globalThis");
+            if (
+                observing &&
+                live.paths.some((path) => path.globalThis === "root")
+            )
+                observing.reads.add(qualified);
             mayThrow(live);
             return;
         }

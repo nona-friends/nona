@@ -1797,6 +1797,49 @@ test("AOT spread callbacks survive indexed arguments and opaque consumers", asyn
             ["intrinsic Array"],
         ],
         [
+            `function run(value) {
+                 arguments[0] = "written through arguments";
+                 $262.agent.start(value);
+                 value = "written through parameter";
+                 $262.agent.start(arguments[0]);
+             }
+             run(false);`,
+            ["written through arguments", "written through parameter"],
+        ],
+        [
+            `var globalThis = { Array: false };
+             Promise.resolve().then(() => {
+                 if (globalThis.Array) $262.agent.start("updated global property");
+             });
+             globalThis.Array = true;`,
+            ["updated global property"],
+        ],
+        [
+            `let value;
+             String(value = ({} = {
+                 ready: false,
+                 toString() { this.ready = true; return ""; }
+             }));
+             if (value.ready) $262.agent.start("coercive String");`,
+            ["coercive String"],
+        ],
+        [
+            `let value;
+             Symbol(value = ({} = {
+                 ready: false,
+                 toString() { this.ready = true; return ""; }
+             }));
+             if (value.ready) $262.agent.start("coercive Symbol");`,
+            ["coercive Symbol"],
+        ],
+        [
+            `const [...list] = [null, false];
+             list[0] = function () { this[1] = true; };
+             list[0]();
+             if (list[1]) $262.agent.start("written through this");`,
+            ["written through this"],
+        ],
+        [
             `const xs = [0, true];
              let value;
              if (([value] = [...xs, false])[1]) $262.agent.start("unknown spread");`,
@@ -1813,6 +1856,12 @@ test("AOT spread callbacks survive indexed arguments and opaque consumers", asyn
              [globalThis.Promise] = [() => $262.agent.start("replacement callback")];
              globalThis.Promise();`,
             ["replacement callback"],
+        ],
+        [
+            `var globalThis = { Array: null };
+             [globalThis.Array] = [[() => $262.agent.start("nested callback")]];
+             globalThis.Array[0]();`,
+            ["nested callback"],
         ],
         [
             `globalThis = {};
