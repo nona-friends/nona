@@ -1059,6 +1059,107 @@ test("AOT extraction resolves hoisted declarations at the call site", async () =
     );
 });
 
+test("AOT extraction uses the lexical state at invocation for function expressions", async () => {
+    const call = "$262.agent.start(ARG);";
+    const body = `{ if (ready) ${call} }`;
+    const arrow = `const launch = () => ${body};`;
+    const init = "const ready = true;";
+    const ordinary = "{ agent: { start(v) { return v; } } }";
+    const caught = `const launch = function run() {
+        try { $262 = replacement; } catch { ${call} }
+    };`;
+    await checkAgentCalls(
+        [
+            `${arrow} ${init} launch();`,
+            `let launch; launch = () => ${body}; ${init} launch();`,
+            `var launch = function run() ${body}; ${init} launch();`,
+            `${arrow} const run = launch; ${init} run();`,
+            `${caught} launch(); const replacement = ${ordinary};`,
+            `${arrow} Promise.resolve().then(launch); ${init}`,
+            `register(function run() ${body}); ${init}`,
+            `${arrow} register({ launch }); ${init}`,
+            `${arrow} callbacks.run = launch; ${init}`,
+            `${arrow} let ready = false; register(launch); ready = true;`,
+            `let launch; launch = function run() ${body}; ${init} launch();`,
+            `function invoke(fn) { fn(); } ${arrow} ${init} invoke(launch);`,
+        ],
+        [
+            `${arrow} launch(); ${init}`,
+            `${arrow} const ready = false; launch();`,
+            `${arrow} let ready; launch();`,
+            `${arrow} register(launch); const ready = false;`,
+            `${arrow} register(launch); $262 = ${ordinary}; ${init}`,
+            `${arrow} ${init} if (false) launch();`,
+            `let launch = () => ${body}; ${init} launch = () => {}; launch();`,
+            `${caught} const replacement = ${ordinary}; launch();`,
+            `${arrow} ${init} launch($262 = ${ordinary});`,
+            `const launch = () => { ${call} }; $262 = ${ordinary}; launch();`,
+        ],
+    );
+});
+
+test("AOT extraction copies only reached Annex B block bindings", async () => {
+    const launch = "function launch() { $262.agent.start(ARG); }";
+    const block = `switch (0) { case 0: ${launch} }`;
+    await checkAgentCalls(
+        [
+            `${block} launch();`,
+            `switch (0) { case 0: case 1: ${launch} } launch();`,
+            `function outer() { { ${launch} } launch(); } outer();`,
+            `${block} new Promise(launch);`,
+        ],
+        [
+            `switch (0) { case 0: break; case 1: ${launch} } launch();`,
+            `switch (0) { case 0: launch = () => {}; ${launch} } launch();`,
+            `function outer() { "use strict"; ${block} launch(); } outer();`,
+            `function outer(launch) { ${block} launch(); } outer(() => {});`,
+            `const launch = () => {}; ${block} launch();`,
+            `${block} $262 = { agent: { start(v) {} } }; launch();`,
+        ],
+    );
+});
+
+test("AOT extraction invokes the captured built-in Promise executor after arguments", async () => {
+    const launch = "function launch() { $262.agent.start(ARG); }";
+    const other = "function Other() {}";
+    await checkAgentCalls(
+        [
+            `${launch} new Promise(launch);`,
+            `${launch} new globalThis["Promise"](launch);`,
+            `${launch} new Promise(launch, launch = function () {});`,
+            `${launch} new Promise((Promise = function () {}, launch));`,
+            `${launch} const P = Promise; Promise = null; new P(launch);`,
+        ],
+        [
+            `${launch} new Promise(launch, $262 = { agent: { start(v) {} } });`,
+            `${launch} new Promise(() => {}, launch);`,
+            `${launch} let f = () => {}; new Promise(f, f = launch);`,
+            `${launch} { function Promise() {} new Promise(launch); }`,
+            `${launch} ${other} globalThis.Promise = Other; new Promise(launch);`,
+            `${launch} ${other} Promise = Other; new globalThis.Promise(launch);`,
+            `${launch} ${other} new Other(launch);`,
+            `${launch} new Object(launch);`,
+            `${launch} Promise(launch);`,
+            `function launch() { if (ready) $262.agent.start(ARG); }
+             new Promise(launch); const ready = true;`,
+        ],
+    );
+    const host = await import(
+        pathToFileURL(resolve("scripts/test262-host.mjs")).href
+    );
+    const source = `
+        const launch = () => $262.agent.start("executor");
+        new Promise(launch, $262.agent.start("argument"));
+        launch();
+    `;
+    for (const auditMode of [false, true])
+        assert.deepEqual(host.agentSources(source, auditMode), [
+            "argument",
+            "executor",
+            "executor",
+        ]);
+});
+
 test("AOT extraction retains constructor result identity across argument effects", async () => {
     const call = "$262.agent.start(ARG);";
     await checkAgentCalls(
@@ -1122,6 +1223,65 @@ test("AOT extraction keeps separate starts in counted iterations and calls", asy
             "same",
             "same",
         ]);
+});
+
+test("AOT agent templates use captured bindings across shadowing loops and calls", async () => {
+    const host = await import(
+        pathToFileURL(resolve("scripts/test262-host.mjs")).href
+    );
+    const start = "$262.agent.start(`void ${i};`);";
+    const launch = `function launch() { ${start} }`;
+    const loop = "for (let i = 0; i < 2; i++)";
+    for (const auditMode of [false, true]) {
+        assert.deepEqual(
+            host.agentSources(
+                `const launch = () => { ${start} }; register(launch); const i = 7;`,
+                auditMode,
+            ),
+            ["void 7;"],
+        );
+        assert.deepEqual(
+            host.agentSources(
+                `const i = 7; ${launch} for (let i = 0; i < 1; i++) launch();`,
+                auditMode,
+            ),
+            ["void 7;"],
+        );
+        assert.deepEqual(
+            host.agentSources(
+                `const i = 7; ${launch} ${loop} {
+                    const local = () => { ${start} };
+                    launch(); local();
+                }`,
+                auditMode,
+            ),
+            ["void 7;", "void 0;", "void 7;", "void 1;"],
+        );
+        assert.deepEqual(
+            host.agentSources(
+                `${loop} {
+                    const source = \`void \${i + 2};\`;
+                    const launch = () => $262.agent.start(source);
+                    { const source = "data"; launch(); }
+                }`,
+                auditMode,
+            ),
+            ["void 2;", "void 3;"],
+        );
+    }
+    for (const source of [
+        `const i = 7; function launch(i) { ${start} } ${loop} launch(input());`,
+        `const i = input(); ${launch} ${loop} launch();`,
+        `const i = 7; { const i = input(); ${start} }`,
+        `let i = 7; for (i of input()) { ${start} }`,
+    ]) {
+        assert.deepEqual(host.agentSources(source), [], source);
+        assert.throws(
+            () => host.agentSources(source, true),
+            { adapter: true, message: /statically/ },
+            source,
+        );
+    }
 });
 
 test("AOT extraction catches implicit throws at heritage and iterator acquisition", async () => {
