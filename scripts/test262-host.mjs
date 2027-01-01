@@ -103,16 +103,17 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
         paths: [{ globalThis: "root", $262: "host", saved: [] }],
         scriptThis: !moduleEntry,
     };
-    // Ordinary values have fresh identities. Only aliasing between live
-    // slots matters, so number them by first use at a join. The state space
-    // depends on nesting depth, not the number of preceding replacements.
+    // Keep literals for branch tests. Fresh objects are always truthy, but
+    // an unknown result could also be falsy or nullish. Number identities
+    // by first use so repeated replacements do not keep making new paths.
     const pathKey = ({ globalThis, $262, detached, value, saved }) => {
         const ids = new Map();
         return [globalThis, $262, detached, value, ...saved]
             .map((slot) => {
-                if (typeof slot !== "symbol") return slot;
+                if (typeof slot !== "object") return slot;
+                if (slot.kind === "Literal") return "literal" + slot.span.start;
                 if (!ids.has(slot)) ids.set(slot, ids.size);
-                return ids.get(slot);
+                return slot.kind + ids.get(slot);
             })
             .join(",");
     };
@@ -121,6 +122,21 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
         for (const path of [...live.paths, ...paths])
             unique.set(pathKey(path), path);
         live.paths = [...unique.values()];
+    };
+    // An unknown test admits both outcomes, with the operand effects and
+    // value on each path still paired.
+    const split = (live, test) => {
+        const yes = [],
+            no = [];
+        for (const path of live.paths) {
+            const result = test(path);
+            if (result !== false) yes.push(path);
+            if (result !== true) no.push(path);
+        }
+        return [
+            { ...live, paths: yes },
+            { ...live, paths: no },
+        ];
     };
     // Nested evaluation can fork a path. Keep its suspended values with
     // that path until the enclosing operation consumes them.
@@ -152,7 +168,7 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
     };
     // A replacement receiver can itself be given the host. Its $262 is
     // independent of the direct binding until globalThis changes again.
-    const write = (path, name, value = Symbol()) => {
+    const write = (path, name, value = { kind: "unknown" }) => {
         if (name === "globalThis" && value !== path.globalThis)
             return {
                 ...path,
@@ -230,8 +246,28 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
         }
         return undefined;
     };
-    // An assignment yields the value already evaluated on each path. Reading
-    // its RHS again after the write could observe a different globalThis.
+    const objectResults = new Set([
+        "ObjectLiteral",
+        "ArrayLiteral",
+        "RegExpLiteral",
+        "FunctionExpression",
+        "ClassExpression",
+        "New",
+    ]);
+    const resultOf = (node, path, live) => {
+        if (node.kind === "This" && live.scriptThis) return "root";
+        if (node.kind === "Literal") return node;
+        if (objectResults.has(node.kind)) return { kind: "object" };
+        return read(node, path) ?? { kind: "unknown" };
+    };
+    const truthy = ({ value }) => {
+        if (value.kind === "unknown") return;
+        return value.kind !== "Literal" || !!value.value;
+    };
+    // An assignment or branch yields the value already evaluated on each
+    // path. Reading its operands again could observe a different globalThis.
+    const logical = (node) =>
+        node.kind === "Binary" && ["&&", "||", "??"].includes(node.operator);
     const evaluate = (node, live) => {
         if (node.kind === "Binary" && node.operator === ",") {
             visit(node.left, live);
@@ -240,34 +276,48 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
         visit(node, live);
         if (
             node.kind === "Conditional" ||
+            logical(node) ||
             (node.kind === "Assignment" && node.operator === "=")
         )
             return;
         live.paths = live.paths.map((path) => ({
             ...path,
-            value:
-                node.kind === "This" && live.scriptThis
-                    ? "root"
-                    : (read(node, path) ?? Symbol()),
+            value: resultOf(node, path, live),
         }));
     };
-    // Snapshot completed operand effects before committing a pending write.
-    // Unwind expression temporaries to the enclosing try.
-    const mayThrow = (live, paths = live.paths) => {
-        const { thrown } = live;
-        if (!thrown || !paths.length) return;
+    // Keep abrupt completions out of the next statement. Each construct
+    // consumes its own exits and forwards the rest, unwinding temporaries
+    // (including pending stores) to the depth at which it was entered.
+    const frame = (live) => ({
+        ...live,
+        exits: new Map(),
+        depth: live.paths[0]?.saved.length,
+    });
+    const leave = (live, reason, paths = live.paths) => {
+        if (!live.exits || !paths.length) return;
+        if (!live.exits.has(reason)) live.exits.set(reason, { paths: [] });
         merge(
-            thrown,
+            live.exits.get(reason),
             paths.map(({ globalThis, $262, detached, saved }) => ({
                 globalThis,
                 $262,
                 detached,
-                saved: saved.slice(0, thrown.depth),
+                saved: saved.slice(0, live.depth),
             })),
         );
     };
+    const mayThrow = (live, paths) => leave(live, "Throw", paths);
+    const take = (inner, reason) => {
+        const paths = inner.exits.get(reason)?.paths ?? [];
+        inner.exits.delete(reason);
+        return paths;
+    };
+    const finish = (live, inner) => {
+        live.paths = inner.paths;
+        for (const [reason, group] of inner.exits)
+            leave(live, reason, group.paths);
+    };
     const throwingOperations = new Set([
-        "Throw",
         "Call",
         "New",
         "Member",
@@ -279,71 +329,155 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
         "Update",
         "Assignment",
     ]);
-    const visit = (node, live) => {
+    // Binder identities distinguish shadowing and TDZ reads. A declaration
+    // is safe to read only after its initializer, and a fresh entry to a
+    // block (including a direct switch match) skips earlier initializers.
+    const initialized = new Set();
+    const initialize = (target) => {
+        for (const id of boundNames(target))
+            initialized.add(bound.bindings.get(id));
+    };
+    const enter = (node) => {
+        for (const binding of bound.lexicalScopes.get(node) ?? [])
+            initialized.delete(binding);
+        for (const fn of bound.scopeFunctions.get(node) ?? [])
+            initialize(fn.declaration.id);
+    };
+    const safeRead = (node) => {
+        if (bound.withChains.has(node)) return false;
+        const binding = bound.bindings.get(node);
+        return (
+            globalName(node) ||
+            (binding &&
+                binding.kind !== "globalProperty" &&
+                (!binding.lexical || initialized.has(binding)))
+        );
+    };
+    const visitSwitch = (node, live) => {
+        evaluate(node.discriminant, live);
+        enter(node);
+        // Only unmatched paths evaluate the next test. Default is a
+        // fallback even if there are more tests after it.
+        let unmatched = { ...live };
+        save(unmatched, (path) => path.value);
+        const entries = new Map();
+        let fallback;
+        for (const clause of node.cases) {
+            if (!clause.test) {
+                fallback = clause;
+                continue;
+            }
+            evaluate(clause.test, unmatched);
+            const [match, miss] = split(unmatched, ({ saved, value }) => {
+                const key = saved.at(-1);
+                if (key.kind === "Literal" && value.kind === "Literal")
+                    return key.value === value.value;
+                if (key.kind === "unknown" || value.kind === "unknown") return;
+                return key === value;
+            });
+            entries.set(clause, match);
+            unmatched = miss;
+        }
+        entries.set(fallback, unmatched);
+        for (const entry of entries.values()) restore(entry, (path) => path);
+
+        // Visit each body once, joining direct matches with fallthrough.
+        const body = frame(live);
+        body.paths = [];
+        for (const clause of node.cases) {
+            const { paths } = entries.get(clause);
+            if (paths.length) enter(node);
+            merge(body, paths);
+            visit(clause.body, body);
+        }
+        if (!fallback) merge(body, unmatched.paths);
+        merge(body, take(body, "Break"));
+        finish(live, body);
+    };
+    const iteration = (node, loop, labels) => {
+        visit(node.body, loop);
+        merge(loop, take(loop, "Continue"));
+        for (const label of labels)
+            merge(loop, take(loop, "Continue " + label));
+    };
+    const visit = (node, live, labels = []) => {
+        if (!live.paths.length) return;
         if (Array.isArray(node)) {
             for (const item of node) visit(item, live);
             return;
         }
         if (!node || typeof node !== "object") return;
-        // A deferred body or a skipped branch must not hide a later host call.
+        if (node.kind === "Block") enter(node);
+        // Deferred bodies have their own exits and cannot change the caller.
         if (node.kind === "Function" || node.kind === "FunctionExpression")
             live = {
                 paths: live.paths,
                 scriptThis: live.scriptThis && !!node.arrow,
             };
+        if (node.kind === "Switch") return visitSwitch(node, live);
+        if (node.kind === "Labeled") {
+            const body = frame(live);
+            visit(node.body, body, [...labels, node.label.name]);
+            merge(body, take(body, "Break " + node.label.name));
+            finish(live, body);
+            return;
+        }
+        if (["Throw", "Break", "Continue", "Return"].includes(node.kind)) {
+            visit(node.argument, live);
+            leave(live, node.kind + (node.label ? " " + node.label.name : ""));
+            live.paths = [];
+            return;
+        }
         if (node.kind === "If" || node.kind === "Conditional") {
-            visit(node.test, live);
-            // Inspect both arms for workers. Only reachable arms contribute
-            // normal or exceptional states to the enclosing statement.
-            const known = node.test.kind === "Literal";
-            const consequent = { ...live },
-                alternate = { ...live };
-            if (known) {
-                const skipped = node.test.value ? alternate : consequent;
-                skipped.thrown = undefined;
-            }
+            evaluate(node.test, live);
+            const [consequent, alternate] = split(live, truthy);
             const arm = node.kind === "Conditional" ? evaluate : visit;
             arm(node.consequent, consequent);
             arm(node.alternate, alternate);
-            live.paths =
-                known && !node.test.value ? alternate.paths : consequent.paths;
-            if (!known) merge(live, alternate.paths);
+            live.paths = consequent.paths;
+            merge(live, alternate.paths);
             return;
         }
         if (node.kind === "Try") {
-            const thrown = { paths: [], depth: live.paths[0]?.saved.length };
-            const body = { ...live, thrown };
+            const body = frame(live);
             visit(node.body, body);
-            live.paths = body.paths;
             if (node.handler) {
-                const caught = { ...live, paths: thrown.paths, thrown };
-                thrown.paths = [];
-                if (node.parameter?.kind !== "Identifier")
+                const caught = { ...body, paths: take(body, "Throw") };
+                if (node.parameter && node.parameter.kind !== "Identifier")
                     visit(node.parameter, caught);
+                if (node.parameter) initialize(node.parameter);
                 visit(node.handler, caught);
-                merge(live, caught.paths);
+                merge(body, caught.paths);
             }
-            // Visit finally once, even when an exception is still in flight.
-            // Only normal completions continue beyond this statement.
-            if (node.finalizer && thrown.paths.length) {
-                save(live, () => false);
-                save(thrown, () => true);
-                merge(live, thrown.paths);
-                visit(node.finalizer, live);
-                const pending = (path) => path.saved.at(-1);
-                thrown.paths = live.paths.filter(pending);
-                live.paths = live.paths.filter((path) => !pending(path));
-                restore(live, (path) => path);
-            } else visit(node.finalizer, live);
-            mayThrow(live, thrown.paths);
+            if (!node.finalizer) return finish(live, body);
+            // Finally runs once over all completions. A new exit overrides
+            // the suspended one, otherwise resume it with the updated state.
+            live.paths = body.paths;
+            save(live, () => "normal");
+            for (const [reason, group] of body.exits) {
+                save(group, () => reason);
+                merge(live, group.paths);
+            }
+            visit(node.finalizer, live);
+            restore(live, (path, reason) => {
+                if (reason === "normal") return path;
+                leave(live, reason, [path]);
+            });
+            live.paths = live.paths.filter(Boolean);
             return;
         }
-        if (
-            node.kind === "Binary" &&
-            ["&&", "||", "??"].includes(node.operator)
-        ) {
-            visit(node.left, live);
-            visit(node.right, { ...live });
+        if (logical(node)) {
+            evaluate(node.left, live);
+            const [right, short] = split(live, (path) => {
+                const { value } = path;
+                if (value.kind === "unknown") return;
+                if (node.operator === "??")
+                    return value.kind === "Literal" && value.value == null;
+                return node.operator === "&&" ? truthy(path) : !truthy(path);
+            });
+            evaluate(node.right, right);
+            live.paths = short.paths;
+            merge(live, right.paths);
             return;
         }
         if (node.kind === "Template") {
@@ -351,6 +485,28 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
                 visit(expression, live);
                 mayThrow(live); // ToString precedes the next substitution.
             }
+            return;
+        }
+        if (node.kind === "Class" || node.kind === "ClassExpression") {
+            enter(node);
+            if (node.superClass) {
+                // Validate heritage before any computed keys or outer store.
+                // null is valid, every other primitive literal must throw.
+                evaluate(node.superClass, live);
+                const validNull = ({ value }) =>
+                    value.kind === "Literal" && value.value === null;
+                mayThrow(
+                    live,
+                    live.paths.filter((path) => !validNull(path)),
+                );
+                live.paths = live.paths.filter(
+                    (path) => validNull(path) || path.value.kind !== "Literal",
+                );
+            }
+            visit(node.methods, live);
+            visit(node.constructorMethod, live);
+            visit(node.instanceInitializer, live);
+            if (node.id) initialize(node.id);
             return;
         }
         if (
@@ -371,18 +527,59 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
                 limit = Number(constant(node.test.right));
             if (Number.isInteger(limit) && limit <= 16) {
                 const saved = loopValues.get(name);
+                const loop = frame(live);
+                initialize(node.init.declarations[0].id);
                 for (
                     let value = node.init.declarations[0].init.value;
                     value < limit;
                     value++
                 ) {
                     loopValues.set(name, value);
-                    visit(node.body, live);
+                    iteration(node, loop, labels);
                 }
                 if (saved === undefined) loopValues.delete(name);
                 else loopValues.set(name, saved);
+                merge(loop, take(loop, "Break"));
+                finish(live, loop);
                 return;
             }
+        }
+        if (["For", "ForIn", "ForOf", "While", "DoWhile"].includes(node.kind)) {
+            // Outside bounded counting loops, model a possible first
+            // iteration and a separate zero-iteration exit.
+            enter(node);
+            const loop = frame(live);
+            let skipped = [];
+            if (node.kind === "ForOf" || node.kind === "ForIn") {
+                if (node.left.annexBInitializer) visit(node.left, loop);
+                evaluate(node.right, loop);
+                if (node.kind === "ForOf") {
+                    // GetIterator precedes even the first target binding.
+                    mayThrow(loop);
+                    loop.paths = loop.paths.filter(
+                        ({ value }) =>
+                            value.kind !== "Literal" || value.value != null,
+                    );
+                }
+                skipped = loop.paths;
+                if (!node.left.annexBInitializer) visit(node.left, loop);
+            } else if (node.kind !== "DoWhile") {
+                visit(node.init, loop);
+                if (node.test) {
+                    evaluate(node.test, loop);
+                    const [run, skip] = split(loop, truthy);
+                    loop.paths = run.paths;
+                    skipped = skip.paths;
+                }
+            }
+            iteration(node, loop, labels);
+            visit(node.update, loop);
+            if (node.kind === "DoWhile") visit(node.test, loop);
+            if (node.kind === "ForOf") mayThrow(loop); // next step
+            merge(loop, skipped);
+            merge(loop, take(loop, "Break"));
+            finish(live, loop);
+            return;
         }
         if (node.kind === "Var") {
             // Each initializer can still use the old value, and the next
@@ -393,6 +590,7 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
                 else visit(init, live);
                 if (id.kind !== "Identifier") visit(id, live);
                 if (writes) writeBinding(id, live);
+                if (node.declarationKind !== "var") initialize(id);
                 if (loopValues.size && id.kind === "Identifier") {
                     const value = constant(init);
                     if (value !== undefined) loopValues.set(id.name, value);
@@ -416,7 +614,7 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
                 evaluate(right, live);
                 // The root write is the same store as a direct assignment.
                 // A replacement may instead invoke a throwing setter.
-                if (live.thrown)
+                if (live.exits)
                     mayThrow(
                         live,
                         live.paths.filter((p) => p.saved.at(-1) !== "root"),
@@ -462,12 +660,9 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
         }
         if (node.kind === "ArrayPattern" || node.kind === "ObjectPattern")
             mayThrow(live);
-        // Outside the counting-loop case, the body and update may never run.
-        const loop = ["For", "ForIn", "ForOf", "While"].includes(node.kind);
         for (const [key, value] of Object.entries(node)) {
             if (key === "span") continue;
-            const optional = loop && (key === "body" || key === "update");
-            visit(value, optional ? { ...live } : live);
+            visit(value, live);
             if (key === "spread" || (key === "key" && node.computed))
                 mayThrow(live);
         }
@@ -476,14 +671,13 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
         // and sequencing by themselves introduce no exceptional edge.
         if (
             throwingOperations.has(node.kind) ||
-            (node.kind === "Identifier" && !globalName(node)) ||
+            (node.kind === "Identifier" && !safeRead(node)) ||
             (node.kind === "Binary" &&
                 ![",", "===", "!=="].includes(node.operator)) ||
             (node.kind === "Unary" &&
                 ["+", "-", "~", "delete"].includes(node.operator))
         )
             mayThrow(live);
-        if (node.kind === "Throw") live.paths = [];
     };
     visit(ast.body, globals);
     return found;

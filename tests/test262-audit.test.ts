@@ -972,6 +972,127 @@ test("AOT extraction catches throws after a receiver change but before the store
     }
 });
 
+// Each snippet has one candidate call. An earlier host call also makes a
+// parse/bind failure or a discarded program visible in the negative cases.
+async function checkAgentCalls(workers: string[], ordinary: string[]) {
+    const host = await import(
+        pathToFileURL(resolve("scripts/test262-host.mjs")).href
+    );
+    const worker = "$262.agent.leaving();";
+    for (const snippet of workers) {
+        const source = snippet.replace("ARG", JSON.stringify(worker));
+        for (const auditMode of [false, true])
+            assert.deepEqual(
+                host.agentSources(source, auditMode),
+                [worker],
+                source,
+            );
+        const dynamic = snippet.replace("ARG", 'String("dynamic")');
+        assert.deepEqual(host.agentSources(dynamic), [], dynamic);
+        assert.throws(
+            () => host.agentSources(dynamic, true),
+            { adapter: true, message: /statically/ },
+            dynamic,
+        );
+    }
+    for (const snippet of ordinary) {
+        for (const argument of ['String("data")', '"let = ;"']) {
+            const source =
+                '$262.agent.start("before"); ' +
+                snippet.replace("ARG", argument);
+            for (const auditMode of [false, true])
+                assert.deepEqual(
+                    host.agentSources(source, auditMode),
+                    ["before"],
+                    source,
+                );
+        }
+    }
+}
+
+test("AOT extraction separates switch matches, fallthrough and exits", async () => {
+    const call = "$262.agent.start(ARG);";
+    const ordinary = "$262 = { agent: { start(v) { return v; } } };";
+    await checkAgentCalls(
+        [
+            `switch (1) { case 1: break; default: throw 0; } ${call}`,
+            `switch (choice) { case 1: throw 0; case 2: break; default: ${ordinary} } ${call}`,
+            `switch (choice) { case 1: ${ordinary} break; case 2: throw 0; } ${call}`,
+            `switch (2) { default: throw 0; case 2: case 3: ${call} }`,
+            `switch (1) { case 1: try { break; } finally {} default: throw 0; } ${call}`,
+        ],
+        [
+            `switch (1) { case 1: ${ordinary} break; default: break; } ${call}`,
+            `switch (1) { case 1: case 2: ${ordinary} } ${call}`,
+            `switch (choice) { case 1: throw 0; default: ${ordinary} } ${call}`,
+            `switch (1) { case 1: try { break; } finally { ${ordinary} } } ${call}`,
+            `try { switch (1) { case 1: break; case fail(): throw 0; } ${ordinary} } catch {} ${call}`,
+        ],
+    );
+});
+
+test("AOT extraction catches implicit throws at heritage and iterator acquisition", async () => {
+    const call = "$262.agent.start(ARG);";
+    await checkAgentCalls(
+        [
+            `try { $262 = class extends 0 {}; } catch {} ${call}`,
+            `try { for (const x of null) {} } catch { ${call} }`,
+            `try { class C extends (globalThis = {}, 0) {} } catch { globalThis.$262 = {}; ${call} }`,
+            `try { for (const x of (globalThis = {}, null)) {} } catch { globalThis.$262 = {}; ${call} }`,
+        ],
+        [
+            `try { $262 = class extends null {}; } catch { ${call} }`,
+            `try { false && (class extends 0 {}); } catch { ${call} }`,
+            `try { if (false) for (const x of null) {} } catch { ${call} }`,
+        ],
+    );
+});
+
+test("AOT extraction forwards short-circuit values and only taken RHS effects", async () => {
+    const stored = (value: string) => `
+        globalThis = {};
+        globalThis.$262 = (globalThis = ${value}, $262);
+        globalThis.$262.agent.start(ARG);
+    `;
+    const call = "$262.agent.start(ARG);";
+    const ordinary = "{ agent: { start(v) { return v; } } }";
+    await checkAgentCalls(
+        [
+            stored("globalThis ?? {}"),
+            stored("globalThis || {}"),
+            stored("true && globalThis"),
+            stored("null ?? globalThis"),
+            stored("condition && globalThis"),
+            `$262 = $262 || ${ordinary}; ${call}`,
+            `globalThis = {}; condition && (globalThis.$262 = $262); globalThis.$262.agent.start(ARG);`,
+            `try { $262 = condition && unknown(); } catch { ${call} }`,
+        ],
+        [
+            stored(`globalThis && { $262: ${ordinary} }`),
+            `$262 = $262 && ${ordinary}; ${call}`,
+            `false || ($262 = ${ordinary}); ${call}`,
+            `try { globalThis ?? unknown(); $262 = ${ordinary}; } catch {} ${call}`,
+        ],
+    );
+});
+
+test("AOT extraction distinguishes initialized bindings from reads that may throw", async () => {
+    const call = "$262.agent.start(ARG);";
+    const declaration =
+        "const ordinary = { agent: { start(v) { return v; } } };";
+    const use = `try { globalThis = {}; $262 = ordinary; } catch {}
+        globalThis.$262 = {}; ${call}`;
+    await checkAgentCalls(
+        [
+            `${use} ${declaration}`,
+            `${declaration} { ${use} ${declaration} }`,
+            `try { globalThis = {}; $262 = missing; } catch {} globalThis.$262 = {}; ${call}`,
+            `${declaration} try { globalThis = {}; $262 = ordinary.value; } catch {} globalThis.$262 = {}; ${call}`,
+        ],
+        [`${declaration} ${use}`, `{ ${declaration} ${use} }`],
+    );
+});
+
 test("AOT extraction distinguishes direct and qualified writes after branches join", async () => {
     const host = await import(
         pathToFileURL(resolve("scripts/test262-host.mjs")).href
