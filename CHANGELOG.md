@@ -4,6 +4,10 @@
 
 - Add sequential HTTP application benchmarks across Nona, Node.js, Bun and Deno. Validate every workload response, timer measurements and server shutdown. Enforce an absolute request deadline and check the loopback binding of the disposable PostgreSQL service before measuring queries ([#728](https://github.com/nona-friends/nona/issues/728)).
 
+- Verify that POSIX benchmark descendants with detached stdio stop within a
+  bounded cleanup window after the execution deadline
+  ([#850](https://github.com/nona-friends/nona/issues/850)).
+
 - Add `node:crypto` key management on all eight native targets
   ([#864](https://github.com/nona-friends/nona/issues/864)). Import or generate
   secret `KeyObject`s for HMAC and HKDF, and generate, compare and exchange
