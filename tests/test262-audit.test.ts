@@ -1968,6 +1968,39 @@ test("AOT spread callbacks survive indexed arguments and opaque consumers", asyn
             ["inherited value after scheduling"],
         ],
         [
+            `var source = "0";
+             function* run() {
+                 const box = { bad: false };
+                 const { bad } = box;
+                 if (bad) source = "(";
+                 $262.agent.start(source);
+             }
+             run().next();`,
+            ["0"],
+        ],
+        [
+            `let ready = false;
+             function* run(callback) { callback(); }
+             const iterator = run?.(() => {
+                 if (ready) $262.agent.start("optional generator callback");
+             });
+             ready = true;
+             iterator.next();`,
+            ["optional generator callback"],
+        ],
+        [
+            `let ready = false;
+             function run() {
+                 const [value] = [,];
+                 if (ready && value) $262.agent.start("recursive callback");
+                 else Array.prototype[0] = true;
+             }
+             queueMicrotask(run);
+             run();
+             ready = true;`,
+            ["recursive callback"],
+        ],
+        [
             `function run(...args) { args[0](); }
              run(function () {
                  queueMicrotask(() => {

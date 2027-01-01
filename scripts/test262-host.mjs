@@ -1257,16 +1257,19 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
         if (node.kind !== "Identifier" && node.kind !== "Member")
             return evaluateInput(node, live);
         const select = node.kind === "Identifier" ? read : ownDataMember;
+        const { binding, qualified, rootBinding } = dataOwner(node);
+        const local =
+            rootBinding?.kind === "local" &&
+            rootBinding.owner === live.functionIndex;
         const [known, other] = split(
             live,
             (path) =>
-                (!path.deferredReads || !!observing) &&
+                (!path.deferredReads || !!observing || local) &&
                 !!contents(select(node, path)),
         );
         if (!known.paths.length) return evaluateInput(node, live);
         // Destructuring reads particular slots. Keep their contents and
         // revisit deferred reads when a retained slot is later changed.
-        const { binding, qualified, rootBinding } = dataOwner(node);
         known.paths = known.paths.map((path) => {
             if (binding) observe(path, binding, undefined, true);
             if (qualified && rootBinding)
@@ -1482,6 +1485,7 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
             topLevelThis: !receiver,
             instance,
             construct,
+            functionIndex: fn.index,
         });
         for (const [i, parameter] of node.parameters.entries())
             bindPattern(
@@ -1595,7 +1599,9 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
                 );
             ancestors.delete(fn);
         }
-        if (!callable(fn)) return path;
+        // A recursive retry cannot collect fresh reads. Keep its existing
+        // callback registration until the next independent notification.
+        if (!callable(fn) || active.has(fn.node)) return path;
         const outer = observing;
         const reads = new Set();
         observing = { bindings: path.bindings, reads };
@@ -2445,9 +2451,10 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
         ) {
             // A known callable cannot short-circuit. Keep the generic
             // visitor for paths with an uncertain target.
-            const [call, other] = split(live, (path) =>
-                callable(read(node.base, path)),
-            );
+            const [call, other] = split(live, (path) => {
+                const fn = read(node.base, path);
+                return callable(fn) && !fn.node.async && !fn.node.generator;
+            });
             if (call.paths.length) {
                 visitCall(
                     {
