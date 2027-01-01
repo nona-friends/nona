@@ -81,8 +81,14 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
     }
     // Nonlexical script globals alias properties of the global object. A
     // script var $262 uses a slot, while var globalThis reuses a built-in.
+    const tracked = (name) => name === "$262" || name === "globalThis";
     const globalName = (node) => {
-        if (node.kind !== "Identifier" || bound.withChains.has(node)) return;
+        if (
+            node.kind !== "Identifier" ||
+            !tracked(node.name) ||
+            bound.withChains.has(node)
+        )
+            return;
         const binding = bound.bindings.get(node);
         if (
             binding?.kind === "globalProperty" ||
@@ -90,35 +96,62 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
         )
             return node.name;
     };
-    // If paths disagree on globalThis, a qualified call may reach the host,
-    // but a qualified write cannot rule out a later direct call.
+    // Keep the two bindings paired across joins. A qualified write changes
+    // the direct binding only on paths where its base is the global object.
+    // Paths are immutable so a branch can share its initial state.
+    const globals = {
+        paths: [{ globalThis: "root", $262: "host" }],
+        scriptThis: !moduleEntry,
+    };
+    const same = (a, b) =>
+        a.globalThis === b.globalThis &&
+        a.$262 === b.$262 &&
+        a.detached === b.detached &&
+        a.base === b.base &&
+        a.value === b.value;
     const merge = (live, other) => {
-        if (live.globalThis !== other.globalThis) live.globalThis = null;
-        live.$262 ||= other.$262;
+        const paths = [];
+        for (const path of [...live.paths, ...other.paths])
+            if (!paths.some((p) => same(p, path))) paths.push(path);
+        live.paths = paths;
     };
-    const globalProperty = (node, live, forWrite = false) =>
+    const qualifiedName = (node) =>
         node.kind === "Member" &&
-        (forWrite ? live.globalThis : live.globalThis !== false) &&
+        tracked(node.property?.value) &&
         globalName(node.object) === "globalThis"
-            ? node.property?.value
-            : globalName(node);
-    // Replacing globalThis only affects qualified calls. A write to $262
-    // through either spelling affects both. A bare var writes nothing.
-    const write = (name, value, live) => {
-        if (name !== "$262" && name !== "globalThis") return;
-        if (value && globalProperty(value, live) === name) return;
-        live[name] =
-            name === "globalThis" && live.scriptThis && value?.kind === "This";
+            ? node.property.value
+            : undefined;
+    const read = (node, path) => {
+        const name = globalName(node);
+        if (name) return path[name];
+        const key = qualifiedName(node);
+        if (!key) return;
+        if (path.globalThis === "root") return path[key];
+        if (key === "$262") return path.detached;
     };
-    const writeBinding = (target, value, live) => {
-        for (const id of boundNames(target))
-            write(globalName(id), id === target ? value : null, live);
+    // A replacement receiver can itself be given the host. Its $262 is
+    // independent of the direct binding until globalThis changes again.
+    const write = (path, name, value) => {
+        if (name === "globalThis" && value !== path.globalThis)
+            return {
+                ...path,
+                globalThis: value ?? "other",
+                detached: undefined,
+            };
+        return { ...path, [name]: value };
     };
-    const globals = { globalThis: true, $262: true, scriptThis: !moduleEntry };
+    const writeBinding = (target, live) => {
+        for (const id of boundNames(target)) {
+            const name = globalName(id);
+            if (name)
+                live.paths = live.paths.map((path) =>
+                    write(path, name, id === target ? path.value : undefined),
+                );
+        }
+    };
     // Body functions are instantiated before the first statement.
     for (const fn of bound.declarations)
-        if (fn.module === undefined)
-            write(globalName(fn.declaration.id), null, globals);
+        if (fn.module === undefined) writeBinding(fn.declaration.id, globals);
     const found = [],
         constants = new Map();
     // Top-level `const NAME = literal` values may appear in agent templates.
@@ -176,6 +209,27 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
         }
         return undefined;
     };
+    // An assignment yields the value already evaluated on each path. Reading
+    // its RHS again after the write could observe a different globalThis.
+    const evaluate = (node, live) => {
+        if (node.kind === "Binary" && node.operator === ",") {
+            visit(node.left, live);
+            return evaluate(node.right, live);
+        }
+        visit(node, live);
+        if (
+            node.kind === "Conditional" ||
+            (node.kind === "Assignment" && node.operator === "=")
+        )
+            return;
+        live.paths = live.paths.map((path) => ({
+            ...path,
+            value:
+                node.kind === "This" && live.scriptThis
+                    ? "root"
+                    : read(node, path),
+        }));
+    };
     const visit = (node, live) => {
         if (Array.isArray(node)) {
             for (const item of node) visit(item, live);
@@ -188,8 +242,9 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
         if (node.kind === "If" || node.kind === "Conditional") {
             visit(node.test, live);
             const alternate = { ...live };
-            visit(node.consequent, live);
-            visit(node.alternate, alternate);
+            const arm = node.kind === "Conditional" ? evaluate : visit;
+            arm(node.consequent, live);
+            arm(node.alternate, alternate);
             // Inspect both arms for workers. After an unknown test, retain
             // a host reference if either arm could have preserved it.
             if (node.test.kind !== "Literal") merge(live, alternate);
@@ -253,10 +308,11 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
             // Each initializer can still use the old value, and the next
             // declarator in the same statement observes the write.
             for (const { id, init } of node.declarations) {
-                visit(init, live);
+                const writes = init && node.declarationKind === "var";
+                if (writes && globalName(id)) evaluate(init, live);
+                else visit(init, live);
                 visit(id, live);
-                if (init && node.declarationKind === "var")
-                    writeBinding(id, init, live);
+                if (writes) writeBinding(id, live);
                 if (loopValues.size && id.kind === "Identifier") {
                     const value = constant(init);
                     if (value !== undefined) loopValues.set(id.name, value);
@@ -266,16 +322,31 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
         }
         if (node.kind === "Assignment" && node.operator === "=") {
             const { left, right } = node;
+            const name = qualifiedName(left);
             if (left.kind === "ArrayPattern" || left.kind === "ObjectPattern") {
-                visit(right, live);
+                evaluate(right, live);
                 visit(left, live);
-                writeBinding(left, null, live);
+                writeBinding(left, live);
+            } else if (name) {
+                // Each nested assignment keeps its own receiver, even if
+                // evaluating the RHS changes globalThis or forks a path.
+                live.paths = live.paths.map((path) => ({
+                    ...path,
+                    base: { receiver: path.globalThis, outer: path.base },
+                }));
+                evaluate(right, live);
+                live.paths = live.paths.map(({ base, ...path }) => {
+                    path.base = base.outer;
+                    if (base.receiver === "root")
+                        return write(path, name, path.value);
+                    if (name === "$262" && base.receiver === path.globalThis)
+                        path.detached = path.value;
+                    return path;
+                });
             } else {
-                // Resolve the reference before the RHS can replace its base.
                 visit(left, live);
-                const name = globalProperty(left, live, true);
-                visit(right, live);
-                write(name, right, live);
+                evaluate(right, live);
+                if (left.kind === "Identifier") writeBinding(left, live);
             }
             return;
         }
@@ -285,8 +356,9 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
             node.callee.property?.value === "start" &&
             node.callee.object?.kind === "Member" &&
             node.callee.object.property?.value === "agent" &&
-            live.$262 &&
-            globalProperty(node.callee.object.object, live) === "$262"
+            live.paths.some(
+                (path) => read(node.callee.object.object, path) === "host",
+            )
         ) {
             const value = constant(node.arguments[0]);
             if (typeof value === "string")

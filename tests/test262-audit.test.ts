@@ -924,12 +924,6 @@ test("AOT extraction keeps normal and caught paths separate until finally", asyn
             "finally",
             "after",
         ]);
-    const optionalReceiver = `
-        try { mayThrow(); } catch { globalThis = {}; }
-        globalThis.$262 = { agent: { start(value) {} } };
-        $262.agent.start("direct");
-    `;
-    assert.deepEqual(host.agentSources(optionalReceiver, true), ["direct"]);
     assert.throws(
         () =>
             host.agentSources(
@@ -938,6 +932,43 @@ test("AOT extraction keeps normal and caught paths separate until finally", asyn
             ),
         { adapter: true, message: /statically/ },
     );
+});
+
+test("AOT extraction distinguishes direct and qualified writes after branches join", async () => {
+    const host = await import(
+        pathToFileURL(resolve("scripts/test262-host.mjs")).href
+    );
+    for (const branch of [
+        "try { mayThrow(); } catch { globalThis = {}; }",
+        "if (condition) globalThis = {};",
+        "globalThis = condition ? {} : this;",
+    ]) {
+        const direct = `
+            ${branch}
+            globalThis.$262 = { agent: { start(value) {} } };
+            globalThis.$262.agent.start(String("data"));
+            globalThis["$262"].agent.start("let = ;");
+            $262.agent.start("direct");
+        `;
+        const qualified = `
+            ${branch}
+            globalThis.$262 = $262;
+            $262 = { agent: { start(value) {} } };
+            $262.agent.start(String("data"));
+            globalThis.$262.agent.start("qualified");
+        `;
+        for (const auditMode of [false, true]) {
+            assert.deepEqual(host.agentSources(direct, auditMode), ["direct"]);
+            assert.deepEqual(host.agentSources(qualified, auditMode), [
+                "qualified",
+            ]);
+        }
+        const dynamic = `${direct} $262.agent.start(String("dynamic"));`;
+        assert.throws(() => host.agentSources(dynamic, true), {
+            adapter: true,
+            message: /statically/,
+        });
+    }
 });
 
 test("AOT extraction resolves the assignment receiver before evaluating the RHS", async () => {
@@ -962,6 +993,27 @@ test("AOT extraction resolves the assignment receiver before evaluating the RHS"
             "restored",
             "during",
         ]);
+});
+
+test("chained assignments return the host read before replacing globalThis", async () => {
+    const host = await import(
+        pathToFileURL(resolve("scripts/test262-host.mjs")).href
+    );
+    const worker = "$262.agent.leaving();";
+    for (const assignment of [
+        "globalThis.$262 = globalThis = $262;",
+        'globalThis["$262"] = globalThis = globalThis.$262;',
+        "var $262 = globalThis = globalThis.$262;",
+    ]) {
+        const source = `${assignment} $262.agent.start("${worker}");`;
+        for (const auditMode of [false, true])
+            assert.deepEqual(host.agentSources(source, auditMode), [worker]);
+        const dynamic = `${assignment} $262.agent.start(String("dynamic"));`;
+        assert.throws(() => host.agentSources(dynamic, true), {
+            adapter: true,
+            message: /statically/,
+        });
+    }
 });
 
 test("AOT extraction respects local and hoisted bindings and preserves unchanged globals", async () => {
@@ -1136,6 +1188,19 @@ test("the audit prelude starts workers after optional writes, receiver changes a
     runAdapterFixtures([
         {
             text: `try {} catch (e) { $262 = {}; } ${start}`,
+            outcome: "pass",
+        },
+        {
+            text: `globalThis.$262 = globalThis = $262; ${start}`,
+            outcome: "pass",
+        },
+        {
+            text: `
+                try {} catch { globalThis = {}; }
+                globalThis.$262 = { agent: { start(value) { return value; } } };
+                assert(globalThis.$262.agent.start(String("data")) === "data");
+                assert(globalThis.$262.agent.start("let = ;") === "let = ;");
+            `,
             outcome: "pass",
         },
         {
