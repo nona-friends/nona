@@ -53,6 +53,257 @@ const der = (text,type) => ({key:Buffer.from(text,'base64'),format:'der',type});
 const pss = (key, saltLength) => ({key,padding:constants.RSA_PKCS1_PSS_PADDING,saltLength});
 `;
 
+const ed = createPrivateKey({ key: vectors[3], format: "jwk" });
+const edPublic = createPublicKey(ed);
+
+test("Ed25519 signatures: RFC 8032 sections 7.1 and 7.2 and RFC 8037 Appendix A.4 compact JWS", () => {
+    // The first RFC 8032 key is also the RFC 8037 Appendix A.1 JWK.
+    const token =
+        "eyJhbGciOiJFZERTQSJ9.RXhhbXBsZSBvZiBFZDI1NTE5IHNpZ25pbmc." +
+        "hgyY0il_MGCjP0JzlnLWG1PPOt7-09PGcvMg3AIbQR6dWbhijcNR4ki4iylGjg5BhVsPt9g7sVvpAr_MuM0KAg";
+    const ctxKey = {
+        kty: "OKP",
+        crv: "Ed25519",
+        d: Buffer.from(
+            "0305334e381af78f141cb666f6199f57bc3495335a256a95bd2a55bf546663f6",
+            "hex",
+        ).toString("base64url"),
+        x: Buffer.from(
+            "dfc9425e4f968f7f0c29f0259cf5f9aed6851c2bb4ad8bfb860cfee0ab248292",
+            "hex",
+        ).toString("base64url"),
+    };
+    run(
+        imports +
+            `
+const priv = createPrivateKey(jwk(${JSON.stringify(vectors[3])}));
+const pub = createPublicKey(priv);
+const token = '${token}';
+const [header,payload,encoded] = token.split('.');
+const input = header + '.' + payload;
+const signature = Buffer.from(encoded,'base64url');
+if (input + '.' + sign(null,input,priv).toString('base64url') !== token ||
+    !verify(undefined,input,pub,signature) || verify(null,input+'A',pub,signature))
+    throw new Error('compact JWS');
+function vector(key, data, context, hex) {
+    const expected = Buffer.from(hex,'hex');
+    const sig = sign(undefined,data,{key,context});
+    if (!Buffer.isBuffer(sig) || sig.length !== 64 || !sig.equals(expected) ||
+        !verify(null,data,{key:createPublicKey(key),context},expected))
+        throw new Error('RFC 8032 vector');
+}
+vector(priv,Buffer.alloc(0),undefined,
+    'e5564300c360ac729086e2cc806e828a84877f1eb8e5d974d873e06522490155' +
+    '5fb8821590a33bacc61e39701cf9b46bd25bf5f0595bbe24655141438e7a100b');
+const ctx = createPrivateKey(jwk(${JSON.stringify(ctxKey)}));
+const data = Buffer.from('f726936d19c800494e3fdaff20b276a8','hex');
+vector(ctx,data,Buffer.from('foo'),
+    '55a4cc2f70a54e04288c5f4cd1e45a7bb520b36292911876cada7323198dd87a' +
+    '8b36950b95130022907a7fb7c4e9b2d5f6cca685a587b4b21f4b888e4e7edb0d');
+vector(ctx,data,Buffer.from('bar'),
+    'fc60d5872fc46b3aa69f8b5b4351d5808f92bcc044606db097abab6dbcb1aee3' +
+    '216c48e8b3b66431b5b186d1d28f8ee15a5ca2df6668346291c2043d4eb3e90d');
+`,
+    );
+});
+
+test("Ed25519 signatures: Node and Nona exchange KeyObject, JWK, PEM and DER signatures with exact view ranges", () => {
+    const pkcs8 = ed.export({ type: "pkcs8", format: "der" });
+    const spki = edPublic.export({ type: "spki", format: "der" });
+    const pem = ed.export({ type: "pkcs8", format: "pem" });
+    const publicPem = edPublic.export({ type: "spki", format: "pem" });
+    const { der, password } = encrypted[3];
+    const contexts = [
+        undefined,
+        Buffer.alloc(0),
+        Buffer.of(255),
+        message,
+        Buffer.alloc(255, 123),
+    ];
+    const signatures = contexts.map((context) =>
+        sign(null, message, { key: ed, context }).toString("hex"),
+    );
+    const shared =
+        imports +
+        `
+import { readFileSync, writeFileSync } from 'node:fs';
+const pub = createPublicKey(der('${spki.toString("base64")}','spki'));
+const signatures = ${JSON.stringify(signatures)};
+const padded = new Uint8Array(10).fill(99);
+padded.set(message,2);
+const data = new DataView(padded.buffer,2,6);
+const ctx = new Uint16Array(padded.buffer,2,3);
+const contexts = [undefined,Buffer.alloc(0),Buffer.from([255]),ctx,
+    new DataView(new Uint8Array(257).fill(123).buffer,1,255)];
+function shadow(view) {
+    Object.defineProperty(view,'byteOffset',{value:0});
+    Object.defineProperty(view,'byteLength',{value:10});
+    Object.defineProperty(view,'buffer',{value:new ArrayBuffer(10)});
+    return view;
+}
+shadow(data);
+shadow(ctx);
+`;
+    run(
+        shared +
+            `
+const input = jwk(${JSON.stringify(vectors[3])});
+const priv = createPrivateKey(input);
+priv.export = pub.export = () => { throw new Error('unexpected export'); };
+const keys = [priv,input,{key:${JSON.stringify(pem)}},der('${pkcs8.toString("base64")}','pkcs8'),
+    {...der('${der}','pkcs8'),passphrase:Buffer.from(${JSON.stringify(password)})}];
+const pubs = [pub,{key:priv},jwk(${JSON.stringify(edPublic.export({ format: "jwk" }))}),
+    {key:${JSON.stringify(publicPem)}},der('${spki.toString("base64")}','spki')];
+for (let i = 0; i < keys.length; i++) {
+    const context = contexts[i];
+    const region = new Uint8Array(68).fill(33);
+    region.set(Buffer.from(signatures[i],'hex'),2);
+    const exact = shadow(new Uint16Array(region.buffer,2,32));
+    const key = i === 0 ? pubs[i] : {...pubs[i],context};
+    if (!verify(undefined,data,key,exact) || verify(null,data,key,region) ||
+        verify(null,padded,key,exact) || verify(null,data,{key:pub,context:Buffer.from([42])},exact))
+        throw new Error('Node signature ' + i);
+    const sig = sign(null,data,i === 0 ? priv : {...keys[i],context});
+    if (!Buffer.isBuffer(sig) || sig.length !== 64) throw new Error('signature format');
+    writeFileSync('ed' + i,sig);
+}
+`,
+        shared +
+            `
+import assert from 'node:assert/strict';
+for (const [i,context] of contexts.entries()) {
+    const sig = readFileSync('ed' + i);
+    assert.equal(sig.toString('hex'),signatures[i]);
+    assert.ok(verify(null,message,{key:pub,context},sig));
+    assert.equal(verify(null,message,pub,sig),i < 2);
+    assert.ok(!verify(null,'changed',{key:pub,context},sig));
+}
+`,
+    );
+});
+
+test("Ed25519 signatures: malformed signatures, wrong keys, context bounds and incompatible algorithms", () => {
+    const sig = sign(null, message, ed);
+    const other = generateKeyPairSync("ed25519").publicKey.export({
+        format: "jwk",
+    });
+    run(
+        imports +
+            `
+const priv = createPrivateKey(jwk(${JSON.stringify(vectors[3])}));
+const pub = createPublicKey(priv);
+const other = createPublicKey(jwk(${JSON.stringify(other)}));
+const sig = Buffer.from('${sig.toString("hex")}','hex');
+console.log(verify(null,message,other,sig),verify(null,'changed',pub,sig),
+    verify(null,message,{key:pub,context:message},sig));
+for (const bad of ['',new ArrayBuffer(0),sig.subarray(1),Buffer.concat([sig,Buffer.from([1])]),
+    Buffer.alloc(64),Buffer.alloc(64,255)])
+    console.log(verify(null,message,pub,bad));
+const order = Buffer.from('edd3f55c1a631258d69cf7a2def9de1400000000000000000000000000000010','hex');
+for (const at of [0,32]) {
+    const changed = Buffer.from(sig);
+    changed[at] ^= 1;
+    console.log(verify(null,message,pub,changed));
+    for (const half of [order,Buffer.alloc(32),Buffer.alloc(32,255)]) {
+        changed.set(half,at);
+        console.log(verify(null,message,pub,changed));
+    }
+}
+function check(fn) {
+    try { const value = fn(); console.log(typeof value === 'boolean' ? value : value.equals(sig)); }
+    catch(e) { console.log(e.name,e.code); }
+}
+for (const algorithm of ['sha256','SHA512','Ed25519','EdDSA','',false,1]) {
+    check(() => sign(algorithm,message,priv));
+    check(() => verify(algorithm,message,pub,sig));
+}
+for (const opt of [{context:null},{context:'abc'},{context:new ArrayBuffer(3)},
+    {context:new Uint16Array(128)},{context:new DataView(new ArrayBuffer(258),1,256)},
+    {dsaEncoding:'ieee-p1363',padding:6,saltLength:2},{dsaEncoding:'raw'}]) {
+    check(() => sign(null,message,{key:priv,...opt}));
+    check(() => verify(null,message,{key:pub,...opt},sig));
+}
+check(() => sign(null,message,pub));
+check(() => verify(null,message,crypto.createSecretKey(message),sig));
+`,
+    );
+});
+
+test("Ed25519 signatures: captured operations, strict keys and scratch cleanup on success and failure", () => {
+    const source =
+        `function randomBytes() { throw new Error('unexpected entropy request'); }\n` +
+        isolatedCrypto +
+        `
+// Observe only the isolated provider's scratch storage. The first two
+// hashes derive the public key from the transient JWK and expand its seed.
+const originalSha512 = algorithms.sha512.hash;
+let scratch, calls, failAt;
+export function reset(fail) {
+    scratch = [];
+    calls = 0;
+    failAt = fail;
+    algorithms.sha512.hash = input => {
+        scratch.push(input);
+        if (++calls === failAt) throw new Error('hash failure');
+        const digest = originalSha512(input);
+        scratch.push(digest);
+        return digest;
+    };
+}
+export function cleared(count) {
+    algorithms.sha512.hash = originalSha512;
+    return calls === count && scratch.every(bytes => bytes.every(byte => byte === 0));
+}
+`;
+    run(
+        `
+import { createPrivateKey,createPublicKey,sign,verify,reset,cleared } from './crypto.mjs';
+import { Buffer } from 'node:buffer';
+const input = {key:${JSON.stringify(vectors[3])},format:'jwk'};
+const data = Buffer.from('test');
+const context = Buffer.from('example');
+const priv = createPrivateKey(input), pub = createPublicKey(priv);
+function fails(fn, expected) {
+    try { fn(); } catch(e) {
+        if (e.code === expected || e.message === expected) return;
+    }
+    throw new Error('expected ' + expected);
+}
+for (const at of [1,2,3,4]) {
+    reset(at);
+    fails(() => sign(null,data,{...input,context}), at === 1 ? 'ERR_CRYPTO_INVALID_JWK' : 'hash failure');
+    if (!cleared(at)) throw new Error('uncleared scratch on failure ' + at);
+}
+reset(0);
+const sig = sign(null,data,{...input,context});
+if (!cleared(4)) throw new Error('uncleared signing scratch');
+const identity = Buffer.alloc(32);
+identity[0] = 1;
+const x = identity.toString('base64url');
+fails(() => verify(null,data,{key:{kty:'OKP',crv:'Ed25519',x},format:'jwk'},sig),'ERR_CRYPTO_INVALID_JWK');
+fails(() => sign(null,data,{key:{...input.key,x},format:'jwk'}),'ERR_CRYPTO_INVALID_JWK');
+// Enforce the documented algorithm requirement even when OpenSSL ignores
+// a recognized digest for a nonempty context on Node 26.9.0.
+reset(0);
+fails(() => sign('sha256',data,{...input,context}),'ERR_OSSL_INVALID_DIGEST');
+if (!cleared(1)) throw new Error('uncleared seed on digest rejection');
+fails(() => verify('sha256',data,{key:pub,context},sig),'ERR_OSSL_INVALID_DIGEST');
+${guardCryptoWords}
+guardMethods(Uint8Array, ['fill','set','subarray','reverse']);
+guardMethods(Float64Array, ['fill']);
+guardMethods(Buffer, ['toString','fill','subarray']);
+guardMethods(BigInt, ['toString']);
+const repeat = sign(undefined,data,{key:priv,context});
+const valid = verify(null,data,{key:pub,context},repeat);
+for (const undo of restoreWords) undo();
+if (!valid || !repeat.equals(sig) || data.toString() !== 'test' || context.toString() !== 'example')
+    throw new Error('unexpected change to a signature or caller-owned view');
+`,
+        "",
+        { "crypto.mjs": source },
+    );
+});
+
 test("ECDSA signatures: Node and Nona verify each other's P-256 and P-384 signatures in both encodings", () => {
     const cases = [vectors[1], vectors[2]].map((jwk) => {
         const key = createPrivateKey({ key: jwk, format: "jwk" });

@@ -81,7 +81,17 @@ has integrity
   seed expansion, point encoding, strict decoding and subgroup test. The
   port uses the general extended-coordinate addition formula, Nona's
   SHA-512 and field exponentiation for the square-root ratio.
-- Both use `abstract/curve.ts` with a one-bit window, streamed point
+- Ed25519 and Ed25519ctx signatures adapt `ed25519_domain` from
+  [ed25519.ts](https://github.com/paulmillr/noble-curves/blob/c13d9d0dca752d2a45675c3b1508beb2eb3981ca/src/ed25519.ts)
+  and `hashDomainToScalar`, `sign` and `verify` from
+  [abstract/edwards.ts](https://github.com/paulmillr/noble-curves/blob/c13d9d0dca752d2a45675c3b1508beb2eb3981ca/src/abstract/edwards.ts).
+  Nona reuses the validated public key, applies domain separation for
+  nonempty contexts and clears the seed expansion, hash inputs and digests.
+  Immutable BigInts and strings cannot be explicitly erased. Verification
+  requires canonical encodings and checks `[S]B = R + [k]A` directly as in
+  [RFC 8032 section 5.1.7](https://www.rfc-editor.org/rfc/rfc8032.html#section-5.1.7).
+  The port omits ZIP 215 and Ed25519ph.
+- Both curve families use `abstract/curve.ts` with a one-bit window, streamed point
   doublings and the two-point case of `abstract/modular.ts` batch inversion.
   Nona's existing Montgomery field supplies the arithmetic. The port omits
   key agreement and precomputation caches. For generation,

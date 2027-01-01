@@ -1,6 +1,6 @@
 // node:crypto, the part npm packages use most (issue #249): OS random bytes,
 // random UUIDs and integers, the MD5/SHA-1/SHA-256/SHA-512 hashes and HMAC,
-// timingSafeEqual, HKDF, KeyObject (#864), RSA and ECDSA signatures (#866) and X.509
+// timingSafeEqual, HKDF, KeyObject (#864), RSA, ECDSA and Ed25519 signatures (#866) and X.509
 // inspection (#668). PBKDF2 and AES-CBC are private to PKCS#8.
 // General cipher APIs and subtle are not provided. The module that
 // includes this text defines randomBytes(size) using OS entropy.
@@ -20,6 +20,7 @@ import {
 import { decodeKeyDer, encodeKeyDer } from "nona:internal/crypto-key-der";
 import { decodeKeyPem, encodeKeyPem } from "nona:internal/crypto-key-pem";
 import { rsaPrivate } from "nona:internal/crypto-key-rsa";
+import { signEd25519, verifyEd25519 } from "nona:internal/crypto-key-curves";
 import { signEcdsa, verifyEcdsa } from "nona:internal/crypto-ecdsa";
 import {
     encodePkcs1,
@@ -1296,7 +1297,9 @@ function signatureOptions(key) {
             keyError("ERR_INVALID_ARG_TYPE", "Expected a context byte view");
         contextBytes = toBytes(context, undefined, "context");
         if (contextBytes.length > 255) {
-            const error = new RangeError("Context exceeds 255 bytes");
+            const error = new RangeError(
+                "context string must be at most 255 bytes",
+            );
             error.code = "ERR_OUT_OF_RANGE";
             throw error;
         }
@@ -1352,6 +1355,24 @@ function signatureOperation(
     }
     try {
         const pub = record.publicKey;
+        // Ed25519 signs the message directly, including with Ed25519ctx.
+        // Validate explicit names before rejecting a recognized digest.
+        if (pub.algorithm === "ed25519") {
+            if (algorithm != null) {
+                signatureDigest(algorithm);
+                signatureError("ERR_OSSL_INVALID_DIGEST", "Invalid digest");
+            }
+            const sha512 = algorithms.sha512.hash;
+            return signing
+                ? signEd25519(
+                      pub,
+                      record.privateKey,
+                      bytes,
+                      options.context,
+                      sha512,
+                  )
+                : verifyEd25519(pub, bytes, sig, options.context, sha512);
+        }
         const name = signatureDigest(algorithm);
         if (pub.algorithm !== "rsa" && pub.algorithm !== "ec")
             signatureError(

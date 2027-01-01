@@ -41,7 +41,10 @@ function component(jwk, name, max) {
 }
 function fixedBytes(jwk, name, size) {
     const bytes = component(jwk, name, size);
-    if (bytes.length !== size) invalid();
+    if (bytes.length !== size) {
+        fillKeyBytes(bytes, 0);
+        invalid();
+    }
     return bytes;
 }
 function unsignedInteger(jwk, name, max) {
@@ -109,7 +112,13 @@ function edKey(jwk, crv, hasPrivate, sha512) {
     checkAlgorithm(jwk, ["EdDSA", "Ed25519"]);
     const x = fixedBytes(jwk, "x", 32);
     const d = hasPrivate ? fixedBytes(jwk, "d", 32) : undefined;
-    return ed25519Material(x, d, sha512);
+    try {
+        return ed25519Material(x, d, sha512);
+    } catch (error) {
+        // A rejected seed never reaches the caller's record cleanup.
+        if (d) fillKeyBytes(d, 0);
+        throw error;
+    }
 }
 
 export function importJwk(jwk, requirePrivate, sha512) {
