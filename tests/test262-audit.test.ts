@@ -1840,6 +1840,52 @@ test("AOT spread callbacks survive indexed arguments and opaque consumers", asyn
             ["written through this"],
         ],
         [
+            `function run(value) {
+                 value = function () { value = this; };
+                 arguments[0]();
+                 void arguments;
+             }
+             run(1);
+             $262.agent.start("after mapped receiver cycle");`,
+            ["after mapped receiver cycle"],
+        ],
+        [
+            `function run(value) {
+                 arguments[0] = 0;
+                 arguments[0]++;
+                 if (value) $262.agent.start("mapped update");
+             }
+             run(1);`,
+            ["mapped update"],
+        ],
+        [
+            `function run(value) { arguments[1](); }
+             run(undefined, function () {
+                 const [source = $262.agent.start("mapped receiver default")] = this;
+             });`,
+            ["mapped receiver default"],
+        ],
+        [
+            `var globalThis = { Array: null, ready: false };
+             globalThis.Array = function () {
+                 queueMicrotask(() => {
+                     if (this.ready) $262.agent.start("deferred receiver");
+                 });
+             };
+             globalThis.Array();
+             globalThis.ready = true;`,
+            ["deferred receiver"],
+        ],
+        [
+            `var globalThis = { Array: null, $262: null };
+             globalThis.$262 = $262;
+             globalThis.Array = function () {
+                 if (this.$262) $262.agent.start("replacement host receiver");
+             };
+             globalThis.Array();`,
+            ["replacement host receiver"],
+        ],
+        [
             `const xs = [0, true];
              let value;
              if (([value] = [...xs, false])[1]) $262.agent.start("unknown spread");`,

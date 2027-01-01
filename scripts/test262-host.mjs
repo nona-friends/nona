@@ -1292,7 +1292,7 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
                     bindPattern(
                         body,
                         element.id,
-                        (path) => resolveHole(path, itemAt(input(path), i), i),
+                        (path) => resolveItem(path, itemAt(input(path), i), i),
                         element.init,
                     );
             if (parameter.rest)
@@ -1305,7 +1305,7 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
                         return {
                             ...rest,
                             items: rest.items.map((item, index) =>
-                                resolveHole(path, item, start + index),
+                                resolveItem(path, item, start + index),
                             ),
                         };
                     },
@@ -1521,19 +1521,34 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
         )
             observing.reads.add(key);
     };
-    const escape = (path, fn, instance, mayChangePrototype = true) => {
+    const escape = (
+        path,
+        fn,
+        instance,
+        mayChangePrototype = true,
+        ancestors,
+    ) => {
         // Unknown code with access to a prototype can replace its iterator.
         if (prototypeSlots.has(fn))
             return mayChangePrototype
                 ? iteratorWrite(path, prototypeSlots.get(fn))
                 : path;
-        for (const item of contents(fn) ?? [])
-            path = escape(
-                path,
-                resolveItem(path, item),
-                instance,
-                mayChangePrototype,
-            );
+        const children = contents(fn);
+        if (children) {
+            // A mapped arguments cell can point back into its container.
+            ancestors ??= new Set();
+            if (ancestors.has(fn)) return path;
+            ancestors.add(fn);
+            for (const item of children)
+                path = escape(
+                    path,
+                    resolveItem(path, item),
+                    instance,
+                    mayChangePrototype,
+                    ancestors,
+                );
+            ancestors.delete(fn);
+        }
         if (!callable(fn)) return path;
         const outer = observing;
         const reads = new Set();
@@ -1688,7 +1703,10 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
                     path = opaqueCall
                         ? escape(path, args, instance)
                         : escapeSuffix(path, args, instance);
-                const thisValue = forwarding ? first : receiver;
+                // Keep the receiver identity for writes, but use an opaque
+                // value for reads through this. A receiver may have aliases
+                // or a mapped arguments object beyond the tracked fields.
+                const thisValue = forwarding ? first : reference(receiver);
                 const knownReceiver =
                     callable(thisValue) ||
                     (!forwarding &&
@@ -1852,11 +1870,17 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
                 receiver?.kind === "object" ||
                 receiver?.kind === "constructed"
             ) {
+                const name =
+                    key?.kind === "Literal" ? String(key.value) : undefined;
+                const mappedUpdate =
+                    !deleting && receiver.items?.[name]?.kind === "mapped";
                 const edit =
-                    assigned && key?.kind === "Literal"
+                    name !== undefined && (assigned || mappedUpdate)
                         ? {
-                              name: String(key.value),
-                              value: reference(path.value),
+                              name,
+                              value: assigned
+                                  ? reference(path.value)
+                                  : { kind: "unknown" },
                           }
                         : undefined;
                 return invalidateMutation(path, receiver, live.instance, edit);
