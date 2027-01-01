@@ -2190,6 +2190,40 @@ test("AOT spread callbacks survive indexed arguments and opaque consumers", asyn
             ["yielded external writer"],
         ],
         [
+            `function run() {
+                 let chain = null, pending = null;
+                 async function later() {
+                     await 0;
+                     if (pending) $262.agent.start("pending from bounded loop");
+                 }
+                 for (const item of [0]) {
+                     const previous = chain;
+                     chain = () => previous;
+                     pending = pending ? null : chain;
+                     later?.();
+                 }
+             }
+             run();`,
+            ["pending from bounded loop"],
+        ],
+        [
+            `function* run() {
+                 const box = { ready: false };
+                 let armed = false;
+                 yield () => {
+                     if (armed) box.ready = true;
+                     armed = true;
+                 };
+                 if (box.ready) $262.agent.start("second yielded invocation");
+             }
+             const iterator = run();
+             const enable = iterator.next().value;
+             enable();
+             enable();
+             iterator.next();`,
+            ["second yielded invocation"],
+        ],
+        [
             `let ready = false;
              async function later(callback) {
                  try { await Promise.reject(0); }

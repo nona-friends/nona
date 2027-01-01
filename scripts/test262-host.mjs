@@ -464,6 +464,12 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
         const name = globalSlot(binding);
         if (name) return write(path, name, value);
         const key = bindingKey(path, binding);
+        if (
+            observing?.prefixReads &&
+            !path.asyncInvocation?.suspended &&
+            observing.bindings.has(key)
+        )
+            observing.prefixReads.add(key);
         const known =
             callable(value) ||
             value?.kind === "Literal" ||
@@ -1584,9 +1590,12 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
     let observing;
     const observe = (path, binding, cell, mutableContents = false) => {
         if (!observing) return;
-        if (observing.afterAwait && !path.asyncInvocation?.suspended) return;
         const slot = globalSlot(binding);
         const key = slot ?? cell ?? bindingKey(path, binding);
+        if (observing.prefixReads && !path.asyncInvocation?.suspended) {
+            if (observing.bindings.has(key)) observing.prefixReads.add(key);
+            return;
+        }
         if (mutableContents && slot) {
             observing.reads.add(key);
             return;
@@ -1729,6 +1738,45 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
                 return true;
         return false;
     };
+    const yieldedEffects = (path, fn, instance, completion) => {
+        const cells = [...fn.captures.values()].filter((cell) =>
+            contents(path.bindings.get(cell)),
+        );
+        const captured = cells.map((cell) =>
+            reference(path.bindings.get(cell)),
+        );
+        if (!cells.length || !completion || fn.node.async || fn.node.generator)
+            return captured;
+        const affected = new Set();
+        const next = loopHead(instance);
+        next([{ ...path, callbacks: undefined }]);
+        const ends = ({ normal, thrown }) => [...normal, ...thrown];
+        const inspect = (before, after) => {
+            cells.forEach((cell, index) => {
+                if (
+                    after.some(
+                        (result) =>
+                            result.bindings.get(cell) !==
+                            before.bindings.get(cell),
+                    )
+                )
+                    affected.add(captured[index]);
+            });
+        };
+        let results = ends(completion);
+        inspect(path, results);
+        while (results.length && affected.size < captured.length) {
+            const current = next(results);
+            results = current.flatMap((state) => {
+                const after = ends(
+                    visitFunction(fn, state, invocationId(fn, instance)),
+                );
+                inspect(state, after);
+                return after;
+            });
+        }
+        return affected;
+    };
     const observeInvocation = (
         path,
         fn,
@@ -1747,8 +1795,9 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
         }
         const outer = observing;
         const reads = new Set();
-        observing = { bindings: path.bindings, reads, afterAwait: !!prefix };
-        const id = invocationId(fn, instance, args, prefix);
+        const prefixReads = prefix ? new Set() : undefined;
+        observing = { bindings: path.bindings, reads, prefixReads };
+        const invocation = invocationId(fn, instance, args);
         const input = prefix
             ? {
                   ...path,
@@ -1760,15 +1809,28 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
         const completion = visitFunction(
             fn,
             { ...input, callbacks: undefined },
-            id,
+            invocation,
             args,
         );
         observing = outer;
         inspect?.(fn, completion);
         if (outer)
             for (const read of reads)
-                if (typeof read === "string" || outer.bindings.has(read))
+                if (typeof read === "string" || outer.bindings.has(read)) {
                     outer.reads.add(read);
+                    if (outer.prefixReads && !path.asyncInvocation?.suspended)
+                        outer.prefixReads.add(read);
+                }
+        if (prefix && !retry)
+            prefix = {
+                ...prefix,
+                bindings: new Map(
+                    [...prefix.bindings].filter(([cell]) =>
+                        prefixReads.has(cell),
+                    ),
+                ),
+            };
+        const id = invocationId(fn, instance, args, prefix);
         if (!reads.size && (!retry || !path.callbacks?.has(id))) return path;
         const callbacks = new Map(path.callbacks);
         if (reads.size)
@@ -2675,24 +2737,13 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
                     for (const item of delegateItems ?? [value]) {
                         const affected = new Set();
                         const inspect = (fn, completion) => {
-                            for (const cell of fn.captures.values()) {
-                                const before = path.bindings.get(cell);
-                                if (
-                                    contents(before) &&
-                                    (!completion ||
-                                        fn.node.async ||
-                                        fn.node.generator ||
-                                        [
-                                            ...completion.normal,
-                                            ...completion.thrown,
-                                        ].some(
-                                            (result) =>
-                                                result.bindings.get(cell) !==
-                                                before,
-                                        ))
-                                )
-                                    affected.add(reference(before));
-                            }
+                            for (const capture of yieldedEffects(
+                                path,
+                                fn,
+                                live.instance,
+                                completion,
+                            ))
+                                affected.add(capture);
                         };
                         path = escape(
                             path,
