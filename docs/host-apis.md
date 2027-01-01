@@ -577,6 +577,8 @@ startup. Each is available as `node:<name>` and `<name>`.
   import and export in JSON Web
   Key (JWK), PEM and DER formats, [encrypted PKCS#8](#private-key-encryption),
   public key derivation and extraction from PEM certificates.
+  [Signatures](#signatures) cover RSA PKCS#1 v1.5, RSA-PSS, P-256 and P-384
+  ECDSA, and Ed25519 through `sign`, `verify`, `createSign` and `createVerify`.
   See [key lifetime and compatibility](#key-lifetime-and-compatibility)
   for disposal, provider dependencies and target coverage.
   `X509Certificate` provides a focused subset of
@@ -607,7 +609,7 @@ startup. Each is available as `node:<name>` and `<name>`.
   Other `X509Certificate` methods are not provided. The
   [oracle regressions](../tests/crypto-x509.test.ts) cover this subset and
   compilation on targets without networking.
-  General-purpose cipher and PBKDF2 APIs, signatures and `crypto.subtle`
+  General-purpose cipher and PBKDF2 APIs and `crypto.subtle`
   are not provided. The global
   `crypto` is `webcrypto` (`getRandomValues` and `randomUUID`); a program
   that names `crypto` links `node:crypto`, which is evaluated on first access.
@@ -1010,8 +1012,119 @@ against Node.js 26.9.0 on Linux x64 and Windows x64.
 also cover `raw-public`, `raw-private`, `raw-seed`, Web Crypto conversion
 and additional key families. Nona omits those formats, `KeyObject.from`,
 `toCryptoKey` and algorithms outside the lists above. Callback generation
-runs on the event loop. Key management alone does not provide signing,
-general-purpose encryption, key agreement or TLS server identities.
+runs on the event loop. General-purpose encryption, key agreement and TLS
+server identities are outside the key APIs.
+
+### Signatures
+
+`sign(algorithm, data, key)` returns a `Buffer`. `verify(algorithm, data, key,
+signature)` returns a boolean. Both accept strings, `ArrayBuffer`,
+`SharedArrayBuffer`, `Buffer`, typed arrays and `DataView` for the message.
+One-shot verification accepts the same forms for the signature. Strings
+are UTF-8, so decode text such as base64url with `Buffer.from` before passing
+it as a signature. Views supply exactly their `byteOffset` and `byteLength`
+range, including views with elements wider than one byte.
+
+Signing requires a private key. Verification accepts a public or private key
+and uses its public components. Both accept a `KeyObject`, a PEM string or
+PEM bytes, or an options object with `key`. Use `{ key, format: "der", type }`
+for DER or `{ key, format: "jwk" }` for JWK. The supported types and the
+optional string `encoding` are the same as for [PEM and DER key imports](#pem-and-der).
+Supply `passphrase` for [encrypted PKCS#8](#private-key-encryption).
+Verification can extract a public key from a PEM certificate. Certificate
+trust and validity checks belong to the application.
+
+**RSA and ECDSA.** Digest names are case-insensitive. Nona accepts `md5`,
+`sha1`, `sha256`, `sha384` and `sha512`, with aliases such as `SHA-256`,
+`RSA-SHA256`, `SHA2-256` and `sha256WithRSAEncryption`. For one-shot RSA and
+ECDSA, `null` or `undefined` selects SHA-256. `createSign` and `createVerify`
+require an explicit digest name. The [Node.js 26 signing API](https://nodejs.org/download/release/latest-v26.x/docs/api/crypto.html#cryptosignalgorithm-data-key-callback)
+also supports digests and providers outside this list.
+
+- RSA defaults to `constants.RSA_PKCS1_PADDING` (PKCS#1 v1.5). Set
+  `padding: constants.RSA_PKCS1_PSS_PADDING` for PSS. MGF1 uses the same
+  digest as the message. `saltLength` accepts an exact nonnegative byte
+  count, including zero, or `RSA_PSS_SALTLEN_DIGEST` for the digest length.
+  The default and `RSA_PSS_SALTLEN_AUTO` (also named `RSA_PSS_SALTLEN_MAX_SIGN`)
+  use the maximum fitting length when signing and detect the length when
+  verifying. Numeric `-3` requires the maximum length in either direction.
+  Numeric `-4` caps the signing salt at the digest length and detects the
+  length when verifying. PSS uses ordinary two-prime RSA keys. Keys with
+  an `rsassaPss` algorithm identifier and embedded restrictions are outside
+  the supported key formats.
+- ECDSA supports P-256 and P-384. The default `dsaEncoding: "der"` uses a
+  DER sequence of the integers `r` and `s`. `dsaEncoding: "ieee-p1363"`
+  uses fixed-width big-endian `r || s`, 64 bytes for P-256 and 96 for P-384.
+  Signing draws a fresh nonce from the operating system. PSS signatures
+  with a nonzero salt also vary between calls.
+
+**Ed25519.** Use one-shot `sign` and `verify` with `algorithm` set to `null`
+or `undefined`. An omitted or empty `context` selects pure Ed25519. A
+nonempty `context` selects Ed25519ctx. Both forms use 64-byte signatures.
+Pass the same context bytes on both calls as a Buffer, typed array or
+DataView of at most 255 bytes.
+Nona requires a view for `context`, including when the bytes originate in an
+`ArrayBuffer`. Ed25519ph and the streaming Ed25519 forms are unsupported.
+Streaming finalizers ignore `context`. One-shot RSA and ECDSA reject a
+nonempty context.
+
+**Callbacks.** Pass `callback` as the last argument to a one-shot call to
+receive `(null, signature)` or `(null, verified)`, or `(error)` on provider
+failure. The call returns `undefined`. Argument validation and key import
+happen synchronously and can throw before a callback is queued. Nona takes
+snapshots of the selected message, signature and context bytes before
+returning, then runs the cryptographic operation and calls back through
+`setImmediate`, after pending microtasks. This work can occupy Nona's event
+loop. Node.js uses the libuv worker pool for its callback forms. See the
+[Node.js 26 verification API](https://nodejs.org/download/release/latest-v26.x/docs/api/crypto.html#cryptoverifyalgorithm-data-key-signature-callback).
+
+**Streams and finalization.** `createSign(algorithm[, options])` and
+`createVerify(algorithm[, options])` return `Sign` and `Verify` writables
+for RSA and ECDSA. `update(data[, encoding])` accepts strings or byte views,
+returns the same stream and copies each chunk. Strings default to UTF-8.
+`write()` and `end()` also feed the message. Nona buffers the entire message
+and hashes it at finalization, so memory use grows with total input size.
+Writable completion and `autoDestroy` are independent of cryptographic
+finalization.
+`signer.sign(key[, outputEncoding])` returns a Buffer by default or a string
+in the requested Buffer encoding. `verifier.verify(key, signature[, signatureEncoding])`
+accepts encoded strings and returns a boolean. For example, use `base64url`
+on both finalizers to exchange a text signature. Key and argument validation
+errors before finalization leave the buffered message available for retry.
+Once the finalizer takes the message, it consumes it even if the operation
+fails. Further valid updates or finalizer calls throw `ERR_CRYPTO_INVALID_STATE`.
+
+**Verification results.** A wrong compatible key, a changed message or a
+malformed signature normally returns `false`, including in a successful
+callback. A wrong-length ECDSA `ieee-p1363` signature returns `false` in
+one-shot verification and throws `ERR_CRYPTO_OPERATION_FAILED` in a stream
+before consuming the message. Invalid arguments, invalid key types and
+unsupported digests can throw. Unsupported but correctly typed RSA padding
+can report a provider error in one-shot verification, while the streaming
+verifier can return `false` for padding or salt setup failures. An Ed25519
+key passed to a streaming finalizer throws `ERR_CRYPTO_UNSUPPORTED_OPERATION`.
+
+**Provider and coverage.** Signatures use the managed key provider on all
+[eight native targets](native-platforms.md). Nona uses its own JavaScript
+provider, with stricter [key import rules](#ownership-and-validation) and a
+smaller format and algorithm set than Node.js. The omitted algorithms include
+DSA, secp256k1 ECDSA and Ed448. The omitted inputs include `CryptoKey` and raw
+key formats. The signing ports run in variable time. Upstream reviews do
+not establish audit coverage of the Nona ports, which have no independent
+audit or FIPS validation. See the
+[third-party notices](../THIRD_PARTY_NOTICES.md#asymmetric-key-import-and-generation)
+and [signature storage ownership](runtime-memory.md#signature-lifetime).
+
+The [interoperability tests](../tests/crypto-keys-signatures.test.ts) compare
+both directions with Node.js, independently verify randomized signatures,
+and pin the compact JWS from RFC 8037 Appendix A.4. They also cover exact
+views, callback ordering, malformed inputs and finalization. The
+[check workflow](../.github/workflows/check.yml) uses Node.js 26.9.0 for
+native comparisons on Linux x64 and Windows x64. The
+[linkage tests](../tests/crypto-keys-linkage.test.ts) compile standalone
+signature imports for all eight targets and check that hash-only programs
+omit signature providers. See also the
+[lifetime and GC stress tests](../tests/crypto-keys-lifetime.test.ts).
 
 ## Child processes
 

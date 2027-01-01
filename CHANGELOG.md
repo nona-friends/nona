@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- Add `node:crypto` signature creation and verification on all eight native
+  targets ([#866](https://github.com/nona-friends/nona/issues/866)). Use
+  `sign` and `verify` for RSA PKCS#1 v1.5, RSA-PSS, P-256 and P-384 ECDSA,
+  and Ed25519 with optional context. RSA and ECDSA also support buffered
+  `createSign` and `createVerify` streams. The
+  [signature reference](docs/host-apis.md#signatures) lists key formats,
+  options, callback behavior and differences from Node.js.
+
 - Verify that POSIX benchmark descendants with detached stdio stop within a
   bounded cleanup window after the execution deadline
   ([#850](https://github.com/nona-friends/nona/issues/850)).

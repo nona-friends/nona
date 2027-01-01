@@ -79,6 +79,40 @@ wait for the [WeakRef retention period](#weakref-и-keepduringjob) to end,
 and check recovery to the original count. Separate entropy probes check
 that a collection during an OS read cannot cause an extra close.
 
+### Signature lifetime
+
+The [signature APIs](host-apis.md#signatures) share the `KeyObject` provider.
+The provider can borrow existing key records for signing. Verification
+retains only the public components, including for private `KeyObject` inputs.
+When verification imports an encoded private key, it clears that import's
+private components during preparation. A signing job owns the private
+components of any key it imports for that call and clears them on failure
+or completion. Existing `KeyObject`s remain reusable.
+
+A pending callback job owns copies of the selected message, signature and
+context bytes as applicable. It retains the key components needed to finish
+without retaining the caller's views or key wrapper. The immediate releases
+its references to the job and callback as it takes them for execution. The
+provider clears owned mutable input copies and digest scratch before calling
+back. Synchronous operations can borrow caller-owned views for the duration
+of the call. Callers own the returned signature Buffer, which has independent
+storage from the input bytes and key.
+
+Each `Sign` or `Verify` stream owns copied update chunks through a private
+weak map. Abandoned streams allow GC to reclaim their chunks. Finalization
+detaches the chunks, joins them for hashing and clears the mutable copies
+on success or failure. Argument rejection before the message is taken
+preserves the buffered chunks for retry. Cleanup of mutable scratch is
+limited to storage the provider owns. GC does not guarantee secure erasure,
+and immutable strings and BigInts cannot be explicitly cleared. See the
+[provider notices](../THIRD_PARTY_NOTICES.md#asymmetric-key-import-and-generation).
+
+The [lifetime tests](../tests/crypto-keys-lifetime.test.ts) use forced
+collection, weak references and backing-store accounting to check pending,
+rejected and completed jobs and abandoned or finalized streams. A focused
+GC-stress case covers deferred failure, verification and streaming updates.
+The probes report byte totals and outcomes without logging private key material.
+
 ## Returning empty chunks to the operating system
 
 After marking a collection entered with at least 32 MiB of accounted managed
