@@ -1255,6 +1255,141 @@ test("AOT extraction resumes callers with synchronous writes and their saved arg
     );
 });
 
+test("AOT extraction distinguishes primitive addition from executor rejection", async () => {
+    await checkAgentSources([
+        [
+            `var src = 'var x=1';
+             new Promise(() => { src = 'var x='; src = src + 1; });
+             $262.agent.start(src);`,
+            ["var x=1"],
+        ],
+        [
+            `let src = "void ";
+             new Promise(() => {
+                 src = src + (src = "discarded", true + null);
+                 src = src + (1n + 2n);
+             });
+             $262.agent.start(src);`,
+            ["void 13"],
+        ],
+        [
+            `let src = "before";
+             try {
+                 new Promise(() => { src = "rejected"; 1n + 1; src = "dead"; });
+             } catch { $262.agent.start("escaped"); }
+             $262.agent.start(src);`,
+            ["rejected"],
+        ],
+        [
+            `function fail() { throw 0; }
+             let src = "before";
+             new Promise(() => { src = "rejected"; src = src + fail(); });
+             $262.agent.start(src);`,
+            ["rejected"],
+        ],
+        [
+            `const value = input();
+             let src = "before";
+             new Promise(() => { src = "coercion"; value + 1; src = "after"; });
+             $262.agent.start(src);`,
+            ["after", "coercion"],
+        ],
+    ]);
+});
+
+test("AOT extraction initializes parameters in order from saved arguments", async () => {
+    await checkAgentSources([
+        [
+            `var src = 'void 0';
+             function run(x = (src = 'void 1')) {}
+             run(1); $262.agent.start(src);`,
+            ["void 0"],
+        ],
+        [
+            `let src = "void 0";
+             function run(x = (src = "void 1")) {}
+             function pass(undefined) { run(undefined); }
+             const supplied = {};
+             run(null); run(0); run(false); run(""); run(supplied); pass(1);
+             $262.agent.start(src);`,
+            ["void 0"],
+        ],
+        [
+            `let src = "before", arg;
+             function run(x = src + "1", y = x + "2") {
+                 var src = "local";
+                 $262.agent.start(y);
+             }
+             run(arg, void (arg = 1), src = "void ");
+             run(undefined);
+             run();`,
+            ["void 12", "void 12", "void 12"],
+        ],
+        [
+            `function run(x = y, y) { $262.agent.start("dead"); }
+             try { run(undefined, 1); } catch { $262.agent.start("caught"); }`,
+            ["caught"],
+        ],
+        [
+            `let src = "supplied";
+             function run(x = (src = "defaulted")) {}
+             run(input()); $262.agent.start(src);`,
+            ["supplied", "defaulted"],
+        ],
+        [
+            `let src = "supplied";
+             function run(x, y = (src = "defaulted")) {}
+             run(...input()); $262.agent.start(src);`,
+            ["supplied", "defaulted"],
+        ],
+        [
+            `let src = "supplied";
+             register((x = (src = "defaulted")) => $262.agent.start(src));`,
+            ["supplied", "defaulted"],
+        ],
+        [
+            `let src = "void ";
+             new Promise((resolve = (src = "bad"), reject = (src = "bad"),
+                          extra = src + "0") => $262.agent.start(extra));`,
+            ["void 0"],
+        ],
+    ]);
+});
+
+test("AOT extraction checks constructibility after evaluating arguments", async () => {
+    await checkAgentSources([
+        [
+            `const F = () => {};
+             try { new F(); } catch { $262.agent.start('void 0'); }`,
+            ["void 0"],
+        ],
+        [
+            `let src = "before", F = () => $262.agent.start("body");
+             try {
+                 new (src = "void ", F)(F = function () {}, src = src + "1");
+                 $262.agent.start("dead");
+             } catch { $262.agent.start(src); }`,
+            ["void 1"],
+        ],
+        [
+            `let src = "before", F = function (value) { src = value; };
+             try { new F("constructed", F = () => $262.agent.start("called")); }
+             catch { $262.agent.start("unexpected"); }
+             $262.agent.start(src); F();`,
+            ["constructed", "called"],
+        ],
+    ]);
+    const kinds = ["async function", "function*", "async function*"];
+    for (const declaration of kinds)
+        await checkAgentSources([
+            [
+                `${declaration} F() { $262.agent.start("body"); }
+                 try { new F(); } catch { $262.agent.start("caught"); }`,
+                ["caught"],
+            ],
+        ]);
+});
+
 test("AOT callbacks retain each iteration's cells and share later outer writes", async () => {
     const schedule =
         "Promise.resolve().then(() => $262.agent.start(prefix + i));";

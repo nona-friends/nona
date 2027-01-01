@@ -110,6 +110,11 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
         node.kind === "Identifier" && !bound.withChains.has(node)
             ? globalSlot(bound.bindings.get(node))
             : undefined;
+    const globalUndefined = (binding) =>
+        binding?.kind === "globalProperty" && binding.name === "undefined";
+    const undefinedValue = { kind: "Literal", value: undefined };
+    const hasTDZ = (binding) =>
+        binding?.lexical || binding?.kind === "parameter";
     // Each activation gets fresh cells for the same binder slots.
     // Closures share cell identities, while each path owns its cell values.
     // Global properties have a fresh binder record per use of the same name.
@@ -137,6 +142,11 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
         return { kind: "closure", node, captures };
     };
     const callable = (value) => value?.kind === "closure";
+    const constructible = (node) =>
+        !node.arrow &&
+        !node.async &&
+        !node.generator &&
+        (!node.method || !!node.classConstructor);
     // Retain cells reachable from active frames, suspended arguments and
     // escaping closures. A retained closure can itself capture a closure.
     const compact = (path, maxDepth = Infinity) => {
@@ -289,6 +299,7 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
         if (name) return path[name];
         if (node.kind === "Identifier" && !bound.withChains.has(node)) {
             const binding = bound.bindings.get(node);
+            if (globalUndefined(binding)) return undefinedValue;
             if (binding) return load(path, binding);
         }
         const key = qualifiedName(node);
@@ -317,6 +328,8 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
         const known =
             callable(value) ||
             value?.kind === "Literal" ||
+            value?.kind === "object" ||
+            value?.kind === "constructed" ||
             value === "Object" ||
             value === "Promise";
         if (!known && !path.bindings.has(key)) return path;
@@ -390,6 +403,8 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
         "ClassExpression",
     ]);
     const resultOf = (node, path, live) => {
+        if (node.kind === "Unary" && node.operator === "void")
+            return undefinedValue;
         if (node.kind === "This" && live.topLevelThis)
             return moduleEntry
                 ? { kind: "Literal", value: undefined, span: node.span }
@@ -429,7 +444,7 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
         // Pattern binding identifiers visited as syntax are not reads.
         if (node.kind === "Identifier" && !bound.withChains.has(node)) {
             const binding = bound.bindings.get(node);
-            if (binding?.lexical)
+            if (hasTDZ(binding))
                 live.paths = live.paths.filter(
                     (path) => load(path, binding) !== null,
                 );
@@ -437,6 +452,7 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
         if (
             node.kind === "Conditional" ||
             node.kind === "New" ||
+            (node.kind === "Binary" && node.operator === "+") ||
             logical(node) ||
             (node.kind === "Assignment" && node.operator === "=")
         )
@@ -466,6 +482,38 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
         );
     };
     const mayThrow = (live, paths) => leave(live, "Throw", paths);
+    const visitAddition = (node, live) => {
+        evaluate(node.left, live);
+        save(live, (path) => path.value);
+        evaluate(node.right, live);
+        const throwing = [];
+        restore(live, (path, left) => {
+            const right = path.value;
+            if (left.kind !== "Literal" || right.kind !== "Literal") {
+                // ToPrimitive can run user code or yield a Symbol.
+                throwing.push(path);
+                return { ...path, value: { kind: "unknown" } };
+            }
+            // String concatenation accepts BigInt. Numeric addition must
+            // have two BigInts or two operands that convert to Number.
+            const a = left.value;
+            const b = right.value;
+            if (
+                typeof a !== "string" &&
+                typeof b !== "string" &&
+                (typeof a === "bigint") !== (typeof b === "bigint")
+            ) {
+                throwing.push(path);
+                return;
+            }
+            return {
+                ...path,
+                value: { kind: "Literal", value: a + b, folded: true },
+            };
+        });
+        live.paths = live.paths.filter(Boolean);
+        mayThrow(live, throwing);
+    };
     const take = (inner, reason) => {
         const paths = inner.exits.get(reason)?.paths ?? [];
         inner.exits.delete(reason);
@@ -594,10 +642,27 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
             return fresh;
         };
     };
+    const bindParameter = (body, parameter, value, init) => {
+        body.paths = body.paths.map((path) => ({ ...path, value }));
+        if (init && value.kind === "unknown") {
+            // Either the supplied value survives or it is undefined and
+            // the initializer supplies both the effects and the value.
+            const fallback = { ...body };
+            evaluate(init, fallback);
+            merge(body, fallback.paths);
+        } else if (
+            init &&
+            value.kind === "Literal" &&
+            value.value === undefined
+        )
+            evaluate(init, body);
+        if (parameter.kind !== "Identifier") visit(parameter, body);
+        writeBinding(parameter, body);
+    };
     // Arguments have already been evaluated. The callee uses its closure's
     // cells and a private stack of temporaries and abrupt completions.
     const active = new Set();
-    const visitFunction = (target, caller, instance, args = []) => {
+    const visitFunction = (target, caller, instance, argumentAt) => {
         const { node, captures } = target;
         const opaque = { normal: [caller], thrown: [caller] };
         const fn = bound.functionNodes.get(node);
@@ -618,17 +683,22 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
             fn.locals.filter((binding) => !binding.lexical),
         );
         if (fn.self) path = store(path, fn.self, target);
-        for (const [i, parameter] of node.parameters.entries())
-            if (parameter.kind === "Identifier" && args[i])
-                path = store(path, bound.bindings.get(parameter), args[i]);
+        // Initializers can read earlier parameters. Later parameters are
+        // still in the temporal dead zone even if an argument was supplied.
+        for (const binding of fn.locals)
+            if (binding.kind === "parameter")
+                path.bindings.set(bindingKey(path, binding), null);
         const body = frame({
             paths: [path],
             topLevelThis: !receiver,
             instance,
         });
-        visit(node.parameters, body);
-        visit(node.defaults, body);
-        visit(node.rest, body);
+        for (const [i, parameter] of node.parameters.entries()) {
+            // Escaping callbacks have no known argument list.
+            const value = argumentAt?.(i) ?? { kind: "unknown" };
+            bindParameter(body, parameter, value, node.defaults?.[i]);
+        }
+        if (node.rest) bindParameter(body, node.rest, { kind: "object" });
         enter(node.body, body, fn.declarations);
         visit(node.body.body, body);
         active.delete(node);
@@ -716,6 +786,9 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
         );
         // Save each argument as evaluated. A later argument can replace
         // the executor's binding, the constructor or the host itself.
+        const spread = node.arguments.findIndex(
+            (argument) => argument.kind === "SpreadElement",
+        );
         for (const argument of node.arguments) {
             evaluate(argument, live);
             save(live, (path) => path.value);
@@ -730,13 +803,26 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
             const first = args[0];
             let normal;
             if (callable(target)) {
-                const call = visitFunction(target, path, instance, args);
+                // Check the saved target only after evaluating all arguments.
+                if (construct && !constructible(target.node)) {
+                    throwing.push(path);
+                    return [];
+                }
+                // A spread leaves the remaining argument positions unknown.
+                const call = visitFunction(target, path, instance, (i) =>
+                    spread >= 0 && i >= spread
+                        ? { kind: "unknown" }
+                        : (args[i] ?? undefinedValue),
+                );
                 normal = call.normal;
                 throwing.push(...call.thrown);
             } else if (construct && target === "Promise" && callable(first)) {
+                // Both resolving functions are present and distinct.
+                const call = visitFunction(first, path, instance, (i) =>
+                    i < 2 ? { kind: "object" } : undefinedValue,
+                );
                 // Executor exceptions reject the promise. Effects up to
                 // either completion are visible after construction.
-                const call = visitFunction(first, path, instance);
                 normal = [...call.normal, ...call.thrown];
             } else {
                 if (target === "start") recordSource(instance, first);
@@ -864,6 +950,10 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
             merge(live, right.paths);
             return;
         }
+        if (node.kind === "Binary" && node.operator === "+")
+            return visitAddition(node, live);
+        if (node.kind === "Unary" && node.operator === "void")
+            return evaluate(node.argument, live);
         if (node.kind === "Binary") {
             evaluate(node.left, live);
             evaluate(node.right, live);
@@ -1093,9 +1183,10 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
                 if (left.kind === "Identifier") {
                     const binding = bound.bindings.get(left);
                     if (bound.withChains.has(left)) mayThrow(live);
-                    else if (binding?.lexical) {
+                    else if (hasTDZ(binding)) {
                         const writable = (path) =>
-                            binding.mutable && load(path, binding) !== null;
+                            binding.mutable !== false &&
+                            load(path, binding) !== null;
                         mayThrow(
                             live,
                             live.paths.filter((p) => !writable(p)),
@@ -1129,10 +1220,12 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
             if (
                 bound.withChains.has(node) ||
                 !binding ||
-                (binding.kind === "globalProperty" && !globalName(node))
+                (binding.kind === "globalProperty" &&
+                    !globalUndefined(binding) &&
+                    !globalName(node))
             )
                 mayThrow(live);
-            else if (binding.lexical)
+            else if (hasTDZ(binding))
                 mayThrow(
                     live,
                     live.paths.filter((p) => load(p, binding) === null),
