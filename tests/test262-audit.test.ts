@@ -1180,6 +1180,164 @@ test("AOT extraction retains constructor result identity across argument effects
     );
 });
 
+async function checkAgentSources(cases: [string, string[]][]) {
+    const host = await import(
+        pathToFileURL(resolve("scripts/test262-host.mjs")).href
+    );
+    for (const [source, expected] of cases)
+        for (const auditMode of [false, true])
+            assert.deepEqual(
+                host.agentSources(source, auditMode),
+                expected,
+                source,
+            );
+}
+
+test("AOT extraction resumes callers with synchronous writes and their saved arguments", async () => {
+    const start = 'if (ready) $262.agent.start("void 0;");';
+    await checkAgentSources([
+        [
+            `let ready = false; new Promise(() => { ready = true; }); ${start}`,
+            ["void 0;"],
+        ],
+        [
+            `function run() {
+                let ready = false;
+                function set() { ready = true; return; }
+                set(); ${start}
+            } run();`,
+            ["void 0;"],
+        ],
+        [
+            `let source = "before";
+             function change() { source = "after"; }
+             $262.agent.start(source, change());
+             $262.agent.start(source);`,
+            ["before", "after"],
+        ],
+        [
+            `let ready = false;
+             function fail() { ready = true; throw 0; }
+             try { fail(); $262.agent.start("dead"); } catch { ${start} }`,
+            ["void 0;"],
+        ],
+        [
+            `let ready = false;
+             try { new Promise(() => { ready = true; throw 0; }); }
+             catch { $262.agent.start("dead"); }
+             if (ready) $262.agent.start("yes"); else $262.agent.start("no");`,
+            ["yes"],
+        ],
+    ]);
+    await checkAgentCalls(
+        [
+            `let ready = false; function set() { ready = true; }
+             register(() => { if (ready) $262.agent.start(ARG); }); set();`,
+            `function choose() { if (keep) return; globalThis = {}; return; }
+             globalThis = {};
+             globalThis.$262 = (choose(), $262);
+             $262 = {};
+             globalThis.$262.agent.start(ARG);`,
+        ],
+        [
+            `let ready = false; new Promise(() => { let ready = true; });
+             if (ready) $262.agent.start(ARG);`,
+            `let ready = false; register(() => { ready = true; });
+             if (ready) $262.agent.start(ARG);`,
+            `function replace() { $262 = {}; }
+             replace(); $262.agent.start(ARG);`,
+            `function replace() { globalThis = {}; }
+             globalThis = {};
+             globalThis.$262 = (replace(), $262);
+             $262 = {};
+             globalThis.$262.agent.start(ARG);`,
+        ],
+    );
+});
+
+test("AOT callbacks retain each iteration's cells and share later outer writes", async () => {
+    const schedule =
+        "Promise.resolve().then(() => $262.agent.start(prefix + i));";
+    const init = 'const prefix = "void ";';
+    await checkAgentSources([
+        [
+            `for (let i = 0; i < 2; i++) ${schedule} ${init}`,
+            ["void 0", "void 1"],
+        ],
+        [
+            `for (var i = 0; i < 2; i++) ${schedule} ${init}`,
+            ["void 2", "void 2"],
+        ],
+        [
+            `for (let n = 0; n < 2; n++) {
+                let i = n;
+                ${schedule}
+                i = i + 1;
+            } ${init}`,
+            ["void 1", "void 2"],
+        ],
+    ]);
+});
+
+test("AOT extraction retains pending registrations from distinct activations", async () => {
+    await checkAgentSources([
+        [
+            `function schedule() {
+                Promise.resolve().then(() => $262.agent.start(source));
+             }
+             schedule(); const source = "void 0;";`,
+            ["void 0;"],
+        ],
+        [
+            `function schedule(index) {
+                const suffix = index + ";";
+                Promise.resolve().then(() => $262.agent.start(prefix + suffix));
+                return;
+             }
+             const suffix = "caller";
+             schedule(0); schedule(1); schedule(0);
+             const prefix = "void ";
+             $262.agent.start(suffix);`,
+            ["void 0;", "void 1;", "void 0;", "caller"],
+        ],
+        [
+            `function schedule(set) {
+                let local;
+                if (set) local = true;
+                register(() => {
+                    if (ready && local) $262.agent.start("worker");
+                });
+             }
+             schedule(true); schedule(false); const ready = true;`,
+            ["worker"],
+        ],
+    ]);
+});
+
+test("AOT loop convergence preserves concrete countdowns and possible exits", async () => {
+    const start = '$262.agent.start("void 0;");';
+    await checkAgentSources([
+        [`let n = 2; while (n) n = n - 1; ${start}`, ["void 0;"]],
+        [`let n = 40; while (n) n = n - 1; ${start}`, ["void 0;"]],
+        [
+            `let fn = () => {};
+             while (again) { const previous = fn; fn = () => previous(); }
+             ${start}`,
+            ["void 0;"],
+        ],
+        [
+            `let n = 3;
+             while (n) { $262.agent.start("void " + n); n = n - 1; }
+             ${start}`,
+            ["void 3", "void 2", "void 1", "void 0;"],
+        ],
+    ]);
+    await checkAgentCalls(
+        ["let n = 2; while (n) n = n - 1; $262.agent.start(ARG);"],
+        ["let n = 2; while (true) n = n - 1; $262.agent.start(ARG);"],
+    );
+});
+
 test("AOT extraction follows loop back edges and separates loop exits", async () => {
     const call = "$262.agent.start(ARG);";
     const ordinary = "$262 = { agent: { start(v) { return v; } } };";
@@ -1629,6 +1787,53 @@ test("isolated adapter installs the agent before Atomics helpers extend it", () 
             includes: ["atomicsHelper.js"],
             outcome: "pass",
         },
+    ]);
+});
+
+test("AOT extraction uses the selected strictness for Annex B block functions", async () => {
+    const host = await import(
+        pathToFileURL(resolve("scripts/test262-host.mjs")).href
+    );
+    const body = `function launch() { $262.agent.start("void 0;"); }
+        { function launch() {} } launch();`;
+    const onlyStrict = `/*---\nflags: [onlyStrict]\n---*/\n${body}`;
+    const directive = `"other"; "use strict"; ${body}`;
+    const entry = { fileName: "case.js", moduleHost: host.moduleHost };
+    const filtered = (source: string, flags: string[]) =>
+        host.agentSources(
+            host.filteredScriptPrefix(source, flags) + source,
+            false,
+            flags.includes("module") ? entry : undefined,
+        );
+    assert.deepEqual(filtered(body, []), []);
+    assert.deepEqual(filtered(onlyStrict, ["onlyStrict"]), ["void 0;"]);
+    assert.deepEqual(filtered(body, ["module"]), ["void 0;"]);
+    assert.equal(host.filteredScriptPrefix(directive, []), '"use strict";\n');
+    assert.deepEqual(filtered(directive, []), ["void 0;"]);
+    assert.deepEqual(filtered(`void 0; "use strict"; ${body}`, []), []);
+    for (const variant of audit.variants(metadata())) {
+        const source = audit.prepareSource(Buffer.from(body), variant, "");
+        assert.deepEqual(
+            host.agentSources(source.toString(), true),
+            variant === "strict" ? ["void 0;"] : [],
+        );
+    }
+    runAdapterFixtures([
+        {
+            text: onlyStrict,
+            flags: ["onlyStrict"],
+            variant: "strict",
+            outcome: "pass",
+        },
+        { text: body, variant: "strict", outcome: "pass" },
+        { text: body, variant: "sloppy", outcome: "pass" },
+        {
+            text: directive,
+            variant: "sloppy",
+            ownStrict: true,
+            outcome: "pass",
+        },
+        { text: body, variant: "module", outcome: "pass" },
     ]);
 });
 

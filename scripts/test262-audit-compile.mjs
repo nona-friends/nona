@@ -94,7 +94,15 @@ try {
     const ownStrict =
         !raw && !parseNegative && !isModule && parse(lex(text)).strict === true;
     const entry = isModule ? { fileName, moduleHost } : undefined;
-    const agents = parseNegative ? [] : agentSources(text, true, entry);
+    // The selected variant can be strict even without an onlyStrict flag.
+    // Use the runner's actual script prefix, without the host declarations.
+    const agents = parseNegative
+        ? []
+        : agentSources(
+              prepareSource(source, row.variant, "", ownStrict).toString(),
+              true,
+              entry,
+          );
     // A test or include may leave stdout mid-line. console.log supplies only
     // the trailing newline, so start every audit record on its own line.
     const marker = (suffix) => JSON.stringify("\n" + token + ":" + suffix);

@@ -19,8 +19,13 @@ import {
 } from "node:worker_threads";
 
 const { compile } = await import("../dist/src/compiler.js");
-const { moduleHost, realmHarness, agentSources, agentHarness } =
-    await import("./test262-host.mjs");
+const {
+    moduleHost,
+    realmHarness,
+    agentSources,
+    agentHarness,
+    filteredScriptPrefix,
+} = await import("./test262-host.mjs");
 const PIN = "7ab7fafa0003f73fc85c1b95d88094d33f7eb8bd";
 const root = resolve(process.env.TEST262_ROOT || "work/test262");
 const manifest = JSON.parse(
@@ -284,7 +289,8 @@ async function runCase(path) {
     const entry = moduleCase
         ? { fileName: join(root, "test", path), moduleHost }
         : undefined;
-    const agents = agentSources(source, false, entry);
+    const prefix = filteredScriptPrefix(source, flags);
+    const agents = agentSources(prefix + source, false, entry);
     const prelude =
         baseHarness +
         "\n" +
@@ -296,7 +302,7 @@ async function runCase(path) {
         includes
             .map((file) => readFileSync(join(root, "harness", file), "utf8"))
             .join("\n");
-    const program = `${flags.includes("onlyStrict") ? '"use strict";\n' : ""}${prelude}\n${source}`;
+    const program = `${prefix}${prelude}\n${source}`;
     // Test262 leaves the host's unhandled-rejection policy unspecified. Several
     // Promise tests intentionally abandon a rejected result after checking the
     // synchronous semantics, so use the non-failing host policy for this harness.
