@@ -1647,6 +1647,49 @@ test("AOT spread callbacks survive indexed arguments and opaque consumers", asyn
              delete Array.prototype[1];`,
             ["parameter TDZ"],
         ],
+        [
+            `var [...globalThis] = [true];
+             if (globalThis[0]) $262.agent.start("global rest element");`,
+            ["global rest element"],
+        ],
+        [
+            `if (1 === 1) Array.prototype[0] = true;
+             else Array.prototype[1] = true;
+             const [ready] = [,];
+             if (ready) $262.agent.start("branch index");`,
+            ["branch index"],
+        ],
+        [
+            `const state = { ready: false };
+             [state.ready] = [true];
+             if (state.ready) $262.agent.start("destructuring write");`,
+            ["destructuring write"],
+        ],
+        [
+            `const state = { ready: false };
+             for (state.ready of [true]) {}
+             if (state.ready) $262.agent.start("for-of write");`,
+            ["for-of write"],
+        ],
+        [
+            `let i = 0;
+             Array.prototype[i] ??= (i = 1);
+             const [ready] = [,];
+             if (ready) $262.agent.start("captured index");`,
+            ["captured index"],
+        ],
+        [
+            `var Array = { ready: false };
+             globalThis.Array.ready = true;
+             if (Array.ready) $262.agent.start("qualified global write");`,
+            ["qualified global write"],
+        ],
+        [
+            `const [first = (Array.prototype[1] = true), ready] = [undefined, ,];
+             delete Array.prototype[1];
+             if (ready) $262.agent.start("inherited later slot");`,
+            ["inherited later slot"],
+        ],
     ]);
 });
 
