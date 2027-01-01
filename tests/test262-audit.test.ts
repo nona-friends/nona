@@ -1031,6 +1031,99 @@ test("AOT extraction separates switch matches, fallthrough and exits", async () 
     );
 });
 
+test("AOT extraction resolves hoisted declarations at the call site", async () => {
+    const call = "$262.agent.start(ARG);";
+    const ordinary = "{ agent: { start(v) { return v; } } }";
+    const launch = `function launch() { ${call} }`;
+    const deferred = `function launch() {
+        try { $262 = ordinary; } catch { ${call} }
+    }`;
+    const init = `const ordinary = ${ordinary};`;
+    await checkAgentCalls(
+        [
+            `"use strict"; switch (0) { case 0: launch(); break; case 1: ${launch} }`,
+            `launch(); ${init} ${deferred}`,
+            `{ launch(); ${init} ${deferred} }`,
+            `launch(); ${init} launch(); ${deferred}`,
+            `${launch} Promise.resolve().then(launch);`,
+        ],
+        [
+            `switch (0) { case 0: $262 = ${ordinary}; launch(); break; case 1: ${launch} }`,
+            `switch (0) { case 0: { function launch() {} launch(); } break; case 1: ${launch} }`,
+            `${deferred} ${init} launch();`,
+            `${init} launch(); ${deferred}`,
+            `launch(); ${init} function launch() { try { globalThis = ordinary; ${call} } catch {} }`,
+            `${launch} $262 = ${ordinary}; launch();`,
+            `${launch} launch($262 = ${ordinary});`,
+        ],
+    );
+});
+
+test("AOT extraction retains constructor result identity across argument effects", async () => {
+    const call = "$262.agent.start(ARG);";
+    await checkAgentCalls(
+        [
+            `switch ($262) { case new Object($262): ${call} }`,
+            `$262 = new Object($262, $262 = {}); ${call}`,
+            `function C() { return $262; } switch ($262) { case new C(): ${call} }`,
+        ],
+        [
+            `switch ($262) { case new Object($262): break; default: ${call} }`,
+            `switch ($262) { case new Object({}): ${call} }`,
+            `$262 = new Object({ agent: { start(v) { return v; } } }); ${call}`,
+            `try { $262 = new Object({}); } catch {} ${call}`,
+            `{ function Object() {} $262 = new Object($262); ${call} }`,
+            `function C() {} switch (0) { case new C(): ${call} }`,
+            `function C() {} $262 = new C() || $262; ${call}`,
+        ],
+    );
+});
+
+test("AOT extraction follows loop back edges and separates loop exits", async () => {
+    const call = "$262.agent.start(ARG);";
+    const ordinary = "$262 = { agent: { start(v) { return v; } } };";
+    await checkAgentCalls(
+        [
+            `while (true) { if (globalThis) { globalThis = null; continue; } ${call} break; }`,
+            `while (true) {
+                switch (globalThis) {
+                    case null: globalThis = 0; continue;
+                    case 0: ${call} break;
+                    default: globalThis = null; continue;
+                }
+                break;
+            }`,
+            `outer: for (; true; globalThis = null) { if (globalThis) continue outer; ${call} break; }`,
+            `do { if (globalThis) globalThis = null; else { ${call} break; } } while (true);`,
+            `while (condition) { ${call} globalThis = null; }`,
+        ],
+        [
+            `while (true) { if (globalThis) { globalThis = null; ${ordinary} continue; } ${call} break; }`,
+            `while (globalThis) { globalThis = null; continue; } if (globalThis) { ${call} }`,
+            `do { if (globalThis) { globalThis = null; continue; } ${call} } while (false);`,
+            `while (true) { if (globalThis) continue; ${call} break; }`,
+            `while (true) { continue; } ${call}`,
+        ],
+    );
+});
+
+test("AOT extraction keeps separate starts in counted iterations and calls", async () => {
+    const host = await import(
+        pathToFileURL(resolve("scripts/test262-host.mjs")).href
+    );
+    const source = `
+        function launch() { $262.agent.start("same"); }
+        for (let i = 0; i < 2; i++) launch();
+        launch();
+    `;
+    for (const auditMode of [false, true])
+        assert.deepEqual(host.agentSources(source, auditMode), [
+            "same",
+            "same",
+            "same",
+        ]);
+});
+
 test("AOT extraction catches implicit throws at heritage and iterator acquisition", async () => {
     const call = "$262.agent.start(ARG);";
     await checkAgentCalls(
@@ -1271,6 +1364,15 @@ test("AOT extraction distinguishes module bindings from script globals and unsha
     assert.deepEqual(host.agentSources(source), []);
     assert.deepEqual(host.agentSources(source, true), ["global", "direct"]);
     assert.deepEqual(host.agentSources(source, true, entry), ["direct"]);
+    const receiver = `
+        $262 = (this && $262) || { agent: { start(v) { return v; } } };
+        $262.agent.start(String("data"));
+    `;
+    // The runner supplies an entry object. Keep an earlier start visible
+    // so a failure to load or bind the module cannot satisfy this check.
+    const moduleSource = '$262.agent.start("before");' + receiver;
+    assert.deepEqual(host.agentSources(moduleSource, true, entry), ["before"]);
+    assert.throws(() => host.agentSources(receiver, true), { adapter: true });
     assert.deepEqual(
         host.agentSources(
             'export const worker = "static"; globalThis["$262"].agent.start(worker);',

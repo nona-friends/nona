@@ -81,7 +81,8 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
     }
     // Nonlexical script globals alias properties of the global object. A
     // script var $262 uses a slot, while var globalThis reuses a built-in.
-    const tracked = (name) => name === "$262" || name === "globalThis";
+    const tracked = (name) =>
+        name === "$262" || name === "globalThis" || name === "Object";
     const globalName = (node) => {
         if (
             node.kind !== "Identifier" ||
@@ -96,26 +97,45 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
         )
             return node.name;
     };
-    // Keep the two bindings paired across joins. A qualified write changes
+    // Keep the bindings paired across joins. A qualified write changes
     // the direct binding only on paths where its base is the global object.
     // Paths are immutable so a branch can share its initial state.
     const globals = {
-        paths: [{ globalThis: "root", $262: "host", saved: [] }],
-        scriptThis: !moduleEntry,
+        paths: [
+            {
+                globalThis: "root",
+                $262: "host",
+                Object: "Object",
+                bindings: new Map(),
+                saved: [],
+            },
+        ],
+        topLevelThis: true,
+        instance: "",
     };
     // Keep literals for branch tests. Fresh objects are always truthy, but
     // an unknown result could also be falsy or nullish. Number identities
     // by first use so repeated replacements do not keep making new paths.
-    const pathKey = ({ globalThis, $262, detached, value, saved }) => {
+    const pathKey = (path) => {
+        const { globalThis, $262, detached, value, saved, bindings } = path;
         const ids = new Map();
-        return [globalThis, $262, detached, value, ...saved]
+        const slots = [globalThis, $262, path.Object, detached, value, ...saved]
             .map((slot) => {
                 if (typeof slot !== "object") return slot;
                 if (slot.kind === "Literal") return "literal" + slot.span.start;
+                if (slot.kind === "Function") return "fn" + slot.span.start;
                 if (!ids.has(slot)) ids.set(slot, ids.size);
                 return slot.kind + ids.get(slot);
             })
             .join(",");
+        const scope = [];
+        for (const [binding, fn] of bindings)
+            scope.push(
+                fn
+                    ? "fn" + fn.span.start
+                    : binding.kind + binding.owner + ":" + binding.index,
+            );
+        return slots + "/" + scope.join(",");
     };
     const merge = (live, paths) => {
         const unique = new Map();
@@ -161,6 +181,8 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
     const read = (node, path) => {
         const name = globalName(node);
         if (name) return path[name];
+        if (node.kind === "Identifier" && !bound.withChains.has(node))
+            return path.bindings.get(bound.bindings.get(node));
         const key = qualifiedName(node);
         if (!key) return;
         if (path.globalThis === "root") return path[key];
@@ -184,12 +206,10 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
                 live.paths = live.paths.map((path) =>
                     write(path, name, id === target ? path.value : undefined),
                 );
+            else initialize(id, live);
         }
     };
-    // Body functions are instantiated before the first statement.
-    for (const fn of bound.declarations)
-        if (fn.module === undefined) writeBinding(fn.declaration.id, globals);
-    const found = [],
+    const found = new Map(),
         constants = new Map();
     // Top-level `const NAME = literal` values may appear in agent templates.
     for (const item of ast.body) {
@@ -202,7 +222,7 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
     const timeouts = { yield: 100, small: 200, long: 1000, huge: 10000 }; // harness/atomicsHelper.js
     // Counting loops (`for (var i = 0; i < N; i++)`) bind their variable to
     // each value in turn so per-agent templates such as `${i}` expand.
-    const loopValues = new Map();
+    let loopValues = new Map();
     const constant = (node) => {
         if (!node) return undefined;
         if (node.kind === "Identifier" && loopValues.has(node.name))
@@ -252,10 +272,12 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
         "RegExpLiteral",
         "FunctionExpression",
         "ClassExpression",
-        "New",
     ]);
     const resultOf = (node, path, live) => {
-        if (node.kind === "This" && live.scriptThis) return "root";
+        if (node.kind === "This" && live.topLevelThis)
+            return moduleEntry
+                ? { kind: "Literal", value: undefined, span: node.span }
+                : "root";
         if (node.kind === "Literal") return node;
         if (objectResults.has(node.kind)) return { kind: "object" };
         return read(node, path) ?? { kind: "unknown" };
@@ -274,8 +296,18 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
             return evaluate(node.right, live);
         }
         visit(node, live);
+        // An actual GetValue in the TDZ cannot complete a pending store.
+        // Pattern binding identifiers visited as syntax are not reads.
+        if (node.kind === "Identifier" && !bound.withChains.has(node)) {
+            const binding = bound.bindings.get(node);
+            if (binding?.lexical)
+                live.paths = live.paths.filter(
+                    (path) => path.bindings.get(binding) !== null,
+                );
+        }
         if (
             node.kind === "Conditional" ||
+            node.kind === "New" ||
             logical(node) ||
             (node.kind === "Assignment" && node.operator === "=")
         )
@@ -298,10 +330,8 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
         if (!live.exits.has(reason)) live.exits.set(reason, { paths: [] });
         merge(
             live.exits.get(reason),
-            paths.map(({ globalThis, $262, detached, saved }) => ({
-                globalThis,
-                $262,
-                detached,
+            paths.map(({ value, saved, ...path }) => ({
+                ...path,
                 saved: saved.slice(0, live.depth),
             })),
         );
@@ -318,8 +348,6 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
             leave(live, reason, group.paths);
     };
     const throwingOperations = new Set([
-        "Call",
-        "New",
         "Member",
         "property", // individual optional chain links
         "call",
@@ -329,33 +357,39 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
         "Update",
         "Assignment",
     ]);
-    // Binder identities distinguish shadowing and TDZ reads. A declaration
-    // is safe to read only after its initializer, and a fresh entry to a
-    // block (including a direct switch match) skips earlier initializers.
-    const initialized = new Set();
-    const initialize = (target) => {
-        for (const id of boundNames(target))
-            initialized.add(bound.bindings.get(id));
+    // Keep only pending lexical initializers (null) and hoisted functions.
+    // A direct switch match and a fallthrough can see different TDZs.
+    const enter = (node, live, functions = bound.scopeFunctions.get(node)) => {
+        const lexical = bound.lexicalScopes.get(node);
+        if (!lexical?.length && !functions?.length) return;
+        live.paths = live.paths.map((path) => {
+            const bindings = new Map(path.bindings);
+            for (const binding of lexical ?? []) bindings.set(binding, null);
+            for (const { declaration } of functions ?? []) {
+                const name = globalName(declaration.id);
+                if (name) path = write(path, name, declaration);
+                else {
+                    const binding = bound.bindings.get(declaration.id);
+                    bindings.set(binding, declaration);
+                }
+            }
+            return { ...path, bindings };
+        });
     };
-    const enter = (node) => {
-        for (const binding of bound.lexicalScopes.get(node) ?? [])
-            initialized.delete(binding);
-        for (const fn of bound.scopeFunctions.get(node) ?? [])
-            initialize(fn.declaration.id);
-    };
-    const safeRead = (node) => {
-        if (bound.withChains.has(node)) return false;
-        const binding = bound.bindings.get(node);
-        return (
-            globalName(node) ||
-            (binding &&
-                binding.kind !== "globalProperty" &&
-                (!binding.lexical || initialized.has(binding)))
-        );
+    const initialize = (target, live) => {
+        for (const id of boundNames(target)) {
+            const binding = bound.bindings.get(id);
+            live.paths = live.paths.map((path) => {
+                if (!path.bindings.has(binding)) return path;
+                const bindings = new Map(path.bindings);
+                bindings.delete(binding);
+                return { ...path, bindings };
+            });
+        }
     };
     const visitSwitch = (node, live) => {
         evaluate(node.discriminant, live);
-        enter(node);
+        enter(node, live);
         // Only unmatched paths evaluate the next test. Default is a
         // fallback even if there are more tests after it.
         let unmatched = { ...live };
@@ -373,6 +407,15 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
                 if (key.kind === "Literal" && value.kind === "Literal")
                     return key.value === value.value;
                 if (key.kind === "unknown" || value.kind === "unknown") return;
+                // A constructor can return an existing object. Its result
+                // is still truthy and cannot match a primitive.
+                if (
+                    key !== value &&
+                    key.kind !== "Literal" &&
+                    value.kind !== "Literal" &&
+                    (key.kind === "constructed" || value.kind === "constructed")
+                )
+                    return;
                 return key === value;
             });
             entries.set(clause, match);
@@ -386,7 +429,6 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
         body.paths = [];
         for (const clause of node.cases) {
             const { paths } = entries.get(clause);
-            if (paths.length) enter(node);
             merge(body, paths);
             visit(clause.body, body);
         }
@@ -400,6 +442,72 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
         for (const label of labels)
             merge(loop, take(loop, "Continue " + label));
     };
+    // Declarations are installed on scope entry, even in skipped clauses.
+    // Inspect their bodies with the bindings at invocation, after arguments.
+    // Deferred bodies have their own exits and cannot change the caller.
+    const active = new Set();
+    const visitFunction = (node, live) => {
+        if (active.has(node)) return;
+        active.add(node);
+        const outer = loopValues;
+        loopValues = new Map(outer);
+        const body = {
+            paths: live.paths,
+            topLevelThis: live.topLevelThis && !!node.arrow,
+            instance: live.instance,
+        };
+        visit(node.parameters, body);
+        visit(node.defaults, body);
+        visit(node.rest, body);
+        enter(node.body, body, bound.functionNodes.get(node)?.declarations);
+        visit(node.body.body, body);
+        loopValues = outer;
+        active.delete(node);
+    };
+    const visitCall = (node, live) => {
+        evaluate(node.callee, live);
+        save(live, (path) => path.value);
+        const construct = node.kind === "New";
+        const first = node.arguments[0];
+        if (construct && first) {
+            evaluate(first, live);
+            save(live, (path) => path.value);
+            visit(node.arguments.slice(1), live);
+            restore(live, (path, value) => ({ ...path, value }));
+        } else visit(node.arguments, live);
+        const calls = new Map();
+        const record = (fn, path) => {
+            if (fn?.kind !== "Function") return;
+            if (!calls.has(fn)) calls.set(fn, []);
+            calls.get(fn).push(path);
+        };
+        const throwing = [];
+        restore(live, (path, callee) => {
+            record(callee, path);
+            // Keep inspecting declarations passed as callbacks. They can
+            // be invoked without a direct call in the entry program.
+            if (!construct && callee.kind === "unknown")
+                for (const argument of node.arguments)
+                    if (argument.kind === "Identifier")
+                        record(read(argument, path), path);
+            if (callee !== "Object") throwing.push(path);
+            if (construct) {
+                // Object returns an object argument unchanged. Capture it
+                // before later arguments can replace either global.
+                if (callee !== "Object" || path.value.kind === "unknown")
+                    path.value = { kind: "constructed" };
+                else if (!first || path.value.kind === "Literal")
+                    path.value = { kind: "object" };
+            }
+            return path;
+        });
+        for (const [fn, paths] of calls)
+            visitFunction(fn, {
+                paths,
+                instance: live.instance + "/" + node.span.start,
+            });
+        mayThrow(live, throwing);
+    };
     const visit = (node, live, labels = []) => {
         if (!live.paths.length) return;
         if (Array.isArray(node)) {
@@ -407,13 +515,10 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
             return;
         }
         if (!node || typeof node !== "object") return;
-        if (node.kind === "Block") enter(node);
-        // Deferred bodies have their own exits and cannot change the caller.
-        if (node.kind === "Function" || node.kind === "FunctionExpression")
-            live = {
-                paths: live.paths,
-                scriptThis: live.scriptThis && !!node.arrow,
-            };
+        if (node.kind === "Block") enter(node, live);
+        if (node.kind === "Function") return;
+        if (node.kind === "FunctionExpression")
+            return visitFunction(node, live);
         if (node.kind === "Switch") return visitSwitch(node, live);
         if (node.kind === "Labeled") {
             const body = frame(live);
@@ -445,7 +550,7 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
                 const caught = { ...body, paths: take(body, "Throw") };
                 if (node.parameter && node.parameter.kind !== "Identifier")
                     visit(node.parameter, caught);
-                if (node.parameter) initialize(node.parameter);
+                if (node.parameter) initialize(node.parameter, caught);
                 visit(node.handler, caught);
                 merge(body, caught.paths);
             }
@@ -488,7 +593,7 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
             return;
         }
         if (node.kind === "Class" || node.kind === "ClassExpression") {
-            enter(node);
+            enter(node, live);
             if (node.superClass) {
                 // Validate heritage before any computed keys or outer store.
                 // null is valid, every other primitive literal must throw.
@@ -506,7 +611,7 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
             visit(node.methods, live);
             visit(node.constructorMethod, live);
             visit(node.instanceInitializer, live);
-            if (node.id) initialize(node.id);
+            if (node.id) initialize(node.id, live);
             return;
         }
         if (
@@ -528,13 +633,14 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
             if (Number.isInteger(limit) && limit <= 16) {
                 const saved = loopValues.get(name);
                 const loop = frame(live);
-                initialize(node.init.declarations[0].id);
+                initialize(node.init.declarations[0].id, loop);
                 for (
                     let value = node.init.declarations[0].init.value;
                     value < limit;
                     value++
                 ) {
                     loopValues.set(name, value);
+                    loop.instance = live.instance + "#" + value;
                     iteration(node, loop, labels);
                 }
                 if (saved === undefined) loopValues.delete(name);
@@ -545,12 +651,10 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
             }
         }
         if (["For", "ForIn", "ForOf", "While", "DoWhile"].includes(node.kind)) {
-            // Outside bounded counting loops, model a possible first
-            // iteration and a separate zero-iteration exit.
-            enter(node);
+            enter(node, live);
             const loop = frame(live);
-            let skipped = [];
-            if (node.kind === "ForOf" || node.kind === "ForIn") {
+            const iterable = node.kind === "ForOf" || node.kind === "ForIn";
+            if (iterable) {
                 if (node.left.annexBInitializer) visit(node.left, loop);
                 evaluate(node.right, loop);
                 if (node.kind === "ForOf") {
@@ -561,22 +665,38 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
                             value.kind !== "Literal" || value.value != null,
                     );
                 }
-                skipped = loop.paths;
-                if (!node.left.annexBInitializer) visit(node.left, loop);
-            } else if (node.kind !== "DoWhile") {
-                visit(node.init, loop);
-                if (node.test) {
+            } else if (node.kind === "DoWhile") iteration(node, loop, labels);
+            else visit(node.init, loop);
+
+            // Only new states at the loop head need another pass. The
+            // previous expression result is dead here, unlike saved values.
+            const seen = new Set();
+            const done = { paths: [] };
+            while (loop.paths.length) {
+                loop.paths = loop.paths.filter((path) => {
+                    const key = pathKey({ ...path, value: undefined });
+                    if (seen.has(key)) return false;
+                    seen.add(key);
+                    return true;
+                });
+                if (!loop.paths.length) break;
+                if (iterable) {
+                    if (node.kind === "ForOf") mayThrow(loop); // next step
+                    merge(done, loop.paths);
+                    if (!node.left.annexBInitializer) {
+                        enter(node, loop);
+                        visit(node.left, loop);
+                    }
+                } else if (node.test) {
                     evaluate(node.test, loop);
                     const [run, skip] = split(loop, truthy);
                     loop.paths = run.paths;
-                    skipped = skip.paths;
+                    merge(done, skip.paths);
                 }
+                iteration(node, loop, labels);
+                visit(node.update, loop);
             }
-            iteration(node, loop, labels);
-            visit(node.update, loop);
-            if (node.kind === "DoWhile") visit(node.test, loop);
-            if (node.kind === "ForOf") mayThrow(loop); // next step
-            merge(loop, skipped);
+            loop.paths = done.paths;
             merge(loop, take(loop, "Break"));
             finish(live, loop);
             return;
@@ -590,7 +710,7 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
                 else visit(init, live);
                 if (id.kind !== "Identifier") visit(id, live);
                 if (writes) writeBinding(id, live);
-                if (node.declarationKind !== "var") initialize(id);
+                if (node.declarationKind !== "var") initialize(id, live);
                 if (loopValues.size && id.kind === "Identifier") {
                     const value = constant(init);
                     if (value !== undefined) loopValues.set(id.name, value);
@@ -647,9 +767,11 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
                 (path) => read(node.callee.object.object, path) === "host",
             )
         ) {
+            // Reprocessing a loop state must not duplicate a start. Distinct
+            // calls and unrolled iterations still need separate programs.
             const value = constant(node.arguments[0]);
             if (typeof value === "string")
-                found.push(value); // one program per started agent
+                found.set(live.instance + "/" + node.span.start, value);
             else if (requireComplete) {
                 const error = new Error(
                     "Agent source is not a statically extractable string",
@@ -657,6 +779,23 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
                 error.adapter = true;
                 throw error;
             }
+        }
+        if (node.kind === "Call" || node.kind === "New")
+            return visitCall(node, live);
+        if (node.kind === "Identifier") {
+            const binding = bound.bindings.get(node);
+            if (
+                bound.withChains.has(node) ||
+                !binding ||
+                (binding.kind === "globalProperty" && !globalName(node))
+            )
+                mayThrow(live);
+            else if (binding.lexical)
+                mayThrow(
+                    live,
+                    live.paths.filter((p) => p.bindings.get(binding) === null),
+                );
+            return;
         }
         if (node.kind === "ArrayPattern" || node.kind === "ObjectPattern")
             mayThrow(live);
@@ -666,12 +805,10 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
             if (key === "spread" || (key === "key" && node.computed))
                 mayThrow(live);
         }
-        // GetValue, calls and coercions can fail after their operands have
-        // changed the globals. Simple writes to the two installed bindings
-        // and sequencing by themselves introduce no exceptional edge.
+        // GetValue and coercions can fail after their operands have changed
+        // the globals. Sequencing alone introduces no exceptional edge.
         if (
             throwingOperations.has(node.kind) ||
-            (node.kind === "Identifier" && !safeRead(node)) ||
             (node.kind === "Binary" &&
                 ![",", "===", "!=="].includes(node.operator)) ||
             (node.kind === "Unary" &&
@@ -679,8 +816,15 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
         )
             mayThrow(live);
     };
+    enter(
+        ast,
+        globals,
+        bound.declarations.filter(
+            (fn) => fn.module === (moduleEntry ? 0 : undefined),
+        ),
+    );
     visit(ast.body, globals);
-    return found;
+    return [...found.values()];
 }
 export function agentHarness(sources, unavailable) {
     if (!sources.length) {
