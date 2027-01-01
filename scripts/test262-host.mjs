@@ -886,13 +886,14 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
     };
     const unknownSpread = { kind: "spread" };
     const arrayHole = { kind: "hole" };
-    const resolveHole = (path, value, index) =>
-        value !== arrayHole
-            ? value
-            : path.arrayIndexes === "unknown" ||
-                path.arrayIndexes?.has(String(index))
-              ? { kind: "unknown" }
-              : undefinedValue;
+    const resolveHole = (path, value, index) => {
+        if (value !== arrayHole) return value;
+        observing?.reads.add("arrayIndexes");
+        return path.arrayIndexes === "unknown" ||
+            path.arrayIndexes?.has(String(index))
+            ? { kind: "unknown" }
+            : undefinedValue;
+    };
     const sequence = (items) =>
         aggregate({ items, spread: items.indexOf(unknownSpread) });
     // When the consumer can access untracked properties, keep the same
@@ -1010,6 +1011,7 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
     };
     const iteratorWrite = (path, slot, key, value) => {
         if (!slot) return path;
+        const previousIndexes = path.arrayIndexes;
         // Either prototype may supply an inherited value for an array hole.
         const literal = key?.kind === "Literal";
         if (slot !== "stringIterator" && key !== "Symbol.iterator") {
@@ -1026,6 +1028,8 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
                     ]),
                 };
         }
+        if (path.arrayIndexes !== previousIndexes)
+            path = revisitCallbacks(path, undefined, "arrayIndexes");
         if (slot === "objectPrototype" || literal) return path;
         // A computed key may alias @@iterator. A definite store of a
         // primitive to that key makes acquisition fail, even for [].
@@ -1255,7 +1259,9 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
         const select = node.kind === "Identifier" ? read : ownDataMember;
         const [known, other] = split(
             live,
-            (path) => !!contents(select(node, path)),
+            (path) =>
+                (!path.deferredReads || !!observing) &&
+                !!contents(select(node, path)),
         );
         if (!known.paths.length) return evaluateInput(node, live);
         // Destructuring reads particular slots. Keep their contents and
@@ -2431,6 +2437,33 @@ export function agentSources(source, requireComplete = false, moduleEntry) {
         }
         if (node.kind === "Call" || node.kind === "New")
             return visitCall(node, live);
+        if (
+            node.kind === "OptionalChain" &&
+            node.base.kind === "Identifier" &&
+            node.links.length === 1 &&
+            node.links[0].kind === "call"
+        ) {
+            // A known callable cannot short-circuit. Keep the generic
+            // visitor for paths with an uncertain target.
+            const [call, other] = split(live, (path) =>
+                callable(read(node.base, path)),
+            );
+            if (call.paths.length) {
+                visitCall(
+                    {
+                        kind: "Call",
+                        callee: node.base,
+                        arguments: node.links[0].arguments,
+                        span: node.span,
+                    },
+                    call,
+                );
+                if (other.paths.length) visit(node, other);
+                live.paths = call.paths;
+                merge(live, other.paths);
+                return;
+            }
+        }
         if (node.kind === "Identifier") {
             const binding = bound.bindings.get(node);
             if (binding)
