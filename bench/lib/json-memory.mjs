@@ -6,8 +6,9 @@ import { isDeepStrictEqual } from "node:util";
 export const sha256 = (bytes) =>
     createHash("sha256").update(bytes).digest("hex");
 
-// Pin the complete ef958302 layout independently of future compiler changes.
-// The native snapshot writes positional uint64s without names or a version.
+const baselineCommit = "ef9583026ca2e8d3a7711ebc92959e4f84ad934b";
+// Pin the baseline's positional ABI. Other measured revisions supply their own
+// field order and buffer length, with these counters required for comparison.
 const legacyFields = [
     "managedAccounted",
     "nativeRequested",
@@ -40,17 +41,29 @@ const legacyFields = [
     "peakPrefixBytes",
 ];
 
-export function compilerDiagnosticSource(source, fields, currentFields) {
-    const legacyCount = legacyFields.length;
+export function validateDiagnosticFields(fields) {
     if (
         !Array.isArray(fields) ||
-        !isDeepStrictEqual(fields.slice(0, legacyCount), legacyFields) ||
-        (fields.length !== legacyCount &&
-            !isDeepStrictEqual(fields, currentFields))
+        !fields.every((field) => typeof field === "string" && field.length > 0)
+    )
+        throw new Error("Invalid compiler diagnostic fields");
+    const names = new Set(fields);
+    if (names.size !== fields.length)
+        throw new Error("Duplicate compiler diagnostic fields");
+    for (const field of legacyFields)
+        if (!names.has(field))
+            throw new Error("Missing compiler diagnostic field: " + field);
+}
+
+export function compilerDiagnosticSource(source, fields, compilerCommit) {
+    if (
+        compilerCommit === baselineCommit &&
+        !isDeepStrictEqual(fields, legacyFields)
     )
         throw new Error(
-            "Compiler diagnostic field ABI differs from the measurement tooling",
+            "Compiler diagnostic field ABI differs from the pinned baseline",
         );
+    validateDiagnosticFields(fields);
     return (mode) => diagnosticSource(source, mode, fields).source;
 }
 

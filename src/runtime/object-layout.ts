@@ -43,7 +43,8 @@ export const ObjectFlags = {
     defaultPrototypeFallback: 4,
     deferredConstructPrototype: 32,
     /** Some inline cache depends on this object's properties and prototype (property-cache.ts). */ cachedPrototype: 64,
-    /** JSON.stringify or Array.prototype.join is serializing this object (cycle detection). */ stringifying: 256,
+    /** An active JSON serialization has marked this object for ancestor detection. */ stringifying: 256,
+    /** Array.prototype.join is visiting this receiver (cycle detection). */ joining: 512,
 } as const;
 export const ProxyKind = 21;
 export const ProxyCallable = 8;

@@ -16,10 +16,6 @@ import {
     sampleProcess,
     sha256,
 } from "./lib/json-memory.mjs";
-import {
-    memoryDiagnosticFields,
-    jsonParseDiagnosticFields,
-} from "../dist/src/runtime/memory-diagnostics.js";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const args = process.argv.slice(2);
@@ -110,6 +106,7 @@ if (resolve(git("rev-parse", "--show-toplevel")) !== resolve(compilerRoot))
     throw new Error(
         "Compiler root must be its own Git checkout, not an unversioned copy",
     );
+const compilerCommit = git("rev-parse", "HEAD");
 const {
     memoryDiagnosticFields: compilerFields,
     jsonParseDiagnosticFields: compilerParserFields,
@@ -117,19 +114,22 @@ const {
     pathToFileURL(join(compilerRoot, "dist/src/runtime/memory-diagnostics.js"))
         .href
 );
-const diagnosticSource = compilerDiagnosticSource(
+const makeDiagnosticSource = compilerDiagnosticSource(
     source,
     compilerFields,
-    memoryDiagnosticFields,
+    compilerCommit,
 );
-if (
-    layouts &&
-    JSON.stringify(compilerParserFields) !==
+if (layouts) {
+    const { jsonParseDiagnosticFields } =
+        await import("../dist/src/runtime/memory-diagnostics.js");
+    if (
+        JSON.stringify(compilerParserFields) !==
         JSON.stringify(jsonParseDiagnosticFields)
-)
-    throw new Error(
-        "Compiler parser diagnostic field ABI differs from the measurement tooling",
-    );
+    )
+        throw new Error(
+            "Compiler parser diagnostic field ABI differs from the measurement tooling",
+        );
+}
 const compilerFixtureHash = layouts
     ? undefined
     : sha256(readFileSync(join(compilerRoot, "bench/real/json-big.mjs")));
@@ -165,11 +165,12 @@ save("identity.json", {
     smoke,
     ...(layouts ? { benchmark: "json-parse-layouts" } : { scale }),
     runs,
-    commit: git("rev-parse", "HEAD"),
+    commit: compilerCommit,
     sourceTree: git("rev-parse", "HEAD^{tree}"),
     status: git("status", "--porcelain"),
     fixtureSha256: fixtureHash,
     compilerFixtureHash,
+    memoryDiagnosticFields: compilerFields,
     tooling: Object.fromEntries(
         [
             "bench/json-memory.mjs",
@@ -322,7 +323,7 @@ if (layouts) {
         layoutBase,
         productionEnv,
         memoryDiagnosticFields: compilerFields,
-        jsonParseDiagnosticFields,
+        jsonParseDiagnosticFields: compilerParserFields,
     });
     process.exit(0);
 }
@@ -415,7 +416,7 @@ save("baseline-summary.json", summaries);
 const diagnostics = [];
 for (const mode of ["events", "census", "collect", "verify"]) {
     const input = join(out, `json-big-${mode}.mjs`);
-    writeFileSync(input, diagnosticSource(mode));
+    writeFileSync(input, makeDiagnosticSource(mode));
     const binary = input + extension + ".bin";
     build(input, binary, true);
     // Node verifies marker-derived output hashes; native accounts storage.

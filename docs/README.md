@@ -1,5 +1,9 @@
 # Nona documentation
 
+The [iterative JSON traversal evidence](issue-735-json-traversal.md) records
+the paired depth smoke, storage counters and hosted throughput/RSS protocol
+for #735, with its [runtime contract](runtime-memory.md#iterative-json-traversal).
+
 The [assembler catalog](assembler-catalog.md) defines the 415 x86-64
 candidate IDs and operand contracts. Its [coverage report instructions](assembler-catalog.md#regenerating-the-report)
 show how to reproduce the pinned baseline, find gaps and check the

@@ -18,7 +18,7 @@ import {
 } from "./constructor-diagnostics.js";
 
 /** Private binary protocol for bench/json-memory.mjs. All values are uint64 bytes/counts.
- * Subsets (builder, final, strings) must never be added to their owning totals. */
+ * Subsets (builder, JSON stack, final, strings) must never be added to their owning totals. */
 export const memoryDiagnosticFields = [
     "managedAccounted",
     "nativeRequested",
@@ -57,6 +57,10 @@ export const memoryDiagnosticFields = [
     "numberTemporaryCopied",
     "numberBuilderCopied",
     "numberClockFrequency",
+    "jsonFrames",
+    "jsonFallbacks",
+    "jsonStackGrowths",
+    "jsonStackCurrent",
 ] as const;
 // A separate snapshot bank keeps parser counters out of the memory field ABI.
 export const jsonParseDiagnosticFields = [
@@ -232,6 +236,14 @@ export function emitMemoryDiagnostics(b: RuntimeBuilder): void {
         a.load("r11", { base: "r8", disp: 8 });
         a.test("r11", "r11");
         a.jcc("e", ordinary);
+        const builder = a.unique("builder");
+        a.cmp("r11", 1);
+        a.jcc("e", builder);
+        a.load("r11", { rip: D + "jsonStackCurrent" });
+        a.sub("r11", "r10");
+        a.store({ rip: D + "jsonStackCurrent" }, "r11");
+        a.jmp(ordinary);
+        a.label(builder);
         a.load("r11", { rip: D + "builderCurrent" });
         a.sub("r11", "r10");
         a.store({ rip: D + "builderCurrent" }, "r11");
@@ -242,6 +254,21 @@ export function emitMemoryDiagnostics(b: RuntimeBuilder): void {
         a.label(done);
         a.callImport("HeapFree");
     });
+    // Prefix tag 2 distinguishes overflow blocks from builder allocations
+    // (tag 1). Only HeapFree decrements the live byte count.
+    preserving(b, "jsonStackGrow", (a) => {
+        a.mov("r10", 2);
+        a.store({ base: "rax", disp: -8 }, "r10");
+        a.mov("r10", 1);
+        add(a, "jsonStackGrowths", "r10");
+        a.load("r10", { base: "rax", disp: -16 });
+        add(a, "jsonStackCurrent", "r10");
+    });
+    for (const counter of ["jsonFrames", "jsonFallbacks"])
+        preserving(b, counter + "Inc", (a) => {
+            a.mov("r10", 1);
+            add(a, counter, "r10");
+        });
     // RAX new allocation, RCX old builder, R8 new capacity in bytes.
     preserving(b, "builderGrow", (a) => {
         a.mov("r10", 1);
@@ -437,6 +464,9 @@ export function emitMemoryDiagnostics(b: RuntimeBuilder): void {
                 "managedRequestedTotal",
                 "nativeAllocations",
                 "builderGrowths",
+                "jsonFrames",
+                "jsonFallbacks",
+                "jsonStackGrowths",
                 "builderCopied",
                 "builderOldNewPeak",
                 "builderFinalOverlapPeak",

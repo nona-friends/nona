@@ -1,3 +1,6 @@
+// Join appends its contiguous builder to the [next, object, mask] record.
+export const joinBuilderOffset = 24;
+
 export const HandlerLayout = {
     next: 0,
     stack: 8,

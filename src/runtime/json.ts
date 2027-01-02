@@ -1,5 +1,6 @@
 import { RuntimeBuilder, slot, failIf, jsonBufferOptions } from "./abi.js";
 import { emitJsonBuilder, JsonBuilderLayout } from "./json-builder.js";
+import { initJsonStack, JsonStack, jsonStackOffset } from "./json-stack.js";
 import {
     initJsonPlans,
     jsonKeyCacheBytes,
@@ -852,14 +853,24 @@ export function emitJson(b: RuntimeBuilder): void {
     // returns a Uint8Array of the UTF-8 bytes of what JSON.stringify returns,
     // or undefined. A cleanup record owns all temporary buffers until completion,
     // including exceptions from reentrant user callbacks.
-    for (const [name, utf8] of [
-        ["rt.JSON.stringify.fn.code", false],
-        ["rt.jsonStringifyBytes.code", true],
-    ] as const)
+    {
+        const stack = 216 + jsonStackOffset;
+        const mode = slot(160 + BuilderLayout.mode);
+        const utf8Mode = 1;
+        // Both builtins use RCX/RDX/R8 for result, argc and argv. Pass the
+        // initial builder mode in R9 and share the rooted traversal owner.
+        b.raw("rt.JSON.stringify.fn.code", (a) => {
+            a.mov("r9", 0);
+            a.jmp("rt.jsonStringify");
+        });
+        b.raw("rt.jsonStringifyBytes.code", (a) => {
+            a.mov("r9", utf8Mode);
+            a.jmp("rt.jsonStringify");
+        });
         rootedFn(
             b,
-            name,
-            248,
+            "rt.jsonStringify",
+            stack + JsonStack.size,
             [
                 { kind: "output", register: "rcx" },
                 { kind: "range", register: "r8", count: "rdx" },
@@ -871,23 +882,23 @@ export function emitJson(b: RuntimeBuilder): void {
                 a.store(slot(56), "r8");
                 a.mov("rax", 0);
                 for (
-                    let offset = 160;
-                    offset < 160 + JsonBuilderLayout.size;
+                    let offset = 0;
+                    offset < JsonBuilderLayout.size;
                     offset += 8
                 )
-                    a.store(slot(offset), "rax");
-                // cleanupHead records with a null object own a JSON builder at +16.
+                    a.store(
+                        slot(160 + offset),
+                        offset === BuilderLayout.mode ? "r9" : "rax",
+                    );
+                // The owner covers both the builder and the traversal blocks.
                 a.store(slot(224), "rax");
+                initJsonStack(a, stack);
                 a.lea("rax", slot(160));
                 a.store(slot(232), "rax");
                 a.load("rax", { rip: "rt.cleanupHead" });
                 a.store(slot(216), "rax");
                 a.lea("rax", slot(216));
                 a.store({ rip: "rt.cleanupHead" }, "rax");
-                if (utf8) {
-                    a.mov("rax", 1);
-                    a.store(slot(160 + BuilderLayout.mode), "rax");
-                }
                 a.test("rdx", "rdx");
                 const supplied = a.unique("supplied");
                 a.jcc("ne", supplied);
@@ -921,37 +932,39 @@ export function emitJson(b: RuntimeBuilder): void {
                 a.label(spaceReady);
                 a.lea("rcx", slot(128));
                 a.call("rt.jsonNormalizeGap");
-                if (!utf8 && !segmented) {
-                    // The pretty separators and indentation are ASCII. Quoted
-                    // values keep one byte per code unit until a wide value
-                    // causes promotion. Lengths stay in code units.
-                    const wide = a.unique("wide"),
+                if (!segmented) {
+                    // Only string output can start in Latin-1 and promote to
+                    // UTF-16. UTF-8 output keeps counting bytes throughout.
+                    const modeReady = a.unique("modeReady"),
                         scanGap = a.unique("scanGap");
+                    a.load("rax", mode);
+                    a.cmp("rax", utf8Mode);
+                    a.jcc("e", modeReady);
                     a.load("rax", slot(64));
                     a.cmp("rax", 5);
-                    a.jcc("ne", wide);
+                    a.jcc("ne", modeReady);
                     a.load("rax", slot(72));
                     a.load("r10", { base: "rax", disp: O.kind });
                     a.cmp("r10", 1);
-                    a.jcc("ne", wide);
+                    a.jcc("ne", modeReady);
                     a.load("r10", { base: "rax", disp: O.length });
                     a.cmp("r10", latin1BuilderArrayThreshold);
-                    a.jcc("b", wide);
+                    a.jcc("b", modeReady);
                     a.load("rax", slot(136));
                     a.load("r10", { base: "rax" });
                     a.test("r10", "r10");
-                    a.jcc("e", wide);
+                    a.jcc("e", modeReady);
                     a.lea("rax", { base: "rax", disp: 8 });
                     a.label(scanGap);
                     a.load("r11", { base: "rax" }, 16);
                     a.cmp("r11", 0x7f);
-                    a.jcc("a", wide);
+                    a.jcc("a", modeReady);
                     a.add("rax", 2);
                     a.sub("r10", 1);
                     a.jcc("ne", scanGap);
                     a.mov("rax", latin1BuilderMode);
-                    a.store(slot(160 + BuilderLayout.mode), "rax");
-                    a.label(wide);
+                    a.store(mode, "rax");
+                    a.label(modeReady);
                 }
                 a.mov("rax", 4);
                 a.store(slot(144), "rax");
@@ -991,29 +1004,51 @@ export function emitJson(b: RuntimeBuilder): void {
                 a.load("rcx", slot(40));
                 a.lea("rdx", slot(64));
                 a.lea("r8", slot(96));
+                const generic = a.unique("generic"),
+                    serialized = a.unique("serialized");
+                // Only null/undefined replacers and an empty normalized gap.
+                a.load("rax", slot(112));
+                a.cmp("rax", 1);
+                a.jcc("a", generic);
+                a.load("rax", slot(136));
+                a.load("rax", { base: "rax" });
+                a.test("rax", "rax");
+                a.jcc("ne", generic);
+                a.lea("r9", slot(stack));
+                a.call("rt.jsonStringifyIterative");
+                a.jmp(serialized);
+                a.label(generic);
                 a.lea("r9", slot(80));
                 a.call("rt.jsonStringifyValue");
-                const omitted = a.unique("omitted");
+                a.label(serialized);
+                const dispose = a.unique("dispose"),
+                    finishString = a.unique("finishString");
                 a.load("rcx", slot(40));
                 a.load("rax", { base: "rcx" });
                 a.test("rax", "rax");
-                a.jcc("e", omitted);
+                a.jcc("e", dispose);
                 a.lea("rcx", slot(160));
                 a.load("rdx", slot(40));
+                // Latin-1 is also byte-sized, but still produces a string.
+                a.load("rax", mode);
+                a.cmp("rax", utf8Mode);
+                a.jcc("ne", finishString);
                 a.call(
                     segmented
-                        ? utf8
-                            ? "rt.jsonBuilderFinishBytes"
-                            : "rt.jsonBuilderFinish"
-                        : utf8
-                          ? "rt.builderFinishBytes"
-                          : "rt.builderFinish",
+                        ? "rt.jsonBuilderFinishBytes"
+                        : "rt.builderFinishBytes",
                 );
-                a.label(omitted);
+                a.jmp(dispose);
+                a.label(finishString);
+                a.call(segmented ? "rt.jsonBuilderFinish" : "rt.builderFinish");
+                a.label(dispose);
+                a.lea("rcx", slot(stack));
+                a.call("rt.jsonStackDispose");
                 a.lea("rcx", slot(160));
                 a.call("rt.jsonBuilderDispose");
                 a.load("rax", slot(216));
                 a.store({ rip: "rt.cleanupHead" }, "rax");
             },
         );
+    }
 }

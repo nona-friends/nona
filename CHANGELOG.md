@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Serialize eligible nested JSON arrays and shaped objects iteratively, with
+  rooted traversal frames, cycle detection and member-local fallback for
+  observable lookups. Deep plain data can exceed the recursive serializer's
+  native stack limit, including direct UTF-8 output. Both paths classify
+  non-finite numbers and the 2^53 boundary with a compact exponent check
+  ([#735](https://github.com/nona-friends/nona/issues/735)).
+
 - Reuse validated object shapes for repeated key sequences in `JSON.parse`.
   Add opt-in key-cache and prediction diagnostics and a cold-process benchmark
   for repeated object layouts. Reject failed measurements and verify the
