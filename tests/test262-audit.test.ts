@@ -921,6 +921,22 @@ test("AOT extraction evaluates non-reference delete operands for writes", async 
     );
 });
 
+test("AOT extraction tracks possible qualified host and agent writes", async () => {
+    const host = await import(
+        pathToFileURL(resolve("scripts/test262-host.mjs")).href
+    );
+    for (const receiver of ["root.$262.agent", "activeAgent"]) {
+        const source = `
+            let root = $262.global;
+            let activeAgent = $262.agent;
+            for (const [x = (root = {}, activeAgent = {})] of [[1]]) {}
+            ${receiver}.start = function () {};
+            $262.agent.start("let = ;");
+        `;
+        assert.deepEqual(host.agentSources(source, true), []);
+    }
+});
+
 test("AOT extraction resolves deeply nested receivers and defaults without replay", () => {
     const url = pathToFileURL(resolve("scripts/test262-host.mjs")).href;
     let defaults = "0";

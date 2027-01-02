@@ -49,7 +49,13 @@ export function makeRealmHarness(realms, unavailable) {
         `host.createRealm=createRealm;host.global=root;host.gc=${gc}})(this);\n`
     );
 }
-export const realmHarness = makeRealmHarness();
+// Keep the filtered smoke runner's historical bootstrap.
+export const realmHarness =
+    '(function(){var create=typeof __nonaCreateRealm==="function"?__nonaCreateRealm:undefined;delete globalThis.__nonaCreateRealm;' +
+    "function wrap(g){var detach=g.ArrayBuffer.__nonaDetachInternal;delete g.ArrayBuffer.__nonaDetachInternal;" +
+    'return {global:g,detachArrayBuffer:detach,gc:function(){},createRealm:createRealm,evalScript:function(){throw new g.SyntaxError("evalScript requires dynamic code")}}}' +
+    'function createRealm(){if(!create)throw new Error("createRealm is unavailable");return wrap(create())}' +
+    "$262.createRealm=createRealm;$262.global=globalThis;$262.gc=function(){}})();\n";
 
 // The filtered prelude displaces the test's directive prologue. Preserve it
 // in the same prefix used for both extraction and compilation.
@@ -260,6 +266,12 @@ function auditAgentSources(source, moduleEntry) {
 
     const values = new Map();
     const aliases = new Map();
+    const possibleReceivers = new Map([
+        ["root", "possibleRoot"],
+        ["host", "possibleHost"],
+        ["agent", "possibleAgent"],
+    ]);
+    const possible = (kind) => possibleReceivers.get(kind) ?? kind;
     const receiver = (node) => {
         if (root(node)) return "root";
         if (host(node)) return "host";
@@ -267,17 +279,21 @@ function auditAgentSources(source, moduleEntry) {
         if (node.property?.kind !== "Literal") return undefined;
         const parent = receiver(node.object);
         const name = node.property.value;
-        if (parent === "root")
-            return name === "$262" && directHost
-                ? "host"
-                : aliases.get(String(name));
-        if (parent === "host" && name === "agent") return "agent";
-        if (parent === "host" && name === "global")
-            return hostGlobalRoot === true
-                ? "root"
-                : hostGlobalRoot === undefined
-                  ? "possibleRoot"
-                  : undefined;
+        if (parent === "root" || parent === "possibleRoot") {
+            const alias =
+                name === "$262" && directHost
+                    ? "host"
+                    : aliases.get(String(name));
+            return parent === "root" ? alias : possible(alias);
+        }
+        if (parent === "host" || parent === "possibleHost") {
+            if (name === "agent")
+                return parent === "host" ? "agent" : "possibleAgent";
+            if (name === "global" && hostGlobalRoot !== false)
+                return parent === "host" && hostGlobalRoot
+                    ? "root"
+                    : "possibleRoot";
+        }
         return undefined;
     };
     // Classic-script var bindings alias properties on the original global
@@ -298,8 +314,7 @@ function auditAgentSources(source, moduleEntry) {
     const forgetKey = (key, maySkip) => {
         values.delete(key);
         const alias = aliases.get(key);
-        if (maySkip && (alias === "root" || alias === "possibleRoot"))
-            aliases.set(key, "possibleRoot");
+        if (maySkip && alias) aliases.set(key, possible(alias));
         else aliases.delete(key);
     };
     const invalidate = (target, kind, maySkip = false) => {
@@ -313,9 +328,10 @@ function auditAgentSources(source, moduleEntry) {
                     ? target.property.value
                     : undefined;
             const globalObject = kind === "root" || kind === "possibleRoot";
+            const hostObject = kind === "host" || kind === "possibleHost";
             if (globalObject && (name === undefined || name === "globalThis"))
                 rootReceiver = false;
-            if (kind === "host" && (name === undefined || name === "global"))
+            if (hostObject && (name === undefined || name === "global"))
                 hostGlobalRoot = undefined;
             if (globalObject && name === undefined) {
                 for (const key of values.keys())
@@ -328,8 +344,9 @@ function auditAgentSources(source, moduleEntry) {
                 forgetKey(String(name), true);
             if (
                 (globalObject && (name === undefined || name === "$262")) ||
-                (kind === "host" && (name === undefined || name === "agent")) ||
-                kind === "agent"
+                (hostObject && (name === undefined || name === "agent")) ||
+                kind === "agent" ||
+                kind === "possibleAgent"
             )
                 directHost = false;
         }
