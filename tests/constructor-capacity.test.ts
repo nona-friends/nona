@@ -10,6 +10,7 @@ import { generate } from "../src/backend/x64/codegen.js";
 import {
     constructorDiagnosticBytes,
     constructorDiagnosticFields as fields,
+    constructorDiagnosticMode,
     constructorHistogramStride,
 } from "../src/runtime/constructor-diagnostics.js";
 
@@ -99,9 +100,9 @@ function census(
         const before = new Uint32Array(${constructorDiagnosticBytes / 4});
         const after = new Uint32Array(${constructorDiagnosticBytes / 4});
         ${extraRealm ? "const other = __nonaCreateRealm();" : ""}
-        snap(before, 4);
+        snap(before, ${constructorDiagnosticMode});
         ${body}
-        snap(after, 4);
+        snap(after, ${constructorDiagnosticMode});
         console.log([${offsets.map((i) => `after[${2 * i}]-before[${2 * i}]`).join(",")}].join(","));
         console.log(keep.length);
     `,
@@ -235,8 +236,10 @@ diagnosticTest("constructor snapshot rejects a short view", () => {
     assert.equal(
         run(
             `
-        try { globalThis.__nonaMemoryDiagnostic(new Uint32Array(${constructorDiagnosticBytes / 4 - 1}),4); }
-        catch (e) { console.log(e instanceof RangeError); }
+        try {
+            const view = new Uint32Array(${constructorDiagnosticBytes / 4 - 1});
+            globalThis.__nonaMemoryDiagnostic(view, ${constructorDiagnosticMode});
+        } catch (e) { console.log(e instanceof RangeError); }
     `,
             true,
         ),
@@ -397,7 +400,7 @@ diagnosticTest(
         Late.prototype.y = 17;
         const old = new Row();
         for (let i=0; i<1100; i++) new Key(i);
-        snap(view, 4);
+        snap(view, ${constructorDiagnosticMode});
         const shapes = view[${2 * fields.indexOf("shapes")}];
         const promotions = view[${2 * fields.indexOf("rootPromotions")}];
         const again = new Row();
@@ -407,7 +410,7 @@ diagnosticTest(
             sum += late.x + late.y;
         }
         const last = new Key(1101);
-        snap(view, 4);
+        snap(view, ${constructorDiagnosticMode});
         console.log(shapes,view[${2 * fields.indexOf("shapes")}],
             view[${2 * fields.indexOf("shapeBytes")}],view[${2 * fields.indexOf("transitionTableBytes")}],
             view[${2 * fields.indexOf("rootPromotions")}]-promotions);

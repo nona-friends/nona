@@ -15,6 +15,7 @@ import { constructorCapacityOptions } from "../dist/src/runtime/abi.js";
 import {
     constructorDiagnosticBytes,
     constructorDiagnosticFields as fields,
+    constructorDiagnosticMode,
     constructorHistogramStride as stride,
 } from "../dist/src/runtime/constructor-diagnostics.js";
 import { sha256 } from "./lib/json-memory.mjs";
@@ -89,10 +90,10 @@ const save = () =>
 const begin = `
 const first = new Uint32Array(${constructorDiagnosticBytes / 4});
 const last = new Uint32Array(${constructorDiagnosticBytes / 4});
-globalThis.__nonaMemoryDiagnostic(first, 4);
+globalThis.__nonaMemoryDiagnostic(first, ${constructorDiagnosticMode});
 `;
 const end = `
-globalThis.__nonaMemoryDiagnostic(last, 4);
+globalThis.__nonaMemoryDiagnostic(last, ${constructorDiagnosticMode});
 function unpack(view) {
     const data = [];
     for (let i=0;i<view.length;i+=2) {
