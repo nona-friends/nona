@@ -5,6 +5,7 @@ import {
     writeFileSync,
     mkdirSync,
     existsSync,
+    realpathSync,
     statSync,
 } from "node:fs";
 import { resolve, relative, isAbsolute, join } from "node:path";
@@ -19,8 +20,21 @@ import {
 const root = fileURLToPath(new URL("../", import.meta.url));
 const args = process.argv.slice(2);
 const smoke = args.includes("--smoke");
+const layouts = args.includes("--parse-layouts");
 const destination = args.indexOf("--out");
 const compilerAt = args.indexOf("--compiler-root");
+const baseAt = args.indexOf("--layout-base");
+const baseSha = baseAt < 0 ? null : args[baseAt + 1];
+if (
+    baseAt >= 0 &&
+    (!layouts ||
+        compilerAt >= 0 ||
+        args.lastIndexOf("--layout-base") !== baseAt ||
+        !/^[0-9a-f]{40}$/.test(baseSha))
+)
+    throw new Error(
+        "--layout-base requires --parse-layouts, a full base SHA and the candidate compiler",
+    );
 const compilerRoot =
     compilerAt < 0 ? root : resolve(root, args[compilerAt + 1] ?? "");
 const compilerRelative = relative(root, compilerRoot);
@@ -32,13 +46,20 @@ if (
     throw new Error("Compiler must be inside this checkout");
 if (destination < 0 || !args[destination + 1])
     throw new Error(
-        "Usage: node bench/json-memory.mjs [--smoke] [--compiler-root work/before] --out work/json-memory-UNIQUE",
+        "Usage: node bench/json-memory.mjs [--smoke] [--parse-layouts [--layout-base SHA]] [--compiler-root work/before] --out work/json-memory-UNIQUE",
     );
 if (
     args.some(
         (arg, i) =>
-            !["--smoke", "--out", "--compiler-root"].includes(arg) &&
+            ![
+                "--smoke",
+                "--out",
+                "--compiler-root",
+                "--parse-layouts",
+                "--layout-base",
+            ].includes(arg) &&
             i !== destination + 1 &&
+            !(baseAt >= 0 && i === baseAt + 1) &&
             !(compilerAt >= 0 && i === compilerAt + 1),
     )
 )
@@ -60,8 +81,10 @@ const rel = relative(root, out);
 if (!rel || rel.startsWith("..") || isAbsolute(rel) || existsSync(out))
     throw new Error("Output must be a fresh directory inside this checkout");
 mkdirSync(out, { recursive: true });
-const source = readFileSync(join(root, "bench/real/json-big.mjs"), "utf8");
-const fixtureHash = sha256(readFileSync(join(root, "bench/real/json-big.mjs")));
+const source = layouts
+    ? null
+    : readFileSync(join(root, "bench/real/json-big.mjs"), "utf8");
+const fixtureHash = layouts ? undefined : sha256(source);
 const scale = smoke ? "0.0001" : "1";
 const runs = smoke ? 1 : 10;
 const save = (name, value) =>
@@ -84,21 +107,33 @@ if (resolve(git("rev-parse", "--show-toplevel")) !== resolve(compilerRoot))
         "Compiler root must be its own Git checkout, not an unversioned copy",
     );
 const compilerCommit = git("rev-parse", "HEAD");
-const compilerFields = (
-    await import(
-        pathToFileURL(
-            join(compilerRoot, "dist/src/runtime/memory-diagnostics.js"),
-        ).href
-    )
-).memoryDiagnosticFields;
+const {
+    memoryDiagnosticFields: compilerFields,
+    jsonParseDiagnosticFields: compilerParserFields,
+} = await import(
+    pathToFileURL(join(compilerRoot, "dist/src/runtime/memory-diagnostics.js"))
+        .href
+);
 const makeDiagnosticSource = compilerDiagnosticSource(
     source,
     compilerFields,
     compilerCommit,
 );
-const compilerFixtureHash = sha256(
-    readFileSync(join(compilerRoot, "bench/real/json-big.mjs")),
-);
+if (layouts) {
+    const { jsonParseDiagnosticFields } = await import(
+        "../dist/src/runtime/memory-diagnostics.js"
+    );
+    if (
+        JSON.stringify(compilerParserFields) !==
+        JSON.stringify(jsonParseDiagnosticFields)
+    )
+        throw new Error(
+            "Compiler parser diagnostic field ABI differs from the measurement tooling",
+        );
+}
+const compilerFixtureHash = layouts
+    ? undefined
+    : sha256(readFileSync(join(compilerRoot, "bench/real/json-big.mjs")));
 if (compilerFixtureHash !== fixtureHash)
     throw new Error("Compiler revision's fixture differs");
 const productionEnv = { ...process.env };
@@ -129,7 +164,7 @@ const runtimes = [
 save("identity.json", {
     date: new Date().toISOString(),
     smoke,
-    scale,
+    ...(layouts ? { benchmark: "json-parse-layouts" } : { scale }),
     runs,
     commit: compilerCommit,
     sourceTree: git("rev-parse", "HEAD^{tree}"),
@@ -138,10 +173,11 @@ save("identity.json", {
     compilerFixtureHash,
     memoryDiagnosticFields: compilerFields,
     tooling: Object.fromEntries(
-        ["bench/json-memory.mjs", "bench/lib/json-memory.mjs"].map((name) => [
-            name,
-            sha256(readFileSync(join(root, name))),
-        ]),
+        [
+            "bench/json-memory.mjs",
+            "bench/lib/json-memory.mjs",
+            ...(layouts ? ["bench/lib/json-parse-layouts.mjs"] : []),
+        ].map((name) => [name, sha256(readFileSync(join(root, name)))]),
     ),
     sources: Object.fromEntries(
         [
@@ -192,11 +228,11 @@ writeFileSync(
     readFileSync(join(root, "bench/README.md")),
 );
 const extension = process.platform === "win32" ? ".exe" : "";
-function build(input, binary, diagnostic) {
+function build(input, binary, diagnostic, compiler = compilerRoot) {
     const result = spawnSync(
         process.execPath,
         [
-            join(compilerRoot, "dist/cli.js"),
+            join(compiler, "dist/cli.js"),
             "build",
             input,
             "--module",
@@ -206,7 +242,7 @@ function build(input, binary, diagnostic) {
             binary,
         ],
         {
-            cwd: compilerRoot,
+            cwd: compiler,
             env: {
                 ...productionEnv,
                 NONA_MEMORY_DIAGNOSTICS: diagnostic ? "1" : "0",
@@ -214,7 +250,11 @@ function build(input, binary, diagnostic) {
                 NONA_CACHE_DIR: join(
                     out,
                     "cache",
-                    diagnostic ? "diagnostic" : "production",
+                    compiler !== compilerRoot
+                        ? "base"
+                        : diagnostic
+                          ? "diagnostic"
+                          : "production",
                 ),
             },
             encoding: "utf8",
@@ -246,6 +286,47 @@ function metrics(stdout) {
     if (!Number.isFinite(row.check) || !Number.isFinite(row.bytes))
         throw new Error("Missing workload checksum");
     return row;
+}
+if (layouts) {
+    const { measureLayouts } = await import("./lib/json-parse-layouts.mjs");
+    let layoutBase;
+    if (baseSha) {
+        // The PR base need not expose the diagnostic ABI. It compiles
+        // exactly the same uninstrumented program as the candidate.
+        const baseRoot = realpathSync(join(root, "work/layout-base"));
+        const baseGit = (...args) => git("-C", baseRoot, ...args);
+        const candidate = git("rev-parse", "HEAD");
+        if (
+            relative(realpathSync(root), baseRoot) !==
+                join("work", "layout-base") ||
+            realpathSync(baseGit("rev-parse", "--show-toplevel")) !==
+                baseRoot ||
+            baseGit("rev-parse", "HEAD") !== baseSha ||
+            candidate === baseSha ||
+            baseGit("status", "--porcelain") ||
+            (!smoke && git("status", "--porcelain"))
+        )
+            throw new Error(
+                "Expected clean, distinct candidate and exact PR base checkouts",
+            );
+        layoutBase = {
+            commit: baseSha,
+            candidate,
+            build: (input, binary) => build(input, binary, false, baseRoot),
+        };
+    }
+    measureLayouts({
+        out,
+        smoke,
+        runs,
+        save,
+        build,
+        layoutBase,
+        productionEnv,
+        memoryDiagnosticFields: compilerFields,
+        jsonParseDiagnosticFields: compilerParserFields,
+    });
+    process.exit(0);
 }
 let expected;
 const baseline = [];

@@ -2,7 +2,9 @@ import { RuntimeBuilder, slot, failIf, jsonBufferOptions } from "./abi.js";
 import { emitJsonBuilder, JsonBuilderLayout } from "./json-builder.js";
 import { initJsonStack, JsonStack, jsonStackOffset } from "./json-stack.js";
 import {
+    initJsonPlans,
     jsonKeyCacheBytes,
+    jsonPlanBytes,
     jsonValueCacheBytes,
     largeJsonInputUnits,
 } from "./json-parser.js";
@@ -508,7 +510,7 @@ export function emitJson(b: RuntimeBuilder): void {
     rootedFn(
         b,
         "rt.JSON.parse.fn.code",
-        jsonParseValueCacheOffset + jsonValueCacheBytes + 16,
+        jsonParseValueCacheOffset + jsonValueCacheBytes + 16 + jsonPlanBytes,
         [
             { kind: "output", register: "rcx" },
             { kind: "range", register: "r8", count: "rdx" },
@@ -545,6 +547,7 @@ export function emitJson(b: RuntimeBuilder): void {
             a.mov("rax", -1);
             a.store(slot(jsonParseCacheOffset), "rax");
             a.store(slot(jsonParseValueCacheOffset), "rax");
+            initJsonPlans(a, jsonParseCacheOffset);
             a.load("rcx", slot(40));
             a.lea("rdx", slot(64));
             a.mov("r8", 0);
