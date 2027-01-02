@@ -9,6 +9,12 @@
   [benchmark](bench/regexp-cache/investigation.md)
   ([#744](https://github.com/nona-friends/nona/issues/744)).
 
+- Reuse validated object shapes for repeated key sequences in `JSON.parse`.
+  Add opt-in key-cache and prediction diagnostics and a cold-process benchmark
+  for repeated object layouts. Reject failed measurements and verify the
+  report's medians against the raw samples
+  ([#736](https://github.com/nona-friends/nona/issues/736)).
+
 - Verify that POSIX benchmark descendants with detached stdio stop within a
   bounded cleanup window after the execution deadline
   ([#850](https://github.com/nona-friends/nona/issues/850)).
