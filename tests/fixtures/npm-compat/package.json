@@ -1,0 +1,23 @@
+{
+    "name": "nona-npm-compat",
+    "private": true,
+    "dependencies": {
+        "@vue/reactivity": "3.5.22",
+        "axios": "1.15.2",
+        "dayjs": "1.11.19",
+        "eventemitter3": "5.0.1",
+        "express": "5.2.1",
+        "fastify": "5.8.3",
+        "is-number": "7.0.0",
+        "is-odd": "3.0.1",
+        "lodash": "4.18.1",
+        "lodash-es": "4.18.1",
+        "minimist": "1.2.8",
+        "nona-dual": "file:dual",
+        "rxjs": "7.8.2",
+        "semver": "7.7.3",
+        "uuid": "11.1.1",
+        "vue": "3.5.22",
+        "zod": "3.25.76"
+    }
+}

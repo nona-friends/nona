@@ -1149,8 +1149,8 @@ export function isPrimitive(value) {
         (typeof value !== "object" && typeof value !== "function")
     );
 }
-export const TextEncoder = globalThis.TextEncoder,
-    TextDecoder = globalThis.TextDecoder;
+export const TextEncoder = import.meta.host.TextEncoder,
+    TextDecoder = import.meta.host.TextDecoder;
 // libuv error numbers: the Linux values, the Windows values that fs-win32.js
 // reports, and the codes libuv defines itself.
 const systemErrorNames = {

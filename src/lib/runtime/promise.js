@@ -1297,97 +1297,37 @@ var __nonaPromiseDrainJobs = (function () {
                 "'";
         throw new failureTypeError(message);
     };
-    var moduleTable = [],
-        modulePaths = objectCreate(null),
-        builtinModules = objectCreate(null);
-    function instantiateModule(index) {
-        var record = moduleTable[index];
-        if (record.instantiated) return;
-        if (record.failed) throw record.error;
-        try {
-            if (record.namespaceFactory) {
-                record.namespace = record.namespaceFactory();
-                record.namespaceFactory = undefined;
-            }
-        } catch (error) {
-            record.status = 2;
-            record.failed = true;
-            record.error = error;
-            throw error;
-        }
-        record.instantiated = true;
-        // The whole static graph must exist before bodies run, including siblings
-        // that a cyclic dependency can reach through a re-exported namespace.
-        for (var i = 0; i < record.requests.length; i++)
-            instantiateModule(record.requests[i]);
-    }
-    function evaluateModule(index) {
-        var record = moduleTable[index];
-        if (record.status === 2) {
-            if (record.failed) throw record.error;
-            return;
-        }
-        // Evaluating, or evaluating-async (3, see top-level-await.js).
-        if (record.status !== 0) return;
-        record.status = 1;
-        try {
-            instantiateModule(index);
-            for (var i = 0; i < record.requests.length; i++)
-                evaluateModule(record.requests[i]);
-            record.body.call(undefined);
-        } catch (error) {
-            record.status = 2;
-            record.failed = true;
-            record.error = error;
-            throw error;
-        }
-        record.status = 2;
-    }
-    __nonaRegexpVm.evaluateModule = evaluateModule;
-    // Link errors anywhere in the static graph of an imported module.
-    function linkError(index, seen) {
-        if (seen[index]) return undefined;
-        seen[index] = true;
-        var record = moduleTable[index];
-        if (record.linkError !== undefined) return record.linkError;
-        for (var i = 0; i < record.requests.length; i++) {
-            var error = linkError(record.requests[i], seen);
-            if (error !== undefined) return error;
-        }
-        return undefined;
-    }
-    __nonaRegexpVm.getBuiltinModule = function (id) {
+    // process.getBuiltinModule also validates ids in scripts without a graph.
+    __nonaRegexpVm.getBuiltinModule = (id) => {
         if (typeof id !== "string") {
             var error = new TypeError('The "id" argument must be a string');
             error.code = "ERR_INVALID_ARG_TYPE";
             throw error;
         }
-        if (!hasOwn.call(builtinModules, id)) return undefined;
+        var core = __nonaRegexpVm.moduleCore,
+            builtinModules = core.builtins;
+        if (!builtinModules || !hasOwn.call(builtinModules, id))
+            return undefined;
         var index = builtinModules[id],
-            failure = linkError(index, objectCreate(null));
+            record = core.table[index],
+            failure = core.linkError(index, objectCreate(null));
         if (failure !== undefined) throw new SyntaxError(failure);
         // Process already has a private lazy factory. Its CommonJS default does
         // not require allocating the ESM namespace's individual export getters.
         if (
-            moduleTable[index].path === "node:process" &&
+            record.path === "node:process" &&
             typeof __nonaRegexpVm.processBuiltin === "function"
         )
             return __nonaRegexpVm.processBuiltin();
-        evaluateModule(index);
-        var namespace = moduleTable[index].namespace;
+        core.evaluate(index);
+        var namespace = record.namespace;
         return hasOwn.call(namespace, "default")
             ? namespace.default
             : namespace;
     };
-    // The module records part (module-records.js) registers modules and
-    // implements import() over these.
+    // module-records.js installs the registry and synchronous evaluator.
     __nonaRegexpVm.moduleCore = {
-        table: moduleTable,
-        paths: modulePaths,
-        builtins: builtinModules,
-        evaluate: evaluateModule,
-        instantiate: instantiateModule,
-        linkError: linkError,
+        builtins: undefined,
         newPromise: newPromise,
         promiseGet: promiseGet,
         enqueue: enqueueCallback,

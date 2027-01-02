@@ -13,6 +13,7 @@ import {
 import {
     moduleRecordsPreludeSource,
     promisePreludeSource,
+    topLevelAwaitPreludeSource,
 } from "../src/runtime/promise-source.js";
 import { supportedNativeTargets } from "../src/target.js";
 import {
@@ -62,13 +63,13 @@ test("folded builtin access selects the actual process runtime and usage resets"
         false,
     );
 });
-function boundary() {
+function boundary(withRecords = true) {
     const context = createContext({ __nonaRegexpVm: {} });
     runInContext(
         'Function.prototype.__nonaMarkNativeInternal=function(){};Function.prototype.__nonaMarkPromiseInternal=function(){};Function.prototype.__nonaProxyCreateInternal=function(target,handler){return new Proxy(target,handler)};__nonaRegexpVm.isConstructor=function(value){return typeof value==="function"};__nonaRegexpVm.AggregateError=AggregateError;' +
             promisePreludeSource.replace("__NONA_FAIL_ON_UNHANDLED__", "true") +
             // Module records are a separate part since #278.
-            moduleRecordsPreludeSource,
+            (withRecords ? moduleRecordsPreludeSource : ""),
         context,
     );
     return context;
@@ -510,6 +511,74 @@ for (const target of supportedNativeTargets)
         assert.ok(supported.includes("nona:ffi"));
         assert.ok(supported.includes("node:process"));
     });
+
+test("module graph checks load only with module records", () => {
+    const context = boundary(false);
+    const vm = context.__nonaRegexpVm;
+    assert.equal(vm.evaluateModule, undefined);
+    assert.equal(vm.moduleCore.evaluate, undefined);
+    assert.equal(vm.moduleCore.instantiate, undefined);
+    assert.equal(vm.moduleCore.table, undefined);
+    assert.throws(() => vm.getBuiltinModule(null), {
+        code: "ERR_INVALID_ARG_TYPE",
+    });
+    assert.equal(
+        runInContext('__nonaRegexpVm.getBuiltinModule("missing")', context),
+        undefined,
+    );
+    assert.equal(
+        runInContext("__nonaRegexpVm.moduleCore.linkError", context),
+        undefined,
+    );
+    runInContext(moduleRecordsPreludeSource, context);
+    assert.equal(typeof vm.evaluateModule, "function");
+    assert.equal(vm.evaluateModule, vm.moduleCore.evaluate);
+    runInContext(
+        '__nonaRegexpVm.registerModule(0,"a",function(){},[1],{},["b"],[1]);' +
+            '__nonaRegexpVm.registerModule(1,"b",function(){},[0],{},[],[]);',
+        context,
+    );
+    const check =
+        "var seen = Object.create(null); __nonaRegexpVm.moduleCore.linkError(0,seen,true)";
+    assert.equal(runInContext(check, context), undefined);
+    assert.equal(runInContext("seen.cycle", context), undefined);
+    runInContext("__nonaRegexpVm.moduleCore.table[1].status=1", context);
+    assert.equal(runInContext(check, context), undefined);
+    assert.equal(runInContext("seen.cycle", context), "b");
+
+    // Only a synchronous graph rejects an active back edge as a cycle.
+    const load = '__nonaRegexpVm.dynamicImport("b",0,true)';
+    assert.throws(() => runInContext(load, context), {
+        code: "ERR_REQUIRE_CYCLE_MODULE",
+    });
+    runInContext("__nonaRegexpVm.moduleCore.table[0].hasTLA=true", context);
+    assert.equal(runInContext(load, context), undefined);
+});
+
+test("lazy builtin metadata retains original timers with top-level await linked", () => {
+    const context = boundary(false);
+    const original = () => {};
+    context.setTimeout = original;
+    runInContext(moduleRecordsPreludeSource, context);
+    const vm = context.__nonaRegexpVm;
+    const sync = vm.evaluateModule;
+    runInContext(topLevelAwaitPreludeSource, context);
+    assert.notEqual(vm.evaluateModule, sync);
+    assert.equal(vm.moduleCore.evaluate, sync);
+
+    context.setTimeout = () => {};
+    runInContext(
+        `__nonaRegexpVm.registerModule(0, "node:timers", () => {}, [],
+            undefined, [], [], undefined, ["timers", "node:timers"],
+            () => ({ default: __nonaRegexpVm.createImportMeta(0).host }));`,
+        context,
+    );
+    assert.equal(Object.hasOwn(vm.moduleCore.table[0], "host"), false);
+    const timers = vm.getBuiltinModule("timers");
+    assert.equal(timers.setTimeout, original);
+    assert.equal(Object.hasOwn(timers, "process"), false);
+    assert.equal(vm.getBuiltinModule("node:timers"), timers);
+});
 
 test("Nona-only providers without a default return their real namespace and linking errors precede evaluation", () => {
     const context = boundary();

@@ -77,7 +77,7 @@ Built-in modules use the `nona:` prefix (`nona:ffi`, `nona:win32`, `nona:fs`, `n
 
 ## npm packages
 
-Install packages with npm as usual and build: Nona resolves `node_modules` at build time and compiles the packages into the executable. `nona build <package directory>` builds the package's `"bin"` command or `"main"` module. See [npm packages](/reference/npm).
+Install packages with npm as usual and build: Nona resolves `node_modules` at build time and compiles the packages into the executable. `nona build <package directory>` builds the package's `"bin"` command or `"main"` module. See [npm packages](/reference/npm) for the compatibility limits and [hosted regression reports](/reference/npm#automated-compatibility-reports) for pinned package probes on Linux and Windows x64.
 
 ## A Windows program without a console
 

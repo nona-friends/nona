@@ -479,3 +479,48 @@ test("heavy CI concurrency groups are scoped to each pull request", () => {
     assert.match(suites, /^    queue: max\r?$/m);
     assert.match(caller, /^    cancel-in-progress: true\r?$/m);
 });
+
+test("npm compatibility reports are required on both hosted x64 check routes", () => {
+    const check = readFileSync(
+        new URL("../.github/workflows/check.yml", import.meta.url),
+        "utf8",
+    );
+    const suites = readFileSync(
+        new URL("../.github/workflows/pr-suites.yml", import.meta.url),
+        "utf8",
+    );
+    const caller = readFileSync(
+        new URL("../.github/workflows/pr.yml", import.meta.url),
+        "utf8",
+    );
+    const job = check.match(
+        /^    npm-compatibility:\r?\n([\s\S]*?)(?=^    \w[\w-]*:)/m,
+    )?.[1];
+    assert.ok(job);
+    assert.match(check, /NODE_VERSION: "26\.9\.0"/);
+    assert.match(check, /push:\s+branches: \[main\]/);
+    assert.match(suites, /check:\s+uses: \.\/\.github\/workflows\/check\.yml/);
+    assert.match(caller, /uses: \.\/\.github\/workflows\/pr-suites\.yml/);
+    assert.doesNotMatch(job, /^        if:|continue-on-error|self-hosted/m);
+    assert.match(job, /^        runs-on: \$\{\{ matrix\.os \}\}$/m);
+    assert.match(
+        job,
+        /^                os: \[ubuntu-latest, windows-latest\]$/m,
+    );
+    assert.doesNotMatch(job, /^\s+(?:include|exclude):|matrix\.target/m);
+    assert.ok(
+        job.includes(
+            "NONA_NPM_COMPAT_TARGET: ${{ matrix.os == 'ubuntu-latest' && 'linux-x64' || 'win32-x64' }}",
+        ),
+    );
+    assert.ok(
+        job.includes(
+            "name: npm-compatibility-${{ env.NONA_NPM_COMPAT_TARGET }}",
+        ),
+    );
+    assert.match(job, /test '\$\{\{ runner.environment \}\}' = github-hosted/);
+    assert.match(job, /node-version: \$\{\{ env.NODE_VERSION \}\}/);
+    assert.match(job, /if: always\(\)\s+run: node scripts\/npm-compat\.mjs\s/);
+    assert.match(job, /uses: actions\/upload-artifact@v4\s+if: always\(\)/);
+    assert.match(job, /if-no-files-found: error/);
+});

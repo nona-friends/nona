@@ -35,7 +35,10 @@ import { entropySource } from "../selfhost-adapters.js";
 import { httpsModuleSource } from "./https-module.js";
 import { tlsCryptoModuleSource } from "./tls-crypto-module.js";
 import { tlsModuleSource } from "./tls-module.js";
-import { modulesFetch } from "../lib/sources.generated.js";
+import {
+    modulesDiagnosticsChannel,
+    modulesFetch,
+} from "../lib/sources.generated.js";
 import { x509ModuleSource, x509StoreModuleSource } from "./x509-module.js";
 import {
     modulesCryptoAes,
@@ -121,8 +124,8 @@ export function readHandle(buffer) {
 }
 `;
 
-/** node:process / nona:process re-export the global process object. */
-const processModuleSource = `const process = globalThis.process;
+/** node:process / nona:process share the runtime's original lazy process. */
+const processModuleSource = `const process = import.meta.host.process();
 export default process;
 export const argv = process.argv, env = process.env, platform = process.platform, arch = process.arch, pid = process.pid, execPath = process.execPath;
 export function exit(code) { return process.exit(code); }
@@ -166,6 +169,7 @@ const sources = new Map<string, (target: Target) => string>([
             [name, () => fsPromisesModuleSource] as [string, () => string],
     ),
     ["node:events", eventsModuleForTarget],
+    ["node:diagnostics_channel", () => modulesDiagnosticsChannel],
     ["node:async_hooks", () => asyncHooksModuleSource],
     ["nona:async_hooks", () => asyncHooksModuleSource],
     ["events", eventsModuleForTarget],
@@ -255,6 +259,7 @@ export function builtinSpecifiers(target: Target): Set<string> {
 /** Resolve provider aliases against the actual implementation for this target. */
 function builtinInventory(
     target: Target,
+    unavailable?: Map<string, string>,
 ): { path: string; source: string; aliases: string[] }[] {
     const implemented = new Map<string, string>();
     for (const [specifier, provider] of sources) {
@@ -284,8 +289,10 @@ function builtinInventory(
             if (
                 error instanceof CompileError &&
                 error.diagnostics.every((d) => d.code === "E_HOST_MODULE")
-            )
+            ) {
+                unavailable?.set(specifier, error.message);
                 continue;
+            }
             throw error;
         }
         implemented.set(specifier, source);
@@ -322,20 +329,49 @@ export function withBuiltinModules(
     host: ModuleHost,
     target: Target,
 ): ModuleHost {
-    const inventory = builtinInventory(target),
+    const unavailable = new Map<string, string>();
+    const inventory = builtinInventory(target, unavailable),
         aliases = new Map(
             inventory.flatMap((record) =>
                 record.aliases.map((alias) => [alias, record] as const),
             ),
         );
+    // Apply the same module visibility rule to both resolution hooks.
+    const hiddenKeyObject = (specifier: string, referrer: string) =>
+        specifier === "nona:internal/key-object" && !sources.has(referrer);
     return {
+        formatResolutionError: host.formatResolutionError
+            ? (diagnostic) => host.formatResolutionError!(diagnostic)
+            : undefined,
+        request: host.request
+            ? (specifier, referrer, kind, span) => {
+                  if (specifier === null)
+                      return host.request!(null, referrer, kind, span);
+                  if (hiddenKeyObject(specifier, referrer)) return {};
+                  const path = aliases.get(specifier)?.path;
+                  const builtin = path
+                      ? { path }
+                      : !sources.has(specifier)
+                        ? undefined
+                        : specifier.startsWith("nona:internal/")
+                          ? { path: specifier }
+                          : {
+                                failure: "unavailable-builtin" as const,
+                                reason:
+                                    unavailable.get(specifier) ??
+                                    `Unsupported builtin '${specifier}' for ${target}`,
+                            };
+                  return host.request!(
+                      specifier,
+                      referrer,
+                      kind,
+                      span,
+                      builtin,
+                  );
+              }
+            : undefined,
         resolve: (specifier, referrer) => {
-            // Only built-ins may install the KeyObject brand and comparator.
-            if (
-                specifier === "nona:internal/key-object" &&
-                !sources.has(referrer)
-            )
-                return undefined;
+            if (hiddenKeyObject(specifier, referrer)) return undefined;
             return (
                 aliases.get(specifier)?.path ??
                 (sources.has(specifier)

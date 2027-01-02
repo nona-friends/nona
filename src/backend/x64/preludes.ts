@@ -120,8 +120,6 @@ export function lowerRuntimePrelude(
             ["withStatement", withStatementPreludeSource],
             ["evalCode", evalCodePreludeSource],
             ["classElements", classElementsPreludeSource],
-            ["moduleRecords", moduleRecordsPreludeSource],
-            ["topLevelAwait", topLevelAwaitPreludeSource],
             ["encoding", encodingPreludeSource],
             ["url", urlPreludeSource],
             [
@@ -147,6 +145,9 @@ export function lowerRuntimePrelude(
             ["timers", timersPreludeSource],
             ["network", networkPreludeSource],
             ["jsonResponse", jsonResponsePreludeSource],
+            // Save original builtin bindings after their providers install them.
+            ["moduleRecords", moduleRecordsPreludeSource],
+            ["topLevelAwait", topLevelAwaitPreludeSource],
             ["proxy", proxyPreludeSource],
             [null, preludeCleanupSource],
         ];

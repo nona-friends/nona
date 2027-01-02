@@ -12,9 +12,9 @@ export const isMainThread = true,
     threadId = 0,
     resourceLimits = {};
 export const Worker = unsupported("worker_threads.Worker");
-export const MessageChannel = globalThis.MessageChannel,
-    MessagePort = globalThis.MessagePort,
-    BroadcastChannel = globalThis.BroadcastChannel;
+export const MessageChannel = import.meta.host.MessageChannel,
+    MessagePort = import.meta.host.MessagePort,
+    BroadcastChannel = import.meta.host.BroadcastChannel;
 export function markAsUntransferable() {}
 export function getEnvironmentData() {
     return undefined;

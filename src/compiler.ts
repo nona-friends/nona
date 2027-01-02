@@ -1,5 +1,5 @@
 import type { ReadCacheOptions } from "./runtime/read-cache-layout.js";
-import type { Diagnostic } from "./diagnostics.js";
+import type { Diagnostic, ResolutionEvent } from "./diagnostics.js";
 import { lowerDynamicFunctions } from "./frontend/dynamic-functions.js";
 import { lowerLiteralEval } from "./frontend/eval-aot.js";
 import { CompileError, inPhase, internalError } from "./diagnostics.js";
@@ -28,6 +28,7 @@ import { linkBsd } from "./backend/bsd/index.js";
 import {
     loadModuleGraph,
     moduleRequests,
+    requestSites,
     builtinModuleRequests,
     resolveRelative,
     type ModuleHost,
@@ -91,6 +92,10 @@ export interface CompileOptions {
     moduleHost?: ModuleHost;
     /** Observe successful disk reads by the default Node host (native paths, excluding virtual modules and entry overrides). */
     onReadFile?: FileReadObserver;
+    /** Native filenames selected by resolution, even without a successful read. */
+    onResolvedFile?: (path: string) => void;
+    /** Source-level decisions of the default Node host, including deferred failures. */
+    onResolution?: (event: ResolutionEvent) => void;
     scriptPrelude?: string;
     realms?: number;
     agents?: string[];
@@ -106,7 +111,7 @@ export interface CompileOptions {
         url: string;
     };
     /** Return the x86-64 assembly of the program's own functions (not the runtime) as `assembly`; x86-64 targets only. */ printAsm?: boolean;
-    /** Extra package.json `exports`/`imports` conditions, tried before Nona's own ("nona", "node", "import"/"require", "default"). */
+    /** Extra active package.json `exports`/`imports` conditions. Package key order determines priority. */
     conditions?: readonly string[];
 }
 /** $262 inside an agent thread (Test262 host API subset). */
@@ -153,11 +158,23 @@ export function nodeModuleHost(
     entry?: { fileName: string; source: string },
     conditions?: readonly string[],
     onReadFile?: FileReadObserver,
+    onResolution?: CompileOptions["onResolution"],
+    onResolvedFile?: CompileOptions["onResolvedFile"],
 ): NodeModuleHost {
     const builtins = builtinSpecifiers(target);
     return new NodeModuleHost(
-        hostFileSystem({ readFileSync, statSync, realpathSync }, onReadFile),
+        hostFileSystem(
+            {
+                readFileSync,
+                statSync,
+                realpathSync,
+                readBytes: readFileSync,
+            },
+            onReadFile,
+        ),
         {
+            onResolution,
+            onResolvedFile,
             isBuiltin: (specifier) => builtins.has(specifier),
             ...(entry
                 ? {
@@ -178,7 +195,9 @@ export function nodeModuleHost(
 function prunedModuleGraph(
     records: ModuleRecord[],
     requested: (string | undefined)[],
+    host: ModuleHost,
 ): ModuleRecord[] {
+    if (host instanceof NodeModuleHost) host.linkCreateRequire(records);
     pruneBuiltinModules(records, {
         fullDemand: records
             .filter((record) => requested.includes(record.path))
@@ -200,6 +219,7 @@ export function compileModuleToIR(
     // The entry's createRequire table, as for the modules it imports.
     if (host instanceof NodeModuleHost)
         source = host.moduleSource(modulePath(fileName), source);
+    const sourceHost = host;
     host = withBuiltinModules(host, target);
     // An optional classic script (such as a test harness) runs before the graph.
     const script = inPhase("dynamic-functions", () =>
@@ -215,6 +235,7 @@ export function compileModuleToIR(
                 deferBuiltinUsage: true,
             }),
             scriptRequests.map((specifier) => host.resolve(specifier, entry)),
+            sourceHost,
         ),
     );
     const main: Program = { ...script, module: true, source: scriptPrelude };
@@ -253,7 +274,8 @@ export function compileToIR(
         if (format === "commonjs" || format === "json")
             return compileModuleToIR(
                 node.mainSource(path),
-                fileName,
+                // Keep the real path available for the entry's import facade.
+                fileName + "?main",
                 node,
                 "",
                 target,
@@ -273,17 +295,22 @@ export function compileToIR(
             );
         host = node;
     }
-    host = withBuiltinModules(host ?? fileModuleHost, target);
+    const sourceHost = host ?? fileModuleHost;
+    host = withBuiltinModules(sourceHost, target);
     const parsed = inPhase("parse", () => parse(lex(source)));
     const script = inPhase("eval", () =>
         lowerLiteralEval(
             inPhase("dynamic-functions", () => lowerDynamicFunctions(parsed)),
         ),
     );
+    const sites = requestSites();
     const requests =
         fileName === undefined
             ? undefined
-            : inPhase("module-requests", () => moduleRequests(script));
+            : inPhase("module-requests", () => moduleRequests(script, sites));
+    if (fileName !== undefined)
+        for (const span of sites.computed)
+            host.request?.(null, modulePath(fileName), "import()", span);
     const dynamic = [
         ...(requests === undefined
             ? []
@@ -303,17 +330,21 @@ export function compileToIR(
         };
     }
     // Scripts may import() modules; the statically named targets are compiled in.
+    const scriptTargets = new Map<string, string>();
     const path = modulePath(fileName ?? "builtin-script.js"),
         records = inPhase("module-graph", () =>
             prunedModuleGraph(
                 loadModuleGraph(path, null, host, dynamic, {
+                    scriptSites: sites,
+                    scriptTargets,
                     deferBuiltinUsage: true,
                 }),
-                dynamic.map((specifier) => host.resolve(specifier, path)),
+                [...scriptTargets.values()],
+                sourceHost,
             ),
         );
     const scriptRequests = dynamic.flatMap((specifier) => {
-        const resolved = host.resolve(specifier, path),
+        const resolved = scriptTargets.get(specifier),
             index = records.findIndex((record) => record.path === resolved);
         return index < 0 ? [] : [[specifier, index] as [string, number]];
     });
@@ -449,6 +480,7 @@ function compileOnTarget(
     source: string,
     options: CompileOptions,
 ): CompileResult {
+    let moduleHost = options.moduleHost;
     try {
         if (
             options.gcProfile !== undefined &&
@@ -496,14 +528,14 @@ function compileOnTarget(
         // Every source lexed by the frontend (the program, its modules, agents and
         // compile-time eval/Function sources) decides which optional runtime
         // parts are linked; agents share one runtime with the main program.
-        const moduleHost =
-            options.moduleHost ??
-            nodeModuleHost(
-                options.target,
-                { fileName: options.fileName, source },
-                options.conditions,
-                options.onReadFile,
-            );
+        moduleHost ??= nodeModuleHost(
+            options.target,
+            { fileName: options.fileName, source },
+            options.conditions,
+            options.onReadFile,
+            options.onResolution,
+            options.onResolvedFile,
+        );
         // Coverage and call statistics count every call: no call is inlined.
         // NONA_NO_INLINE=1 disables the inliner (#235) to measure its effect.
         const lowering: LowerOptions = {
@@ -687,7 +719,7 @@ function compileOnTarget(
         // A diagnostic from an imported module keeps that module's path: the
         // file name as given for the entry, a host path for the default host
         // (canonical '/C:/x' is C:\x on Windows), the host's own path otherwise.
-        const entry = options.module ? modulePath(options.fileName) : undefined;
+        const entry = modulePath(options.fileName);
         const file = (path: string) =>
             !path || path === entry
                 ? options.fileName
@@ -696,10 +728,19 @@ function compileOnTarget(
                   : path;
         return {
             ok: false,
-            diagnostics: error.diagnostics.map((d) => ({
-                ...d,
-                file: file(d.file),
-            })),
+            diagnostics: error.diagnostics.map((diagnostic) => {
+                const d =
+                    moduleHost instanceof NodeModuleHost
+                        ? moduleHost.diagnostic(diagnostic)
+                        : diagnostic;
+                return {
+                    ...d,
+                    file: file(d.file),
+                    ...(d.importChain
+                        ? { importChain: d.importChain.map(file) }
+                        : {}),
+                };
+            }),
         };
     }
 }

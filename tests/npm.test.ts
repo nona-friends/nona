@@ -12,18 +12,26 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname, resolve } from "node:path";
-import { compile } from "../src/compiler.js";
+import { compile, modulePath, nodeModuleHost } from "../src/compiler.js";
+import { resolutionErrorCode } from "../src/diagnostics.js";
 import { requireHostTarget, type Target } from "../src/target.js";
 import { withBuiltinModules } from "../src/frontend/builtin-modules.js";
+import { loadModuleGraph } from "../src/frontend/modules.js";
 import {
     NodeResolver,
     parsePackageSpecifier,
     type NodeFileSystem,
 } from "../src/frontend/node-resolution.js";
-import { analyzeCommonJs, detectFormat } from "../src/frontend/commonjs.js";
+import {
+    analyzeCommonJs,
+    detectFormat,
+    factorySuffix,
+    NodeModuleHost,
+} from "../src/frontend/commonjs.js";
 import { lex } from "../src/frontend/lexer.js";
 import { parse } from "../src/frontend/parser.js";
 import { removeTemporaryDirectory } from "./helpers/cleanup.js";
+import { runNative } from "./helpers/native.js";
 
 // npm packages (#249): node_modules resolution, package.json exports and
 // imports, CommonJS modules and their interplay with ES modules. Every
@@ -232,11 +240,7 @@ test("the resolver follows Node: files, directories, node_modules, exports, impo
         undefined,
         "a null target excludes",
     );
-    assert.equal(
-        r("patterns/list"),
-        "/app/node_modules/patterns/present.js",
-        "an array falls back",
-    );
+    assert.equal(r("patterns/list"), undefined, "the first target is missing");
     assert.equal(r("@scope/pkg"), "/app/node_modules/@scope/pkg/entry.js");
     assert.equal(r("@scope/pkg/hidden.js"), undefined);
     assert.equal(
@@ -273,6 +277,253 @@ test("the resolver follows Node: files, directories, node_modules, exports, impo
         "/app/node_modules/dep/cjs.cjs",
         "node comes first in the package",
     );
+});
+
+test("package targets match Node for import and require, including rejected requests", () => {
+    const ok = "./ok.cjs";
+    const files: Record<string, string> = {
+        "package.json": JSON.stringify({
+            name: "app",
+            exports: { "./public": ok, "./private": null },
+            imports: {
+                "#dep/*": "dep/*",
+                "#self": "app/public",
+                "#blocked": { node: null, default: ok },
+                "#invalid": "../outside.cjs",
+                "#fallback": ["dep/invalid", ok],
+                "#missing": ["dep/missing", ok],
+                "#external": ["nona-absent-fixture-777", ok],
+                "#file/*": "./lib/*.cjs",
+                "#encoded/*": "./lib/*%20%2520.cjs",
+            },
+        }),
+        "node_modules/dep/package.json": JSON.stringify({
+            exports: {
+                ".": {
+                    node: { import: "./esm.cjs", require: ok },
+                    default: null,
+                },
+                "./nested": { node: { browser: null }, default: ok },
+                "./numeric": { "0": null, default: ok },
+                "./nonindex": { "01": null, "4294967295": null, default: ok },
+                "./sync": { "module-sync": ok, default: null },
+                "./blocked": { node: null, default: ok },
+                "./empty": { node: [], default: ok },
+                "./unmatched": { node: [{ browser: null }], default: ok },
+                "./invalid": { node: "../outside.cjs", default: ok },
+                "./invalid-array": [null, "../outside.cjs", { browser: ok }],
+                "./blocked-array": ["../outside.cjs", null],
+                "./invalid-type": 42,
+                "./invalid-path": "./lib/../ok.cjs",
+                "./encoded-space": "./my%20entry.mjs",
+                "./encoded-dot": "./%2e%2e/ok.cjs",
+                "./encoded-modules": "./%6eode_modules/ok.cjs",
+                "./encoded-separator": "./lib%2fok.cjs",
+                "./missing": { node: "./absent.cjs", default: ok },
+                "./array": ["./absent.cjs", ok],
+                "./fallback": ["../outside.cjs", null, { browser: null }, ok],
+                "./exact": "./ok",
+                "./lib/*": "./lib/*.cjs",
+                "./lib/*.js": "./*.cjs",
+                "./lib/private/*": null,
+                "./lib/hidden": null,
+            },
+        }),
+        "node_modules/dep/my entry.mjs": "export default import.meta.filename;",
+        "node_modules/legacy/package.json": JSON.stringify({
+            exports: null,
+            main: ok,
+            module: "./other.cjs",
+        }),
+        "node_modules/mixed/package.json": JSON.stringify({
+            exports: { ".": ok, default: ok },
+        }),
+    };
+    for (const file of [
+        "ok.cjs",
+        "lib/a.cjs",
+        "lib/a %20.cjs",
+        "node_modules/app/private.js",
+        "node_modules/dep/ok.cjs",
+        "node_modules/dep/esm.cjs",
+        "node_modules/dep/lib/ok.js.cjs",
+        "node_modules/dep/lib/.js.cjs",
+        "node_modules/dep/lib/hidden.cjs",
+        "node_modules/dep/lib/private/a.cjs",
+        "node_modules/dep/lib/node_modules/a.cjs",
+        "node_modules/legacy/ok.cjs",
+        "node_modules/legacy/other.cjs",
+        "node_modules/mixed/ok.cjs",
+    ])
+        files[file] = "module.exports = __filename;";
+
+    // Use real loads: import.meta.resolve alone also returns URLs for missing files.
+    // The check workflow pins process.execPath to Node 26.9.0.
+    const requests = [
+        "dep",
+        "dep/nested",
+        "dep/numeric",
+        "dep/nonindex",
+        "dep/sync",
+        "dep/blocked",
+        "dep/empty",
+        "dep/unmatched",
+        "dep/invalid",
+        "dep/invalid-array",
+        "dep/blocked-array",
+        "dep/invalid-type",
+        "dep/invalid-path",
+        "dep/encoded-space",
+        "dep/encoded-dot",
+        "dep/encoded-modules",
+        "dep/encoded-separator",
+        "dep/missing",
+        "dep/array",
+        "dep/fallback",
+        "dep/exact",
+        "dep/lib/ok.js",
+        "dep/lib/.js",
+        "dep/lib/private/a",
+        "dep/lib/hidden",
+        "dep/lib/node_modules/a",
+        "#dep/nested",
+        "#self",
+        "app/private",
+        "#blocked",
+        "#invalid",
+        "#fallback",
+        "#missing",
+        "#external",
+        "#file/a",
+        "#file/../ok",
+        "#encoded/a",
+        "legacy",
+        "mixed",
+    ];
+    files["oracle.mjs"] = `
+import {createRequire} from "node:module";
+import {relative, sep} from "node:path";
+const require = createRequire(import.meta.url);
+for (const id of ${JSON.stringify(requests)}) {
+    for (const kind of ["import", "require"]) {
+        try {
+            const loaded = kind === "import" ? await import(id) : require(id);
+            const file = loaded.default ?? loaded;
+            console.log("/app/" + relative(process.cwd(), file).split(sep).join("/"));
+        } catch (error) {
+            if (!error.code) throw error;
+            console.log(error.code);
+        }
+    }
+}`;
+    const resolver = new NodeResolver(
+        virtualFs(
+            Object.fromEntries(
+                Object.entries(files).map(([path, text]) => [
+                    "/app/" + path,
+                    text,
+                ]),
+            ),
+        ),
+    );
+    const directory = mkdtempSync(join(tmpdir(), "nona-npm-map-"));
+    try {
+        writeTree(directory, files);
+        const oracle = spawnSync(process.execPath, ["oracle.mjs"], {
+            cwd: directory,
+            encoding: "utf8",
+            windowsHide: true,
+            timeout: 20_000,
+        });
+        assert.equal(oracle.status, 0, oracle.stderr);
+        const expected = oracle.stdout.trim().split(/\r?\n/);
+        assert.equal(expected.length, 2 * requests.length);
+        for (const id of requests) {
+            for (const kind of ["import", "require"] as const) {
+                const result = resolver.resolveRequest(
+                    id,
+                    "/app/oracle.mjs",
+                    kind,
+                );
+                assert.equal(
+                    result.path ?? resolutionErrorCode(result.failure, kind),
+                    expected.shift(),
+                    `${kind} ${id}`,
+                );
+            }
+        }
+    } finally {
+        removeTemporaryDirectory(directory);
+    }
+});
+
+test("imports arrays retain the selected package after invalid external targets", () => {
+    const resolver = new NodeResolver(
+        virtualFs({
+            "/app/package.json": JSON.stringify({
+                name: "app",
+                imports: {
+                    "#x": ["dep/invalid", "./ok.cjs"],
+                    "#missing": [
+                        { node: ["dep/invalid"] },
+                        "dep/missing",
+                        "./ok.cjs",
+                    ],
+                    "#invalid": [null, "dep/invalid"],
+                    "#blocked": ["dep/invalid", null],
+                },
+            }),
+            "/app/ok.cjs": "",
+            "/app/node_modules/dep/package.json": JSON.stringify({
+                name: "dep",
+                exports: {
+                    "./invalid": "../outside.cjs",
+                    "./missing": "./absent.cjs",
+                },
+            }),
+        }),
+    );
+    for (const kind of ["import", "require", "require.resolve"] as const) {
+        const lookup = (id: string) =>
+            resolver.resolveRequest(id, "/app/main.cjs", kind);
+        const local = lookup("#x");
+        assert.equal(local.path, "/app/ok.cjs");
+        assert.equal(local.package?.name, "app");
+        const missing = lookup("#missing");
+        assert.equal(missing.failure, "missing-entry");
+        assert.equal(missing.package?.name, "dep");
+        assert.match(missing.reason!, /absent\.cjs/);
+        const invalid = lookup("#invalid");
+        assert.equal(invalid.failure, "invalid-target");
+        assert.equal(invalid.package?.name, "dep");
+        assert.match(invalid.reason!, /exports.*outside\.cjs/);
+        const blocked = lookup("#blocked");
+        assert.equal(blocked.failure, "undefined-import");
+        assert.equal(blocked.package?.name, "app");
+    }
+});
+
+test("package targets reject malformed escapes and traversal after substitution", () => {
+    const resolver = new NodeResolver(
+        virtualFs({
+            "/app/package.json": JSON.stringify({
+                imports: {
+                    "#bad": "./bad%ZZ.cjs",
+                    "#null": "./bad%00.cjs",
+                    "#separator": "./lib%5Cok.cjs",
+                    "#pattern/*": "./%2e%2*/outside.cjs",
+                },
+            }),
+            "/app/bad%ZZ.cjs": "",
+            "/app/lib/ok.cjs": "",
+            "/outside.cjs": "",
+        }),
+    );
+    for (const id of ["#bad", "#null", "#separator", "#pattern/e"]) {
+        const result = resolver.resolveRequest(id, "/app/main.cjs", "require");
+        assert.equal(result.failure, "invalid-specifier", id);
+        assert.equal(result.path, undefined, id);
+    }
 });
 
 test("files are CommonJS or ES modules by their syntax when no type says", () => {
@@ -394,6 +645,531 @@ for (const name of names) {
         "main.cjs",
     ));
 
+test("guarded and deferred failures retain causes without changing computed loads", () => {
+    const { native } = runProject(
+        {
+            "app.cjs": `
+function deferred(){require("never-called-777");}
+const name="./ok.cjs";
+if(false) require("./ok.cjs");
+console.log(require(name));
+try { require("blocked/private"); } catch (e) { console.log(e.code,e.message.includes("blocked@1.0.0"),e.message.includes("exports")); }
+try { require.resolve("broken"); } catch (e) { console.log(e.message.includes("Invalid package configuration")); }
+try { require("./addon.node"); } catch (e) { console.log(e.message.includes("Native addon")); }
+try { require("node:missing"); } catch (e) { console.log(e.message.includes("Unsupported builtin")); }
+try { require(["unknown"][0]); } catch (e) { console.log(e.code,e.message.includes("literal require")); }
+import("broken").catch(e=>console.log(e.code, e.message.includes("Invalid package configuration")));
+import("blocked/private").catch(e=>console.log(e.code,e.message.includes("blocked@1.0.0"),e.message.includes("exports")));
+`,
+            "ok.cjs": "module.exports=42;",
+            "node_modules/blocked/package.json": JSON.stringify({
+                name: "blocked",
+                version: "1.0.0",
+                exports: { "./private": null },
+            }),
+            "node_modules/broken/package.json": "{",
+            "addon.node": "@",
+        },
+        "app.cjs",
+    );
+    assert.equal(
+        native,
+        "42\nERR_PACKAGE_PATH_NOT_EXPORTED true true\ntrue\ntrue\ntrue\nMODULE_NOT_FOUND true\nERR_INVALID_PACKAGE_CONFIG true\nERR_PACKAGE_PATH_NOT_EXPORTED true true\n",
+    );
+});
+
+test("package errors match Node for require, require.resolve, direct and nested import()", () => {
+    const files: Record<string, string> = {
+        "package.json": JSON.stringify({ name: "app", imports: {} }),
+        "node_modules/pkg/package.json": JSON.stringify({
+            name: "pkg",
+            exports: { "./hidden": null, "./invalid": "../outside.js" },
+        }),
+        "node_modules/mixed/package.json": JSON.stringify({
+            exports: { ".": "./index.js", default: "./index.js" },
+        }),
+        "node_modules/broken/package.json": "{",
+    };
+    const cases = [
+        ["pkg/hidden", "ERR_PACKAGE_PATH_NOT_EXPORTED"],
+        ["pkg/invalid", "ERR_INVALID_PACKAGE_TARGET"],
+        ["mixed", "ERR_INVALID_PACKAGE_CONFIG"],
+        ["#undefined", "ERR_PACKAGE_IMPORT_NOT_DEFINED"],
+        ["broken", "ERR_INVALID_PACKAGE_CONFIG"],
+    ] as const;
+    files["app.cjs"] =
+        "(async () => {\n" +
+        cases
+            .map(([id], i) => {
+                files[`lazy${i}.mjs`] = `import "${id}";`;
+                return `
+try { require("${id}"); } catch (e) { console.log(e.code); }
+try { require.resolve("${id}"); } catch (e) { console.log(e.code); }
+try { await import("${id}"); } catch (e) { console.log(e.code); }
+try { await import("./lazy${i}.mjs"); } catch (e) { console.log(e.code); }
+`;
+            })
+            .join("") +
+        "})();";
+    const { native, oracle } = runProject(files, "app.cjs");
+    assert.equal(
+        oracle,
+        cases.map(([, code]) => (code + "\n").repeat(4)).join(""),
+    );
+    assert.equal(native, oracle);
+});
+
+test("guarded and unused CommonJS loads defer syntax errors to require()", () =>
+    agree(
+        {
+            "app.cjs": `
+function unused() { return require("./unused.cjs"); }
+console.log(require.resolve("./bad.cjs").endsWith("bad.cjs"));
+try { require("./bad.cjs"); } catch (e) { console.log("direct", e.name); }
+try { require("plugin"); } catch (e) { console.log("transitive", e.name); }
+console.log(require("./guarded.cjs"));
+`,
+            "unused.cjs": "const = ;",
+            "bad.cjs": "const = ;",
+            "node_modules/plugin/index.js":
+                "module.exports = require('./peer.cjs');",
+            "node_modules/plugin/peer.cjs": "exports.a = @;",
+            "guarded.cjs":
+                "try { module.exports = require('./bad.cjs'); } catch (e) { module.exports = e.name; }",
+        },
+        "app.cjs",
+    ));
+
+test("incomplete CommonJS assignments report syntax errors at the original EOF", () => {
+    const source = "module.exports =";
+    const { native, oracle } = runProject(
+        {
+            "app.cjs": `
+function unused() { require("./unused.cjs"); }
+try { require("./bad.cjs"); } catch (e) { console.log(e.name, e.message); }
+`,
+            "unused.cjs": source,
+            "bad.cjs": source,
+        },
+        "app.cjs",
+    );
+    assert.match(oracle, /^SyntaxError /);
+    assert.match(native, /^SyntaxError .*bad\.cjs:1:17: /);
+
+    const result = compile("import './bad.cjs';", {
+        fileName: resolve("app.mjs"),
+        module: true,
+        target: "linux-x64",
+        moduleHost: new NodeModuleHost(
+            virtualFs({ [modulePath("bad.cjs")]: source }),
+        ),
+    });
+    if (result.ok) assert.fail("static import should fail");
+    const diagnostic = result.diagnostics[0]!;
+    assert.equal(diagnostic.code, "E_SYNTAX");
+    assert.equal(diagnostic.file, modulePath("bad.cjs"));
+    assert.deepEqual(diagnostic.span, {
+        start: source.length,
+        end: source.length,
+    });
+});
+
+test("JSON and binding errors are catchable only when the require runs", () => {
+    const { native, oracle } = runProject(
+        {
+            "app.cjs": `
+function unused() { require("./unused.cjs"); require("./unused.json"); }
+console.log(require.resolve("./bad.json").endsWith("bad.json"));
+try { require("./bad.json"); } catch (e) { console.log(e.name); }
+try { require("./bad.cjs"); } catch (e) { console.log(e.name); }
+try { require("./plugin.cjs"); } catch (e) { console.log(e.name); }
+try { require("./plugin.mjs"); } catch (e) { console.log(e.name); }
+try { require("./data.mjs"); } catch (e) { console.log(e.name); }
+`,
+            "unused.cjs": "let x; let x;",
+            "unused.json": "{",
+            "bad.json": "[1,",
+            "bad.cjs": "const x = 1; const x = 2;",
+            "plugin.cjs": "module.exports = require('./bad.json');",
+            "plugin.mjs": "import './bad.cjs';",
+            "data.mjs": "import data from './bad.json' with { type: 'json' };",
+        },
+        "app.cjs",
+    );
+    assert.equal(oracle, "true\n" + "SyntaxError\n".repeat(5));
+    assert.equal(native, oracle);
+});
+
+test("lazy ES module binding errors throw or reject before evaluation", () => {
+    const { native, oracle } = runProject(
+        {
+            "app.cjs": `
+function unused() { require("./unused.mjs"); import("./unused-import.mjs"); }
+try { require("./duplicate.mjs"); } catch (e) { console.log("direct", e.name); }
+try { require("./plugin.mjs"); } catch (e) { console.log("nested", e.name); }
+import("./bad-export.mjs").catch(e => console.log("rejected", e.name));
+console.log("continued");
+`,
+            "unused.mjs": "export {unbound};",
+            "unused-import.mjs": "function f(){ let x; let x; }",
+            "duplicate.mjs": "function f(){ let x; let x; }",
+            "plugin.mjs":
+                "import './effect.mjs'; export * from './nested.mjs';",
+            "effect.mjs": "console.log('unexpected side effect');",
+            "nested.mjs": "export {unbound};",
+            "bad-export.mjs": "export {unbound};",
+        },
+        "app.cjs",
+    );
+    assert.equal(
+        oracle,
+        "direct SyntaxError\nnested SyntaxError\ncontinued\nrejected SyntaxError\n",
+    );
+    assert.equal(native, oracle);
+});
+
+test("top-level await self-require before and after suspension", () =>
+    agree(
+        {
+            "main.mjs": `
+import { createRequire } from 'node:module';
+import './sync.mjs';
+const req = createRequire(import.meta.url);
+function probe(phase) {
+    try { req('./main.mjs'); } catch (e) { console.log(phase, e.code); }
+}
+probe('before');
+await 0;
+probe('after');
+`,
+            "sync.mjs": `
+import { createRequire } from 'node:module';
+const req = createRequire(import.meta.url);
+try { req('./sync.mjs'); } catch (e) { console.log('sync', e.code); }
+`,
+        },
+        "main.mjs",
+    ));
+
+test("require checks early and linking errors before rejecting top-level await", () =>
+    agree(
+        {
+            "main.cjs": `
+try { require("./direct.mjs"); } catch (e) { console.log("direct", e.name); }
+try { require("./outer.mjs"); } catch (e) { console.log("nested", e.name); }
+try { require("./link.mjs"); } catch (e) { console.log("link", e.name); }
+try { require("./missing.mjs"); } catch (e) { console.log("missing", e.code); }
+function probe() {
+    try { require("./valid.mjs"); } catch (e) { console.log("valid", e.code); }
+}
+probe();
+console.log("import");
+import("./valid.mjs").then(probe);
+`,
+            "direct.mjs": "let x; let x; await 0;",
+            "outer.mjs": "import './effect.mjs'; import './nested.mjs';",
+            "nested.mjs": "function f() { let x; let x; } await 0;",
+            "link.mjs":
+                "import './valid.mjs'; import { absent } from './effect.mjs';",
+            "missing.mjs": "await 0; import './absent.mjs';",
+            "valid.mjs": "import './effect.mjs'; import './async.mjs';",
+            "async.mjs": "console.log('async'); await 0;",
+            "effect.mjs": "console.log('effect');",
+        },
+        "main.cjs",
+    ));
+
+test("deferred import errors identify the physical CommonJS package and chain", () => {
+    const { native } = runProject(
+        {
+            "app.cjs": "require('plugin');",
+            "node_modules/plugin/package.json":
+                '{"name":"plugin","version":"1.2.3","main":"index.cjs"}',
+            "node_modules/plugin/index.cjs":
+                "import('missing-peer-777').catch(e => console.log(e.message));",
+        },
+        "app.cjs",
+    );
+    assert.match(native, /missing-peer-777/);
+    assert.match(native, /plugin@1\.2\.3/);
+    assert.match(native, /Import chain: .*app\.cjs -> .*index\.cjs/);
+    assert.doesNotMatch(native, /\?commonjs/);
+});
+
+test("require.resolve returns addon paths even alongside unsupported loads", () => {
+    const { native, oracle } = runProject(
+        {
+            "app.cjs": `
+console.log(require.resolve("./only.node").endsWith("only.node"));
+try { require("./addon.node"); } catch { console.log("rejected"); }
+console.log(require.resolve("./addon.node").endsWith("addon.node"));
+console.log(require.resolve("./addon").endsWith("addon.node"));
+console.log(require.resolve("./folder").endsWith("index.node"));
+console.log(require("./entry"), require("./with-main"));
+try { require("./folder"); } catch { console.log("rejected"); }
+`,
+            "only.node": "@",
+            "addon.node": "@",
+            "addon.cjs": "module.exports = 1;",
+            "folder/index.node": "@",
+            "folder/index.mjs": "export default 2;",
+            "folder.cjs": "module.exports = 3;",
+            "entry.mjs": "export default 4;",
+            "entry/index.js": "module.exports = 5;",
+            "with-main.cjs": "module.exports = 6;",
+            "with-main/package.json": '{"main":"./value.js"}',
+            "with-main/value.js": "module.exports = 7;",
+        },
+        "app.cjs",
+    );
+    assert.equal(oracle, "true\nrejected\ntrue\ntrue\ntrue\n5 7\nrejected\n");
+    assert.equal(native, oracle);
+});
+
+test("require.resolve alone never reads the plugin source", () => {
+    const fs = virtualFs({
+        "/app.cjs": "module.exports = require.resolve('plugin');",
+        "/node_modules/plugin/package.json": '{"main":"index.mjs"}',
+        "/node_modules/plugin/index.mjs": "import './nested/file.js';",
+    });
+    const resolved: string[] = [];
+    const host = new NodeModuleHost(
+        {
+            ...fs,
+            read(path) {
+                assert.notEqual(path, "/node_modules/plugin/index.mjs");
+                return fs.read(path);
+            },
+        },
+        { onResolvedFile: (path) => resolved.push(path) },
+    );
+    assert.ok(host.program("/app.cjs" + factorySuffix));
+    assert.deepEqual(resolved, ["/node_modules/plugin/index.mjs"]);
+});
+
+test("dynamic imports protect resolved source files even if reading fails", () => {
+    const resolved: string[] = [];
+    const host = new NodeModuleHost(
+        {
+            ...virtualFs({ "/plugin.mjs": "" }),
+            read: () => undefined,
+        },
+        { onResolvedFile: (path) => resolved.push(path) },
+    );
+    loadModuleGraph(
+        "/app.mjs",
+        'import("./plugin.mjs"); import("./missing.mjs");',
+        host,
+    );
+    assert.deepEqual(resolved, ["/plugin.mjs"]);
+});
+
+test("lazy imports protect resolved resources before a failed byte read", () => {
+    const events: string[] = [];
+    const host = new NodeModuleHost(
+        {
+            ...virtualFs(
+                {
+                    "/lazy.mjs": "import data from 'nona:bytes:./asset.bin';",
+                    "/real.bin": "",
+                },
+                { "/asset.bin": "/real.bin" },
+            ),
+            readBytes(path) {
+                events.push("read " + path);
+                return undefined;
+            },
+        },
+        { onResolvedFile: (path) => events.push("protect " + path) },
+    );
+    const records = loadModuleGraph("/app.mjs", 'import("./lazy.mjs");', host);
+    assert.deepEqual(events, [
+        "protect /lazy.mjs",
+        "protect /real.bin",
+        "read /real.bin",
+    ]);
+    const lazy = records.find((record) => record.path === "/lazy.mjs");
+    assert.match(
+        lazy?.loadError ?? "",
+        /Cannot read resource file \/real\.bin/,
+    );
+});
+
+test("require.resolve protects a filename even when a shared load cannot read it", () => {
+    const source = `
+console.log(require.resolve("./plugin.cjs"));
+try { require("./plugin.cjs"); } catch (e) { console.log(e.name, e.code, e.message); }
+console.log("continued");
+`;
+    const plugin = modulePath("plugin.cjs");
+    const fs = virtualFs({
+        [modulePath("app.cjs")]: source,
+        [plugin]: "module.exports = 42;",
+    });
+    const protectedFiles: string[] = [];
+    const requests: string[] = [];
+    const host = new NodeModuleHost(
+        {
+            ...fs,
+            read(path) {
+                return path === plugin ? undefined : fs.read(path);
+            },
+        },
+        {
+            onResolvedFile: (path) => protectedFiles.push(path),
+            onResolution: (event) => requests.push(event.kind),
+        },
+    );
+    const result = compile(source, {
+        fileName: resolve("app.cjs"),
+        moduleHost: host,
+        target: requireHostTarget(),
+    });
+    if (!result.ok) assert.fail(JSON.stringify(result.diagnostics));
+    assert.deepEqual(protectedFiles, [resolve("plugin.cjs")]);
+    assert.deepEqual(requests, ["require"]);
+    const native = runNative(result.image);
+    assert.equal(native.status, 0, native.stderr.toString());
+    const output = native.stdout.toString();
+    assert.equal(output.split("\n")[0], resolve("plugin.cjs"));
+    assert.match(
+        output,
+        /Error ERR_MODULE_NOT_FOUND Cannot read module .*plugin\.cjs/,
+    );
+    assert.ok(output.includes("imported from " + resolve("app.cjs")));
+    assert.doesNotMatch(output, /\?commonjs|nona:internal/);
+    assert.match(output, /\ncontinued\n$/);
+});
+
+test("require.resolve skips plugin dependencies and require defers invalid package scopes", () => {
+    const { native, oracle } = runProject(
+        {
+            "app.cjs": `
+console.log(require.resolve("./resolve-only.mjs").endsWith("resolve-only.mjs"));
+console.log(require.resolve("./plugin.mjs").endsWith("plugin.mjs"));
+try { require("./plugin.mjs"); } catch (e) { console.log(e.code); }
+try { require("./nested/file.js"); } catch (e) { console.log(e.code); }
+try { require("./async.mjs"); } catch (e) { console.log(e.code); }
+try { require("./siblings.mjs"); } catch (e) { console.log(e.code); }
+`,
+            "resolve-only.mjs": "import './nested/file.js';",
+            "plugin.mjs": "import './effect.mjs'; import './nested/file.js';",
+            "async.mjs": "import './nested/file.js'; await 0;",
+            "siblings.mjs": "import './await.mjs'; import './nested/file.js';",
+            "await.mjs": "console.log('unexpected side effect'); await 0;",
+            "effect.mjs": "console.log('unexpected side effect');",
+            "nested/file.js": "export const value = 1;",
+            "nested/package.json": "{",
+        },
+        "app.cjs",
+    );
+    assert.equal(
+        oracle,
+        "true\ntrue\n" + "ERR_INVALID_PACKAGE_CONFIG\n".repeat(4),
+    );
+    assert.equal(native, oracle);
+});
+
+test("a static facade can re-export a guarded CommonJS fallback", () =>
+    agree(
+        {
+            "app.mjs":
+                "import result from './plugin.cjs'; console.log(result);",
+            "plugin.cjs":
+                "try { module.exports = require('./bad.cjs'); } catch (e) { module.exports = e.name; }",
+            "bad.cjs": "const = ;",
+        },
+        "app.mjs",
+    ));
+
+test("malformed CommonJS facades fail only when their deferred graph loads", () =>
+    agree(
+        {
+            "app.cjs": `
+function unused() { return import("./unused.cjs"); }
+try { require("./plugin.mjs"); } catch (e) { console.log("guarded", e.name); }
+console.log("continued");
+import("./direct.cjs").catch(e => console.log("direct", e.name));
+`,
+            "plugin.mjs": "import './bad.cjs';",
+            "unused.cjs": "const = ;",
+            "bad.cjs": "const = ;",
+            "direct.cjs": "const = ;",
+        },
+        "app.cjs",
+    ));
+
+test("classic scripts defer facade errors and preserve package import failures", () =>
+    agree(
+        {
+            "package.json": JSON.stringify({ name: "app", imports: {} }),
+            "app.js": `
+function unused() { return import("./bad.cjs"); }
+import("#missing").catch(e => console.log(e.code));
+`,
+            "bad.cjs": "const = ;",
+        },
+        "app.js",
+    ));
+
+test("static imports still reject malformed modules discovered lazily", () => {
+    for (const [file, source, code] of [
+        ["bad.cjs", "const = ;", "E_SYNTAX"],
+        ["bad.cjs", "let x; let x;", "E_BIND"],
+        ["bad.mjs", "function f(){ let x; let x; }", "E_BIND"],
+        ["bad.mjs", "export {unbound};", "E_BIND"],
+        ["bad.json", "{", "E_MODULE"],
+        ["nested/file.js", "export {};", "E_MODULE"],
+    ] as const) {
+        const result = compile(`import './first.mjs'; import './${file}';`, {
+            fileName: resolve("app.mjs"),
+            module: true,
+            target: "linux-x64",
+            moduleHost: new NodeModuleHost(
+                virtualFs({
+                    [modulePath("first.mjs")]:
+                        `function unused() { import('./${file}'); }`,
+                    [modulePath(file)]: source,
+                    [modulePath("nested/package.json")]: "{",
+                }),
+            ),
+        });
+        if (result.ok) assert.fail("static import should fail");
+        assert.equal(result.diagnostics[0]!.file, modulePath(file));
+        assert.equal(result.diagnostics[0]!.code, code);
+    }
+});
+
+test("guarded and unused ES module graphs defer missing peers until require or import", () => {
+    const { native, oracle } = runProject(
+        {
+            "app.cjs": `
+function unused() { require("./unused.mjs"); import("./unused.mjs"); }
+try { require("plugin"); } catch (e) { console.log("fallback", e.code, e.message.includes("optional-peer-777")); }
+import("./lazy.mjs").catch(e => console.log("rejected", e.code, e.message.includes("optional-peer-777")));
+console.log("continued");
+`,
+            "node_modules/plugin/package.json": JSON.stringify({
+                main: "index.mjs",
+            }),
+            "node_modules/plugin/index.mjs":
+                "import 'optional-peer-777'; export const value = 1;",
+            "unused.mjs": "import 'unused-peer-777';",
+            "lazy.mjs":
+                "import './effect.mjs'; export {value} from './nested.mjs';",
+            "effect.mjs": "console.log('unexpected side effect');",
+            "nested.mjs":
+                "import './lazy.mjs'; import 'optional-peer-777'; export const value = 2;",
+        },
+        "app.cjs",
+    );
+    assert.equal(
+        oracle,
+        "fallback ERR_MODULE_NOT_FOUND true\ncontinued\nrejected ERR_MODULE_NOT_FOUND true\n",
+    );
+    assert.equal(native, oracle);
+});
+
 test("constants supports default and named ES module imports with CommonJS identity", () =>
     agree(
         {
@@ -456,6 +1232,30 @@ test("constants cross-compilation selects target flags and omits absent exports"
                 target + " export " + name,
             );
             assert.equal(ns[name], expected, target + " named " + name);
+        }
+    }
+});
+
+test("builtin request and resolve agree on KeyObject module visibility", () => {
+    const host = withBuiltinModules(
+        {
+            resolve: () => undefined,
+            read: () => undefined,
+            request: (_specifier, _referrer, _kind, _span, builtin) =>
+                builtin ?? {},
+        },
+        "win32-x64",
+    );
+    const provider = "nona:internal/key-object";
+    for (const referrer of ["main.mjs", "node:crypto", "node:util"]) {
+        const expected = referrer === "main.mjs" ? undefined : provider;
+        assert.equal(host.resolve(provider, referrer), expected);
+        for (const kind of ["import", "import()"] as const) {
+            const result = host.request!(provider, referrer, kind, {
+                start: 0,
+                end: 1,
+            });
+            assert.equal(result.path, expected);
         }
     }
 });
@@ -682,6 +1482,112 @@ exports.sawPartial = 'a.done=' + a.done;
         "main.js",
     ));
 
+test("conditional loads share one CommonJS instance across import(), require and createRequire", () =>
+    agree(
+        {
+            "main.mjs": `
+import { createRequire as makeRequire } from 'node:module';
+import * as imported from 'dual';
+import load from './load.cjs';
+const req = makeRequire(import.meta.url);
+console.log('entry', imported.kind);
+const id = ['du', 'al'].join('');
+const required = req(id);
+console.log(required.kind, required === req('dual'), required.shared === imported.shared);
+console.log(load(id) === required, req('path') === req('node:path'));
+const sync = req('dual/sync');
+console.log('sync', sync.shared === imported.shared, sync === req('dual/sync'));
+const again = await import('dual');
+console.log(again === imported, await import(id) === again);
+`,
+            "load.cjs": `
+module.exports = id => {
+    try { require('@nona-fixture/missing-optional'); } catch (e) { console.log('optional', e.code); }
+    const value = require(id);
+    console.log(value === require('dual'));
+    return value;
+};
+`,
+            "node_modules/dual/package.json": JSON.stringify({
+                name: "dual",
+                exports: {
+                    ".": { import: "./import.mjs", require: "./require.cjs" },
+                    "./sync": { import: "./import.mjs", require: "./sync.mjs" },
+                },
+            }),
+            "node_modules/dual/import.mjs": `
+import shared from './shared.cjs';
+console.log('import branch');
+export { shared };
+export const kind = 'import';
+`,
+            "node_modules/dual/require.cjs": `
+console.log('require branch');
+exports.shared = require('./shared.cjs');
+exports.kind = 'require';
+`,
+            "node_modules/dual/sync.mjs":
+                "console.log('sync branch'); export { default as shared } from './shared.cjs';",
+            "node_modules/dual/shared.cjs":
+                "console.log('shared'); module.exports = {};",
+        },
+        "main.mjs",
+    ));
+
+test("a delayed import back to the CommonJS entry shares its completed exports", () =>
+    agree(
+        {
+            "main.cjs": `
+console.log('entry');
+exports.phase = 'starting';
+import('./back.mjs').then(ns => console.log('same', ns.entry === module.exports));
+exports.phase = 'ready';
+`,
+            "back.mjs": `
+import entry, { phase } from './main.cjs';
+console.log('back', phase);
+export { entry };
+`,
+        },
+        "main.cjs",
+    ));
+
+test("failed synchronous ESM cycles reject later imports of completed members", () =>
+    agree(
+        {
+            "main.cjs": `
+let failure;
+try { require('./a.mjs'); } catch (e) { failure = e; console.log(e.message); }
+console.log('leaf', require('./leaf.mjs').value);
+import('./b.mjs').then(
+    () => console.log('unexpected'),
+    e => console.log(e.message, e === failure)
+);
+`,
+            "a.mjs": "import './b.mjs'; throw new Error('boom');",
+            "b.mjs":
+                "import './a.mjs'; import './leaf.mjs'; export const value = 1;",
+            "leaf.mjs": "console.log('once'); export const value = 42;",
+        },
+        "main.cjs",
+    ));
+
+test("require(esm) runs at the call site and shares evaluation with import()", () =>
+    agree(
+        {
+            "main.cjs": `
+console.log('before');
+if (false) require('./unused.mjs');
+const first = require('./dep.mjs');
+console.log('after', first === require('./dep.mjs'));
+import('./dep.mjs').then(ns => console.log('import', ns.default === first.default));
+`,
+            "unused.mjs": "console.log('unused');",
+            "dep.mjs": "console.log('dep'); export default {};",
+        },
+        "main.cjs",
+    ));
+
 test("CommonJS code is sloppy unless it says use strict, and its free names are globals", () =>
     agree(
         {
@@ -796,6 +1702,239 @@ console.log(config.mode, tool(), again === tool, feature, required);
         "main.js",
     ));
 
+const workspaceFiles = {
+    "package.json": JSON.stringify({ imports: { "#path": "path" } }),
+    "node_modules/path/index.js": "throw Error('shadowed builtin');",
+    "node_modules/consumer/index.js":
+        "module.exports = require('@demo/widget');",
+    "packages/widget/package.json": JSON.stringify({
+        name: "@demo/widget",
+        exports: { ".": "./index.cjs", "./name": "./name.cjs" },
+    }),
+    "packages/widget/index.cjs": `
+exports.version = require('@demo/version');
+exports.name = require('@demo/widget/name');
+`,
+    "packages/widget/name.cjs":
+        "module.exports = require('path').basename('/dir/widget');",
+    "node_modules/@demo/version/package.json": '{"version":"1.0.0"}',
+    "packages/node_modules/@demo/version/package.json": '{"version":"2.0.0"}',
+    "node_modules/@demo/version/index.js":
+        "module.exports = require('./package.json').version;",
+    "packages/node_modules/@demo/version/index.js":
+        "module.exports = require('./package.json').version;",
+};
+const workspaceLinks = [
+    "node_modules/@demo/widget",
+    "node_modules/consumer/node_modules/@demo/widget",
+];
+
+test("scoped transitive versions, builtin precedence and guarded optional loads match Node", () =>
+    agree(
+        {
+            ...workspaceFiles,
+            "main.mjs": `
+import widget from './packages/widget/index.cjs';
+import root from '@demo/version';
+import path from '#path';
+import builtin from 'node:path';
+import guarded from './guarded.cjs';
+console.log(widget.version, root, path === builtin, widget.name, guarded);
+`,
+            "guarded.cjs": `
+try { require('#path'); } catch { exports.alias = 'rejected'; }
+try { require('optional'); } catch { exports.optional = 'absent'; }
+module.exports = exports.alias + '/' + exports.optional;
+`,
+            "node_modules/optional/package.json": JSON.stringify({
+                exports: ["./missing.js", "./fallback.js"],
+            }),
+            "node_modules/optional/fallback.js":
+                "module.exports = 'unexpected';",
+        },
+        "main.mjs",
+    ));
+
+test("the resolver reserves bare builtins without a host inventory", () => {
+    const resolver = new NodeResolver(
+        virtualFs({
+            "/app/package.json": JSON.stringify({
+                imports: { "#inspect": "inspector" },
+            }),
+            "/app/node_modules/inspector/index.js": "",
+            "/app/node_modules/test/index.js": "",
+        }),
+    );
+    for (const id of ["inspector", "#inspect"]) {
+        for (const kind of ["import", "require"] as const) {
+            const result = resolver.resolveRequest(id, "/app/main.js", kind);
+            assert.equal(result.failure, "unsupported-builtin");
+            assert.equal(result.path, undefined);
+        }
+    }
+    // node:test requires the prefix. The bare name is an ordinary package.
+    assert.equal(
+        resolver.resolve("test", "/app/main.js", "import"),
+        "/app/node_modules/test/index.js",
+    );
+});
+
+test("require reports the rejected builtin URL for a matched imports alias", () => {
+    const { native, oracle } = runProject(
+        {
+            "package.json": JSON.stringify({ imports: { "#path": "path" } }),
+            "app.cjs": `
+try { require("#path"); } catch (e) { console.log(e.name, e.code); }
+try { require.resolve("#path"); } catch (e) { console.log(e.name, e.code); }
+`,
+        },
+        "app.cjs",
+    );
+    assert.equal(oracle, "TypeError ERR_INVALID_URL_SCHEME\n".repeat(2));
+    assert.equal(native, oracle);
+});
+
+test("imports aliases cannot load packages shadowing supported or unsupported builtins", () => {
+    const directory = mkdtempSync(join(tmpdir(), "nona-npm-alias-"));
+    try {
+        writeTree(directory, {
+            "package.json": JSON.stringify({
+                imports: { "#path": "path", "#inspect": "inspector" },
+            }),
+            "node_modules/path/index.js": "throw Error('shadowed path');",
+            "node_modules/inspector/index.js":
+                "throw Error('shadowed inspector');",
+        });
+        const fileName = join(directory, "app.mjs");
+        const entry = modulePath(fileName);
+        const target = requireHostTarget();
+        const resolver = nodeModuleHost(target).resolver;
+        assert.equal(resolver.resolve("#path", entry, "import"), "node:path");
+        const rejected = resolver.resolveRequest("#path", entry, "require");
+        assert.equal(rejected.path, undefined);
+        assert.equal(rejected.failure, "invalid-url-scheme");
+        assert.match(rejected.reason!, /node:path/);
+        for (const kind of ["import", "require"] as const) {
+            const result = resolver.resolveRequest("#inspect", entry, kind);
+            assert.equal(result.path, undefined);
+            assert.equal(result.failure, "unsupported-builtin");
+            assert.match(result.reason!, /Unsupported builtin 'inspector'/);
+        }
+        for (const name of ["inspector", "#inspect"]) {
+            const result = compile(`import "${name}";`, {
+                fileName,
+                module: true,
+                target,
+            });
+            if (result.ok) assert.fail(`${name} loaded the shadow package`);
+            assert.equal(
+                result.diagnostics[0]!.resolution?.failure,
+                "unsupported-builtin",
+            );
+        }
+    } finally {
+        removeTemporaryDirectory(directory);
+    }
+});
+
+test("diagnostics channels share subscriptions and trace synchronous results", () =>
+    agree(
+        {
+            "node_modules/diagnostics_channel/index.js":
+                "throw Error('shadowed');",
+            "main.cjs": `
+const dc = require("node:diagnostics_channel");
+const ch = require("diagnostics_channel").channel("sample");
+const { builtinModules, isBuiltin } = require("node:module");
+console.log(builtinModules.includes("diagnostics_channel"),
+    isBuiltin("diagnostics_channel"), isBuiltin("node:diagnostics_channel"));
+function receive(data, name) { console.log(name, data); }
+dc.subscribe("sample", receive);
+console.log(ch.hasSubscribers, ch === dc.channel("sample"));
+ch.publish(42);
+console.log(ch.unsubscribe(receive), dc.hasSubscribers("sample"));
+const {AsyncLocalStorage} = require("node:async_hooks");
+const store = new AsyncLocalStorage();
+ch.bindStore(store, x => x + 1);
+console.log(ch.runStores(5, function(x) {return store.getStore() + this.n + x;}, {n: 2}, 1));
+console.log(ch.unbindStore(store), store.getStore());
+const trace = dc.tracingChannel("op");
+const handlers = {start: ctx => console.log(ctx.id), end: ctx => console.log(ctx.result)};
+trace.subscribe(handlers);
+console.log(trace.traceSync(n => n + 1, {id: "call"}, null, 7));
+trace.unsubscribe(handlers);
+console.log(trace.hasSubscribers);
+trace.error.subscribe(ctx => console.log("error", ctx.error.message));
+try {trace.traceSync(() => {throw Error("test");});} catch (err) {console.log(err.message);}
+`,
+        },
+        "main.cjs",
+    ));
+
+test("virtual workspace links preserve canonical Windows paths for nested lookup", () => {
+    const resolver = new NodeResolver(
+        virtualFs(
+            Object.fromEntries(
+                Object.entries(workspaceFiles).map(([path, text]) => [
+                    "/C:/app/" + path,
+                    text,
+                ]),
+            ),
+            Object.fromEntries(
+                workspaceLinks.map((path) => [
+                    "/C:/app/" + path,
+                    "/C:/app/packages/widget",
+                ]),
+            ),
+        ),
+    );
+    const main = "/C:/app/main.mjs";
+    const widget = resolver.resolve("@demo/widget", main, "import");
+    assert.equal(widget, "/C:/app/packages/widget/index.cjs");
+    assert.equal(
+        resolver.resolve(
+            "@demo/widget",
+            "/C:/app/node_modules/consumer/index.js",
+            "require",
+        ),
+        widget,
+    );
+    assert.equal(
+        resolver.resolve("@demo/version", widget, "require"),
+        "/C:/app/packages/node_modules/@demo/version/index.js",
+    );
+    assert.equal(
+        resolver.resolve("@demo/version", main, "import"),
+        "/C:/app/node_modules/@demo/version/index.js",
+    );
+});
+
+test("workspace junctions preserve realpath identity and scoped transitive versions", () =>
+    agree(
+        {
+            ...workspaceFiles,
+            "main.mjs": `
+import widget from '@demo/widget';
+import direct from './packages/widget/index.cjs';
+import other from 'consumer';
+import root from '@demo/version';
+console.log(widget === direct, widget === other, widget.version, root, widget.name);
+`,
+        },
+        "main.mjs",
+        (directory) => {
+            for (const link of workspaceLinks) {
+                const path = join(directory, link);
+                mkdirSync(dirname(path), { recursive: true });
+                symlinkSync(
+                    join(directory, "packages/widget"),
+                    path,
+                    "junction",
+                );
+            }
+        },
+    ));
+
 test("pnpm-style linked packages are one module", () =>
     agree(
         {
@@ -837,12 +1976,13 @@ test("compile errors in packages name the file and the line", () => {
     const directory = mkdtempSync(join(tmpdir(), "nona-npm-"));
     try {
         writeTree(directory, {
-            "index.js": `require('broken');`,
+            "index.mjs": `import 'broken';`,
             "node_modules/broken/index.js": `exports.a = 1;\nexports.b = ;\n`,
         });
-        const entry = join(directory, "index.js");
+        const entry = join(directory, "index.mjs");
         const result = compile(readFileSync(entry, "utf8"), {
             fileName: entry,
+            module: true,
             target: requireHostTarget(),
         });
         assert.equal(result.ok, false);
@@ -1092,6 +2232,675 @@ test("import.meta has the url, filename and dirname of the module file", () =>
                 "export const meta = {filename: import.meta.filename};\n",
         },
         "dir with space~[x]/main.mjs",
+    ));
+
+test("computed createRequire selects the package nearest each importer across lazy factories", () =>
+    agree(
+        {
+            "main.mjs": `
+import { createRequire } from 'node:module';
+import './optional.mjs';
+import './root.cjs';
+import { nested } from './sub/reader.mjs';
+const req = createRequire(import.meta.url);
+const id = 'pkg';
+console.log(req(id), nested(id), req(id));
+`,
+            "optional.mjs": "if (false) import('./sub/lazy.cjs');",
+            "root.cjs": "module.exports = () => require('pkg');",
+            "sub/lazy.cjs": "module.exports = () => require('pkg');",
+            "sub/reader.mjs": `
+import { createRequire } from 'node:module';
+export const nested = createRequire(import.meta.url);
+`,
+            "node_modules/pkg/index.js": "module.exports = 'root';",
+            "sub/node_modules/pkg/index.js": "module.exports = 'nested';",
+        },
+        "main.mjs",
+    ));
+
+test("computed createRequire separates self-references from packages installed alongside them", () =>
+    agree(
+        {
+            "main.mjs": `
+import { createRequire } from 'node:module';
+import './seed.cjs';
+if (false) import('./other/seed.cjs');
+const req = createRequire(import.meta.url);
+const other = createRequire(req.resolve('./other/seed.cjs'));
+const id = 'pkg';
+console.log(req(id), other(id), req.resolve(id) === other.resolve(id));
+`,
+            "package.json": '{"name":"pkg","exports":"./self.cjs"}',
+            "self.cjs": "module.exports = 'self';",
+            "seed.cjs": "module.exports = () => require('pkg');",
+            "other/package.json": '{"name":"other"}',
+            "other/seed.cjs": "module.exports = () => require('pkg');",
+            "node_modules/pkg/index.js": "module.exports = 'installed';",
+        },
+        "main.mjs",
+    ));
+
+test("computed createRequire keeps blocked exports and directory mains of an unevaluated factory", () =>
+    agree(
+        {
+            "main.mjs": `
+import { createRequire } from 'node:module';
+import './seed.cjs';
+if (false) import('./sub/lazy.cjs');
+const root = createRequire(import.meta.url);
+const filename = root.resolve('./sub/lazy.cjs');
+const req = createRequire(filename);
+for (const id of ['pkg/private', './dir']) {
+    try { console.log(req.resolve(id)); } catch (e) { console.log(e.code); }
+    try { console.log(req(id)); } catch (e) { console.log(e.code); }
+}
+console.log(req.cache[filename] === undefined);
+`,
+            "seed.cjs": "module.exports = () => require('pkg/private');",
+            "node_modules/pkg/private.js": "module.exports = 'root';",
+            "sub/lazy.cjs":
+                "module.exports = () => [require('pkg/private'), require('./dir')];",
+            "sub/node_modules/pkg/package.json":
+                '{"exports":{"./private":null}}',
+            "sub/dir/package.json": '{"main":"actual.cjs"}',
+            "sub/dir/actual.cjs": "module.exports = 'directory';",
+        },
+        "main.mjs",
+    ));
+
+test("computed createRequire shares scoped aliases and deferred syntax errors from lazy factories", () =>
+    agree(
+        {
+            "main.mjs": `
+import { createRequire } from 'node:module';
+if (false) import('./lazy.cjs');
+if (false) import('./other/lib/lazy.cjs');
+const req = createRequire(import.meta.url);
+const other = createRequire(req.resolve('./other/lib/lazy.cjs'));
+for (const id of ['#dep', './bad.cjs']) {
+    try { console.log(req.resolve(id)); } catch (e) { console.log(e.code); }
+    try { console.log(req(id)); } catch (e) { console.log(e.name, e.code); }
+}
+const alias = '#dep';
+try { console.log(other(alias)); } catch (e) { console.log(e.code); }
+`,
+            "package.json": '{"imports":{"#dep":"./dep.cjs"}}',
+            "lazy.cjs":
+                "module.exports = () => [require('#dep'), require('./bad.cjs')];",
+            "dep.cjs": "module.exports = 'dep';",
+            "bad.cjs": "const = ;",
+            "other/package.json": '{"imports":{"#dep":"external"}}',
+            "other/lib/lazy.cjs": "module.exports = () => require('#dep');",
+            "node_modules/external/index.js": "module.exports = 'external';",
+        },
+        "main.mjs",
+    ));
+
+test("computed createRequire discovery ignores JSON.parse replacements before and after node:module", () =>
+    agree(
+        {
+            "setup.mjs": `
+export let reads = 0;
+const parse = JSON.parse;
+JSON.parse = text => { reads++; return parse(text); };
+`,
+            "main.mjs": `
+import { reads } from './setup.mjs';
+import { createRequire } from 'node:module';
+if (false) import('./lazy.cjs');
+const req = createRequire(import.meta.url);
+const id = './lazy.cjs';
+const parse = JSON.parse;
+let calls = 0;
+JSON.parse = text => { calls++; return parse(text); };
+const filename = req.resolve(id);
+console.log(req.cache[filename] === undefined);
+const first = req(id);
+console.log(first.value, reads, calls);
+delete req.cache[filename];
+console.log(req(id) !== first, reads, calls);
+`,
+            "lazy.cjs": "module.exports = { value: 'lazy' };",
+        },
+        "main.mjs",
+    ));
+
+test("computed createRequire discovery ignores replaced string methods", () =>
+    agree(
+        {
+            "main.mjs": `
+import { createRequire } from 'node:module';
+import './dep.cjs';
+const req = createRequire(import.meta.url);
+const original = String.prototype.indexOf;
+const slice = String.prototype.slice;
+String.prototype.indexOf = function (needle, start) {
+    if (needle === ':') throw Error('unexpected discovery');
+    return original.call(this, needle, start);
+};
+String.prototype.slice = function () { throw Error('unexpected slice'); };
+const filename = req.resolve('./dep.cjs');
+const builtin = 'node:module';
+const resolved = req.resolve(builtin);
+String.prototype.indexOf = original;
+String.prototype.slice = slice;
+console.log(filename, resolved);
+`,
+            "dep.cjs": "module.exports = require('module');",
+        },
+        "main.mjs",
+    ));
+
+test("computed createRequire inherits self and imports only within the reader's package scope", () => {
+    const reader = `
+import { createRequire } from 'node:module';
+export default createRequire(import.meta.url);
+`;
+    agree(
+        {
+            "main.mjs": `
+import './seed.cjs';
+import nested from './sub/deep/reader.mjs';
+import other from './sub/other/reader.mjs';
+import installed from './node_modules/child/reader.mjs';
+if (false) import('./node_modules/seed/index.cjs');
+for (const req of [nested, other, installed]) {
+    for (const id of ['pkg', '#dep']) {
+        try { console.log(req.resolve(id), req(id)); } catch (e) { console.log(e.code); }
+    }
+}
+`,
+            "package.json":
+                '{"name":"pkg","exports":"./self.cjs","imports":{"#dep":"./self.cjs"}}',
+            "seed.cjs":
+                "module.exports = () => [require('pkg'), require('#dep')];",
+            "self.cjs": "module.exports = 'self';",
+            "sub/deep/reader.mjs": reader,
+            "sub/other/package.json": '{"name":"other"}',
+            "sub/other/reader.mjs": reader,
+            "node_modules/seed/index.cjs":
+                "module.exports = () => require('pkg');",
+            "node_modules/child/reader.mjs": reader,
+            "node_modules/pkg/index.cjs": "module.exports = 'installed';",
+            "node_modules/pkg/package.json": '{"main":"index.cjs"}',
+        },
+        "main.mjs",
+    );
+});
+
+test("computed createRequire defers invalid package boundaries until a non-builtin lookup", () =>
+    agree(
+        {
+            "main.mjs": `
+import { createRequire } from 'node:module';
+import './seed.cjs';
+if (false) import('./broken/lib/reader.mjs');
+const root = createRequire(import.meta.url);
+const req = createRequire(root.resolve('./broken/lib/reader.mjs'));
+const builtin = 'node:module';
+console.log(req.resolve(builtin), req(builtin).createRequire === createRequire);
+for (const id of ['../../self.cjs', '#dep', 'pkg', root.resolve('./self.cjs'), './missing']) {
+    try { console.log(req.resolve(id)); } catch (e) { console.log(e.code); }
+    try { console.log(req(id)); } catch (e) { console.log(e.code); }
+}
+`,
+            "package.json":
+                '{"name":"pkg","exports":"./self.cjs","imports":{"#dep":"./self.cjs"}}',
+            "seed.cjs":
+                "module.exports = () => [require('pkg'), require('#dep')];",
+            "self.cjs": "module.exports = 'self';",
+            "broken/package.json": "{",
+            "broken/lib/reader.mjs": "export {};",
+        },
+        "main.mjs",
+    ));
+
+test("computed createRequire resolves a lazy factory's builtin before an invalid importer scope", () =>
+    agree(
+        {
+            "main.mjs": `
+import { createRequire } from 'node:module';
+if (false) import('./broken/lib/reader.cjs');
+const root = createRequire(import.meta.url);
+const req = createRequire(root.resolve('./broken/lib/reader.cjs'));
+const id = 'node:path';
+console.log(req.resolve(id));
+`,
+            "broken/package.json": "{",
+            "broken/lib/reader.cjs":
+                "module.exports = () => require.resolve('node:path');",
+        },
+        "main.mjs",
+    ));
+
+test("computed createRequire keeps an invalid directory manifest ahead of a compiled sibling", () =>
+    agree(
+        {
+            "main.mjs": `
+import { createRequire } from 'node:module';
+if (false) import('./lazy.cjs');
+if (false) import('./broken.cjs');
+const req = createRequire(import.meta.url);
+const id = './broken';
+try { console.log(req.resolve(id)); } catch (e) { console.log(e.code); }
+try { console.log(req(id)); } catch (e) { console.log(e.code); }
+`,
+            "lazy.cjs": "module.exports = () => require('./broken');",
+            "broken/package.json": "{",
+            "broken.cjs": "module.exports = 42;",
+        },
+        "main.mjs",
+    ));
+
+test("computed createRequire retains a directory main outside its package", () =>
+    agree(
+        {
+            "main.mjs": `
+import { createRequire } from 'node:module';
+const req = createRequire(import.meta.url);
+const first = req('./pkg');
+const second = req('./other');
+for (const id of ['./pkg/', './sub/../pkg/', './other/']) {
+    console.log(req.resolve(id), req(id) === (id === './other/' ? second : first));
+}
+`,
+            "pkg/package.json": '{"main":"../pkg.cjs"}',
+            "pkg.cjs": "module.exports = {};",
+            "other/package.json": '{"main":"../lib/start.cjs"}',
+            "lib/start.cjs": "module.exports = {};",
+        },
+        "main.mjs",
+    ));
+
+test("computed createRequire preserves the real path of a linked directory main", () =>
+    agree(
+        {
+            "main.mjs": `
+import { createRequire } from 'node:module';
+const req = createRequire(import.meta.url);
+const first = req('./lib/pkg');
+if (false) req('./lib/pkg/index.cjs');
+for (const id of ['./lib/pkg/', './lib/sub/../pkg/']) {
+    console.log(req.resolve(id), req(id) === first);
+}
+`,
+            "lib/pkg/package.json": JSON.stringify({
+                main:
+                    process.platform === "win32"
+                        ? "../../alias/pkg.cjs"
+                        : "entry.cjs",
+            }),
+            "lib/pkg.cjs": "module.exports = {};",
+            "lib/pkg/index.cjs":
+                "console.log('unexpected initialization'); module.exports = {};",
+        },
+        "main.mjs",
+        (directory) => {
+            const lib = join(directory, "lib");
+            if (process.platform === "win32")
+                symlinkSync(lib, join(directory, "alias"), "junction");
+            else symlinkSync("../pkg.cjs", join(lib, "pkg/entry.cjs"));
+        },
+    ));
+
+test("computed createRequire chooses a linked file before a linked directory main", () =>
+    agree(
+        {
+            "main.mjs": `
+import { createRequire } from 'node:module';
+const req = createRequire(import.meta.url);
+const first = req('./alias/pkg.js');
+if (false) req('./alias/pkg/entry.cjs');
+for (const id of ['./alias/pkg', './alias/./pkg.js', './alias/pkg/']) {
+    console.log(req.resolve(id), req(id) === first);
+}
+`,
+            [process.platform === "win32"
+                ? "lib/pkg/package.json"
+                : "alias/pkg/package.json"]: '{"main":"entry.cjs"}',
+            ...(process.platform === "win32"
+                ? {
+                      "lib/pkg.js": "module.exports = {};",
+                      "lib/pkg/entry.cjs":
+                          "console.log('directory initialized'); module.exports = {};",
+                  }
+                : {
+                      "alias/pkg/index.js": "module.exports = {};",
+                      "alias/other.cjs":
+                          "console.log('directory initialized'); module.exports = {};",
+                  }),
+        },
+        "main.mjs",
+        (directory) => {
+            const alias = join(directory, "alias");
+            if (process.platform === "win32")
+                symlinkSync(join(directory, "lib"), alias, "junction");
+            else {
+                symlinkSync("pkg/index.js", join(alias, "pkg.js"));
+                symlinkSync("../other.cjs", join(alias, "pkg/entry.cjs"));
+            }
+        },
+    ));
+
+test("computed createRequire treats terminal dot segments as directory requests", () =>
+    agree(
+        {
+            "main.mjs": `
+import { createRequire } from 'node:module';
+const req = createRequire(import.meta.url);
+if (false) {
+    req('./alias/pkg.js');
+    req('./alias/pkg/index.js');
+}
+for (const id of ['./alias/pkg/.', './alias/pkg/nested/..', './alias/pkg/']) {
+    console.log(req.resolve(id), req(id));
+}
+console.log(req('./alias/pkg//.'), req('./alias/pkg/child/..'));
+console.log('plain');
+const id = './alias/pkg';
+console.log(req.resolve(id), req(id));
+`,
+            "lib/pkg/index.js": "module.exports = 'directory';",
+            "lib/pkg.js":
+                "console.log('file initialized'); module.exports = 'file';",
+        },
+        "main.mjs",
+        (directory) =>
+            symlinkSync(
+                join(directory, "lib"),
+                join(directory, "alias"),
+                "junction",
+            ),
+    ));
+
+test("computed createRequire never substitutes a sibling for a missing directory main", () =>
+    agree(
+        {
+            "main.mjs": `
+import { createRequire } from 'node:module';
+const req = createRequire(import.meta.url);
+if (false) req('./pkg');
+for (const id of ['./pkg/', './unused/../pkg/']) {
+    try { console.log(req.resolve(id)); } catch (e) { console.log(e.code); }
+    try { console.log(req(id)); } catch (e) { console.log(e.code); }
+}
+console.log('explicit load');
+const file = './pkg.cjs';
+console.log(req(file));
+`,
+            "pkg/package.json": '{"main":"missing.js"}',
+            "pkg.cjs": "console.log('initialized'); module.exports = 42;",
+        },
+        "main.mjs",
+    ));
+
+test("computed createRequire distinguishes resolve-only builtins from relative module keys", () =>
+    agree(
+        {
+            "main.mjs": `
+import { createRequire } from 'node:module';
+if (false) import('./broken/lib/reader.cjs');
+const root = createRequire(import.meta.url);
+const req = createRequire(root.resolve('./broken/lib/reader.cjs'));
+for (const id of ['node:path', './dep?commonjs', './dep?require']) {
+    try { console.log(req.resolve(id)); } catch (e) { console.log(e.code); }
+}
+`,
+            "broken/package.json": "{",
+            "broken/lib/reader.cjs":
+                "module.exports = () => [require.resolve('node:path'), require.resolve('./dep?commonjs'), require.resolve('./dep?require')];",
+        },
+        "main.mjs",
+    ));
+
+test("computed createRequire with a trailing slash skips a sibling native addon", () =>
+    agree(
+        {
+            "main.mjs": `
+import { createRequire } from 'node:module';
+import './addon/index.js';
+if (false) import('./lazy.cjs');
+const req = createRequire(import.meta.url);
+const directory = './addon/';
+console.log(req.resolve(directory), req(directory));
+`,
+            "lazy.cjs": "module.exports = () => require('./addon.node');",
+            "addon.node": "@",
+            "addon/index.js": "module.exports = 'index';",
+        },
+        "main.mjs",
+    ));
+
+test("computed createRequire probes files and directory entries before deferred syntax errors in siblings", () =>
+    agree(
+        {
+            "main.mjs": `
+import { createRequire } from 'node:module';
+import './x/index.js';
+import './y/index.js';
+import './y/main.cjs';
+import './z.js';
+import './z/index.js';
+import './addon/index.js';
+if (false) import('./lazy.cjs');
+const req = createRequire(import.meta.url);
+for (const id of ['./x', './y', './z', './x.cjs']) {
+    console.log(req.resolve(id));
+    try { console.log(req(id)); } catch (e) { console.log(e.name); }
+}
+const addon = './addon';
+console.log(req.resolve(addon));
+`,
+            "lazy.cjs":
+                "module.exports = () => [require('./x.cjs'), require('./y.cjs'), require('./addon.node')];",
+            "x.cjs": "const = ;",
+            "x/index.js": "module.exports = 42;",
+            "y.cjs": "const = ;",
+            "y/package.json": '{"main":"main.cjs"}',
+            "y/main.cjs": "module.exports = 'main';",
+            "y/index.js": "module.exports = 'index';",
+            "z.js": "module.exports = 'file';",
+            "z/index.js": "module.exports = 'index';",
+            "addon.node": "@",
+            "addon/index.js": "module.exports = 'index';",
+        },
+        "main.mjs",
+    ));
+
+test(
+    "a failed literal in another factory cannot shadow a computed Windows path",
+    { skip: process.platform !== "win32" },
+    () =>
+        agree(
+            {
+                "main.mjs": String.raw`
+import { createRequire } from 'node:module';
+import './dep.cjs';
+if (false) import('./lazy.cjs');
+const req = createRequire(import.meta.url);
+const id = '.\\dep.cjs';
+console.log(req.resolve(id), req(id));
+`,
+                "lazy.cjs": String.raw`module.exports = () => require('.\\dep.cjs');`,
+                "dep.cjs": "module.exports = 42;",
+            },
+            "main.mjs",
+        ),
+);
+
+test("CommonJS builtin getters ignore a classic script's hoisted Symbol for an unused import", () =>
+    agree(
+        {
+            "main.js": `
+function Symbol() {}
+if (false) import('node:buffer');
+console.log('ok');
+`,
+        },
+        "main.js",
+    ));
+
+test("CommonJS builtin getters retain timers when a classic script shadows globalThis", () =>
+    agree(
+        {
+            "main.js": `
+function globalThis() {}
+globalThis = this;
+import('node:timers').then(m => console.log(typeof m.setTimeout));
+`,
+        },
+        "main.js",
+    ));
+
+test("CommonJS builtin getters retain original timers and process after global replacement", () =>
+    agree(
+        {
+            "main.cjs": `
+const names = ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'setImmediate', 'clearImmediate'];
+const originals = names.map(name => globalThis[name]);
+const proc = globalThis.process;
+for (const name of names) globalThis[name] = () => {};
+globalThis.process = {};
+const timers = require('node:timers');
+const loadedProcess = require('node:process');
+console.log(globalThis.process !== proc, globalThis.setTimeout !== originals[0]);
+globalThis.process = proc;
+names.forEach((name, i) => { globalThis[name] = originals[i]; });
+console.log(names.every((name, i) => timers[name] === originals[i]), loadedProcess === proc);
+console.log(require('timers') === timers, require('process') === loadedProcess);
+`,
+        },
+        "main.cjs",
+    ));
+
+test("CommonJS builtin getters share the host constructors even after replacement", () =>
+    agree(
+        {
+            "main.cjs": `
+const names = ['Buffer', 'URL', 'URLSearchParams', 'TextEncoder', 'TextDecoder',
+    'MessageChannel', 'MessagePort', 'BroadcastChannel', 'performance',
+    'PerformanceEntry', 'PerformanceMark', 'PerformanceMeasure'];
+const saved = names.map(name => globalThis[name]);
+for (const name of names) globalThis[name] = {};
+const url = require('node:url');
+const util = require('node:util');
+const worker = require('node:worker_threads');
+const perf = require('node:perf_hooks');
+const buffer = require('node:buffer');
+names.forEach((name, i) => { globalThis[name] = saved[i]; });
+const providers = [buffer, url, url, util, util, worker, worker, worker, perf, perf, perf, perf];
+for (let i = 0; i < names.length; ++i) console.log(names[i], providers[i][names[i]] === saved[i]);
+`,
+        },
+        "main.cjs",
+    ));
+
+test("computed createRequire leaves builtins behind unused literal directory loads lazy", () =>
+    agree(
+        {
+            "main.mjs": `
+import { reads, restore } from './setup.mjs';
+import { createRequire } from 'node:module';
+const req = createRequire(import.meta.url);
+if (false) import('./pkg/index.js');
+if (false) req('./pkg/.');
+console.log(reads);
+restore();
+const pkg = './pkg/';
+const timers = req(pkg);
+console.log(typeof timers.setTimeout, timers === req('./pkg/.'), reads);
+`,
+            "setup.mjs": `
+export let reads = 0;
+const timer = globalThis.setTimeout;
+globalThis.__defineGetter__('setTimeout', () => { reads++; return timer; });
+export function restore() {
+    Object.defineProperty(globalThis, 'setTimeout', { value: timer, writable: true });
+}
+`,
+            "pkg.js": "module.exports = 42;",
+            "pkg/index.js": "module.exports = require('node:timers');",
+        },
+        "main.mjs",
+    ));
+
+test("factory discovery skips builtin initializers of unused CommonJS files", () =>
+    agree(
+        {
+            "main.mjs": `
+import { reads } from './setup.mjs';
+import { isBuiltin, createRequire } from 'node:module';
+if (false) import('./unused.cjs');
+if (false) import('./used.cjs');
+const req = createRequire(import.meta.url);
+const id = './used.cjs';
+const unused = './unused.cjs';
+console.log(req.cache[req.resolve(unused)] === undefined, reads);
+console.log(isBuiltin('fs'), reads, req(id), reads);
+`,
+            "setup.mjs": `
+export let reads = 0;
+const timer = globalThis.setTimeout;
+globalThis.__defineGetter__('setTimeout', () => { reads++; return timer; });
+`,
+            "unused.cjs": "require('node:timers');",
+            "used.cjs": "module.exports = 'used';",
+        },
+        "main.mjs",
+    ));
+
+test("createRequire finds compiled CommonJS factories before their lazy ESM importer runs", () =>
+    agree(
+        {
+            "main.mjs": `
+import { createRequire } from "node:module";
+const req = createRequire(import.meta.url);
+const filename = req.resolve("./dep.cjs");
+console.log("before", req.cache[filename] === undefined);
+const id = "./dep.cjs";
+const dep = req(id);
+console.log("loaded", dep.value, req.cache[filename].exports === dep);
+const other = "./other.cjs";
+console.log("computed", req(other));
+console.log("shared", req("./lazy.mjs").default === dep);
+if (false) import("./unused.mjs");
+`,
+            "lazy.mjs":
+                "import dep from './dep.cjs'; console.log('lazy'); export default dep;",
+            "dep.cjs": "console.log('dep'); module.exports = { value: 42 };",
+            "unused.mjs":
+                "import './other.cjs'; import './unused.cjs'; throw Error('unused');",
+            "other.cjs": "module.exports = 7;",
+            "unused.cjs": "throw Error('unused');",
+        },
+        "main.mjs",
+    ));
+
+test("inline createRequire.resolve preserves computed loads of compiled targets", () =>
+    agree(
+        {
+            "app.mjs": `
+import { createRequire } from "node:module";
+import dep from "./dep.cjs";
+import root from "pkg";
+import nested from "./nested/loader.cjs";
+const filename = createRequire(import.meta.url).resolve("./dep.cjs");
+const id = "./dep.cjs";
+console.log(createRequire(import.meta.url)(id) === dep);
+console.log(createRequire(import.meta.url).cache[filename].exports === dep);
+const builtin = "path";
+console.log(createRequire(import.meta.url).resolve("path"), createRequire(import.meta.url)(builtin) === dep.path);
+const name = "pkg";
+const req = createRequire(import.meta.url);
+console.log(req.resolve("pkg") === root, req(name) === root, req(name) !== nested);
+`,
+            "dep.cjs": "exports.path = require('node:path');",
+            "node_modules/pkg/index.js": "module.exports = __filename;",
+            "nested/loader.cjs": "module.exports = require('pkg');",
+            "nested/node_modules/pkg/index.js": "module.exports = __filename;",
+        },
+        "app.mjs",
     ));
 
 test("module.createRequire requires files, JSON, packages and builtins from ES modules and CommonJS", () =>

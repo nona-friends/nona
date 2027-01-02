@@ -1,6 +1,6 @@
 /** Module aliases expose the same constructor as the global Buffer. */
 export const bufferModuleSource = `
-const buffer = globalThis.Buffer[Symbol.for('nona.buffer.module')];
+const buffer = import.meta.host.buffer;
 export const Buffer = buffer.Buffer, SlowBuffer = buffer.SlowBuffer;
 export const Blob = buffer.Blob, File = buffer.File, resolveObjectURL = buffer.resolveObjectURL;
 export const isAscii = buffer.isAscii, isUtf8 = buffer.isUtf8;

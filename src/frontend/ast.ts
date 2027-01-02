@@ -371,6 +371,7 @@ export interface ImportSpecifier {
     local: Identifier;
 }
 export interface ImportDeclaration extends Node {
+    specifierSpan?: Span;
     kind: "Import";
     source: string;
     specifiers: ImportSpecifier[];
@@ -382,6 +383,7 @@ export interface ExportSpecifier {
 }
 /** export declaration / export {…} [from] / export * [as ns] from / export default. */
 export interface ExportDeclaration extends Node {
+    specifierSpan?: Span;
     kind: "Export";
     declaration?: Var | FunctionDeclaration | ClassDeclaration;
     specifiers?: ExportSpecifier[];
@@ -398,6 +400,8 @@ export interface ImportMeta extends Node {
 export interface ImportCall extends Node {
     kind: "ImportCall";
     argument: Expression;
+    /** Only generated require-table getters evaluate a resolved ESM synchronously. */
+    requireSync?: boolean;
 }
 export interface Try extends Node {
     kind: "Try";

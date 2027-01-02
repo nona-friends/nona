@@ -9,12 +9,12 @@ export function setTimeout(delay, value, options) {
     const signal = options && options.signal;
     if (signal && signal.aborted) return Promise.reject(aborted(signal));
     return new Promise((resolve, reject) => {
-        const timer = globalThis.setTimeout(() => resolve(value), delay);
+        const timer = import.meta.host.setTimeout(() => resolve(value), delay);
         if (signal)
             signal.addEventListener(
                 "abort",
                 () => {
-                    globalThis.clearTimeout(timer);
+                    import.meta.host.clearTimeout(timer);
                     reject(aborted(signal));
                 },
                 { once: true },
@@ -25,7 +25,7 @@ export function setImmediate(value, options) {
     const signal = options && options.signal;
     if (signal && signal.aborted) return Promise.reject(aborted(signal));
     return new Promise((resolve) =>
-        globalThis.setImmediate(() => resolve(value)),
+        import.meta.host.setImmediate(() => resolve(value)),
     );
 }
 export async function* setInterval(delay, value) {

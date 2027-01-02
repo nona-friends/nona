@@ -1,5 +1,5 @@
 import { strictReserved } from "./parser.js";
-import { CompileError } from "../diagnostics.js";
+import { CompileError, type Diagnostic } from "../diagnostics.js";
 import {
     immutableGlobalNames,
     runtimeGlobalNames,
@@ -13,6 +13,8 @@ import type {
     BoundModule,
 } from "./bound.js";
 import type { ModuleRecord } from "./modules.js";
+import { exportDeclarations } from "./module-exports.js";
+import { deferModuleFailures } from "./module-failures.js";
 import { knownFunctionTracker } from "./known-functions.js";
 import { boundNames, collectDeclarations } from "./declarations.js";
 
@@ -56,9 +58,18 @@ export function bind(
         annexBFunctions = new Map<A.Node, Binding>();
     const known = knownFunctionTracker(functionNodes),
         written = known.written;
-    const fail = (node: A.Node, message: string): never => {
+    const fail = (
+        node: A.Node,
+        message: string,
+        owner = currentModule,
+    ): never => {
         throw new CompileError([
-            { code: "E_BIND", message, file: "", span: node.span },
+            {
+                code: "E_BIND",
+                message,
+                file: owner === undefined ? "" : moduleRecords![owner]!.path,
+                span: node.span,
+            },
         ]);
     };
     let classCode = 0; // > 0 while analyzing class heritage and element names (strict mode code)
@@ -1496,21 +1507,47 @@ export function bind(
         getters: [],
     }));
     const mainLexicals: StorageBinding[] = [...scriptLexicals];
-    for (const record of moduleRecords) {
+    // Only the entry's static closure must bind and link at compile time.
+    const statics = new Set<number>();
+    const reach = (index: number): void => {
+        if (statics.has(index)) return;
+        statics.add(index);
+        for (const next of moduleRecords[index]!.staticRequests) reach(next);
+    };
+    if (ast.module && moduleRecords.length) reach(0);
+    const failures = new Map<ModuleRecord, Diagnostic>();
+    const eachModule = (visit: (record: ModuleRecord) => void) => {
+        for (const record of moduleRecords) {
+            if (failures.has(record)) continue;
+            currentModule = record.index;
+            try {
+                visit(record);
+            } catch (error) {
+                if (
+                    statics.has(record.index) ||
+                    !(error instanceof CompileError) ||
+                    error.diagnostics[0]?.code !== "E_BIND"
+                )
+                    throw error;
+                failures.set(record, error.diagnostics[0]);
+                // An early error can unwind a class heritage or key expression.
+                classCode = 0;
+            }
+        }
+    };
+    eachModule((record) => {
         const names = moduleNames[record.index]!;
         for (const statement of record.ast.body) {
             if (statement.kind === "Import")
-                for (const specifier of statement.specifiers) {
-                    if (names.has(specifier.local.name))
-                        fail(specifier.local, "Duplicate import binding");
-                    if (
-                        specifier.local.name === "eval" ||
-                        specifier.local.name === "arguments"
-                    )
-                        fail(specifier.local, "Restricted import binding");
+                for (const { local, kind, imported } of statement.specifiers) {
+                    const { name } = local;
+                    if (names.has(name))
+                        fail(local, "Duplicate import binding");
+                    if (name === "eval" || name === "arguments")
+                        fail(local, "Restricted import binding");
                     const binding: StorageBinding = {
                         kind: "global",
-                        name: specifier.local.name,
+                        name,
                         index: -1,
                         owner: -1,
                         module: true,
@@ -1519,18 +1556,16 @@ export function bind(
                     };
                     names.set(binding.name, binding);
                     importPlaceholders.add(binding);
-                    bindings.set(specifier.local, binding);
+                    bindings.set(local, binding);
                     placeholders.push({
                         binding,
                         owner: record.index,
                         from: record.requests.get(statement.source)!,
                         imported:
-                            specifier.kind === "namespace"
+                            kind === "namespace"
                                 ? null
-                                : specifier.kind === "default"
-                                  ? "default"
-                                  : specifier.imported!,
-                        node: specifier.local,
+                                : (imported ?? "default"),
+                        node: local,
                     });
                 }
             if (statement.kind === "Export" && statement.defaultExpression) {
@@ -1548,9 +1583,8 @@ export function bind(
                 bindings.set(statement.defaultId!, binding);
             }
         }
-    }
-    for (const record of moduleRecords) {
-        currentModule = record.index;
+    });
+    eachModule((record) => {
         analyze(
             record.ast.body,
             null,
@@ -1563,78 +1597,19 @@ export function bind(
         if (dflt) lexicals.push(dflt as StorageBinding);
         lexicalScopes.set(record.ast, lexicals);
         mainLexicals.push(...lexicals);
+    });
+    if (failures.size) {
+        deferModuleFailures(moduleRecords, failures, !!ast.module);
+        // Failed bodies and their static importers are now empty. Rebuild
+        // once so no partial declarations, functions or captures reach IR.
+        return bind(ast, moduleRecords);
     }
     currentModule = undefined;
     lexicalScopes.set(ast, mainLexicals);
     // Export resolution (ResolveExport / GetExportedNames, with star exports).
     type Resolution = { binding: StorageBinding } | null | "ambiguous";
-    const localExports = (index: number): Map<string, string> => {
-        const result = new Map<string, string>();
-        for (const statement of moduleRecords[index]!.ast.body)
-            if (statement.kind === "Export" && statement.source === undefined) {
-                if (statement.defaultExpression)
-                    result.set("default", "*default*");
-                else if (statement.declaration) {
-                    const declaration = statement.declaration;
-                    const ids =
-                        declaration.kind === "Var"
-                            ? declaration.declarations.flatMap((d) =>
-                                  boundNames(d.id),
-                              )
-                            : [declaration.id];
-                    const isDefault = statement.isDefault === true;
-                    for (const id of ids)
-                        result.set(isDefault ? "default" : id.name, id.name);
-                } else
-                    for (const specifier of statement.specifiers ?? [])
-                        result.set(specifier.exported, specifier.local);
-            }
-        return result;
-    };
-    const indirectExports = (
-        index: number,
-    ): { exported: string; from: number; imported: string | null }[] =>
-        moduleRecords[index]!.ast.body.flatMap(
-            (
-                statement,
-            ): {
-                exported: string;
-                from: number;
-                imported: string | null;
-            }[] => {
-                if (
-                    statement.kind !== "Export" ||
-                    statement.source === undefined
-                )
-                    return [];
-                const from = moduleRecords[index]!.requests.get(
-                    statement.source,
-                )!;
-                if (statement.star)
-                    return statement.namespace === undefined
-                        ? []
-                        : [
-                              {
-                                  exported: statement.namespace,
-                                  from,
-                                  imported: null,
-                              },
-                          ];
-                return (statement.specifiers ?? []).map((specifier) => ({
-                    exported: specifier.exported,
-                    from,
-                    imported: specifier.local,
-                }));
-            },
-        );
-    const starExports = (index: number): number[] =>
-        moduleRecords[index]!.ast.body.flatMap((statement) =>
-            statement.kind === "Export" &&
-            statement.star &&
-            statement.namespace === undefined
-                ? [moduleRecords[index]!.requests.get(statement.source!)!]
-                : [],
-        );
+    const { localExports, indirectExports, starExports } =
+        exportDeclarations(moduleRecords);
     const resolveExport = (
         index: number,
         name: string,
@@ -1690,21 +1665,12 @@ export function bind(
                     names.push(name);
         return names;
     };
-    // Modules reached from the entry through static imports must link at compile
-    // time; a graph only reachable through import() reports its link error then.
-    const statics = new Set<number>();
-    const reach = (index: number): void => {
-        if (statics.has(index)) return;
-        statics.add(index);
-        for (const next of moduleRecords[index]!.staticRequests) reach(next);
-    };
-    if (ast.module && moduleRecords.length) reach(0);
     const linkFailure = (
         owner: number,
         node: A.Node,
         message: string,
     ): void => {
-        if (statics.has(owner)) fail(node, message);
+        if (statics.has(owner)) fail(node, message, owner);
         modules[owner]!.linkError ??= message;
     };
     for (const record of moduleRecords)

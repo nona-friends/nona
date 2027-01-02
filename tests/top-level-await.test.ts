@@ -116,6 +116,49 @@ const cases: [string, Record<string, string>][] = [
         },
     ],
     [
+        "createRequire rejects an async graph before and after import() without running it early",
+        {
+            "main.mjs": `
+import { createRequire } from 'node:module';
+const req = createRequire(import.meta.url);
+function probe() {
+    try { req('./wrapper.mjs'); } catch (e) { console.log('require', e.code); }
+}
+probe();
+const pending = import('./wrapper.mjs');
+console.log('requested');
+const ns = await pending;
+console.log('result', ns.value, ns === await import('./wrapper.mjs'));
+probe();
+`,
+            "wrapper.mjs":
+                "export { value } from './async.mjs'; console.log('wrapper');",
+            "async.mjs": "console.log('async'); export const value = await 42;",
+        },
+    ],
+    [
+        "a missing optional import rejects asynchronously and a failed CommonJS load can retry",
+        {
+            "main.mjs": `
+import { createRequire } from 'node:module';
+const req = createRequire(import.meta.url);
+const missing = import('./absent.cjs').catch(e => console.log('missing', e.code));
+Promise.resolve().then(() => console.log('job'));
+console.log('sync');
+await missing;
+try { req('./retry.cjs'); } catch (e) { console.log('caught', e.message); }
+const recovered = await import('./retry.cjs');
+console.log('same', recovered.default === req('./retry.cjs'));
+`,
+            "retry.cjs": `
+globalThis.attempt = (globalThis.attempt || 0) + 1;
+console.log('attempt', globalThis.attempt);
+if (globalThis.attempt === 1) throw new Error('retry');
+module.exports = {};
+`,
+        },
+    ],
+    [
         "require() of an ES module graph with top-level await throws ERR_REQUIRE_ASYNC_MODULE",
         {
             "main.mjs":
@@ -131,7 +174,11 @@ const cases: [string, Record<string, string>][] = [
 ];
 for (const [name, files] of cases)
     test("top-level await: " + name, () => {
-        const { native, oracle } = runModulesOnHost(files, "main.mjs");
+        const { native, oracle, oracleStatus, oracleStderr } = runModulesOnHost(
+            files,
+            "main.mjs",
+        );
+        assert.equal(oracleStatus, 0, oracleStderr);
         assert.equal(native.error, undefined);
         assert.equal(native.status, 0, native.stderr);
         assert.equal(native.stdout, oracle);
