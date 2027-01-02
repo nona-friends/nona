@@ -62,6 +62,9 @@
   Windows pull request shards
   ([#856](https://github.com/nona-friends/nona/issues/856)).
 
+- Document the [Angular and Vue GTK results and native acceptance plan](docs/gui.md#angular-and-vue-integration-readiness)
+  for [#772](https://github.com/nona-friends/nona/issues/772).
+
 - Preserve resizable buffer metadata, fixed and tracking view graphs, shared
   wrapper identity and transfer ordering in `structuredClone`. Respect getter-driven
   property deletion and replacement, reject proxies without invoking traps, and
