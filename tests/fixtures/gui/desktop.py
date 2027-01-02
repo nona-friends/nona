@@ -484,7 +484,8 @@ def launch(args, *, driver_path=None):
         if args.backend == "x11":
             environment["DISPLAY"] = ":94"
             environment["GDK_SCALE"] = str(args.scale)
-            command = ["Xvfb", ":94", "-screen", "0", "1920x1600x24", "-nolisten", "tcp"]
+            # Keep the owned display stable when the readiness probe disconnects.
+            command = ["Xvfb", ":94", "-screen", "0", "1920x1600x24", "-nolisten", "tcp", "-noreset"]
             display_number = destination / "display-number.txt"
             notification = startup.enter_context(display_number.open("wb"))
             command += ["-displayfd", str(notification.fileno())]
