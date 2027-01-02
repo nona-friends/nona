@@ -8,6 +8,8 @@ The [hosted GC comparison protocol and dated evidence record](https://github.com
 本页译自英文页面 [Performance](/guide/performance)，其内容来自 [`PERFORMANCE.md`](https://github.com/40oleg/nona/blob/main/PERFORMANCE.md)。英文版为准，且可能更新。`node bench/run.mjs` 可复现这些测量结果。
 :::
 
+[Linux x64 性能检查](https://github.com/nona-friends/nona/issues/782) 使用 50 种算法对比 Nona 原生编译器与 Rust、C++。每种算法的耗时中位数都不得超过任一基准的 1.5 倍。托管环境的原生测试结果尚未公布。
+
 ::: tip
 与优化 C++ 的对比（算术、函数调用、UTF-16 字符串；2026-10-20）见 [docs/perf-cpp.md](https://github.com/40oleg/nona/blob/main/docs/perf-cpp.md)（英文）。
 :::

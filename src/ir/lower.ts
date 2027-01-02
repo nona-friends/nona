@@ -10,12 +10,14 @@ import { internalError } from "../diagnostics.js";
 import { annotateDirectCalls } from "./calls.js";
 import { inlineDirectCalls } from "./inline.js";
 import { fuseArrayPipelines } from "./array-pipelines.js";
-import { optimizeFunction } from "./optimize.js";
+import { optimizeFunction, type OptimizationStage } from "./optimize.js";
 import { initializedCaptures } from "./initialization.js";
 import { EntryLowerer } from "./lower/entry.js";
 export { importMetaFields } from "./lower/expressions.js";
 
 export interface LowerOptions {
+    /** Structural IR consumers can stop before loop versioning and representation selection. */
+    stage?: OptimizationStage;
     /** Inline small known callees (src/ir/inline.ts); off for coverage and call statistics, which count calls. */
     inline?: boolean;
     /** Fuse proven numeric array pipelines; disabled when calls are observed. */
@@ -217,6 +219,7 @@ export function lower(
                 source: { ...fn.source, name: names.get(fn.id)! },
             };
     const captures = initializedCaptures(functions);
+    const { stage } = options;
     const module = annotateDirectCalls({
         ...(templateCaches.ffi.length ? { ffi: templateCaches.ffi } : {}),
         scripts: [
@@ -224,15 +227,15 @@ export function lower(
             ...(bound.modules ?? []).map((module) => module.record.path),
         ],
         globalCount: templateCaches.next,
-        functions: functions.map((fn) => optimizeFunction(fn, captures)),
+        functions: functions.map((fn) => optimizeFunction(fn, captures, stage)),
         globalProperties: bound.globals
             .filter((b) => !b.lexical && !b.module)
             .map(({ name, index }) => ({ name, index })),
     });
     const inlined = options.inline
-        ? inlineDirectCalls(module, { captures })
+        ? inlineDirectCalls(module, { captures, stage })
         : module;
-    return options.arrayPipelines === false
+    return stage === "coalesced" || options.arrayPipelines === false
         ? inlined
         : fuseArrayPipelines(inlined);
 }

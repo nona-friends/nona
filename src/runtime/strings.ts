@@ -1,6 +1,21 @@
 import { RuntimeBuilder, slot, failIf } from "./abi.js";
 import { stringLiteral } from "./value.js";
 import { HeapLayout as H, HeapKind } from "./heap-layout.js";
+import type { Assembler } from "../backend/machine/context.js";
+
+/** Branch if any of the eight u16 lanes in xmm1 exceeds ASCII.
+ * Clobbers xmm0, xmm1, rax and r10. */
+export function checkAscii8(a: Assembler, slow: string) {
+    a.mov("rax", 0xff80);
+    a.vectorBroadcast16("xmm0", "rax");
+    a.vectorAnd("xmm1", "xmm0");
+    a.vectorZero("xmm0");
+    a.vectorEqual16("xmm1", "xmm0");
+    a.vectorMask("r10", "xmm1");
+    a.mov("rax", a.vectorMaskAll);
+    a.cmp("r10", "rax");
+    a.jcc("ne", slow);
+}
 
 /**
  * Ropes: a concatenation that is not copied yet.
@@ -363,6 +378,27 @@ export function emitStrings(b: RuntimeBuilder): void {
         a.label(ordinary);
         a.add("rcx", 8);
         a.add("rdx", 8);
+        // Fixed-width ASCII keys (#782). Test every high bit in both
+        // vectors before narrowing. Keep the original descriptors intact
+        // for non-ASCII strings, including unpaired surrogates.
+        const utf16 = a.unique("utf16");
+        a.cmp("r8", 8);
+        a.jcc("ne", utf16);
+        a.cmp("r9", 8);
+        a.jcc("ne", utf16);
+        a.loadXmm128("xmm4", { base: "rcx" });
+        a.loadXmm128("xmm5", { base: "rdx" });
+        a.vectorZero("xmm1");
+        a.vectorOr("xmm1", "xmm4");
+        a.vectorOr("xmm1", "xmm5");
+        checkAscii8(a, utf16);
+        a.packAscii8("r10", "xmm4");
+        a.packAscii8("r11", "xmm5");
+        a.cmp("r10", "r11");
+        a.jcc("b", "rt.compareStrings.less");
+        a.jcc("a", "rt.compareStrings.greater");
+        a.jmp("rt.compareStrings.equal");
+        a.label(utf16);
         // Eight code units at a time while both strings have eight left: a
         // 16-bit lane compare, then the byte mask; a mask other than all ones
         // locates the first differing unit (#253). XMM4/XMM5 are scratch.

@@ -1,4 +1,23 @@
-import type { Assembler, Mem } from "./assembler.js";
+import type { Assembler, Mem, Reg } from "./assembler.js";
+
+/** Both operands and the result have exact integer proofs, including
+ * every intermediate. Compute in 64 bits until an explicit JS conversion. */
+export function exactIntegerBinary(
+    a: Assembler,
+    dest: Reg,
+    operator: string,
+    left: Reg | number,
+    right: Reg | number,
+) {
+    // Keep both inputs intact until the operation, even for x = y - x.
+    a.mov("r10", left);
+    if (operator === "*") {
+        if (typeof right === "number") a.mov("r11", right);
+        a.imul("r10", typeof right === "number" ? "r11" : right);
+    } else if (operator === "+") a.add("r10", right);
+    else a.sub("r10", right);
+    a.mov(dest, "r10");
+}
 
 // Inline int32 paths of the Number operators, shared by the code generator
 // (operations.ts): the bitwise operators (#238, #402) and % (#238).

@@ -104,5 +104,15 @@ export function runTypedBoundsFixture(source: string) {
         a.load("rax", slot(64));
         a.store({ base: "r10", disp: T.length }, "rax");
     });
+    // Test the actual guard decision independently of the two equivalent
+    // loop bodies. Callers supply compiler-shaped records, never user code.
+    prependFunctionBuiltin(
+        b,
+        "test.ranges",
+        "probeRanges",
+        19,
+        "rt.globalObject",
+    );
+    b.fn("test.ranges.code", 40, (a) => a.call("rt.typedLoopGuard"));
     return runNative(linkHost(program));
 }

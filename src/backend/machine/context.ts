@@ -21,6 +21,13 @@ let activeTarget = detectHostTarget();
 export function currentNativeTarget(): Target | undefined {
     return activeTarget;
 }
+/** Enables guarded emission only. The running executable checks CPU and OS support. */
+export function canEmitAvx2(): boolean {
+    return (
+        getTarget(activeTarget ?? "")?.arch === "x64" &&
+        globalThis.process?.env?.NONA_AVX2 !== "off"
+    );
+}
 /** Compilation is synchronous; nested compilations and errors restore the scope. */
 export function withNativeTarget<T>(target: Target, body: () => T): T {
     if (!getTarget(target))

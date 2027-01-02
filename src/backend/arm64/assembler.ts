@@ -32,6 +32,7 @@ export const arm64Registers: Readonly<Record<Reg, number>> = Object.freeze({
 });
 
 export class Arm64Assembler extends Assembler {
+    override readonly scaledIndex = false;
     private instructionFixups: Fixup[] = [];
     private nativeCalls: { offset: number; number: number }[] = [];
     constructor(
@@ -1025,6 +1026,13 @@ export class Arm64Assembler extends Assembler {
     }
     override readonly vectorMaskBitsPerByte: number = 4;
     override readonly vectorMaskAll: bigint = 0xffffffffffffffffn;
+    override packAscii8(dst: Reg, src: Xmm): void {
+        const v = this.vector(src),
+            d = arm64Registers[dst];
+        this.nativeWord(0x0e212800 | (v << 5) | v); // xtn vd.8b, vd.8h
+        this.movqFromXmm(dst, src);
+        this.nativeWord((0xdac00c00 | (d << 5) | d) >>> 0); // rev xd, xd
+    }
     override bitScanForward(dst: Reg, src: Reg): void {
         const d = arm64Registers[dst];
         // rbit xd, xs; clz xd, xd: the count of trailing zeros.

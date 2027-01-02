@@ -1,26 +1,31 @@
 import type { BlockIR, FunctionIR, ModuleIR, Operation } from "./model.js";
 import { terminatorUse } from "./model.js";
 import { operationUses } from "./liveness.js";
+import { recordProjection } from "./scalar-replacement.js";
 
 type Closure = Extract<Operation, { kind: "newFunction" }>;
 type Invoke = Extract<Operation, { kind: "invoke" }>;
 type Get = Extract<Operation, { kind: "property" }>;
-type Type = "number" | "boolean";
+type Type = "number" | "boolean" | "string" | "record";
 interface Callback {
     closure: Closure;
     body: FunctionIR;
+    fields?: Map<string, number>;
 }
 const arithmetic = new Set(["+", "-", "*", "/", "%"]);
 const comparisons = new Set(["<", "<=", ">", ">=", "===", "!=="]);
 
 /** A bounded total expression over Numbers. No heap reads, frame inspection,
  * captures, coercion, calls, allocation, handlers, branches or back edges.
- * The result of map/reduce must remain a Number, including NaN and -0.
+ * The result of reduce must remain a Number, including NaN and -0.
+ * An immediately consumed record is virtual. Its fields must all be
+ * Numbers and the consumer may only perform static own data reads.
  * Merely having the right name or arity never establishes callback identity. */
 function callback(
     closure: Closure,
     bodies: ReadonlyMap<string, FunctionIR>,
-    stage: number,
+    stage: "map" | "filter" | "reduce",
+    input?: Map<string, number>,
 ): Callback | undefined {
     const body = bodies.get(closure.target);
     if (
@@ -45,17 +50,46 @@ function callback(
         block.terminator.kind !== "return"
     )
         return;
+    const fields = stage === "map" ? recordProjection(block) : undefined;
     const types = new Map<number, Type>();
+    const element = stage === "reduce" ? 1 : 0;
     // The array argument is intentionally unknown even if it is unused in
     // a declaration with more parameters. Reading it fails this proof.
-    for (let i = 0; i < Math.min(body.parameterCount, stage === 2 ? 3 : 2); i++)
-        types.set(i, "number");
+    for (
+        let i = 0;
+        i < Math.min(body.parameterCount, stage === "reduce" ? 3 : 2);
+        i++
+    )
+        types.set(i, input && i === element ? "record" : "number");
     for (const op of block.operations) {
         let type: Type | undefined;
+        if (fields && op === block.operations.at(-1)) {
+            if (
+                [...fields.values()].some(
+                    (slot) => types.get(slot) !== "number",
+                )
+            )
+                return;
+            return { closure, body, fields };
+        }
         if (op.kind === "constant") {
-            if (typeof op.value === "number" || typeof op.value === "boolean")
+            if (
+                typeof op.value === "number" ||
+                typeof op.value === "boolean" ||
+                ((fields || input) && typeof op.value === "string")
+            )
                 type = typeof op.value as Type;
-        } else if (op.kind === "copy") type = types.get(op.source);
+        } else if (op.kind === "copy") {
+            type = types.get(op.source);
+            if (type === "record") return;
+        } else if (
+            op.kind === "property" &&
+            op.operation === "get" &&
+            types.get(op.object) === "record" &&
+            op.keyName !== undefined &&
+            input?.has(op.keyName)
+        )
+            type = "number";
         else if (
             op.kind === "binary" &&
             types.get(op.left) === "number" &&
@@ -73,7 +107,8 @@ function callback(
         types.set(op.dest, type);
     }
     const result = types.get(block.terminator.value);
-    if (!result || (stage !== 1 && result !== "number")) return;
+    if (result !== "number" && !(stage === "filter" && result === "boolean"))
+        return;
     return { closure, body };
 }
 
@@ -124,7 +159,8 @@ function plan(
             if (
                 !wantGet ||
                 op.operation !== "get" ||
-                op.keyName !== ["map", "filter", "reduce"][calls.length] ||
+                (op.keyName !== ["map", "filter", "reduce"][calls.length] &&
+                    !(calls.length === 1 && op.keyName === "reduce")) ||
                 (calls.length && op.object !== calls[calls.length - 1]!.dest)
             )
                 return;
@@ -140,17 +176,29 @@ function plan(
                 op.construct ||
                 op.newTarget !== undefined ||
                 op.tail ||
-                op.arguments.length !== (calls.length === 2 ? 2 : 1)
+                op.arguments.length !== (get.keyName === "reduce" ? 2 : 1)
             )
                 return;
             calls.push(op);
             wantGet = true;
-            if (calls.length !== 3) continue;
+            if (get.keyName !== "reduce") continue;
             const callbacks: Callback[] = [];
             for (const [stage, call] of calls.entries()) {
                 const def = defs.get(call.arguments[0]!);
                 if (def?.kind !== "newFunction") return;
-                const proof = callback(def, bodies, stage);
+                const method = gets[stage]!.keyName;
+                if (
+                    method !== "map" &&
+                    method !== "filter" &&
+                    method !== "reduce"
+                )
+                    return;
+                const proof = callback(
+                    def,
+                    bodies,
+                    method,
+                    callbacks[0]?.fields,
+                );
                 if (!proof) return;
                 callbacks.push(proof);
             }
@@ -165,7 +213,7 @@ function plan(
             if (
                 gets.some((g) => uses.get(g.dest) !== 1) ||
                 calls
-                    .slice(0, 2)
+                    .slice(0, -1)
                     .some(
                         (c) => c.dest < fn.localCount || uses.get(c.dest) !== 2,
                     )
@@ -286,8 +334,9 @@ function fuse(
                 return dest;
             });
             const source = p.gets[0]!.object,
-                result = p.calls[2]!.dest;
-            const initial = prepared.get(p.calls[2]!.arguments[1]!)!;
+                last = p.calls.at(-1)!,
+                result = last.dest;
+            const initial = prepared.get(last.arguments[1]!)!;
             const admitted = fresh();
             guardOps.push({
                 kind: "call",
@@ -358,14 +407,13 @@ function fuse(
                 ],
                 { kind: "branch", condition, yes: body, no: exit },
             );
+            const projected = new Map<string, number>();
             const clone = (
                 proof: Callback,
-                args: number[],
+                args: (number | undefined)[],
                 operations: Operation[],
             ) => {
                 const slots = new Map<number, number>();
-                for (let i = 0; i < proof.body.parameterCount; i++)
-                    slots.set(i, args[i] ?? fresh());
                 const s = (n: number) => {
                     if (!slots.has(n)) slots.set(n, fresh());
                     return slots.get(n)!;
@@ -376,12 +424,24 @@ function fuse(
                     i < Math.min(args.length, proof.body.parameterCount);
                     i++
                 ) {
+                    if (args[i] === undefined) continue; // virtual record
                     const dest = fresh();
                     slots.set(i, dest);
                     operations.push({ kind: "copy", dest, source: args[i]! });
                 }
                 for (const op of proof.body.blocks[0]!.operations) {
-                    if (op.kind === "constant")
+                    if (op.kind === "newObject" && proof.fields) {
+                        // No Value for the record itself. Its only possible
+                        // reads in the consumer become copies below.
+                        for (const [key, value] of proof.fields)
+                            projected.set(key, s(value));
+                    } else if (op.kind === "property")
+                        operations.push({
+                            kind: "copy",
+                            dest: s(op.dest),
+                            source: projected.get(op.keyName!)!,
+                        });
+                    else if (op.kind === "constant")
                         operations.push({ ...op, dest: s(op.dest) });
                     else if (op.kind === "copy")
                         operations.push({
@@ -418,35 +478,48 @@ function fuse(
                     arguments: [source, index],
                 },
             ];
-            const mapped = clone(p.callbacks[0]!, [value, index], expressions);
-            const selected = clone(
-                p.callbacks[1]!,
-                [mapped, index],
+            const resultSlot = clone(
+                p.callbacks[0]!,
+                [value, index],
                 expressions,
             );
-            emit(body, expressions, {
-                kind: "branch",
-                condition: selected,
-                yes: keep,
-                no: advance,
-            });
+            const mapped = projected.size ? undefined : resultSlot;
+            const filtered = p.callbacks.length === 3;
+            const selected = filtered
+                ? clone(p.callbacks[1]!, [mapped, index], expressions)
+                : undefined;
+            emit(
+                body,
+                expressions,
+                selected === undefined
+                    ? { kind: "jump", target: keep }
+                    : {
+                          kind: "branch",
+                          condition: selected,
+                          yes: keep,
+                          no: advance,
+                      },
+            );
             const reduction: Operation[] = [];
             const reduced = clone(
-                p.callbacks[2]!,
-                [accumulator, mapped, compact],
+                p.callbacks.at(-1)!,
+                [accumulator, mapped, filtered ? compact : index],
                 reduction,
             );
-            reduction.push(
-                { kind: "copy", dest: accumulator, source: reduced },
-                {
+            reduction.push({
+                kind: "copy",
+                dest: accumulator,
+                source: reduced,
+            });
+            if (filtered)
+                reduction.push({
                     kind: "binary",
                     dest: compact,
                     operator: "+",
                     left: compact,
                     right: one,
                     numeric: true,
-                },
-            );
+                });
             emit(keep, reduction, { kind: "jump", target: advance });
             emit(
                 advance,

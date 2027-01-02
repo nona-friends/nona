@@ -86,6 +86,7 @@
             "files": [
                 "x64",
                 "assembler-catalog",
+                "scaled-index",
                 "base-cache",
                 "native-targets",
                 "machine-context",
@@ -190,6 +191,8 @@
                 "typed-array-fast-path",
                 "typed-array-inline",
                 "typed-array-bce",
+                "guarded-scalars",
+                "mixed-kernels",
                 "util-types-proxy",
                 "typedarray-change-by-copy",
                 "typedarray-sort-large",

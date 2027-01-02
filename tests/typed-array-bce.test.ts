@@ -2,11 +2,17 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { compile, compileToIR } from "../src/compiler.js";
 import { readFileSync } from "node:fs";
-import { naturalLoops, versionTypedLoops } from "../src/ir/typed-loops.js";
+import {
+    LoopAnalysis,
+    naturalLoops,
+    versionTypedLoops,
+} from "../src/ir/typed-loops.js";
+import { annotateRepresentations } from "../src/ir/representations.js";
 import { runTypedBoundsFixture } from "./helpers/typed-loop-bounds.js";
 import { runOnHost } from "./helpers/host.js";
 import { runOracle } from "./helpers/oracle.js";
 import {
+    affineRows,
     capturedCounter,
     flatTypedLoop,
     nestedMatrix,
@@ -23,6 +29,164 @@ function expectOracle(source: string, gcStress = true): void {
     assert.equal(native.stdout, runOracle(source).stdout);
 }
 
+test("782: a copied decrement keeps the tested counter and the original fallback", () => {
+    const loop = `
+        function shift(a, start, distance, value) {
+            for (let i = start; i >= distance; i--) {
+                const next = a[i - distance] + value;
+                if (next > a[i]) a[i] = next;
+            }
+        }
+    `;
+    assert.equal(versioned(loop), 1);
+    assert.equal(versioned(loop.replace("i--", "i++")), 0);
+    assert.equal(versioned(loop.replace("i--", "i--, i--")), 0);
+    const fn = compileToIR(loop).functions.find((f) => f.name === "shift")!;
+    const steps = fn.blocks
+        .flatMap((b) => b.operations)
+        .filter((op) => op.kind === "unary" && op.operator === "decrement");
+    assert.equal(steps.length, 2);
+    assert.equal(
+        steps.filter((op) => op.kind === "unary" && op.numeric).length,
+        1,
+    );
+    const source =
+        loop +
+        `
+        const a = new Int32Array([97, 3, 1, 0, 0, 0, 0, 98]);
+        const v = a.subarray(1, 7);
+        let calls = 0;
+        const start = { valueOf() { calls++; return 5; } };
+        for (const i of [5, 1, 0, 6, 3.5, "5", start]) {
+            shift(v, i, 1, 2);
+            console.log(a.join(","), calls);
+        }
+        try { shift(v, 4n, 1, 1); } catch (e) { console.log(e.name); }
+    `;
+    expectOracle(source, false);
+    expectOracle(source);
+});
+
+test("782: ordered conditional writes stay scalar and keep the original view", () => {
+    const source = `
+        function carry(a, n) {
+            for (let i = 1; i < n; i++) {
+                if (a[i] < a[i - 1]) a[i] = a[i - 1] + 1;
+            }
+        }
+        const a = new Int32Array(69);
+        a[1] = 1;
+        const v = a.subarray(1, 68);
+        carry(v, v.length);
+        console.log(a[0], a[2], a[33], a[67], a[68]);
+    `;
+    const f = compileToIR(source).functions.find((f) => f.name === "carry")!;
+    const writes = f.blocks
+        .flatMap((b) => b.operations)
+        .filter((op) => op.kind === "setProperty");
+    assert.equal(writes.length, 2);
+    assert.equal(writes.filter((op) => op.typedAccess?.scalarOnly).length, 1);
+    assert.equal(writes.filter((op) => !op.unchecked).length, 1);
+    expectOracle(source);
+});
+
+for (const [kind, update, instruction] of [
+    ["compound", "a[i] += v;", /vpaddd/],
+    ["conditional", "a[i] = v >= 0 ? v : 1;", /vpcmpgtd/],
+] as const)
+    test(`782: disjoint ${kind} updates retain their guarded AVX2 path`, () => {
+        const source = `
+        function sum(a) {
+            for (let i = 0; i < 32; i++) {
+                const v = a[i + 32];
+                ${update}
+            }
+        }
+        const a = new Int32Array(64);
+        a.fill(7, 0, 32);
+        a.fill(-3, 32, 48);
+        a.fill(3, 48);
+        sum(a);
+        console.log(a[0], a[31], a[32], a[63]);
+    `;
+        const f = compileToIR(source).functions.find((f) => f.name === "sum")!;
+        const result = compile(source, {
+            fileName: "/app.js",
+            target: "linux-x64",
+            printAsm: true,
+        });
+        assert.ok(result.ok);
+        const code = result
+            .assembly!.split(f.id + ":\n")[1]!
+            .split(f.id + ".end:")[0]!;
+        assert.match(code, /call rt\.typedLoopGuard[\s\S]*vzeroupper/);
+        assert.match(code, instruction);
+        expectOracle(source);
+    });
+
+test("782: guard invariant subtraction checks the actual adjusted endpoint", () => {
+    const result = runTypedBoundsFixture(`
+        const a = new Uint8Array(8);
+        function fits(n, width) {
+            return probeRanges(262144 + 272, 0, n, a, 1, width, a, 1, 0, 0, 0, 0);
+        }
+        console.log(fits(10, 2), fits(10, 1), fits(7, -1), fits(8, -1));
+        console.log(fits(10, 2.5), fits(10, "2"), fits(10, NaN), fits(10, Infinity));
+        console.log(fits(2 ** 34, 2 ** 34 - 8), fits(2 ** 35, 2 ** 35 - 8));
+        function adjacent(src, dst, flags) {
+            const adjustment = (flags & 262144) ? 1 : -1;
+            return probeRanges(flags + 544, 0, 8, src, dst, 1, adjustment,
+                src, 1, 1, 0, 0, 0, dst, 1, 0, 0, 0, 1);
+        }
+        console.log(adjacent(a,a,262144), adjacent(a,a.subarray(0),262144),
+            adjacent(a,a,262144 + 131072));
+        console.log(adjacent(a,a,524288), adjacent(a,a.subarray(0),524288),
+            adjacent(a,a,524288 + 131072), adjacent(a,a,0));
+    `);
+    assert.equal(result.status, 0, result.stderr.toString());
+    assert.equal(
+        result.stdout.toString(),
+        "true false true false\nfalse false false false\ntrue false\ntrue false false\ntrue false false false\n",
+    );
+});
+
+test("782: guard invariant differences keep same-view updates in scalar order", () => {
+    const source = `
+        function update(a, n, width) {
+            for (let j = 0; j < n - width; j++) a[j + 1] = a[j] + 1;
+        }
+        const a = new Int32Array(66);
+        update(a, 66, 1);
+        console.log(a[1], a[32], a[65]);
+    `;
+    assert.equal(versioned(source), 1);
+    expectOracle(source);
+});
+
+test("782: guard invariant differences without moving fallback coercions", () => {
+    const loop = `
+        function sum(a, n, width) {
+            let s = 0;
+            for (let j = 0; j < n - width; j++) s += a[j] + a[j + 1];
+            return s;
+        }
+    `;
+    assert.equal(versioned(loop), 1);
+    assert.equal(versioned(loop.replace("s +=", "s += width++ +")), 0);
+    expectOracle(
+        loop +
+            `
+        const a = new Int32Array([1, 2, 3, 4, 5]);
+        let calls = 0;
+        const width = { valueOf() { return ++calls; } };
+        for (const w of [1, 2, 0, -1, 2.5, NaN, "2", width, 2 ** 35])
+            console.log(sum(a, 5, w));
+        console.log(calls);
+        try { sum(a, 5, 1n); } catch (e) { console.log(e.name); }
+    `,
+    );
+});
+
 /** The number of versioned loops of the program's own functions. */
 function versioned(source: string): number {
     const ir = compileToIR(source, "/app.js");
@@ -36,6 +200,40 @@ function versioned(source: string): number {
     return count;
 }
 
+test("782: share loop discovery on rejection and rediscover both loops after versioning", () => {
+    const lower = (body: string) =>
+        compileToIR(
+            `function f(a,g){for(let i=0;i<4;i++){${body}}}`,
+            undefined,
+            undefined,
+            undefined,
+            { stage: "coalesced" },
+        ).functions.find((f) => f.name === "f")!;
+    const analysis = new LoopAnalysis();
+    const generic = lower("g(a[i])");
+    assert.equal(versionTypedLoops(generic, analysis), generic);
+    const rejected = analysis.find(generic);
+    assert.equal(rejected.length, 1);
+    assert.deepEqual(
+        annotateRepresentations(generic, analysis),
+        annotateRepresentations(generic),
+    );
+    assert.equal(analysis.find(generic), rejected);
+
+    const input = lower("a[i]=a[i]+1");
+    const original = analysis.find(input);
+    assert.equal(original.length, 1);
+    const versioned = versionTypedLoops(input, analysis);
+    assert.notEqual(versioned, input);
+    assert.equal(versioned.id, input.id);
+    assert.deepEqual(
+        annotateRepresentations(versioned, analysis),
+        annotateRepresentations(versioned),
+    );
+    assert.equal(analysis.find(versioned).length, 2);
+    assert.equal(original.length, 1);
+});
+
 test("which loops are versioned", () => {
     const loop = (body: string, head = "let i = 0; i < a.length; i++") =>
         `function f(a, b, n, g) { let s = 0; for (${head}) { ${body} } return s; }`;
@@ -47,11 +245,11 @@ test("which loops are versioned", () => {
     assert.equal(versioned(loop("b[i] = a[i] + 1;")), 1);
     assert.equal(versioned(loop("const v = a[i]; s = s + v;")), 1);
     assert.equal(versioned(loop("if (a[i] > 1) s++; else s--;")), 1);
-    // A call, a property other than length, a reassigned receiver, another key.
+    // A call, a property other than length, a reassigned receiver, an unproved key.
     assert.equal(versioned(loop("s += g(a[i]);")), 0);
     assert.equal(versioned(loop("s += a[i] + b.x;")), 0);
     assert.equal(versioned(loop("s += a[i]; a = b;")), 0);
-    assert.equal(versioned(loop("s += a[i + 1];")), 0);
+    assert.equal(versioned(loop("s += a[i + 1];")), 1);
     assert.equal(versioned(loop("s += a[i]; i += 2;")), 0);
     assert.equal(versioned(loop("s += a[i] instanceof g;")), 0);
     // A bound the loop changes.
@@ -87,7 +285,7 @@ test("720: header constants version with stable receivers; rows and calls do not
     );
     assert.equal(
         versioned(flatTypedLoop.replace("a[i]*a[i]", "a[i+1]*a[i]")),
-        0,
+        1,
     );
 });
 
@@ -504,7 +702,7 @@ console.log(u);
 `,
     ));
 
-test("the versioned loop body of a Float64Array sum calls no element stub", () => {
+test("782: the versioned loop body of a Float64Array sum calls no element stub", () => {
     const result = compile(
         "function f(a){let s=0; for(let i=0;i<a.length;i++) s+=a[i]*a[i]; return s}\nconsole.log(f(new Float64Array([1, 2])));\n",
         { fileName: "/app.js", target: "linux-x64", printAsm: true },
@@ -520,14 +718,249 @@ test("the versioned loop body of a Float64Array sum calls no element stub", () =
     assert.ok(afterGuard, "the loop guard");
     const header = /^js\.fn\.0\.block\.(\d+):$/m.exec(afterGuard)![1]!;
     const start = afterGuard.indexOf(`js.fn.0.block.${header}:`),
-        end = afterGuard.indexOf(`jmp js.fn.0.block.${header}\n`, start);
+        end = afterGuard.indexOf(`jmp js.fn.0.block.${header}.r\n`, start);
     assert.ok(start >= 0 && end > start, "the versioned loop");
     const body = afterGuard.slice(start, end);
     assert.doesNotMatch(body, /call rt\.elementGet/);
     assert.doesNotMatch(body, /call rt\.getLengthCached/);
-    assert.match(body, /movsd xmm0, \[r11\]/, "the Float64 load");
+    assert.match(body, /movsd xmm0, \[r11\+rax\*8\]/, "the Float64 load");
     // The original loop is the fallback.
     const rest = afterGuard.slice(end);
     assert.match(rest, /call rt\.getLengthCached/);
     assert.match(rest, /call rt\.elementGet/);
+});
+
+test("782: checked numeric reads keep a guarded dense path and the generic miss", () => {
+    const source = `
+function read(a, k) { return a[+k] }
+function column(rows, j) {
+    let total = 0;
+    for (let i = 0; i < rows.length; i++) total += rows[i][+j];
+    return total;
+}
+console.log(column([[1, 2], [3, 4]], 1), column([new Uint8Array([5, 6]), [7, 8]], 0));
+const a = [11, , -0, undefined, { value: 9 }];
+const proto = Object.create(Array.prototype);
+let calls = 0;
+Object.defineProperty(proto, "1", {get(){ calls++; return 47; }});
+Object.setPrototypeOf(a, proto);
+console.log(read(a, -0), read(a, 1), calls, Object.is(read(a, 2), -0), read(a, 3), read(a, 4).value);
+delete a[0];
+console.log(read(a, 0));
+Object.defineProperty(a, "0", {get(){ calls++; return 31; }});
+console.log(read(a, 0), calls);
+for (const key of [-1, 0.5, NaN, Infinity, 2 ** 32, 2 ** 63]) {
+    a[key] = "special:" + key;
+    console.log(read(a, key));
+}
+const p = new Proxy([1], {get(t,k){ calls++; return "proxy:" + k; }});
+console.log(read(p, 0), calls, read("xy", 1), read({0: 8}, 0));
+try { read(null, 0) } catch (e) { console.log(e.name); }
+`;
+    const result = compile(source, {
+        fileName: "/app.js",
+        target: "linux-x64",
+        printAsm: true,
+    });
+    assert.ok(result.ok, result.ok ? "" : JSON.stringify(result.diagnostics));
+    const body = result
+        .assembly!.split(/^js\.fn\.0:$/m)[1]!
+        .split(/^js\.fn\.0\.end:$/m)[0]!;
+    assert.ok(body.includes("elementDense"), "missing checked dense read");
+    assert.match(body, /call rt\.elementGet/);
+    for (const stress of [false, true]) expectOracle(source, stress);
+});
+
+test("782: affine guards dominate only the renamed accesses", () => {
+    const ir = compileToIR(affineRows);
+    for (const name of ["rows", "walk", "reverse"]) {
+        const f = ir.functions.find((f) => f.name === name)!;
+        const byId = new Map(f.blocks.map((b) => [b.id, b]));
+        const guards = f.blocks.filter((b) =>
+            b.operations.some(
+                (op) => op.kind === "call" && op.target === "rt.typedLoopGuard",
+            ),
+        );
+        assert.equal(guards.length, 1, name);
+        const edge = guards[0]!.terminator;
+        assert.ok(edge.kind === "branch");
+        const reads = (header: number) => {
+            const loop = naturalLoops(f, byId).find(
+                (x) => x.header === header,
+            )!;
+            return [...loop.blocks]
+                .flatMap((id) => byId.get(id)!.operations)
+                .filter(
+                    (op) => op.kind === "property" || op.kind === "setProperty",
+                )
+                .filter((op) => !op.keyName);
+        };
+        const fast = reads(edge.yes),
+            generic = reads(edge.no);
+        assert.equal(fast.length, generic.length);
+        assert.ok(
+            fast.every((op) => op.unchecked && op.numericKey && op.typedAccess),
+        );
+        assert.ok(generic.every((op) => !op.unchecked && !op.typedAccess));
+        if (name === "rows") {
+            assert.equal(fast[0]!.typedAccess!.factor, 4);
+            for (const header of [edge.yes, edge.no]) {
+                const iv = f.representations!.find((x) => x.header === header)!
+                    .induction[0]!;
+                assert.equal(iv.operator, ">=");
+                assert.equal(iv.step, 2);
+            }
+        } else
+            assert.deepEqual(
+                fast.map((op) => op.typedAccess!.offset),
+                name === "walk" ? [0, 1] : [-1, 1],
+            );
+        assert.equal(versionTypedLoops(f), f);
+    }
+    const loop = (key: string) =>
+        `function f(a,n){let s=0;for(let j=0;n>j;j+=3)s+=a[${key}];return s}`;
+    assert.equal(versioned(loop("9-2*j")), 1);
+    for (const key of [
+        "j*j",
+        "j+0.25",
+        "j*2147483647-2147483646*j",
+        "j++",
+        "j+(n++)",
+    ])
+        assert.equal(versioned(loop(key)), 0, key);
+    assert.equal(
+        versioned("function f(a,n){for(let i=0;i<n;i++){let i=n;a[i]=1}}"),
+        0,
+    );
+});
+
+test("782: only the guarded strided copy omits native receiver and bounds tests", () => {
+    const source =
+        "function f(a,n){let s=0;for(let i=1;i<n;i+=2)s+=a[i-1];return s}";
+    const f = compileToIR(source).functions.find((f) => f.name === "f")!;
+    const guard = f.blocks.find((b) =>
+        b.operations.some(
+            (op) => op.kind === "call" && op.target === "rt.typedLoopGuard",
+        ),
+    )!.terminator;
+    assert.ok(guard.kind === "branch");
+    const result = compile(source, {
+        fileName: "/app.js",
+        target: "linux-x64",
+        printAsm: true,
+    });
+    assert.ok(result.ok);
+    const registerBody = (header: number) => {
+        const label = `${f.id}.block.${header}.r`;
+        const start = result.assembly!.indexOf(label + ":");
+        const end = result.assembly!.indexOf("jmp " + label + "\n", start);
+        assert.ok(start >= 0 && end > start);
+        return result.assembly!.slice(start, end);
+    };
+    const fast = registerBody(guard.yes),
+        slow = registerBody(guard.no);
+    assert.match(fast, /movsd xmm0, \[r11\+rax\*8\]/);
+    assert.doesNotMatch(fast, /cmp rax, 0xd\n|cmp rax, r9\n/);
+    assert.match(slow, /cmp rax, 0xd\n/);
+    assert.match(slow, /cmp rax, r9\n/);
+});
+
+test("782: affine endpoints follow the last visited lane in both directions", () => {
+    const source = `
+const a=new Int32Array(9);let results='';
+for(const flags of [0,2,4,6]){
+ for(const step of [1,2,3,8,11]){
+   for(const first of [-1,0,1,7,8,9]){
+    for(const bound of [-2,-1,0,1,7,8,9,10]){
+     const ok=probeRanges(272+flags,first,bound,a,step,0,a,1,0,0,0,1);
+     results+=ok?'1':'0';
+    }
+   }
+ }
+}
+console.log(results);
+`;
+    const expected: string[] = [];
+    for (const flags of [0, 2, 4, 6]) {
+        const down = !!(flags & 2),
+            inclusive = !!(flags & 4);
+        for (const step of [1, 2, 3, 8, 11]) {
+            for (const first of [-1, 0, 1, 7, 8, 9])
+                for (const bound of [-2, -1, 0, 1, 7, 8, 9, 10]) {
+                    let count = 0,
+                        valid = true;
+                    for (
+                        let i = first;
+                        (inclusive && i === bound) ||
+                        (down ? i > bound : i < bound);
+                        i += down ? -step : step
+                    ) {
+                        count++;
+                        valid &&= i >= 0 && i < 9;
+                    }
+                    expected.push(count > 0 && valid ? "1" : "0");
+                }
+        }
+    }
+    const result = runTypedBoundsFixture(source);
+    assert.equal(result.status, 0, result.stderr.toString());
+    assert.equal(result.stdout.toString().trim(), expected.join(""));
+});
+
+test("782: real range guard checks last visited index and backing bytes", () => {
+    const result = runTypedBoundsFixture(`
+// Two receivers and two access records, with stride two.
+function ok(a,b,start,end,flags,offset,base){
+ return probeRanges(544+flags,start,end,a,b,2,0,a,1,0,0,0,0,b,1,offset,base,1,1);
+}
+const a=new Uint8Array(16), left=a.subarray(0,8);
+console.log(ok(left,a,0,8,0,0,0),ok(left,a.subarray(2),0,8,0,0,0),ok(left,a.subarray(8),0,8,0,0,0));
+console.log(ok(left,a,0,8,0,1,0),ok(left,a,0,8,0,0,8),ok(left,new Uint16Array(a.buffer),0,8,0,0,0));
+// Matched byte addresses despite different view offsets, reversed
+// slope with the same span, and a read-only overlap.
+console.log(ok(left,a.subarray(1),2,8,0,-1,0),
+ probeRanges(544,0,8,a,a,2,0,a,1,0,0,0,0,a,-1,6,0,0,1),
+ probeRanges(544,0,8,a,a,2,0,a,1,0,0,0,0,a,-1,6,0,0,0));
+const b=new Uint8Array(8);
+console.log(ok(left,b,0,8,0,1,0),ok(left,b,0,8,4,0,0),ok(left,b,7,0,6,-1,0),ok(left,b,6,0,6,-1,0));
+console.log(ok(left,b,0,8,0,0,2**32),ok(left,b,0,8,0,0,0.5),ok(left,b,0,8,0,0,"0"));
+const t=new Uint8Array(new ArrayBuffer(8,{maxByteLength:16}),0,8);
+console.log(ok(left,t,0,8,0,0,0),ok(left,new Uint8Array(new SharedArrayBuffer(8)),0,8,0,0,0));
+b.buffer.transfer();console.log(ok(left,b,0,8,0,0,0));
+`);
+    assert.equal(result.status, 0, result.stderr.toString());
+    assert.equal(
+        result.stdout.toString(),
+        "true false true\nfalse true false\ntrue false true\ntrue false true false\nfalse false false\nfalse false\nfalse\n",
+    );
+});
+
+test("782: affine fast paths and fallbacks agree with Node under GC stress", () => {
+    expectOracle(
+        affineRows +
+            `
+const a=new Float64Array([2,3,4,5,6,7,8,9]);
+for(const n of [0,1,2,3])console.log(rows(a,n));
+function scan(v,k,n){let s=0;for(let i=0;i<n;i++)s+=v[k+i];return s}
+function backwards(v){let s=0;for(let i=v.length-1;i>=0;i--)s+=v[i];return s}
+console.log(backwards(a),backwards(new Float64Array(0)),reverse(a));
+function flipped(v,n){let s=0;for(let j=0;n>j;j+=3)s+=v[7-2*j];return s}
+console.log(flipped(a,6),flipped(a,7));
+function caught(v){let s=0;try{for(let i=3;i>=0;i--)s+=v[i+1]}catch(e){return e.name+":"+s}return s}
+console.log(caught(a),caught(new BigInt64Array(5)));
+for(const k of [0,-1,0.5,2**32,2**53,"1"])console.log(scan(a,k,3));
+for(const n of [0,4,6.5,8,9]){const b=new Float64Array(8);walk(a,b,n);console.log(b.join())}
+walk(a.subarray(0,6),a.subarray(1),6);console.log(a.join());
+walk(a,a,8);console.log(a.join());
+const r=new Uint8Array(new ArrayBuffer(8,{maxByteLength:16}));r.fill(2);
+console.log(rows(r,2));r.buffer.resize(4);console.log(rows(r,2));
+let calls=0;
+const key={valueOf(){calls++;if(r.length)r.buffer.transfer();return 0}};
+console.log(scan(r,key,3),calls,rows(r,1),backwards(r));
+const x=new Int32Array(8);
+Object.defineProperty(x,"length",{get(){calls++;return 5}});
+console.log(reverse(x),calls);
+try{console.log(rows(new BigInt64Array(8),2))}catch(e){console.log(e.name)}
+`,
+    );
 });

@@ -1,4 +1,4 @@
-import type { FunctionIR, Operation, Terminator } from "./model.js";
+import type { BlockIR, FunctionIR, Operation, Terminator } from "./model.js";
 
 export interface BlockLiveness {
     readonly liveIn: ReadonlySet<number>;
@@ -212,6 +212,12 @@ function transfer(operation: Operation, live: Set<number>): void {
         case "unary":
             live.add(operation.argument);
             return;
+        case "selectNumber":
+            live.add(operation.yes);
+            live.add(operation.no);
+            live.add(operation.left);
+            live.add(operation.right);
+            return;
         case "binary":
             live.add(operation.left);
             live.add(operation.right);
@@ -293,74 +299,105 @@ function readTerminator(terminator: Terminator, live: Set<number>): void {
 }
 
 function equal(a: ReadonlySet<number>, b: ReadonlySet<number>): boolean {
-    return a.size === b.size && [...a].every((slot) => b.has(slot));
+    if (a.size !== b.size) return false;
+    for (const slot of a) if (!b.has(slot)) return false;
+    return true;
 }
 
 /** Backward may-liveness over the complete CFG, including loop back edges.
- * Globals are roots independently; only local Value slots are represented here.
- * Returned sets are separate snapshots, never aliases of the mutable work set. */
-export function analyzeLiveness(
-    fn: FunctionIR,
-): ReadonlyMap<number, BlockLiveness> {
+ * Globals are roots independently; only local Value slots are represented here. */
+function solveLiveness(fn: FunctionIR) {
     const floor = liveFloor(fn),
         work = (values?: Iterable<number>) =>
             floor ? new FloorSet(floor, values) : new Set<number>(values);
-    const entries = new Map<number, Set<number>>();
-    const exits = new Map<number, Set<number>>();
+    const boundaries = new Map<
+        number,
+        { liveIn: Set<number>; liveOut: Set<number> }
+    >();
+    const predecessors = new Map<number, number[]>();
     for (const block of fn.blocks) {
-        if (entries.has(block.id))
+        if (boundaries.has(block.id))
             throw new Error(`Duplicate IR block ${block.id}`);
-        entries.set(block.id, new Set());
-        exits.set(block.id, new Set());
+        boundaries.set(block.id, { liveIn: new Set(), liveOut: new Set() });
+        predecessors.set(block.id, []);
     }
+    function transferBlock(
+        block: BlockIR,
+        live: Set<number>,
+        before?: Set<number>[],
+    ) {
+        const handler =
+            block.exceptionTarget === undefined
+                ? undefined
+                : boundaries.get(block.exceptionTarget)!.liveIn;
+        for (let i = block.operations.length - 1; i >= 0; i--) {
+            transfer(block.operations[i]!, live);
+            if (handler) for (const slot of handler) live.add(slot);
+            if (before) before[i] = new Set(live);
+        }
+    }
+    // Visit every block once, including unreachable ones. Record dependencies
+    // as we read them: a predecessor not yet seen is already pending. Later
+    // sweeps need only revisit readers of a changed live-in set.
+    const pending = new Uint8Array(fn.blocks.length).fill(1);
+    let first = true;
     let changed: boolean;
     do {
         changed = false;
         for (let index = fn.blocks.length - 1; index >= 0; index--) {
+            if (!pending[index]) continue;
+            pending[index] = 0;
             const block = fn.blocks[index]!,
+                boundary = boundaries.get(block.id)!,
                 out = new Set<number>();
-            for (const target of [
-                ...successors(block.terminator),
-                ...(block.exceptionTarget === undefined
-                    ? []
-                    : [block.exceptionTarget]),
-            ]) {
-                const next = entries.get(target);
+            const targets = successors(block.terminator);
+            if (block.exceptionTarget !== undefined)
+                targets.push(block.exceptionTarget);
+            for (const target of targets) {
+                const next = boundaries.get(target);
                 if (!next) throw new Error(`Missing IR successor ${target}`);
-                for (const slot of next) out.add(slot);
+                if (first) predecessors.get(target)!.push(index);
+                for (const slot of next.liveIn) out.add(slot);
             }
             const live = work(out);
             readTerminator(block.terminator, live);
-            for (let i = block.operations.length - 1; i >= 0; i--) {
-                transfer(block.operations[i]!, live);
-                if (block.exceptionTarget !== undefined)
-                    for (const slot of entries.get(block.exceptionTarget)!)
-                        live.add(slot);
+            transferBlock(block, live);
+            boundary.liveOut = out;
+            if (!equal(live, boundary.liveIn)) {
+                boundary.liveIn = live;
+                for (const reader of predecessors.get(block.id)!) {
+                    pending[reader] = 1;
+                    if (reader >= index) changed = true;
+                }
             }
-            if (!equal(live, entries.get(block.id)!)) {
-                entries.set(block.id, live);
-                changed = true;
-            }
-            exits.set(block.id, out);
         }
+        first = false;
     } while (changed);
+    return { boundaries, work, transferBlock };
+}
 
+/** Data flow across block boundaries needs no per-operation snapshots. */
+export function analyzeBlockLiveness(
+    fn: FunctionIR,
+): ReadonlyMap<number, Pick<BlockLiveness, "liveIn" | "liveOut">> {
+    return solveLiveness(fn).boundaries;
+}
+
+/** Returned sets are separate snapshots, never aliases of the mutable work set. */
+export function analyzeLiveness(
+    fn: FunctionIR,
+): ReadonlyMap<number, BlockLiveness> {
+    const { boundaries, work, transferBlock } = solveLiveness(fn);
     const result = new Map<number, BlockLiveness>();
     for (const block of fn.blocks) {
-        const liveOut = exits.get(block.id)!,
+        const { liveIn, liveOut } = boundaries.get(block.id)!,
             live = work(liveOut);
         readTerminator(block.terminator, live);
         const beforeTerminator = new Set(live),
             before: Set<number>[] = [];
-        for (let i = block.operations.length - 1; i >= 0; i--) {
-            transfer(block.operations[i]!, live);
-            if (block.exceptionTarget !== undefined)
-                for (const slot of entries.get(block.exceptionTarget)!)
-                    live.add(slot);
-            before[i] = new Set(live);
-        }
+        transferBlock(block, live, before);
         result.set(block.id, {
-            liveIn: entries.get(block.id)!,
+            liveIn,
             liveOut,
             before,
             beforeTerminator,

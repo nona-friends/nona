@@ -141,7 +141,33 @@ console.log(out.join(), plain[0], plain[1]);
 `,
     ));
 
-test("the counted loop of a Float64Array reads its elements inline", () => {
+test("782: indexed stores preserve offsets and the index through conversion", () => {
+    const source = [
+        "function put(a,i,v) { a[+i] = v; }",
+        "for (const C of [Uint8Array, Int8Array, Int32Array, Uint32Array, Float32Array, Float64Array, Uint8ClampedArray]) {",
+        "  const all = new C(10); all.fill(17);",
+        "  const a = all.subarray(2, 8);",
+        "  for (const [i,v] of [[3,-7.75],[0,257.25],[5,NaN],[1,Infinity],[2,2**63],[4,-0],[-1,3],[6,4]]) put(a,i,v);",
+        "  console.log(C.name, all.join(), Object.is(a[4],-0));",
+        "}",
+    ].join("\n");
+    const result = compile(source, {
+        fileName: "/offset.js",
+        target: "linux-x64",
+        printAsm: true,
+    });
+    assert.ok(result.ok);
+    const body = result
+        .assembly!.split(/^js\.fn\.0:$/m)[1]!
+        .split(/^js\.fn\.0\.end:$/m)[0]!;
+    assert.match(body, /movsd qword \[r11\+rax\*8\], xmm0/);
+    assert.match(body, /mov \[r11\+rax\*4\], r10d/);
+    assert.match(body, /mov \[r11\+rax\*1\], r10b/);
+    assert.match(body, /call rt\.elementSet/);
+    for (const stress of [false, true]) expectOracle(source, stress);
+});
+
+test("782: the counted loop of a Float64Array reads its elements inline", () => {
     const result = compile(
         "function f(a){let s=0; for(let i=0;i<a.length;i++) s+=a[i]; return s}\nconsole.log(f(new Float64Array([1, 2])));\n",
         { fileName: "/app.js", target: "linux-x64", printAsm: true },
@@ -150,6 +176,6 @@ test("the counted loop of a Float64Array reads its elements inline", () => {
     const f = result
         .assembly!.split(/^js\.fn\.0:$/m)[1]!
         .split(/^js\.fn\.0\.end:$/m)[0]!;
-    assert.match(f, /movsd xmm0, \[r11\]/, "the inline Float64 load");
+    assert.match(f, /movsd xmm0, \[r11\+rax\*8\]/, "the inline Float64 load");
     assert.match(f, /call rt\.elementGet/, "the fallback");
 });

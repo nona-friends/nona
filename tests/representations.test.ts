@@ -188,11 +188,20 @@ test("unboxed slots record where their values escape", () => {
         loop.escapes.some((e) => e.kind === "call" && e.box),
         "the call argument is boxed",
     );
-    // A property read is not a Number: its slot is not eligible.
+    // The original loop still accepts arbitrary receivers.
     const t = fn(
         "function f(t,n){n=n|0;let s=0;for(let i=0;i<n;i++)s=s+t[i];return s}",
     );
-    const [tl] = loops(t);
+    const tl = loops(t).find(
+        (l) =>
+            !t.blocks.some(
+                (b) =>
+                    l.blocks.includes(b.id) &&
+                    b.operations.some(
+                        (o) => o.kind === "property" && o.unchecked,
+                    ),
+            ),
+    );
     assert.ok(tl);
     assert.ok(
         tl.escapes.some((e) => e.kind === "key" && !e.box),
@@ -247,22 +256,30 @@ test("720: nested matrix induction survives but property values have no Number p
     }
 });
 
-test("720: unchecked typed elements do not feed Number facts back into arithmetic", () => {
+test("782: guarded typed elements feed Number facts only in the clone", () => {
     const f = fn(flatTypedLoop);
     const ops = f.blocks.flatMap((b) => b.operations);
     assert.equal(
         ops.filter((o) => o.kind === "property" && o.unchecked).length,
         2,
     );
-    assert.ok(
-        ops.every(
-            (o) =>
-                o.kind !== "binary" ||
-                !["*", "+"].includes(o.operator) ||
-                !o.numeric,
-        ),
-    );
-    assert.ok(loops(f).every((l) => l.unboxed.length === 1));
+    assert.equal(loops(f).length, 2);
+    for (const loop of loops(f)) {
+        const body = f.blocks
+            .filter((b) => loop.blocks.includes(b.id))
+            .flatMap((b) => b.operations);
+        const fast = body.some((o) => o.kind === "property" && o.unchecked);
+        const arithmetic = body.filter(
+            (o) => o.kind === "binary" && ["*", "+"].includes(o.operator),
+        );
+        assert.equal(arithmetic.length, 2);
+        assert.ok(
+            arithmetic.every(
+                (o) => o.kind === "binary" && !!o.numeric === fast,
+            ),
+        );
+        assert.equal(loop.unboxed.length > 1, fast);
+    }
 });
 
 test("720: both constant-bound versions retain their int32 counter proof", () => {

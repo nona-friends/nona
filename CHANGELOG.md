@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+- Keep dynamic counters and affine indices in integer registers in eligible
+  guarded typed-array loops. Conditional stores can reuse a register after
+  its last input is read, avoiding a boxed temporary
+  ([#782](https://github.com/nona-friends/nona/issues/782)).
+
+- Check the element type of eligible local typed arrays once per scalar
+  loop entry. Repeated reads and writes then use the verified layout,
+  with per-access dispatch retained on a mismatch. On x64, eligible nearby
+  accesses to the same view can share its offset-adjusted address
+  ([#782](https://github.com/nona-friends/nona/issues/782)).
+
 - Verify that POSIX benchmark descendants with detached stdio stop within a
   bounded cleanup window after the execution deadline
   ([#850](https://github.com/nona-friends/nona/issues/850)).
@@ -29,6 +40,12 @@
   fallbacks from a pinned revision. Check the 400-ID independent verification
   threshold separately ([#819](https://github.com/nona-friends/nona/issues/819)).
 
+- Reuse checked bounds and affine inputs in typed-array loops. Test invariant
+  arithmetic operands once on entry and skip the test for values already
+  proven to be Numbers on every incoming path. Failed checks still enter
+  the original loop
+  ([#782](https://github.com/nona-friends/nona/issues/782)).
+
 - Append finite floating-point JSON values directly into UTF-16, UTF-8 and
   Latin-1 output storage, including segmented builders, without managed
   temporary number strings. Preserve integer fast paths and non-finite `null`
@@ -55,6 +72,38 @@
 - Keep GC profiling and timer storage tests under GC stress in the default
   Windows pull request shards
   ([#856](https://github.com/nona-friends/nona/issues/856)).
+
+- Vectorize independent typed array loops, stencil and butterfly tiles,
+  widening loads and ordered sums on AVX2-capable x64 systems
+  with checked scalar fallback. Keep ordered sums in a spare register
+  across packed chunks. Share range checks between ascending and descending
+  loops and skip division for unit steps. Share guarded layouts for pushed records
+  ([#782](https://github.com/nona-friends/nona/issues/782)).
+
+- Stream eligible numeric and record-building array maps into reductions,
+  check fixed views for heap rises and tiled loops, and pack eight-byte
+  ASCII comparison keys ([#782](https://github.com/nona-friends/nona/issues/782)).
+
+- Use scaled x64 addresses for typed loads and stores. Keep proven scalar
+  arithmetic in registers and select between pure numeric alternatives
+  without a branch. Preserve generic execution for failed guards
+  ([#782](https://github.com/nona-friends/nona/issues/782)).
+
+- Extend native typed array loop guards to descending and strided counters,
+  affine offsets and nested row accesses. Run conditional updates that read
+  earlier results from the same view in order. Keep AVX2 dispatch for
+  disjoint compound updates and selections and check distinct views for
+  overlap
+  ([#782](https://github.com/nona-friends/nona/issues/782)).
+
+- Compare [native Nona](bench/fast6/README.md) against Rust and C++ on 50
+  mixed workloads in hosted CI. Each median must meet the 1.5× limit against
+  both baselines. Retain the CLI executables, optimized IR and assembly,
+  require byte-identical diagnostic builds and trace each workload's
+  expected paths alongside an untimed probe checked against Node. Distinguish
+  register execution from boxed fallback. The separate experimental Fast 6
+  comparison matches numerical kernels before native loop versioning
+  ([#782](https://github.com/nona-friends/nona/issues/782)).
 
 - Preserve resizable buffer metadata, fixed and tracking view graphs, shared
   wrapper identity and transfer ordering in `structuredClone`. Respect getter-driven

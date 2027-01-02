@@ -21,7 +21,17 @@ export function emitArrayPipelines(b: RuntimeBuilder): void {
         a.load("rax", { base: "r8", disp: 16 });
         a.cmp("rax", 3);
         a.jcc("ne", fail);
+        const identities = a.unique("identities");
+        a.cmp("rdx", 4);
+        a.jcc("b", fail);
+        a.cmp("rdx", 5);
+        a.jcc("a", fail);
         for (const offset of [32, 48, 64]) {
+            if (offset === 64) {
+                // map/reduce has no intermediate predicate.
+                a.cmp("rdx", 4);
+                a.jcc("e", identities);
+            }
             a.load("rax", { base: "r8", disp: offset });
             a.cmp("rax", 2);
             a.jcc("ne", fail);
@@ -29,6 +39,7 @@ export function emitArrayPipelines(b: RuntimeBuilder): void {
             a.cmp("rax", 1);
             a.jcc("ne", fail);
         }
+        a.label(identities);
         a.load("rax", { base: "r8" });
         a.cmp("rax", 5);
         a.jcc("ne", fail);

@@ -1,0 +1,109 @@
+name: Fast 6 comparison
+on:
+    pull_request:
+        branches: [main]
+        paths-ignore: ["**/*.md"]
+    push:
+        branches: [main]
+    workflow_dispatch:
+permissions:
+    contents: read
+concurrency:
+    group: fast6-${{ github.event.pull_request.number || github.run_id }}
+    cancel-in-progress: true
+jobs:
+    mixed-50:
+        name: Native Nona vs Rust and C++ (50 algorithms, 1.5x)
+        runs-on: ubuntu-24.04
+        timeout-minutes: 145
+        defaults:
+            run:
+                shell: bash
+        env:
+            RUSTUP_TOOLCHAIN: "1.85.1"
+            PYTHONDONTWRITEBYTECODE: "1"
+        steps:
+            - uses: actions/checkout@v4
+              with:
+                  persist-credentials: false
+            - uses: actions/setup-node@v4
+              with:
+                  node-version: "26.9.0"
+                  cache: npm
+            - name: Record host and build the checkout
+              id: build
+              timeout-minutes: 10
+              run: |
+                  mkdir -p work/fast6
+                  exec > >(tee work/fast6/setup.txt) 2>&1
+                  git rev-parse HEAD | tee work/fast6/commit.txt
+                  test "$(cat work/fast6/commit.txt)" = "$GITHUB_SHA"
+                  test ! -e dist
+                  lscpu | tee work/fast6/cpu.txt
+                  grep -qw avx2 /proc/cpuinfo
+                  if ! command -v gdb >/dev/null || ! command -v qemu-x86_64 >/dev/null; then
+                      sudo apt-get update
+                      sudo apt-get install -y --no-install-recommends gdb qemu-user
+                  fi
+                  gdb --version
+                  qemu-x86_64 --version
+                  rustup toolchain install 1.85.1 --profile minimal
+                  rustc -Vv
+                  g++-13 --version
+                  npm ci
+                  npm run build
+                  git diff --exit-code HEAD -- src scripts package.json package-lock.json bench/fast6
+            - name: Verify the gate and experimental compiler guards
+              working-directory: bench/fast6
+              timeout-minutes: 10
+              run: |
+                  python3 -m unittest -v test_gate 2>&1 | tee ../../work/fast6/tests.txt
+                  python3 check6.py 2>&1 | tee ../../work/fast6/research-checks.txt
+            - name: Check production IR, guards and GC-stressed execution
+              if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+              timeout-minutes: 20
+              run: |
+                  node --test --test-concurrency=1 --test-name-pattern='^782:' \
+                      dist/tests/{typed-array-bce,typed-array-inline,scaled-index,guarded-scalars,mixed-kernels,register-loops}.test.js \
+                      2>&1 | tee work/fast6/production-checks.txt
+            - name: Compare all 50 algorithms with native Nona
+              if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+              run: |
+                  timeout -k 30s -s INT 90m python3 bench/fast6/compare.py 2>&1 | tee work/fast6/comparison.txt
+            - name: Exercise the same native probe without AVX2
+              if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+              timeout-minutes: 2
+              run: |
+                  test -x work/fast6/probe
+                  sha256sum work/fast6/probe > work/fast6/probe-no-avx2-sha256.txt
+                  node bench/fast6/probe.js > work/fast6/probe-node.txt
+                  test -s work/fast6/probe-node.txt
+                  qemu-x86_64 -cpu max,-avx2 work/fast6/probe "$PWD/bench/fast6/probe.js" > work/fast6/probe-no-avx2.txt
+                  cmp work/fast6/probe-node.txt work/fast6/probe-no-avx2.txt
+            - name: Publish the table and require a complete native report
+              if: always()
+              working-directory: bench/fast6
+              run: |
+                  if [[ ! -f ../../work/fast6/summary.md ]]; then
+                      python3 -c 'import compare; compare.initialize(compare.OUT)'
+                  fi
+                  cat ../../work/fast6/summary.md >> "$GITHUB_STEP_SUMMARY"
+                  python3 -c 'import compare, os; compare.verify_report(compare.OUT, os.environ["GITHUB_SHA"])'
+            - uses: actions/upload-artifact@v4
+              if: always()
+              with:
+                  name: fast6-native-${{ github.sha }}-${{ github.run_attempt }}
+                  path: |
+                      work/fast6/*.json
+                      work/fast6/*.txt
+                      work/fast6/*.md
+                      work/fast6/*.asm
+                      work/fast6/*-js
+                      work/fast6/probe
+                      bench/fast6/*/suite.*
+                      bench/fast6/probe.js
+                      bench/fast6/evidence.mjs
+                      bench/fast6/compare.py
+                      bench/fast6/test_gate.py
+                  if-no-files-found: error
+                  retention-days: 30

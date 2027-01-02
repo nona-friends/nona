@@ -24,6 +24,8 @@ import { streamProbes } from "./stream-probes.js";
 import {
     constantBoundProbe,
     constantBoundProbeOutput,
+    packedProbe,
+    packedProbeOutput,
 } from "../helpers/numeric-loop-fixtures.js";
 import { processNetworkProbe } from "./process-network-probe.js";
 import {
@@ -42,6 +44,11 @@ import { withNativeTarget } from "../../src/backend/machine/context.js";
 export const loaderProbeOutput = "hello\n";
 /** Small language/runtime probes with hand-derived observable results. */
 export const runtimeProbeSources = [
+    {
+        name: "packed-loops-782",
+        source: packedProbe,
+        expected: packedProbeOutput,
+    },
     {
         name: "numeric-loops-720",
         source: constantBoundProbe,
