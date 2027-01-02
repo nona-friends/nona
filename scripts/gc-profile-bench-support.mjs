@@ -503,8 +503,9 @@ export function markdown(report) {
     );
 }
 
-// Separate process groups on POSIX ensure a deadline also stops GNU time and
-// the soak driver's server. Every child is reaped before this promise returns.
+// On POSIX, use a separate process group so timeout signals reach GNU time and
+// the soak driver's server. Wait for the direct child's close and signal
+// remaining group members without waiting for their exit.
 export async function runBounded(
     command,
     args,
