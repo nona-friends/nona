@@ -1,3 +1,4 @@
+// Copyright 2009 The Go Authors. All rights reserved.
 // Copyright 2024 The Go Authors. All rights reserved.
 // Two-prime checks and generation adapted from Go crypto/internal/fips140/rsa,
 // rsa.go and keygen.go. See THIRD_PARTY_NOTICES.md for license and scope.
@@ -7,9 +8,11 @@ import {
     fillKeyBytes,
     keyBufferFrom,
     keyInteger as integer,
+    setKeyBytes,
 } from "nona:internal/crypto-key-bytes";
 import {
     bytesBitLength,
+    fillLimbs,
     limbsCompare,
     limbsIsZero,
     MontgomeryField,
@@ -171,8 +174,85 @@ function inverse(value, modulus) {
         x = y;
         y = next;
     }
-    if (a !== 1n) throw new Error("Invalid RSA key parameters");
+    if (a !== 1n) return null;
     return x < 0n ? x + modulus : x;
+}
+
+// Go crypto/rsa decrypt and decryptAndCheck (two-prime case). Never cache
+// blinders or fields on the key. BigInt values themselves cannot be erased.
+function modPow(base, exponent, modulus) {
+    const field = new MontgomeryField(modulus);
+    const bytes = magnitude(base);
+    let limbs, power, result;
+    try {
+        limbs = field.fromBytes(bytes);
+        field.mul(limbs, field.r2, limbs);
+        power = field.pow(limbs, exponent);
+        field.mul(power, field.unit, power);
+        result = field.toBytes(power);
+        return integer(result);
+    } finally {
+        fillKeyBytes(bytes, 0);
+        if (result) fillKeyBytes(result, 0);
+        if (limbs) fillLimbs(limbs, 0);
+        if (power) fillLimbs(power, 0);
+        fillLimbs(field.m, 0);
+        fillLimbs(field.t, 0);
+        fillLimbs(field.r2, 0);
+        fillLimbs(field.one, 0);
+    }
+}
+
+function blindedPower(message, prime, factor, exponent, randomBytes) {
+    // Randomize each CRT exponent as well as the message. The shared
+    // Montgomery exponentiation branches on the bits of its exponent.
+    const mask = randomBytes(32);
+    let power;
+    try {
+        power = magnitude(integer(exponent) + integer(mask) * (factor - 1n));
+        return modPow(message % factor, power, prime);
+    } finally {
+        fillKeyBytes(mask, 0);
+        if (power) fillKeyBytes(power, 0);
+    }
+}
+
+export function rsaPrivate(pub, priv, encoded, randomBytes) {
+    const n = integer(pub.n);
+    const message = integer(encoded);
+    const excess = pub.n.length * 8 - pub.details.modulusLength;
+    for (let attempt = 0; attempt < 128; attempt++) {
+        const sample = randomBytes(pub.n.length);
+        let r;
+        try {
+            sample[0] &= 255 >> excess;
+            r = integer(sample);
+        } finally {
+            fillKeyBytes(sample, 0);
+        }
+        if (r <= 1n || r >= n) continue;
+        const unblind = inverse(r, n);
+        if (unblind === null) continue;
+        const blinded = (message * modPow(r, pub.e, pub.n)) % n;
+        const p = integer(priv.p),
+            q = integer(priv.q);
+        const a = blindedPower(blinded, priv.p, p, priv.dp, randomBytes);
+        const b = blindedPower(blinded, priv.q, q, priv.dq, randomBytes);
+        let h = ((a - b) * integer(priv.qi)) % p;
+        if (h < 0n) h += p;
+        const s = ((b + q * h) * unblind) % n;
+        if (modPow(s, pub.e, pub.n) !== message)
+            throw new Error("RSA signature check failed");
+        const bytes = magnitude(s);
+        try {
+            const out = new Uint8Array(pub.n.length);
+            setKeyBytes(out, bytes, out.length - bytes.length);
+            return out;
+        } finally {
+            fillKeyBytes(bytes, 0);
+        }
+    }
+    throw new Error("Cannot sample RSA blinding factor");
 }
 function magnitude(value) {
     const hex = bigIntString(value, 16);
@@ -229,6 +309,9 @@ export function generateRsa(bits, exponent, randomBytes) {
         b = q - 1n;
     const lambda = (a / gcd(a, b)) * b;
     const d = inverse(e, lambda);
+    const qi = inverse(q, p);
+    if (d === null || qi === null)
+        throw new Error("Invalid RSA key parameters");
     return {
         n: magnitude(p * q),
         e: magnitude(e),
@@ -238,7 +321,7 @@ export function generateRsa(bits, exponent, randomBytes) {
             q: magnitude(q),
             dp: magnitude(d % a),
             dq: magnitude(d % b),
-            qi: magnitude(inverse(q, p)),
+            qi: magnitude(qi),
         },
     };
 }

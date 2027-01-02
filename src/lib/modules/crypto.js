@@ -1,10 +1,11 @@
 // node:crypto, the part npm packages use most (issue #249): OS random bytes,
 // random UUIDs and integers, the MD5/SHA-1/SHA-256/SHA-512 hashes and HMAC,
-// timingSafeEqual, HKDF, KeyObject (#864) and X.509 inspection (#668).
-// PBKDF2 and AES-CBC are private to PKCS#8. General cipher APIs,
-// signatures and subtle are not provided. The module that
+// timingSafeEqual, HKDF, KeyObject (#864), RSA, ECDSA and Ed25519 signatures (#866) and X.509
+// inspection (#668). PBKDF2 and AES-CBC are private to PKCS#8.
+// General cipher APIs and subtle are not provided. The module that
 // includes this text defines randomBytes(size) using OS entropy.
 import { isAnyArrayBuffer } from "node:util/types";
+import { Writable } from "node:stream";
 import { installKeyChecks } from "nona:internal/key-object";
 import {
     importJwk,
@@ -19,6 +20,15 @@ import {
 } from "nona:internal/crypto-key-material";
 import { decodeKeyDer, encodeKeyDer } from "nona:internal/crypto-key-der";
 import { decodeKeyPem, encodeKeyPem } from "nona:internal/crypto-key-pem";
+import { rsaPrivate } from "nona:internal/crypto-key-rsa";
+import { signEd25519, verifyEd25519 } from "nona:internal/crypto-key-curves";
+import { signEcdsa, verifyEcdsa } from "nona:internal/crypto-ecdsa";
+import {
+    encodePkcs1,
+    encodePss,
+    verifyPkcs1,
+    verifyPss,
+} from "nona:internal/crypto-rsa";
 import {
     keyCipher,
     encryptedKeyParameters,
@@ -136,13 +146,21 @@ const md5Table = [];
 for (let i = 0; i < 64; i++)
     md5Table.push(Math.floor(Math.abs(Math.sin(i + 1)) * 0x100000000) >>> 0);
 function md5(input) {
-    const data = pad(input, true, 64),
-        view = new DataView(data.buffer);
+    const data = pad(input, true, 64);
+    const m = new Array(16);
+    try {
+        return md5Blocks(data, m);
+    } finally {
+        fillBytes(data, 0);
+        fillArray(m, 0);
+    }
+}
+function md5Blocks(data, m) {
+    const view = new DataView(data.buffer);
     let a0 = 0x67452301,
         b0 = 0xefcdab89,
         c0 = 0x98badcfe,
         d0 = 0x10325476;
-    const m = new Array(16);
     for (let offset = 0; offset < data.length; offset += 64) {
         for (let i = 0; i < 16; i++)
             m[i] = getUint32(view, offset + i * 4, true);
@@ -192,25 +210,30 @@ function shaOutput(words, length) {
     return out;
 }
 function sha1(input) {
-    const data = pad(input, false, 64),
-        view = new DataView(data.buffer);
-    let h0 = 0x67452301,
-        h1 = 0xefcdab89,
-        h2 = 0x98badcfe,
-        h3 = 0x10325476,
-        h4 = 0xc3d2e1f0;
+    const data = pad(input, false, 64);
+    const h = [0x67452301, 0xefcdab89, 0x98badcfe, 0x10325476, 0xc3d2e1f0];
     const w = new Int32Array(80);
+    try {
+        return sha1Blocks(data, h, w);
+    } finally {
+        fillBytes(data, 0);
+        fillWords(w, 0);
+        fillArray(h, 0);
+    }
+}
+function sha1Blocks(data, h, w) {
+    const view = new DataView(data.buffer);
     for (let offset = 0; offset < data.length; offset += 64) {
         for (let i = 0; i < 16; i++) w[i] = getInt32(view, offset + i * 4);
         for (let i = 16; i < 80; i++) {
             const x = w[i - 3] ^ w[i - 8] ^ w[i - 14] ^ w[i - 16];
             w[i] = (x << 1) | (x >>> 31);
         }
-        let a = h0,
-            b = h1,
-            c = h2,
-            d = h3,
-            e = h4;
+        let a = h[0],
+            b = h[1],
+            c = h[2],
+            d = h[3],
+            e = h[4];
         for (let i = 0; i < 80; i++) {
             const f =
                 i < 20
@@ -235,13 +258,13 @@ function sha1(input) {
             b = a;
             a = t;
         }
-        h0 = (h0 + a) | 0;
-        h1 = (h1 + b) | 0;
-        h2 = (h2 + c) | 0;
-        h3 = (h3 + d) | 0;
-        h4 = (h4 + e) | 0;
+        h[0] = (h[0] + a) | 0;
+        h[1] = (h[1] + b) | 0;
+        h[2] = (h[2] + c) | 0;
+        h[3] = (h[3] + d) | 0;
+        h[4] = (h[4] + e) | 0;
     }
-    return shaOutput([h0, h1, h2, h3, h4], 20);
+    return shaOutput(h, 20);
 }
 const sha256K = [
     0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1,
@@ -522,6 +545,7 @@ const aliases = {
     "rsa-sha256": "sha256",
     "sha-256": "sha256",
     "sha-384": "sha384",
+    "rsa-sha384": "sha384",
     "rsa-sha512": "sha512",
     "sha-512": "sha512",
 };
@@ -864,7 +888,14 @@ function keyDataError(encrypted) {
     error.code = encrypted ? "ERR_OSSL_BAD_DECRYPT" : "ERR_NONA_DER";
     throw error;
 }
-function readKeyContainer(key, format, type, encoding, requirePrivate) {
+function readKeyContainer(
+    key,
+    format,
+    type,
+    encoding,
+    requirePrivate,
+    forSignature,
+) {
     let bytes, container;
     try {
         bytes =
@@ -893,12 +924,14 @@ function readKeyContainer(key, format, type, encoding, requirePrivate) {
         return { ...container, params };
     } catch {
         if (container) fillBytes(container.der, 0);
+        if (forSignature && format === "pem")
+            signatureError("ERR_OSSL_UNSUPPORTED", "Unsupported key data");
         keyDataError(false);
     } finally {
         if (format === "pem" && bytes) fillBytes(bytes, 0);
     }
 }
-function importEncodedKey(key, options, requirePrivate) {
+function importEncodedKey(key, options, requirePrivate, forSignature) {
     const { format = "pem", type, encoding } = options;
     if (format !== "pem" && format !== "der")
         keyError("ERR_INVALID_ARG_VALUE", "Unsupported key import format");
@@ -927,6 +960,7 @@ function importEncodedKey(key, options, requirePrivate) {
         type,
         encoding,
         requirePrivate,
+        forSignature,
     );
     const { der, params } = container;
     let password;
@@ -994,6 +1028,9 @@ function asymmetricInput(options, requirePrivate) {
             );
         return record;
     }
+    return importJwkInput(key, options, requirePrivate);
+}
+function importJwkInput(key, options, requirePrivate) {
     if (
         key === null ||
         typeof key !== "object" ||
@@ -1026,8 +1063,10 @@ export function createPublicKey(options) {
 
 function keyRandomBytes(size) {
     const bytes = nativeRandomBytes(size);
-    if (!(bytes instanceof Uint8Array) || bytes.length !== size)
+    if (!(bytes instanceof Uint8Array) || bytes.length !== size) {
+        if (bytes instanceof Uint8Array) fillBytes(bytes, 0);
         throw new Error("Cannot obtain OS entropy");
+    }
     return bytes;
 }
 function uint32Option(value, name) {
@@ -1227,6 +1266,511 @@ export function generateKey(type, options, callback) {
     });
 }
 
+// Keep signature options separate from the strict option sets accepted by
+// createPrivateKey and createPublicKey.
+function signatureError(code, message) {
+    const error = new Error(message);
+    error.code = code;
+    throw error;
+}
+
+const hasOwn = Object.hasOwn;
+const signatureAliases = {
+    "ssl3-md5": "md5",
+    "ssl3-sha1": "sha1",
+    "rsa-sha1-2": "sha1",
+    "rsa-sha-1": "sha1",
+    "sha2-256": "sha256",
+    "sha2-384": "sha384",
+    "sha2-512": "sha512",
+    "rsa-sha2-256": "sha256",
+    "rsa-sha2-384": "sha384",
+    "rsa-sha2-512": "sha512",
+    md5withrsaencryption: "md5",
+    sha1withrsaencryption: "sha1",
+    sha256withrsaencryption: "sha256",
+    sha384withrsaencryption: "sha384",
+    sha512withrsaencryption: "sha512",
+};
+function signatureDigest(algorithm) {
+    if (algorithm === null || algorithm === undefined) return "sha256";
+    const key = algorithm.toLowerCase();
+    if (hasOwn(aliases, key)) return aliases[key];
+    if (hasOwn(signatureAliases, key)) return signatureAliases[key];
+    if (hasOwn(algorithms, key)) return key;
+    keyError("ERR_CRYPTO_INVALID_DIGEST", "Invalid digest");
+}
+function signatureInteger(value, name) {
+    if (
+        value !== undefined &&
+        (typeof value !== "number" || (value | 0) !== value)
+    )
+        keyError("ERR_INVALID_ARG_VALUE", "Invalid " + name);
+    return value;
+}
+function signatureOptions(key, streaming) {
+    const padding = signatureInteger(key.padding, "padding");
+    const saltLength = signatureInteger(key.saltLength, "saltLength");
+    const { dsaEncoding = "der" } = key;
+    if (dsaEncoding !== "der" && dsaEncoding !== "ieee-p1363")
+        keyError("ERR_INVALID_ARG_VALUE", "Invalid dsaEncoding");
+    // Only the one-shot API accepts a context.
+    const context = streaming ? undefined : key.context;
+    let contextBytes;
+    if (context !== undefined) {
+        if (!isView(context))
+            keyError("ERR_INVALID_ARG_TYPE", "Expected a context byte view");
+        contextBytes = toBytes(context, undefined, "context");
+    }
+    return {
+        padding,
+        saltLength,
+        dsaEncoding,
+        context: contextBytes,
+        streaming,
+    };
+}
+
+function signatureData(algorithm, data, callback, signing) {
+    if (algorithm != null && typeof algorithm !== "string")
+        keyError("ERR_INVALID_ARG_TYPE", "Expected a digest name");
+    if (callback !== undefined && typeof callback !== "function")
+        keyError("ERR_INVALID_ARG_TYPE", "Expected a callback function");
+    return {
+        algorithm,
+        bytes: toBytes(data, undefined, "data"),
+        ownsBytes: typeof data === "string",
+        callback,
+        signing,
+        streaming: false,
+    };
+}
+
+// Resolve the key once, without consulting a user-visible type or export.
+function signatureKey(input, signing) {
+    if (input === undefined) keyError("ERR_INVALID_ARG_TYPE", "Expected a key");
+    const direct = lookupKey(input);
+    const raw = !direct && isEncodedKey(input);
+    const key = direct || raw ? input : input.key;
+    const record = direct ?? lookupKey(key);
+    if (
+        record &&
+        (record.type === "secret" || (signing && record.type !== "private"))
+    )
+        keyError(
+            "ERR_CRYPTO_INVALID_KEY_OBJECT_TYPE",
+            "Invalid key type for signature",
+        );
+    return { key, record, params: raw ? {} : input };
+}
+
+function prepareSignature(job, state, input, signature, sigEncoding) {
+    const { algorithm, signing, streaming } = state;
+    if (signing && !input)
+        signatureError(
+            "ERR_CRYPTO_SIGN_KEY_REQUIRED",
+            "No key provided to sign",
+        );
+    // Stream methods prepare the key before reading options. The one-shot
+    // methods validate the options and signature first.
+    const prepared = streaming ? signatureKey(input, signing) : undefined;
+    const options = signatureOptions(input, streaming);
+    job.options = options;
+    if (!signing) {
+        job.sig = toBytes(
+            signature,
+            sigEncoding === "buffer" ? undefined : sigEncoding,
+            "signature",
+        );
+        job.ownsSig = typeof signature === "string";
+    }
+    const {
+        key,
+        record: existing,
+        params,
+    } = prepared ?? signatureKey(input, signing);
+    const record =
+        existing ??
+        (isEncodedKey(key)
+            ? importEncodedKey(key, params, signing, true)
+            : importJwkInput(key, params, signing));
+    // Only imported records transfer ownership. Verification never needs to
+    // keep private components alive, even if given a private JWK or KeyObject.
+    const pub = record.publicKey;
+    if (!existing && hasOwn(record, "privateKey") && record.privateKey) {
+        if (signing) job.privateKey = record.privateKey;
+        else clearPrivateKey(record.privateKey);
+    }
+    job.record = signing ? record : { publicKey: pub };
+    // An unknown digest is an argument error. A recognized digest used
+    // with Ed25519 is instead a provider error, delivered on execution.
+    if (algorithm != null || pub.algorithm !== "ed25519")
+        job.name = streaming ? algorithm : signatureDigest(algorithm);
+    // Node checks the context type with the options, but its size only
+    // after validating the signature, key and digest, before queueing.
+    if (options.context?.length > 255) {
+        const error = new RangeError(
+            "context string must be at most 255 bytes",
+        );
+        error.code = "ERR_OUT_OF_RANGE";
+        throw error;
+    }
+    if (streaming) {
+        if (pub.algorithm === "ed25519")
+            signatureError(
+                "ERR_CRYPTO_UNSUPPORTED_OPERATION",
+                "Unsupported crypto operation",
+            );
+        if (
+            !signing &&
+            pub.algorithm === "ec" &&
+            options.dsaEncoding === "ieee-p1363" &&
+            job.sig.length !== 2 * pub.x.length
+        )
+            signatureError(
+                "ERR_CRYPTO_OPERATION_FAILED",
+                "Malformed signature",
+            );
+        // Argument failures leave the stream usable. Once taken, the chunks
+        // are consumed even when the provider fails.
+        const chunks = signatureChunks(state);
+        state.chunks = null;
+        try {
+            job.bytes = concat(chunks);
+            job.ownsBytes = true;
+        } finally {
+            for (let i = 0; i < chunks.length; i++) fillBytes(chunks[i], 0);
+        }
+    } else if (state.callback) {
+        // Snapshot after option getters and key import, before returning.
+        // Strings were already encoded into independent byte arrays.
+        if (!job.ownsBytes) {
+            job.bytes = new Uint8Array(job.bytes);
+            job.ownsBytes = true;
+        }
+        if (!signing && !job.ownsSig) {
+            job.sig = new Uint8Array(job.sig);
+            job.ownsSig = true;
+        }
+        if (options.context) {
+            options.context = new Uint8Array(options.context);
+            job.ownsContext = true;
+        }
+    }
+}
+
+function clearSignatureJob(job) {
+    if (job.privateKey) clearPrivateKey(job.privateKey);
+    if (job.ownsBytes) fillBytes(job.bytes, 0);
+    if (job.ownsSig) fillBytes(job.sig, 0);
+    if (job.ownsContext) fillBytes(job.options.context, 0);
+}
+
+function executeSignature(job) {
+    const { record, name, operation, options, bytes, sig } = job;
+    const pub = record.publicKey;
+    let digest;
+    try {
+        if (pub.algorithm === "ed25519") {
+            if (name !== undefined)
+                signatureError("ERR_OSSL_INVALID_DIGEST", "Invalid digest");
+            const sha512 = algorithms.sha512.hash;
+            return job.signing
+                ? signEd25519(
+                      pub,
+                      record.privateKey,
+                      bytes,
+                      options.context,
+                      sha512,
+                  )
+                : verifyEd25519(pub, bytes, sig, options.context, sha512);
+        }
+        if (pub.algorithm !== "rsa" && pub.algorithm !== "ec")
+            signatureError(
+                "ERR_NONA_UNSUPPORTED",
+                "Unsupported signature key type",
+            );
+        if (options.context?.length)
+            signatureError(
+                "ERR_CRYPTO_OPERATION_FAILED",
+                "Context parameter is unsupported",
+            );
+        const hash = algorithms[name].hash;
+        digest = hash(bytes);
+        return operation(record, name, hash, digest, options, sig);
+    } finally {
+        if (digest) fillBytes(digest, 0);
+        clearSignatureJob(job);
+    }
+}
+
+function queueSignature(job, callback) {
+    setImmediate(() => {
+        // A completed immediate can remain reachable. Take the job and its
+        // callback out of the closure before invoking either one.
+        if (!job) return;
+        const pending = job;
+        const done = callback;
+        job = callback = undefined;
+        let result;
+        try {
+            result = executeSignature(pending);
+        } catch (error) {
+            done(error);
+            return;
+        }
+        done(null, result);
+    });
+}
+
+function signatureOperation(state, input, operation, signature, sigEncoding) {
+    const job = Object.create(null);
+    job.operation = operation;
+    job.signing = state.signing;
+    if (!state.streaming) {
+        job.bytes = state.bytes;
+        job.ownsBytes = state.ownsBytes;
+    }
+    try {
+        prepareSignature(job, state, input, signature, sigEncoding);
+        if (!state.streaming && state.callback) {
+            queueSignature(job, state.callback);
+            return;
+        }
+    } catch (error) {
+        clearSignatureJob(job);
+        throw error;
+    }
+    return executeSignature(job);
+}
+
+// null selects PKCS#1 v1.5. For PSS, undefined requests automatic salt
+// detection and a number specifies the exact salt length in bytes. A false
+// result indicates a padding setup failure during streaming verification.
+function rsaPadding({ padding, saltLength, streaming }, bits, hLen, signing) {
+    if (
+        padding === undefined ||
+        (!streaming && padding < 0) ||
+        padding === constants.RSA_PKCS1_PADDING
+    )
+        return null;
+    if (padding !== constants.RSA_PKCS1_PSS_PADDING) {
+        // Verify.verify returns false for provider padding setup failures.
+        if (streaming && !signing) return false;
+        if (streaming && padding === constants.RSA_X931_PADDING)
+            signatureError(
+                "ERR_OSSL_INVALID_X931_DIGEST",
+                "Invalid X9.31 digest",
+            );
+        signatureError(
+            padding === constants.RSA_NO_PADDING
+                ? "ERR_OSSL_INVALID_PADDING_MODE"
+                : "ERR_OSSL_ILLEGAL_OR_UNSUPPORTED_PADDING_MODE",
+            "Unsupported RSA signature padding",
+        );
+    }
+    const max = Math.ceil((bits - 1) / 8) - hLen - 2;
+    if (
+        saltLength === undefined ||
+        saltLength === constants.RSA_PSS_SALTLEN_AUTO
+    )
+        return signing ? max : undefined;
+    if (saltLength === constants.RSA_PSS_SALTLEN_DIGEST) return hLen;
+    // OpenSSL also accepts MAX and AUTO_DIGEST_MAX as signed integers.
+    if (saltLength === -3) return max;
+    if (saltLength === -4) return signing ? Math.min(max, hLen) : undefined;
+    if (saltLength < 0) {
+        if (streaming && !signing) return false;
+        signatureError(
+            "ERR_OSSL_INVALID_SALT_LENGTH",
+            "Invalid RSA salt length",
+        );
+    }
+    return saltLength;
+}
+
+function signDigest(record, name, hash, digest, options) {
+    const pub = record.publicKey;
+    if (pub.algorithm === "ec")
+        return signEcdsa(
+            pub,
+            record.privateKey,
+            digest,
+            options.dsaEncoding,
+            keyRandomBytes,
+        );
+    const pss = rsaPadding(
+        options,
+        pub.details.modulusLength,
+        digest.length,
+        true,
+    );
+    const encoded =
+        pss === null
+            ? encodePkcs1(pub.n.length, name, digest)
+            : encodePss(
+                  pub.details.modulusLength,
+                  hash,
+                  digest,
+                  pss,
+                  keyRandomBytes,
+              );
+    if (!encoded)
+        signatureError(
+            pss === null
+                ? "ERR_OSSL_RSA_DIGEST_TOO_BIG_FOR_RSA_KEY"
+                : "ERR_OSSL_RSA_DATA_TOO_LARGE_FOR_KEY_SIZE",
+            "RSA key too small for signature",
+        );
+    try {
+        const signature = rsaPrivate(
+            pub,
+            record.privateKey,
+            encoded,
+            keyRandomBytes,
+        );
+        return bufferFrom(
+            signature.buffer,
+            signature.byteOffset,
+            signature.byteLength,
+        );
+    } finally {
+        fillBytes(encoded, 0);
+    }
+}
+function verifyDigest(record, name, hash, digest, options, signature) {
+    const pub = record.publicKey;
+    if (pub.algorithm === "ec")
+        return verifyEcdsa(pub, digest, signature, options.dsaEncoding);
+    const pss = rsaPadding(
+        options,
+        pub.details.modulusLength,
+        digest.length,
+        false,
+    );
+    if (pss === false) return false;
+    return pss === null
+        ? verifyPkcs1(pub, name, digest, signature)
+        : verifyPss(pub, hash, digest, signature, pss);
+}
+export function sign(algorithm, data, key, callback) {
+    return signatureOperation(
+        signatureData(algorithm, data, callback, true),
+        key,
+        signDigest,
+    );
+}
+export function verify(algorithm, data, key, signature, callback) {
+    return signatureOperation(
+        signatureData(algorithm, data, callback, false),
+        key,
+        verifyDigest,
+        signature,
+    );
+}
+
+// Writable completion (including autoDestroy) is independent of digest
+// finalization. Keep the snapshots reachable only through their owner.
+const signatureStates = new WeakMap();
+const lookupSignature = signatureStates.get.bind(signatureStates);
+const setSignature = signatureStates.set.bind(signatureStates);
+const appendChunk = Function.prototype.call.bind(Array.prototype.push);
+const isEncoding = Buffer.isEncoding;
+function signatureState(stream, signing) {
+    const state = lookupSignature(stream);
+    if (!state || (signing !== undefined && state.signing !== signing))
+        keyError("ERR_INVALID_THIS", "Expected a signature stream");
+    return state;
+}
+function signatureChunks(state) {
+    if (state.chunks === null)
+        signatureError("ERR_CRYPTO_INVALID_STATE", "Not initialised");
+    return state.chunks;
+}
+
+function initSignatureStream(stream, algorithm, options, signing) {
+    if (typeof algorithm !== "string")
+        keyError("ERR_INVALID_ARG_TYPE", "Expected a digest name");
+    const name = signatureDigest(algorithm);
+    const encoding = options?.defaultEncoding;
+    if (encoding != null && !isEncoding(encoding))
+        keyError("ERR_UNKNOWN_ENCODING", "Unknown encoding: " + encoding);
+    setSignature(stream, {
+        algorithm: name,
+        signing,
+        streaming: true,
+        chunks: [],
+    });
+    Writable.call(stream, options);
+}
+function update(data, encoding) {
+    if (typeof data === "string") {
+        if (!isEncoding(encoding)) encoding = undefined;
+        else if (encoding.toLowerCase() === "hex" && data.length % 2)
+            keyError("ERR_INVALID_ARG_VALUE", "Invalid hex string length");
+    } else if (!isView(data)) {
+        keyError("ERR_INVALID_ARG_TYPE", "Expected a string or byte view");
+    }
+    const chunks = signatureChunks(signatureState(this));
+    const bytes = toBytes(data, encoding, "data");
+    if (bytes.length)
+        appendChunk(
+            chunks,
+            typeof data === "string" ? bytes : new Uint8Array(bytes),
+        );
+    return this;
+}
+function _write(chunk, encoding, callback) {
+    this.update(chunk, encoding);
+    callback();
+}
+// These two private initializers only modify their own constructor and
+// prototype. The built-in pruner keeps each with its corresponding export.
+function installSignaturePrototype(ctor, method, finish) {
+    Object.setPrototypeOf(ctor, Writable);
+    Object.setPrototypeOf(ctor.prototype, Writable.prototype);
+    ctor.prototype.update = update;
+    ctor.prototype._write = _write;
+    ctor.prototype[method] = finish;
+}
+export function Sign(algorithm, options) {
+    if (!(this instanceof Sign)) return new Sign(algorithm, options);
+    initSignatureStream(this, algorithm, options, true);
+}
+installSignaturePrototype(Sign, "sign", function sign(key, encoding) {
+    const signature = signatureOperation(
+        signatureState(this, true),
+        key,
+        signDigest,
+    );
+    return encoding && encoding !== "buffer"
+        ? signature.toString(encoding)
+        : signature;
+});
+export function Verify(algorithm, options) {
+    if (!(this instanceof Verify)) return new Verify(algorithm, options);
+    initSignatureStream(this, algorithm, options, false);
+}
+installSignaturePrototype(
+    Verify,
+    "verify",
+    function verify(key, signature, encoding) {
+        return signatureOperation(
+            signatureState(this, false),
+            key,
+            verifyDigest,
+            signature,
+            encoding,
+        );
+    },
+);
+export function createSign(algorithm, options) {
+    return new Sign(algorithm, options);
+}
+export function createVerify(algorithm, options) {
+    return new Verify(algorithm, options);
+}
+
 function hashFinalized() {
     const error = new Error("Digest already called");
     error.code = "ERR_CRYPTO_HASH_FINALIZED";
@@ -1367,6 +1911,7 @@ export function getHashes() {
         "rsa-md5",
         "rsa-sha1",
         "rsa-sha256",
+        "rsa-sha384",
         "rsa-sha512",
         "sha1",
         "sha256",
@@ -1763,13 +2308,29 @@ export class X509Certificate {
 }
 
 export const webcrypto = { getRandomValues, randomUUID };
-export const constants = {};
+export const constants = Object.freeze({
+    RSA_PKCS1_PADDING: 1,
+    RSA_SSLV23_PADDING: 2,
+    RSA_NO_PADDING: 3,
+    RSA_PKCS1_OAEP_PADDING: 4,
+    RSA_X931_PADDING: 5,
+    RSA_PKCS1_PSS_PADDING: 6,
+    RSA_PSS_SALTLEN_DIGEST: -1,
+    RSA_PSS_SALTLEN_AUTO: -2,
+    RSA_PSS_SALTLEN_MAX_SIGN: -2,
+});
 export { Hash, Hmac };
 export default {
     KeyObject,
     createPrivateKey,
     createPublicKey,
     createSecretKey,
+    sign,
+    verify,
+    Sign,
+    Verify,
+    createSign,
+    createVerify,
     generateKey,
     generateKeySync,
     generateKeyPair,

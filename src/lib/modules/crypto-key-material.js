@@ -1,9 +1,8 @@
 // Codecs and generators supply fixed-width curve components or minimal unsigned RSA
 // magnitudes. Private DER components can be borrowed during validation.
 // Keep public results independent of the secret input buffer.
-import { Buffer } from "node:buffer";
 import { equalBytes } from "nona:internal/x509-core";
-import { limbsIsZero, nistParameters } from "nona:internal/crypto-field";
+import { nistParameters } from "nona:internal/crypto-field";
 import { fillKeyBytes, keyBufferFrom } from "nona:internal/crypto-key-bytes";
 import {
     generateRsa,
@@ -14,6 +13,7 @@ import {
     ecPublicKey,
     ed25519PublicKey,
     validEcPoint,
+    validEcScalar,
     validEd25519Point,
 } from "nona:internal/crypto-key-curves";
 
@@ -65,12 +65,11 @@ export function ed25519Material(x, d, sha512) {
 
 // The same rejection sampling as TLS ECDH. Both supported orders are
 // byte-aligned. Reject zero and values >= n without reducing modulo n.
-const compareBytes = Buffer.compare;
 function ecScalar(crv, randomBytes) {
     const order = keyBufferFrom(nistParameters(crv).n, "hex");
     for (let tries = 0; tries < 128; tries++) {
         const d = randomBytes(order.length);
-        if (!limbsIsZero(d) && compareBytes(d, order) < 0) return d;
+        if (validEcScalar(d, order)) return d;
         fillKeyBytes(d, 0);
     }
     throw new Error("Cannot sample EC private key");

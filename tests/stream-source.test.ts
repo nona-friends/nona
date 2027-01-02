@@ -10,6 +10,8 @@ import { promisePreludeSource } from "../src/runtime/promise-source.js";
 import { encodingPreludeSource } from "../src/runtime/encoding-source.js";
 import { bufferPreludeSource } from "../src/runtime/buffer-source.js";
 import { runOracle } from "./helpers/oracle.js";
+import { runModulesOnHost } from "./helpers/host.js";
+import { installStreamViewIntrinsics } from "./helpers/stream-prelude.js";
 import {
     streamModuleSource,
     streamPromisesModuleSource,
@@ -65,6 +67,7 @@ async function boundary(initialize = true, nativePromise = false) {
                 ),
             context,
         );
+    installStreamViewIntrinsics(context);
     runInContext(
         encodingPreludeSource +
             bufferPreludeSource +
@@ -84,7 +87,7 @@ test("stream constructors remain lazy and preserve startup object intrinsics", a
     );
     assert.equal(
         runInContext(
-            "var originalMap=WeakMap;WeakMap=function(){throw Error('replacement')};Object.defineProperty=function(){throw Error('replacement')};Reflect.apply=function(){throw Error('replacement')};var loaded=Buffer[Symbol.for('nona.stream.module')];loaded===Buffer[Symbol.for('nona.stream.module')]&&new loaded.Readable({read:function(){}}) instanceof loaded.Readable",
+            "var originalMap=WeakMap;WeakMap=function(){throw Error('replacement')};Object.defineProperty=Object.getOwnPropertyDescriptor=function(){throw Error('replacement')};Reflect.apply=function(){throw Error('replacement')};var loaded=Buffer[Symbol.for('nona.stream.module')];loaded===Buffer[Symbol.for('nona.stream.module')]&&new loaded.Readable({read:function(){}}) instanceof loaded.Readable",
             context,
         ),
         true,
@@ -308,6 +311,33 @@ for(const chunk of [null,undefined,1,true,{},Symbol('x')])try{w.write(chunk)}cat
 for(const encoding of ['missing',Symbol('x'),123])try{w.setDefaultEncoding(encoding)}catch(error){out.push(error.name+':'+error.code)}
 const bytes=new Uint8Array([10,20,30,40]);w.write(bytes.subarray(1,3));w.write(new DataView(bytes.buffer,1,2));w.end(()=>{console.log(out.join('|'));resolve()});
 })`));
+
+test("native Writable preserves view bounds after mutation before its first import", () => {
+    const source = `
+const bytes = new Uint8Array([10, 20, 30, 40]);
+const typed = bytes.subarray(1, 3);
+const data = new DataView(bytes.buffer, 2, 2);
+for (const key of ['buffer', 'byteOffset', 'byteLength']) {
+    const descriptor = { get() { throw new Error('read replaced ' + key); } };
+    Object.defineProperty(typed, key, descriptor);
+    Object.defineProperty(DataView.prototype, key, descriptor);
+}
+if (Object.hasOwn(ArrayBuffer, '__nonaStreamIntrinsicInternal'))
+    throw new Error('exposed private stream accessor');
+const { Writable } = await import('node:stream');
+const writer = new Writable({ write(chunk, encoding, callback) {
+    console.log(chunk.toString('hex'));
+    callback();
+} });
+writer.write(typed);
+writer.end(data);
+`;
+    const { native } = runModulesOnHost({ "entry.mjs": source }, "entry.mjs", {
+        gcStress: false,
+    });
+    assert.equal(native.status, 0, native.error?.message ?? native.stderr);
+    assert.equal(native.stdout, "141e\n1e28\n");
+});
 
 test("Writable internal queue survives prototype mutation and a large corked batch", async () => {
     const context = await boundary();

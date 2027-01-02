@@ -16,8 +16,8 @@ const hooks = registerHooks({
     resolve(specifier, context, nextResolve) {
         if (
             specifier === "nona:internal/der" ||
-            specifier === "nona:internal/crypto-aes" ||
-            specifier === "nona:internal/crypto-field"
+            specifier === "nona:internal/x509-core" ||
+            specifier.startsWith("nona:internal/crypto-")
         ) {
             const name = specifier.slice("nona:internal/".length);
             return nextResolve(

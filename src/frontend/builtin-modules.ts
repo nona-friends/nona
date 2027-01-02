@@ -39,6 +39,7 @@ import { modulesFetch } from "../lib/sources.generated.js";
 import { x509ModuleSource, x509StoreModuleSource } from "./x509-module.js";
 import {
     modulesCryptoAes,
+    modulesCryptoEcdsa,
     modulesCryptoField,
     modulesCryptoJwk,
     modulesCryptoKeyBytes,
@@ -48,6 +49,8 @@ import {
     modulesCryptoKeyPbe,
     modulesCryptoKeyPem,
     modulesCryptoKeyRsa,
+    modulesCryptoNist,
+    modulesCryptoRsa,
     modulesDer,
     modulesKeyObject,
     modulesX509Core,
@@ -209,6 +212,7 @@ const sources = new Map<string, (target: Target) => string>([
     ["nona:internal/fetch", () => modulesFetch],
     ["nona:internal/tls-crypto", () => tlsCryptoModuleSource],
     ["nona:internal/crypto-aes", () => modulesCryptoAes],
+    ["nona:internal/crypto-ecdsa", () => modulesCryptoEcdsa],
     ["nona:internal/crypto-field", () => modulesCryptoField],
     ["nona:internal/crypto-key-bytes", () => modulesCryptoKeyBytes],
     ["nona:internal/crypto-key-curves", () => modulesCryptoKeyCurves],
@@ -217,6 +221,8 @@ const sources = new Map<string, (target: Target) => string>([
     ["nona:internal/crypto-key-pbe", () => modulesCryptoKeyPbe],
     ["nona:internal/crypto-key-pem", () => modulesCryptoKeyPem],
     ["nona:internal/crypto-key-rsa", () => modulesCryptoKeyRsa],
+    ["nona:internal/crypto-nist", () => modulesCryptoNist],
+    ["nona:internal/crypto-rsa", () => modulesCryptoRsa],
     ["nona:internal/crypto-jwk", () => modulesCryptoJwk],
     ["nona:internal/key-object", () => modulesKeyObject],
     ["nona:internal/der", () => modulesDer],

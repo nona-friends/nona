@@ -4,6 +4,7 @@ import { Buffer } from "node:buffer";
 
 const alloc = Buffer.alloc;
 export const keyBufferFrom = Buffer.from;
+export const compareKeyBytes = Buffer.compare;
 export const keySubarray = Function.prototype.call.bind(
     Uint8Array.prototype.subarray,
 );

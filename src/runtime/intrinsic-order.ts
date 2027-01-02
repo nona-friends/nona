@@ -154,6 +154,7 @@ export function orderIntrinsicProperties(b: RuntimeBuilder): void {
             "prototype",
             "@@species",
             "isView",
+            "__nonaStreamIntrinsicInternal",
             "__nonaCopyInternal",
             "__nonaDetachInternal",
             "__nonaAlignmentInternal",

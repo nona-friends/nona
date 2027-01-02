@@ -587,6 +587,11 @@ test("ECDSA and RSA (PKCS#1 v1.5, PSS) verification, SPKI parsing and the DER re
         ),
     });
     const rsaJwk = rsa.publicKey.export({ format: "jwk" });
+    const shortSalt = sign("sha256", message, {
+        key: rsa.privateKey,
+        padding: constants.RSA_PKCS1_PSS_PADDING,
+        saltLength: 7,
+    });
     // SEQUENCE { INTEGER -129, INTEGER 2^63, OID sha256WithRSAEncryption,
     // BIT STRING (4 unused bits), UTCTime, GeneralizedTime, UTF8String,
     // PrintableString, BOOLEAN TRUE, [0] { NULL }, [31] (high tag number) }.
@@ -621,6 +626,10 @@ for (const c of cases) {
 const p256 = t.parseSubjectPublicKeyInfo(unhex(cases[0].spki)), rsa = t.parseSubjectPublicKeyInfo(unhex(cases[4].spki));
 out.mismatch = [t.verifyTlsSignature(p256, 0x0503, message, unhex(cases[0].signature)), t.verifyTlsSignature(rsa, 0x0809, message, unhex(cases[5].signature)), t.verifyTlsSignature(rsa, 0x0201, message, unhex(cases[4].signature)), t.verifyEcdsa('P-256', p256.point, 'sha384', message, unhex(cases[0].signature))];
 out.rsaKey = [hex(rsa.n), hex(rsa.e)];
+// TLS requires digest-length salt even when the one-shot API would infer it.
+const shortSalt = unhex('${hex(shortSalt)}');
+out.salt = [t.verifyTlsSignature(rsa, 0x0804, message, shortSalt),
+  t.verifyRsaPss(rsa, 'sha256', message, shortSalt, 7)];
 // DER reader.
 const der = unhex('${der}');
 const root = t.derRead(der), items = t.derChildren(der, root);
@@ -655,6 +664,7 @@ console.log(JSON.stringify(out));
         assert.deepEqual(row, cases[i]!.scheme ? [true, false] : null),
     );
     assert.deepEqual(result.mismatch, [false, false, false, false]);
+    assert.deepEqual(result.salt, [false, true]);
     assert.deepEqual(result.rsaKey, [
         hex(Buffer.from(rsaJwk.n!, "base64url")),
         hex(Buffer.from(rsaJwk.e!, "base64url")),

@@ -81,13 +81,35 @@ has integrity
   seed expansion, point encoding, strict decoding and subgroup test. The
   port uses the general extended-coordinate addition formula, Nona's
   SHA-512 and field exponentiation for the square-root ratio.
-- Both use `abstract/curve.ts` with a one-bit window, streamed point
+- Ed25519 and Ed25519ctx signatures adapt `ed25519_domain` from
+  [ed25519.ts](https://github.com/paulmillr/noble-curves/blob/c13d9d0dca752d2a45675c3b1508beb2eb3981ca/src/ed25519.ts)
+  and `hashDomainToScalar`, `sign` and `verify` from
+  [abstract/edwards.ts](https://github.com/paulmillr/noble-curves/blob/c13d9d0dca752d2a45675c3b1508beb2eb3981ca/src/abstract/edwards.ts).
+  Nona reuses the validated public key, applies domain separation for
+  nonempty contexts and clears the seed expansion, hash inputs and digests.
+  Immutable BigInts and strings cannot be explicitly erased. Verification
+  requires canonical encodings and checks `[S]B = R + [k]A` directly as in
+  [RFC 8032 section 5.1.7](https://www.rfc-editor.org/rfc/rfc8032.html#section-5.1.7).
+  The port omits ZIP 215 and Ed25519ph.
+- Both curve families use `abstract/curve.ts` with a one-bit window, streamed point
   doublings and the two-point case of `abstract/modular.ts` batch inversion.
   Nona's existing Montgomery field supplies the arithmetic. The port omits
-  signatures, key agreement and precomputation caches. For generation,
+  key agreement and precomputation caches. For generation,
   Nona supplies OS randomness and uses the same rejection sampling as
   its TLS ECDH code for NIST scalars. It derives public points from
   these scalars or from 32-byte Ed25519 seeds with the same port.
+- [crypto-ecdsa.js](src/lib/modules/crypto-ecdsa.js) adapts the P-256 and
+  P-384 signing steps `bits2int_modN` and `prepSig`'s `k2sig` from
+  [abstract/weierstrass.ts](https://github.com/paulmillr/noble-curves/blob/c13d9d0dca752d2a45675c3b1508beb2eb3981ca/src/abstract/weierstrass.ts).
+  Nona truncates digests at the byte-aligned order width and samples a
+  fresh nonce from OS entropy with bounded rejection sampling in place
+  of RFC 6979. Base multiplication reads the scalar bits directly from
+  the nonce buffer. The signer clears that buffer and its scalar scratch
+  space. Signing and verification allow the full range of `s` values
+  from 1 through the group order minus one.
+  Verification shares the TLS double-scalar multiplication in
+  [crypto-nist.js](src/lib/modules/crypto-nist.js). Nona uses its own
+  DER codecs and fixed-width IEEE P1363 encoding.
 
 The [Kudelski review](https://github.com/paulmillr/noble-curves/blob/1.6.0/audit/2023-09-kudelski-audit-starknet.pdf)
 covered shared Weierstrass, curve and modular code in 1.2.0 for Starknet.
@@ -95,7 +117,8 @@ The [Cure53 report](https://cure53.de/audit-report_noble-crypto-libs.pdf)
 lists Ed25519 and Edwards code in 1.5.0 in its scope. The upstream point
 addition and doubling steps used here match those earlier versions. Neither
 review establishes coverage of the NIST parameter sets or of Nona's port,
-field arithmetic, JWK decoder or compiler. The port runs in variable time.
+nonce generation, field arithmetic, JWK decoder or compiler. The port runs
+in variable time.
 
 ```text
 The MIT License (MIT)
@@ -147,6 +170,23 @@ least common multiple, modular inverses and CRT parameters. The import
 checks also run on generated keys. The port omits multi-prime keys, FIPS
 approval logic and the signing self-test. No independent audit or FIPS
 validation of this port is claimed.
+
+The private signature operation in [crypto-key-rsa.js](src/lib/modules/crypto-key-rsa.js)
+adapts the two-prime path of `decrypt` and `decryptAndCheck` from
+[Go 1.19.13 crypto/rsa](https://github.com/golang/go/blob/go1.19.13/src/crypto/rsa/rsa.go)
+under the same BSD license. It uses fresh OS entropy for multiplicative
+blinding, bounds retries, randomizes both CRT exponents and checks the
+unblinded result with the public exponent before returning it. Nona uses
+its shared Montgomery field and BigInt arithmetic. These are variable time.
+Mutable scratch buffers are cleared, but immutable BigInts and strings
+cannot be explicitly erased.
+
+[crypto-rsa.js](src/lib/modules/crypto-rsa.js) shares Nona's TLS verifier
+with the signing APIs. It implements the signature encodings and MGF1 from
+[RFC 8017, sections 8, 9 and B.2.1](https://www.rfc-editor.org/rfc/rfc8017.html#section-8).
+TLS continues to require an exact PSS salt length.
+
+Copyright 2009 The Go Authors. All rights reserved.
 
 Copyright 2024 The Go Authors. All rights reserved.
 

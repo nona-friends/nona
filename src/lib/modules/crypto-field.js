@@ -17,6 +17,12 @@ function bytesOf(value) {
 // the Montgomery multiplication is an exact double. This keeps BigInt
 // division out of the point multiplication loops.
 const LIMB = 16777216;
+// Neither scratch space nor carries containing private RSA residues should
+// be passed to application overrides of fill or floor.
+const floor = Math.floor;
+export const fillLimbs = Function.prototype.call.bind(
+    Float64Array.prototype.fill,
+);
 function limbsFromBytes(bytes, n) {
     const out = new Float64Array(n);
     for (let k = 0; k < bytes.length; k++) {
@@ -132,7 +138,7 @@ class MontgomeryField {
             m = this.m,
             t = this.t,
             mp = this.mPrime;
-        t.fill(0);
+        fillLimbs(t, 0);
         for (let i = 0; i < n; i++) {
             const ai = a[i];
             let c = 0,
@@ -140,25 +146,25 @@ class MontgomeryField {
             if (ai !== 0) {
                 for (let j = 0; j < n; j++) {
                     v = t[j] + ai * b[j] + c;
-                    c = Math.floor(v / LIMB);
+                    c = floor(v / LIMB);
                     t[j] = v - c * LIMB;
                 }
                 v = t[n] + c;
-                c = Math.floor(v / LIMB);
+                c = floor(v / LIMB);
                 t[n] = v - c * LIMB;
                 t[n + 1] += c;
             }
             v = t[0] * mp;
-            const q = v - Math.floor(v / LIMB) * LIMB;
+            const q = v - floor(v / LIMB) * LIMB;
             v = t[0] + q * m[0];
-            c = Math.floor(v / LIMB);
+            c = floor(v / LIMB);
             for (let j = 1; j < n; j++) {
                 v = t[j] + q * m[j] + c;
-                c = Math.floor(v / LIMB);
+                c = floor(v / LIMB);
                 t[j - 1] = v - c * LIMB;
             }
             v = t[n] + c;
-            c = Math.floor(v / LIMB);
+            c = floor(v / LIMB);
             t[n - 1] = v - c * LIMB;
             t[n] = t[n + 1] + c;
             t[n + 1] = 0;

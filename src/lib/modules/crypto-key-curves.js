@@ -1,14 +1,18 @@
-// Public key derivation and validation from @noble/curves 1.6.0.
+// Key derivation, validation and Ed25519 signatures from @noble/curves 1.6.0.
 // Copyright (c) 2022 Paul Miller (MIT). See THIRD_PARTY_NOTICES.md for
 // source files, review scope and adaptations. This port is variable time.
 import {
+    compareKeyBytes,
     fillKeyBytes,
     keyBufferFrom,
     keyInteger,
+    keySubarray,
     reverseKeyBytes,
+    setKeyBytes,
 } from "nona:internal/crypto-key-bytes";
 import {
     MontgomeryField,
+    bitOf,
     limbsCompare,
     limbsIsZero,
     nistParameters,
@@ -16,7 +20,7 @@ import {
 
 // Adapt the subset of abstract/modular.Field used by the point operations
 // to the same portable limb arithmetic as TLS. Each operation returns a
-// fresh element. No field or multiplication table outlives an import.
+// fresh element. No field or multiplication table outlives an operation.
 function field(prime) {
     const F = new MontgomeryField(keyBufferFrom(prime, "hex"));
     function fromBytes(bytes) {
@@ -44,14 +48,17 @@ function field(prime) {
 // abstract/curve.wNAF, specialized to W=1. Stream the precomputeWindow
 // doublings, including the extra window, instead of caching a table.
 function multiplyBase(Fp, base, zero, bits, n) {
+    // Read NIST scalars directly from their erasable bytes. Ed25519 seed
+    // expansion already supplies a reduced BigInt.
+    const bigint = typeof n === "bigint";
     let p = zero,
         f = base,
         point = base;
     for (let window = 0; window < bits + 1; window++) {
-        const wbits = n & 1n;
-        n >>= 1n;
+        const set = bigint ? (n & 1n) !== 0n : bitOf(n, window);
+        if (bigint) n >>= 1n;
         const neg = point.negate();
-        if (wbits === 0n) f = f.add(window % 2 !== 0 ? neg : point);
+        if (!set) f = f.add(window % 2 !== 0 ? neg : point);
         else p = p.add(point);
         point = point.double();
     }
@@ -63,6 +70,15 @@ function multiplyBase(Fp, base, zero, bits, n) {
     const iz = Fp.mul(inv, fz);
     if (!Fp.eql(Fp.mul(p.z, iz), Fp.ONE)) throw new Error("Invalid inverse");
     return { x: Fp.mul(p.x, iz), y: Fp.mul(p.y, iz) };
+}
+
+// Key imports, key generation and ECDSA nonces all use fixed-width scalars.
+export function validEcScalar(bytes, order) {
+    return (
+        bytes.length === order.length &&
+        !limbsIsZero(bytes) &&
+        compareKeyBytes(bytes, order) < 0
+    );
 }
 
 // abstract/weierstrass.weierstrassPoints, P-256 and P-384 (cofactor 1).
@@ -182,8 +198,7 @@ function nist(name) {
         return Fp.eql(Fp.sqr(y), right);
     }
     function derive(bytes) {
-        const scalar = keyInteger(bytes);
-        if (scalar < 1n || scalar >= BigInt("0x" + params.n))
+        if (!validEcScalar(bytes, keyBufferFrom(params.n, "hex")))
             throw new Error("Invalid EC scalar");
         const base = new Point(
             Fp.fromHex(params.gx),
@@ -196,7 +211,7 @@ function nist(name) {
             base,
             zero,
             params.n.length * 4,
-            scalar,
+            bytes,
         );
         if (!valid(x, y)) throw new Error("Invalid EC point");
         return { x: Fp.toBytes(x), y: Fp.toBytes(y) };
@@ -295,42 +310,34 @@ function ed25519() {
         } else if (!Fp.eql(vx2, u)) throw new Error("Invalid Ed25519 point");
         return x;
     }
-    // Point.fromHex with ZIP215 disabled. Exclude the identity and require
-    // isTorsionFree, using unsafeLadder only with the public group order.
-    function valid(bytes) {
+    // Point.fromHex with ZIP215 disabled. The field rejects y >= p.
+    function decodePoint(bytes) {
+        if (bytes.length !== 32) throw new Error("Invalid Ed25519 point");
         const normed = reverseKeyBytes(new Uint8Array(bytes));
         const sign = normed[0] >> 7;
         normed[0] &= 127;
         const y = Fp.fromBytes(normed);
         const y2 = Fp.sqr(y);
         let x = uvRatio(Fp.sub(y2, Fp.ONE), Fp.add(Fp.mul(d, y2), Fp.ONE));
-        if (limbsIsZero(x) && sign) return false;
+        if (limbsIsZero(x) && sign) throw new Error("Invalid Ed25519 sign");
         if ((Fp.toBytes(x)[31] & 1) !== sign) x = Fp.neg(x);
-        let point = fromAffine(x, y);
-        if (point.is0()) return false;
+        return fromAffine(x, y);
+    }
+    // unsafeLadder is only for the public group order and verification.
+    function multiplyPublic(point, n) {
         let p = zero;
-        for (let n = order; n > 0n; n >>= 1n) {
+        for (; n > 0n; n >>= 1n) {
             if ((n & 1n) !== 0n) p = p.add(point);
             point = point.double();
         }
-        return p.is0();
+        return p;
     }
-    // getExtendedPublicKey, adjustScalarBytes and Point.toRawBytes. The
-    // caller supplies the existing private SHA-512 function from node:crypto.
-    function derive(seed, sha512) {
-        const digest = sha512(seed);
-        let scalar;
-        try {
-            const head = new Uint8Array(digest.buffer, digest.byteOffset, 32);
-            head[0] &= 248;
-            head[31] &= 127;
-            head[31] |= 64;
-            scalar = keyInteger(reverseKeyBytes(head)) % order;
-        } finally {
-            fillKeyBytes(digest, 0);
-        }
-        if (scalar === 0n) throw new Error("Invalid Ed25519 scalar");
-        const base = fromAffine(
+    function valid(bytes) {
+        const point = decodePoint(bytes);
+        return !point.is0() && multiplyPublic(point, order).is0();
+    }
+    function basePoint() {
+        return fromAffine(
             Fp.fromHex(
                 "216936d3cd6e53fec0a4e231fdd6dc5c692cc7609525a7b2c9562d608f25d51a",
             ),
@@ -338,12 +345,120 @@ function ed25519() {
                 "6666666666666666666666666666666666666666666666666666666666666658",
             ),
         );
-        const { x, y } = multiplyBase(Fp, base, zero, 256, scalar);
+    }
+    // getExtendedPublicKey and Point.toRawBytes. Only mutate the first
+    // half of the owned SHA-512 result. Signing needs the other half intact.
+    function secretScalar(digest) {
+        const head = new Uint8Array(digest.buffer, digest.byteOffset, 32);
+        head[0] &= 248;
+        head[31] &= 127;
+        head[31] |= 64;
+        const scalar = keyInteger(reverseKeyBytes(head)) % order;
+        if (scalar === 0n) throw new Error("Invalid Ed25519 scalar");
+        return scalar;
+    }
+    function encodeBase(scalar) {
+        const { x, y } = multiplyBase(Fp, basePoint(), zero, 256, scalar);
         const bytes = reverseKeyBytes(Fp.toBytes(y));
         bytes[31] |= (Fp.toBytes(x)[31] & 1) << 7;
         return bytes;
     }
-    return { valid, derive };
+    function derive(seed, sha512) {
+        const digest = sha512(seed);
+        try {
+            return encodeBase(secretScalar(digest));
+        } finally {
+            fillKeyBytes(digest, 0);
+        }
+    }
+    // RFC 8032 dom2, F = 0. Node selects plain Ed25519 for an empty view.
+    function domain(context) {
+        if (!context?.length) return new Uint8Array(0);
+        const bytes = new Uint8Array(34 + context.length);
+        setKeyBytes(bytes, keyBufferFrom("SigEd25519 no Ed25519 collisions"));
+        bytes[33] = context.length;
+        setKeyBytes(bytes, context, 34);
+        return bytes;
+    }
+    // Snapshot the message once. Leave room for dom2 || R || A. The
+    // shorter nonce input dom2 || prefix || M starts 32 bytes later.
+    function signatureInput(dom, message) {
+        const input = new Uint8Array(dom.length + 64 + message.length);
+        setKeyBytes(input, message, dom.length + 64);
+        return input;
+    }
+    function hashDomainToScalar(sha512, input, dom, first, publicKey) {
+        let digest;
+        try {
+            setKeyBytes(input, dom);
+            setKeyBytes(input, first, dom.length);
+            if (publicKey) setKeyBytes(input, publicKey, dom.length + 32);
+            digest = sha512(input);
+            return keyInteger(reverseKeyBytes(digest)) % order;
+        } finally {
+            if (digest) fillKeyBytes(digest, 0);
+        }
+    }
+    function sign(seed, publicKey, message, context, sha512) {
+        const dom = domain(context);
+        const input = signatureInput(dom, message);
+        let digest;
+        try {
+            digest = sha512(seed);
+            const scalar = secretScalar(digest);
+            const prefix = new Uint8Array(
+                digest.buffer,
+                digest.byteOffset + 32,
+                32,
+            );
+            const r = hashDomainToScalar(
+                sha512,
+                keySubarray(input, 32),
+                dom,
+                prefix,
+            );
+            const R = encodeBase(r);
+            const k = hashDomainToScalar(sha512, input, dom, R, publicKey);
+            let s = (r + k * scalar) % order;
+            const signature = new Uint8Array(64);
+            setKeyBytes(signature, R);
+            for (let i = 32; i < 64; i++) {
+                signature[i] = Number(s & 255n);
+                s >>= 8n;
+            }
+            return keyBufferFrom(signature.buffer);
+        } finally {
+            if (digest) fillKeyBytes(digest, 0);
+            fillKeyBytes(input, 0);
+        }
+    }
+    function verify(publicKey, message, signature, context, sha512) {
+        if (signature.length !== 64) return false;
+        const bytes = new Uint8Array(signature);
+        const s = keyInteger(reverseKeyBytes(keySubarray(bytes, 32)));
+        if (s >= order) return false;
+        const encodedR = keySubarray(bytes, 0, 32);
+        let R;
+        try {
+            R = decodePoint(encodedR);
+        } catch {
+            return false;
+        }
+        // ed25519Material already checked A for identity and subgroup
+        // membership. Use the strict equation from RFC 8032 section 5.1.7.
+        const A = decodePoint(publicKey);
+        const dom = domain(context);
+        const input = signatureInput(dom, message);
+        let k;
+        try {
+            k = hashDomainToScalar(sha512, input, dom, encodedR, publicKey);
+        } finally {
+            fillKeyBytes(input, 0);
+        }
+        const SB = multiplyPublic(basePoint(), s);
+        return R.add(multiplyPublic(A, k)).add(SB.negate()).is0();
+    }
+    return { valid, derive, sign, verify };
 }
 
 export function ecPublicKey(name, scalar) {
@@ -357,4 +472,10 @@ export function ed25519PublicKey(seed, sha512) {
 }
 export function validEd25519Point(bytes) {
     return ed25519().valid(bytes);
+}
+export function signEd25519(pub, priv, message, context, sha512) {
+    return ed25519().sign(priv.d, pub.x, message, context, sha512);
+}
+export function verifyEd25519(pub, message, signature, context, sha512) {
+    return ed25519().verify(pub.x, message, signature, context, sha512);
 }

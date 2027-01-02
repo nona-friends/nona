@@ -105,6 +105,27 @@
                 "note": "Internal RSA parameter validation for two-prime keys on native targets."
             },
             {
+                "specifier": "nona:internal/crypto-ecdsa",
+                "aliases": [],
+                "visibility": "internal",
+                "issue": 866,
+                "note": "Internal ECDSA signature provider shared by node:crypto and TLS."
+            },
+            {
+                "specifier": "nona:internal/crypto-nist",
+                "aliases": [],
+                "visibility": "internal",
+                "issue": 866,
+                "note": "Shared private provider for the supported NIST curves."
+            },
+            {
+                "specifier": "nona:internal/crypto-rsa",
+                "aliases": [],
+                "visibility": "internal",
+                "issue": 866,
+                "note": "Private RSA signature provider used by node:crypto."
+            },
+            {
                 "specifier": "nona:internal/crypto-jwk",
                 "aliases": [],
                 "visibility": "internal",

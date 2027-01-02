@@ -26,6 +26,7 @@ import { emitObjectCollections } from "./object-collections.js";
 import { emitForIn } from "./for-in.js";
 import { emitPropertyDescriptors } from "./property-descriptors.js";
 import { emitObjectIntrospection } from "./object-introspection.js";
+import { emitStreamIntrinsics } from "./stream-source.js";
 import {
     RuntimeBuilder,
     type RuntimeRequest,
@@ -249,6 +250,7 @@ export function emitRuntime(
     emitSharedArrayBuffer(b);
     emitDataView(b, float16);
     emitTypedArray(b);
+    if (request.streamIntrinsics) emitStreamIntrinsics(b);
     emitTypedArrayIsProxy(b);
     emitTypedArrayKernels(b);
     emitViewBounds(b);

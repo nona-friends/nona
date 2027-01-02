@@ -42,6 +42,20 @@ const providers = {
     "nona:internal/crypto-key-pbe": "encryptPkcs8",
 };
 
+const digestSigningProviders = [
+    "rsaPrivate",
+    "encodePkcs1",
+    "encodePss",
+    "signEcdsa",
+];
+const digestVerificationProviders = ["verifyPkcs1", "verifyPss", "verifyEcdsa"];
+const signatureImports = {
+    sign: [...digestSigningProviders, "signEd25519"],
+    verify: [...digestVerificationProviders, "verifyEd25519"],
+    createSign: digestSigningProviders,
+    createVerify: digestVerificationProviders,
+};
+
 function build(source: string, target: Target, printAsm = false) {
     const result = compile(source, {
         target,
@@ -69,18 +83,16 @@ for (const target of ["linux-x64", "win32-x64"] as const)
     test(`crypto keys: ${target} links key providers and OS entropy only on demand`, () => {
         for (const source of [plain, comparisons, hashOnly, keys]) {
             const used = source === keys;
-            const { result: ir, pruning } = collectBuiltinPruning(() =>
-                compileModuleToIR(source, fileName, undefined, "", target),
+            const ir = compileModuleToIR(
+                source,
+                fileName,
+                undefined,
+                "",
+                target,
             );
-            // A named import can leave empty provider records in the graph.
-            // Check their initializers as well as the emitted functions.
             assert.ok(!ir.functions.some((f) => f.name === "generateKeyPair"));
-            if (source === hashOnly) {
+            if (source === hashOnly)
                 assert.ok(ir.functions.some((f) => f.name === "createHash"));
-                for (const { path, kept } of pruning)
-                    if (path.startsWith("nona:internal/crypto-"))
-                        assert.deepEqual(kept, [], path);
-            }
             const { image, imports, assembly } = build(source, target, true);
             const binary = Buffer.from(
                 image.buffer,
@@ -132,6 +144,43 @@ for (const target of ["linux-x64", "win32-x64"] as const)
     });
 
 for (const target of supportedNativeTargets) {
+    for (const [name, functions] of Object.entries(signatureImports)) {
+        test(`crypto signatures: ${target} links a standalone ${name} import`, () => {
+            const source = `import { ${name} } from 'node:crypto'; console.log(${name});`;
+            const { image } = build(source, target);
+            const binary = Buffer.from(image);
+            for (const fn of functions)
+                assert.ok(binary.includes(Buffer.from(fn, "utf16le")), fn);
+        });
+    }
+
+    test(`crypto signatures: ${target} hash-only builds omit signature providers`, () => {
+        const { result, pruning } = collectBuiltinPruning(() =>
+            build(hashOnly, target),
+        );
+        const crypto = pruning.find(({ path }) => path === "node:crypto");
+        assert.ok(crypto);
+        assert.ok(crypto.exports.includes("createHash"));
+        for (const name of [
+            ...Object.keys(signatureImports),
+            "Sign",
+            "Verify",
+            "signatureOperation",
+            "signDigest",
+            "verifyDigest",
+        ])
+            assert.ok(!crypto.kept.includes(name), name);
+
+        // Named imports can leave empty provider records in the graph.
+        for (const { path, kept } of pruning)
+            if (path.startsWith("nona:internal/crypto-"))
+                assert.deepEqual(kept, [], path);
+
+        const binary = Buffer.from(result.image);
+        for (const fn of [...signatureImports.sign, ...signatureImports.verify])
+            assert.ok(!binary.includes(Buffer.from(fn, "utf16le")), fn);
+    });
+
     if (target === "linux-x64" || target === "win32-x64") continue;
     test(`crypto keys: ${target} compiles without networking`, () => {
         build(keys, target);

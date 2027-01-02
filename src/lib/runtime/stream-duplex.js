@@ -1,6 +1,5 @@
 var defaultInstance = Function.prototype[Symbol.hasInstance],
-    propertyNames = Object.getOwnPropertyNames,
-    descriptor = Object.getOwnPropertyDescriptor;
+    propertyNames = Object.getOwnPropertyNames;
 define(Writable, Symbol.hasInstance, {
     value: function (value) {
         if (apply(defaultInstance, this, [value])) return true;
