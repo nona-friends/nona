@@ -53,11 +53,27 @@ if (!compileOnly) {
     assert.equal(process.platform, "linux");
     assert.equal(process.arch, "x64");
     assert.equal(process.env.GITHUB_ACTIONS, "true");
+    assert.equal(git(".", "rev-parse", "HEAD"), process.env.GITHUB_SHA);
+    const replay = "17c2b0c7e90c701a077dc93978a64a8b14b42cd7";
+    git(".", "merge-base", "--is-ancestor", replay, "HEAD");
     assert.equal(
-        git(".", "rev-parse", "HEAD^"),
+        git(".", "rev-parse", `${replay}^`),
         "2b0659fca7c25a78a23dbdfbefceb17be3aca2e8",
     );
-    assert.equal(git(".", "rev-parse", "HEAD^^"), current);
+    assert.equal(git(".", "rev-parse", `${replay}^^`), current);
+    assert.equal(
+        git(
+            ".",
+            "diff",
+            "--name-only",
+            replay,
+            "--",
+            "bench/calls/layout-replay.mjs",
+            "bench/calls/layout-witness-link.mjs",
+            "bench/lib/stats.mjs",
+        ),
+        "",
+    );
 }
 
 const references = [
