@@ -24,8 +24,9 @@ import { typedArrayLengthGetter } from "./property-cache.js";
  *
  * Bits 0..2 select intrinsic length of receiver zero, descending, inclusive.
  * Bit 3 selects a heap path. Bits 4..7 count receivers. Bits 8..15 count
- * access records. Bit 16 adds a second invariant, sign and optional dynamic
- * stride to each six-Value record. Bit 17 requires independent outputs.
+ * access records. Bit 16 adds a second invariant, its combination mode and
+ * an optional dynamic stride to each six-Value record. Mode 2 selects a
+ * checked product. Bit 17 requires independent outputs.
  * Bit 18 subtracts a checked invariant in place of adding a literal.
  * Its separate preheader excludes packed dispatch and preserves ordered
  * same-view accesses for narrow, single-output descriptors.
@@ -332,9 +333,31 @@ function emitRanges(a: Assembler, fail: string, primitives: string) {
         a.movsd("xmm0", { base: "r8", disp: index * 16 + 8 });
         integral();
         if (index === 6) {
+            const sum = a.unique("invariantSum"),
+                biased = a.unique("invariantBiased");
             literal(7, "r11");
+            a.cmp("r11", 2);
+            a.jcc("ne", sum);
+            // Remove the literal offset before multiplying. Bound the
+            // actual product to the interval assumed by transferIndex.
+            literal(2, "r11");
+            a.sub("rdx", "r11");
+            a.imul("rax", "rdx");
+            a.jcc("o", fail);
+            a.mov("r11", 2 ** 52);
+            a.cmp("rax", "r11");
+            a.jcc("g", fail);
+            a.neg("r11");
+            a.cmp("rax", "r11");
+            a.jcc("l", fail);
+            literal(2, "r11");
+            a.mov("rdx", "rax");
+            a.add("rdx", "r11");
+            a.jmp(biased);
+            a.label(sum);
             a.imul("rax", "r11");
             a.add("rdx", "rax");
+            a.label(biased);
         }
     }
     literal(1, "r11");

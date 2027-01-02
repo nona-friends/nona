@@ -225,6 +225,7 @@ export interface AffineIndex extends IntegerInterval {
     invariant?: number;
     second?: number;
     sign?: number;
+    invariantProduct?: true;
     strideSlot?: number;
     factor: number;
     offset: number;
@@ -270,8 +271,18 @@ export function transferIndex(
     if (op.kind !== "binary") return;
     let x = get(op.left),
         y = get(op.right);
-    if (!x || !y || x.strideSlot !== undefined || y.strideSlot !== undefined)
-        return;
+    if (!x || !y) return;
+    const complex = (index: AffineIndex) =>
+        index.strideSlot !== undefined || index.invariantProduct;
+    if (complex(y)) {
+        if (op.operator !== "+" || complex(x)) return;
+        [x, y] = [y, x];
+    }
+    if (complex(x)) {
+        if (op.operator !== "+" && op.operator !== "-") return;
+        if (x.strideSlot !== undefined && y.slope) return;
+        if (x.invariantProduct && y.invariant !== undefined) return;
+    }
     // A pure counter times a dynamic coefficient. The range guard
     // requires 1..2^17, keeping the product within ±2^52.
     if (op.operator === "*" && (x === counterIndex || y === counterIndex)) {
@@ -290,6 +301,28 @@ export function transferIndex(
                 max: 2 ** 52,
             };
     }
+    // A row origin such as row * width is invariant across the inner loop.
+    // The range guard checks both inputs and the product before using it.
+    if (
+        op.operator === "*" &&
+        x.invariant !== undefined &&
+        y.invariant !== undefined &&
+        x.second === undefined &&
+        y.second === undefined &&
+        !x.slope &&
+        !y.slope &&
+        !x.offset &&
+        !y.offset &&
+        x.factor === 1 &&
+        y.factor === 1
+    )
+        return {
+            ...x,
+            second: y.invariant,
+            invariantProduct: true,
+            min: -(2 ** 52),
+            max: 2 ** 52,
+        };
     const bounds = exactInterval(op.operator, x, y);
     if (!bounds) return;
     if (op.operator === "*") {
@@ -321,6 +354,8 @@ export function transferIndex(
         return {
             second: distinct ? y.invariant : x.second,
             sign: distinct ? k * y.factor : x.sign,
+            strideSlot: x.strideSlot,
+            invariantProduct: x.invariantProduct,
             slope: x.slope + k * y.slope,
             invariant: x.invariant ?? y.invariant,
             factor: distinct ? x.factor : x.factor + k * y.factor,

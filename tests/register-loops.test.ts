@@ -162,6 +162,68 @@ function stamp(a, start, base) {
     return i;
 }`;
 
+test("782: row products and shifted dynamic strides preserve checked matrix reads", () => {
+    const kernel = `
+function matrixRead(view, row, width, start, end) {
+    let sum = 0;
+    for (let i = start; i < end; i++) {
+        sum += view[row * width + i] + view[i * width + row];
+    }
+    return sum;
+}`;
+    const fn = compileToIR(kernel).functions.find(
+        (f) => f.name === "matrixRead",
+    )!;
+    assert.equal(
+        fn.blocks
+            .flatMap((b) => b.operations)
+            .filter(
+                (op) => op.kind === "call" && op.target === "rt.typedLoopGuard",
+            ).length,
+        1,
+    );
+    const reads = fn.blocks
+        .flatMap((b) => b.operations)
+        .filter(
+            (op) =>
+                op.kind === "property" &&
+                op.unchecked &&
+                op.typedAccess?.scalarOnly,
+        );
+    assert.equal(reads.length, 2);
+
+    const source =
+        kernel +
+        `
+const data = new Int32Array([101, 10, -7, 20, 30, -5, 40, 50, 60, 70, -99]);
+const view = data.subarray(1, 10);
+for (const args of [[1, 3, 0, 3], [2, 3, 0, 3], [-0, 3, -0, 3], [0, 0, 0, 3],
+        [1, 3, 0, 4], [-1, 3, 0, 3], [0, 2.5, 0, 3], [0, 131073, 0, 1],
+        [2 ** 33, 2 ** 17, 0, 1], [2 ** 33, 2 ** 33, 0, 1], [1, 3, 3, 3]]) {
+    console.log(matrixRead(view, args[0], args[1], args[2], args[3]));
+}
+let order = "";
+const row = {valueOf(){order += "r"; return 1}};
+const width = {valueOf(){order += "w"; return 3}};
+console.log(matrixRead(view, row, width, 0, 3), order);
+console.log(matrixRead({0: 11, 1: 22, 2: 33, 3: 44}, 1, 2, 0, 2));
+function rowOnly(view, row, width, start, end) {
+    let sum = 0;
+    for (let i = start; i < end; i++) sum += view[row * width + i];
+    return sum;
+}
+console.log(rowOnly(view, 1, 3, 0, 3));
+console.log(rowOnly(view, 2 ** 32, 2 ** 32, 0, 1));
+`;
+    const oracle = runOracle(source);
+    assert.equal(oracle.status, 0, oracle.stderr);
+    for (const gcStress of [false, true]) {
+        const actual = runOnHost(source, { gcStress });
+        assert.equal(actual.status, 0, actual.stderr);
+        assert.equal(actual.stdout, oracle.stdout, `gcStress=${gcStress}`);
+    }
+});
+
 test("782: dynamic start and final step checks belong only to the guarded copy", () => {
     const f = compileToIR(stamp).functions.find((fn) => fn.name === "stamp")!;
     const guard = f.blocks.find((b) =>

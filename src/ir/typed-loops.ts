@@ -655,7 +655,8 @@ function analyzeLoop(
                         x.invariant === index.invariant &&
                         x.second === index.second &&
                         x.sign === index.sign &&
-                        x.strideSlot === index.strideSlot,
+                        x.strideSlot === index.strideSlot &&
+                        x.invariantProduct === index.invariantProduct,
                 );
                 if (descriptor < 0) {
                     descriptor = accesses.length;
@@ -909,7 +910,14 @@ function version(
                 if (lengthGet(op))
                     return { ...renamed, typedLength: true } as Operation;
                 const descriptor = plan.sites.get(op)!;
-                const { slope, factor, offset } = plan.accesses[descriptor]!;
+                const access = plan.accesses[descriptor]!;
+                const { slope, factor, offset } = access;
+                const scalarAccess =
+                    scalarOnly ||
+                    access.invariantProduct ||
+                    (access.strideSlot !== undefined &&
+                        (access.invariant !== undefined ||
+                            access.offset !== 0));
                 return {
                     ...renamed,
                     numericKey: true,
@@ -920,7 +928,7 @@ function version(
                         factor,
                         offset,
                         ...(plan.heapPath ? { heapPath: true } : {}),
-                        ...(scalarOnly ? { scalarOnly: true } : {}),
+                        ...(scalarAccess ? { scalarOnly: true } : {}),
                     },
                 } as Operation;
             }),
@@ -994,7 +1002,9 @@ function version(
             args.push(constant(x.factor), constant(Number(x.write)));
             if (wide) {
                 invariant(x.second);
-                args.push(constant(x.sign ?? 0));
+                // Mode 2 multiplies the two invariants rather than adding
+                // a signed second invariant to the first one.
+                args.push(constant(x.invariantProduct ? 2 : (x.sign ?? 0)));
                 invariant(x.strideSlot);
             }
         }
