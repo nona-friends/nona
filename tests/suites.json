@@ -235,6 +235,7 @@
                 "json-memory",
                 "json-number-diagnostics",
                 "json-number-patterns",
+                "json-plans",
                 "structured-clone",
                 "intl",
                 "uri",

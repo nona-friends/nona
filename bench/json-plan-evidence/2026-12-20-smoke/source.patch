@@ -1,0 +1,296 @@
+diff --git a/src/backend/x64/codegen.ts b/src/backend/x64/codegen.ts
+index 064823bc..3b81217b 100644
+--- a/src/backend/x64/codegen.ts
++++ b/src/backend/x64/codegen.ts
+@@ -31,6 +31,7 @@ import {
+     failIf,
+     memoryDiagnosticsEnabled,
+     jsonBufferOptions,
++    jsonPlanOptions,
+ } from "../../runtime/abi.js";
+ import { RootLayout as R } from "../../runtime/heap-layout.js";
+ import { StackBudget } from "../../runtime/context-switch.js";
+@@ -225,6 +226,7 @@ function generateImage(
+         float16: link.float16,
+         memoryDiagnostics: memoryDiagnosticsEnabled(),
+         jsonBuffers: jsonBufferOptions(),
++        jsonPlans: jsonPlanOptions(),
+         linked,
+         propertyCache: options.propertyCache ?? {},
+     });
+diff --git a/src/runtime/abi.ts b/src/runtime/abi.ts
+index dc3f822a..e06f8a0c 100644
+--- a/src/runtime/abi.ts
++++ b/src/runtime/abi.ts
+@@ -52,6 +52,16 @@ export function jsonBufferOptions() {
+     };
+ }
+ 
++/** Private compiler-side admission experiment; included in runtime cache identity. */
++export function jsonPlanOptions() {
++    const admission = globalThis.process?.env?.NONA_JSON_PLAN_ADMISSION ?? "first";
++    if (!["disabled", "first", "reuse"].includes(admission))
++        throw new Error("Invalid JSON plan admission policy");
++    // Reuse admission remembers the last eight distinct observations in a FIFO.
++    // One cursor and eight shape pointers, padded to preserve frame alignment.
++    return { admission, controlBytes: admission === "reuse" ? 112 : 32 };
++}
++
+ export class RuntimeBuilder {
+     bundle: RuntimeBundle = { fragments: [], imports: [], functions: [] };
+     /** The float16 part is linked: Float16Array (element type 12) exists. */
+diff --git a/src/runtime/json-key-plans.ts b/src/runtime/json-key-plans.ts
+index 23eda414..0f7e7c7a 100644
+--- a/src/runtime/json-key-plans.ts
++++ b/src/runtime/json-key-plans.ts
+@@ -1,4 +1,4 @@
+-import { RuntimeBuilder, slot } from "./abi.js";
++import { RuntimeBuilder, slot, jsonPlanOptions } from "./abi.js";
+ import { ShapeLayout as S } from "./shapes.js";
+ 
+ // Relative to the stringify state (replacer, gap, indent, 56-byte builder).
+@@ -8,6 +8,8 @@ export const jsonPlanState = {
+     bytes: 112,
+     count: 120,
+     mode: 128,
++    seenNext: 136,
++    seen: 144,
+ } as const;
+ export const jsonPlanBudget = 65536;
+ export const jsonPlanLimit = 4;
+@@ -28,6 +30,7 @@ export const JsonKeyMember = {
+ } as const;
+ 
+ export function emitJsonKeyPlans(b: RuntimeBuilder): void {
++    const { admission, controlBytes } = jsonPlanOptions();
+     const C = jsonPlanState,
+         P = JsonKeyPlan,
+         M = JsonKeyMember;
+@@ -35,6 +38,11 @@ export function emitJsonKeyPlans(b: RuntimeBuilder): void {
+     // no callbacks, managed allocation or safepoints. Shape keys are marked by
+     // rt.shapeList, including keys referenced only by an otherwise dead shape.
+     b.fn("rt.jsonKeyPlan", 1144, (a) => {
++        if (admission === "disabled") {
++            if (b.memoryDiagnostics) a.call("rt.memdiag.jsonPlanMisses.inc");
++            a.mov("rax", 0);
++            return;
++        }
+         a.store(slot(40), "rcx");
+         a.store(slot(48), "rdx");
+         const search = a.unique("search"),
+@@ -63,12 +71,36 @@ export function emitJsonKeyPlans(b: RuntimeBuilder): void {
+         a.load("rax", { base: "rax", disp: P.next });
+         a.jmp(search);
+         a.label(miss);
++        if (b.memoryDiagnostics) a.call("rt.memdiag.jsonPlanMisses.inc");
+         a.load("rax", { base: "rcx", disp: C.count });
+         a.cmp("rax", jsonPlanLimit);
+         a.jcc("ae", no);
+         a.load("rax", { base: "rdx", disp: S.count });
+         a.cmp("rax", jsonPlanPropertyLimit);
+         a.jcc("a", no);
++        if (admission === "reuse") {
++            const observed = a.unique("observed"), scan = a.unique("seen");
++            a.mov("r10", 0);
++            a.lea("r11", { base: "rcx", disp: C.seen });
++            a.label(scan);
++            a.load("r8", { base: "r11" });
++            a.cmp("r8", "rdx");
++            a.jcc("e", observed);
++            a.add("r11", 8);
++            a.add("r10", 1);
++            a.cmp("r10", 8);
++            a.jcc("b", scan);
++            a.load("r10", { base: "rcx", disp: C.seenNext });
++            a.mov("r11", "r10");
++            a.shl("r11", 3);
++            a.add("r11", "rcx");
++            a.store({ base: "r11", disp: C.seen }, "rdx");
++            a.add("r10", 1);
++            a.and("r10", 7);
++            a.store({ base: "rcx", disp: C.seenNext }, "r10");
++            a.jmp(no);
++            a.label(observed);
++        }
+         a.store(slot(56), "rax");
+         a.shl("rax", 5);
+         a.add("rax", P.members);
+@@ -76,6 +108,7 @@ export function emitJsonKeyPlans(b: RuntimeBuilder): void {
+         a.load("rax", { base: "rcx", disp: C.mode });
+         a.store(slot(96), "rax");
+         a.store(slot(72), "rdx"); // walking shape
++        if (b.memoryDiagnostics) a.call("rt.memdiag.jsonPlanShapeWalks.inc");
+         a.label(measure);
+         a.load("r10", slot(72));
+         a.load("rax", { base: "r10", disp: S.parent });
+@@ -165,6 +198,8 @@ export function emitJsonKeyPlans(b: RuntimeBuilder): void {
+             a.jcc("be", peak);
+             a.store({ rip: "rt.memdiag.jsonPlanPeak" }, "r10");
+             a.label(peak);
++            a.load("r10", slot(64));
++            a.call("rt.memdiag.jsonPlanRetain");
+         }
+         a.mov("rax", 0);
+         a.store(slot(104), "rax"); // member index
+@@ -189,6 +224,7 @@ export function emitJsonKeyPlans(b: RuntimeBuilder): void {
+         a.load("rcx", slot(72));
+         a.store({ base: "r11", disp: M.fragment }, "rcx");
+         a.load("r8", slot(96));
++        if (b.memoryDiagnostics) a.call("rt.memdiag.jsonPlanKeyQuotes.inc");
+         a.call("rt.jsonWriteKeyFragment");
+         a.add("rax", 7);
+         a.and("rax", -8);
+@@ -224,6 +260,8 @@ export function emitJsonKeyPlans(b: RuntimeBuilder): void {
+             a.load("r10", { rip: "rt.memdiag.jsonPlanCurrent" });
+             a.sub("r10", "rax");
+             a.store({ rip: "rt.memdiag.jsonPlanCurrent" }, "r10");
++            a.mov("r10", "rax");
++            a.call("rt.memdiag.jsonPlanRelease");
+         }
+         a.load("rcx", { rip: "rt.heap" });
+         a.mov("rdx", 0);
+@@ -235,5 +273,9 @@ export function emitJsonKeyPlans(b: RuntimeBuilder): void {
+         a.mov("rax", 0);
+         for (const offset of [C.head, C.bytes, C.count])
+             a.store({ base: "rcx", disp: offset }, "rax");
++        if (b.memoryDiagnostics) {
++            a.mov("r10", controlBytes);
++            a.call("rt.memdiag.jsonPlanRelease");
++        }
+     });
+ }
+diff --git a/src/runtime/json-stringify.ts b/src/runtime/json-stringify.ts
+index b5301e0f..dee9741c 100644
+--- a/src/runtime/json-stringify.ts
++++ b/src/runtime/json-stringify.ts
+@@ -763,6 +763,7 @@ export function emitJsonStringify(b: RuntimeBuilder): void {
+                 a.store(slot(192), "r10");
+                 a.jmp(filled);
+                 a.label(uncached);
++                if (b.memoryDiagnostics) a.call("rt.memdiag.jsonPlanShapeWalks.inc");
+                 a.load("rax", slot(288));
+                 a.mov("r10", 2);
+                 a.store(slot(192), "r10");
+@@ -1065,6 +1066,7 @@ export function emitJsonStringify(b: RuntimeBuilder): void {
+             a.call(append("AppendJsonFragment"));
+             a.jmp(colonReady);
+             a.label(quoteKey);
++            if (b.memoryDiagnostics) a.call("rt.memdiag.jsonPlanKeyQuotes.inc");
+             builder();
+             a.load("rdx", slot(104));
+             a.call("rt.builderAppendQuoted");
+diff --git a/src/runtime/json.ts b/src/runtime/json.ts
+index 5382ba20..1ab0d374 100644
+--- a/src/runtime/json.ts
++++ b/src/runtime/json.ts
+@@ -1,4 +1,4 @@
+-import { RuntimeBuilder, slot, failIf, jsonBufferOptions } from "./abi.js";
++import { RuntimeBuilder, slot, failIf, jsonBufferOptions, jsonPlanOptions } from "./abi.js";
+ import { emitJsonBuilder, JsonBuilderLayout } from "./json-builder.js";
+ import { jsonPlanState } from "./json-key-plans.js";
+ import {
+@@ -882,7 +882,7 @@ export function emitJson(b: RuntimeBuilder): void {
+         rootedFn(
+             b,
+             name,
+-            280,
++            280 + jsonPlanOptions().controlBytes - 32,
+             [
+                 { kind: "output", register: "rcx" },
+                 { kind: "range", register: "r8", count: "rdx" },
+@@ -899,20 +899,25 @@ export function emitJson(b: RuntimeBuilder): void {
+                     offset += 8
+                 )
+                     a.store(slot(offset), "rax");
+-                // Cache control is part of the invocation state, outside the
+-                // rooted Values and builder. Include its 32 bytes in the bound.
+-                for (const offset of Object.values(jsonPlanState))
++                // Fixed admission tracking is charged to the same cache bound.
++                const { controlBytes } = jsonPlanOptions();
++                const cleanup = 248 + controlBytes - 32;
++                for (let offset = jsonPlanState.head; offset < jsonPlanState.head + controlBytes; offset += 8)
+                     a.store(slot(112 + offset), "rax");
+-                a.mov("rax", 32);
++                a.mov("rax", controlBytes);
+                 a.store(slot(112 + jsonPlanState.bytes), "rax");
++                if (b.memoryDiagnostics) {
++                    a.mov("r10", controlBytes);
++                    a.call("rt.memdiag.jsonPlanRetain");
++                }
+                 a.mov("rax", 0);
+                 // A null-object cleanup record owns the complete stringify state.
+-                a.store(slot(256), "rax");
++                a.store(slot(cleanup + 8), "rax");
+                 a.lea("rax", slot(112));
+-                a.store(slot(264), "rax");
++                a.store(slot(cleanup + 16), "rax");
+                 a.load("rax", { rip: "rt.cleanupHead" });
+-                a.store(slot(248), "rax");
+-                a.lea("rax", slot(248));
++                a.store(slot(cleanup), "rax");
++                a.lea("rax", slot(cleanup));
+                 a.store({ rip: "rt.cleanupHead" }, "rax");
+                 if (utf8) {
+                     a.mov("rax", 1);
+@@ -1043,7 +1048,7 @@ export function emitJson(b: RuntimeBuilder): void {
+                 a.label(omitted);
+                 a.lea("rcx", slot(112));
+                 a.call("rt.jsonStringifyDispose");
+-                a.load("rax", slot(248));
++                a.load("rax", slot(cleanup));
+                 a.store({ rip: "rt.cleanupHead" }, "rax");
+             },
+         );
+diff --git a/src/runtime/memory-diagnostics.ts b/src/runtime/memory-diagnostics.ts
+index 97bb17fb..5a010a5b 100644
+--- a/src/runtime/memory-diagnostics.ts
++++ b/src/runtime/memory-diagnostics.ts
+@@ -48,6 +48,11 @@ export const memoryDiagnosticFields = [
+     "jsonPlanHits",
+     "jsonPlanCurrent",
+     "jsonPlanPeak",
++    "jsonPlanMisses",
++    "jsonPlanShapeWalks",
++    "jsonPlanKeyQuotes",
++    "jsonPlanRetainedCurrent",
++    "jsonPlanRetainedPeak",
+ ] as const;
+ const D = "rt.memdiag.";
+ const saved = ["rax", "rcx", "rdx", "r8", "r9", "r10", "r11"] as const;
+@@ -117,6 +122,25 @@ export function emitMemoryDiagnostics(b: RuntimeBuilder): void {
+         add(a, "managedAllocations", "r10");
+         a.call(D + "event");
+     });
++    for (const name of ["jsonPlanMisses", "jsonPlanShapeWalks", "jsonPlanKeyQuotes"])
++        preserving(b, name + ".inc", (a) => {
++            a.load("r10", { rip: D + name });
++            a.add("r10", 1);
++            a.store({ rip: D + name }, "r10");
++        });
++    // R10 requested cache bytes, including fixed stack control/tracking. Native
++    // payloads also pass through HeapAlloc/HeapFree and are subsets of its totals.
++    preserving(b, "jsonPlanRetain", (a) => {
++        a.load("r11", { rip: D + "jsonPlanRetainedCurrent" });
++        a.add("r10", "r11");
++        a.store({ rip: D + "jsonPlanRetainedCurrent" }, "r10");
++        maximum(a, "jsonPlanRetainedPeak", "r10");
++    });
++    preserving(b, "jsonPlanRelease", (a) => {
++        a.load("r11", { rip: D + "jsonPlanRetainedCurrent" });
++        a.sub("r11", "r10");
++        a.store({ rip: D + "jsonPlanRetainedCurrent" }, "r11");
++    });
+     // A diagnostic-only 16-byte prefix records requested sizes. It is excluded
+     // from nativeRequested; nativeAllocations * 16 is cumulative instrumentation
+     // overhead, not current RSS. No production allocation ABI changes.
+@@ -317,6 +341,10 @@ export function emitMemoryDiagnostics(b: RuntimeBuilder): void {
+                 "jsonPlanBuilds",
+                 "jsonPlanHits",
+                 "jsonPlanPeak",
++                "jsonPlanMisses",
++                "jsonPlanShapeWalks",
++                "jsonPlanKeyQuotes",
++                "jsonPlanRetainedPeak",
+             ])
+                 a.store({ rip: D + name }, "r10");
+             a.jmp(output);

@@ -1,0 +1,380 @@
+{
+  "date": "2026-12-20T15:02:40.379Z",
+  "smoke": true,
+  "baseline": "9446dc5ebfe888dfe67a9a26fe319f6454679c32",
+  "commit": "1252189eb546fd241b6e9587eb378ea6cee44c3c",
+  "tree": "db4b596392f1e89ac68f2d6bdfa059edf9477114",
+  "status": "M src/backend/x64/codegen.ts\n M src/runtime/abi.ts\n M src/runtime/json-key-plans.ts\n M src/runtime/json-stringify.ts\n M src/runtime/json.ts\n M src/runtime/memory-diagnostics.ts\n?? bench/json-plans.mjs\n?? bench/json-plans.test.mjs\n?? bench/lib/json-plans.mjs\n?? tests/json-plans.test.ts",
+  "fixtureSha256": "1d3c4424302823c8267c05b3b043a683ccdbc9a01693aa5ef88a87cf289f3564",
+  "node": "v26.9.0",
+  "platform": "win32",
+  "arch": "x64",
+  "release": "10.0.26300",
+  "cpus": [
+    {
+      "model": "AMD Ryzen 9 9950X3D 16-Core Processor          ",
+      "speed": 4292,
+      "times": {
+        "user": 4736421,
+        "nice": 0,
+        "sys": 7434968,
+        "idle": 35838078,
+        "irq": 1935000
+      }
+    },
+    {
+      "model": "AMD Ryzen 9 9950X3D 16-Core Processor          ",
+      "speed": 4292,
+      "times": {
+        "user": 6385265,
+        "nice": 0,
+        "sys": 3331203,
+        "idle": 38292843,
+        "irq": 209609
+      }
+    },
+    {
+      "model": "AMD Ryzen 9 9950X3D 16-Core Processor          ",
+      "speed": 4292,
+      "times": {
+        "user": 2138328,
+        "nice": 0,
+        "sys": 1343296,
+        "idle": 44527687,
+        "irq": 85296
+      }
+    },
+    {
+      "model": "AMD Ryzen 9 9950X3D 16-Core Processor          ",
+      "speed": 4292,
+      "times": {
+        "user": 2128390,
+        "nice": 0,
+        "sys": 1120562,
+        "idle": 44760359,
+        "irq": 80468
+      }
+    },
+    {
+      "model": "AMD Ryzen 9 9950X3D 16-Core Processor          ",
+      "speed": 4292,
+      "times": {
+        "user": 2352906,
+        "nice": 0,
+        "sys": 1430187,
+        "idle": 44226218,
+        "irq": 99531
+      }
+    },
+    {
+      "model": "AMD Ryzen 9 9950X3D 16-Core Processor          ",
+      "speed": 4292,
+      "times": {
+        "user": 2384765,
+        "nice": 0,
+        "sys": 1068906,
+        "idle": 44555640,
+        "irq": 88609
+      }
+    },
+    {
+      "model": "AMD Ryzen 9 9950X3D 16-Core Processor          ",
+      "speed": 4292,
+      "times": {
+        "user": 1952812,
+        "nice": 0,
+        "sys": 878921,
+        "idle": 45177578,
+        "irq": 74718
+      }
+    },
+    {
+      "model": "AMD Ryzen 9 9950X3D 16-Core Processor          ",
+      "speed": 4292,
+      "times": {
+        "user": 1999281,
+        "nice": 0,
+        "sys": 815078,
+        "idle": 45194937,
+        "irq": 72515
+      }
+    },
+    {
+      "model": "AMD Ryzen 9 9950X3D 16-Core Processor          ",
+      "speed": 4292,
+      "times": {
+        "user": 2038234,
+        "nice": 0,
+        "sys": 1049312,
+        "idle": 44921750,
+        "irq": 87312
+      }
+    },
+    {
+      "model": "AMD Ryzen 9 9950X3D 16-Core Processor          ",
+      "speed": 4292,
+      "times": {
+        "user": 2131765,
+        "nice": 0,
+        "sys": 946281,
+        "idle": 44931250,
+        "irq": 82921
+      }
+    },
+    {
+      "model": "AMD Ryzen 9 9950X3D 16-Core Processor          ",
+      "speed": 4292,
+      "times": {
+        "user": 1816515,
+        "nice": 0,
+        "sys": 819562,
+        "idle": 45373218,
+        "irq": 70140
+      }
+    },
+    {
+      "model": "AMD Ryzen 9 9950X3D 16-Core Processor          ",
+      "speed": 4292,
+      "times": {
+        "user": 1838203,
+        "nice": 0,
+        "sys": 730562,
+        "idle": 45440531,
+        "irq": 67671
+      }
+    },
+    {
+      "model": "AMD Ryzen 9 9950X3D 16-Core Processor          ",
+      "speed": 4292,
+      "times": {
+        "user": 1771062,
+        "nice": 0,
+        "sys": 825984,
+        "idle": 45412250,
+        "irq": 70406
+      }
+    },
+    {
+      "model": "AMD Ryzen 9 9950X3D 16-Core Processor          ",
+      "speed": 4292,
+      "times": {
+        "user": 1889703,
+        "nice": 0,
+        "sys": 683515,
+        "idle": 45436078,
+        "irq": 66421
+      }
+    },
+    {
+      "model": "AMD Ryzen 9 9950X3D 16-Core Processor          ",
+      "speed": 4292,
+      "times": {
+        "user": 7092093,
+        "nice": 0,
+        "sys": 2017218,
+        "idle": 38900000,
+        "irq": 103281
+      }
+    },
+    {
+      "model": "AMD Ryzen 9 9950X3D 16-Core Processor          ",
+      "speed": 4292,
+      "times": {
+        "user": 7291828,
+        "nice": 0,
+        "sys": 1880328,
+        "idle": 38837156,
+        "irq": 97015
+      }
+    },
+    {
+      "model": "AMD Ryzen 9 9950X3D 16-Core Processor          ",
+      "speed": 4292,
+      "times": {
+        "user": 6185390,
+        "nice": 0,
+        "sys": 3888406,
+        "idle": 37935515,
+        "irq": 163546
+      }
+    },
+    {
+      "model": "AMD Ryzen 9 9950X3D 16-Core Processor          ",
+      "speed": 4292,
+      "times": {
+        "user": 6043781,
+        "nice": 0,
+        "sys": 2981390,
+        "idle": 38984140,
+        "irq": 152093
+      }
+    },
+    {
+      "model": "AMD Ryzen 9 9950X3D 16-Core Processor          ",
+      "speed": 4292,
+      "times": {
+        "user": 9390312,
+        "nice": 0,
+        "sys": 5328796,
+        "idle": 33290203,
+        "irq": 194906
+      }
+    },
+    {
+      "model": "AMD Ryzen 9 9950X3D 16-Core Processor          ",
+      "speed": 4292,
+      "times": {
+        "user": 7659625,
+        "nice": 0,
+        "sys": 3727468,
+        "idle": 36622218,
+        "irq": 177937
+      }
+    },
+    {
+      "model": "AMD Ryzen 9 9950X3D 16-Core Processor          ",
+      "speed": 4292,
+      "times": {
+        "user": 4029203,
+        "nice": 0,
+        "sys": 2273281,
+        "idle": 41706828,
+        "irq": 113656
+      }
+    },
+    {
+      "model": "AMD Ryzen 9 9950X3D 16-Core Processor          ",
+      "speed": 4292,
+      "times": {
+        "user": 3973312,
+        "nice": 0,
+        "sys": 1854453,
+        "idle": 42181546,
+        "irq": 108906
+      }
+    },
+    {
+      "model": "AMD Ryzen 9 9950X3D 16-Core Processor          ",
+      "speed": 4292,
+      "times": {
+        "user": 9522218,
+        "nice": 0,
+        "sys": 5924765,
+        "idle": 32562312,
+        "irq": 188531
+      }
+    },
+    {
+      "model": "AMD Ryzen 9 9950X3D 16-Core Processor          ",
+      "speed": 4292,
+      "times": {
+        "user": 7886578,
+        "nice": 0,
+        "sys": 3607718,
+        "idle": 36515015,
+        "irq": 166156
+      }
+    },
+    {
+      "model": "AMD Ryzen 9 9950X3D 16-Core Processor          ",
+      "speed": 4292,
+      "times": {
+        "user": 4440078,
+        "nice": 0,
+        "sys": 2508875,
+        "idle": 41060359,
+        "irq": 125187
+      }
+    },
+    {
+      "model": "AMD Ryzen 9 9950X3D 16-Core Processor          ",
+      "speed": 4292,
+      "times": {
+        "user": 4311875,
+        "nice": 0,
+        "sys": 1929062,
+        "idle": 41768375,
+        "irq": 114546
+      }
+    },
+    {
+      "model": "AMD Ryzen 9 9950X3D 16-Core Processor          ",
+      "speed": 4292,
+      "times": {
+        "user": 5245218,
+        "nice": 0,
+        "sys": 2907968,
+        "idle": 39856125,
+        "irq": 135453
+      }
+    },
+    {
+      "model": "AMD Ryzen 9 9950X3D 16-Core Processor          ",
+      "speed": 4292,
+      "times": {
+        "user": 5378156,
+        "nice": 0,
+        "sys": 2227468,
+        "idle": 40403687,
+        "irq": 131625
+      }
+    },
+    {
+      "model": "AMD Ryzen 9 9950X3D 16-Core Processor          ",
+      "speed": 4292,
+      "times": {
+        "user": 3042046,
+        "nice": 0,
+        "sys": 1651250,
+        "idle": 43316000,
+        "irq": 100296
+      }
+    },
+    {
+      "model": "AMD Ryzen 9 9950X3D 16-Core Processor          ",
+      "speed": 4292,
+      "times": {
+        "user": 3106843,
+        "nice": 0,
+        "sys": 1393000,
+        "idle": 43509453,
+        "irq": 94203
+      }
+    },
+    {
+      "model": "AMD Ryzen 9 9950X3D 16-Core Processor          ",
+      "speed": 4292,
+      "times": {
+        "user": 3421390,
+        "nice": 0,
+        "sys": 1895406,
+        "idle": 42692500,
+        "irq": 103078
+      }
+    },
+    {
+      "model": "AMD Ryzen 9 9950X3D 16-Core Processor          ",
+      "speed": 4292,
+      "times": {
+        "user": 3688156,
+        "nice": 0,
+        "sys": 1633265,
+        "idle": 42687890,
+        "irq": 98328
+      }
+    }
+  ],
+  "totalmem": 33406349312,
+  "commands": [
+    "C:\\Users\\helgus\\Documents\\ChatGPT\\nona\\tools\\node-v26.9.0-win-x64\\node.exe",
+    "C:\\Users\\helgus\\Documents\\ChatGPT\\nona\\harness\\.nona\\repos\\40oleg__nona\\worktrees\\issue-732\\bench\\json-plans.mjs",
+    "--smoke",
+    "--out",
+    "work/json-plans-smoke-1"
+  ],
+  "tooling": {
+    "bench/json-plans.mjs": "418984dd7237f4c888bc66c7e0c44af4359714ba096f60494c3ddee68616b92d",
+    "bench/lib/json-plans.mjs": "73131c043965f4077f792b0aa3290c70468d7fe1425c683264a69a2a758f8b90",
+    "bench/lib/json-memory.mjs": "7f87f8e6b1bcfc8df6f7ea2603f6326989059904501b7b5a89e22cdb15d14333"
+  }
+}

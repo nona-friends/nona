@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+- Reuse bounded, invocation-local JSON key plans for repeated object shapes,
+  including prequoted UTF-16 and UTF-8 property fragments. Preserve mutation,
+  callback and omission behavior and release native plan storage on completion
+  or exceptions. Keep diagnostic byte counts balanced when a callback
+  throws across realms. Read wide objects in slot order while their original
+  shape still matches. Write primitive safe integers in arrays and objects
+  without recursion when there is no replacer. Share native string escaping
+  routines with the key plans to keep small programs within the existing
+  executable size budget
+  ([#732](https://github.com/nona-friends/nona/issues/732)).
+
 - Verify that POSIX benchmark descendants with detached stdio stop within a
   bounded cleanup window after the execution deadline
   ([#850](https://github.com/nona-friends/nona/issues/850)).

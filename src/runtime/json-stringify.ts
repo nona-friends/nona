@@ -11,8 +11,15 @@ import { BoxKind, BoxLayout } from "./boxing.js";
 import { stringLiteral } from "./value.js";
 import { ShapeLayout, ShapeToJSON, emitSlotAddress } from "./shapes.js";
 import { ElementsLayout as E, HoleTag } from "./array-elements.js";
+import {
+    emitJsonKeyPlans,
+    JsonKeyPlan,
+    JsonKeyMember,
+    jsonPlanPropertyLimit,
+} from "./json-key-plans.js";
 
 export function emitJsonStringify(b: RuntimeBuilder): void {
+    emitJsonKeyPlans(b);
     const segmented = jsonBufferOptions().segmented;
     const append = (name: string) =>
         segmented ? "rt.jsonBuilder" + name : "rt.builder" + name;
@@ -414,13 +421,16 @@ export function emitJsonStringify(b: RuntimeBuilder): void {
     // Appends the serialization of the value to the builder of the state record
     // (fifth argument: replacer, gap, indent, builder) and returns true, or
     // returns undefined and appends nothing when the value is omitted.
-    // Plain data takes a direct path: a shaped object (shapes.ts) without
-    // elements and with at most shapedKeyLimit properties has its keys read
-    // off the shape chain into this frame (slot(shapedKeys) on) and its values
-    // read from the slots while the shape stays the same; a dense array element
+    // Small shaped objects without elements reuse a key plan or snapshot
+    // their keys in this frame. Wider shapes keep the Object.keys snapshot.
+    // Values come from current slots while the shape stays the same; a dense array element
     // is read from the element table. Both go through the generic [[Get]] the
     // moment the object changes under them (toJSON and replacers run user code).
-    const shapedKeyLimit = 64,
+    // The plan is native storage owned by the current stringify call.
+    // Use the spare word after the replacer Value (264..279) and before
+    // the shape (288), keeping the recursive frame at its original size.
+    const activePlan = 280,
+        shapedKeyLimit = jsonPlanPropertyLimit,
         shapedKeys = 344;
     rootedFn(
         b,
@@ -491,6 +501,28 @@ export function emitJsonStringify(b: RuntimeBuilder): void {
                     a.lea("rdx", { rip: name });
                     a.call(append("Append"));
                 }
+            };
+            // XMM0 is a Number. Only an exact integer below 2^53 in
+            // magnitude can use the builder's integer writer. NaN, infinities
+            // and fractions fall through without writing any digits.
+            const appendExactInteger = (written: string) => {
+                const general = a.unique("general");
+                a.cvttsd2si("rax", "xmm0");
+                a.cvtsi2sd("xmm1", "rax");
+                a.ucomisd("xmm0", "xmm1");
+                a.jcc("ne", general);
+                a.jcc("p", general);
+                a.mov("r10", 9007199254740992n);
+                a.cmp("rax", "r10");
+                a.jcc("ge", general);
+                a.neg("r10");
+                a.cmp("rax", "r10");
+                a.jcc("le", general);
+                builder();
+                a.mov("rdx", "rax");
+                a.call(append("AppendInteger"));
+                a.jmp(written);
+                a.label(general);
             };
             const dispatch = a.unique("dispatch"),
                 checkToJson = a.unique("checkToJson");
@@ -630,26 +662,7 @@ export function emitJsonStringify(b: RuntimeBuilder): void {
                 a.ucomisd("xmm0", "xmm1");
                 a.jcc("e", nullValue);
             }
-            // An exact integer below 2^53 in magnitude: its digits go straight to the builder.
-            {
-                const general = a.unique("general");
-                a.cvttsd2si("rax", "xmm0");
-                a.cvtsi2sd("xmm1", "rax");
-                a.ucomisd("xmm0", "xmm1");
-                a.jcc("ne", general);
-                a.jcc("p", general);
-                a.mov("r10", 9007199254740992n);
-                a.cmp("rax", "r10");
-                a.jcc("ge", general);
-                a.neg("r10");
-                a.cmp("rax", "r10");
-                a.jcc("le", general);
-                builder();
-                a.mov("rdx", "rax");
-                a.call(append("AppendInteger"));
-                a.jmp(produced);
-                a.label(general);
-            }
+            appendExactInteger(produced);
             builder();
             a.load("rdx", slot(72));
             a.call(append("AppendNumber"));
@@ -707,6 +720,9 @@ export function emitJsonStringify(b: RuntimeBuilder): void {
             a.jcc("ne", array);
             a.mov("rax", 1);
             a.store(slot(208), "rax");
+            a.mov("rax", 0);
+            a.store(slot(activePlan), "rax");
+            a.store(slot(288), "rax");
             a.store(slot(192), "rax");
             const ordinaryKeys = a.unique("ordinaryKeys"),
                 keysReady = a.unique("keysReady"),
@@ -723,10 +739,9 @@ export function emitJsonStringify(b: RuntimeBuilder): void {
                 a.store(slot(144 + n), "rax");
             }
             a.jmp(keysReady);
-            // Slot 192 is the member source: 1 a key list (slot 144), 2 the shape
-            // chain (keys in slot(shapedKeys), the shape in slot 288, its count in
-            // slot 216). A shaped object's keys are strings that are not indices,
-            // every one an enumerable own data property, in slot order.
+            // Only remember a shape for ordinary keys in slot order. A replacer
+            // list can select and reorder arbitrary names. Slot 192 is nonzero
+            // for a frame snapshot or plan, zero for a key list (slot 144).
             a.label(ordinaryKeys);
             {
                 const fill = a.unique("fillKeys"),
@@ -741,13 +756,29 @@ export function emitJsonStringify(b: RuntimeBuilder): void {
                 a.load("r11", { base: "r10", disp: O.elements });
                 a.test("r11", "r11");
                 a.jcc("ne", listKeys);
+                // Match the shaped Object.keys path in object-collections.ts.
+                // Above the plan limit its list still follows slot order.
+                a.lea("r11", { rip: "rt.globalObject" });
+                a.cmp("r10", "r11");
+                a.jcc("e", listKeys);
+                a.store(slot(288), "rax");
                 a.load("rdx", { base: "rax", disp: ShapeLayout.count });
                 a.cmp("rdx", shapedKeyLimit);
                 a.jcc("a", listKeys);
-                a.store(slot(288), "rax");
+                a.store(slot(192), "rax");
                 a.store(slot(216), "rdx");
-                a.mov("r10", 2);
-                a.store(slot(192), "r10");
+                a.load("rcx", slot(56));
+                a.mov("rdx", "rax");
+                a.call("rt.jsonKeyPlan");
+                a.store(slot(activePlan), "rax");
+                const uncached = a.unique("uncachedKeys");
+                a.test("rax", "rax");
+                a.jcc("e", uncached);
+                a.jmp(filled);
+                a.label(uncached);
+                if (b.memoryDiagnostics)
+                    a.call("rt.memdiag.jsonPlanShapeWalks.inc");
+                a.load("rax", slot(288));
                 a.label(fill);
                 a.load("r9", { base: "rax", disp: ShapeLayout.parent });
                 a.test("r9", "r9");
@@ -766,6 +797,24 @@ export function emitJsonStringify(b: RuntimeBuilder): void {
                 a.jmp(loop);
             }
             a.label(listKeys);
+            if (b.memoryDiagnostics) {
+                // Object.keys still reconstructs a shaped key list above the
+                // direct-path width limit. Count that pass too; dictionary and
+                // Proxy enumeration are outside this shape-walk metric.
+                const genericKeys = a.unique("genericKeyList");
+                a.load("r10", slot(72));
+                a.load("rax", { base: "r10", disp: O.kind });
+                a.test("rax", "rax");
+                a.jcc("ne", genericKeys);
+                a.load("rax", { base: "r10", disp: O.shape });
+                a.test("rax", "rax");
+                a.jcc("e", genericKeys);
+                a.load("rax", { base: "r10", disp: O.elements });
+                a.test("rax", "rax");
+                a.jcc("ne", genericKeys);
+                a.call("rt.memdiag.jsonPlanShapeWalks.inc");
+                a.label(genericKeys);
+            }
             a.lea("rcx", slot(144));
             a.mov("rdx", 1);
             a.lea("r8", slot(64));
@@ -884,6 +933,7 @@ export function emitJsonStringify(b: RuntimeBuilder): void {
                 a.jmp("rt.jsonStringifyValue.memberRead");
             }
             a.label(objectKey);
+            const checkShape = a.unique("checkShape");
             // A shaped object's key comes from the snapshot and its value from the
             // slot, as long as the object still has the shape the snapshot was taken
             // from (a toJSON or replacer may have changed it; then the key goes
@@ -892,23 +942,43 @@ export function emitJsonStringify(b: RuntimeBuilder): void {
                 const generic = a.unique("shapedGeneric"),
                     listed = a.unique("listedKey");
                 a.load("rax", slot(192));
-                a.cmp("rax", 2);
-                a.jcc("ne", listed);
-                a.load("rax", slot(200));
+                a.test("rax", "rax");
+                a.jcc("e", listed);
+                const snapshot = a.unique("snapshotKey"),
+                    keyLoaded = a.unique("keyLoaded");
+                a.load("rdx", slot(200));
+                a.load("r11", slot(activePlan));
+                a.test("r11", "r11");
+                a.jcc("e", snapshot);
+                a.mov("rax", "rdx");
+                a.shl("rax", 5);
+                a.add("r11", "rax");
+                a.load("r10", {
+                    base: "r11",
+                    disp: JsonKeyPlan.members + JsonKeyMember.key,
+                });
+                a.load("rdx", {
+                    base: "r11",
+                    disp: JsonKeyPlan.members + JsonKeyMember.slot,
+                });
+                a.jmp(keyLoaded);
+                a.label(snapshot);
+                a.mov("rax", "rdx");
                 a.shl("rax", 3);
                 a.lea("r11", slot(shapedKeys));
                 a.add("r11", "rax");
                 a.load("r10", { base: "r11" });
+                a.label(keyLoaded);
                 a.store(slot(104), "r10");
                 a.mov("rax", 4);
                 a.store(slot(96), "rax");
                 a.load("r10", slot(72));
                 a.load("rax", { base: "r10", disp: O.shape });
+                a.label(checkShape);
                 a.load("r11", slot(288));
                 a.cmp("rax", "r11");
                 a.jcc("ne", generic);
                 a.mov("rcx", "r10");
-                a.load("rdx", slot(200));
                 emitSlotAddress(a, "rcx", "rdx", "rax");
                 a.load("r10", { base: "rax" });
                 a.cmp("r10", CellTag);
@@ -949,8 +1019,11 @@ export function emitJsonStringify(b: RuntimeBuilder): void {
                 a.test("rax", "rax");
                 a.jcc("ne", generic);
                 a.load("rax", { base: "r10", disp: O.shape });
+                // Only a matching non-null snapshot permits a direct value
+                // read. A changed shape or a replacer list still uses [[Get]].
+                a.load("rdx", slot(200));
                 a.test("rax", "rax");
-                a.jcc("ne", generic);
+                a.jcc("ne", checkShape);
                 a.mov("rcx", "r10");
                 a.load("rdx", slot(104));
                 a.call("rt.ownNamedNodeScan");
@@ -1000,10 +1073,32 @@ export function emitJsonStringify(b: RuntimeBuilder): void {
             a.load("rax", slot(208));
             a.test("rax", "rax");
             a.jcc("e", prefixed);
+            const quoteKey = a.unique("quoteKey"),
+                colonReady = a.unique("colonReady");
+            a.load("r11", slot(activePlan));
+            a.test("r11", "r11");
+            a.jcc("e", quoteKey);
+            a.load("rax", slot(200));
+            a.shl("rax", 5);
+            a.add("r11", "rax");
+            a.load("rdx", {
+                base: "r11",
+                disp: JsonKeyPlan.members + JsonKeyMember.fragment,
+            });
+            a.load("r8", {
+                base: "r11",
+                disp: JsonKeyPlan.members + JsonKeyMember.length,
+            });
+            builder();
+            a.call(append("AppendJsonFragment"));
+            a.jmp(colonReady);
+            a.label(quoteKey);
+            if (b.memoryDiagnostics) a.call("rt.memdiag.jsonPlanKeyQuotes.inc");
             builder();
             a.load("rdx", slot(104));
             a.call("rt.builderAppendQuoted");
             appendLiteral("rt.json.colon");
+            a.label(colonReady);
             a.load("r10", slot(56));
             a.load("rax", { base: "r10", disp: 24 });
             a.load("rax", { base: "rax" });
@@ -1013,6 +1108,22 @@ export function emitJsonStringify(b: RuntimeBuilder): void {
             appendLiteral("rt.json.space");
             a.label(noColonSpace);
             a.label(prefixed);
+            // A primitive Number has no observable toJSON lookup. Without
+            // a replacer, write a safe integer directly from the rooted
+            // member after its separator and key, avoiding a recursive
+            // frame with space for 64 keys. Keep all other values on the
+            // ordinary path, including boxed numbers and non-finite values.
+            const kept = a.unique("kept"),
+                recurse = a.unique("recurse");
+            a.load("rax", slot(112));
+            a.cmp("rax", 3);
+            a.jcc("ne", recurse);
+            a.load("rax", slot(264));
+            a.cmp("rax", 5);
+            a.jcc("e", recurse);
+            a.movsd("xmm0", slot(120));
+            appendExactInteger(kept);
+            a.label(recurse);
             a.load("rax", slot(56));
             a.store(slot(32), "rax");
             a.lea("rcx", slot(128));
@@ -1022,7 +1133,6 @@ export function emitJsonStringify(b: RuntimeBuilder): void {
             a.call("rt.jsonStringifyValue");
             a.load("rax", slot(128));
             a.test("rax", "rax");
-            const kept = a.unique("kept");
             a.jcc("ne", kept);
             a.load("r10", slot(208));
             a.test("r10", "r10");
