@@ -773,6 +773,7 @@ var __nonaPromiseDrainJobs = (function () {
         coroutineThrow = coroutinePrototype.throw,
         coroutineReturn = coroutinePrototype.return;
     var hasOwn = Object.prototype.hasOwnProperty,
+        getOwnDescriptor = Object.getOwnPropertyDescriptor,
         getPrototypeOf = Object.getPrototypeOf;
     function noop() {}
     // PerformPromiseThen without a result capability.
@@ -1362,7 +1363,9 @@ var __nonaPromiseDrainJobs = (function () {
             error.code = "ERR_INVALID_ARG_TYPE";
             throw error;
         }
-        if (!hasOwn.call(builtinModules, id)) return undefined;
+        // The registry has a null prototype. Lazy lookups must not invoke
+        // a hasOwnProperty.call that user code can replace after startup.
+        if (!(id in builtinModules)) return undefined;
         var index = builtinModules[id],
             failure = linkError(index, objectCreate(null));
         if (failure !== undefined) throw new SyntaxError(failure);
@@ -1375,7 +1378,7 @@ var __nonaPromiseDrainJobs = (function () {
             return __nonaRegexpVm.processBuiltin();
         evaluateModule(index);
         var namespace = moduleTable[index].namespace;
-        return hasOwn.call(namespace, "default")
+        return getOwnDescriptor(namespace, "default")
             ? namespace.default
             : namespace;
     };

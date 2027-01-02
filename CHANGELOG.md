@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Add the global [`WebSocket` client](docs/network.md#global-websocket) for
+  `ws:` and certificate-verified `wss:` on Windows x64 and Linux x64. It
+  links on demand and supports subprotocols, text and binary messages,
+  bounded buffering and closing handshakes
+  ([#875](https://github.com/nona-friends/nona/issues/875)).
+
 - Reuse validated object shapes for repeated key sequences in `JSON.parse`.
   Add opt-in key-cache and prediction diagnostics and a cold-process benchmark
   for repeated object layouts. Reject failed measurements and verify the

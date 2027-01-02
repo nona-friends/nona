@@ -262,7 +262,7 @@ interface Scope {
     variable?: boolean;
 }
 // Property-reflection methods: the argument at the index is a property key.
-const reflectKeyMethods = new Set([
+export const reflectKeyMethods: ReadonlySet<string> = new Set([
     "get",
     "set",
     "has",
@@ -270,12 +270,12 @@ const reflectKeyMethods = new Set([
     "getOwnPropertyDescriptor",
     "defineProperty",
 ]);
-const objectKeyMethods = new Set([
+export const objectKeyMethods: ReadonlySet<string> = new Set([
     "getOwnPropertyDescriptor",
     "defineProperty",
     "hasOwn",
 ]);
-const receiverKeyMethods = new Set([
+export const receiverKeyMethods: ReadonlySet<string> = new Set([
     "hasOwnProperty",
     "propertyIsEnumerable",
     "__lookupGetter__",

@@ -13,8 +13,7 @@
         resolvePromise = core.resolve,
         append = core.append,
         objectCreate = Object.create,
-        defineProperty = Object.defineProperty,
-        hasOwn = Object.prototype.hasOwnProperty;
+        defineProperty = Object.defineProperty;
     // Source text modules: namespace exotic objects, evaluation and import().
     var reflectGetOwn = Reflect.getOwnPropertyDescriptor,
         reflectDefine = Reflect.defineProperty,
@@ -57,7 +56,7 @@
         });
         preventExtensions(target);
         function exported(key) {
-            return typeof key === "string" && hasOwn.call(lookup, key);
+            return typeof key === "string" && key in lookup;
         }
         function ownDescriptor(key) {
             return {
@@ -158,13 +157,16 @@
                 builtinModules[aliases[i]] = index;
                 if (aliases[i] === "node:crypto") installWebCrypto();
             }
-        if (path === "nona:internal/fetch") installFetch(index);
+        if (path === "nona:internal/fetch")
+            installNetworkGlobal(index, "fetch", true);
+        if (path === "nona:internal/websocket")
+            installNetworkGlobal(index, "WebSocket", false);
     };
     // The global crypto (Web Crypto) is node:crypto's webcrypto. The compiler
     // links node:crypto when a program names crypto (builtinModuleRequests),
     // and the module is evaluated on first access, as Node.js does.
     function installWebCrypto() {
-        if (hasOwn.call(globalThis, "crypto")) return;
+        if (reflectGetOwn(globalThis, "crypto")) return;
         var accessor = reflectGetOwn(
             {
                 get crypto() {
@@ -177,29 +179,30 @@
         accessor.enumerable = true;
         defineProperty(globalThis, "crypto", accessor);
     }
-    function installFetch(index) {
-        if (hasOwn.call(globalThis, "fetch")) return;
+    // Resolve private providers by record index, without registering public aliases.
+    function installNetworkGlobal(index, name, enumerable) {
+        if (reflectGetOwn(globalThis, name)) return;
         var accessor = reflectGetOwn(
             {
-                get fetch() {
+                get [name]() {
                     var failure = graphLinkError(index, objectCreate(null));
                     if (failure !== undefined) throw new SyntaxError(failure);
                     evaluateModule(index);
                     return moduleTable[index].namespace.default;
                 },
-                set fetch(value) {
-                    defineProperty(globalThis, "fetch", {
+                set [name](value) {
+                    defineProperty(globalThis, name, {
                         value: value,
                         writable: true,
-                        enumerable: true,
+                        enumerable: enumerable,
                         configurable: true,
                     });
                 },
             },
-            "fetch",
+            name,
         );
-        accessor.enumerable = true;
-        defineProperty(globalThis, "fetch", accessor);
+        accessor.enumerable = enumerable;
+        defineProperty(globalThis, name, accessor);
     }
     var scriptRecord;
     __nonaRegexpVm.registerScript = function (path, specifiers, targets) {
@@ -251,11 +254,11 @@
             var text = String(specifier);
             var target,
                 record = referrer >= 0 ? moduleTable[referrer] : scriptRecord;
-            if (record && hasOwn.call(record.resolved, text))
+            if (record && text in record.resolved)
                 target = record.resolved[text];
             else if (record) {
                 var path = resolveSpecifier(text, record.path);
-                if (path !== undefined && hasOwn.call(modulePaths, path))
+                if (path !== undefined && path in modulePaths)
                     target = modulePaths[path];
             }
             if (target === undefined)

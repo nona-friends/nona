@@ -97,6 +97,644 @@ test("fetch discovery distinguishes globals from bindings and covers computed/op
         ),
     );
 });
+
+test("WebSocket and fetch discovery follows each binding and property independently", () => {
+    const ws = "nona:internal/websocket",
+        fetch = "nona:internal/fetch";
+    for (const target of ["win32-x64", "linux-x64"] as const) {
+        const host = withBuiltinModules(
+            { resolve: () => undefined, read: () => undefined },
+            target,
+        );
+        const open =
+            "function open(url) { const k = clientKey; return new globalThis[k](url); }";
+        for (const [source, expected] of [
+            ["new WebSocket(url)", [ws]],
+            ["typeof globalThis.WebSocket", [ws]],
+            ["typeof this.WebSocket", [ws]],
+            ["if (this && this.Math) console.log(1)", []],
+            ["const read = () => this.WebSocket; read()", [ws]],
+            ["function read() { return () => this.WebSocket; }", []],
+            ["class C { field = this.WebSocket; }", []],
+            ["typeof globalThis.globalThis.WebSocket", [ws]],
+            ["var g = globalThis; new g.WebSocket(url)", [ws]],
+            ["var g = globalThis; new globalThis.g.WebSocket(url)", [ws]],
+            ["var g = this; const k = 'g'; this?.[k]?.WebSocket", [ws]],
+            ["var g = globalThis; Reflect.get(globalThis, 'g').fetch", [fetch]],
+            [
+                "var g = globalThis; const {g: root} = this; new root.WebSocket(url)",
+                [ws],
+            ],
+            [
+                "var g; g = globalThis; function f(g) { return globalThis.g.WebSocket; }",
+                [ws],
+            ],
+            [
+                "var g = this; var d = Object.getOwnPropertyDescriptor(this, 'g'); globalThis.d.value.WebSocket",
+                [ws],
+            ],
+            ["var g = globalThis; typeof globalThis.g.Math", []],
+            [
+                "var p = process; const d = Object.getOwnPropertyDescriptor(this, 'p'); typeof d.value",
+                [],
+            ],
+            ["const g = globalThis; typeof globalThis.g.WebSocket", []],
+            ["function f() { var g = globalThis; } this.g.WebSocket", []],
+            ["var g = globalThis; function f(g) { return g.fetch; }", []],
+            [
+                "const key = 'global' + 'This'; const g = this[key].globalThis; typeof g.WebSocket",
+                [ws],
+            ],
+            ["globalThis?.globalThis?.WebSocket", [ws]],
+            ["globalThis?.other.globalThis.WebSocket", []],
+            [
+                "function f(globalThis) { return globalThis.globalThis.WebSocket; }",
+                [],
+            ],
+            ["const g = globalThis; g?.['Web' + 'Socket']", [ws]],
+            ["let g; g ??= globalThis; new g.WebSocket(url)", [ws]],
+            ["let g; g ||= globalThis; new g.WebSocket(url)", [ws]],
+            ["let g; new (g ??= globalThis).WebSocket(url)", [ws]],
+            ["let g = true; g &&= globalThis; typeof g.fetch", [fetch]],
+            ["let g; g ??= globalThis; function f(g) { return g.fetch; }", []],
+            ["let k = 'WebSocket'; new globalThis[k](url)", [ws]],
+            ["let k = 'WebSocket'; typeof globalThis[k]", [ws]],
+            ["let k = 'WebSocket'; typeof globalThis?.[k]", [ws]],
+            ["let k = 'WebSocket'; new (globalThis?.[k])(url)", [ws]],
+            ["let k = 'Math'; typeof globalThis?.[k]", []],
+            ["let k = 'Math'; typeof globalThis?.globalThis?.[k]", []],
+            ["let k = 'WebSocket'; k in globalThis", [ws]],
+            ["let k; k = 'Web' + 'Socket'; typeof globalThis[k]", [ws]],
+            ["let k = 'fetch'; k in globalThis", [fetch]],
+            [
+                "let k = 'fetch'; if (flag) k = 'WebSocket'; typeof globalThis[k]",
+                [fetch, ws],
+            ],
+            ["let k = 'Math'; typeof globalThis[k]; k in globalThis", []],
+            [
+                "function check(k) { return k in globalThis; } check('WebSocket')",
+                [ws],
+            ],
+            ["let k = 'Math'; obj.WebSocket; typeof globalThis[k]", []],
+            [`${open} const clientKey = 'WebSocket'; open(url)`, [ws]],
+            [`const clientKey = 'WebSocket'; ${open} open(url)`, [ws]],
+            [
+                "function f() { const k = prefix + 'ch'; return typeof globalThis[k]; } const prefix = 'fet'; f()",
+                [fetch],
+            ],
+            [
+                "const key = 'Web'; const k = key + 'Socket'; typeof globalThis[k]",
+                [ws],
+            ],
+            [
+                "const k = 'fetch'; { const k = 'WebSocket'; Reflect.get(globalThis, k); }",
+                [ws],
+            ],
+            [
+                "const k = 'WebSocket'; function f(x=globalThis[k]) { var k; }",
+                [ws],
+            ],
+            [
+                "const k = 'WebSocket'; { const k = 'fetch'; typeof globalThis[k]; }",
+                [fetch],
+            ],
+            ["Object.getOwnPropertyDescriptor(globalThis, 'WebSocket')", [ws]],
+            ["'Web' + 'Socket' in globalThis", [ws]],
+            ["Object.hasOwn(globalThis, 'WebSocket')", [ws]],
+            ["Reflect.has(globalThis, 'WebSocket')", [ws]],
+            ["Reflect.set(globalThis, 'WebSocket', replacement)", [ws]],
+            ["globalThis.hasOwnProperty('WebSocket')", [ws]],
+            ["const g = globalThis; g.hasOwnProperty('WebSocket')", [ws]],
+            ["const g = globalThis; g.propertyIsEnumerable('fetch')", [fetch]],
+            ["const g = globalThis; g?.hasOwnProperty('Web' + 'Socket')", [ws]],
+            [
+                "Object.prototype.hasOwnProperty.call(globalThis, 'fetch')",
+                [fetch],
+            ],
+            ["Object.hasOwn(globalThis, 'Math')", []],
+            ["Reflect.has(globalThis, 'Math')", []],
+            ["Object.hasOwn(globalThis, 'crypto')", ["node:crypto"]],
+            ["const g = globalThis; Reflect.set(g, 'other', value)", []],
+            ["globalThis.hasOwnProperty('Math')", []],
+            [
+                "function f(globalThis) { return globalThis.hasOwnProperty('WebSocket'); }",
+                [],
+            ],
+            ["const {WebSocket: Client} = globalThis; new Client(url)", [ws]],
+            ["const {WebSocket, URL} = globalThis;", [ws]],
+            ["const {fetch, URL} = globalThis;", [fetch]],
+            ["const obj = {WebSocket}; obj[WebSocket]", [ws]],
+            ["function f(x=WebSocket) { var WebSocket; return x; }", [ws]],
+            ["switch(WebSocket) { case 1: let WebSocket; }", [ws]],
+            ["var WebSocket = WebSocket; typeof WebSocket", [ws]],
+            ["typeof WebSocket; if (false) { var WebSocket = 1; }", [ws]],
+            ["WebSocket = replacement", [ws]],
+            ["function f(fetch) { return [fetch, WebSocket]; }", [ws]],
+            ["function f(WebSocket) { return [fetch, WebSocket]; }", [fetch]],
+            ["let WebSocket; typeof globalThis.WebSocket", [ws]],
+            [
+                "function f() { let WebSocket; } typeof WebSocket; typeof fetch",
+                [fetch, ws],
+            ],
+            ["const obj = {WebSocket: 1}; obj.WebSocket", []],
+            ["WebSocket: { break WebSocket; }", []],
+            ["const {WebSocket} = obj; typeof WebSocket", []],
+            [
+                "function f({WebSocket}, fetch) { return [WebSocket, fetch]; }",
+                [],
+            ],
+            ["function f(globalThis) { return globalThis.WebSocket; }", []],
+            ["const g = globalThis; function f(g) { return g.WebSocket; }", []],
+            ["try {} catch (WebSocket) { WebSocket(); }", []],
+            ["{ class WebSocket {} new WebSocket(); }", []],
+            ["const C = class WebSocket { f() { return WebSocket; } }", []],
+            ["const f = function WebSocket() { return WebSocket; }", []],
+            ["for (let WebSocket of list) { WebSocket(); }", []],
+            ["switch(0) { case 0: let WebSocket; case 1: WebSocket(); }", []],
+        ] as const) {
+            assert.deepEqual(
+                builtinModuleRequests(parse(lex(source)), host),
+                expected,
+                source,
+            );
+        }
+        for (const source of [
+            "typeof this.WebSocket",
+            "const read = () => this?.WebSocket;",
+            "var WebSocket; typeof WebSocket",
+            "var g = globalThis; typeof globalThis.g.WebSocket",
+            "import {Client as WebSocket} from './client.mjs'; new WebSocket(url)",
+            "export function WebSocket() {} WebSocket()",
+            "export const {Math} = globalThis;",
+        ])
+            assert.deepEqual(
+                builtinModuleRequests(
+                    parse(lex(source), { module: true }),
+                    host,
+                ),
+                [],
+                source,
+            );
+        for (const [source, expected] of [
+            [
+                "const prefix = 'Web'; new globalThis[`${prefix}Socket`](url)",
+                [ws],
+            ],
+            [
+                "const suffix = 'ocke'; const name = `W${'e' + 'b'}S${suffix}t`; typeof globalThis[name]",
+                [ws],
+            ],
+            ["const {env} = process; console.log(env.PATH)", []],
+            ["const {process: {pid}} = globalThis; console.log(pid)", []],
+            ["const {process: p} = globalThis; console.log(p.pid)", []],
+            ["const {process} = globalThis; process.env[name]", []],
+            ["let p; ({process: p} = globalThis); p.pid", []],
+            [
+                "const k = 'pro' + 'cess'; const {globalThis: {[k]: {env: {PATH}}}} = globalThis",
+                [],
+            ],
+            [
+                "function read({process: p} = globalThis) { return p.getBuiltinModule('path'); }",
+                ["node:path"],
+            ],
+            [
+                "const {globalThis: {WebSocket: Client}, process: {pid}} = globalThis",
+                [ws],
+            ],
+            ["const p = process; const {pid, env: {PATH}} = p", []],
+            ["globalThis?.Math[key]", []],
+            ["const p = process; p?.env[key]", []],
+            ["Reflect.get(process, 'env').PATH", []],
+            ["let env; ({env} = process)", []],
+            ["const env = process && process.env; console.log(env.PATH)", []],
+            ["console.log(globalThis && globalThis.Math)", []],
+            ["use(flag && globalThis && globalThis.WebSocket)", [ws]],
+            ["if ((globalThis && globalThis.Math) || process) run()", []],
+            ["const empty = !(flag ?? (process && process.env))", []],
+            ["if (globalThis && globalThis.WebSocket) run()", [ws]],
+            [
+                "const g = Reflect.get(globalThis, 'globalThis'); new g.WebSocket(url)",
+                [ws],
+            ],
+            [
+                "const g = Object.defineProperty(globalThis, 'app', {value: 1}); typeof g.WebSocket",
+                [ws],
+            ],
+            [
+                "globalThis.Object.defineProperty(globalThis, 'app', {value: 1}).WebSocket",
+                [ws],
+            ],
+            [
+                "Object?.defineProperty(globalThis, 'app', {value: 1}).fetch",
+                [fetch],
+            ],
+            [
+                "const g = Object.defineProperty(globalThis, 'app', {value: 1}); typeof g.Math",
+                [],
+            ],
+            [
+                "const ok = Reflect.defineProperty(globalThis, 'app', {value: 1}); typeof ok.WebSocket",
+                [],
+            ],
+            [
+                "const g = Object.getOwnPropertyDescriptor(globalThis, 'globalThis').value; new g.WebSocket(url)",
+                [ws],
+            ],
+            [
+                "const d = Reflect.getOwnPropertyDescriptor(globalThis, 'globalThis'); typeof d.value.fetch",
+                [fetch],
+            ],
+            [
+                "const k = 'global' + 'This'; const g = Reflect.get(globalThis, k); typeof g.Math",
+                [],
+            ],
+            [
+                "const g = Reflect.get(globalThis, 'globalThis'); const d = Object.getOwnPropertyDescriptor(g, 'process'); typeof d.get",
+                [],
+            ],
+            [
+                "function f(globalThis) { return Reflect.get(globalThis, 'globalThis').WebSocket; }",
+                [],
+            ],
+            [
+                "function connect({WebSocket: Client} = globalThis) { return new Client(url); }",
+                [ws],
+            ],
+            [
+                "const connect = (g = globalThis, {WebSocket: Client} = g) => new Client(url);",
+                [ws],
+            ],
+            [
+                "function connect(g = globalThis) { var g; return new g.WebSocket(url); } connect();",
+                [ws],
+            ],
+            [
+                "function f({g = globalThis}) { var g; return g.fetch; }",
+                [fetch],
+            ],
+            ["function f(g, x = g.WebSocket) { var g = globalThis; }", []],
+            [
+                "const root = globalThis; const f = function(g = root) { return g.fetch; };",
+                [fetch],
+            ],
+            [
+                "function f({g = globalThis}, [{WebSocket: C} = g]) { return C; }",
+                [ws],
+            ],
+            [
+                "const key = 'WebSocket'; function f({[key]: C} = globalThis) { var key; return C; }",
+                [ws],
+            ],
+            ["function f({Math} = globalThis) { return Math; }", []],
+            ["function f(globalThis, {WebSocket} = globalThis) {}", []],
+            ["function f(g = globalThis) { return g.Math; }", []],
+            [
+                "try { throw {} } catch ({g = globalThis}) { console.log(typeof g.WebSocket) }",
+                [ws],
+            ],
+            [
+                "const g = {}; try {} catch ({g = globalThis, h = g}) { h.fetch; } g.WebSocket;",
+                [fetch],
+            ],
+            [
+                "const g = {}; try { g.fetch; } catch ({g = globalThis}) { const globalThis = {}; g.WebSocket; } finally { g.fetch; }",
+                [ws],
+            ],
+        ] as const)
+            for (const module of [false, true])
+                assert.deepEqual(
+                    builtinModuleRequests(parse(lex(source), { module }), host),
+                    expected,
+                    source,
+                );
+        for (const source of [
+            "globalThis[key]()",
+            "globalThis?.globalThis.process[key]('fs')",
+            "process?.getBuiltinModule('process')[key]('fs')",
+            "use(flag ? globalThis : {})",
+            "use(flag && globalThis)",
+            "use(process || fallback)",
+            "use(globalThis ?? fallback)",
+            "use((globalThis ?? {}).process)",
+            "use((flag ? globalThis : {})?.globalThis)",
+            "(globalThis || {})[key]()",
+            "(flag && globalThis).process[key](name)",
+            "(globalThis ?? {}).Reflect.has = custom; Reflect.has(globalThis, 'env')",
+            "const g = fallback || globalThis; g[key]()",
+            "const {getBuiltinModule: get} = process; get(key)",
+            "const {[key]: method} = process; method(name)",
+            "const {env, ...rest} = process; rest[key]()",
+            "const {process: {env, ...rest}} = globalThis; rest[key]()",
+            "const {process: {[key]: method}} = globalThis; method(name)",
+            "const {process: p} = globalThis; use(p)",
+            "let p; ({process: p} = globalThis); p[key](name)",
+            "var p = process; globalThis.p[key](name)",
+            "var {process: p} = globalThis; Object.getOwnPropertyDescriptor(this, 'p').value[key](name)",
+            "var g = globalThis; use(globalThis.g)",
+            "let env; use(({env} = process))",
+            "Reflect.get(process, key)(name)",
+            "Reflect.get(process, 'getBuiltinModule')(name)",
+            "function f(Reflect) { return Reflect.get(process, 'env'); }",
+            "use(Reflect.get(globalThis, 'globalThis'))",
+            "use(Object.defineProperty(globalThis, 'app', {value: 1}))",
+            "use(Object.getOwnPropertyDescriptor(globalThis, 'globalThis'))",
+            "const p = process; function local(p) { return p(1); } p[key]()",
+            "function run(p = process) { var p; return p[key](); }",
+            "const p = require('node:process'); const q = p; q.getBuiltinModule(key)",
+            "Reflect.get(globalThis, key)",
+            "Reflect.has(globalThis, key)",
+            "Reflect.has(globalThis, `Web${suffix}`)",
+            "function Reflect() {} Reflect.has = g => g.WebSocket; globalThis.Reflect.has(globalThis, 'pid')",
+            "globalThis.hasOwnProperty(key)",
+            "function f(Object) { return Object.hasOwn(globalThis, 'Math'); }",
+            "const obj = {hasOwnProperty() { return this.WebSocket; }}; obj.hasOwnProperty.call(globalThis, 'Math')",
+            "const a = b, b = a; Object.hasOwn(globalThis, a)",
+            "Object.getOwnPropertyDescriptor(globalThis, key)",
+            "const {[key]: value} = globalThis;",
+            "function f({[key]: value} = globalThis) {}",
+            "function f({...rest} = globalThis) {}",
+        ]) {
+            const requests = builtinModuleRequests(parse(lex(source)), host);
+            for (const path of [fetch, ws, "node:process"])
+                assert.ok(requests.includes(path), source);
+        }
+        for (const [expression, escapes] of [
+            ["alias.default?.env[key]", false],
+            ["use(alias?.['de' + 'fault'])", true],
+            ["alias?.default[key]('path')", true],
+        ] as const) {
+            const source = `import * as ns from 'node:process'; const alias = ns; ${expression};`;
+            const requests = builtinModuleRequests(
+                parse(lex(source), { module: true }),
+                host,
+            );
+            assert.equal(requests.includes("node:path"), escapes, source);
+            assert.equal(requests.includes(ws), escapes, source);
+        }
+        const userNamespace =
+            "import * as __nona_cjs_d0 from 'node:process'; use(__nona_cjs_d0)";
+        assert.ok(
+            builtinModuleRequests(
+                parse(lex(userNamespace), { module: true }),
+                host,
+            ).includes(ws),
+        );
+    }
+});
+
+test("process property-existence checks select neither inventory nor network globals", () => {
+    const fetch = "nona:internal/fetch",
+        ws = "nona:internal/websocket";
+    for (const target of ["win32-x64", "linux-x64"] as const) {
+        const host = withBuiltinModules(
+            { resolve: () => undefined, read: () => undefined },
+            target,
+        );
+        for (const [source, expected] of [
+            ["Object.hasOwn(process, 'env')", []],
+            ["Reflect.has(globalThis.process, 'pid')", []],
+            ["Object.hasOwn(globalThis.process ?? {}, 'pid')", []],
+            ["const p = globalThis.process ?? {}; Object.hasOwn(p, 'pid')", []],
+            [
+                "const p = typeof process !== 'undefined' ? process : {}; Reflect.has(p, key)",
+                [],
+            ],
+            [
+                "const p = (flag && (fallback ?? globalThis?.process)) || {}; const q = other ? {} : p; 'WebSocket' in q",
+                [],
+            ],
+            [
+                "let p; p = flag ? process || {} : {}; Object.hasOwn?.(p, 'fetch'); function f(p) { use(p); }",
+                [],
+            ],
+            [
+                "function f(process, globalThis) { const p = process ?? globalThis.process; use(p); }",
+                [],
+            ],
+            [
+                "const p = flag ? process : globalThis; Reflect.has(p, 'WebSocket')",
+                [ws],
+            ],
+            [
+                "const p = (flag && globalThis) || process; 'fetch' in p",
+                [fetch],
+            ],
+            [
+                "const p = flag ? globalThis.process : {}; p.getBuiltinModule('path')",
+                ["node:path"],
+            ],
+            ["'env' in (globalThis.process ?? {})", []],
+            [
+                "Object.hasOwn(typeof process !== 'undefined' ? process : {}, 'env')",
+                [],
+            ],
+            ["const p = process; key in (flag ? {} : p || {})", []],
+            ["'WebSocket' in (flag ? process : {})", []],
+            ["'WebSocket' in (globalThis ?? {})", [ws]],
+            ["console.log((globalThis ?? {}).Math.PI)", []],
+            ["console.log((flag ? globalThis : {}).Math)", []],
+            ["console.log((flag && globalThis)?.Math)", []],
+            ["console.log((globalThis || {}).process.pid)", []],
+            ["(globalThis ?? {}).WebSocket", [ws]],
+            ["(flag ? globalThis : {})?.globalThis.fetch", [fetch]],
+            ["(fallback || globalThis).hasOwnProperty('WebSocket')", [ws]],
+            [
+                "(flag && globalThis)?.process?.getBuiltinModule('path')",
+                ["node:path"],
+            ],
+            ["'fetch' in (flag ? process : globalThis)", [fetch]],
+            ["let k = 'WebSocket'; k in (flag ? globalThis : {})", [ws]],
+            ["Reflect.has(flag ? globalThis : process, 'WebSocket')", [ws]],
+            ["Reflect?.has(process || {}, key)", []],
+            ["const p = process; Object.hasOwn?.(fallback ?? p, 'fetch')", []],
+            [
+                "Object.prototype.hasOwnProperty.call((flag && process) || {}, 'pid')",
+                [],
+            ],
+            ["Reflect.has(globalThis ?? {}, 'WebSocket')", [ws]],
+            ["globalThis.Object.hasOwn(process, 'pid')", []],
+            ["globalThis.Reflect.has(process, 'pid')", []],
+            ["globalThis?.['Reflect'].has?.(process, key)", []],
+            [
+                "globalThis.Object.prototype.hasOwnProperty.call(process, 'pid')",
+                [],
+            ],
+            [
+                "const d = globalThis.Object.getOwnPropertyDescriptor(globalThis, 'process'); typeof d.get",
+                [],
+            ],
+            [
+                "const d = Object.getOwnPropertyDescriptor(globalThis, 'process'); typeof d?.get",
+                [],
+            ],
+            [
+                "function check(Object) { return globalThis.Object.hasOwn(process, 'env'); }",
+                [],
+            ],
+            ["globalThis.Object.hasOwn(globalThis, 'WebSocket')", [ws]],
+            ["globalThis.Reflect.get(globalThis, 'fetch')", [fetch]],
+            [
+                "Reflect.set({}, 'keys', replacement, Object); globalThis.Object.hasOwn(process, 'pid')",
+                [],
+            ],
+            ["Object.hasOwn?.(process, 'env')", []],
+            ["Reflect?.has(process, 'pid')", []],
+            ["const p = process; Reflect?.['has']?.(p, name)", []],
+            ["Object.prototype?.hasOwnProperty.call(process, 'pid')", []],
+            ["Reflect.get?.(process, 'env').PATH", []],
+            ["Reflect?.get(globalThis, 'WebSocket')", [ws]],
+            ["Object.hasOwn?.(globalThis, 'fetch')", [fetch]],
+            [
+                "function local(Reflect) { Reflect.has = custom; } Reflect.has(process, 'pid')",
+                [],
+            ],
+            ["Object.keys = custom; Object.hasOwn(process, 'env')", []],
+            [
+                "const r = Object.assign(Reflect, {}); r.get = custom; Reflect.has(process, 'pid')",
+                [],
+            ],
+            [
+                "const r = Reflect.defineProperty(Reflect, 'extra', {value: 1}); if (typeof r === 'object') r.has = custom; Reflect.has(process, 'pid')",
+                [],
+            ],
+            [
+                "Object.prototype.propertyIsEnumerable = custom; globalThis.hasOwnProperty('Math')",
+                [],
+            ],
+            [
+                "globalThis.hasOwnProperty.call = custom; globalThis.hasOwnProperty('Math')",
+                [],
+            ],
+            [
+                "const check = Object.prototype.hasOwnProperty; check.call = custom; globalThis.hasOwnProperty('Math'); Object.prototype.propertyIsEnumerable.call(process, 'pid')",
+                [],
+            ],
+            [
+                "const check = Object.prototype.hasOwnProperty; function f(check) { check.call = custom; } Object.prototype.hasOwnProperty.call(process, 'pid')",
+                [],
+            ],
+            [
+                "Object.assign(Reflect, {get: custom}); Reflect.has(process, 'pid')",
+                [],
+            ],
+            ["cache.set(Reflect, value); Reflect.has(process, 'pid')", []],
+            ["Object.prototype.hasOwnProperty.call(process, 'platform')", []],
+            [
+                "const p = globalThis.process; Object.prototype.propertyIsEnumerable.call(p, name)",
+                [],
+            ],
+            [
+                "const {process: p} = globalThis; Reflect.has(p, name); Object.hasOwn(p, 'getBuiltinModule')",
+                [],
+            ],
+            [
+                "Object.hasOwn(process, 'fetch'); Reflect.has(process, 'WebSocket'); Object.prototype.hasOwnProperty.call(process, 'crypto')",
+                [],
+            ],
+            ["Object.hasOwn(process, 'fetch'); typeof WebSocket", [ws]],
+            ["Reflect.has(process, 'WebSocket'); typeof fetch", [fetch]],
+        ] as const)
+            for (const module of [false, true])
+                assert.deepEqual(
+                    builtinModuleRequests(parse(lex(source), { module }), host),
+                    expected,
+                    source,
+                );
+
+        for (const source of [
+            "function check(Object) { return Object.hasOwn(process, 'env'); }",
+            "function check(Reflect) { return Reflect.has(globalThis.process, 'pid'); }",
+            "function check(Object) { return Object.prototype.hasOwnProperty.call(process, 'env'); }",
+            "function check(Reflect) { return Reflect?.has(process, 'pid'); }",
+            "function check(Object) { return Object.hasOwn(process ?? {}, 'pid'); }",
+            "function check(Object) { return Object.hasOwn(flag ? process : {}, 'pid'); }",
+            "Reflect.get(flag ? process : {}, 'getBuiltinModule')('path')",
+            "use(flag ? process : {})",
+            "Reflect.get(process || {}, 'getBuiltinModule')('path')",
+            "const d = Object.getOwnPropertyDescriptor(globalThis, 'process'); typeof d?.get()",
+            "const d = Object.getOwnPropertyDescriptor(globalThis, 'process'); use(d?.get)",
+            "var Object = replacement; Object.hasOwn(process, 'env')",
+            "Reflect.get?.(process, 'getBuiltinModule')('path')",
+            "Reflect?.get(globalThis, 'process')[key](name)",
+            "const obj = {hasOwnProperty() { return this.getBuiltinModule(name); }}; obj.hasOwnProperty.call(process, 'env')",
+            "const p = process; Object.hasOwn(p, 'env'); use(p)",
+            "const p = globalThis.process ?? {}; Object.hasOwn(p, 'pid'); use(p)",
+            "const p = (flag && process) || {}; const q = other ? {} : p; q[key](name)",
+            "const p = flag ? process : globalThis; typeof p[key]",
+            "const p = flag ? process : use(process); Object.hasOwn(p, 'env')",
+            "const p = flag ? {} : process; function read() { return p; }",
+            "let p; use(p = process ?? {})",
+            "box.p = process || {}",
+            "Reflect.set(process, name, value)",
+            "Reflect.get(process, name)(moduleName)",
+            "process.getBuiltinModule(moduleName)",
+        ]) {
+            const requests = builtinModuleRequests(parse(lex(source)), host);
+            for (const path of ["node:path", fetch, ws])
+                assert.ok(requests.includes(path), source);
+        }
+    }
+});
+
+test("replaced reflection methods can read globals or load builtins through process", () => {
+    for (const target of ["win32-x64", "linux-x64"] as const) {
+        const host = withBuiltinModules(
+            { resolve: () => undefined, read: () => undefined },
+            target,
+        );
+        for (const source of [
+            "Reflect.has = p => !!p.getBuiltinModule('path'); Reflect.has(process, 'pid')",
+            "Object = {hasOwn: p => p.getBuiltinModule('path')}; Object.hasOwn(process, 'env')",
+            "globalThis.Reflect = replacement; Reflect?.has(process, 'pid')",
+            "const k = 'has' + 'Own'; Object[k] = replacement; Object.hasOwn?.(process, 'env')",
+            "Reflect[key] = replacement; Reflect.get(process, 'env')",
+            "let r = Reflect; r.has = replacement; Reflect.has(process, 'pid')",
+            "const r = Object.defineProperty(Reflect, 'extra', {value: 1}); r.has = p => p.getBuiltinModule('path'); console.log(Reflect.has(process, 'pid').sep)",
+            "const r = Object.assign(Reflect, {}); r.has = replacement; Reflect.has(process ?? {}, 'pid')",
+            "const o = Object.assign(Object, {}); o.hasOwn = replacement; Object.hasOwn(process, 'pid')",
+            "const o = Object; const r = o.assign(Reflect, {}); r.has = replacement; Reflect.has(process, 'pid')",
+            "Object.defineProperties(Object.prototype, {}).hasOwnProperty = replacement; Object.prototype.hasOwnProperty.call(process, 'pid')",
+            "({check: Reflect.has} = methods); Reflect.has(process, 'pid')",
+            "Object.defineProperty(Reflect, 'has', {value: replacement}); Reflect.has(process, 'pid')",
+            "Reflect.set(Object, 'hasOwn', replacement); Object.hasOwn(process, 'env')",
+            "Reflect.set({}, 'hasOwn', g => g.WebSocket, Object); console.log(typeof Object.hasOwn(globalThis, 'env'))",
+            "Reflect.set({}, 'has', p => p.getBuiltinModule('path'), Reflect); Reflect.has(process, 'pid')",
+            "const owner = globalThis.Object; Reflect.set({}, 'hasOwn', replacement, owner); globalThis.Object.hasOwn(process, 'pid')",
+            "Object.hasOwn = replacement; globalThis.Object.hasOwn(process, 'pid')",
+            "globalThis.Reflect = replacement; globalThis.Reflect.has(process, 'pid')",
+            "globalThis.globalThis = replacement; globalThis.Object.hasOwn(process, 'pid')",
+            "function check(globalThis) { return globalThis.Reflect.has(process, 'pid'); }",
+            "Object.assign(Reflect, methods); Reflect.has(process, 'pid')",
+            "globalThis.hasOwnProperty = function() { return this.WebSocket }; console.log(typeof globalThis.hasOwnProperty('Math'))",
+            "const g = globalThis; g.propertyIsEnumerable = replacement; globalThis?.propertyIsEnumerable('Math')",
+            "Object.prototype.hasOwnProperty = function() { return this.WebSocket }; globalThis.hasOwnProperty('Math')",
+            "globalThis.__proto__.hasOwnProperty = replacement; globalThis.hasOwnProperty('Math')",
+            "globalThis.__proto__ = {hasOwnProperty() { return this.WebSocket; }}; globalThis.hasOwnProperty('Math')",
+            "globalThis.hasOwnProperty.call = g => g.WebSocket; globalThis.hasOwnProperty.call(globalThis, 'Math')",
+            "Object.defineProperty(globalThis, 'hasOwnProperty', {value: replacement}); globalThis.hasOwnProperty.call(globalThis, 'Math')",
+            "const proto = Object.prototype; proto[key] = replacement; globalThis.propertyIsEnumerable('Math')",
+            "Object.prototype.hasOwnProperty = replacement; Object.prototype.hasOwnProperty.call(process, 'pid')",
+            "const proto = Object.prototype; proto.propertyIsEnumerable = replacement; Object.prototype.propertyIsEnumerable.call(process, 'pid')",
+            "Object.prototype.hasOwnProperty.call = replacement; Object.prototype.hasOwnProperty.call(process, 'pid')",
+            "const check = Object.prototype.hasOwnProperty; check.call = g => g.WebSocket; console.log(typeof Object.prototype.hasOwnProperty.call(globalThis, 'env'))",
+            "const check = Object.prototype.hasOwnProperty; check.call = p => p.getBuiltinModule('path'); console.log(typeof Object.prototype.hasOwnProperty.call(process, 'env').join)",
+            "const check = globalThis.propertyIsEnumerable; let alias; alias = check; Reflect.set(alias, 'call', replacement); Object.prototype.propertyIsEnumerable.call(process, 'pid')",
+            "const {hasOwnProperty: check} = Object.prototype; Object.defineProperty(check, 'call', {value: replacement}); globalThis.hasOwnProperty.call(globalThis, 'Math')",
+            "const check = Reflect.get(Object.prototype, 'hasOwnProperty'); check[key] = replacement; Object.prototype.hasOwnProperty.call(process, 'pid')",
+            "const check = flag ? Object.prototype.hasOwnProperty : other; const alias = fallback ?? check; alias.call = replacement; Object.prototype.hasOwnProperty.call(globalThis, 'env')",
+            "function check() { return Reflect.has(process, 'pid'); } Reflect.has = replacement; check()",
+        ])
+            for (const module of [false, true]) {
+                const requests = builtinModuleRequests(
+                    parse(lex(source), { module }),
+                    host,
+                );
+                for (const path of ["node:path", "nona:internal/websocket"])
+                    assert.ok(requests.includes(path), source);
+            }
+    }
+});
+
 const strip = (source: string) =>
     source
         .replace(/^import[\s\S]*?;\r?\n/gm, "")

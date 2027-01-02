@@ -6,6 +6,10 @@
 
 Nona 程序在没有 Node.js 的情况下运行。下面的宿主 API 由原生运行时和编译进每个可执行文件的小型 JavaScript 前导代码实现。
 
+## 全局 `WebSocket` {#global-websocket}
+
+Windows x64 和 Linux x64 无需导入模块即可使用全局 `WebSocket` 客户端。编译器按需链接它。客户端支持 `ws:`、`wss:`、子协议协商以及文本和二进制消息。`wss:` 会验证证书和主机名。参见 [WebSocket API、限制和测试](/reference/network#global-websocket)（英文）。
+
 ## Paths (`node:path`)
 
 `node:path` / `path` implements Node.js 26 path utilities on all eight native targets.

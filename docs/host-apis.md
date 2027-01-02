@@ -106,6 +106,16 @@ queues; errors, cancellation and completion release their listeners and unread
 bytes through one cleanup path. See the [supported subset, ownership and
 buffering guarantees with tests](network.md#global-fetch).
 
+## Global `WebSocket`
+
+Scripts, CommonJS and ES modules on Windows x64 and Linux x64 can use
+`new WebSocket(url[, protocols])` without imports. The constructor is
+linked on demand. It exposes `EventTarget` listeners, `readyState`, `send`,
+`close`, `binaryType` and `bufferedAmount`. Both `ws:` and `wss:` support
+subprotocols and text or binary messages. `wss:` verifies the certificate
+chain and hostname. See [WebSocket compatibility and validation](network.md#global-websocket)
+for payload types, buffering and closing behavior, TLS limits and native tests.
+
 ## Internationalization (`Intl`)
 
 Nona has its own `Intl` for the `en`/`en-US` locale (`NumberFormat`, `DateTimeFormat`, `Collator`, `PluralRules`, `getCanonicalLocales`, `supportedLocalesOf`) and `toLocaleString`, `toLocaleDateString`, `toLocaleTimeString` and `localeCompare` delegate to it. Other locales fall back to `en-US`; the time zone is UTC. It is linked only when a program names one of these. See [intl](intl.md).

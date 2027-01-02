@@ -125,6 +125,10 @@
             "description": "Fetch source and native acceptance regressions (GitHub-hosted Windows and Linux check jobs).",
             "files": ["fetch", "fetch-source"]
         },
+        "websocket": {
+            "description": "WebSocket wire, lifecycle and native loopback tests (GitHub-hosted Windows and Linux check jobs).",
+            "files": ["websocket", "websocket-source", "websocket-wire"]
+        },
         "dns": {
             "description": "Callback DNS lookup and pg DNS-call equivalent (explicit hosted Linux and Windows check steps).",
             "files": ["dns"]

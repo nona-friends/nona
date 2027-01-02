@@ -11,6 +11,7 @@ import {
 import { fsModuleSource, fsPromisesModuleSource } from "./fs-module.js";
 import { constantsModuleSource } from "./constants-module.js";
 import { CompileError } from "../diagnostics.js";
+import { networkGlobalProviders } from "../global-builtins.js";
 import { getTarget, type Target } from "../target.js";
 import { eventsModuleForTarget } from "./events-module.js";
 import { asyncHooksModuleSource } from "./async-hooks-module.js";
@@ -35,7 +36,11 @@ import { entropySource } from "../selfhost-adapters.js";
 import { httpsModuleSource } from "./https-module.js";
 import { tlsCryptoModuleSource } from "./tls-crypto-module.js";
 import { tlsModuleSource } from "./tls-module.js";
-import { modulesFetch } from "../lib/sources.generated.js";
+import {
+    modulesFetch,
+    modulesWebsocket,
+    modulesWebsocketWire,
+} from "../lib/sources.generated.js";
 import { x509ModuleSource, x509StoreModuleSource } from "./x509-module.js";
 import {
     modulesCryptoAes,
@@ -207,6 +212,8 @@ const sources = new Map<string, (target: Target) => string>([
     ["nona:json", () => jsonModuleSource],
     ["nona:internal/commonjs", () => commonJsModuleSource],
     ["nona:internal/fetch", () => modulesFetch],
+    ["nona:internal/websocket", () => modulesWebsocket],
+    ["nona:internal/websocket-wire", () => modulesWebsocketWire],
     ["nona:internal/tls-crypto", () => tlsCryptoModuleSource],
     ["nona:internal/crypto-aes", () => modulesCryptoAes],
     ["nona:internal/crypto-field", () => modulesCryptoField],
@@ -360,7 +367,7 @@ export function withBuiltinModules(
                 .map((record) => record.path),
         builtinGlobalCandidates: () =>
             target === "win32-x64" || target === "linux-x64"
-                ? ["nona:internal/fetch"]
+                ? [...networkGlobalProviders.values()]
                 : [],
         ...(host.candidates
             ? { candidates: (referrer: string) => host.candidates!(referrer) }

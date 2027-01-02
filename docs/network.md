@@ -1,4 +1,4 @@
-# Networking (`fetch`, `node:dns`, `node:http`, `node:net`, `node:tls`, `node:https`)
+# Networking (`fetch`, `WebSocket`, `node:dns`, `node:http`, `node:net`, `node:tls`, `node:https`)
 
 Nona compiles HTTP/1.1 servers and clients, plain TCP sockets and TLS 1.3
 clients into the executable. The modules follow the Node.js APIs and wire behaviour closely
@@ -34,6 +34,37 @@ not link networking. A script's top-level `var fetch` shares the global property
 and can read the native function
 before assigning its replacement; module and function vars shadow it. Unknown
 computed callable global access conservatively selects the builtin inventory.
+The compiler also recognizes property-existence checks on `process`,
+`globalThis.process` and tracked process aliases. The recognized checks include
+the `in` operator, unshadowed `Object.hasOwn` and `Reflect.has`, and the
+`Object.prototype` methods `hasOwnProperty` and `propertyIsEnumerable`
+invoked through `.call`. These checks
+leave the builtin inventory and private network providers unselected, even for
+computed keys or keys named `fetch` and `WebSocket`. This also holds for
+guarded operands such as `"env" in (globalThis.process ?? {})` and
+`Object.hasOwn(typeof process !== "undefined" ? process : {}, "env")`.
+An inline check such as `typeof (globalThis.process ?? {}).getBuiltinModule`
+also leaves networking out. Storing the guarded value in a local binding
+preserves this behavior.
+For example, after `const p = globalThis.process ?? {}`, both
+`Object.hasOwn(p, "pid")` and `typeof p.getBuiltinModule === "function"`
+leave fetch, WebSocket and the network runtime out of the executable.
+A guarded literal call such as `p.getBuiltinModule && p.getBuiltinModule("path")`
+still requests only `node:path`.
+This also applies to [statically re-exported getters](process.md#process-api).
+For example, `if (globalThis.Boolean?.(get)) get("path")` leaves networking
+out when `get` is the imported getter and `Boolean` is the original global.
+If a module re-exports the getter as `get` and `p` is its namespace,
+`Boolean((p ?? {}).get)` also leaves networking out.
+The same rule applies to `Boolean(globalThis.process)` and `Boolean(globalThis)`.
+A shadowed or replaced `Boolean` can inspect the object or call the getter
+with any module name, so the compiler includes the inventory and both
+networking providers.
+If a branch can supply the global object, the key still selects its provider.
+For example, `const p = flag ? process : globalThis` followed by
+`Reflect.has(p, "WebSocket")` selects WebSocket alone.
+Passing the process object or its builtin getter to an unknown function or
+making a computed builtin lookup selects the inventory and both providers.
 The module host supplies the private fetch provider separately from public
 builtin candidates. Module registration installs its global accessor by record
 index, so lazy fetch discovery does not expose `nona:internal/fetch` through
@@ -147,6 +178,360 @@ content decompression. Other RequestInit fields have no effect. Fetch requests
 identity encoding by default; explicitly requested compressed bodies remain
 encoded. HTTPS retains the existing TLS certificate verification and TLS 1.3
 limits; no fetch option disables verification.
+
+## Global `WebSocket`
+
+On **win32-x64 and linux-x64**, `new WebSocket(url[, protocols])` opens a
+client connection from a script, CommonJS module or ES module. The
+[Node.js 26 global WebSocket](https://nodejs.org/download/release/latest-v26.x/docs/api/globals.html#class-websocket)
+is the compatibility reference.
+
+The compiler selects the private provider for recognized global references,
+including `typeof WebSocket`, `globalThis.WebSocket` and chains such as
+`globalThis.globalThis.WebSocket`. In a classic script, top-level `this`
+and arrows that inherit it also refer to the global object. This rule stops
+at ordinary functions and does not apply to module-level `this`.
+In both scripts and modules, a plain call to a function created with
+`Function` uses that function's own strictness. The compiler recognizes
+`Function("return typeof this.WebSocket")()` and follows the global object
+returned by `const root = Function("return this")()` to reads such as
+`root.WebSocket`. A `"use strict"` directive in the function body makes
+`this` undefined on a plain call.
+In a script, a top-level `var g = globalThis` makes both
+`g.WebSocket` and `globalThis.g.WebSocket` refer to the same constructor.
+Top-level `let` and `const` bindings and module variables do not create
+global properties. In CommonJS, the loader supplies `global` as an alias of
+`globalThis` unless the file declares its own `global`. Inner bindings
+still shadow the alias.
+The compiler follows aliases obtained from `Reflect.get(globalThis, "globalThis")`,
+`Object.getOwnPropertyDescriptor(globalThis, "globalThis").value` and
+assignments such as `g ??= globalThis`, `g ||= globalThis` and `g &&= globalThis`.
+It also follows the target returned by `Object.defineProperty`. For example,
+after `const g = Object.defineProperty(globalThis, "app", {value: 1})`,
+`typeof g.WebSocket` selects the WebSocket provider.
+A catch parameter default such as
+`catch ({g = globalThis})` makes the same alias available to later defaults
+and the handler. A condition such as `if (this && this.Math)` or
+`globalThis ? 1 : 0` selects no networking provider. The same holds for
+guarded reads such as `const env = process && process.env` and
+`console.log((globalThis ?? {}).Math.PI)`. A conditional or logical
+expression can also supply the receiver directly. For example,
+`(flag ? globalThis : {})?.WebSocket` selects only the WebSocket provider.
+
+The compiler follows known keys in nested patterns and tracks renamed
+bindings. Both
+`const {process: {pid}} = globalThis` and `const {process: p} = globalThis`
+followed by `p.pid` leave networking out. So do `const {env} = process`,
+`Reflect.get(process, "env")` and `process.env?.[name]`. In the last example
+the key applies to the environment. A dynamic key on `process` itself
+or a rest pattern can expose `getBuiltinModule`, so the compiler keeps the
+builtin inventory in those cases.
+
+The compiler follows immutable string keys by lexical binding, even when a
+function appears before the outer constant it uses. It resolves concatenations
+and template literals when every operand or substitution is a constant string.
+For example, after `const prefix = "Web"`, ``globalThis[`${prefix}Socket`]``
+selects only the WebSocket provider. If the compiler cannot
+resolve the key in `new globalThis[k](url)`, `typeof globalThis[k]`,
+`typeof globalThis?.[k]` or `k in globalThis`,
+it selects networking providers whose names occur as string values or
+constant string expressions in that source. A name supplied entirely at run time
+can be missed. Use an explicit reference in that case.
+
+Parameter defaults can alias or destructure the global object. Both
+`function connect(g = globalThis) { var g; return g.WebSocket; }` and
+`function connect({WebSocket: Client} = globalThis) {}` select only the
+WebSocket provider. Property checks such as
+`globalThis.hasOwnProperty("WebSocket")` select the named provider.
+Checking `Math` with `Object.hasOwn` or `Reflect.has` selects neither networking
+provider. The same holds for checks on `process`, including optional calls
+such as `Object.hasOwn?.(process, "env")` and `Reflect?.has(process, "pid")`,
+and calls through `globalThis.Object` or `globalThis.Reflect`.
+The compiler tracks the process object returned by CommonJS `require` and
+by loaders made with `createRequire`. The generated table alone does not
+expose the object to user code. Checking
+`Object.hasOwn(require("node:process"), "env")` leaves networking out.
+
+The compiler checks for replacements across the entry script, any script
+prelude and all reachable user modules, including dynamic import targets
+and cycles. It excludes trusted builtin sources. A call that relies on a
+replaced global binding or property-check method keeps the builtin inventory
+and both networking providers. For example,
+if `patch.mjs` assigns `Reflect.has = g => g.WebSocket`, then
+`Reflect.has(globalThis, "env")` in its importer can read the constructor.
+A replacement that receives `process` can call `process.getBuiltinModule`.
+Writing to `Reflect.get` or to a locally shadowed `Reflect` leaves the
+intrinsic `Reflect.has` check selective.
+
+The compiler tracks writes to the global object, `Object`, `Reflect` and
+`Object.prototype`, including writes through the fourth argument of
+`Reflect.set` and aliases returned by `Object.assign`, `Object.defineProperty`
+and `Object.defineProperties`. It follows aliases of these mutators and
+`Reflect.defineProperty`, including destructured bindings. For example,
+after `const {defineProperty: define} = Object`, a call to
+`define(Reflect, "has", descriptor)` affects checks in other modules.
+Static imports and re-exports preserve these identities. If a module
+exports `const r = Reflect`, an importer that writes to `r.has` can change
+`Reflect.has` throughout the graph. Reading `r` or writing to `r.get` alone
+leaves `Reflect.has` checks selective. The compiler also tracks writes
+through `.call`, `.apply` and aliases of `Reflect.apply`. For example,
+`Object.assign.apply(null, [r, {has: custom}])` replaces the same check
+as `Object.assign(r, {has: custom})`.
+
+The compiler also follows arguments into statically resolved helper
+functions, including imported declarations, arrows, aliases and optional
+calls. Given `export function install(r) { r.has = g => g.WebSocket; }`,
+each of `install(Reflect)`, `install(...[Reflect])`, `install.call(null, Reflect)` and
+`install.apply(null, [Reflect])` can change what
+`Reflect.has(globalThis, "env")` returns. This holds when another helper
+forwards the argument, even across a module cycle. Calling `install({})`
+alone leaves the check selective. The analysis combines possible values
+for each parameter across calls. It matches array literals by position
+for spreads and `apply`. Rest parameters keep the positions after the
+fixed parameters. For example, in `function install(_, ...args)`, both
+`args[0]` and `const [r] = args` identify the second argument. An opaque
+argument list can supply any shared reflection object or mutator from
+the first unknown position onward.
+
+Discovery keeps arguments after a named spread, including later spreads.
+With `const prefix = [null]` and `const targets = [{r: Reflect}]`,
+`install(...prefix, ...targets)` passes the object to `args[0]` in
+`install(_, ...args)`. The compiler uses the length of a local constant
+array literal without spreads when its only uses are spreads. If a spread
+can change length, later values can reach any position from their earliest
+possible index. The same argument tracking follows a receiver and a nested
+list through `install.apply(...invocation)` and
+`Reflect.apply(install, ...invocation)`.
+
+Discovery follows writes through aliases of array and object literals,
+including initially empty ones. With `const invocation = [install, null]`,
+the assignment `invocation[2] = [null, {r: Reflect}]` supplies the argument
+list for `Reflect.apply(...invocation)`. Inside `install(_, ...args)`, a
+write to `args[0].r.has` can then replace `Reflect.has`. The compiler combines
+possible values for each slot across writes, keeping unrelated indices
+separate. If discovery cannot resolve the target or list in
+`Reflect.apply(...invocation)`, it conservatively retains the builtin
+inventory for checks that the call could affect.
+
+Calls to `push` can also supply a nested argument list. For example,
+`const a = [null]; a.push([null, {r: Reflect}]); install.apply(...a)`
+passes the same object to `args[0]`. For a local array literal without
+spreads used only in direct `push` calls and spreads, appended arguments
+cannot precede the initial elements. If an alias could shorten the array,
+the compiler considers earlier positions too.
+
+The compiler also tracks explicit receivers passed by `.call`, `.apply`
+and `Reflect.apply`. For example, `install.call(Reflect)` can replace
+`Reflect.has` when `install` writes to `this.has`. An arrow inherits the
+enclosing receiver. For object and array literal arguments, the compiler
+follows named properties and array positions through nested parameter
+patterns. Passing `{r: Reflect}` to `function install({r})` lets a write
+to `r.has` change the check. With `const args = [{r: Reflect}]`, both
+`install(...args)` and `install.apply(null, args)` pass that same object
+to the pattern. Passing `{r: {}, other: Reflect}` leaves the check
+selective. The [discovery tests](../tests/process-builtin-source.test.ts)
+cover these cases across modules.
+
+The compiler follows helper exports through `await import("./patch.mjs")`
+and the first parameter of an import promise's `.then()` callback.
+For example, `import("./patch.mjs").then(({install}) => install(Reflect))`
+can replace the same check. The namespace can also reach arbitrary callbacks.
+The compiler treats exported intrinsic objects as potentially modified
+and exported mutators as able to modify any of the shared objects.
+It also tracks writes to `.call` through aliases of property-check methods.
+For example, after `const check = Object.prototype.hasOwnProperty`, assigning
+to `check.call` affects `Object.prototype.hasOwnProperty.call` in other modules
+but leaves direct calls to `globalThis.hasOwnProperty` intact. The module
+loader captures its own property check before user code runs so these writes
+cannot redirect lookups of lazy globals or builtins.
+
+The provider evaluates on first read. Lexical declarations
+can shadow the global, and a script's top-level `var WebSocket` shares the
+global property. A module's local `WebSocket` binding does not shadow the
+global constructor inside `Function` or indirect `eval` code.
+Computed global calls with unknown keys and exported aliases
+such as `export const env = globalThis` can expose arbitrary properties.
+The compiler conservatively includes the builtin inventory and both networking
+providers in those cases. With selective linking, programs without networking
+references or such escapes omit the network runtime. Fetch and WebSocket have
+independent lazy accessors.
+The linker supplies the provider and wire codec as private module records.
+`process.getBuiltinModule` only exposes public builtins.
+
+### Upgrade and event delivery
+
+- Use an absolute `ws:` or `wss:` URL as a string or `URL` object. The
+  constructor normalizes `http:` to `ws:` and `https:` to `wss:` and rejects
+  fragments. Both `url` and the upgrade request use `/` for an empty path,
+  so `ws://localhost?token=abc` becomes `ws://localhost/?token=abc`.
+  The client strips URL credentials from the upgrade request.
+- The client checks the port against Node.js 26.9.0's restricted port list
+  before creating an HTTP or HTTPS request. For example, `ws://localhost:25/`
+  and `wss://localhost:22/` asynchronously emit `error` followed by `close`
+  with code `1006`.
+- A subprotocol offer can be a string, an iterable of protocol names or the
+  `protocols` field of an options object. The constructor reads an iterable's
+  `Symbol.iterator` method once and throws `TypeError` if it is not callable.
+  Names must be HTTP tokens and unique under case-insensitive comparison.
+  With an offer, the server must select exactly one offered name, matched
+  case-sensitively. With no offer, `protocol` is the empty string and a
+  server selection fails the upgrade.
+- The client uses an HTTP/1.1 upgrade over the native HTTP or HTTPS transport
+  with a dedicated socket. It requires status 101, single `Connection: Upgrade`
+  and `Upgrade: websocket` fields and a valid `Sec-WebSocket-Accept`. Duplicate
+  singleton fields, response body framing and extension headers fail validation.
+  Redirect responses also fail the upgrade.
+  A 101 response to [`fetch`](#global-fetch) rejects with `TypeError` and closes
+  the upgraded socket.
+- `wss:` uses the native TLS 1.3 client with certificate chain and hostname or
+  IP address checks. An untrusted certificate or a name mismatch fails before
+  `open`. See [trust anchors](#certificate-verification) and
+  [TLS limitations](#security-limitations).
+- A WebSocket is an `EventTarget`. Listen for `open`, `message`, `error` and
+  `close` with `addEventListener` or the corresponding `on*` properties.
+  `readyState` starts at `CONNECTING` (0) and changes to `OPEN` (1) before
+  `open`. The client keeps the socket paused until microtasks from `open`
+  have run. Code awaiting `open` can install a `message` listener and set
+  `binaryType` before the first message, even when the server sent it with
+  the upgrade response. The client processes those bytes before resuming
+  socket reads. If TLS `close_notify` arrives in the same read as the
+  upgrade, the client delivers complete messages before reporting the
+  disconnect. Each complete text message yields a string in `event.data`.
+  Reassembly precedes strict UTF-8 decoding, so a character can span fragments.
+  The decoder strips one leading UTF-8 byte order mark from each text
+  message and close reason. It preserves interior U+FEFF characters.
+  Binary data arrives as a `Blob` by default or an `ArrayBuffer` when
+  `binaryType` is `"arraybuffer"` at delivery. `event.origin` is the socket
+  URL's origin.
+
+### Sends, backpressure and closing
+
+- `send` accepts strings, `Blob`, `ArrayBuffer` and views over ordinary
+  `ArrayBuffer` storage, including typed arrays and `DataView`. It throws
+  `InvalidStateError` in `CONNECTING` and discards sends in `CLOSING` or
+  `CLOSED`. The client masks outbound frames, snapshots views when queued and
+  preserves message order across asynchronous Blob reads.
+- `bufferedAmount` counts outstanding application payload bytes, including
+  UTF-8 bytes for strings and writes awaiting transport callbacks. Callbacks
+  release bytes when the local write completes. A backpressured write also
+  blocks further writes until `drain`. The send budget is **16 MiB total and
+  1,024 pending application messages per connection**, including empty
+  messages. Exceeding either budget fails the connection. Control frames,
+  framing and transport overhead are outside these budgets.
+- A received message is bounded to **16 MiB and 4,096 data frames**, counting
+  even empty fragments. Control frames may interleave with fragments. The
+  client answers pings until it receives the peer's close frame, even after
+  sending its own close frame. At most one pong can await a write callback.
+  While that write is outstanding or the socket is blocked, the client keeps
+  only the latest ping payload for the next pong. Invalid framing or UTF-8
+  fails the connection.
+- `close([code[, reason]])` accepts an omitted code, `1000` or `3000` through
+  `4999`. The reason can occupy at most 123 UTF-8 bytes. Providing a nonempty
+  reason with the code omitted sends `1000`. A local close changes
+  `readyState` to `CLOSING` (2) and sends the close frame after queued sends.
+  A peer-initiated close discards unsent data and replies with the peer's code
+  or an empty close frame. On clean completion, `close` reports the peer's
+  `code` and `reason` with `wasClean: true`. A peer close without a code is
+  reported as `1005`.
+- Setup and stalled sends each have a 30 s deadline. The send deadline
+  remains active while queued messages drain in `CLOSING`. After each
+  application write the client records `bytesWritten + writableLength`.
+  On both TCP and established TLS sockets these counters describe the same
+  TCP byte stream, including any TLS record overhead. Partial writes up to
+  that position renew the deadline even before a callback or `drain` fires.
+  When only pongs are pending on an open socket, write callbacks and
+  `drain` renew the deadline. The first application send queued behind a
+  pong gets a full 30 s interval, including time spent reading a Blob.
+  Queueing more sends or exchanging pings and pongs cannot prolong a
+  stalled send. Completing the close write starts a fresh 30 s deadline
+  for the closing handshake, independent of ping traffic. An idle open
+  socket has no WebSocket deadline.
+  Teardown releases the request or socket, timers and queued data and resets
+  `bufferedAmount`.
+  Failure, abrupt disconnect and cancellation during setup emit `error`
+  followed by one `close` with code `1006`, an empty reason and
+  `wasClean: false`. Normal close and failure handlers see `CLOSED` (3).
+  Closing during `CONNECTING` dispatches those failure events synchronously
+  and exposes `CLOSING` on return, matching the pinned Node.js 26.9.0 trace.
+  Before socket assignment, `ClientRequest` holds the offer in `_offeredSocket`.
+  Because the upgrade uses a dedicated agent, cancellation can destroy that
+  socket immediately and handle any pending lookup error. Shared HTTP agents
+  retain control of their own offers.
+
+### Differences from Node.js
+
+WebSocket URLs require an ASCII hostname. Nona's URL parser does not perform
+IDNA conversion. Supply the Punycode form of an internationalized hostname,
+for example `ws://xn--mnich-kva.de/` for `ws://münich.de/`.
+Nona also rejects explicit port zero before dispatch because its HTTP client
+would otherwise substitute the default port.
+
+The constructor options only read `protocols`. Node's custom `headers` and
+`dispatcher` and extensions such as `permessage-deflate` are unsupported.
+`extensions` is always empty. TLS uses the operating system's trust roots
+and is limited to TLS 1.3. The byte, frame and time limits above are Nona
+policies. The message, error and close events are provider-local subclasses
+of `Event`. Error events expose a generic `TypeError`.
+
+### WebSocket validation
+
+- The [wire tests](../tests/websocket-wire.test.ts) cover masking, fragmented
+  messages, malformed frames, UTF-8 and the byte and fragment bounds. The
+  [lifecycle tests](../tests/websocket-source.test.ts) control the upgrade,
+  transport callbacks and timers to check backpressure and cleanup.
+- The [native suite](../tests/websocket.test.ts) starts a
+  [loopback peer](../tests/fixtures/websocket-server.mjs) and compares native
+  traces and peer counters with Node.js 26.9.0. Cases cover subprotocols,
+  text, Blob and ArrayBuffer delivery, failed upgrades, untrusted and
+  wrong-host TLS certificates, abrupt EOF and closing during setup. The
+  successful TLS case adds only the fixture's CA in the test process and
+  keeps identity checks enabled.
+- The [discovery tests](../tests/fetch-source.test.ts) check global references
+  and shadowing on both targets. The
+  [linking tests](../tests/runtime-link.test.ts) check availability in all
+  three source formats and verify that programs using only getter checks
+  and literal path lookups omit the network runtime on both x64 targets
+  and `ws2_32.dll` imports on Windows. The
+  [builtin registry tests](../tests/process-builtin-source.test.ts) check
+  target gating and the private provider boundary.
+
+Use the [`check` workflow](../.github/workflows/check.yml) on the PR's tested
+commit. The `windows` shards exercise native Windows x64. The `linux-native`
+job runs the WebSocket and linking tests on native Linux x64. Both use Node.js
+26.9.0. Use these commands from the checked-out repository on either
+GitHub-hosted x64 runner.
+
+```sh
+node --version
+npm ci
+npm run build
+node --test --test-concurrency=1 dist/tests/websocket-wire.test.js dist/tests/websocket-source.test.js dist/tests/websocket.test.js
+node --test --test-concurrency=1 --test-name-pattern="WebSocket|network globals|builtin getter" dist/tests/runtime-link.test.js dist/tests/process-builtin-source.test.js
+```
+
+The workflow passes the actual `RUNNER_ENVIRONMENT` to the tests. The hosted
+cases require `GITHUB_ACTIONS=true` and `RUNNER_ENVIRONMENT=github-hosted`.
+Keep GC stress enabled for the hosted ownership case. Run full validation and
+`npm run compare` on hosted CI.
+
+Retain the test log together with the tested commit, runner target and exact
+Node version. The slow-reader case keeps the peer paused until a native socket
+write returns `false`, then resumes it over a separate HTTP connection. It
+checks for `drain` on that socket, ordered delivery, the 16 MiB overflow
+failure and peer counters. The short-cycle case runs
+six connections with two 16 KiB messages each, bracketed by warm-up and
+retry connections. It compares discard and retain-all runs, checks backing
+storage after collection, and requires zero active sockets and timers at exit.
+
+The sustained case runs only on GitHub-hosted Linux x64. It uses one native
+receiver image in fresh processes for three rounds of 8 MiB discard, 30 MiB
+discard and 30 MiB retain-all. It records sampled
+`process.memoryUsage().arrayBuffers` and the receiver's own peak RSS
+(`VmHWM` from `/proc/self/status`). Against the 8 MiB discard median, the
+30 MiB discard median may grow by at most 8 MiB and the retain-all median
+must grow by at least 11 MiB for each metric. Keep the per-round JSON
+diagnostics alongside the Windows and Linux compatibility and GC stress
+results.
 
 ## `node:dns`
 
@@ -711,7 +1096,7 @@ Stated plainly, for the TLS client and the `https` module:
   allows unauthorized peers; replacing `checkServerIdentity` replaces the identity
   check and must explicitly compose with it when adding pinning.
 - **Client only.** `tls.createServer` and `https.createServer` throw. HTTPS
-  fetch uses the same client and certificate-verification rules.
+  fetch and `wss:` use the same client and certificate-verification rules.
 - **Platforms.** win32-x64 and linux-x64 only.
 
 ## Soak test

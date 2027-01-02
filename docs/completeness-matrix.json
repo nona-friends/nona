@@ -70,6 +70,20 @@
                 "note": "Private managed provider for Linux x64 nona:gui virtual lists, log views and tables added after the audit baseline."
             },
             {
+                "specifier": "nona:internal/websocket",
+                "aliases": [],
+                "visibility": "internal",
+                "issue": 875,
+                "note": "Private provider for the global WebSocket client on Linux and Windows x64, added after the audit baseline."
+            },
+            {
+                "specifier": "nona:internal/websocket-wire",
+                "aliases": [],
+                "visibility": "internal",
+                "issue": 875,
+                "note": "Private wire codec for the WebSocket client added after the audit baseline."
+            },
+            {
                 "specifier": "nona:win32/settings",
                 "aliases": [],
                 "visibility": "public",

@@ -8,6 +8,8 @@ Les programmes Nona s’exécutent sans Node.js. Les API de l’hôte ci-dessous
 
 Le `fetch` global est disponible sans import réseau sous Windows x64 et Linux x64, dans les scripts, CommonJS et les modules ES. Il prend en charge JSON, les corps binaires, les redirections, l’annulation et la lecture progressive avec des files de 16 Kio. Consommez ou annulez chaque corps de réponse, y compris les réponses 401 ; l’application gère la réauthentification. Voir le [sous-ensemble Fetch et la gestion des réponses](/reference/network#global-fetch) (en anglais).
 
+Le client global `WebSocket` est disponible sans importation sur Windows x64 et Linux x64. Il est lié à la demande et prend en charge `ws:`, `wss:`, la négociation de sous-protocoles et les messages texte ou binaires. `wss:` vérifie le certificat et le nom d’hôte. Consultez [l’API WebSocket, ses limites et ses tests](/reference/network#global-websocket) (en anglais).
+
 `dns` et `node:dns` proposent `lookup` par callback sur Linux/Windows x64. Voir les [limites DNS et résultats PostgreSQL](/reference/network#node-dns).
 
 ## Vue d’ensemble

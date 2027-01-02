@@ -50,13 +50,18 @@ export const hostGlobalNames = [
     "queueMicrotask",
     "performance",
 ] as const;
+/** Private modules whose default exports supply lazy networking globals. */
+export const networkGlobalProviders: ReadonlyMap<string, string> = new Map([
+    ["fetch", "nona:internal/fetch"],
+    ["WebSocket", "nona:internal/websocket"],
+]);
 export const mutableGlobalNames: ReadonlySet<string> = new Set([
     "globalThis",
     "TextEncoder",
     "TextDecoder",
     "Intl",
     "process",
-    "fetch",
+    ...networkGlobalProviders.keys(),
     "Iterator",
     ...hostGlobalNames,
     "Math",

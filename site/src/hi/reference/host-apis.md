@@ -6,6 +6,10 @@
 
 Nona प्रोग्राम Node.js के बिना चलते हैं। नीचे दिए गए होस्ट API नेटिव रनटाइम और छोटे JavaScript प्रील्यूड द्वारा लागू किए गए हैं, जो हर एक्ज़ीक्यूटेबल में कंपाइल होते हैं।
 
+## वैश्विक `WebSocket` {#global-websocket}
+
+Windows x64 और Linux x64 पर वैश्विक `WebSocket` क्लाइंट बिना इम्पोर्ट के उपलब्ध है। यह ज़रूरत पड़ने पर लिंक होता है। इसमें `ws:`, `wss:`, सबप्रोटोकॉल का चयन और टेक्स्ट व बाइनरी संदेश समर्थित हैं। `wss:` प्रमाणपत्र और होस्टनाम की जाँच करता है। [WebSocket API, सीमाएँ और परीक्षण](/reference/network#global-websocket) (अंग्रेज़ी में) देखें।
+
 ## Paths (`node:path`)
 
 `node:path` / `path` implements Node.js 26 path utilities on all eight native targets.

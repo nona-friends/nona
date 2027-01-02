@@ -9,8 +9,45 @@ implemented builtin, with shared identity for bare and `node:` aliases.
 `getBuiltinModule('process') === process`. Unknown names return `undefined`;
 non-string arguments, including boxed strings, throw `ERR_INVALID_ARG_TYPE`.
 Nona modules without a default export return their actual module namespace
-through the explicit `nona:` name. The compiler links literal requests or the
-target-supported inventory for computed requests; evaluation remains lazy.
+through the explicit `nona:` name. Literal calls link the requested providers
+and their dependencies. Evaluation stays lazy.
+
+The compiler tracks `process` by lexical binding, including aliases initialized
+with nested `??`, `||`, `&&` and conditional expressions. For example,
+`const p = globalThis.process ?? {}` followed by `Object.hasOwn(p, "pid")`
+keeps the process prelude without requesting any modules. The same holds for
+a `typeof` or truthiness check on `p.getBuiltinModule` or an immutable local
+copy. With `const get = p?.getBuiltinModule`, both `Boolean(get)` and
+`globalThis.Boolean?.(get)` check availability without calling the getter.
+This assumes the call resolves to the original `Boolean`. A shadowing
+parameter or a replacement in any reachable user source can invoke the
+getter and therefore requires the target's builtin inventory.
+
+Static ES module imports preserve the getter through named, renamed, star,
+namespace and default re-exports. For example, a module can write
+`export {getBuiltinModule as get} from "node:process"`. An importer that
+uses `if (Boolean(get)) get?.("path")` requests only `node:path` and its
+dependencies in addition to the static imports. The same applies when
+a module imports the getter as `get` and uses `export default get ?? null`.
+The compiler follows each possible getter through conditional and logical
+expressions to its uses in the importer. When a namespace `ns`
+re-exports the getter under its original name, both
+`const {getBuiltinModule: get} = ns` and `const get = ns.getBuiltinModule`
+preserve this behavior. If the module uses `export * as api from "node:process"`,
+the importer can also use `const {api: {getBuiltinModule: get}} = ns`.
+A `Boolean(get)` check alone adds no providers.
+Passing the getter or a namespace containing it to an unknown function,
+exposing it through `import()`, or calling it with a computed module name
+selects the inventory.
+The [discovery tests](../tests/process-builtin-source.test.ts) check the
+requests at the importing call site.
+
+With `import * as ns from "node:process"`, `ns.default` is the process object.
+Passing it, `globalThis?.process` or `process?.getBuiltinModule("process")`
+to a function selects the target's builtin inventory so that the function
+can look up modules through its parameter. Calling a local function named
+`process` or a parameter that shadows an alias leaves the builtin inventory
+and its networking providers out of the program.
 The opt-in [`nona:gui`](gui.md) provider requires an explicit import or literal
 request before a computed lookup can find it, keeping console ELF dependencies
 independent of GTK.

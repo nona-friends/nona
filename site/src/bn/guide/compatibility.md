@@ -4,6 +4,8 @@ HTTP/1.1 servers enforce `headersTimeout` and `requestTimeout`, with independent
 
 Windows x64 ও Linux x64-এ স্ক্রিপ্ট, CommonJS এবং ES মডিউলে নেটওয়ার্ক ইমপোর্ট ছাড়াই গ্লোবাল `fetch` পাওয়া যায়। JSON, বাইনারি বডি, রিডাইরেক্ট, বাতিলকরণ এবং 16 KiB বাইট কিউ দিয়ে ধাপে ধাপে পড়া সমর্থিত। 401 সহ প্রতিটি রেসপন্স বডি পড়ুন বা বাতিল করুন; পুনরায় প্রমাণীকরণ অ্যাপ্লিকেশন নিয়ন্ত্রণ করে। [Fetch উপসেট ও রেসপন্সের মালিকানা](/reference/network#global-fetch) দেখুন (ইংরেজিতে)।
 
+Windows x64 ও Linux x64-এ কোনো ইমপোর্ট ছাড়াই গ্লোবাল `WebSocket` ক্লায়েন্ট ব্যবহার করা যায়। প্রয়োজন হলে এটি লিঙ্ক হয়। এটি `ws:`, `wss:`, সাবপ্রোটোকল নির্বাচন, টেক্সট ও বাইনারি মেসেজ সমর্থন করে। `wss:` সার্টিফিকেট ও হোস্টনাম যাচাই করে। [WebSocket API, সীমা ও পরীক্ষা](/reference/network#global-websocket) দেখুন (ইংরেজিতে)।
+
 ## পরিধি
 
 Nona স্ক্রিপ্ট ও ES মডিউলের জন্য ECMA-262-এর 11তম সংস্করণের (জুন 2020) নির্ধারক (normative) ভাষা ও বিল্ট-ইনকে লক্ষ্য করে। ECMA-402 আন্তর্জাতিকীকরণ, ব্রাউজার API ও Node.js API আলাদা স্পেসিফিকেশন; Nona কেবল [রেফারেন্সে](/bn/reference/modules) তালিকাভুক্ত হোস্ট API সরবরাহ করে। সম্পূর্ণতার চুক্তি রাখা আছে [`docs/es2020-contract.md`](https://github.com/40oleg/nona/blob/main/docs/es2020-contract.md)-এ। Nona-র নিজস্ব `Intl` (ECMA-402) কেবল `en`/`en-US` লোকেল জানে; অন্য লোকেল এতে ফিরে আসে, আর টাইম জোন UTC।

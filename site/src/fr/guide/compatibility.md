@@ -4,6 +4,8 @@ HTTP/1.1 servers enforce `headersTimeout` and `requestTimeout`, with independent
 
 Le `fetch` global est disponible sans import réseau sous Windows x64 et Linux x64, dans les scripts, CommonJS et les modules ES. Il prend en charge JSON, les corps binaires, les redirections, l’annulation et la lecture progressive avec des files de 16 Kio. Consommez ou annulez chaque corps de réponse, y compris les réponses 401 ; l’application gère la réauthentification. Voir le [sous-ensemble Fetch et la gestion des réponses](/reference/network#global-fetch) (en anglais).
 
+Le client global `WebSocket` est disponible sans importation sur Windows x64 et Linux x64. Il est lié à la demande et prend en charge `ws:`, `wss:`, la négociation de sous-protocoles et les messages texte ou binaires. `wss:` vérifie le certificat et le nom d’hôte. Consultez [l’API WebSocket, ses limites et ses tests](/reference/network#global-websocket) (en anglais).
+
 ## Périmètre
 
 Nona cible le langage et les objets intégrés de la 11ᵉ édition normative d’ECMA-262 (juin 2020), pour les scripts et les modules ES. L’internationalisation ECMA-402, les API du navigateur et celles de Node.js sont des spécifications distinctes ; Nona ne fournit que les API de l’hôte listées dans la [Référence](/fr/reference/modules). Le contrat de complétude est tenu dans [`docs/es2020-contract.md`](https://github.com/40oleg/nona/blob/main/docs/es2020-contract.md). L’`Intl` propre à Nona (ECMA-402) ne connaît que la locale `en`/`en-US` ; les autres y sont ramenées et le fuseau horaire est UTC.

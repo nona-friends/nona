@@ -8,6 +8,8 @@ Nona 程序在没有 Node.js 的情况下运行。下面的宿主 API 是编译�
 
 Windows x64 和 Linux x64 上的脚本、CommonJS 和 ES 模块无需导入网络模块即可使用全局 `fetch`。支持 JSON、二进制请求体、重定向、取消以及使用 16 KiB 字节队列的增量读取。每个响应体（包括 401）都必须读取或取消；重新认证由应用程序控制。参见 [Fetch 子集和响应所有权保证](/reference/network#global-fetch)（英文）。
 
+Windows x64 和 Linux x64 无需导入模块即可使用全局 `WebSocket` 客户端。编译器按需链接它。客户端支持 `ws:`、`wss:`、子协议协商以及文本和二进制消息。`wss:` 会验证证书和主机名。参见 [WebSocket API、限制和测试](/reference/network#global-websocket)（英文）。
+
 `dns` 和 `node:dns` 在 Linux/Windows x64 上提供回调式 `lookup`。参见 [DNS 限制与 PostgreSQL 验证结果](/reference/network#node-dns)。
 
 ## 概览

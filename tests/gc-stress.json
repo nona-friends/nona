@@ -16,6 +16,7 @@
         "timers",
         "crypto-keys-lifetime",
         "http-backpressure",
+        "websocket",
         "uncaught-report",
         "gc-stress-roadmap",
         "runtime-roots",

@@ -28,7 +28,6 @@ import { linkBsd } from "./backend/bsd/index.js";
 import {
     loadModuleGraph,
     moduleRequests,
-    builtinModuleRequests,
     resolveRelative,
     type ModuleHost,
     type ModuleRecord,
@@ -171,18 +170,23 @@ export function nodeModuleHost(
     );
 }
 /**
- * Prunes the built-in modules of a loaded graph (src/frontend/builtin-pruning.ts);
- * the modules at `requested` paths are requested by the script and kept whole.
+ * Keep the script's resolved requests whole, including builtin lookups
+ * discovered after loading the module graph (src/frontend/builtin-pruning.ts).
  * NONA_NO_BUILTIN_PRUNING=1 keeps every built-in whole, to measure the effect.
  */
 function prunedModuleGraph(
-    records: ModuleRecord[],
-    requested: (string | undefined)[],
+    path: string,
+    source: string | null,
+    host: ModuleHost,
+    script: Program,
+    dynamic: string[] = [],
 ): ModuleRecord[] {
+    const records = loadModuleGraph(path, source, host, dynamic, {
+        deferBuiltinUsage: true,
+        script,
+    });
     pruneBuiltinModules(records, {
-        fullDemand: records
-            .filter((record) => requested.includes(record.path))
-            .map((record) => record.index),
+        fullDemand: script.scriptRequests?.map(([, index]) => index),
         disabled: !!process.env.NONA_NO_BUILTIN_PRUNING,
     });
     return records;
@@ -207,15 +211,8 @@ export function compileModuleToIR(
             inPhase("parse", () => parse(lex(scriptPrelude))),
         ),
     );
-    const entry = modulePath(fileName),
-        scriptRequests = builtinModuleRequests(script, host);
     const records = inPhase("module-graph", () =>
-        prunedModuleGraph(
-            loadModuleGraph(entry, source, host, scriptRequests, {
-                deferBuiltinUsage: true,
-            }),
-            scriptRequests.map((specifier) => host.resolve(specifier, entry)),
-        ),
+        prunedModuleGraph(modulePath(fileName), source, host, script),
     );
     const main: Program = { ...script, module: true, source: scriptPrelude };
     const bound = inPhase("bind", () => bind(main, records));
@@ -284,41 +281,18 @@ export function compileToIR(
         fileName === undefined
             ? undefined
             : inPhase("module-requests", () => moduleRequests(script));
+    const path = modulePath(fileName ?? "builtin-script.js");
     const dynamic = [
-        ...(requests === undefined
-            ? []
-            : [
-                  ...requests.dynamic,
-                  ...(requests.computed
-                      ? (host.candidates?.(modulePath(fileName!)) ?? [])
-                      : []),
-              ]),
-        ...builtinModuleRequests(script, host),
-    ].filter((s, i, all) => all.indexOf(s) === i);
-    if (!dynamic.length) {
-        const bound = inPhase("bind", () => bind(script));
-        return {
-            ...inPhase("lower", () => lower(bound, lowering)),
-            runtimePrelude: true,
-        };
-    }
-    // Scripts may import() modules; the statically named targets are compiled in.
-    const path = modulePath(fileName ?? "builtin-script.js"),
-        records = inPhase("module-graph", () =>
-            prunedModuleGraph(
-                loadModuleGraph(path, null, host, dynamic, {
-                    deferBuiltinUsage: true,
-                }),
-                dynamic.map((specifier) => host.resolve(specifier, path)),
-            ),
-        );
-    const scriptRequests = dynamic.flatMap((specifier) => {
-        const resolved = host.resolve(specifier, path),
-            index = records.findIndex((record) => record.path === resolved);
-        return index < 0 ? [] : [[specifier, index] as [string, number]];
-    });
+        ...(requests?.dynamic ?? []),
+        ...(requests?.computed ? (host.candidates?.(path) ?? []) : []),
+    ];
+    const records = inPhase("module-graph", () =>
+        prunedModuleGraph(path, null, host, script, dynamic),
+    );
     const bound = inPhase("bind", () =>
-        bind({ ...script, scriptPath: path, scriptRequests }, records),
+        dynamic.length || records.length
+            ? bind({ ...script, scriptPath: path }, records)
+            : bind(script),
     );
     return {
         ...inPhase("lower", () => lower(bound, lowering)),
