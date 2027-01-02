@@ -650,15 +650,15 @@ export function emitShapes(b: RuntimeBuilder): void {
         a.load("rcx", slot(40));
         a.mov("rdx", "rax");
         a.load("r8", slot(48));
-        a.call("rt.shapeInstall");
-        a.mov("rax", 1);
+        a.call("rt.shapeApplyTransition");
         a.label(done);
     });
 
-    // RCX header, RDX validated child shape, R8 source Value*. Callers retain
-    // the receiver and source across growth and invalidate prototype caches.
-    // Publish the shape only once the new slot is initialized.
-    b.fn("rt.shapeInstall", 88, (a) => {
+    // RCX object header, RDX validated child of its current shape, R8 source
+    // Value*. Callers root the object and source across slot growth and
+    // invalidate prototype caches as needed. Initialize the slot before
+    // publishing the child shape, then return RAX 1.
+    b.fn("rt.shapeApplyTransition", 88, (a) => {
         const inline = a.unique("inline"),
             store = a.unique("store"),
             grown = a.unique("grown");
@@ -768,6 +768,7 @@ export function emitShapes(b: RuntimeBuilder): void {
         a.load("rcx", slot(40));
         a.load("r10", slot(64));
         a.store({ base: "rcx", disp: O.shape }, "r10");
+        a.mov("rax", 1);
     });
 
     // R10 a root shape one of whose objects now has RDX properties, more than

@@ -111,7 +111,7 @@ export function emitDefineFieldCached(b: RuntimeBuilder): void {
             a.load("rcx", { base: "rcx", disp: 8 });
             bumpEpochIfPrototype(a, "rcx");
             a.load("r8", slot(56));
-            a.call("rt.shapeInstall");
+            a.call("rt.shapeApplyTransition");
             a.jmp(done);
             for (const [label, reason] of reasons) {
                 a.label(label);

@@ -185,8 +185,9 @@ pair or be checked again. Materialization prevents hits, and extensibility
 is checked even on a match. Prototype changes and collection cannot change
 own-key absence on a shape. Adding a field still calls `bumpEpochIfPrototype`
 to invalidate reads through this object. The helper roots its inputs while
-`rt.shapeInstall` stores the value before publishing the child. This is the
-same slot growth and constructor root policy used by `rt.shapeAddProperty`.
+`rt.shapeApplyTransition` stores the value before publishing the child.
+`rt.shapeAddProperty` and validated JSON prefixes use the same slot growth
+and constructor root policy.
 
 With `propertyCache.diagnostics`, field sites report `ic fc.*` counters at
 exit. A miss counts a shaped probe that found neither pair. The `own` and
