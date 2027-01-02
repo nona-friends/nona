@@ -28,8 +28,9 @@ const retained = [
     "transitionTableBytes",
 ] as const;
 
-// Mode 4 of __nonaMemoryDiagnostic. All fields and histogram bins are
-// uint64, with (inline capacity, property count) in row-major order.
+// Constructor census mode of __nonaMemoryDiagnostic. All fields and histogram
+// bins are uint64, with (inline capacity, property count) in row-major order.
+export const constructorDiagnosticMode = 6;
 export const constructorDiagnosticFields = [...traffic, ...retained] as const;
 export const constructorHistogramStride = maxShapeProperties + 1;
 const histogramOffset = constructorDiagnosticFields.length * 8;
