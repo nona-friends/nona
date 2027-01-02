@@ -12,7 +12,8 @@ jobs:
         steps:
             - uses: actions/checkout@v4
               with:
-                  fetch-depth: 2
+                  # The witness checks its tree against the pinned PR commit.
+                  fetch-depth: 0
                   persist-credentials: false
             - uses: actions/checkout@v4
               with:
