@@ -1,0 +1,156 @@
+{
+    "fixtures": {
+        "integer": {
+            "sha256": "02526cfe038ddcc2d67b187dd92389fd28fc6e4b94c689123cf201e68e991357",
+            "forms": [
+                "0 mov MOV w:r64 r:r64",
+                "3 add ADD rw:r64 r:r64",
+                "6 add ADD rw:r64 r:i32",
+                "13 add ADD rw:r64 r:i8",
+                "17 add ADD rw:r64 r:i8",
+                "21 add ADD rw:r64 r:i32",
+                "28 add ADD rw:r64 r:i32",
+                "35 add ADD rw:r64 r:i32",
+                "42 shl SHL rw:r64 r:u8",
+                "46 shl SHL rw:r64 r:CL"
+            ]
+        },
+        "move-immediates": {
+            "sha256": "a5937bfe7ea3ff592016f3788b193e1db6c458c1a64d12a13317e14cf89b1952",
+            "forms": [
+                "0 mov MOV w:r32 r:i32",
+                "6 mov MOV w:r64 r:i64",
+                "16 mov MOV w:r64 r:i32",
+                "23 mov MOV w:r64 r:i64",
+                "33 mov MOV w:r64 r:i64"
+            ]
+        },
+        "addressing": {
+            "sha256": "235d3bc4718aea32dae053c04f59cccd345e52018f6bd9c8963985523a6a38b8",
+            "forms": [
+                "0 load MOV w:r64 r:m64",
+                "4 store MOV w:m64 r:r64",
+                "8 load MOVZX w:r32 r:m8",
+                "13 load MOVZX w:r32 r:m16",
+                "18 store MOV w:m8 r:r8",
+                "22 addMemory ADD rw:r64 r:m64",
+                "30 addMemory ADD rw:r64 r:m64",
+                "35 addMemory ADD rw:r64 r:m64",
+                "40 addMemory ADD rw:r64 r:m64",
+                "48 lea LEA w:r64 r:address",
+                "55 lea LEA w:r64 r:address"
+            ]
+        },
+        "rip-imm8": {
+            "sha256": "d9cc04f25d63afd8f719c9e74eb4db95ba016e3811d51472fbbd746a6fe87780",
+            "forms": ["0 cmpByte CMP r:m8 r:i8", "7 storeByte MOV w:m8 r:i8"]
+        },
+        "sse": {
+            "sha256": "fdbd010fc207f6629ff44ed64e151323973dbe9d8fb615bab4c2b93ba7326c92",
+            "forms": ["0 loadXmm128 MOVUPS w:xmm r:m128"]
+        },
+        "sse2": {
+            "sha256": "88630b3a85e9258613f87f8386098bb58523a3186e54c9f9ba6e5961fd7f2db7",
+            "forms": [
+                "0 movsd MOVSD rw:xmm r:xmm",
+                "5 movsd MOVSD w:xmm r:m64",
+                "11 storesd MOVSD w:m64 r:xmm",
+                "18 addsd ADDSD rw:xmm r:xmm",
+                "23 addsd ADDSD rw:xmm r:m64",
+                "30 cvtsi2sd32 CVTSI2SD rw:xmm r:r32"
+            ]
+        },
+        "predicates": {
+            "sha256": "fb40a6ac8148a601425eafcff846af932a671cb8627df155339ac7bf14326b4a",
+            "forms": [
+                "0 jcc Jcc r:cc r:rel32",
+                "6 jcc Jcc r:cc r:rel32",
+                "12 jcc Jcc r:cc r:rel32",
+                "18 jcc Jcc r:cc r:rel32",
+                "24 jcc Jcc r:cc r:rel32",
+                "30 jcc Jcc r:cc r:rel32",
+                "36 jcc Jcc r:cc r:rel32",
+                "42 jcc Jcc r:cc r:rel32",
+                "48 jcc Jcc r:cc r:rel32",
+                "54 jcc Jcc r:cc r:rel32",
+                "60 jcc Jcc r:cc r:rel32",
+                "66 jcc Jcc r:cc r:rel32",
+                "72 jcc Jcc r:cc r:rel32",
+                "78 jcc Jcc r:cc r:rel32",
+                "84 jcc Jcc r:cc r:rel32",
+                "90 jcc Jcc r:cc r:rel32",
+                "96 jmp JMP r:rel32"
+            ]
+        },
+        "counted-call": {
+            "sha256": "a9c637536134c260efd2b4f3edbef3d372027f350f970b13c0a7a3c92cf6de3c",
+            "forms": ["0 callUnless Jcc r:cc r:rel8; CALL r:rel32"]
+        },
+        "a64-integer": {
+            "sha256": "937353ae4133b13155e1ce40a0c9b334b1bdda67a3213f54da6813498f585729",
+            "forms": [
+                "0 mov MOV w:r64 r:r64",
+                "4 mov MOV w:r64 r:i64",
+                "12 load MOV w:r64 r:m64",
+                "16 store MOV w:m64 r:r64",
+                "20 load MOV w:r64 r:m64"
+            ]
+        },
+        "a64-fp": {
+            "sha256": "f0acc44eb38b01d19149d91b80bf03f0062598383f491663795b6899a57956d2",
+            "forms": ["0 addsd ADDSD rw:xmm r:xmm", "4 movsd MOVSD w:xmm r:m64"]
+        },
+        "a64-predicates": {
+            "sha256": "2aaaf36e8dda55cc735c5fd2017f530be10e28be33c1dd533926e024c3f2a284",
+            "forms": ["0 jcc Jcc r:cc r:rel32", "20 jcc Jcc r:cc r:rel32"]
+        },
+        "a64-relocations": {
+            "sha256": "061d4ac0a6f953ac6238c50ce71f8e5fabf9d3107ea96989c475ac94d4943a05",
+            "forms": [
+                "0 jmp JMP r:rel32",
+                "4 lea LEA w:r64 r:address",
+                "12 jmp JMP r:rel32"
+            ]
+        },
+        "encoder-0": {
+            "sha256": "8d58df80948869bbfcf9ff87992d30ec18fd5a435c82272cf621c55078b8c441",
+            "forms": ["0 encodeMovRegImm32 MOV w:r32 r:i32"]
+        },
+        "encoder-1": {
+            "sha256": "da9abaf438bc957db125da5a58cc05182c1c6e366f7204f06b5ae9ae0a1fd020",
+            "forms": ["0 encodeSubRsp SUB rw:r64 r:i8"]
+        },
+        "encoder-2": {
+            "sha256": "ac435feb556f54c7bb45a1dde94c01b219752343d21931102a0d7a6f3d7222a4",
+            "forms": ["0 encodeSubRsp SUB rw:r64 r:i32"]
+        },
+        "unsupported-0": {
+            "sha256": "7cb1196f5e5957119eeb609e7e480d520d0591e1705e3816590b63b5b575d5c3",
+            "forms": ["0 unsupported MOV w:r64 r:m64"]
+        },
+        "unsupported-1": {
+            "sha256": "f0dd9badb1c037b59ff4439be0553f2944dbb450560c28f2846e8f54d215ce4d",
+            "forms": ["0 unsupported VADDPD w:ymm r:ymm r:ymm"]
+        },
+        "unsupported-2": {
+            "sha256": "195f6a973ed88a0193090f259b1c4cea76ffdfb337a2d7afaf225b4a60f0ac06",
+            "forms": ["0 unsupported VPADDD w:ymm r:ymm r:ymm"]
+        }
+    },
+    "rejections": {
+        "encoder encodeMovRegImm32 MOV w:r32 r:i32": "547d555ed288b442af9af30d8941730131c4c0052b4fa4113fa4820ab3dd97f5",
+        "encoder encodeSubRsp SUB rw:r64 r:i32": "d6ad41d3a2e899ee0f4fd3ef9f2bb7b94a93bfb0264d4565f20e0ce659e9fce7",
+        "x64 add ADD rw:r64 r:i32": "e6603635ddd0efe1c8b86e5dec904bc436685e483e098c8061c2230e5c05ff91",
+        "x64 load MOV w:r64 r:m64": "cfe5cfb46f9d5f33ccd07816b8970d7c9bb260a36b78e3f539d8d5efaf52923b",
+        "x64 lea LEA w:r64 r:address": "e2db4c17ad004fbe2a614403bbc8697054983f1f2a9296178f3fca8781a3447e",
+        "x64 shl SHL rw:r64 r:u8": "fd5b862553592c3fbd35cd8ed7e1d4fd35bd2f36ac33abccf317be731dc66ea0",
+        "x64 cmpByte CMP r:m8 r:i8": "f59bb8723620c3b76d48ab24d4fe7fdc1fa1330db17d8d3719de69827cfbc44c",
+        "x64 storeByte MOV w:m8 r:i8": "8733def9c7a3257f50e2bae623cae2c3e7888108641d5cdc26f2b37aa59a0a84",
+        "x64 addsd ADDSD rw:xmm r:xmm": "2158270e29370e200af06e1c88e27a27a8bfe069c5e3e48a4a4b5b24fd9dccc5",
+        "x64 jcc Jcc r:cc r:rel32": "7dc90b3c16e64bb574a28ae3bdfeb706bb073772cbbbca296940ad3613c2b812",
+        "arm64 jcc Jcc r:cc r:rel32": "3baaf0b9cdb380891695926ca10bb05e452a3c8a85325a2c749dfe0fe6df4c9e",
+        "arm64 movsd MOVSD rw:xmm r:xmm": "3ded4353e5a1954f8d3c284295cd1da17f369b48809a56d2171968934c903439",
+        "arm64 mov MOV w:r64 r:i64": "894ceb9ddfb71dd9f588a0bc1863c2db0c42e02ad31478a227280398de64785d",
+        "arm64 load MOV w:r64 r:m64": "d5440934a0c3fa591a0ff94c4f59dfa090c77dc5ceca63557973a4838cfa2deb"
+    }
+}

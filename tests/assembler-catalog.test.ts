@@ -15,7 +15,12 @@ interface Validator {
     validateCatalog(data: Catalog): string[];
     catalogEntries(data: Catalog): Catalog[];
     canonicalId(name: string): string | undefined;
-    coverageReport(catalog: Catalog, baseline: Catalog): Catalog;
+    coverageReport(
+        catalog: Catalog,
+        baseline: Catalog,
+        evidence?: Catalog | null,
+        revision?: string,
+    ): Catalog;
 }
 const {
     readCatalog,
@@ -859,3 +864,155 @@ test("regeneration is byte-stable and the independent threshold fails closed", (
         thresholdMet: false,
     });
 });
+
+test("an explicit audit needs both evidence and an independent expected revision", () => {
+    const revision = "a".repeat(40);
+    const catalog = readCatalog(),
+        baseline = readBaseline();
+    const report = (evidence?: Catalog | null, sha?: string) =>
+        coverageReport(catalog, baseline, evidence, sha);
+    assert.throws(() => report(undefined, revision), /missing or invalid/);
+    assert.throws(() => report(null, revision), /missing or invalid/);
+    assert.throws(
+        () => report({ verified: 415 }, revision),
+        /missing or invalid/,
+    );
+    const fake = {
+        schemaVersion: 1,
+        revision,
+        verified: 415,
+        fixtures: [],
+        rejections: [],
+    };
+    assert.throws(() => report(fake), /revision/);
+    assert.throws(
+        () => report(fake, baseline.revision),
+        /stale audit revision/,
+    );
+    assert.throws(() => report(fake, revision), /Invalid assembler evidence/);
+    for (const args of [
+        ["--revision", revision],
+        ["--evidence", "docs/assembler-baseline.json"],
+    ]) {
+        const result = spawnSync(
+            process.execPath,
+            ["scripts/check-assembler-catalog.mjs", ...args],
+            { encoding: "utf8" },
+        );
+        assert.equal(result.status, 1);
+        assert.match(result.stderr, /--evidence FILE with --revision SHA/);
+    }
+});
+
+// Keep the source-only #819 regeneration tests usable without a build.
+// The built test suite can also replay the complete typed oracle.
+if (import.meta.url.endsWith(".js")) {
+    const { compare } = await import("../scripts/assembler-oracle/run.js");
+    const { captured } =
+        await import("./fixtures/assembler-oracle/captured.js");
+    const revision = "b".repeat(40);
+    const evidence = compare(revision, captured);
+    const audited = (artifact: Catalog) =>
+        coverageReport(readCatalog(), readBaseline(), artifact, revision);
+    test("a replay credits a complete canonical form once, apart from the 400-ID gate", () => {
+        const report = audited(evidence);
+        assert.deepEqual(audited(JSON.parse(JSON.stringify(evidence))), report);
+        const rows = reportRows(report);
+        assert.equal(report.sourceSha, readBaseline().revision);
+        const audit = report.independentVerification;
+        assert.equal(audit.status, "validated");
+        assert.equal(audit.revision, revision);
+        assert.equal(audit.missing, 399);
+        assert.equal(audit.thresholdMet, false);
+        assert.equal(report.counts.verified, 1);
+        assert.equal(rows.get("LEA")!.verified, true);
+        assert.equal(rows.get("LEA")!.independentForms.length, 2);
+        assert.equal(rows.get("Jcc")!.independentForms.length, 16);
+        assert.ok(
+            rows
+                .get("Jcc")!
+                .independentForms[0].passed.includes("all-16-conditions"),
+        );
+        assert.ok(
+            rows
+                .get("Jcc")!
+                .independentForms[0].missing.includes(
+                    "short-and-near-branches",
+                ),
+        );
+        assert.ok(
+            rows
+                .get("ADD")!
+                .independentForms[0].missing.includes("carry-and-overflow"),
+        );
+        assert.ok(
+            rows
+                .get("MOVSD")!
+                .independentForms[0].missing.includes("rejected-operands"),
+        );
+        assert.equal(audit.observations.arm64.length, 12);
+        assert.equal(audit.observations.macro.length, 1);
+        assert.equal(audit.observations.unsupported.length, 3);
+        for (const id of [
+            "MOV",
+            "Jcc",
+            "ADD",
+            "CALL",
+            "FLD",
+            "VADDPD",
+            "ADDSD",
+            "SUB",
+        ])
+            assert.equal(rows.get(id)!.verified, false, id);
+        assert.equal(report.counts.rawObserved, 23);
+        assert.equal(
+            coverageReport(readCatalog(), readBaseline()).counts.verified,
+            0,
+        );
+    });
+
+    test("claims cannot substitute a method, rejection, obligation, object or fixture", () => {
+        const changes: ((data: Catalog) => void)[] = [
+            (d) => d.fixtures.pop(),
+            (d) => d.fixtures.push(d.fixtures[0]),
+            (d) => d.fixtures[2].forms.pop(),
+            (d) => (d.fixtures[2].forms[10] = d.fixtures[2].forms[9]),
+            (d) => (d.fixtures[2].forms[9].method = "emit"),
+            (d) => d.fixtures[2].forms[9].checks.passed.pop(),
+            (d) => (d.fixtures[2].forms[9].listing = "lea r15, [r9]"),
+            (d) => (d.fixtures[2].objects = []),
+            (d) => d.fixtures[2].objects[0].command.push("-bad"),
+            (d) => (d.fixtures[2].objects[0].bytes = "00"),
+            (d) =>
+                (d.fixtures[2].objects[0].elf = d.fixtures[1].objects[0].elf),
+            (d) => (d.fixtures[2].objects[0].inputSha256 = "forged"),
+            (d) => (d.fixtures[0].forms[0].checks.missing = []),
+            (d) => d.rejections.splice(4, 1),
+            (d) => (d.rejections[4] = d.rejections[3]),
+            (d) => (d.sources["src/backend/x64/encoder.ts"] = "stale"),
+            (d) => (d.oracle.version = "0.0.0"),
+            (d) => (d.fixtures.at(-1).forms[0].kind = "direct"),
+            (d) => (d.verified = ["MOV"]),
+        ];
+        for (const change of changes) {
+            const data = structuredClone(evidence);
+            change(data);
+            // Even a recomputed digest cannot replace typed or oracle evidence.
+            const { sha256: _, ...payload } = data;
+            data.sha256 = createHash("sha256")
+                .update(JSON.stringify(payload))
+                .digest("hex");
+            assert.throws(
+                () => audited(data),
+                /Invalid assembler evidence/,
+                String(change),
+            );
+        }
+        const catalog = readCatalog();
+        catalog.groups[0].tests.pop();
+        assert.throws(
+            () => coverageReport(catalog, readBaseline(), evidence, revision),
+            /audited catalog/,
+        );
+    });
+}

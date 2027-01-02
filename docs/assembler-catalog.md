@@ -5,7 +5,9 @@ The [catalog](assembler-catalog.json) assigns the 415 x86-64 candidates in
 The [source inventory](assembler-baseline.json) records the audited emitters
 for [#819](https://github.com/nona-friends/nona/issues/819). At the pinned
 revision, 59 IDs have a direct encoder for at least one form and 356 lack
-one. All 415 await independent verification.
+one. The independent audit for
+[#820](https://github.com/nona-friends/nona/issues/820) attaches evidence
+for a separate, explicitly selected revision.
 
 ## Regenerating the report
 
@@ -14,7 +16,6 @@ Run from the repository root with Node.js 26.
 ```sh
 node scripts/check-assembler-catalog.mjs
 node scripts/check-assembler-catalog.mjs --report
-node --test --test-concurrency=1 tests/assembler-catalog.test.ts
 node scripts/check-assembler-catalog.mjs --require-threshold
 ```
 
@@ -29,8 +30,122 @@ the compiler. [Test source](../tests/assembler-catalog.test.ts)
 
 The ordinary check passes with planned entries. `--require-threshold` exits
 with status 1 until 400 distinct IDs have independently checked evidence.
-It currently reports 0 of 400. Both the independent evidence and the
-production observation count are marked unavailable in the JSON.
+Without an evidence file, independent verification is unavailable and the
+report has 0 verified IDs. Production observation counts are separate and
+currently unavailable.
+
+## Offline regression checks
+
+Use the Node.js version in [check.yml](../.github/workflows/check.yml) from
+the repository root.
+
+```sh
+npm ci
+npm run build
+node dist/scripts/assembler-oracle/run.js
+node --test --test-concurrency=1 dist/tests/assembler-oracle-workflow.test.js dist/tests/assembler-oracle.test.js dist/tests/assembler-catalog.test.js
+```
+
+The offline runner compares the typed emitter with hand-authored bytes, fixups,
+linked bytes and x64 listings. It checks that invalid calls throw before
+emitting bytes or fixups. The focused tests also exercise the evidence replay
+and coverage floor using [captured LLVM objects](../tests/fixtures/assembler-oracle/llvm-18.json).
+These tests run without LLVM installed and execute no fixture machine code.
+
+## Hosted LLVM comparison
+
+The `assembler-oracle` job in [check.yml](../.github/workflows/check.yml)
+runs on `main` pushes and through the [admitted PR suites](../.github/workflows/pr-suites.yml).
+It compares the checked-out commit, which is the PR merge revision on a pull
+request. The oracle emits x86-64 and AArch64 ELF objects for inspection. LLVM
+is a validation tool installed on the runner, outside npm dependencies and the
+compiler and executable build paths.
+
+To reproduce the comparison, use Ubuntu 26.04 x64 and a clean checkout of
+the full audited SHA. Run the offline build and tests above, then provision the
+same [Ubuntu LLVM package](https://packages.ubuntu.com/resolute/llvm-18)
+and shared library from the Ubuntu package archive.
+
+```bash
+set -e
+sudo apt-get update
+sudo apt-get install -y --no-install-recommends llvm-18=1:18.1.8-20ubuntu8 libllvm18=1:18.1.8-20ubuntu8
+export PATH="/usr/lib/llvm-18/bin:$PATH"
+export LC_ALL=C
+llvm-mc --version
+
+revision=$(git rev-parse HEAD)
+mkdir -p work/assembler-oracle-evidence
+printf '%s\n' "$revision" > work/assembler-oracle-evidence/revision.txt
+node dist/scripts/assembler-oracle/run.js --compare --revision "$revision" > work/assembler-oracle-evidence/evidence.json
+node scripts/check-assembler-catalog.mjs --report --evidence work/assembler-oracle-evidence/evidence.json --revision "$revision" > work/assembler-oracle-evidence/coverage.json
+```
+
+The comparison requires the exact `18.1.8` banner and registered `x86-64`
+and `aarch64` targets. Missing tools, wrong versions, diagnostics from LLVM,
+and byte or relocation mismatches fail the job. The coverage command replays
+the objects and rechecks the fixture and verified-form floors. The optional
+`--require-threshold` flag on the coverage command enforces the separate
+400-ID goal when evaluating that milestone.
+
+### Reading and replaying evidence
+
+Download `assembler-oracle-<sha>-<attempt>` from the workflow run and match
+`revision.txt` to the audited commit shown by the run. Examine the build,
+test, LLVM, comparison and coverage logs for their respective outcomes.
+When comparison fails, the job uploads the available logs and revision
+without publishing a completed `evidence.json`. A coverage failure can still
+leave valid byte-comparison evidence for diagnosis.
+
+In `evidence.json`, `oracle` records the tool and banner and `sources` hashes
+the relevant sources and built modules. Each fixture records its CPU and OS
+requirements, the exact LLVM commands and input, the captured ELF objects,
+and the extracted instruction bytes and relocations. Find a form by fixture
+name and byte offset to compare its listing, expected and oracle bytes, and
+any linked bytes. In `coverage.json`, `sourceSha` is the historical inventory
+pin, while `independentVerification.revision` identifies the actual audit.
+Per-ID `independentForms` lists the passed, inapplicable and missing obligations.
+
+To replay a downloaded `evidence.json`, build the checkout at the audited
+revision and rerun the catalog command above with the downloaded file and
+an expected `--revision` taken from the workflow run. Replay checks the
+current build, fixture inputs and the captured objects without invoking LLVM.
+
+## Authoring fixtures and updating coverage
+
+1. Add a concrete signature, CPU and OS requirements, and a typed call to
+   the [fixture inventory](../tests/fixtures/assembler-oracle/inventory.ts).
+   Write the matching assembly independently and specify expected bytes and
+   byte offsets from the ISA encoding or the pinned oracle. For x64 fragments,
+   include the expected pre-relocation listing. For branch and address fixtures,
+   record relocation kind, offset, target and addend, plus patched bytes where
+   applicable. Exercise boundaries and use distinguishable operand values.
+2. Add a rejection for an invalid operand of the claimed form. Check the
+   architectural effects and feature requirements that the contract calls for.
+   Match aliases by instruction form while retaining operand order and width.
+   If the oracle chooses a different legal encoding, scope the allowance to
+   that exact instruction and operands, as with the `mov r14, r9` example.
+   [LLVM comparison code](../scripts/assembler-oracle/llvm.ts)
+3. Inspect unsupported forms in the offline JSON's `unsupported` list and
+   the audited `independentVerification.observations.unsupported` list. These
+   records include the reason and the reference assembly can still be checked
+   by LLVM. Scaled-index and VEX examples remain in this category until there
+   is a matching typed emitter. ARM64 and macro observations appear separately
+   from verified x64 entries. The x64 listing checks apply to x64 fragments.
+4. Review changes against the existing [fixture floor](../tests/fixtures/assembler-oracle/floor.json).
+   For deliberate additions or corrections, update its form offsets and
+   fixture and rejection digests using the JSON fingerprint in
+   [audit.ts](../scripts/assembler-oracle/audit.ts), then update its pinned
+   digest in that file. Refresh affected offline captures from raw LLVM MC
+   output at the pinned version using the commands and assembly input in
+   `evidence.json`. The [capture lookup](../tests/fixtures/assembler-oracle/captured.ts)
+   hashes the exact argument array and input together. Review the new coverage
+   report for lost forms before updating the verified-form floor in
+   [assembler-coverage.mjs](../scripts/assembler-coverage.mjs).
+5. Count an ID only after a legal typed form meets all applicable obligations,
+   including independent bytes and the matching rejection. Run the focused
+   tests and compare the previous and new `independentForms` on the hosted job.
+   Keep the seed catalog's planned entries separate from audited evidence.
 
 ## Pinned source inventory
 
@@ -86,7 +201,8 @@ comprise 73 direct methods, four macros and the `tailJump` helper.
   that emitted bytes. `listing` points to a formatter case or identifies
   the default method-name display. Nested calls share the outer entry.
   For example, the vector broadcast appears under its logical name.
-  The displayed `$+7` in `callUnless` assumes the uninstrumented length.
+  At the pin, `callUnless` always displayed `$+7`. The current listing uses
+  the emitted length, including optional call counting.
 - `arm64` separates 80 overrides, five inherited methods and three
   target-only methods. Inherited `rel32` reaches the rejecting `emit`
   override. The prefetch override is a no-op. Neither supplies an ARM64

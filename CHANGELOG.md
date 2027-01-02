@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Check typed x64 and ARM64 encodings, relocations and x64 listings against
+  offline fixtures. Show large positive `movabs` immediates and counted
+  conditional call offsets correctly. Reject unknown branch predicates before
+  emission. Compare fixture objects with pinned LLVM MC on hosted Ubuntu
+  and retain revision-specific evidence, coverage and diagnostics
+  ([#820](https://github.com/nona-friends/nona/issues/820)).
+
 - Reuse validated object shapes for repeated key sequences in `JSON.parse`.
   Add opt-in key-cache and prediction diagnostics and a cold-process benchmark
   for repeated object layouts. Reject failed measurements and verify the

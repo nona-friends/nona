@@ -3,7 +3,8 @@
 The [assembler catalog](assembler-catalog.md) defines the 415 x86-64
 candidate IDs and operand contracts. Its [coverage report instructions](assembler-catalog.md#regenerating-the-report)
 show how to reproduce the pinned baseline, find gaps and check the
-independent verification threshold.
+independent verification threshold. The [hosted LLVM comparison](assembler-catalog.md#hosted-llvm-comparison)
+documents how to reproduce the audit and inspect evidence for a revision.
 
 The [constructor capacity comparison](constructor-capacity.md) records
 the #747 outlier measurements, metadata budget and policy decision.

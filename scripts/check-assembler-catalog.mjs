@@ -1,4 +1,4 @@
-// Structural validation only. No compiler import, instruction execution or oracle.
+// The default check is structural. Explicit audit replay never executes machine code.
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -8,6 +8,7 @@ import { readBaseline, validateBaseline } from "./assembler-baseline.mjs";
 import { summarizeCoverage } from "./assembler-coverage.mjs";
 
 export { readBaseline, validateBaseline };
+export { admits } from "./assembler-baseline.mjs";
 
 const catalogPath = new URL("../docs/assembler-catalog.json", import.meta.url);
 export function readCatalog(path = catalogPath) {
@@ -751,13 +752,21 @@ export function validateCatalog(catalog) {
     return problems;
 }
 
-export function coverageReport(catalog, baseline) {
+export function coverageReport(catalog, baseline, evidence, revision) {
     const catalogProblems = validateCatalog(catalog);
     if (catalogProblems.length) throw Error(catalogProblems.join("\n"));
     const entries = catalogEntries(catalog);
     const baselineProblems = validateBaseline(baseline, entries);
     if (baselineProblems.length) throw Error(baselineProblems.join("\n"));
-    return summarizeCoverage(catalog, baseline, entries);
+    if (
+        evidence !== undefined &&
+        (!isDeepStrictEqual(catalog, readCatalog()) ||
+            !isDeepStrictEqual(baseline, readBaseline()))
+    )
+        throw Error(
+            "Assembler evidence requires the audited catalog and baseline",
+        );
+    return summarizeCoverage(catalog, baseline, entries, evidence, revision);
 }
 
 if (
@@ -768,21 +777,33 @@ if (
         const { values, positionals } = parseArgs({
             options: {
                 report: { type: "boolean" },
+                evidence: { type: "string" },
+                revision: { type: "string" },
                 "require-threshold": { type: "boolean" },
             },
             allowPositionals: true,
         });
         if (positionals.length > 2)
             throw Error("Expected at most a catalog path and a baseline path");
+        if ((values.evidence === undefined) !== (values.revision === undefined))
+            throw Error("Use --evidence FILE with --revision SHA");
         const report = coverageReport(
             readCatalog(positionals[0]),
             readBaseline(positionals[1]),
+            values.evidence === undefined
+                ? undefined
+                : JSON.parse(readFileSync(values.evidence, "utf8")),
+            values.revision,
         );
         const { counts, independentVerification: verification } = report;
         if (values.report) console.log(JSON.stringify(report, null, 4));
         else
             console.log(
                 `Validated ${counts.candidates} candidate IDs in ${report.groups.length} groups at ${report.sourceSha}. ${counts.directlyEncoded} have a direct encoder, ${counts.withoutDirectEncoder} lack one. Independently verified: ${counts.verified}/${verification.required} required.`,
+            );
+        if (!values.report && verification.status === "validated")
+            console.log(
+                `Replayed ${verification.tool} ${verification.version} evidence for ${verification.revision}.`,
             );
         if (values["require-threshold"] && !verification.thresholdMet)
             throw Error(

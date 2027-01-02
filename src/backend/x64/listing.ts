@@ -75,6 +75,7 @@ function bytes(value: ArrayLike<number>): string {
 export function formatInstruction(
     name: string,
     args: readonly unknown[],
+    emittedLength?: number,
 ): string {
     const [x, y, z] = args;
     switch (name) {
@@ -121,14 +122,15 @@ export function formatInstruction(
         case "jcc":
             return `j${x as string} ${y as string}`;
         case "callUnless":
-            return `j${x as string} $+7 ; call ${y as string}`;
+            return `j${x as string} $+${emittedLength ?? 7} ; call ${y as string}`;
         case "mov": {
             if (typeof y === "string") return `mov ${x as string}, ${y}`;
             // The encodings Assembler.mov picks: zero-extended 32-bit, sign-extended 32-bit, movabs.
             const value = BigInt.asIntN(64, BigInt(y as number | bigint));
             if (value >= 0n && value <= 0xffffffffn)
                 return `mov ${sized(x as Reg, 32)}, ${number(value)}`;
-            return `${value >= -0x80000000n ? "mov" : "movabs"} ${x as string}, ${number(value)}`;
+            const signed32 = value < 0n && value >= -0x80000000n;
+            return `${signed32 ? "mov" : "movabs"} ${x as string}, ${number(value)}`;
         }
         case "tailJump":
             return `jmp ${x as string}`;

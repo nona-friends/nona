@@ -35,6 +35,7 @@ const hostedJob = { labels: ["windows-latest"] };
 test("full CI uses only explicit hosted runners regardless of local availability", () => {
     const allowed = new Set([
         "ubuntu-24.04",
+        "ubuntu-26.04",
         "ubuntu-latest",
         "windows-latest",
     ]);
