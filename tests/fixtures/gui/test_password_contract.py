@@ -12,6 +12,30 @@ from password_contract import Evidence, SECRET, masked, scrub
 import password_entry_probe as probe
 
 
+class BusError(Exception):
+    def __init__(self, name, message=""):
+        super().__init__(message)
+        self.name = "org.freedesktop.DBus.Error." + name
+
+    def get_dbus_name(self):
+        return self.name
+
+
+class BusBoolean(int):
+    """D-Bus booleans are integer subclasses distinct from Python bool."""
+
+
+DBUS = SimpleNamespace(DBusException=BusError, UInt32=int, Boolean=BusBoolean)
+
+
+def masked_reply(method):
+    if method == "GetText":
+        return ("•",)
+    if method == "GetCharacterAtOffset":
+        return (ord("•"),)
+    return ("•", 0, 1)
+
+
 class Contract(unittest.TestCase):
     def test_password_probe_uses_larger_budget_only_for_verified_stress(self):
         with TemporaryDirectory() as directory:
@@ -158,66 +182,227 @@ class Contract(unittest.TestCase):
         observer = self.observer()
         ref = (observer.owner, "/secret")
         queried = []
+
         def call(ref, interface, method, *args, **handlers):
             queried.append((method, args))
             if handlers:
-                handlers["reply_handler"]("••", 0, 2)
+                if method == "GetText":
+                    handlers["reply_handler"]("•")
+                elif method == "GetCharacterAtOffset":
+                    handlers["reply_handler"](ord(SECRET[args[0]]))
+                else:
+                    handlers["reply_handler"]("••", 0, 2)
                 return None
             if method == "GetAll": return dict(CharacterCount=2)
-            if method == "GetCharacterAtOffset": return ord(SECRET[args[0]])
             if method == "GetNSelections": return 1
-            if method == "GetSelection": return (0, 2)
-            if method == "GetText": return "••"
-            return ("••", 0, 2)
+            if method == "GetSelection": return (1, 2)
+            if method == "GetText": return "•" if args == (1, 2) else "••"
+            self.fail("unexpected synchronous read")
+
         observer.call = call
-        with patch.object(probe, "dbus", SimpleNamespace(DBusException=RuntimeError, UInt32=int), create=True), \
-             patch.object(probe, "wait", lambda predicate, **_: predicate()):
+        with patch.object(probe, "dbus", DBUS, create=True), \
+             patch.object(probe, "wait", lambda check, **_: self.assertTrue(check())):
             observer.text({ref: dict(name="secret", protected=True,
                                     interfaces=[probe.PREFIX + "Text"])}, "")
-        self.assertIn("/secret:GetCharacterAtOffset:masked-or-zero", observer.evidence.failures)
+        self.assertEqual(observer.evidence.failures.count("/secret:GetCharacterAtOffset:masked-or-zero"), 2)
+        emitted = json.dumps(observer.evidence.rows, ensure_ascii=False)
+        self.assertFalse(any(str(ord(char)) in emitted for char in SECRET[:2]))
         self.assertEqual([args for method, args in queried if method == "GetCharacterAtOffset"], [(0,), (1,)])
-        self.assertIn(("GetSelection", (0,)), queried)
+        self.assertEqual(queried[-3:], [("GetNSelections", ()), ("GetSelection", (0,)), ("GetText", (1, 2))])
         self.assertIn(("GetText", (0, -1)), queried)
 
-    def test_boundary_batch_checks_all_raw_results_even_when_replies_arrive_out_of_order(self):
+    def test_one_wait_per_character_preserves_request_and_evidence_order(self):
         observer = self.observer()
+        ref = (observer.owner, "/regular")
+        tree = {ref: dict(name="regular", protected=False, interfaces=[probe.PREFIX + "Text"])}
+        expected = probe.CONTROL[:2]
         pending = []
-
-        class NoReply(Exception):
-            def get_dbus_name(self):
-                return "org.freedesktop.DBus.Error.NoReply"
+        synchronous = []
+        batches = []
 
         def call(_, interface, method, *args, **handlers):
-            if method == "GetAll":
-                return {"CharacterCount": 1}
-            if method == "GetText":
-                return "•"
-            if method == "GetCharacterAtOffset":
-                return ord("•")
-            if method == "GetNSelections":
-                return 0
+            if not handlers:
+                self.assertFalse(pending)
+                if method == "GetNSelections":
+                    self.assertEqual(len(batches), len(expected))
+                synchronous.append((method, args))
+                return {"GetAll": {"CharacterCount": 2}, "GetText": expected,
+                        "GetNSelections": 1, "GetSelection": (0, 2)}[method]
             self.assertEqual(interface, probe.PREFIX + "Text")
-            self.assertEqual(args[0], 0)
-            pending.append((method, args[1], handlers))
+            pending.append((method, args, handlers["reply_handler"]))
 
         def wait(predicate, **_):
-            self.assertEqual(len(pending), 26)
-            for method, boundary, handlers in reversed(pending):
-                if method == "GetTextAfterOffset" and boundary == 6:
-                    handlers["error_handler"](NoReply())
+            offset = len(batches)
+            batches.append([(method, args) for method, args, _ in pending])
+            self.assertEqual(batches[-1], [
+                ("GetText", (offset, offset + 1)), ("GetCharacterAtOffset", (offset,)),
+                *((method, (offset, boundary)) for method, count in [
+                    ("GetStringAtOffset", 5), ("GetTextAtOffset", 7),
+                    ("GetTextBeforeOffset", 7), ("GetTextAfterOffset", 7),
+                ] for boundary in range(count)),
+            ])
+            while pending:
+                self.assertFalse(predicate())
+                method, _, reply = pending.pop()
+                if method == "GetText":
+                    reply(expected[offset])
+                elif method == "GetCharacterAtOffset":
+                    reply(ord(expected[offset]))
                 else:
-                    text = SECRET[0] if method == "GetStringAtOffset" and boundary == 0 else "•"
-                    handlers["reply_handler"](text, 0, 1)
+                    reply(expected, 0, 2)
             self.assertTrue(predicate())
 
         observer.call = call
-        ref = (observer.owner, "/secret")
-        interfaces = [probe.PREFIX + "Text"]
-        with patch.object(probe, "dbus", SimpleNamespace(DBusException=NoReply, UInt32=int), create=True), \
+        with patch.object(probe, "dbus", DBUS, create=True), \
              patch.object(probe, "wait", wait):
-            observer.text({ref: dict(name="secret", protected=True, interfaces=interfaces)}, "")
-        self.assertIn("/secret:GetStringAtOffset:masked-or-empty", observer.evidence.failures)
-        self.assertIn("/secret:GetTextAfterOffset:explicit-refusal", observer.evidence.failures)
+            observer.text(tree, expected, selected="regular")
+        self.assertFalse(observer.evidence.failures)
+        self.assertEqual([len(batch) for batch in batches], [28, 28])
+        self.assertEqual(synchronous, [
+            ("GetAll", (probe.PREFIX + "Text",)), ("GetText", (0, 2)), ("GetText", (0, -1)),
+            ("GetNSelections", ()), ("GetSelection", (0,)), ("GetText", (0, 2)),
+        ])
+        rows = observer.evidence.rows
+        stages = [row["stage"] for row in rows]
+        self.assertEqual(stages.count("regular-selected-text:positive-control"), 1)
+        self.assertEqual(stages.count("regular-character:positive-control"), 2)
+        prefix = probe.PREFIX + "Text."
+        self.assertEqual([stage for stage in stages if stage.startswith(prefix)],
+                         [prefix + method for batch in batches for method, _ in batch])
+        start = stages.index(prefix + "GetText")
+        self.assertEqual(stages[start:start + 5], [
+            prefix + "GetText", prefix + "GetCharacterAtOffset", "regular-character",
+            "regular-character:positive-control", prefix + "GetStringAtOffset",
+        ])
+        self.assertEqual(rows[start]["response"], scrub(expected[0]))
+        self.assertEqual(rows[start + 1]["response"], "<number>")
+        self.assertEqual(rows[start + 4]["response"], scrub((expected, 0, 2)))
+
+    def test_missing_callback_keeps_batch_incomplete_until_deadline(self):
+        for missing in [("GetText", (0, 1)), ("GetCharacterAtOffset", (0,)), ("GetTextAfterOffset", (0, 6))]:
+            with self.subTest(missing=missing):
+                observer = self.observer()
+
+                def call(_, interface, method, *args, **handlers):
+                    if (method, args) != missing:
+                        handlers["reply_handler"](*masked_reply(method))
+
+                observer.call = call
+                with patch.object(probe, "dbus", DBUS, create=True), patch.object(probe, "pump"), \
+                     patch.object(probe.time, "monotonic", side_effect=[0, 0, 5]), \
+                     patch.object(probe.time, "sleep") as sleep, self.assertRaises(TimeoutError):
+                    observer.boundaries((observer.owner, "/secret"), 0, True, committed=True)
+                sleep.assert_called_once()
+                self.assertFalse(observer.evidence.rows)
+
+    def test_mixed_batch_inspects_errors_and_all_replies_before_redaction(self):
+        observer = self.observer()
+        pending = []
+
+        def call(_, interface, method, *args, **handlers):
+            pending.append((method, args, handlers))
+
+        def wait(predicate, **_):
+            for method, args, handlers in reversed(pending):
+                if method == "GetText":
+                    handlers["reply_handler"](SECRET[2])
+                elif method == "GetCharacterAtOffset":
+                    handlers["error_handler"](BusError("NoReply", SECRET))
+                elif method == "GetStringAtOffset" and args[1] == 0:
+                    handlers["reply_handler"](SECRET[2], 0, 1)
+                elif method == "GetTextAtOffset" and args[1] == 1:
+                    handlers["reply_handler"]("•", 0)
+                elif method == "GetTextAfterOffset" and args[1] == 6:
+                    handlers["error_handler"](BusError("NoReply"))
+                else:
+                    handlers["reply_handler"]("•", 0, 1)
+            self.assertTrue(predicate())
+
+        observer.call = call
+        with patch.object(probe, "dbus", DBUS, create=True), patch.object(probe, "wait", wait):
+            observed = observer.boundaries((observer.owner, "/secret"), 0, True, committed=True)
+        self.assertEqual(len(observed), 24)
+        self.assertNotIn(("GetTextAtOffset", 1), observed)
+        self.assertNotIn(("GetTextAfterOffset", 6), observed)
+        self.assertTrue(observed["GetStringAtOffset", 0] == SECRET[2])
+        self.assertEqual(observer.evidence.failures, [
+            "/secret:GetText:masked-or-empty", "/secret:GetCharacterAtOffset:error",
+            "/secret:GetCharacterAtOffset:explicit-refusal", "/secret:GetStringAtOffset:masked-or-empty",
+            "/secret:GetTextAtOffset:boundary-reply-shape", "/secret:GetTextAfterOffset:explicit-refusal",
+        ])
+        emitted = json.dumps(observer.evidence.rows, ensure_ascii=False)
+        self.assertFalse(SECRET[2] in emitted)
+
+    def test_malformed_scalar_replies_cannot_pass_or_hide_extra_values(self):
+        for text, character in [((), ("0",)), (("•", SECRET), (0, SECRET)), ((0,), ())]:
+            observer = self.observer()
+
+            def call(_, interface, method, *args, **handlers):
+                raw = {"GetText": text, "GetCharacterAtOffset": character}.get(method, ("•", 0, 1))
+                handlers["reply_handler"](*raw)
+
+            observer.call = call
+            with patch.object(probe, "dbus", DBUS, create=True), \
+                 patch.object(probe, "wait", lambda check, **_: self.assertTrue(check())):
+                observed = observer.boundaries((observer.owner, "/secret"), 0, True, committed=True)
+            self.assertEqual(len(observed), 26)
+            for method in ("GetText", "GetCharacterAtOffset"):
+                self.assertIn("/secret:" + method + ":scalar-reply-shape", observer.evidence.failures)
+                if len(text) > 1:
+                    self.assertIn(probe.PREFIX + "Text." + method, observer.evidence.failures)
+            self.assertFalse(SECRET in json.dumps(observer.evidence.rows, ensure_ascii=False))
+
+    def test_boolean_is_not_a_protected_character_or_boundary_offset(self):
+        for boolean in (False, True, BusBoolean(0), BusBoolean(1)):
+            with self.subTest(reply=repr(boolean), kind=type(boolean)):
+                observer = self.observer()
+
+                def call(_, interface, method, *args, **handlers):
+                    if method == "GetCharacterAtOffset":
+                        handlers["reply_handler"](boolean)
+                    elif method == "GetStringAtOffset" and args[1] == 0:
+                        handlers["reply_handler"]("•", boolean, 1)
+                    elif method == "GetStringAtOffset" and args[1] == 1:
+                        handlers["reply_handler"]("•", 0, boolean)
+                    else:
+                        handlers["reply_handler"](*masked_reply(method))
+
+                observer.call = call
+                with patch.object(probe, "dbus", DBUS, create=True), \
+                     patch.object(probe, "wait", lambda check, **_: self.assertTrue(check())):
+                    observed = observer.boundaries((observer.owner, "/secret"), 0, True, committed=True)
+                self.assertEqual(observer.evidence.failures, [
+                    "/secret:GetCharacterAtOffset:scalar-reply-shape",
+                    "/secret:GetStringAtOffset:boundary-reply-shape",
+                    "/secret:GetStringAtOffset:boundary-reply-shape",
+                ])
+                self.assertNotIn(("GetStringAtOffset", 0), observed)
+                self.assertNotIn(("GetStringAtOffset", 1), observed)
+                self.assertEqual(len(observed), 24)
+
+    def test_explicit_refusals_cannot_replace_regular_character_control(self):
+        observer = self.observer()
+
+        def call(_, interface, method, *args, **handlers):
+            if method == "GetText":
+                raise BusError("NotSupported")
+            if method == "GetCharacterAtOffset":
+                handlers["error_handler"](BusError("AccessDenied"))
+            else:
+                handlers["reply_handler"]("•", 0, 1)
+
+        observer.call = call
+        with patch.object(probe, "dbus", DBUS, create=True), \
+             patch.object(probe, "wait", lambda check, **_: self.assertTrue(check())):
+            observer.boundaries((observer.owner, "/secret"), 0, True, committed=True)
+            self.assertFalse(observer.evidence.failures)
+            self.assertEqual([row["stage"] for row in observer.evidence.rows
+                              if row["stage"].endswith(":explicit-refusal")], [
+                "/secret:GetText:explicit-refusal", "/secret:GetCharacterAtOffset:explicit-refusal",
+            ])
+            observer.boundaries((observer.owner, "/regular"), 0, False, committed=True,
+                                expected_character=ord(probe.CONTROL[0]))
+        self.assertEqual(observer.evidence.failures, ["regular-character:positive-control"])
 
     def test_preedit_reads_committed_boundary_for_empty_secret_and_observes_regular_preview(self):
         observer = self.observer()
@@ -230,9 +415,13 @@ class Contract(unittest.TestCase):
             if method == "GetAll":
                 return {"CharacterCount": len(expected)}
             if method == "GetText":
+                if handlers:
+                    handlers["reply_handler"](expected[args[0]])
+                    return
                 return expected
             if method == "GetCharacterAtOffset":
-                return ord(expected[args[0]])
+                handlers["reply_handler"](ord(expected[args[0]]))
+                return
             if method == "GetNSelections":
                 return 0
             offset, boundary = args
@@ -245,8 +434,8 @@ class Contract(unittest.TestCase):
 
         observer.call = call
         interfaces = [probe.PREFIX + "Text"]
-        with patch.object(probe, "dbus", SimpleNamespace(DBusException=RuntimeError, UInt32=int), create=True), \
-             patch.object(probe, "wait", lambda check, **_: check()):
+        with patch.object(probe, "dbus", DBUS, create=True), \
+             patch.object(probe, "wait", lambda check, **_: self.assertTrue(check())):
             observer.text({ref: dict(name="secret", protected=True, interfaces=interfaces)}, "", composing="secret")
             self.assertEqual(boundary_offsets, [0] * 26)
             self.assertIn("/entry:GetStringAtOffset:masked-or-empty", observer.evidence.failures)
@@ -265,17 +454,16 @@ class Contract(unittest.TestCase):
     def test_all_boundary_refusals_do_not_certify_an_observation(self):
         observer = self.observer()
 
-        class Unsupported(Exception):
-            def get_dbus_name(self):
-                return "org.freedesktop.DBus.Error.NotSupported"
-
-        def call(*_args, **handlers):
-            handlers["error_handler"](Unsupported())
+        def call(_, interface, method, *args, **handlers):
+            if method in ("GetText", "GetCharacterAtOffset"):
+                handlers["reply_handler"](*masked_reply(method))
+            else:
+                handlers["error_handler"](BusError("NotSupported"))
 
         observer.call = call
-        with patch.object(probe, "dbus", SimpleNamespace(DBusException=Unsupported, UInt32=int), create=True), \
-             patch.object(probe, "wait", lambda check, **_: check()):
-            observer.boundaries((observer.owner, "/entry"), 0, True)
+        with patch.object(probe, "dbus", DBUS, create=True), \
+             patch.object(probe, "wait", lambda check, **_: self.assertTrue(check())):
+            observer.boundaries((observer.owner, "/entry"), 0, True, committed=True)
         self.assertEqual(observer.evidence.failures, ["/entry:boundary-observed"])
 
     def test_focused_primary_read_rejects_stale_marker_and_changing_x11_owner(self):
@@ -334,12 +522,10 @@ class Contract(unittest.TestCase):
                         self.assertEqual(click_count, 2)
 
     def test_native_query_timeout_fails_instead_of_becoming_a_refusal(self):
-        class BusError(Exception):
-            def get_dbus_name(self): return "org.freedesktop.DBus.Error.NoReply"
         observer = self.observer()
-        def timeout(*args): raise BusError(SECRET)
+        def timeout(*args): raise BusError("NoReply", SECRET)
         observer.call = timeout
-        with patch.object(probe, "dbus", SimpleNamespace(DBusException=BusError), create=True):
+        with patch.object(probe, "dbus", DBUS, create=True):
             observer.query((observer.owner, "/secret"), "Text", "GetText", 0, 1, text=True)
         self.assertTrue(observer.evidence.failures)
         self.assertNotIn(SECRET, json.dumps(observer.evidence.rows))

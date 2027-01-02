@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Batch the Linux GTK password probe's AT-SPI range, character and boundary
+  reads once per character while retaining all checks and watchdogs
+  ([#842](https://github.com/nona-friends/nona/issues/842)).
+
 - Reuse validated object shapes for repeated key sequences in `JSON.parse`.
   Add opt-in key-cache and prediction diagnostics and a cold-process benchmark
   for repeated object layouts. Reject failed measurements and verify the
