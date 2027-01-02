@@ -120,9 +120,8 @@ const makeDiagnosticSource = compilerDiagnosticSource(
     compilerCommit,
 );
 if (layouts) {
-    const { jsonParseDiagnosticFields } = await import(
-        "../dist/src/runtime/memory-diagnostics.js"
-    );
+    const { jsonParseDiagnosticFields } =
+        await import("../dist/src/runtime/memory-diagnostics.js");
     if (
         JSON.stringify(compilerParserFields) !==
         JSON.stringify(jsonParseDiagnosticFields)
