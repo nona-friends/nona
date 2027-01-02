@@ -15,7 +15,8 @@ import { fileURLToPath } from "node:url";
 /** Changed paths that the Test262 directory jobs depend on. */
 export const test262Paths = [
     /^src\//,
-    /^scripts\/(test262-smoke|ci-test262|lib-sources|build)\.mjs$/,
+    /^scripts\/(test262-(smoke|filtered|host)|ci-test262|lib-sources|build)\.mjs$/,
+    /^scripts\/semantic-replay\/cleanup\.mjs$/,
     /^tests\/test262/,
     /^package(-lock)?\.json$/,
     /^tsconfig\.json$/,

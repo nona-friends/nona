@@ -1,0 +1,400 @@
+{
+  "date": "2026-10-04T22:02:51.087Z",
+  "revision": "7ab7fafa0003f73fc85c1b95d88094d33f7eb8bd",
+  "target": "linux-x64",
+  "group": "built-ins/Object/prototype",
+  "pathFilter": "/__",
+  "excludePathFilters": [
+    "/__proto__/"
+  ],
+  "excludeFeatures": [],
+  "directOnly": false,
+  "runAsync": false,
+  "runtimeTimeout": 120000,
+  "jobs": 4,
+  "counts": {
+    "pass": 54,
+    "fail": 0,
+    "skip": 0
+  },
+  "results": [
+    {
+      "path": "built-ins/Object/prototype/__defineGetter__/define-abrupt.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Object/prototype/__defineGetter__/define-existing.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Object/prototype/__defineGetter__/define-new.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Object/prototype/__defineGetter__/define-non-configurable.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Object/prototype/__defineGetter__/define-non-extensible.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Object/prototype/__defineGetter__/getter-non-callable.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Object/prototype/__defineGetter__/key-invalid.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Object/prototype/__defineGetter__/length.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Object/prototype/__defineGetter__/name.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Object/prototype/__defineGetter__/prop-desc.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Object/prototype/__defineGetter__/this-non-obj.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Object/prototype/__defineSetter__/define-abrupt.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Object/prototype/__defineSetter__/define-existing.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Object/prototype/__defineSetter__/define-new.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Object/prototype/__defineSetter__/define-non-configurable.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Object/prototype/__defineSetter__/define-non-extensible.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Object/prototype/__defineSetter__/key-invalid.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Object/prototype/__defineSetter__/length.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Object/prototype/__defineSetter__/name.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Object/prototype/__defineSetter__/prop-desc.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Object/prototype/__defineSetter__/setter-non-callable.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Object/prototype/__defineSetter__/this-non-obj.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Object/prototype/__lookupGetter__/key-invalid.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Object/prototype/__lookupGetter__/length.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Object/prototype/__lookupGetter__/lookup-not-found.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Object/prototype/__lookupGetter__/lookup-own-acsr-w-getter.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Object/prototype/__lookupGetter__/lookup-own-acsr-wo-getter.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Object/prototype/__lookupGetter__/lookup-own-data.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Object/prototype/__lookupGetter__/lookup-own-get-err.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Object/prototype/__lookupGetter__/lookup-own-proto-err.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Object/prototype/__lookupGetter__/lookup-proto-acsr-w-getter.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Object/prototype/__lookupGetter__/lookup-proto-acsr-wo-getter.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Object/prototype/__lookupGetter__/lookup-proto-data.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Object/prototype/__lookupGetter__/lookup-proto-get-err.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Object/prototype/__lookupGetter__/lookup-proto-proto-err.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Object/prototype/__lookupGetter__/name.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Object/prototype/__lookupGetter__/prop-desc.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Object/prototype/__lookupGetter__/this-non-obj.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Object/prototype/__lookupSetter__/key-invalid.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Object/prototype/__lookupSetter__/length.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Object/prototype/__lookupSetter__/lookup-not-found.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Object/prototype/__lookupSetter__/lookup-own-acsr-w-setter.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Object/prototype/__lookupSetter__/lookup-own-acsr-wo-setter.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Object/prototype/__lookupSetter__/lookup-own-data.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Object/prototype/__lookupSetter__/lookup-own-get-err.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Object/prototype/__lookupSetter__/lookup-own-proto-err.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Object/prototype/__lookupSetter__/lookup-proto-acsr-w-setter.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Object/prototype/__lookupSetter__/lookup-proto-acsr-wo-setter.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Object/prototype/__lookupSetter__/lookup-proto-data.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Object/prototype/__lookupSetter__/lookup-proto-get-err.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Object/prototype/__lookupSetter__/lookup-proto-proto-err.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Object/prototype/__lookupSetter__/name.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Object/prototype/__lookupSetter__/prop-desc.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "path": "built-ins/Object/prototype/__lookupSetter__/this-non-obj.js",
+      "outcome": "pass",
+      "phase": "runtime",
+      "status": 0,
+      "stderr": ""
+    }
+  ]
+}

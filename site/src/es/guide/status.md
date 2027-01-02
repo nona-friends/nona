@@ -6,31 +6,18 @@
 
 ## Auditoría de Test262
 
-La última auditoría completa de Test262 fijado, en Windows x64 para v0.8.0 (`scripts/test262-audit.ps1 -Unit`, características de ES2020 y anteriores más las posteriores soportadas, como los elementos de clase de ES2022):
+A fecha de 2026-12-20, la auditoría #739 está incompleta: no hay un commit candidato fijado ni auditorías completas de Linux x64 o Windows x64. Los recuentos pass/fail/skip/timeout/crash no están medidos y no son cero; Intl se informa por separado. El contrato compatible no equivale a conformidad completa con ECMAScript.
 
-| Directorio                    | Superadas / aplicables          | Fallos restantes                               |
-| ----------------------------- | ------------------------------- | ---------------------------------------------- |
-| `language/`                   | **22436 / 22492** (26 omitidas) | 44 `eval`, 1 semántica más reciente, 11 otros  |
-| `built-ins/`                  | **15868 / 15933**               | 16 `eval`, 12 semántica más reciente, 37 otros |
-| `built-ins/Atomics` (agentes) | **268 / 268**                   | —                                              |
-| `annexB/`                     | **996 / 1016** (8 omitidas)     | 20 `eval`                                      |
+Las cifras de v0.8.0 siguientes son afirmaciones archivadas del README para Windows. Solo se recuperaron nueve informes CI filtrados, no la auditoría completa; la comparación de regresiones sigue pendiente.
 
-La clasificación la hace `scripts/test262-summary.mjs`: las pruebas «`eval`» llaman a `eval` o `$262.evalScript` con código fuente que Nona no puede conocer en tiempo de compilación; las pruebas de «semántica más reciente» comprueban comportamiento de ediciones posteriores (el flag `v`, separadores numéricos, `Promise.any`, …) bajo una etiqueta de característica antigua o ausente. La suite unitaria se ejecuta en Windows y Linux en CI y compila y ejecuta archivos PE y ELF reales, muchos bajo estrés del GC. Cómo ejecutar las auditorías se describe en la página de [Test262](/es/reference/test262).
+| Category (v0.8.0, Windows x64) | Archived pass / applicable |
+| ------------------------------ | -------------------------- |
+| Language                       | 22436 / 22492              |
+| Built-ins                      | 15868 / 15933              |
+| Atomics                        | 268 / 268                  |
+| Annex B                        | 996 / 1016                 |
 
-## Métodos de copia de arrays
-
-Comprobado después de la auditoría con la revisión fijada de Test262 (Windows x64, [#308](https://github.com/40oleg/nona/issues/308)): los directorios `built-ins/Array/prototype/{toSorted,toReversed,toSpliced,with}` y `Symbol.unscopables` pasan 94 de 94, sin fallos pendientes. Las variantes de `%TypedArray%` no están implementadas; véase la [base de Test262](https://github.com/40oleg/nona/blob/main/docs/test262.md) (en inglés).
-
-## Fallos restantes
-
-Estos son los fallos de la auditoría de v0.8.0; las versiones posteriores no han repetido la ejecución completa. Todos los fallos «otros» en Windows están clasificados:
-
-- `built-ins/Function` (26): el código de la función proviene de `toString` de objetos en tiempo de ejecución, es decir, la excepción de `eval`.
-- `is-a-constructor` para `AsyncFunction`, `AsyncGeneratorFunction` y `GeneratorFunction`, y la prueba de `prototype` de las flechas async (4): el arnés de Test262 construye el código fuente en tiempo de ejecución.
-- Otros realms (8): prototipos por defecto de otro realm ([#7](https://github.com/40oleg/nona/issues/7), cerrado después de la auditoría).
-- Clases creadas mediante `Function`, también en otro realm (10, `language/expressions/class`): código fuente construido en tiempo de ejecución. Las mismas pruebas mediante un alias de `eval` cuentan como fallos de `eval`.
-
-La auditoría de v0.8.0 también encontró siete fallos graves (`Array.prototype.indexOf` sobre `Math` con un elemento, claves heredadas y propias de typed arrays) introducidos con los elementos densos; se corrigieron en [#119](https://github.com/40oleg/nona/issues/119), y la nueva ejecución de `built-ins/Array` y `built-ins/TypedArrayConstructors` tras la corrección (incluida arriba) los supera.
+[Test262: evidence and procedure](/es/reference/test262).
 
 ## Trabajo pendiente
 

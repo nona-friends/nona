@@ -25,6 +25,8 @@ bench/awfy/vendor/
 bench/results/
 # Generated #721 measurement evidence: retain the driver's exact report bytes.
 bench/promise-evidence/*.json
+# Original #739 GitHub responses, reports and historical Git blobs are checksum evidence.
+docs/evidence/test262/739/raw/
 # Hosted #733 evidence: preserve the downloaded/extracted bytes exactly.
 docs/evidence/json-numbers-hosted-50647385262/identity.json
 docs/evidence/json-numbers-hosted-50647385262/rows.json

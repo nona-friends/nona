@@ -24,6 +24,9 @@ test("Test262 directory jobs run for compiler and runtime changes only", async (
     assert.equal(pr(["src/lib/runtime/regexp-vm.js", "docs/x.md"]), true);
     assert.equal(pr(["src/frontend/parser.ts"]), true);
     assert.equal(pr(["scripts/test262-smoke.mjs"]), true);
+    assert.equal(pr(["scripts/test262-filtered.mjs"]), true);
+    assert.equal(pr(["scripts/test262-host.mjs"]), true);
+    assert.equal(pr(["scripts/semantic-replay/cleanup.mjs"]), true);
     assert.equal(pr(["package-lock.json"]), true);
     assert.equal(pr([".github/workflows/check.yml"]), true);
     assert.equal(pr(["tests/test262-smoke.json"]), true);

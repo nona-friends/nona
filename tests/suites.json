@@ -53,6 +53,8 @@
                 "tail-calls",
                 "dynamic-functions",
                 "language-audit",
+                "test262-audit",
+                "test262-reports",
                 "failed-assignment-messages",
                 "annexb-builtins",
                 "eval-exception",

@@ -1,0 +1,71 @@
+{
+    "schema": 1,
+    "issue": 739,
+    "issueReference": "Part of #739",
+    "keepIssueOpen": true,
+    "plannedCandidate": "v0.40.0",
+    "historicalInspection": "status.json",
+    "infrastructure": {
+        "selectionAndExecutionCommit": "998762cf",
+        "accountableReportsCommit": "89cc6b70",
+        "hostedWorkflow": ".github/workflows/test262-audit.yml",
+        "implemented": true,
+        "hostedValidation": "pending harness push and applicable PR CI",
+        "environmentIsolation": "implemented and locally validated through production compiler, native, witness and hosted launch paths",
+        "localValidation": {
+            "date": "2026-12-20",
+            "sourceBase": "762d3f4dba25c1cfb80b8a6207134d3b8242f0b9",
+            "sourceState": "working-tree changes on the existing branch; not a frozen candidate",
+            "platform": "win32-x64",
+            "node": "v26.9.0",
+            "affinityMask": 3,
+            "priority": "BelowNormal",
+            "build": "npm run build: passed",
+            "testCommand": "node --test --test-concurrency=1 tests/test262-audit.test.ts tests/test262-reports.test.ts tests/test262-hosted.test.mjs",
+            "tests": { "pass": 52, "fail": 0, "skip": 0 },
+            "isolationRecheck": "All 5 isolation/launch tests passed after adding canonical and mixed-case contamination for both platforms; the hosted test also failed as expected with case-sensitive filtering temporarily restored.",
+            "formatting": "npm run format:check: passed",
+            "documentationLinks": "npm run check:doc-links: passed, 2440 links in 339 documents",
+            "review": "Read-only review found no critical or important issues; its Linux contamination coverage suggestion was applied and verified.",
+            "scope": "bounded synthetic infrastructure fixtures only; no Test262 totals"
+        },
+        "hostedGates": {
+            "linuxX64": "unavailable before harness push",
+            "windowsX64": "unavailable before harness push",
+            "site": "unavailable before harness push",
+            "applicablePRChecks": "unavailable: no PR exists for nona/issue-739 at this verification",
+            "dispatchPerformed": false,
+            "ciLabelRequirement": "Harness must verify labels before its triggering push. This infrastructure-only change does not require full-ci or gc-stress; add them if the PR scope triggers the repository rules.",
+            "publicationOwner": "harness; worker is prohibited from pushing or opening a PR"
+        },
+        "commitHandoff": "Git index writes are denied by the sandbox because the worktree Git directory is outside this checkout; harness must stage and commit the verified working-tree changes.",
+        "defaultMode": "validate",
+        "runners": ["ubuntu-24.04", "windows-2025"],
+        "shardsPerPlatform": 32,
+        "caseConcurrency": 1,
+        "witnessPairsOutsideTest262Totals": 17
+    },
+    "execution": {
+        "status": "deferred-until-actual-candidate-and-explicit-dispatch",
+        "compilerSHA": null,
+        "toolingSHA": null,
+        "test262SHA": "7ab7fafa0003f73fc85c1b95d88094d33f7eb8bd",
+        "frozenSelectionSHA256": null,
+        "fullExecutionDispatched": false,
+        "linuxX64Counts": null,
+        "windowsX64Counts": null,
+        "intlCounts": null,
+        "completeHistoricalBaselineRecovered": false,
+        "equivalentRegressionsInvestigated": false,
+        "measuredResultsPublished": false
+    },
+    "remaining": [
+        "Obtain bounded hosted validation, site build and applicable PR CI at the harness-pushed head.",
+        "Identify the actual v0.40.0 candidate after the other required changes in the consolidated release scope land; freeze and review the exact selection.",
+        "Explicitly authorize and finish both complete hosted audits, preserving missing/cancelled attempts as incomplete coverage.",
+        "Recover or compatibly rerun the complete v0.8.0 baseline without rewriting historical raw bytes.",
+        "Investigate every equivalent regression; distinguish Intl data gaps from algorithm defects.",
+        "Create deduplicated confirmed-defect issues and verify their labels and milestones.",
+        "Verify durable archive retrieval and publish reconciled measured results, classifications and comparison limits."
+    ]
+}

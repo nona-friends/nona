@@ -8,6 +8,54 @@
   report's medians against the raw samples
   ([#736](https://github.com/nona-friends/nona/issues/736)).
 
+- Install the Test262 main agent before helpers even without extracted workers,
+  bind parse negatives to the exact variant input, require ordered setup and async
+  completion for instrumented tests, and check audit outcomes against retained
+  process evidence. Resume interrupted first runs from validated journals and
+  disregard witness results from terminated compilers. Verify shared inputs,
+  executable identities and native targets across platforms,
+  mark incomplete category totals as unmeasured and record the verified tooling
+  checkout separately from the workflow event
+  ([#739](https://github.com/nona-friends/nona/issues/739)).
+
+- Isolate Test262 audit and witness subprocess environments, record effective
+  settings and prevent inherited GC-stress disabling, Windows key aliases and
+  Node coverage injection from changing audit execution. Add production launch
+  fixtures and exclude interrupted fixture scratch files from commits
+  ([#739](https://github.com/nona-friends/nona/issues/739)).
+
+- Bind Test262 audit attempts and reviewed classifications to a distinct
+  execution identity, shared across hosted shards and retained on resumption,
+  and include Array.fromAsync and hashbang in later-feature coverage counts
+  ([#739](https://github.com/nona-friends/nona/issues/739)).
+
+- Add a gated hosted Test262 audit workflow with frozen candidate selections,
+  bounded validation and sharding, cross-platform coverage reconciliation,
+  separate Intl reports, original-artifact recovery and a bounded Node/native
+  witness appendix outside Test262 totals. Require owner approval on reruns,
+  verify full inventories against the frozen plan, reject results on journal
+  starts and count failed input checks as infrastructure failures. Full v0.40.0
+  candidate execution and measured publication remain deferred
+  ([#739](https://github.com/nona-friends/nona/issues/739)).
+
+- Make Test262 audit reports coverage-accountable with immutable inventories,
+  explicit retained attempts, atomic snapshots, separate infrastructure failures,
+  evidence-backed classifications and equivalent-identity comparisons. Preserve
+  historical originals and keep full candidate measurements pending
+  ([#739](https://github.com/nona-friends/nona/issues/739)).
+
+- Add an opt-in supported-contract Test262 execution adapter with YAML metadata,
+  strict/script/module/raw variants, reasoned exclusions, verified source/build
+  provenance and separately bounded compiler/runtime processes. Preserve the
+  existing filtered CI mode; no current full-audit totals are claimed
+  ([#739](https://github.com/nona-friends/nona/issues/739)).
+
+- Preserve filtered v0.8.0 Test262 evidence and document the unfinished audit
+  status, comparison limits and future audit procedure as partial work; #739
+  remains open, and current Linux/Windows and separate Intl measurements remain
+  unavailable
+  ([#739](https://github.com/nona-friends/nona/issues/739)).
+
 - Verify that POSIX benchmark descendants with detached stdio stop within a
   bounded cleanup window after the execution deadline
   ([#850](https://github.com/nona-friends/nona/issues/850)).

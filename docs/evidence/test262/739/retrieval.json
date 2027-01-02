@@ -1,0 +1,169 @@
+{
+    "capturedAt": "2026-12-20T14:38:29.707Z",
+    "sources": [
+        {
+            "path": "raw/issue.json",
+            "url": "https://api.github.com/repos/nona-friends/nona/issues/739"
+        },
+        {
+            "path": "raw/comments.json",
+            "url": "https://api.github.com/repos/nona-friends/nona/issues/739/comments?per_page=100"
+        },
+        {
+            "path": "raw/timeline.json",
+            "url": "https://api.github.com/repos/nona-friends/nona/issues/739/timeline?per_page=100"
+        },
+        {
+            "path": "raw/milestone.json",
+            "url": "https://api.github.com/repos/nona-friends/nona/milestones/41"
+        },
+        {
+            "path": "raw/workflows.json",
+            "url": "https://api.github.com/repos/nona-friends/nona/actions/workflows?per_page=100"
+        },
+        {
+            "path": "raw/v0.8.0-release.json",
+            "url": "https://api.github.com/repos/nona-friends/nona/releases/tags/v0.8.0"
+        },
+        {
+            "path": "raw/v0.8.0-runs.json",
+            "url": "https://api.github.com/repos/nona-friends/nona/actions/runs?head_sha=156192eb98a4c80851cdb89633f900c53b77c641&per_page=100"
+        },
+        {
+            "path": "raw/v0.8.0-check-artifacts.json",
+            "url": "https://api.github.com/repos/nona-friends/nona/actions/runs/37238334238/artifacts?per_page=100"
+        },
+        {
+            "path": "raw/v0.8.0-check-run.json",
+            "url": "https://api.github.com/repos/nona-friends/nona/actions/runs/37238334238"
+        },
+        {
+            "path": "raw/v0.8.0/11316795050.zip",
+            "url": "https://api.github.com/repos/nona-friends/nona/actions/artifacts/11316795050/zip",
+            "artifactId": 11316795050,
+            "name": "test262-date-report",
+            "digest": "sha256:1b777a03c6e4b99d4d06b23369a67046e8e326217e7d4a0aff73e91de1d41d50",
+            "verified": true
+        },
+        {
+            "path": "raw/v0.8.0/11316511731.zip",
+            "url": "https://api.github.com/repos/nona-friends/nona/actions/artifacts/11316511731/zip",
+            "artifactId": 11316511731,
+            "name": "test262-typedarray-report",
+            "digest": "sha256:f24cc98f95a814a805363e818cd98e358ca51c9dad4b6b0e86a11bd2833d8768",
+            "verified": true
+        },
+        {
+            "path": "raw/v0.8.0/11316368123.zip",
+            "url": "https://api.github.com/repos/nona-friends/nona/actions/artifacts/11316368123/zip",
+            "artifactId": 11316368123,
+            "name": "test262-dataview-report",
+            "digest": "sha256:ddf233a9b48f3503df111df414d811fa5edc1a2e5246948eca9a0d766c083c4e",
+            "verified": true
+        },
+        {
+            "path": "raw/v0.8.0/11316158650.zip",
+            "url": "https://api.github.com/repos/nona-friends/nona/actions/artifacts/11316158650/zip",
+            "artifactId": 11316158650,
+            "name": "test262-json-report",
+            "digest": "sha256:88f44e4190b99c684bd873171507418c921f1da05a9788adadb82269f1d4a62e",
+            "verified": true
+        },
+        {
+            "path": "raw/v0.8.0/11316128809.zip",
+            "url": "https://api.github.com/repos/nona-friends/nona/actions/artifacts/11316128809/zip",
+            "artifactId": 11316128809,
+            "name": "test262-object-annexb-linux-report",
+            "digest": "sha256:66eb5ce5a631343999aa1b664ec9efdce55053c2a6490bebc5197bf084053da0",
+            "verified": true
+        },
+        {
+            "path": "raw/v0.8.0/11316024363.zip",
+            "url": "https://api.github.com/repos/nona-friends/nona/actions/artifacts/11316024363/zip",
+            "artifactId": 11316024363,
+            "name": "test262-promise-report",
+            "digest": "sha256:caea40dd00d94b399b6c3bdd9df6061077ab099c5206920966aaae46dfddb6a8",
+            "verified": true
+        },
+        {
+            "path": "raw/v0.8.0/11315778877.zip",
+            "url": "https://api.github.com/repos/nona-friends/nona/actions/artifacts/11315778877/zip",
+            "artifactId": 11315778877,
+            "name": "test262-sharedarraybuffer-report",
+            "digest": "sha256:a742836f155620f5d78b185802d3fee9ba4be79b5aa940edfc01ceeba4f5c72e",
+            "verified": true
+        },
+        {
+            "path": "raw/v0.8.0/11315773816.zip",
+            "url": "https://api.github.com/repos/nona-friends/nona/actions/artifacts/11315773816/zip",
+            "artifactId": 11315773816,
+            "name": "test262-reflect-report",
+            "digest": "sha256:9f1b02c05567faab8d56f5d5eb0dfa86113aa501aa557c25f393b5c696995a93",
+            "verified": true
+        },
+        {
+            "path": "raw/v0.8.0/11315624249.zip",
+            "url": "https://api.github.com/repos/nona-friends/nona/actions/artifacts/11315624249/zip",
+            "artifactId": 11315624249,
+            "name": "test262-arraybuffer-report",
+            "digest": "sha256:511b6a29a88f033479f7e34b2e12ec68f236fc0467761040dd8338efb4aa8c92",
+            "verified": true
+        },
+        {
+            "path": "raw/historical-source/.github_workflows_check.yml.txt",
+            "gitCommit": "156192eb98a4c80851cdb89633f900c53b77c641",
+            "gitBlob": "2dd6615651f30a010b3f0ef1917e16581d559cea",
+            "sourcePath": ".github/workflows/check.yml",
+            "url": "https://github.com/nona-friends/nona/blob/156192eb98a4c80851cdb89633f900c53b77c641/.github/workflows/check.yml"
+        },
+        {
+            "path": "raw/historical-source/scripts_test262-smoke.mjs.txt",
+            "gitCommit": "156192eb98a4c80851cdb89633f900c53b77c641",
+            "gitBlob": "279dd76ec4be991f91b986aad7d295f49d61fff9",
+            "sourcePath": "scripts/test262-smoke.mjs",
+            "url": "https://github.com/nona-friends/nona/blob/156192eb98a4c80851cdb89633f900c53b77c641/scripts/test262-smoke.mjs"
+        },
+        {
+            "path": "raw/historical-source/scripts_test262-audit.sh.txt",
+            "gitCommit": "156192eb98a4c80851cdb89633f900c53b77c641",
+            "gitBlob": "9f37dff4192b7ac05cea0837c1074be2e45bd677",
+            "sourcePath": "scripts/test262-audit.sh",
+            "url": "https://github.com/nona-friends/nona/blob/156192eb98a4c80851cdb89633f900c53b77c641/scripts/test262-audit.sh"
+        },
+        {
+            "path": "raw/historical-source/scripts_test262-audit.ps1.txt",
+            "gitCommit": "156192eb98a4c80851cdb89633f900c53b77c641",
+            "gitBlob": "575141f3039ef5254835dc1d7db4fdd496d17b68",
+            "sourcePath": "scripts/test262-audit.ps1",
+            "url": "https://github.com/nona-friends/nona/blob/156192eb98a4c80851cdb89633f900c53b77c641/scripts/test262-audit.ps1"
+        },
+        {
+            "path": "raw/historical-source/scripts_test262-summary.mjs.txt",
+            "gitCommit": "156192eb98a4c80851cdb89633f900c53b77c641",
+            "gitBlob": "f3bc026b7e1ddcbeeb610ce1765e64889e0ff189",
+            "sourcePath": "scripts/test262-summary.mjs",
+            "url": "https://github.com/nona-friends/nona/blob/156192eb98a4c80851cdb89633f900c53b77c641/scripts/test262-summary.mjs"
+        },
+        {
+            "path": "raw/historical-source/tests_test262-smoke.json.txt",
+            "gitCommit": "156192eb98a4c80851cdb89633f900c53b77c641",
+            "gitBlob": "c334838f43cb09483756d18340d1b3c14f3ce893",
+            "sourcePath": "tests/test262-smoke.json",
+            "url": "https://github.com/nona-friends/nona/blob/156192eb98a4c80851cdb89633f900c53b77c641/tests/test262-smoke.json"
+        },
+        {
+            "path": "raw/historical-source/docs_test262.md.txt",
+            "gitCommit": "156192eb98a4c80851cdb89633f900c53b77c641",
+            "gitBlob": "665ca6821d189320da5960cfefb14dc537cafe78",
+            "sourcePath": "docs/test262.md",
+            "url": "https://github.com/nona-friends/nona/blob/156192eb98a4c80851cdb89633f900c53b77c641/docs/test262.md"
+        },
+        {
+            "path": "raw/historical-source/README.md.txt",
+            "gitCommit": "156192eb98a4c80851cdb89633f900c53b77c641",
+            "gitBlob": "2902accd805fb1b488e3882219302717a9f3cc17",
+            "sourcePath": "README.md",
+            "url": "https://github.com/nona-friends/nona/blob/156192eb98a4c80851cdb89633f900c53b77c641/README.md"
+        }
+    ]
+}
