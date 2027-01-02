@@ -895,6 +895,8 @@ test("AOT extraction observes qualified writes to classic script vars", async ()
         'let root = $262.global; ({value: root.worker = (root = {})} = {value: "0;"});',
         '$262.global = unknown(); $262.global.worker = "0;";',
         'let root = $262.global; root.worker = (root = {}) && "0;";',
+        'let root = $262.global; [root.x = (root = {}), root.worker] = [1, "0;"];',
+        'for (const [x = (worker = "0;")] of [[]]) {}',
     ])
         assert.throws(
             () =>
@@ -904,6 +906,19 @@ test("AOT extraction observes qualified writes to classic script vars", async ()
                 ),
             { adapter: true, message: /statically/ },
         );
+});
+
+test("AOT extraction evaluates non-reference delete operands for writes", async () => {
+    const host = await import(
+        pathToFileURL(resolve("scripts/test262-host.mjs")).href
+    );
+    assert.deepEqual(
+        host.agentSources(
+            'delete ($262.agent.start = function () {}); $262.agent.start("let = ;");',
+            true,
+        ),
+        [],
+    );
 });
 
 test("AOT extraction resolves deeply nested receivers and defaults without replay", () => {

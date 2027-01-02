@@ -295,12 +295,16 @@ function auditAgentSources(source, moduleEntry) {
         kind === "root" && target.property?.kind === "Literal"
             ? String(target.property.value)
             : keyOf(target);
-    const invalidate = (target, kind) => {
+    const forgetKey = (key, maySkip) => {
+        values.delete(key);
+        const alias = aliases.get(key);
+        if (maySkip && (alias === "root" || alias === "possibleRoot"))
+            aliases.set(key, "possibleRoot");
+        else aliases.delete(key);
+    };
+    const invalidate = (target, kind, maySkip = false) => {
         const key = writeKey(target, kind);
-        if (key !== undefined) {
-            values.delete(key);
-            aliases.delete(key);
-        }
+        if (key !== undefined) forgetKey(key, maySkip);
         if (global(target, "globalThis")) rootReceiver = false;
         if (global(target, "$262")) directHost = false;
         if (target?.kind === "Member") {
@@ -317,12 +321,11 @@ function auditAgentSources(source, moduleEntry) {
                 for (const key of values.keys())
                     if (typeof key === "string") values.delete(key);
                 for (const key of aliases.keys())
-                    if (typeof key === "string") aliases.delete(key);
+                    if (typeof key === "string")
+                        forgetKey(key, maySkip || kind === "possibleRoot");
             }
-            if (kind === "possibleRoot" && name !== undefined) {
-                values.delete(String(name));
-                aliases.delete(String(name));
-            }
+            if (kind === "possibleRoot" && name !== undefined)
+                forgetKey(String(name), true);
             if (
                 (globalObject && (name === undefined || name === "$262")) ||
                 (kind === "host" && (name === undefined || name === "agent")) ||
@@ -345,7 +348,9 @@ function auditAgentSources(source, moduleEntry) {
             // A member reference is captured before evaluating its default.
             const kind = captureTarget(target);
             forgetWrites(initializer);
-            invalidate(target, kind);
+            // A conservatively visited write can be in a skipped default or
+            // branch. An old alias to the global object may still be live.
+            invalidate(target, kind, true);
             return;
         }
         forgetWrites(initializer);
@@ -390,7 +395,8 @@ function auditAgentSources(source, moduleEntry) {
         // methods. Passing the value of an unrelated member is harmless here.
         for (const argument of node.arguments ?? []) {
             const kind = receiver(argument);
-            if (kind === "root") rootReceiver = false;
+            if (kind === "root" || kind === "possibleRoot")
+                rootReceiver = false;
             if (kind) directHost = false;
         }
     };
@@ -416,12 +422,15 @@ function auditAgentSources(source, moduleEntry) {
             node.kind === "Update" ||
             (node.kind === "Unary" && node.operator === "delete")
         ) {
-            forgetTarget(node.argument);
+            const operand = node.argument;
+            if (operand.kind === "Identifier" || operand.kind === "Member")
+                forgetTarget(operand);
+            else forgetWrites(operand);
             return;
         }
         if (node.kind === "Var") {
             for (const { id, init } of node.declarations) {
-                if (!init) continue;
+                if (!init && !pattern(id)) continue;
                 forgetWrites(init);
                 forgetTarget(id);
             }
