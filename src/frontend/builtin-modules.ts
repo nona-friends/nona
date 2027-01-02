@@ -1,4 +1,5 @@
 import type { ModuleHost } from "./modules.js";
+import type { FrontendCache } from "./parse-cache.js";
 import { ffiModuleSource } from "../ffi.js";
 import { win32SettingsModuleSource } from "./win32-settings-module.js";
 import {
@@ -321,6 +322,7 @@ function builtinInventory(
 export function withBuiltinModules(
     host: ModuleHost,
     target: Target,
+    frontendCache = host.frontendCache,
 ): ModuleHost {
     const inventory = builtinInventory(target),
         aliases = new Map(
@@ -329,6 +331,13 @@ export function withBuiltinModules(
             ),
         );
     return {
+        ...(frontendCache ? { frontendCache } : {}),
+        ...(host.bindingDependencies
+            ? {
+                  bindingDependencies: (path: string) =>
+                      host.bindingDependencies!(path),
+              }
+            : {}),
         resolve: (specifier, referrer) => {
             // Only built-ins may install the KeyObject brand and comparator.
             if (

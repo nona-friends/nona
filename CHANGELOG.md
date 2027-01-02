@@ -2,6 +2,26 @@
 
 ## Unreleased
 
+- Enable persistent application parsing, validated module resolution, module-local
+  binding, lowering, optimization and safe PE/ELF x64 fragment reuse in the Node
+  CLI. Preserve deterministic graph reconstruction, whole-program optimization
+  inputs, native CLI/browser fallbacks and `NONA_CACHE=0`. Add atomic validated
+  storage, bounded cleanup, stage-level JSON statistics, invalidation reasons and
+  byte counts. Reuse validated direct path resolutions across condition changes
+  while keeping package exports and imports sensitive to ordered conditions.
+  Index shared binding maps once per compilation for lowering
+  and emitted names once per image during fragment validation.
+  Extend the allocation fingerprint with newly added literals, source symbols
+  and realm entries. Check the source text bindings each function can read so
+  unrelated text edits can reuse later fragments without rescanning the tables.
+  Preserve NaN sign and payload bits in cache keys and stored IR.
+  Optimized entries include effective target, ABI, flags, assumptions
+  and future profile identity without implementing PGO. Add an independent
+  10/100/256/1,000-module fresh-process benchmark protocol with byte/oracle checks,
+  retained raw evidence and complete hosted Linux/Windows matrix; small local
+  smoke measurements are recorded, with full hosted acceptance still pending
+  ([#740](https://github.com/nona-friends/nona/issues/740)).
+
 - Reuse validated object shapes for repeated key sequences in `JSON.parse`.
   Add opt-in key-cache and prediction diagnostics and a cold-process benchmark
   for repeated object layouts. Reject failed measurements and verify the

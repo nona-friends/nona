@@ -53,3 +53,17 @@ export interface NativeProgram {
     /** The program's own functions as x86-64 assembly text (nona build --print-asm). */
     assembly?: string;
 }
+
+/** One application function's complete emission transaction. Relocations stay
+ * symbolic until final linking; shared tables are appended in emission order.
+ * Reuse checks allocation order and the source bindings read by the function.
+ * Assembler label serials are relocatable.
+ */
+export interface ApplicationEmission {
+    fragments: NamedFragment[];
+    functions: UnwindFunction[];
+    literals: [string, string][];
+    sources: [string, string][];
+    realmCodeTables: string[];
+    labels: { first: number; next: number };
+}

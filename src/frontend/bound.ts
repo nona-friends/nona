@@ -1,5 +1,25 @@
 import type { Program, FunctionNode, Node } from "./ast.js";
 import type { ModuleRecord } from "./modules.js";
+import type { DependencyManifest } from "../incremental-cache.js";
+/** Unlinked, module-owned analysis. Indices are local to these arrays only. */
+export interface LocalModuleBinding extends BoundProgram {
+    names: Map<string, Binding>;
+    imports: {
+        binding: StorageBinding;
+        source: string;
+        imported: string | null;
+        node: Node;
+    }[];
+    /** Symbolic references to the classic script environment, rebound by name. */
+    externals: Map<string, Binding>;
+    computed: import("./ast.js").Member[];
+}
+export interface ModuleBindingMetadata {
+    localIdentity: string;
+    /** Includes the reachable closure once each; cycles never use recursive hashes. */
+    dependencies: DependencyManifest;
+    identity: string;
+}
 /** A module environment: its namespace/import.meta storage and namespace getters. */
 export interface BoundModule {
     record: ModuleRecord;
@@ -7,6 +27,7 @@ export interface BoundModule {
     meta: StorageBinding;
     exportNames: string[];
     getters: BoundFunction[];
+    binding?: ModuleBindingMetadata;
     /** Link failure of a module only reachable through import(); rejects that import at run time. */ linkError?: string;
 }
 export type StorageBinding = {

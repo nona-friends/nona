@@ -734,6 +734,8 @@ test("CLI rejects missing/unknown/duplicate arguments", () => {
         ["build", "a.js", "-o", "b.exe", "--target", "linux"],
         ["build", "a.js", "-o", "b", "-o", "c"],
         ["--wat"],
+        ["build", "a.js", "--cache-stats", "--cache-stats"],
+        ["build", "a.js", "--cache-cleanup", "--cache-cleanup"],
     ])
         assert.equal(cli(args).status, 1);
 });

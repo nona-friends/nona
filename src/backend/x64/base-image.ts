@@ -22,3 +22,6 @@ export interface BaseImageCache {
     set(key: string, image: BaseImage): void;
 }
 export const baseImages = new Map<string, BaseImage>();
+
+/** Actual origin of the image consumed by codegen, independent of module stages. */
+export type BaseImageEvent = "memory" | "disk" | "miss" | "bypass";

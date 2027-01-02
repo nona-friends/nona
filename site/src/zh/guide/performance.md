@@ -160,3 +160,9 @@ Promise 链是继集合之后的第二个断崖：1 000 个 `.then` 需要 2.6 s
 3. **Promise 任务队列** ×53 000 和 300 位时的 **BigInt 乘法** ×11 700：两者都是算法问题，与代码生成无关。
 4. **RegExp 虚拟机** ×13 000：它是用 JavaScript 编写、再由 Nona 自己编译的字节码解释器，因此每条指令都要付出 ×30 的调用开销。
 5. **没有 JIT**：调用 ×70，闭包 ×41，类 ×50–100，内存分配 ×93–213，`fib` ×25，类型化数组 ×17–20，数组遍历 ×18–37。在 AOT 场景下，常见的解决办法是内联缓存、基于形状（shape）的属性访问和不装箱的数字运算。
+
+## 增量编译
+
+Node CLI 分别缓存应用编译阶段和运行时映像。独立的 10/100/256/1,000 模块协议检查可执行文件字节、Node 输出、阶段复用及失效原因。已有本地小规模测量；完整的托管验证仍待运行。
+
+[Protocol and evidence (English)](https://github.com/nona-friends/nona/blob/main/bench/README.md#incremental-compiler-matrix-740) · [Local measurements](https://github.com/nona-friends/nona/blob/main/bench/compiler/baselines/2026-12-20-incremental.md).

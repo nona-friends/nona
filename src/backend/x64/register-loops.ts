@@ -72,6 +72,8 @@ export interface RegisterLoop {
 
 // NONA_REGISTER_LOOPS=off keeps every loop boxed (to measure the effect).
 const disabled = globalThis.process?.env?.NONA_REGISTER_LOOPS === "off";
+/** Effective import-time switch, also used by persistent emission identities. */
+export const registerLoopsEnabled = (): boolean => !disabled;
 const gprs: readonly Reg[] = ["r12", "r13", "r14", "r15"];
 const xmms: readonly Xmm[] = ["xmm2", "xmm3", "xmm4"];
 const maxLoopBlocks = 64,

@@ -61,6 +61,10 @@ export function setCallCounter(
  * is untouched (one flag test in the constructor).
  */
 let assemblyListing = false;
+/** Embedders can install hooks directly; cache reuse must observe actual state. */
+export function assemblerInstrumentationEnabled(): boolean {
+    return callCounter !== undefined || assemblyListing;
+}
 export function setAssemblyListing(on: boolean): void {
     assemblyListing = on;
 }
@@ -133,6 +137,8 @@ export class Assembler {
         return this.bytes.length;
     }
     unique(prefix: string): string {
+        // ApplicationEmission rebases the two serial fields of this symbolic
+        // format. Keep its label decoder and stage schema in sync with changes.
         return `${this.name || "asm"}$${this.id}$${prefix}$${serial++}`;
     }
     label(name: string): void {

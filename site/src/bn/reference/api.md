@@ -60,3 +60,10 @@ interface ModuleHost {
 ```
 
 পাথগুলো হোস্টের বেছে নেওয়া ক্যানোনিক্যাল, `/` দিয়ে আলাদা করা স্ট্রিং। ডিফল্ট হোস্ট আপেক্ষিক স্পেসিফায়ারকে রেফারকারী ফাইলের পাশে রিজলভ করে এবং ডিস্ক থেকে ফাইল পড়ে। `candidates` সেই মডিউলগুলোর তালিকা দেয়, যাদের নাম একটি computed `import()` নিতে পারে, যাতে সেগুলো কম্পাইলে অন্তর্ভুক্ত হয়। বিল্ট-ইন `nona:*` ও `node:*` মডিউল হোস্টকে জিজ্ঞাসা করার আগেই রিজলভ হয়।
+
+Compiler embedders may provide `frontendCache` for frontend/IR stages and
+`emissionCache` for safe x64 emission. Both take a host-supplied
+`{store, compiler, hash}`; neither creates disk storage implicitly.
+`onBaseImage(event)` reports actual `memory`, `disk`, `miss` or `bypass` runtime
+image use independently. See the
+[cache contracts](https://github.com/nona-friends/nona/blob/main/docs/incremental-cache.md).

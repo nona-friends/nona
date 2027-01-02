@@ -3,6 +3,8 @@ import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, writeFileSync, rmSync } from "node:fs";
 import { join, resolve, dirname } from "node:path";
 import { compile, nodeModuleHost } from "../src/compiler.js";
+import { fileStageCache } from "../src/incremental-cache-store.js";
+import { sourceContentHash } from "../src/incremental-cache-keys.js";
 import {
     hostFileSystem,
     NodeModuleHost,
@@ -49,10 +51,20 @@ test("compile observes default Node host reads with and without conditions", () 
         writeFileSync(join(pkg, "chosen.mjs"), "export default 1;");
         writeFileSync(join(pkg, "default.mjs"), "export default 2;");
         const entry = join(directory, "entry.mjs");
+        const frontendCache = {
+            store: fileStageCache({ directory: join(directory, "cache") }),
+            compiler: { version: "test", build: "compiler-inputs-test" },
+            hash: sourceContentHash,
+        };
         const source = 'import value from "input-package"; console.log(value);';
         // The default Node host must still use the supplied entry override.
         writeFileSync(entry, "invalid disk entry");
-        for (const conditions of [undefined, ["tracked"]]) {
+        for (const conditions of [
+            undefined,
+            ["tracked"],
+            undefined,
+            ["tracked"],
+        ]) {
             const reads = new Set<string>();
             const onReadFile = (path: string) => {
                 reads.add(resolve(path));
@@ -71,6 +83,7 @@ test("compile observes default Node host reads with and without conditions", () 
                 module: true,
                 conditions,
                 onReadFile,
+                frontendCache,
             });
             assert.equal(
                 result.ok,
@@ -94,6 +107,8 @@ test("compile observes default Node host reads with and without conditions", () 
                 ),
             );
         }
+        assert.ok(frontendCache.store.statistics().resolution.hits > 0);
+        assert.ok(frontendCache.store.statistics().parsing.hits > 0);
 
         const cjsEntry = join(directory, "entry.cjs");
         const data = join(directory, "data.json");

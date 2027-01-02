@@ -33,6 +33,14 @@ Linux x64 by the [call workflow](../.github/workflows/call-benchmark.yml).
 
 ## Run the checker
 
+Persistent IR reuse ([#740](https://github.com/nona-friends/nona/issues/740))
+preserves the existing transformation order, move/numeric/switch guards and
+Lean statements. Its new obligations concern complete cache inputs, validation,
+mutable graph isolation and deterministic reconstruction, outside these proof
+models. The [stage ownership contract](incremental-cache.md#lowering-and-optimization-ownership)
+and fresh-process native/IR comparisons in `tests/incremental-ir.test.ts` check
+that boundary. No cache-correctness theorem or expanded proof coverage is claimed.
+
 Install [Lean via elan](https://lean-lang.org/install/), then run from the
 repository root:
 

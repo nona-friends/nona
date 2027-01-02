@@ -20,6 +20,7 @@
         "gc-stress-roadmap",
         "runtime-roots",
         "stack-maps",
+        "incremental-emission",
         "linux-heap",
         "optional-chaining-gc",
         "weakref",
