@@ -69,6 +69,15 @@
                 "gc-profile-bench"
             ]
         },
+        "performance-regression": {
+            "description": "Paired performance measurement adapters and hosted Linux native diagnostic validation (Linux check job).",
+            "files": [
+                "performance-regression-runner",
+                "performance-regression-http",
+                "performance-regression-comparison",
+                "performance-regression-hosted"
+            ]
+        },
         "native-packaging": {
             "description": "Native package layouts and release archive verification (Linux check and release jobs).",
             "files": ["native-packaging"]

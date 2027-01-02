@@ -2,6 +2,24 @@
 
 ## Unreleased
 
+- Add the paired process/compiler measurement foundation for automated performance
+  regression reporting: isolated revision caches, pinned workload controls,
+  separate startup/runtime/RSS/compiler observations and versioned raw receipts.
+  Extend it with equivalent dynamic/precomputed HTTP controls, isolated allocation
+  diagnostics, excluded warm-ups and hosted native probe validation; keep short
+  HTTP p99 observational and unsupported GC pause telemetry explicitly unavailable.
+  Add conservative process-pair confidence intervals, explicit per-metric
+  regression/improvement/inconclusive/unavailable reporting and an isolated
+  synthetic slowdown fixture. Integrate a bounded, path-filtered hosted PR report
+  and comprehensive weekly/manual comparisons with immutable source/driver
+  identities, identical-revision calibration, hosted synthetic validation and
+  always-run raw/partial artifact publication. Verify run, attempt, profile,
+  revision and fixture provenance against raw receipts. Keep incomplete pair
+  coverage inconclusive, use disabled-cache images for runtime timing and RSS,
+  and stop on unverified cleanup. Document serial local checks and offline
+  report reproduction. Thresholds remain provisional and findings non-gating
+  ([#741](https://github.com/nona-friends/nona/issues/741)).
+
 - Reuse validated object shapes for repeated key sequences in `JSON.parse`.
   Add opt-in key-cache and prediction diagnostics and a cold-process benchmark
   for repeated object layouts. Reject failed measurements and verify the

@@ -1,5 +1,9 @@
 # Nona documentation
 
+The [paired performance measurement contract](performance-regression.md) describes
+the #741 process/compiler/HTTP driver, isolated allocation diagnostics, input
+provenance, metric boundaries and receipts.
+
 The [assembler catalog](assembler-catalog.md) defines the 415 x86-64
 candidate IDs and operand contracts. Its [coverage report instructions](assembler-catalog.md#regenerating-the-report)
 show how to reproduce the pinned baseline, find gaps and check the
