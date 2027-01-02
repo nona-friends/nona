@@ -3,19 +3,19 @@
  var define=Object.defineProperty,own=Object.prototype.hasOwnProperty,apply=Reflect.apply,setPrototype=Object.setPrototypeOf,create=Object.create;
  var weakGet=WeakMap.prototype.get,weakSet=WeakMap.prototype.set;
  var isInteger=Number.isInteger,isView=ArrayBuffer.isView,toString=String;
- // Capture view accessors before lazy stream initialization. A writable
- // must use the actual byte range even when a chunk shadows its properties.
- var descriptor=Object.getOwnPropertyDescriptor;
- function viewGetter(proto,name){return Function.prototype.call.bind(descriptor(proto,name).get)}
- function viewRange(proto){
-  var buffer=viewGetter(proto,'buffer'),offset=viewGetter(proto,'byteOffset'),length=viewGetter(proto,'byteLength');
-  return function(view){return [buffer(view),offset(view),length(view)]}
- }
- var typedProto=Object.getPrototypeOf(Uint8Array.prototype),typedTag=viewGetter(typedProto,Symbol.toStringTag);
- var typedRange=viewRange(typedProto),dataRange=viewRange(DataView.prototype);
+ // Save the intrinsic lookup before user code runs. Resolve the
+ // accessors only when streams are first initialized.
+ var intrinsic=ArrayBuffer.__nonaStreamIntrinsicInternal;
+ delete ArrayBuffer.__nonaStreamIntrinsicInternal;
  var startupDefine=define,Promise=globalThis.Promise,arrayPush=Array.prototype.push,arrayShift=Array.prototype.shift,arraySplice=Array.prototype.splice;
  function initialize(){if(initialized)return initialized;
  var vm=__nonaRegexpVm,EventEmitter=vm.eventEmitterModule,Bytes=vm.bufferModule.Buffer;
+ var noArgs=[],isTypedArray=vm.isTypedArray,descriptor=intrinsic(6);
+ function viewRange(first){
+  var buffer=intrinsic(first),offset=intrinsic(first+1),length=intrinsic(first+2);
+  return function(view){return [apply(buffer,view,noArgs),apply(offset,view,noArgs),apply(length,view,noArgs)]}
+ }
+ var typedRange=viewRange(0),dataRange=viewRange(3);
  var states=new StorageWeakMap();
  var defaultByteHwm=__NONA_STREAM_BYTE_HIGH_WATER_MARK__,defaultObjectHwm=16;
  function error(kind,code,message){var value=new kind(message);value.code=code;return value}

@@ -18,6 +18,7 @@ export interface RuntimeRequest {
     realms?: number;
     /** Link the normalization tables (default true). */ unicodeNormalization?: boolean;
     /** Link the half-precision built-ins (default true). */ float16?: boolean;
+    /** Expose original function objects to the stream prelude. */ streamIntrinsics?: boolean;
     /** Write bounded collection diagnostics at process exit. */ gcProfile?: string;
 }
 export interface RuntimeBundle {

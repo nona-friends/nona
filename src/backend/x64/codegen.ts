@@ -306,6 +306,7 @@ function generateImage(
             realms,
             unicodeNormalization: link.unicodeNormalization,
             float16: link.float16,
+            streamIntrinsics: hasPrelude && linked.includes("stream"),
             gcProfile: options.gcProfile,
         });
         fragments = [...runtime.fragments];

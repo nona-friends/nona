@@ -418,9 +418,7 @@ Writable.prototype.write = function (chunk, encoding, callback) {
                 chunk = apply(
                     bufferFrom,
                     Bytes,
-                    typedTag(chunk) === undefined
-                        ? dataRange(chunk)
-                        : typedRange(chunk),
+                    isTypedArray(chunk) ? typedRange(chunk) : dataRange(chunk),
                 );
             encoding = "buffer";
         } else

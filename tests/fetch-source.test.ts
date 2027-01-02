@@ -6,6 +6,7 @@ import { StringDecoder } from "node:string_decoder";
 import { encodingPreludeSource } from "../src/runtime/encoding-source.js";
 import { bufferPreludeSource } from "../src/runtime/buffer-source.js";
 import { streamPreludeForTarget } from "../src/runtime/stream-source.js";
+import { installStreamViewIntrinsics } from "./helpers/stream-prelude.js";
 import {
     modulesFetch,
     modulesNetworkStream,
@@ -138,6 +139,7 @@ function boundary() {
             "vm.streamModule=Stream;",
             "vm.nodeState=readableState;vm.streamModule=Stream;",
         );
+    installStreamViewIntrinsics(context);
     runInContext(encodingPreludeSource + bufferPreludeSource + source, context);
     const streams = runInContext(
         "Buffer[Symbol.for('nona.stream.module')]",
