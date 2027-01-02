@@ -135,6 +135,9 @@ SCALAR = {
     "commonSubstring": {"commonSubstring.13": [2 * 2750, 0]},
     "coinChange": {"coinChange.16": [2, 0]},
     "rodCut": {"rodCut.10": [2 * 4000, 0], "rodCut.19": [2, 0]},
+    # Two inputs of size 300. Each width from 2 through 299 starts
+    # 300 - width nonempty inner walks with in-bounds row and column reads.
+    "matrixChain": {"matrixChain.14": [2 * sum(range(1, 299)), 0]},
     # One scalar guard per width, in both the word and byte input runs.
     "endGame": {"endGame.24": [2 * (3800 - 1), 0]},
     "prim": {"prim.31": [2 * 1024, 0], "prim.26": [2 * 1024, 0]},
