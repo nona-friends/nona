@@ -227,11 +227,11 @@ export function emitNamedProperties(b: RuntimeBuilder): void {
         a.cmp("rax", 9);
         a.jcc("ne", named);
         a.load("r11", { base: "r9", disp: 8 });
-        a.mov("rax", 0x0070005f005f005fn);
+        a.mov("rax", 0x00720070005f005fn); // "__pr"
         a.cmp("r11", "rax");
         a.jcc("ne", notProto);
         a.load("r11", { base: "r9", disp: 16 });
-        a.mov("rax", 0x005f006f00740072n);
+        a.mov("rax", 0x005f006f0074006fn); // "oto_"
         a.cmp("r11", "rax");
         a.jcc("ne", notProto);
         a.load("r11", { base: "r9", disp: 24 }, 16);
