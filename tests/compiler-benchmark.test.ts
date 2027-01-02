@@ -2323,14 +2323,15 @@ test("diagnostic memory decoding follows the measured field order and rejects un
     ];
     writeFileSync(
         measured,
-        `export const memoryDiagnosticFields=${JSON.stringify(fields)}; export const memoryDiagnosticCounterMode=4;`,
+        `export const memoryDiagnosticFields=${JSON.stringify(fields)}; export const memoryDiagnosticCounterMode=7;`,
     );
     const receipt = await instrumentBuild(dir, { detailed: true });
     assert.deepEqual(receipt.memoryDiagnosticFields, fields);
+    assert.equal(receipt.memoryProtocol.counterMode, 7);
     writeFileSync(
         join(dir, "sample.mjs"),
         `
-        globalThis.__nonaMemoryDiagnostic=(words,mode)=>{if(mode!==4)throw Error('mode');for(let i=0;i<${fields.length};i++)words[i*2]=i+1;};
+        globalThis.__nonaMemoryDiagnostic=(words,mode)=>{if(mode!==7)throw Error('mode');for(let i=0;i<${fields.length};i++)words[i*2]=i+1;};
         const {profileEnter,profileExit}=await import('./dist/src/compiler-profile.js');
         const id=profileEnter('sample');profileExit(id);
     `,

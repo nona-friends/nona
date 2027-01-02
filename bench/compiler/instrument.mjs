@@ -469,8 +469,9 @@ export async function instrumentBuild(checkout, { detailed = false } = {}) {
         "nativeRequested",
         "mapped",
     ];
+    const counterMode = memory.memoryDiagnosticCounterMode;
     const supported =
-        memory.memoryDiagnosticCounterMode === 4 &&
+        [4, 7].includes(counterMode) &&
         Array.isArray(memory.memoryDiagnosticFields) &&
         new Set(memory.memoryDiagnosticFields).size ===
             memory.memoryDiagnosticFields.length &&
@@ -523,10 +524,15 @@ export async function instrumentBuild(checkout, { detailed = false } = {}) {
         });
         changes.push({ path, file, original, ...result });
     }
-    const runtimeSource = readFileSync(runtime, "utf8").replace(
-        "const nativeFields = [];",
-        "const nativeFields = " + JSON.stringify(memoryDiagnosticFields) + ";",
-    );
+    const runtimeSource = readFileSync(runtime, "utf8")
+        .replace(
+            "const nativeFields = [];",
+            "const nativeFields = " + JSON.stringify(memoryDiagnosticFields) + ";",
+        )
+        .replace(
+            "const nativeCounterMode = null;",
+            `const nativeCounterMode = ${supported ? counterMode : null};`,
+        );
     writeFileSync(destination, runtimeSource);
     for (const change of changes) writeFileSync(change.path, change.source);
     const sha = (text) => createHash("sha256").update(text).digest("hex");
@@ -535,7 +541,7 @@ export async function instrumentBuild(checkout, { detailed = false } = {}) {
         detailed,
         memoryDiagnosticFields,
         memoryProtocol: {
-            counterMode: supported ? memory.memoryDiagnosticCounterMode : null,
+            counterMode: supported ? counterMode : null,
             sourceSha256: createHash("sha256")
                 .update(memorySource)
                 .digest("hex"),

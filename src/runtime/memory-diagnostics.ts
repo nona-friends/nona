@@ -62,8 +62,32 @@ export const memoryDiagnosticFields = [
 ] as const;
 // Consumers must import this together with the field order from the measured
 // revision. Older runtimes treat unknown modes as a full heap census.
-export const memoryDiagnosticCounterMode = 4;
+export const memoryDiagnosticCounterMode = 7;
+
+// A separate snapshot bank keeps parser counters out of the memory field ABI.
+export const jsonParseDiagnosticFields = [
+    "keyCacheHits",
+    "keyCacheMisses",
+    "keyCacheBypasses",
+    "sequencePredictions",
+    "sequenceMatchedKeys",
+    "sequenceMismatches",
+    "ordinaryShapeTransitions",
+    "reusedShapeTransitions",
+    "forcedCollections",
+] as const;
 const D = "rt.memdiag.";
+export const collectAtArrayComma = D + "collectAtArrayComma";
+
+/** Clobbers R10 and flags. Only called from diagnostic emission sites. */
+export function countJsonParse(
+    a: Assembler,
+    field: (typeof jsonParseDiagnosticFields)[number],
+) {
+    a.load("r10", { rip: D + field });
+    a.add("r10", 1);
+    a.store({ rip: D + field }, "r10");
+}
 const saved = ["rax", "rcx", "rdx", "r8", "r9", "r10", "r11"] as const;
 // These helpers may be inserted while any volatile integer register is live.
 function preserving(
@@ -96,6 +120,8 @@ export function emitMemoryDiagnostics(b: RuntimeBuilder): void {
     emitDiagnosticHeapSnapshot(b);
     for (const name of [
         ...memoryDiagnosticFields,
+        ...jsonParseDiagnosticFields,
+        "collectAtArrayComma",
         "census",
         "saved",
         "savedCount",
@@ -326,9 +352,10 @@ export function emitMemoryDiagnostics(b: RuntimeBuilder): void {
     });
     // (Uint32Array output, mode, root). Modes: 0 snapshot; 1 reset phase
     // counters; 2 reversible JSON graph census; 3 full collection (separate pass);
-    // 4 constant-time cumulative counters/gauges (no heap census or reset);
-    // 5 constructor census with its own output layout and cumulative counters.
-    // Mode 4 leaves the last heap-census fields unchanged.
+    // 4 parser snapshot; 5 arm a one-shot collection at the next array comma;
+    // 6 constructor census with its own output layout and cumulative counters;
+    // 7 constant-time cumulative counters and gauges, leaving census fields
+    // unchanged and performing no collection or reset.
     rootedFn(
         b,
         D + "snapshot.code",
@@ -357,7 +384,13 @@ export function emitMemoryDiagnostics(b: RuntimeBuilder): void {
             a.test("r11", "r11");
             failIf(a, "ne", "rt.throwTypeError");
             a.load("rcx", { base: "rax", disp: T.byteLength });
-            a.cmp("rcx", memoryDiagnosticFields.length * 8);
+            a.cmp(
+                "rcx",
+                Math.max(
+                    memoryDiagnosticFields.length,
+                    jsonParseDiagnosticFields.length,
+                ) * 8,
+            );
             failIf(a, "b", "rt.throwRangeError");
             a.load("r10", { base: "rax", disp: T.byteOffset });
             a.load("rax", { base: "rax", disp: T.buffer });
@@ -366,19 +399,39 @@ export function emitMemoryDiagnostics(b: RuntimeBuilder): void {
             a.store(slot(48), "rax");
             a.movsd("xmm0", { base: "r8", disp: 24 });
             a.cvttsd2si("rax", "xmm0");
-            const finished = a.unique("finished"),
-                other = a.unique("other"),
+            const writeFields = (fields: readonly string[]) => {
+                a.load("rcx", slot(48));
+                for (const [i, name] of fields.entries()) {
+                    a.load("rax", { rip: D + name });
+                    a.store({ base: "rcx", disp: i * 8 }, "rax");
+                }
+            };
+            const arm = a.unique("arm"),
+                constructor = a.unique("constructor"),
+                memory = a.unique("memory"),
                 census = a.unique("census"),
                 collect = a.unique("collect"),
-                output = a.unique("output");
+                output = a.unique("output"),
+                finished = a.unique("finished");
+            a.cmp("rax", 4);
+            a.jcc("ne", arm);
+            writeFields(jsonParseDiagnosticFields);
+            a.jmp(finished);
+            a.label(arm);
+            a.cmp("rax", 5);
+            a.jcc("ne", constructor);
+            a.mov("r10", 1);
+            a.store({ rip: collectAtArrayComma }, "r10");
+            a.jmp(finished);
+            a.label(constructor);
             a.cmp("rax", constructorDiagnosticMode);
-            a.jcc("ne", other);
+            a.jcc("ne", memory);
             a.cmp("rcx", constructorDiagnosticBytes);
             failIf(a, "b", "rt.throwRangeError");
             a.load("rcx", slot(48));
             a.call(D + "constructors");
             a.jmp(finished);
-            a.label(other);
+            a.label(memory);
             a.store(slot(104), "rax");
             a.cmp("rax", 2);
             a.jcc("e", census);
@@ -407,6 +460,8 @@ export function emitMemoryDiagnostics(b: RuntimeBuilder): void {
                 "numberTemporaryCopied",
                 "numberBuilderCopied",
                 "numberClockFrequency",
+                ...jsonParseDiagnosticFields,
+                "collectAtArrayComma",
             ])
                 a.store({ rip: D + name }, "r10");
             a.jmp(output);
@@ -508,11 +563,7 @@ export function emitMemoryDiagnostics(b: RuntimeBuilder): void {
             a.label(countersOnly);
             a.load("rax", { rip: "rt.gcCount" });
             a.store({ rip: D + "gcCollections" }, "rax");
-            a.load("rcx", slot(48));
-            for (const [i, name] of memoryDiagnosticFields.entries()) {
-                a.load("rax", { rip: D + name });
-                a.store({ base: "rcx", disp: i * 8 }, "rax");
-            }
+            writeFields(memoryDiagnosticFields);
             a.label(finished);
         },
     );

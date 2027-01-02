@@ -4,7 +4,10 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { stripTypeScriptTypes } from "node:module";
-import { memoryDiagnosticFields } from "../../dist/src/runtime/memory-diagnostics.js";
+import {
+    memoryDiagnosticCounterMode,
+    memoryDiagnosticFields,
+} from "../../dist/src/runtime/memory-diagnostics.js";
 
 const [revision, mode, output, diagnostics] = process.argv.slice(2);
 if (
@@ -54,11 +57,11 @@ const startWords=new Uint32Array(${memoryDiagnosticFields.length * 2}),endWords=
 if(diagnostic&&typeof globalThis.__nonaMemoryDiagnostic!=='function')throw new Error('Enable NONA_MEMORY_DIAGNOSTICS when compiling this diagnostic kernel');
 let boundaries='';
 for(let repetition=0;repetition<5;repetition++){
- if(diagnostic)globalThis.__nonaMemoryDiagnostic(startWords,4);
+ if(diagnostic)globalThis.__nonaMemoryDiagnostic(startWords,${memoryDiagnosticCounterMode});
  const start=Date.now();
  const result=${mode === "full" ? "analyzeLiveness" : "analyzeBlockLiveness"}(fn);
  const elapsed=Date.now()-start;
- if(diagnostic)globalThis.__nonaMemoryDiagnostic(endWords,4);
+ if(diagnostic)globalThis.__nonaMemoryDiagnostic(endWords,${memoryDiagnosticCounterMode});
  else samples.push(elapsed);
  if(diagnostic){
   const row={};let at=0;

@@ -2,6 +2,7 @@
 import { appendFileSync } from "node:fs";
 // instrumentBuild binds this private protocol to the measured compiler revision.
 const nativeFields = [];
+const nativeCounterMode = null;
 
 function nativeSnapshot() {
     if (
@@ -11,7 +12,7 @@ function nativeSnapshot() {
         const words = (nativeSnapshot.words ??= new Uint32Array(
             nativeFields.length * 2,
         ));
-        globalThis.__nonaMemoryDiagnostic(words, 4);
+        globalThis.__nonaMemoryDiagnostic(words, nativeCounterMode);
         const values = {};
         for (let i = 0; i < nativeFields.length; i++)
             values[nativeFields[i]] =

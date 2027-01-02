@@ -244,7 +244,8 @@ reference when collecting new results.
 
 Dispatch `mode: profiles` with `profile_sha` set to the same full source SHA used
 in the initial comparison. The workflow ref separately identifies the tooling.
-This source revision must include `memoryDiagnosticCounterMode = 4`. The hosted
+The measured revision must export `memoryDiagnosticCounterMode` with a supported
+value (7 in the current runtime, 4 in earlier compiler diagnostics). The hosted
 job builds an untouched Node/native pair, copies the emitted JavaScript, checks
 and applies `instrument.mjs --detailed`, then bootstraps a separate native
 diagnostic compiler with `NONA_MEMORY_DIAGNOSTICS=1`. No bootstrap or long run
@@ -319,16 +320,17 @@ they do not establish a Nona bottleneck or justify a representation change.
 
 Native snapshots use the measured revision's exported field order, imported
 from its own distribution before patching; the tooling checkout's order is
-never substituted. Mode 4 reads cumulative requested managed/native bytes,
-allocation counts, copied bytes and actual GC collections without collection,
-reset or a heap census. Net accounted/mapped gauges are kept separately. Node
-`process.memoryUsage()` supplies RSS, heap and external gauges only, with no
-cumulative allocation or collection counters. These kinds cannot be merged or
+never substituted. The exported counter mode reads cumulative requested
+managed/native bytes, allocation counts, copied bytes and actual GC collections
+without collection, reset or a heap census. Net accounted/mapped gauges are kept
+separately. Node `process.memoryUsage()` supplies RSS, heap and external gauges
+only, with no cumulative allocation or collection counters. These kinds cannot be merged or
 subtracted from one another. Native requested bytes exclude the diagnostic
 prefix and allocator overhead, and are not RSS. See the
 [memory protocol](runtime-memory.md#compiler-counter-snapshots) for reset and
-sampling guarantees. Historical diagnostics without mode 4 retain host memory
-gauges instead of guessing native offsets or invoking an expensive unknown mode.
+sampling guarantees. Historical diagnostics without a supported counter mode
+retain host memory gauges instead of guessing native offsets or invoking an
+expensive unknown mode.
 
 Records buffer until the outermost span closes; serialization and file writes
 then occur outside measured spans. `NONA_PROFILE_LIMIT` sets a record budget

@@ -191,7 +191,7 @@ export function profileCompilers(directory, expected) {
         patch.schemaVersion !== 2 ||
         patch.before.sha256 !== hashTree(join(source, "dist/src")).sha256 ||
         patch.after.sha256 !== hashTree(join(diagnostic, "dist/src")).sha256 ||
-        patch.memoryProtocol?.counterMode !== 4 ||
+        ![4, 7].includes(patch.memoryProtocol?.counterMode) ||
         patch.memoryProtocol.sourceSha256 !==
             createHash("sha256")
                 .update(

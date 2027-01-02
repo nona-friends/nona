@@ -236,8 +236,10 @@ diagnosticTest("constructor snapshot rejects a short view", () => {
     assert.equal(
         run(
             `
-        try { globalThis.__nonaMemoryDiagnostic(new Uint32Array(${constructorDiagnosticBytes / 4 - 1}), ${constructorDiagnosticMode}); }
-        catch (e) { console.log(e instanceof RangeError); }
+        try {
+            const view = new Uint32Array(${constructorDiagnosticBytes / 4 - 1});
+            globalThis.__nonaMemoryDiagnostic(view, ${constructorDiagnosticMode});
+        } catch (e) { console.log(e instanceof RangeError); }
     `,
             true,
         ),
