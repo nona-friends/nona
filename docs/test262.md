@@ -236,10 +236,15 @@ harness setup, followed by exit code 1; matching diagnostic text is insufficient
 The adapter installs the main agent before helpers can extend it, even when
 there are no extracted workers. In that case helpers can use the clock, and
 calls requiring unavailable native bindings (`start`, `broadcast`, `getReport`
-or `sleep`) produce an adapter skip. Worker extraction recognizes unshadowed
-`$262.agent.start` and `globalThis.$262.agent.start` calls, including intervening
-comments, whitespace and literal bracket access. Calls on ordinary objects
-leave their arguments as application data. Aliases are not resolved statically.
+or `sleep`) produce an adapter skip. The audit extracts direct calls to the
+installed host's `$262.agent.start`, including qualified host references and
+literal bracket access. It expands short counted loops whose bodies consist
+of direct starts and static variable initializers. Multiple starts of the
+same source reserve separate slots, each with its own native worker state.
+The pinned runnable worker tests use these forms. Calls on ordinary objects
+leave their arguments as application data. If an indirect or deferred call
+reaches the native host with an unmatched source, the host emits a capability
+marker and the report records an adapter limitation.
 
 The adapter estimates realm demand from literal `createRealm(` occurrences in
 the test and harness, with a maximum of four. The host shares that budget
