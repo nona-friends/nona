@@ -46,6 +46,7 @@ export interface UnwindFunction {
     pushedRegisters?: { register: number; codeOffset: number }[];
 }
 export interface NativeProgram {
+    profileBuildId?: string;
     fragments: NamedFragment[];
     imports: ImportSymbol[];
     entry: string;

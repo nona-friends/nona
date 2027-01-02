@@ -365,8 +365,6 @@ export function withBuiltinModules(
         ...(host.candidates
             ? { candidates: (referrer: string) => host.candidates!(referrer) }
             : {}),
-        ...(host.program
-            ? { program: (path: string) => host.program!(path) }
-            : {}),
+        ...(host.program ? { program: host.program.bind(host) } : {}),
     };
 }

@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- Add `--profile dir` to collect bounded, build-specific counts of function
+  entries, call targets, guarded paths and loop backedges with inlining enabled.
+  [Rank sites](docs/optimized-profiles.md) with `scripts/profile-report.mjs`
+  and optionally correlate cache events and GC epochs. Attribute guarded
+  `call` and `apply` to the dispatched function and nested loop returns to
+  their own loop. Only profiled builds index generated source spans. Hosted
+  Linux and Windows validation checks workload entries and loop counts and
+  retains site rankings and collection overhead from paired builds
+  ([#743](https://github.com/nona-friends/nona/issues/743)).
+
 - Reuse validated object shapes for repeated key sequences in `JSON.parse`.
   Add opt-in key-cache and prediction diagnostics and a cold-process benchmark
   for repeated object layouts. Reject failed measurements and verify the

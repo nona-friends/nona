@@ -31,7 +31,7 @@ const help =
     supportedNativeTargets.join("|") +
     "] [--module]\n" +
     "       [--conditions name]... [--full-runtime] [--link part,...] [--print-link]\n" +
-    "       [--call-stats] [--coverage dir] [--gc-profile path] [--print-asm]\n" +
+    "       [--call-stats] [--coverage dir] [--profile dir [--profile-cache] [--profile-epochs]] [--gc-profile path] [--print-asm]\n" +
     "       [--subsystem console|windows] [--icon app.ico] [--manifest app.manifest]\n" +
     "       [--version-info version.json]\n       (.mjs inputs are compiled as modules)\n       nona --help | --version\n";
 function canonical(path: string): string {
@@ -84,6 +84,7 @@ export function main(args: string[]): number {
             throw new Error("An input JavaScript file is required");
         let outputArg: string | undefined,
             coverage: string | undefined,
+            profile: string | undefined,
             gcProfile: string | undefined,
             icon: string | undefined,
             manifest: string | undefined,
@@ -105,6 +106,8 @@ export function main(args: string[]): number {
                 flag === "--module" ||
                 flag === "--full-runtime" ||
                 flag === "--call-stats" ||
+                flag === "--profile-cache" ||
+                flag === "--profile-epochs" ||
                 flag === "--print-asm" ||
                 flag === "--print-link"
             ) {
@@ -115,7 +118,7 @@ export function main(args: string[]): number {
                 else if (flag === "--call-stats") callStats = true;
                 else if (flag === "--print-asm") printAsm = true;
                 else if (flag === "--print-link") printLink = true;
-                else fullRuntime = true;
+                else if (flag === "--full-runtime") fullRuntime = true;
                 i--;
                 continue;
             }
@@ -154,6 +157,7 @@ export function main(args: string[]): number {
                     "--manifest",
                     "--version-info",
                     "--coverage",
+                    "--profile",
                     "--gc-profile",
                 ].includes(flag)
             )
@@ -164,6 +168,7 @@ export function main(args: string[]): number {
                 throw new Error("Missing value for " + flag);
             if (flag === "-o") outputArg = value;
             else if (flag === "--coverage") coverage = value;
+            else if (flag === "--profile") profile = value;
             else if (flag === "--gc-profile") gcProfile = value;
             else if (flag === "--icon") icon = value;
             else if (flag === "--manifest") manifest = value;
@@ -174,6 +179,13 @@ export function main(args: string[]): number {
                 subsystem = value;
             } else target = value;
         }
+        if (
+            !profile &&
+            (seen.has("--profile-cache") || seen.has("--profile-epochs"))
+        )
+            throw new Error(
+                "--profile-cache and --profile-epochs require --profile dir",
+            );
         // --print-asm and --print-link alone only print; with -o they also write the executable.
         if (!outputArg && !printAsm && !printLink)
             throw new Error("Output is required (-o <output>)");
@@ -268,6 +280,17 @@ export function main(args: string[]): number {
                 ? { gcProfile: resolve(gcProfile) }
                 : {}),
             ...(printAsm ? { printAsm } : {}),
+            ...(profile !== undefined
+                ? {
+                      profile: {
+                          directory: resolve(profile),
+                          epochs: seen.has("--profile-epochs"),
+                      },
+                  }
+                : {}),
+            ...(seen.has("--profile-cache")
+                ? { propertyCache: { diagnostics: true } }
+                : {}),
             ...(coverage !== undefined
                 ? {
                       coverage: {

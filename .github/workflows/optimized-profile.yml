@@ -1,0 +1,104 @@
+name: Optimized profile validation
+on:
+    pull_request:
+        types: [opened, synchronize, reopened, ready_for_review]
+        paths:
+            - "src/compiler.ts"
+            - "src/cli.ts"
+            - "src/profile-reader.ts"
+            - "src/ir/profile.ts"
+            - "src/backend/x64/profile.ts"
+            - "src/backend/x64/codegen*.ts"
+            - "src/backend/x64/operations.ts"
+            - "src/runtime/read-cache*.ts"
+            - "bench/optimized-profile.mjs"
+            - "bench/lib/profile-measure.py"
+            - "bench/real/**"
+            - "scripts/verify-optimized-profile.mjs"
+            - "tests/profile*.test.ts"
+            - "tests/optimized-profile-evidence.test.mjs"
+            - "package.json"
+            - "package-lock.json"
+            - ".github/workflows/optimized-profile.yml"
+            - "!**/*.md"
+    workflow_dispatch:
+permissions:
+    contents: read
+concurrency:
+    group: optimized-profile-${{ github.event.pull_request.number || github.ref }}
+    cancel-in-progress: false
+jobs:
+    native:
+        strategy:
+            fail-fast: false
+            max-parallel: 1
+            matrix:
+                os: [ubuntu-24.04, windows-latest]
+        runs-on: ${{ matrix.os }}
+        timeout-minutes: 90
+        defaults:
+            run:
+                shell: pwsh
+        env:
+            NONA_TEST_CONCURRENCY: "1"
+            NONA_DIAGNOSTIC_SOURCE: ${{ github.event.pull_request.head.sha || github.sha }}
+
+        steps:
+            - uses: actions/checkout@v4
+              with:
+                  ref: ${{ env.NONA_DIAGNOSTIC_SOURCE }}
+                  persist-credentials: false
+            - uses: actions/setup-node@v4
+              with:
+                  node-version: "26.9.0"
+                  cache: npm
+            - uses: actions/setup-python@v5
+              with:
+                  python-version: "3.13.11"
+            - name: Require hosted execution and exact source identity
+              env:
+                  NONA_RUNNER_ENVIRONMENT: ${{ runner.environment }}
+              run: |
+                  if ($env:NONA_RUNNER_ENVIRONMENT -ne 'github-hosted') { throw 'GitHub-hosted execution required' }
+                  if ((git rev-parse HEAD) -ne $env:NONA_DIAGNOSTIC_SOURCE) { throw 'Wrong source checkout' }
+                  "NONA_RUNNER_ENVIRONMENT=$env:NONA_RUNNER_ENVIRONMENT" | Add-Content $env:GITHUB_ENV
+                  New-Item -ItemType Directory -Force work/optimized-profile/tmp | Out-Null
+                  $temporary = Join-Path $PWD 'work/optimized-profile/tmp'
+                  "TMP=$temporary", "TEMP=$temporary", "TMPDIR=$temporary" | Add-Content $env:GITHUB_ENV
+            - run: npm ci
+            - run: npm run build
+            - name: Evidence validator regressions
+              run: node --test --test-concurrency=1 tests/optimized-profile-evidence.test.mjs
+            - name: Optimized IR and native profile regressions
+              env:
+                  NONA_GC_STRESS: "off"
+              run: >-
+                  node --test --test-concurrency=1
+                  dist/tests/profile-sites.test.js dist/tests/profile.test.js dist/tests/profile-reader.test.js
+            - name: Separate native profile and epoch tests under GC stress
+              env:
+                  NONA_GC_STRESS: "on"
+              run: >-
+                  node --test --test-concurrency=1
+                  --test-name-pattern='two cloned callers|rebinding selects|native cache events|bounded snapshots'
+                  dist/tests/profile.test.js dist/tests/profile-reader.test.js
+            - name: Fetch pinned real-world workload inputs
+              run: node bench/real/fetch.mjs
+            - name: Counterbalanced cold builds and native runs
+              run: node bench/optimized-profile.mjs
+            - name: Validate complete and matched evidence
+              if: always()
+              run: |
+                  if ((git rev-parse HEAD) -ne $env:NONA_DIAGNOSTIC_SOURCE) { throw 'Wrong source checkout' }
+                  git diff --exit-code
+                  if ($LASTEXITCODE -ne 0) { throw 'Tracked source changed during validation' }
+                  node scripts/verify-optimized-profile.mjs bench/results/optimized-profile
+                  if ($LASTEXITCODE -ne 0) { throw 'Invalid profile evidence' }
+                  Get-Content bench/results/optimized-profile/report.md | Add-Content $env:GITHUB_STEP_SUMMARY
+            - uses: actions/upload-artifact@v4
+              if: always()
+              with:
+                  name: optimized-profile-${{ matrix.os }}-${{ env.NONA_DIAGNOSTIC_SOURCE }}-${{ github.run_id }}-${{ github.run_attempt }}
+                  path: bench/results/optimized-profile/
+                  if-no-files-found: error
+                  retention-days: 90

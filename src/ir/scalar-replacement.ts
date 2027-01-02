@@ -665,6 +665,14 @@ function rewriteGuarded(fn: FunctionIR, c: Candidate): FunctionIR {
                 block.terminator = {
                     kind: "branch",
                     condition: tags.get(op.object)!,
+                    ...(op.profile
+                        ? {
+                              profileGuard: {
+                                  origin: op.profile,
+                                  fallback: "no" as const,
+                              },
+                          }
+                        : {}),
                     yes,
                     no,
                 };
@@ -682,6 +690,7 @@ function rewriteGuarded(fn: FunctionIR, c: Candidate): FunctionIR {
                     },
                 );
                 block = { ...original, id: join, operations: [] };
+                delete block.profileLoop;
             } else if (op === c.op) {
                 block.operations.push(
                     ...(replace(op, bySlot) as Operation[]),

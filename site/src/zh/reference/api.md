@@ -39,6 +39,17 @@ writeFileSync("app", result.image, { mode: 0o755 });
 | `unhandledRejections`               | `'throw' \| 'ignore'`    | 未处理的 Promise 拒绝是否让程序失败（默认 `'throw'`）。                              |
 | `scriptPrelude`、`realms`、`agents` | —                        | Test262 测试框架使用的选项。                                                         |
 
+#### 优化代码的性能分析
+
+`profile: { directory, capacity?, epochs? }` — 将优化后程序的计数写入已有目录。设置 `propertyCache: { diagnostics: true }` 可记录缓存事件。
+
+```js
+import { readProfile, topSites } from "./dist/src/profile-reader.js";
+
+const profile = readProfile("profiles/profile-123-456.bin");
+if (profile.complete) console.log(topSites(profile, 10));
+```
+
 ### `CompileResult`
 
 ```ts

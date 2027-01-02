@@ -1,6 +1,6 @@
 import type * as A from "./ast.js";
 import { lex } from "./lexer.js";
-import { parse } from "./parser.js";
+import { parse as parseProgram, parseGenerated } from "./parser.js";
 import { bind } from "./binder.js";
 
 /**
@@ -161,6 +161,7 @@ function shadowedCalls(program: A.Program): Set<A.Node> {
 
 /** Parse CreateDynamicFunction source; undefined when it is not valid. */
 function compileSource(
+    parse: typeof parseProgram,
     parameters: string,
     body: string,
     prefix = "function",
@@ -168,8 +169,8 @@ function compileSource(
     const sourceText = `${prefix} anonymous(${parameters}\n) {\n${body}\n}`;
     try {
         // Parameters and body must each parse on their own (no `){` injection).
-        parse(lex(`(${prefix} anonymous(${parameters}\n) {\n})`));
-        parse(lex(`(${prefix} anonymous(\n) {\n${body}\n})`));
+        parseProgram(lex(`(${prefix} anonymous(${parameters}\n) {\n})`));
+        parseProgram(lex(`(${prefix} anonymous(\n) {\n${body}\n})`));
         const program = parse(lex(`(${sourceText})`));
         const statement = program.body[0];
         if (
@@ -238,7 +239,7 @@ function evalFunctionLiteral(
     const text = stringValue(e.arguments[0]!);
     if (text === undefined) return undefined;
     try {
-        const program = parse(lex(text)),
+        const program = parseProgram(lex(text)),
             statement = program.body[0];
         if (
             program.body.length !== 1 ||
@@ -337,13 +338,17 @@ function constructorAliases(program: A.Program): Map<string, string> {
     return aliases;
 }
 
-export function lowerDynamicFunctions(program: A.Program): A.Program {
+export function lowerDynamicFunctions(
+    program: A.Program,
+    profile = false,
+): A.Program {
     if (
         !program.source ||
         !/Function\b|\.constructor\b/.test(program.source) ||
         declaresFunction(program)
     )
         return program;
+    const parse = profile ? parseGenerated : parseProgram;
     const aliases = constructorAliases(program),
         shadowed = shadowedCalls(program);
     // class C extends Function {} (or a dynamic constructor alias) without its
@@ -422,6 +427,7 @@ export function lowerDynamicFunctions(program: A.Program): A.Program {
             const strings = values as string[],
                 span = call.span;
             const result = compileSource(
+                    parse,
                     strings.slice(0, -1).join(","),
                     strings.at(-1) ?? "",
                 ),
@@ -551,6 +557,7 @@ export function lowerDynamicFunctions(program: A.Program): A.Program {
             const strings = values as string[],
                 span = call.span;
             const result = compileSource(
+                    parse,
                     strings.slice(0, -1).join(","),
                     strings.at(-1) ?? "",
                     kindPrefix,
@@ -656,6 +663,7 @@ export function lowerDynamicFunctions(program: A.Program): A.Program {
                 strings = values as string[],
                 span = call.span;
             const result = compileSource(
+                    parse,
                     strings.slice(0, -1).join(","),
                     strings.at(-1) ?? "",
                     kindPrefix,
@@ -753,6 +761,7 @@ export function lowerDynamicFunctions(program: A.Program): A.Program {
             const strings = values as string[],
                 span = call.span;
             const result = compileSource(
+                    parse,
                     strings.slice(0, -1).join(","),
                     strings.at(-1) ?? "",
                 ),
@@ -851,7 +860,7 @@ export function lowerDynamicFunctions(program: A.Program): A.Program {
         const strings = values as string[];
         const parameters = strings.slice(0, -1).join(","),
             body = strings.at(-1) ?? "";
-        const result = compileSource(parameters, body, kindPrefix),
+        const result = compileSource(parse, parameters, body, kindPrefix),
             span = call.span;
         const name = dynamicFactoryPrefix + factories.length;
         const returned: A.Statement =

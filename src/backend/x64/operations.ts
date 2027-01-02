@@ -25,6 +25,11 @@ import {
     type SiteEmitter,
 } from "./element-sites.js";
 import { planRegisterLoops, type RegisterLoop } from "./register-loops.js";
+import {
+    planBlockEmission,
+    profileEdgeLabels,
+    type BlockEmission,
+} from "./block-emission.js";
 import { emitNewObject } from "./literals.js";
 import { ElementsLayout } from "../../runtime/array-elements.js";
 import {
@@ -77,6 +82,11 @@ import {
     NewCacheLayout,
 } from "../../runtime/functions.js";
 import { TailCallTag, ConstructErrorTag } from "../../runtime/tail-calls.js";
+import {
+    bindProfileEvents,
+    emitProfileEvent,
+    type FunctionProfile,
+} from "./profile.js";
 import type { CoverageOptions } from "./coverage.js";
 import {
     beginPromiseCallStats,
@@ -180,6 +190,7 @@ export interface EmitContext {
         allocationCodeOffset?: number,
         savedRegisters?: UnwindFunction["savedRegisters"],
     ) => void;
+    profile?: FunctionProfile;
     options: {
         gcStress?: boolean;
         coverage?: CoverageOptions;
@@ -205,6 +216,7 @@ export function emitFunction(context: EmitContext, fn: FunctionIR): void {
         sourceRange,
         finish,
         options,
+        profile,
         globalProperties,
         realmCodeTables,
     } = context;
@@ -365,6 +377,8 @@ export function emitFunction(context: EmitContext, fn: FunctionIR): void {
     // For the unwind information the frame exists once the stub has returned.
     const allocated = a.offset,
         prologSize = a.offset;
+    // Normal and .direct paths converge here with the frame established.
+    if (profile) emitProfileEvent(a, a.call.bind(a), profile.entry);
     const stringConstant = (n: number): boolean =>
         definitions.get(n) === 1 && typeof constants.get(n) === "string";
     const value = (n: number): Mem => {
@@ -967,6 +981,7 @@ export function emitFunction(context: EmitContext, fn: FunctionIR): void {
     const originalCall = assembler.call.bind(a),
         originalCallRegister = assembler.callRegister.bind(a),
         originalCallUnless = assembler.callUnless.bind(a);
+    const countEvents = bindProfileEvents(a, originalCall);
     assembler.call = (s: string) => callUnderMap(() => originalCall(s));
     assembler.callRegister = (r: Reg) =>
         callUnderMap(() => originalCallRegister(r));
@@ -1055,57 +1070,11 @@ export function emitFunction(context: EmitContext, fn: FunctionIR): void {
         (!!region && (region.compares.has(op) || region.steps.has(op)));
     const needsSafepoint = (block: BlockIR): boolean =>
         !block.operations.every(inlineHere);
-    // The blocks in emission order. A register loop is emitted at its
-    // header's place: the entry stub (labelled as the header, so that every
-    // entry edge reaches it), the register copy of its blocks (`.r` labels)
-    // and, when the stub tests a bound, the unchanged copy (`.generic`) that a
-    // failed test runs.
-    type Emission =
-        | { block: BlockIR; copy: "plain" }
-        | { block: BlockIR; copy: "register" | "generic"; loop: RegisterLoop }
-        | { stub: RegisterLoop };
-    const emissions: Emission[] = [];
-    {
-        const byId = new Map(fn.blocks.map((b) => [b.id, b])),
-            planOf = new Map<number, RegisterLoop>();
-        for (const loop of registerLoops)
-            for (const id of loop.members) planOf.set(id, loop);
-        for (const block of fn.blocks) {
-            const loop = planOf.get(block.id);
-            if (!loop) emissions.push({ block, copy: "plain" });
-            else if (block.id === loop.header) {
-                emissions.push({ stub: loop });
-                for (const id of loop.blocks)
-                    emissions.push({
-                        block: byId.get(id)!,
-                        copy: "register",
-                        loop,
-                    });
-                if (loop.checks.length)
-                    for (const id of loop.blocks)
-                        emissions.push({
-                            block: byId.get(id)!,
-                            copy: "generic",
-                            loop,
-                        });
-            }
-        }
-    }
-    const startLabel = (e: Emission): string =>
-        "stub" in e
-            ? fn.id + ".block." + e.stub.header
-            : fn.id +
-              ".block." +
-              e.block.id +
-              (e.copy === "register"
-                  ? ".r"
-                  : e.copy === "generic"
-                    ? ".generic"
-                    : "");
+    const { emissions, startLabel } = planBlockEmission(fn, registerLoops);
     // The copy being emitted, for its jump targets: inside a loop's copy the
     // copy's own blocks, out of the register copy the exit stub that writes
     // back the registers live there and restores the saved GPRs.
-    let emitting: Exclude<Emission, { stub: RegisterLoop }> | undefined;
+    let emitting: BlockEmission | undefined;
     const exitStubs = new Map<string, string>();
     const exitLabel = (from: number, to: number): string => {
         const key = from + ":" + to,
@@ -1132,7 +1101,7 @@ export function emitFunction(context: EmitContext, fn: FunctionIR): void {
         });
         return label;
     };
-    const blockLabel = (id: number): string => {
+    const destinationLabel = (id: number): string => {
         const plain = fn.id + ".block." + id;
         if (!emitting || emitting.copy === "plain") return plain;
         if (!emitting.loop.members.has(id))
@@ -1479,6 +1448,7 @@ export function emitFunction(context: EmitContext, fn: FunctionIR): void {
         spill = [];
         view = false;
         a.label(startLabel(emission));
+        const points = profile?.blocks.get(block.id);
         let fusedInteger: IntegerFusion | undefined;
         let fused: Extract<Operation, { kind: "binary" }> | undefined;
         let fusedEquality:
@@ -1486,6 +1456,7 @@ export function emitFunction(context: EmitContext, fn: FunctionIR): void {
         let fusedGuard:
             Extract<Operation, { kind: "isFunctionCode" }> | undefined;
         for (const [index, op] of block.operations.entries()) {
+            if (points) countEvents(points.before.get(index));
             if (promiseDiagnostic)
                 emitPromiseAllocation(a, promiseDiagnostic, op);
             const live = liveness.get(block.id)!.before[index]!,
@@ -1561,6 +1532,21 @@ export function emitFunction(context: EmitContext, fn: FunctionIR): void {
                 writeBack(operationUses(op).filter((n) => n !== key));
                 reloads = destinations(op).filter(held);
             }
+            // Read operands after register write-back. A call/apply guard
+            // selects the receiver or the overridden method as the target.
+            const call = points?.calls.get(index);
+            const profileDispatch =
+                call &&
+                op.kind === "invoke" &&
+                (op.callApply || op.hasOwn === "call") &&
+                !op.direct &&
+                !op.construct &&
+                op.receiver !== undefined
+                    ? (slot: number) =>
+                          emitProfileEvent(a, originalCall, call, value(slot))
+                    : undefined;
+            if (call && !profileDispatch && "callee" in op)
+                emitProfileEvent(a, originalCall, call, value(op.callee));
             switch (op.kind) {
                 case "globalObject":
                     copy(value(op.dest), { rip: "rt.globalValue" });
@@ -2243,7 +2229,7 @@ export function emitFunction(context: EmitContext, fn: FunctionIR): void {
                         fragments,
                     };
                     if (emitStringIndexSite(frame, op)) break;
-                    if (emitFastSite(frame, op)) break;
+                    if (emitFastSite(frame, op, profileDispatch)) break;
                     if (!op.direct) {
                         callSite(op);
                         break;
@@ -2845,6 +2831,7 @@ export function emitFunction(context: EmitContext, fn: FunctionIR): void {
             }
             for (const n of reloads) reloadSlot(n);
         }
+        if (points) countEvents(points.before.get(block.operations.length));
         const term = block.terminator;
         currentMap = mapOf(liveness.get(block.id)!.beforeTerminator);
         // In the register copy the terminator reads its operand from the
@@ -2864,6 +2851,13 @@ export function emitFunction(context: EmitContext, fn: FunctionIR): void {
             }
             view = true;
         }
+        const blockLabel = profileEdgeLabels(
+            a,
+            points?.edges,
+            destinationLabel,
+            pushCold,
+            countEvents,
+        );
         // A jump to the block emitted next falls through (#146).
         const goto = (target: number) => {
             const label = blockLabel(target);
@@ -2874,10 +2868,18 @@ export function emitFunction(context: EmitContext, fn: FunctionIR): void {
                 goto(term.target);
                 break;
             case "switch":
-                emitSwitchTable(a, fragments, fn.id, block.id, term, {
-                    tag: value(term.value),
-                    payload: payload(term.value),
-                });
+                emitSwitchTable(
+                    a,
+                    fragments,
+                    fn.id,
+                    block.id,
+                    term,
+                    {
+                        tag: value(term.value),
+                        payload: payload(term.value),
+                    },
+                    blockLabel,
+                );
                 break;
             case "branch": {
                 if (fusedGuard) {

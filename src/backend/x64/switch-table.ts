@@ -16,9 +16,9 @@ export function emitSwitchTable(
     block: number,
     term: Extract<Terminator, { kind: "switch" }>,
     operand: { tag: Mem; payload: Mem },
+    label: (id: number) => string,
 ): void {
-    const label = (id: number) => fn + ".block." + id,
-        table = `${fn}.switch.${block}`,
+    const table = `${fn}.switch.${block}`,
         otherwise = label(term.otherwise),
         targets = term.targets.map(label),
         low = term.low;

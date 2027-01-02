@@ -83,11 +83,14 @@ Command line:
 ```text
 nona build <input.js|package directory> -o <output> [--target <target>] [--module]
            [--conditions name]... [--full-runtime] [--link part,...] [--print-link]
-       [--call-stats] [--coverage dir] [--gc-profile path] [--print-asm]
+       [--call-stats] [--coverage dir] [--profile dir [--profile-cache] [--profile-epochs]] [--gc-profile path] [--print-asm]
            [--subsystem console|windows] [--icon app.ico] [--manifest app.manifest]
            [--version-info version.json]
 nona --help | --version
 ```
+
+[`--profile dir`](docs/optimized-profiles.md) collects bounded counts of optimized calls, function entries, loop backedges and fallbacks in an existing directory. Inlining stays enabled.
+Run `node scripts/profile-report.mjs profiles/profile-123-456.bin --top 10` with the actual file name to rank sites. Add `--profile-cache` or `--profile-epochs` at build time for cache events or GC epochs.
 
 `--gc-profile path` records opt-in native collection, allocation-kind, survival,
 storage and allocation-latency diagnostics for the

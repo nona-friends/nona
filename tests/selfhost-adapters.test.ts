@@ -18,11 +18,11 @@ test("private native compiler hashes and UUIDs agree with the Node API contract"
         "main.mjs":
             "import {createHash,randomUUID} from './crypto.mjs';" + body,
         "crypto.mjs": compilerCryptoSource(requireHostTarget()).replace(
-            "'./backend/macho/sha256.js'",
+            "'./sha256.js'",
             "'./sha256.mjs'",
         ),
         "sha256.mjs": readFileSync(
-            new URL("../src/backend/macho/sha256.js", import.meta.url),
+            new URL("../src/sha256.js", import.meta.url),
             "utf8",
         ),
     };

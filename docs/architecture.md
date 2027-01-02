@@ -164,6 +164,100 @@ production compiler or Node/native and OS integration checks.
 
 A temporary defined once by a constant has no frame location: the code generator keeps its Value in read-only data. Blocks are emitted in IR order, and a jump or the last conditional jump of a branch to the block emitted next is left out. A strict equality with an `undefined`, `null`, Boolean or Number constant operand is an inline tag test (with `ucomisd` for Numbers) instead of a call to `rt.strictEquals`; when the result only decides the block's branch, the test jumps to the branch targets directly. `switch` cases with such constants benefit the same way.
 
+### Optimized profile site map
+
+With `profile: true` in the lowering options, `compileToIR` and
+`compileModuleToIR` return a version 1 `ModuleIR.profile` map. This is a
+compiler interface. It emits no counters. Coverage and call statistics
+still disable inlining and pipeline fusion. The profile lowerer records
+origins without adding operations or changing growth budgets. The planner
+runs after reoptimization, loop versioning and pipeline fusion. A pass
+that changes block or operation positions afterwards must rebuild the map.
+
+- `digests[script]` is SHA-256 of the UTF-8 program source seen by the
+  frontend. Script zero is the entry script or module graph's script
+  prelude. Modules follow in record order. Generated code uses the
+  frontend's source and spans, including CommonJS wrappers. Each
+  `[start, end)` range uses UTF-16 code units. The map contains no file
+  paths, source text, property names, code labels or addresses.
+- `sites[id]` identifies one physical occurrence. Target IDs are zero-based
+  function indices. `owner` identifies the enclosing compiled function.
+  The `entry` site for each owner describes its source. Cloned sites retain
+  their original range and an `inline` array of caller ranges and entered
+  target IDs, innermost first.
+- Within `block`, `before` is a zero-based operation position. A `call`
+  marks a JavaScript invocation, including spread and forwarded
+  construction. Its optional `expected` target is a static prediction.
+  Runtime helper calls are excluded. Fused callback `inline` sites also
+  use `before`, which may equal the operation count.
+- An edge site applies only on transfer from `block` to `to`. Each guarded
+  candidate has an `inline` success edge. Only the last miss reaches
+  the shared `fallback`. Other explicit IR guards include fused pipelines
+  and typed loops. A `backedge` is a normal edge whose destination dominates
+  its source, with handler edges considered for dominance. Each version
+  and each latch gets its own site.
+- Consumers must match `buildId` before interpreting IDs. It hashes the
+  compiler version, effective inlining, pipeline and module settings,
+  schema version, native target, ordered source digests and final sites.
+  It identifies the IR layout and does not authenticate a native binary.
+
+See [the planner](../src/ir/profile.ts) and
+[IR equivalence tests](../tests/profile-sites.test.ts).
+
+### Native profile counters
+
+`nona build app.js -o app --profile dir` embeds the optimized map and a
+bounded table in the program. The directory must already exist. The CLI
+resolves it at build time. The compiler API takes
+`profile: { directory, capacity?, epochs? }`. Profiling requires a single agent
+and excludes `--coverage` and `--call-stats`. Those two modes can still
+run together. Ordinary images and cached runtime bases omit the map,
+counter code, table and writer.
+
+The [native emitter](../src/backend/x64/profile.ts) counts a physical
+entry once after either prologue establishes the frame. An inline hit
+counts at its successful guard or fused callback position. A call counts
+the attempted invocation before dispatch, even if it throws. It uses the
+callee's code identity, following bound functions without invoking user
+code. Closures sharing code share a target. Each selected backedge or
+fallback counts once. A loop's initial header visit contributes nothing.
+The counter leaves allocate nothing, retain no heap pointers and run
+only where flags and volatile integer registers are dead.
+
+On normal completion, `process.exit()` or a runtime error, the exit hook
+attempts to write `profile-<pid>-<timer>.bin`. Missing directories,
+oversized paths, failed writes or abrupt termination can leave no file
+or an incomplete one. Output is best effort and preserves exit status.
+Readers must check the exact length and the map's `buildId` before using
+any counters. Version 1 uses unsigned little-endian integers, with no
+padding between these fields.
+
+1. Eight ASCII bytes `NONAPRF1`, then the UTF-8 map length and table
+   capacity (two u32 values).
+2. The JSON profile map described above, in UTF-8.
+3. Dropped events and a sticky overflow flag (two u64 values).
+4. Exactly `capacity` rows, each containing target (u32), site ID plus
+   one (u32) and count (u64). All-zero rows are empty. Row order has no
+   meaning. An absent pair has no recorded hits.
+5. Only if declared in the map, the [diagnostic sections](optimized-profiles.md#optional-correlations)
+   follow the table. These hold GC epoch samples and numeric cache counters.
+   Cache diagnostics add `read` sites to the optimized layout before hashing.
+   The backend associates each emitted cache with its owner's block and
+   operation index. Only the diagnostic section counts these reads.
+
+Entry, inline and mapped call targets use function indices. Builtin and
+prelude code uses opaque IDs with the high bit set, local to the linked
+image. Compare those IDs only across runs of that executable.
+`0xffffffff` marks edges without a target and unresolved calls, including
+proxies and non-callable values. No code addresses are serialized.
+
+Capacity defaults to four times the site count rounded up to a power
+of two and clamped to 256–65,536. Explicit capacities are powers of two
+from 1 through 65,536. A probe examines at most 16 rows. Probe exhaustion
+or a saturated count sets overflow to one and increments dropped events.
+All counts saturate at the u64 maximum. See the
+[native profile tests](../tests/profile.test.ts).
+
 ### Numeric array pipelines
 
 [`src/ir/array-pipelines.ts`](../src/ir/array-pipelines.ts) owns the callback

@@ -71,7 +71,8 @@ export interface RegisterLoop {
 }
 
 // NONA_REGISTER_LOOPS=off keeps every loop boxed (to measure the effect).
-const disabled = globalThis.process?.env?.NONA_REGISTER_LOOPS === "off";
+export const registerLoopsEnabled =
+    globalThis.process?.env?.NONA_REGISTER_LOOPS !== "off";
 const gprs: readonly Reg[] = ["r12", "r13", "r14", "r15"];
 const xmms: readonly Xmm[] = ["xmm2", "xmm3", "xmm4"];
 const maxLoopBlocks = 64,
@@ -98,7 +99,7 @@ export function planRegisterLoops(
     constantOf: (slot: number) => { value: unknown } | undefined,
 ): RegisterLoop[] {
     const loops = fn.representations;
-    if (disabled || !loops?.length || fn.generator) return [];
+    if (!registerLoopsEnabled || !loops?.length || fn.generator) return [];
     const byId = new Map(fn.blocks.map((b) => [b.id, b]));
     const handlerTargets = new Set<number>();
     for (const block of fn.blocks) {

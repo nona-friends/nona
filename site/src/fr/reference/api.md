@@ -39,6 +39,17 @@ Compile un texte source et renvoie `CompileResult`. N’écrit aucun fichier.
 | `unhandledRejections`               | `'throw' \| 'ignore'`    | Indique si un rejet de Promise non géré fait échouer le programme (par défaut `'throw'`).                                               |
 | `scriptPrelude`, `realms`, `agents` | —                        | Options utilisées par le harnais Test262.                                                                                               |
 
+#### Profils du code optimisé
+
+`profile: { directory, capacity?, epochs? }` — Enregistre les compteurs du code optimisé dans un répertoire existant. Ajoutez `propertyCache: { diagnostics: true }` pour inclure les événements du cache.
+
+```js
+import { readProfile, topSites } from "./dist/src/profile-reader.js";
+
+const profile = readProfile("profiles/profile-123-456.bin");
+if (profile.complete) console.log(topSites(profile, 10));
+```
+
 ### `CompileResult`
 
 ```ts

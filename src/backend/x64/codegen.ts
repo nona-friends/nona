@@ -36,6 +36,12 @@ import {
 import { RootLayout as R } from "../../runtime/heap-layout.js";
 import { StackBudget } from "../../runtime/context-switch.js";
 import { FunctionLayout, FunctionKind } from "../../runtime/functions.js";
+import {
+    addProfile,
+    indexProfile,
+    profileOptionError,
+    type ProfileOptions,
+} from "./profile.js";
 import { addCoverage, type CoverageOptions } from "./coverage.js";
 import { renderListing } from "./listing.js";
 import {
@@ -64,6 +70,7 @@ import { guiHelpers } from "../../runtime/gui-bridge.js";
 import { guiTextSeparatorKernel } from "../../runtime/gui-packet.js";
 import { CompileError } from "../../diagnostics.js";
 import { emitFunction as emitFunctionCode } from "./operations.js";
+import { registerLoopsEnabled } from "./register-loops.js";
 import { recordName } from "./function-names.js";
 import { linkedPreludes, lowerRuntimePrelude } from "./preludes.js";
 import {
@@ -101,11 +108,18 @@ export function generate(
         gcProfile?: string;
         gcProfileSource?: string;
         coverage?: CoverageOptions;
+        profile?: ProfileOptions;
         listing?: boolean;
     } = {},
 ): NativeProgram {
     if (options.gcStress && gcStressDisabled)
         options = { ...options, gcStress: false };
+    if (options.profile) {
+        const error = profileOptionError(options);
+        if (error || !module.profile)
+            throw new Error(error ?? "Missing optimized profile map");
+        return generateImage(module, options);
+    }
     if (!options.callStats && !options.coverage)
         return addReadCacheReport(
             generateImage(module, options),
@@ -204,9 +218,11 @@ function generateImage(
         gcProfile?: string;
         gcProfileSource?: string;
         coverage?: CoverageOptions;
+        profile?: ProfileOptions;
         listing?: boolean;
     } = {},
 ): NativeProgram {
+    const readSites = new Map<string, number>();
     const userGlobalCount = module.globalCount;
     const rejectionPolicy = options.unhandledRejections ?? "throw";
     // Syntax helper parts follow the calls of the program's IR (#278), also
@@ -224,6 +240,7 @@ function generateImage(
         prelude: hasPrelude,
         rejectionPolicy,
         gcStress: !!options.gcStress,
+        registerLoops: registerLoopsEnabled,
         gcProfile: options.gcProfile ?? null,
         realms,
         regexpLink,
@@ -233,7 +250,10 @@ function generateImage(
         constructorCapacity: constructorCapacityOptions(),
         jsonBuffers: jsonBufferOptions(),
         linked,
-        propertyCache: options.propertyCache ?? {},
+        propertyCache: {
+            strategy: options.propertyCache?.strategy ?? "adaptive",
+            diagnostics: !!options.propertyCache?.diagnostics,
+        },
     });
     // A call-statistics build counts the runtime's calls too: it is generated afresh.
     let base = options.callStats ? undefined : baseImages.get(baseKey);
@@ -452,6 +472,9 @@ function generateImage(
         });
         return name;
     };
+    const profiles = options.profile
+        ? indexProfile(module, readSites)
+        : undefined;
     const globalProperties = module.globalProperties ?? [];
     if (!base) {
         preludeFunctions().forEach((fn) => emitFunction(fn));
@@ -540,6 +563,7 @@ function generateImage(
                             : 0
                         : undefined,
                 finish,
+                profile: profiles?.get(fn),
                 options,
                 sourceName:
                     module.scripts?.[fn.source?.script ?? 0] ||
@@ -755,7 +779,17 @@ function generateImage(
             hostGlobal("__nonaFfiLastError", "rt.ffiLastError.code", 0);
         const host = emitFfi(
             hostFfi.map((h) => h.declaration),
-            { prefix: "hostffi", support: false },
+            {
+                prefix: "hostffi",
+                support: false,
+                runExitHook:
+                    options.profile && options.gcProfile === undefined
+                        ? (index) =>
+                              ["ExitProcess", "sys_exit"].includes(
+                                  hostFfi[index]!.name,
+                              )
+                        : undefined,
+            },
         ).bundle;
         const internal = [
             ...new Map(
@@ -1255,7 +1289,10 @@ function generateImage(
         entry.ret();
         finish(entry, "entry", entryFrame, p);
     } else {
-        if (options.callStats || options.propertyCache?.diagnostics)
+        if (
+            options.callStats ||
+            (!options.profile && options.propertyCache?.diagnostics)
+        )
             entry.call("rt.callStatsReport");
         entry.call("rt.runExitHook");
         entry.call("rt.dispose");
@@ -1300,11 +1337,22 @@ function generateImage(
                 .buffer,
         ).setBigUint64(0, BigInt(size), true);
     }
-    return {
+    const program: NativeProgram = {
         fragments,
         imports: runtime.imports,
         entry: "entry",
         functions,
         ...(assembly !== undefined ? { assembly } : {}),
     };
+    return options.profile
+        ? addProfile(
+              module,
+              program,
+              options.profile,
+              link,
+              baseKey,
+              options.propertyCache,
+              readSites,
+          )
+        : program;
 }

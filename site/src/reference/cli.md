@@ -4,9 +4,9 @@
 
 ```text
 Nona 0.39.0 — JavaScript subset to native executables
-Usage: nona build <input.js|package directory> -o <output> [--target win32-x64|linux-x64|linux-arm64|win32-arm64|darwin-x64|darwin-arm64|freebsd-x64|openbsd-x64] [--module]
+Usage: nona build <input.js|package directory> -o <output> [--target win32-x64|linux-x64|darwin-x64|darwin-arm64|linux-arm64|win32-arm64|freebsd-x64|openbsd-x64] [--module]
        [--conditions name]... [--full-runtime] [--link part,...] [--print-link]
-       [--call-stats] [--coverage dir] [--gc-profile path] [--print-asm]
+       [--call-stats] [--coverage dir] [--profile dir [--profile-cache] [--profile-epochs]] [--gc-profile path] [--print-asm]
        [--subsystem console|windows] [--icon app.ico] [--manifest app.manifest]
        [--version-info version.json]
        (.mjs inputs are compiled as modules)
@@ -29,6 +29,7 @@ The released `nona` executable takes these arguments. From a clone of the reposi
 | `--print-link`       | —                                               | Print the linked optional runtime parts and why each was linked (the name in the source that selected it, `--link`, or the part that needs it). `-o` may then be omitted.                                                                                                                                                                                                                                                                                                                                                  |
 | `--call-stats`       | —                                               | Count every call the program and its runtime make, by target, and print the counts to stderr when the program ends or fails, most frequent first (`count  target` per line). Calls to function declarations known at compile time are counted under their code label (`js.fn.N`); other JavaScript calls go through `rt.invoke` and are counted there. The executable is larger and slower; use it to find the runtime functions a program spends its calls in. `process.exit()` skips the report.                         |
 | `--coverage`         | directory                                       | Count the calls of every function of the program and, when it ends or a runtime error ends it, write them to `<directory>/coverage-<pid>-<n>-0.json` in the format `NODE_V8_COVERAGE` produces, so `c8 report --temp-directory <directory>` turns them into a report. Coverage is per function (like V8's best-effort mode): each function's source range with its call count. The directory must exist. Method names may be empty, and code from compile-time `eval` strings is reported with offsets into those strings. |
+| `--profile`          | `dir`                                           | Collect bounded counts of optimized entries, call targets, loop backedges and fallbacks in `profile-<pid>-<timer>.bin`. Inlining stays enabled. The directory must exist. Incompatible with `--coverage` and `--call-stats`.                                                                                                                                                                                                                                                                                               |
 | `--print-asm`        | —                                               | Print the x86-64 assembly generated for the program's own functions (not the runtime or its preludes) to stdout: each function's label, then one line per instruction with its offset in the function, its encoded bytes and its Intel-syntax text, and the function's internal labels on their own lines. Call and jump targets are symbol names; their displacements show as zero bytes until the executable is linked. Without `-o` nothing else is written. x86-64 targets only.                                       |
 | `--subsystem`        | `console` (default), `windows`                  | Windows GUI program without a console window. `win32-x64` only. A GUI program without `--manifest` gets a default manifest.                                                                                                                                                                                                                                                                                                                                                                                                |
 | `--icon`             | `.ico` file                                     | Embed every image of the icon file. `win32-x64` only.                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
@@ -38,6 +39,16 @@ The released `nona` executable takes these arguments. From a clone of the reposi
 | `--version`          | —                                               | Print the compiler version.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
 
 Each option except `--conditions` may appear once. See [Windows executables](/reference/windows-executables) for the resource formats.
+
+## Optimized profiles
+
+Add `--profile-cache` for cache events or `--profile-epochs` for GC epochs. After running the executable, replace the example file name with the one produced.
+
+```sh
+node scripts/profile-report.mjs profiles/profile-123-456.bin --top 10
+```
+
+Exit code 2 means the counts are partial.
 
 ## Input and output
 

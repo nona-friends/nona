@@ -19,11 +19,11 @@ test("Agent cleanup survives the measured 42250ms forced-GC startup and respects
     const start = codegen.indexOf(
         "    if (options.gcStress && gcStressDisabled)",
     );
-    const selection = codegen.slice(
-        start,
-        codegen.indexOf("    if (!options.callStats", start),
-    );
-    assert.ok(disabled && selection);
+    // The GC override is a single statement. Stop there so other codegen
+    // option branches (such as profiling) are not evaluated in the fixture.
+    const end = codegen.indexOf(";", start);
+    assert.ok(disabled && start >= 0 && end > start);
+    const selection = codegen.slice(start, end + 1);
     for (const [setting, requested, want] of [
         [undefined, true, true],
         ["on", true, true],

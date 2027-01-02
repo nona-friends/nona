@@ -11,6 +11,7 @@ import { HasCacheLayout } from "../../runtime/has-cache.js";
 // a plain function callee's code is called directly.
 
 type Invoke = Extract<Operation, { kind: "invoke" }>;
+type ProfileDispatch = (slot: number) => void;
 /** The frame helpers of the function being emitted (operations.ts). */
 export interface SiteFrame {
     a: Assembler;
@@ -100,6 +101,43 @@ function generalCall(f: SiteFrame, op: Invoke): void {
     f.a.call("rt.applyElements");
 }
 
+function checkBuiltin(
+    f: SiteFrame,
+    slot: number,
+    symbol: string,
+    miss: string,
+) {
+    const a = f.a;
+    a.load("rax", f.value(slot));
+    a.cmp("rax", 5);
+    a.jcc("ne", miss);
+    a.load("rax", f.payload(slot));
+    a.lea("r10", { rip: symbol });
+    a.cmp("rax", "r10");
+    a.jcc("ne", miss);
+}
+
+// Count once at the first identity guard. Later checks can still select
+// the general path for the same target (e.g. a non-dense apply list).
+function guardCallApply(
+    f: SiteFrame,
+    op: Invoke,
+    symbol: string,
+    general: string,
+    profile?: ProfileDispatch,
+) {
+    const miss = profile ? f.a.unique("callApplyMiss") : general;
+    checkBuiltin(f, op.callee, symbol, miss);
+    if (profile) {
+        profile(op.receiver!);
+        f.pushCold(() => {
+            f.a.label(miss);
+            profile(op.callee);
+            f.a.jmp(general);
+        });
+    }
+}
+
 /**
  * `f.call(thisArg, ...args)` / `f.apply(thisArg, list)` (src/ir/calls.ts):
  * when the callee is the builtin (by identity) and `f` a function object,
@@ -111,7 +149,11 @@ function generalCall(f: SiteFrame, op: Invoke): void {
  * literal that was not created ("applyElements"), like call with its
  * elements. Other callees and targets make the general call.
  */
-function emitCallApplySite(f: SiteFrame, op: Invoke): void {
+function emitCallApplySite(
+    f: SiteFrame,
+    op: Invoke,
+    profile?: ProfileDispatch,
+): void {
     const a = f.a;
     if (
         !op.callApply ||
@@ -120,21 +162,20 @@ function emitCallApplySite(f: SiteFrame, op: Invoke): void {
         op.tail ||
         op.receiver === undefined
     ) {
+        profile?.(op.callee);
         generalCall(f, op);
         return;
     }
     const receiver = op.receiver,
         general = a.unique("callApplyGeneral"),
         done = a.unique("callApplyDone");
-    a.load("rax", f.value(op.callee));
-    a.cmp("rax", 5);
-    a.jcc("ne", general);
-    a.load("rax", f.payload(op.callee));
-    a.lea("r10", {
-        rip: op.callApply === "call" ? "rt.functionCall" : "rt.functionApply",
-    });
-    a.cmp("rax", "r10");
-    a.jcc("ne", general);
+    guardCallApply(
+        f,
+        op,
+        op.callApply === "call" ? "rt.functionCall" : "rt.functionApply",
+        general,
+        profile,
+    );
     f.pushCold(() => {
         a.label(general);
         generalCall(f, op);
@@ -270,7 +311,11 @@ function emitMethodSite(f: SiteFrame, op: Invoke): void {
  * the site's cache (has-cache.ts). The callee is checked at every call;
  * anything else is a call.
  */
-function emitHasOwnSite(f: SiteFrame, op: Invoke): void {
+function emitHasOwnSite(
+    f: SiteFrame,
+    op: Invoke,
+    profile?: ProfileDispatch,
+): void {
     const a = f.a,
         general = a.unique("generalCall"),
         called = a.unique("called"),
@@ -286,19 +331,10 @@ function emitHasOwnSite(f: SiteFrame, op: Invoke): void {
         fixups: [],
         symbols: {},
     });
-    const check = (n: number, symbol: string) => {
-        a.load("rax", f.value(n));
-        a.cmp("rax", 5);
-        a.jcc("ne", general);
-        a.load("rax", f.payload(n));
-        a.lea("r10", { rip: symbol });
-        a.cmp("rax", "r10");
-        a.jcc("ne", general);
-    };
     if (call) {
-        check(op.callee, "rt.functionCall");
-        check(op.receiver!, "rt.objectHasOwn");
-    } else check(op.callee, "rt.objectHasOwn");
+        guardCallApply(f, op, "rt.functionCall", general, profile);
+        checkBuiltin(f, op.receiver!, "rt.objectHasOwn", general);
+    } else checkBuiltin(f, op.callee, "rt.objectHasOwn", general);
     f.pointer("rcx", op.dest);
     f.pointer("rdx", self);
     f.pointer("r8", key);
@@ -315,11 +351,15 @@ function emitHasOwnSite(f: SiteFrame, op: Invoke): void {
  * Emits a hasOwnProperty, call/apply or method site and returns true, or
  * returns false for any other call.
  */
-export function emitFastSite(f: SiteFrame, op: Invoke): boolean {
+export function emitFastSite(
+    f: SiteFrame,
+    op: Invoke,
+    profile?: ProfileDispatch,
+): boolean {
     const plain = !op.direct && !op.construct && op.receiver !== undefined;
     // An elided array literal ("applyElements") always needs this site.
-    if (plain && op.hasOwn) emitHasOwnSite(f, op);
-    else if (op.callApply) emitCallApplySite(f, op);
+    if (plain && op.hasOwn) emitHasOwnSite(f, op, profile);
+    else if (op.callApply) emitCallApplySite(f, op, profile);
     else if (plain && op.method && !op.tail) emitMethodSite(f, op);
     else return false;
     return true;
