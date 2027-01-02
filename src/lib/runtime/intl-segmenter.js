@@ -2,15 +2,8 @@
     "use strict";
     // Intl.Segmenter for grapheme clusters (UAX #29 extended grapheme
     // clusters). Packages such as string-width count terminal columns with it.
-    // Runs after the Intl prelude (intl.js), which creates the Intl object.
-    var defineProperty = Object.defineProperty,
-        markNative = Function.prototype.__nonaMarkNativeInternal;
-    var TypeErrorConstructor = TypeError,
-        RangeErrorConstructor = RangeError,
-        StringConstructor = String;
-    var mathFloor = Math.floor,
-        iteratorSymbol = Symbol.iterator,
-        toStringTagSymbol = Symbol.toStringTag;
+    // Installed inside intl.js with the same English locales as NumberFormat.
+    var iteratorSymbol = Symbol.iterator;
     var parseHex = parseInt;
     var iteratorPrototype = Object.getPrototypeOf(
         Object.getPrototypeOf([][iteratorSymbol]()),
@@ -27,35 +20,11 @@
             ? record
             : undefined;
     }
-    function install(object, name, length, fn) {
-        defineProperty(fn, "name", { value: name, configurable: true });
-        defineProperty(fn, "length", { value: length, configurable: true });
-        markNative(fn);
-        defineProperty(object, name, {
-            value: fn,
-            writable: true,
-            enumerable: false,
-            configurable: true,
-        });
-    }
     function tag(object, value) {
         defineProperty(object, toStringTagSymbol, {
             value: value,
             configurable: true,
         });
-    }
-    function isObject(value) {
-        return (
-            value !== null &&
-            (typeof value === "object" || typeof value === "function")
-        );
-    }
-    function toStr(value) {
-        if (typeof value === "symbol")
-            throw new TypeErrorConstructor(
-                "Cannot convert a Symbol value to a string",
-            );
-        return StringConstructor(value);
     }
     function toIntegerOrInfinity(value) {
         var n = +value;
@@ -197,82 +166,32 @@
         };
     }
 
-    // Accepts what /^[A-Za-z]{2,8}(-[A-Za-z0-9]{1,8})*$/ accepts, without a
-    // RegExp: linking the segmenter must not need the RegExp engine (#502).
-    function isLocaleTag(locale) {
-        var start = 0;
-        var length = locale.length;
-        for (var subtag = 0; ; subtag++) {
-            var end = start;
-            while (end < length && locale.charCodeAt(end) !== 45) {
-                var c = locale.charCodeAt(end);
-                var letter = (c >= 65 && c <= 90) || (c >= 97 && c <= 122);
-                if (!letter && (subtag === 0 || c < 48 || c > 57)) return false;
-                end++;
-            }
-            var size = end - start;
-            if (size < (subtag === 0 ? 2 : 1) || size > 8) return false;
-            if (end === length) return true;
-            start = end + 1;
-        }
-    }
-
-    function requestedLocales(locales) {
-        if (locales === undefined) return [];
-        var list = typeof locales === "string" ? [locales] : Object(locales);
-        var result = [];
-        var length = toIntegerOrInfinity(list.length);
-        for (var i = 0; i < length; i++) {
-            if (!(i in list)) continue;
-            var locale = list[i];
-            if (typeof locale !== "string" && !isObject(locale))
-                throw new TypeErrorConstructor(
-                    "Language ID should be string or object.",
-                );
-            locale = toStr(locale);
-            if (!isLocaleTag(locale))
-                throw new RangeErrorConstructor(
-                    "Incorrect locale information provided",
-                );
-            if (result.indexOf(locale) < 0) result.push(locale);
-        }
-        return result;
-    }
-
     function Segmenter(locales, options) {
         if (new.target === undefined)
             throw new TypeErrorConstructor(
                 "Constructor Intl.Segmenter requires 'new'",
             );
-        var requested = requestedLocales(locales);
+        var requested = canonicalizeLocaleList(locales);
         if (options !== undefined && !isObject(options))
             throw new TypeErrorConstructor(
                 "Options must be an object or undefined",
             );
-        var matcher = options === undefined ? undefined : options.localeMatcher;
-        if (matcher !== undefined) {
-            matcher = toStr(matcher);
-            if (matcher !== "lookup" && matcher !== "best fit")
-                throw new RangeErrorConstructor(
-                    "Value " +
-                        matcher +
-                        " out of range for Intl.Segmenter options property localeMatcher",
-                );
-        }
-        var granularity =
-            options === undefined ? undefined : options.granularity;
-        granularity =
-            granularity === undefined ? "grapheme" : toStr(granularity);
-        if (
-            granularity !== "grapheme" &&
-            granularity !== "word" &&
-            granularity !== "sentence"
-        )
-            throw new RangeErrorConstructor(
-                "Value " +
-                    granularity +
-                    " out of range for Intl.Segmenter options property granularity",
-            );
+        if (options === undefined) options = objectCreate(null);
+        localeMatcherOption(options);
+        var locale = resolveLocale(
+            requested,
+            options,
+            [],
+            {},
+            formatLocales,
+        ).locale;
+        var granularity = getOption(
+            options,
+            "granularity",
+            "string",
+            ["grapheme", "word", "sentence"],
+            "grapheme",
+        );
         if (granularity !== "grapheme")
             throw new RangeErrorConstructor(
                 "Nona: Intl.Segmenter supports only the grapheme granularity, not " +
@@ -280,20 +199,13 @@
             );
         setSlots(this, {
             kind: "segmenter",
-            locale: requested.length ? requested[0] : "en-US",
+            locale: locale,
             granularity: granularity,
         });
     }
-    install(
-        Segmenter,
-        "supportedLocalesOf",
-        1,
-        function supportedLocalesOf(locales) {
-            return requestedLocales(locales);
-        },
-    );
+    installSupportedLocalesOf(Segmenter, formatLocales);
     defineProperty(Segmenter, "prototype", { writable: false });
-    install(Segmenter.prototype, "segment", 1, function segment(string) {
+    method(Segmenter.prototype, "segment", 1, function segment(string) {
         var state = slotsOf(this, "segmenter");
         if (state === undefined)
             throw new TypeErrorConstructor(
@@ -309,7 +221,7 @@
         });
         return segments;
     });
-    install(
+    method(
         Segmenter.prototype,
         "resolvedOptions",
         0,
@@ -338,7 +250,7 @@
         return data;
     }
     var segmentsPrototype = {};
-    install(segmentsPrototype, "containing", 1, function containing(index) {
+    method(segmentsPrototype, "containing", 1, function containing(index) {
         var data = segmentsOf(this, "containing");
         var n = toIntegerOrInfinity(index);
         if (n < 0 || n >= data.string.length) return undefined;
@@ -353,7 +265,7 @@
         return segmentData(data, low);
     });
     var segmentIteratorPrototype = Object.create(iteratorPrototype);
-    install(segmentsPrototype, iteratorSymbol, 0, function () {
+    method(segmentsPrototype, iteratorSymbol, 0, function () {
         var data = segmentsOf(this, "[Symbol.iterator]");
         var iterator = Object.create(segmentIteratorPrototype);
         setSlots(iterator, { kind: "iterator", data: data, next: 0 });
@@ -363,7 +275,7 @@
         value: "[Symbol.iterator]",
         configurable: true,
     });
-    install(segmentIteratorPrototype, "next", 0, function next() {
+    method(segmentIteratorPrototype, "next", 0, function next() {
         var state = slotsOf(this, "iterator");
         if (state === undefined)
             throw new TypeErrorConstructor(
@@ -376,5 +288,5 @@
     });
     tag(segmentIteratorPrototype, "Segmenter String Iterator");
 
-    install(globalThis.Intl, "Segmenter", 0, Segmenter);
+    method(Intl, "Segmenter", 0, Segmenter);
 })();

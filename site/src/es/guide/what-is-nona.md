@@ -19,7 +19,7 @@ El compilador está escrito en TypeScript. Se ejecuta sobre Node.js o como el ej
 
 ## Qué no es Nona
 
-- **No es un sustituto de Node.js.** Los paquetes npm se compilan dentro del programa al construirlo ([paquetes npm](/reference/npm)), pero solo están disponibles las [APIs de Node.js que implementa Nona](/es/reference/modules), y los paquetes que necesitan otras (`http2`), o complementos nativos no funcionan. Tampoco están disponibles las APIs del navegador. `Intl` solo conoce la configuración regional `en`/`en-US` ([Compatibilidad](/es/guide/compatibility)).
+- **No es un sustituto de Node.js.** Los paquetes npm se compilan dentro del programa al construirlo ([paquetes npm](/reference/npm)), pero solo están disponibles las [APIs de Node.js que implementa Nona](/es/reference/modules), y los paquetes que necesitan otras (`http2`), o complementos nativos no funcionan. Tampoco están disponibles las APIs del navegador. El formato de Intl se limita al inglés. Los nombres en inglés y ruso son opcionales ([Compatibilidad](/es/guide/compatibility)).
 - **No es una implementación completa de ES2020.** Nona implementa ES2020 con excepciones documentadas; consulta [Soporte del lenguaje](/es/guide/language-support) y [Compatibilidad y limitaciones](/es/guide/compatibility).
 - **No genera código en tiempo de ejecución.** `eval` y `Function` necesitan código fuente conocido en tiempo de compilación; las cadenas calculadas en tiempo de ejecución lanzan `EvalError`.
 - **No es tan rápido como V8 calculando.** Sin JIT, las llamadas, las clausuras y la asignación de memoria son de varias a decenas de veces más lentas que en V8, y las cadenas largas de Promise y la coincidencia de RegExp son los puntos más lentos ([Rendimiento](/es/guide/performance)).

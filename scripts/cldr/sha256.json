@@ -1,0 +1,17 @@
+{
+    "cldr-core/scriptMetadata.json": "9160c07c87f58495f57076c88231f63c1c062672991822671c9e99697b5e5cda",
+    "cldr-core/supplemental/aliases.json": "b7011c866f27502ed6f160ca83f2a83fa42bce9fdc2176e60e2c6630961d877c",
+    "cldr-core/supplemental/likelySubtags.json": "38345946ad457213fb39e9645ab50f36b61681bf674b2eef2979a3b58d04afc8",
+    "cldr-core/supplemental/timeData.json": "2962960c14e40ffb09526e33832fe60ff932ba1b41a01f4964c601c2274ac61d",
+    "cldr-core/supplemental/weekData.json": "b28ea2cedf6da29e9b93d7492e0f0a8a6852fe49f7990c58f9fc57531bf7c6b3",
+    "cldr-localenames-full/main/en/languages.json": "a5960d2371bc7d982da7fcfd9a0e237429d3467a5cc76f680bc3af5bcef9fb4e",
+    "cldr-localenames-full/main/en/localeDisplayNames.json": "29b07edcff9a65505c0b543e6c2dba90eea217cf1080232b37d3b461420ae078",
+    "cldr-localenames-full/main/en/scripts.json": "48ce7e6cf85ca719ec04850786e778bb93fb7c83067a417f56f02d2fa882448b",
+    "cldr-localenames-full/main/en/territories.json": "158c1d575308f7e46912edbeda435c8fe2ef5dad280798231f3a432e406b1807",
+    "cldr-localenames-full/main/ru/languages.json": "6da31aa918baffb4bd3bf6e42139569f38c293c66b703c07775dcd18d0069259",
+    "cldr-localenames-full/main/ru/localeDisplayNames.json": "f7ac5cc3e774e967c284f1d6dee36e126f766d1bf2955cc2041232b5b3604245",
+    "cldr-localenames-full/main/ru/scripts.json": "c8ad208f1aa8496bd32b9977a838ceaa16e5801a622f6571af18bf33da15cfc7",
+    "cldr-localenames-full/main/ru/territories.json": "305ba1f9eecb1b0151ab081a111aaa8a5898d38c9d57bfbfa125734e508a2389",
+    "cldr-numbers-full/main/en/currencies.json": "a6c41b28f4035f65ae698b53a66866982b4ff49bc0de7e840f91d2c6e6bdc23b",
+    "cldr-numbers-full/main/ru/currencies.json": "f8e10970ae91f3c2fa7400ab97d5fa58a79d7ab9d4fd95bc33c392bc661640b1"
+}

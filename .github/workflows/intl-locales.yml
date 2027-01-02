@@ -1,0 +1,83 @@
+name: Intl locale validation
+on:
+    pull_request:
+        paths:
+            - ".github/workflows/intl-locales.yml"
+            - "bench/intl-locales.mjs"
+            - "scripts/test262-smoke.mjs"
+            - "tests/test262-intl-locales.txt"
+            - "src/lib/runtime/intl*.js"
+            - "src/runtime/intl-source.ts"
+            - "src/runtime/data/intl-*-data.ts"
+    workflow_dispatch:
+
+permissions:
+    contents: read
+
+jobs:
+    intl-locales:
+        runs-on: ubuntu-24.04
+        timeout-minutes: 30
+        steps:
+            - uses: actions/checkout@v4
+              with:
+                  ref: ${{ github.event.pull_request.head.sha || github.sha }}
+                  persist-credentials: false
+            - uses: actions/setup-node@v4
+              with:
+                  node-version: "26.9.0"
+                  cache: npm
+            - run: npm ci
+            - run: npm run build
+            - name: Measure startup, executable size and peak RSS
+              run: |
+                  test '${{ runner.environment }}' = github-hosted
+                  /usr/bin/time --version
+                  mkdir -p work/intl-results
+                  node bench/intl-locales.mjs | tee work/intl-results/cost.json
+                  node --input-type=module >> "$GITHUB_STEP_SUMMARY" <<'JS'
+                  import { readFileSync } from "node:fs";
+                  const report = JSON.parse(readFileSync("work/intl-results/cost.json"));
+                  console.log("### Intl startup on " + report.commit);
+                  console.log(report.machine.platform, report.machine.cpu, report.node);
+                  console.log("\n| Build | Bytes | Median startup (ms) | Median peak RSS (MiB) |");
+                  console.log("| --- | ---: | ---: | ---: |");
+                  for (const r of report.results) {
+                      console.log(`| ${r.name} | ${r.bytes} | ${r.medianStartupMs} | ${r.medianPeakRssMiB} |`);
+                  }
+                  JS
+              shell: bash
+            - uses: actions/checkout@v4
+              with:
+                  repository: tc39/test262
+                  ref: 7ab7fafa0003f73fc85c1b95d88094d33f7eb8bd
+                  path: work/test262
+                  persist-credentials: false
+                  sparse-checkout: |
+                      harness
+                      test/intl402/DisplayNames
+                      test/intl402/Locale
+                      test/intl402/Intl/getCanonicalLocales
+                      test/intl402/Intl/supportedValuesOf
+            - name: Exercise the opt-in subset including Intl.Locale-info
+              env:
+                  TEST262_INTL_LOCALES: en,ru
+                  TEST262_FILE_LIST: tests/test262-intl-locales.txt
+                  TEST262_JOBS: "1"
+                  TEST262_REPORT: work/intl-results/test262.json
+              run: |
+                  node scripts/test262-smoke.mjs intl402
+                  node --input-type=module <<'JS'
+                  import assert from "node:assert/strict";
+                  import { readFileSync } from "node:fs";
+                  const report = JSON.parse(readFileSync(process.env.TEST262_REPORT));
+                  const files = readFileSync(process.env.TEST262_FILE_LIST, "utf8").trim().split(/\r?\n/);
+                  assert.deepEqual(report.intlLocales, ["en", "ru"]);
+                  assert.deepEqual(report.results.filter(r => r.outcome === "pass").map(r => r.path), files.sort());
+                  JS
+            - uses: actions/upload-artifact@v4
+              if: always()
+              with:
+                  name: intl-locales-${{ github.event.pull_request.head.sha || github.sha }}
+                  path: work/intl-results/
+                  if-no-files-found: error

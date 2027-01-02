@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Enable a subset of `Intl.DisplayNames` and `Intl.Locale` with
+  `--intl-locales=en`, `ru` or `en,ru`. The [language picker](examples/language-picker.js)
+  uses CLDR 48.2 language and region names. Script and currency names are
+  also available. Formatting stays English-only. Builds omit these tables by
+  default. See [coverage and measurements](docs/intl.md#startup-and-size)
+  ([#748](https://github.com/nona-friends/nona/issues/748)).
+
 - Reuse validated object shapes for repeated key sequences in `JSON.parse`.
   Add opt-in key-cache and prediction diagnostics and a cold-process benchmark
   for repeated object layouts. Reject failed measurements and verify the

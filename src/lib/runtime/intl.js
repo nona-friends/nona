@@ -1,6 +1,6 @@
-// Intl (ECMA-402) for the en locale (#300): Nona's own implementation, without
-// ICU and without data for other locales. en and en-US are the available
-// locales; any other request resolves to the default locale en-US, and
+// Intl (ECMA-402) for the en locale (#300): Nona's own implementation without
+// ICU. The formatters support en and en-US regardless of the selected CLDR
+// tables. Any other request resolves to the default locale en-US, and
 // resolvedOptions().locale reports that fallback. The formats and the
 // collation order follow ICU's en data as Node.js uses it. DateTimeFormat
 // knows the Gregorian calendar, UTC (Nona's local time zone) and fixed UTC
@@ -115,6 +115,9 @@
             if (list[i] === value) return true;
         return false;
     }
+    function lookup(table, key) {
+        if (call(hasOwnProperty, table, key)) return table[key];
+    }
     function split(text, separator) {
         var parts = [],
             start = 0;
@@ -175,8 +178,8 @@
         var proto = newTarget.prototype;
         return objectCreate(isObject(proto) ? proto : fallback);
     }
-    function installConstructor(name, constructor, proto, tag) {
-        setFunction(constructor, name, 0);
+    function installConstructor(name, constructor, proto, tag, length) {
+        setFunction(constructor, name, length || 0);
         defineProperty(constructor, "prototype", {
             value: proto,
             writable: false,
@@ -256,9 +259,43 @@
         tl: "fil",
         sh: "sr",
     };
-    // Parses a unicode_language_id at parts[index] (in a transformed
-    // extension too): { end, text } or undefined.
-    function languageId(parts, index, casing) {
+    // Installed only when the build selects locale data.
+    var localeSlots, applyLocaleAliases;
+    function localeRecord(value) {
+        if (localeSlots !== undefined && isObject(value))
+            return call(weakMapGet, localeSlots, value);
+    }
+    function languageBase(language, script, region) {
+        var text = language;
+        if (script !== undefined) text += "-" + script;
+        if (region !== undefined) text += "-" + region;
+        return text;
+    }
+    function baseName(id) {
+        var text = languageBase(id.language, id.script, id.region);
+        if (id.variants.length)
+            text += "-" + join(sortStrings(id.variants), "-");
+        return text;
+    }
+    function titleCaseScript(script) {
+        return upper(slice(script, 0, 1)) + slice(script, 1);
+    }
+    function canonicalizeId(id) {
+        if (id.script !== undefined) id.script = titleCaseScript(id.script);
+        if (id.region !== undefined) id.region = upper(id.region);
+        if (applyLocaleAliases !== undefined) {
+            applyLocaleAliases(id);
+        } else {
+            var alias = languageAliases[id.language];
+            if (typeof alias === "string") {
+                if (id.language === "sh" && id.script === undefined)
+                    id.script = "Latn";
+                id.language = alias;
+            }
+        }
+    }
+    // Also used for the lower-case language ID in a transformed extension.
+    function languageId(parts, index) {
         var language = parts[index];
         if (index >= parts.length || !isLanguage(language)) return undefined;
         var i = index + 1,
@@ -271,32 +308,27 @@
             if (contains(variants, parts[i])) return undefined;
             push(variants, parts[i++]);
         }
-        if (casing) {
-            var alias = languageAliases[language];
-            if (typeof alias === "string") {
-                if (language === "sh" && script === undefined) script = "latn";
-                language = alias;
-            }
-            if (script !== undefined)
-                script = upper(slice(script, 0, 1)) + slice(script, 1);
-            if (region !== undefined) region = upper(region);
-        }
-        var text = language;
-        if (script !== undefined) text += "-" + script;
-        if (region !== undefined) text += "-" + region;
-        sortStrings(variants);
-        for (var k = 0; k < variants.length; k++) text += "-" + variants[k];
-        return { end: i, text: text };
+        // parseTag adds extension fields without consulting Object.prototype.
+        return {
+            __proto__: null,
+            end: i,
+            language: language,
+            script: script,
+            region: region,
+            variants: variants,
+        };
     }
-    function unicodeExtension(parts, i) {
-        var text = "u",
-            found = false;
+    function setKeyword(id, key, value) {
+        if (!(key in id.keywords)) push(id.keys, key);
+        id.keywords[key] = value === "true" ? "" : value;
+    }
+    function unicodeExtension(parts, i, id) {
+        var start = i;
         while (i < parts.length && isAlnum(parts[i], 3, 8)) {
-            text += "-" + parts[i++];
-            found = true;
+            if (!contains(id.attributes, parts[i]))
+                push(id.attributes, parts[i]);
+            i++;
         }
-        var keys = [],
-            keywords = objectCreate(null);
         while (
             i < parts.length &&
             parts[i].length === 2 &&
@@ -306,28 +338,36 @@
                 types = [];
             while (i < parts.length && isAlnum(parts[i], 3, 8))
                 push(types, parts[i++]);
-            var value = join(types, "-");
-            if (value === "true") value = "";
-            if (!contains(keys, key)) {
-                push(keys, key);
-                keywords[key] = value;
+            if (!(key in id.keywords)) setKeyword(id, key, join(types, "-"));
+        }
+        return i === start ? undefined : i;
+    }
+    function serializeTag(id) {
+        var extensions = copyArray(id.extensions);
+        if (id.attributes.length || id.keys.length) {
+            var unicode = "u";
+            sortStrings(id.attributes);
+            for (var a = 0; a < id.attributes.length; a++)
+                unicode += "-" + id.attributes[a];
+            sortStrings(id.keys);
+            for (var k = 0; k < id.keys.length; k++) {
+                var key = id.keys[k];
+                unicode += "-" + key;
+                if (id.keywords[key] !== "") unicode += "-" + id.keywords[key];
             }
-            found = true;
+            push(extensions, unicode);
         }
-        if (!found) return undefined;
-        sortStrings(keys);
-        for (var k = 0; k < keys.length; k++) {
-            text += "-" + keys[k];
-            if (keywords[keys[k]] !== "") text += "-" + keywords[keys[k]];
-        }
-        return { end: i, text: text };
+        sortStrings(extensions);
+        var text = baseName(id);
+        for (var e = 0; e < extensions.length; e++) text += "-" + extensions[e];
+        return text + id.privateUse;
     }
     function transformedExtension(parts, i) {
         var text = "t",
             found = false,
-            tlang = languageId(parts, i, false);
+            tlang = languageId(parts, i);
         if (tlang !== undefined) {
-            text += "-" + tlang.text;
+            text += "-" + baseName(tlang);
             i = tlang.end;
             found = true;
         }
@@ -353,16 +393,20 @@
         for (var k = 0; k < fields.length; k++) text += "-" + fields[k];
         return { end: i, text: text };
     }
-    // IsStructurallyValidLanguageTag and CanonicalizeUnicodeLocaleId: the
-    // canonical tag or undefined. Only a few language aliases are replaced.
-    function canonicalizeTag(tag) {
+    // Keep the components separate so Intl.Locale can override them without
+    // losing unrelated extensions, attributes or private-use subtags.
+    function parseTag(tag) {
         var parts = split(asciiLower(tag), "-");
         for (var k = 0; k < parts.length; k++)
             if (!isAlnum(parts[k], 1, 8)) return undefined;
-        var id = languageId(parts, 0, true);
+        var id = languageId(parts, 0);
         if (id === undefined) return undefined;
+        id.attributes = [];
+        id.keys = [];
+        id.keywords = objectCreate(null);
+        id.extensions = [];
+        id.privateUse = "";
         var i = id.end,
-            extensions = [],
             singletons = "";
         while (i < parts.length && parts[i].length === 1 && parts[i] !== "x") {
             var singleton = parts[i++],
@@ -370,9 +414,12 @@
             if (call(stringIndexOf, singletons, singleton) >= 0)
                 return undefined;
             singletons += singleton;
-            if (singleton === "u") extension = unicodeExtension(parts, i);
-            else if (singleton === "t")
-                extension = transformedExtension(parts, i);
+            if (singleton === "u") {
+                i = unicodeExtension(parts, i, id);
+                if (i === undefined) return undefined;
+                continue;
+            }
+            if (singleton === "t") extension = transformedExtension(parts, i);
             else {
                 var other = singleton;
                 while (i < parts.length && isAlnum(parts[i], 2, 8))
@@ -382,22 +429,31 @@
             }
             if (extension === undefined) return undefined;
             i = extension.end;
-            push(extensions, extension.text);
+            push(id.extensions, extension.text);
         }
-        sortStrings(extensions);
-        var text = id.text;
-        for (var e = 0; e < extensions.length; e++) text += "-" + extensions[e];
         if (i < parts.length && parts[i] === "x") {
             if (++i >= parts.length) return undefined;
-            text += "-x";
-            while (i < parts.length) text += "-" + parts[i++];
+            id.privateUse = "-x";
+            while (i < parts.length) id.privateUse += "-" + parts[i++];
         }
-        return i === parts.length ? text : undefined;
+        if (i !== parts.length) return undefined;
+        canonicalizeId(id);
+        return id;
+    }
+    function checkedTag(tag) {
+        var id = parseTag(tag);
+        if (id === undefined)
+            throw new RangeErrorConstructor(
+                "Incorrect locale information provided: " + tag,
+            );
+        return id;
     }
     // CanonicalizeLocaleList (ECMA-402 9.2.1).
     function canonicalizeLocaleList(locales) {
         var seen = [];
         if (locales === undefined) return seen;
+        var direct = localeRecord(locales);
+        if (direct !== undefined) return [direct.tag];
         var O = typeof locales === "string" ? [locales] : toObject(locales);
         var length = +O.length;
         length =
@@ -414,12 +470,11 @@
                 throw new TypeErrorConstructor(
                     "Language ID should be string or object.",
                 );
-            var tag = toStr(value),
-                canonical = canonicalizeTag(tag);
-            if (canonical === undefined)
-                throw new RangeErrorConstructor(
-                    "Incorrect locale information provided: " + tag,
-                );
+            var record = localeRecord(value),
+                canonical =
+                    record === undefined
+                        ? serializeTag(checkedTag(toStr(value)))
+                        : record.tag;
             if (!contains(seen, canonical)) push(seen, canonical);
         }
         return seen;
@@ -427,12 +482,13 @@
 
     // ---- Locale negotiation (ECMA-402 9.2.2-9.2.10) -----------------------
 
-    // ICU has en-US data for formats and collation; plural rules exist for en only.
-    var defaultLocale = "en-US";
-    function bestAvailableLocale(candidate, enOnly) {
+    // Each service lists its default first. Display names have independent
+    // data, so adding a language there never changes formatter negotiation.
+    var formatLocales = ["en-US", "en"],
+        pluralLocales = ["en"];
+    function bestAvailableLocale(candidate, available) {
         for (;;) {
-            if (candidate === "en" || (candidate === "en-US" && !enOnly))
-                return candidate;
+            if (contains(available, candidate)) return candidate;
             var pos = call(stringLastIndexOf, candidate, "-");
             if (pos < 0) return undefined;
             if (pos >= 2 && candidate[pos - 2] === "-") pos -= 2;
@@ -486,20 +542,21 @@
         options,
         relevantKeys,
         localeData,
-        enOnly,
+        available,
     ) {
         var found, keywords;
         for (var i = 0; i < requested.length && found === undefined; i++) {
             var parts = splitUnicodeExtension(requested[i]);
-            found = bestAvailableLocale(parts.base, enOnly);
+            found = bestAvailableLocale(parts.base, available);
             keywords = parts.keywords;
         }
         if (found === undefined) {
-            found = bestAvailableLocale(defaultLocale, enOnly);
+            found = available[0];
             keywords = undefined;
         }
-        var result = { dataLocale: found },
+        var result = objectCreate(null),
             supported = "";
+        result.dataLocale = found;
         for (var k = 0; k < relevantKeys.length; k++) {
             var key = relevantKeys[k],
                 values = localeData[key],
@@ -537,22 +594,15 @@
         result.locale = found;
         return result;
     }
-    function supportedLocales(locales, options) {
+    function supportedLocales(locales, options, available) {
         var requested = canonicalizeLocaleList(locales);
-        options = coerceOptions(options);
-        getOption(
-            options,
-            "localeMatcher",
-            "string",
-            ["lookup", "best fit"],
-            "best fit",
-        );
+        localeMatcherOption(coerceOptions(options));
         var result = [];
         for (var i = 0; i < requested.length; i++)
             if (
                 bestAvailableLocale(
                     splitUnicodeExtension(requested[i]).base,
-                    false,
+                    available,
                 ) !== undefined
             )
                 push(result, requested[i]);
@@ -1176,7 +1226,13 @@
                 "Invalid numberingSystem : " + numberingSystem,
             );
         opt.nu = numberingSystem;
-        var r = resolveLocale(requested, opt, ["nu"], { nu: ["latn"] });
+        var r = resolveLocale(
+            requested,
+            opt,
+            ["nu"],
+            { nu: ["latn"] },
+            formatLocales,
+        );
         slots.locale = r.locale;
         slots.dataLocale = r.dataLocale;
         slots.numberingSystem = r.nu;
@@ -1752,11 +1808,17 @@
             ["upper", "lower", "false"],
             undefined,
         );
-        var r = resolveLocale(requested, opt, ["co", "kf", "kn"], {
-            co: [null],
-            kf: ["false", "lower", "upper"],
-            kn: ["false", "true"],
-        });
+        var r = resolveLocale(
+            requested,
+            opt,
+            ["co", "kf", "kn"],
+            {
+                co: [null],
+                kf: ["false", "lower", "upper"],
+                kn: ["false", "true"],
+            },
+            formatLocales,
+        );
         slots.locale = r.locale;
         slots.collation = r.co === null ? "default" : r.co;
         slots.numeric = r.kn === "true";
@@ -2974,11 +3036,17 @@
             undefined,
         );
         opt.hc = hour12 !== undefined ? undefined : hourCycle;
-        var r = resolveLocale(requested, opt, ["ca", "hc", "nu"], {
-            ca: ["gregory"],
-            hc: [null, "h11", "h12", "h23", "h24"],
-            nu: ["latn"],
-        });
+        var r = resolveLocale(
+            requested,
+            opt,
+            ["ca", "hc", "nu"],
+            {
+                ca: ["gregory"],
+                hc: [null, "h11", "h12", "h23", "h24"],
+                nu: ["latn"],
+            },
+            formatLocales,
+        );
         slots.locale = r.locale;
         slots.calendar = r.ca;
         slots.numberingSystem = r.nu;
@@ -3843,6 +3911,7 @@
     // ---- The Intl object --------------------------------------------------
 
     var Intl = objectCreate(ObjectPrototype);
+    // @@INTL_LOCALE_DATA@@
     defineProperty(Intl, toStringTagSymbol, {
         value: "Intl",
         writable: false,
@@ -3878,14 +3947,14 @@
             },
         }.supportedValuesOf,
     );
-    function installSupportedLocalesOf(constructor) {
+    function installSupportedLocalesOf(constructor, available) {
         method(
             constructor,
             "supportedLocalesOf",
             1,
             {
                 supportedLocalesOf(locales) {
-                    return supportedLocales(locales, arguments[1]);
+                    return supportedLocales(locales, arguments[1], available);
                 },
             }.supportedLocalesOf,
         );
@@ -3916,7 +3985,7 @@
         DateTimeFormatPrototype,
         "Intl.DateTimeFormat",
     );
-    installSupportedLocalesOf(DateTimeFormat);
+    installSupportedLocalesOf(DateTimeFormat, formatLocales);
     // Every output prints U+202F as a space, like V8 (for web compatibility).
     function spaceParts(parts) {
         for (var i = 0; i < parts.length; i++) {
@@ -4097,7 +4166,7 @@
         NumberFormatPrototype,
         "Intl.NumberFormat",
     );
-    installSupportedLocalesOf(NumberFormat);
+    installSupportedLocalesOf(NumberFormat, formatLocales);
     method(
         NumberFormatPrototype,
         "resolvedOptions",
@@ -4213,7 +4282,7 @@
         CollatorPrototype,
         "Intl.Collator",
     );
-    installSupportedLocalesOf(Collator);
+    installSupportedLocalesOf(Collator, formatLocales);
     method(
         CollatorPrototype,
         "resolvedOptions",
@@ -4309,7 +4378,13 @@
         );
         if (notation === "compact") slots.compactDisplay = compactDisplay;
         setDigitOptions(slots, options, 0, 3, notation);
-        slots.locale = resolveLocale(requested, opt, [], {}, true).locale;
+        slots.locale = resolveLocale(
+            requested,
+            opt,
+            [],
+            {},
+            pluralLocales,
+        ).locale;
         call(weakMapSet, pluralRulesSlots, object, slots);
         return object;
     }
@@ -4319,7 +4394,7 @@
         PluralRulesPrototype,
         "Intl.PluralRules",
     );
-    installSupportedLocalesOf(PluralRules);
+    installSupportedLocalesOf(PluralRules, pluralLocales);
     method(
         PluralRulesPrototype,
         "resolvedOptions",
@@ -4412,6 +4487,7 @@
         configurable: true,
     });
 
+    // @@INTL_SEGMENTER@@
     defineProperty(globalThis, "Intl", {
         value: Intl,
         writable: true,
