@@ -40,6 +40,15 @@ export function lex(
     const parentheses: boolean[] = [];
     const braces: boolean[] = [];
     const expressionBodyDepth: number[] = [];
+    const legacyDecimal = /(?:[0-9]+\.?[0-9]*)(?:[eE][+-]?[0-9]+)?/y;
+    const legacyOctal = /0[0-7]+(?![0-9])/y;
+    // ES2021 separators are allowed between digits, except in legacy forms.
+    const numericLiteral =
+        /(?:0[xX][0-9a-fA-F](?:_?[0-9a-fA-F])*|0[bB][01](?:_?[01])*|0[oO][0-7](?:_?[0-7])*|(?:(?:0|[1-9](?:_?[0-9])*)(?:\.(?:[0-9](?:_?[0-9])*)?)?|\.[0-9](?:_?[0-9])*)(?:[eE][+-]?[0-9](?:_?[0-9])*)?)/y;
+    const matchAtCursor = (pattern: RegExp) => {
+        pattern.lastIndex = i;
+        return pattern.exec(source);
+    };
     const fail = (message: string, start = i): never => {
         throw new CompileError([
             {
@@ -378,21 +387,16 @@ export function lex(
             /[0-9]/.test(c) ||
             (c === "." && /[0-9]/.test(source[i + 1] ?? ""))
         ) {
-            // ES2021 numeric separators: one `_` between two digits (not after a
-            // leading 0, a prefix, a dot or an exponent marker, nor in legacy forms).
-            const match = /^0[0-9]/.test(source.slice(i))
-                ? /^(?:[0-9]+\.?[0-9]*)(?:[eE][+-]?[0-9]+)?/.exec(
-                      source.slice(i),
-                  )
-                : /^(?:0[xX][0-9a-fA-F](?:_?[0-9a-fA-F])*|0[bB][01](?:_?[01])*|0[oO][0-7](?:_?[0-7])*|(?:(?:0|[1-9](?:_?[0-9])*)(?:\.(?:[0-9](?:_?[0-9])*)?)?|\.[0-9](?:_?[0-9])*)(?:[eE][+-]?[0-9](?:_?[0-9])*)?)/.exec(
-                      source.slice(i),
-                  );
+            const legacy = c === "0" && /[0-9]/.test(source[i + 1] ?? "");
+            const match = matchAtCursor(
+                legacy ? legacyDecimal : numericLiteral,
+            );
             if (!match) fail("Invalid numeric literal");
             let spelling = match![0];
             // Annex B.1.1: LegacyOctalIntegerLiteral and NonOctalDecimalIntegerLiteral (sloppy mode only).
-            const legacy = /^0[0-9]/.test(spelling);
-            if (legacy && /^0[0-7]+(?![0-9])/.test(source.slice(i))) {
-                spelling = /^0[0-7]+/.exec(source.slice(i))![0];
+            const octal = legacy && matchAtCursor(legacyOctal);
+            if (octal) {
+                spelling = octal[0];
                 i += spelling.length;
                 if (
                     i < source.length &&
