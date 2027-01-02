@@ -1,8 +1,36 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { regexpVmDiagnosticSource } from "../src/runtime/regexp-vm-source.js";
+import {
+    regexpVmDiagnosticSource,
+    regexpVmDiagnosticPrelude,
+} from "../src/runtime/regexp-vm-source.js";
+import { regexpProtocolPreludeSource } from "../src/runtime/regexp-protocol-source.js";
+import { runInNewContext } from "node:vm";
 import { runOnHost } from "./helpers/host.js";
 import { runOracle } from "./helpers/oracle.js";
+import { checkCacheEviction, fillCache } from "./helpers/regexp-cache.js";
+
+test("global collection across cache eviction matches Node under GC stress (#744)", () => {
+    checkCacheEviction(String.raw`
+const a=/(?:a+|b+)/g, b=new RegExp(a.source,"g"), other=new RegExp(a.source,"gi");
+function collect(r) {
+  r.lastIndex=3;
+  const m="AaBBb".match(r);
+  console.log(r.flags,JSON.stringify(m),r.lastIndex);
+  return m;
+}
+const saved=collect(a);
+collect(b); collect(other); collect(a);
+${fillCache}
+collect(b); collect(a); collect(other);
+const changed={toString(){ a.compile("(?:b+)","g"); return "aabb"; }};
+console.log(JSON.stringify(RegExp.prototype[Symbol.match].call(a,changed)),a.lastIndex);
+collect(a); collect(b);
+console.log(JSON.stringify(saved));
+Object.defineProperty(b,"lastIndex",{writable:false});
+try { "aa".match(b); } catch(e) { console.log(e.name,b.lastIndex); }
+`);
+});
 
 // The global match loop in the engine (#389): RegExp.prototype[Symbol.match]
 // lets one call of the builtin exec collect every matched string when the
@@ -369,7 +397,7 @@ console.log(typeof globalThis.__nonaRegexpScan,JSON.stringify(first.match(re)));
     assert.equal(run.stdout, runOracle(source).stdout);
 });
 
-test("RegExp compile cache separates flags and caps pattern/flag pairs (#714)", () => {
+test("RegExp compile cache separates flags and clears all 256 pairs on overflow (#714)", () => {
     const vm = (0, eval)(regexpVmDiagnosticSource);
     const plain = vm.compile("p0", "");
     const global = vm.compile("p0", "g");
@@ -380,12 +408,37 @@ test("RegExp compile cache separates flags and caps pattern/flag pairs (#714)", 
     }
     assert.equal(vm.compile("p0", ""), plain);
     assert.equal(vm.compile("p0", "g"), global);
+    assert.equal(vm.diagnostics.snapshot().counts.residentPairs, 256);
+    assert.equal(vm.diagnostics.snapshot().counts.firstCompilations, 256);
+    assert.equal(vm.diagnostics.snapshot().counts.cacheClears, 0);
+    vm.diagnostics.reset();
+    // A failed miss at capacity must leave every resident pair intact.
+    assert.throws(() => vm.compile("(", "g"), SyntaxError);
+    assert.equal(vm.diagnostics.snapshot().counts.residentPairs, 256);
+    assert.equal(vm.diagnostics.snapshot().counts.cacheClears, 0);
     // The 257th pair reuses an existing pattern. Its old bucket must
     // be dropped along with every other entry before recording this pair.
     const insensitive = vm.compile("p0", "i");
+    const cleared = vm.diagnostics.snapshot().counts;
+    assert.equal(cleared.cacheMisses, 2);
+    assert.equal(cleared.failedCompilations, 1);
+    assert.equal(cleared.firstCompilations, 1);
+    assert.equal(cleared.recompilations, 0);
+    assert.equal(cleared.cacheClears, 1);
+    assert.equal(cleared.cacheEvictions, 256);
+    assert.equal(cleared.residentPairs, 1);
+    assert.equal(cleared.peakResidentPairs, 256);
+    vm.diagnostics.reset();
     assert.notEqual(vm.compile("p0", ""), plain);
     assert.notEqual(vm.compile("p0", "g"), global);
     assert.equal(vm.compile("p0", "i"), insensitive);
+    const reloaded = vm.diagnostics.snapshot().counts;
+    assert.equal(reloaded.cacheMisses, 2);
+    assert.equal(reloaded.recompilations, 2);
+    assert.equal(reloaded.firstCompilations, 0);
+    assert.equal(reloaded.mapHits, 1);
+    assert.equal(reloaded.residentPairs, 3);
+    assert.equal(reloaded.peakResidentPairs, 3);
     for (const re of [/a+/, /a+/g, /a+/gi, /a+/dy, /a+/du, /a+/dg, /a+/]) {
         const state = { lastIndex: 0 };
         assert.deepEqual(
@@ -394,6 +447,70 @@ test("RegExp compile cache separates flags and caps pattern/flag pairs (#714)", 
         );
         assert.equal(state.lastIndex, re.lastIndex);
     }
+});
+
+test("cache diagnostics distinguish verified global collection from compile lookups after a clear", () => {
+    const prelude = regexpVmDiagnosticPrelude({
+        regexp: true,
+        unicodeProperties: false,
+        unicodeSets: false,
+        unicodeStringProperties: false,
+    });
+    // Model the native exec bridge and its collectable guard for these plain
+    // RegExp instances. The actual protocol and diagnostic VM run unchanged.
+    const result = JSON.parse(
+        runInNewContext(
+            `
+Function.prototype.__nonaMarkNativeInternal=function(){};
+RegExp.prototype.exec=function(s){return __nonaRegexpVm(this,String(s),this.lastIndex,this.sticky,this.source,this.flags)};
+${prelude}
+${regexpProtocolPreludeSource}
+const engine=__nonaRegexpVm;
+engine.collectable=function(re,pattern){return re.source===pattern&&re.flags==='g'};
+const re=/a+/g,other=/a+/gi;
+const first='aa Aa'.match(re),second='aa Aa'.match(re),third='aa Aa'.match(other);
+const vm=engine.core,initial=vm.diagnostics.snapshot();
+vm.diagnostics.reset();
+const fourth='aa Aa'.match(re),warm=vm.diagnostics.snapshot();
+vm.compile(re.source,"g"); // Even a reused pair is evicted.
+for(let i=0;i<255;i++)vm.compile('cold'+i,'');
+const fifth='aa Aa'.match(re),cleared=vm.diagnostics.snapshot();
+// Only the gi pair of this source is reused before the next overflow.
+vm.compile(other.source,"gi");
+vm.compile("cold254","");
+vm.compile(other.source,"gi");
+vm.diagnostics.reset();
+for(let i=0;i<254;i++)vm.compile('next'+i,'');
+const invalidated=engine.collectPattern===undefined;
+const sixth='aa Aa'.match(re),after=vm.diagnostics.snapshot();
+JSON.stringify({first,second,third,fourth,fifth,sixth,initial,warm,cleared,invalidated,after,lastIndex:re.lastIndex});`,
+            { performance },
+        ),
+    );
+    for (const match of [
+        result.first,
+        result.second,
+        result.fourth,
+        result.fifth,
+        result.sixth,
+    ]) {
+        assert.deepEqual(match, "aa Aa".match(/a+/g));
+    }
+    assert.deepEqual(result.third, "aa Aa".match(/a+/gi));
+    assert.equal(result.lastIndex, 0);
+    assert.equal(result.initial.counts.verifiedGlobalBypasses, 1);
+    assert.equal(result.initial.counts.cacheMisses, 2);
+    assert.equal(result.initial.calls.compile, 2);
+    assert.equal(result.initial.calls.matchStrings, 3);
+    assert.equal(result.warm.counts.verifiedGlobalBypasses, 1);
+    assert.equal(result.warm.calls.compile, undefined);
+    assert.equal(result.cleared.counts.verifiedGlobalBypasses, 1);
+    assert.equal(result.cleared.counts.cacheClears, 1);
+    assert.equal(result.cleared.counts.recompilations, 1);
+    assert.equal(result.cleared.counts.residentPairs, 2);
+    assert.equal(result.invalidated, true);
+    assert.equal(result.after.counts.verifiedGlobalBypasses, 0);
+    assert.equal(result.after.counts.recompilations, 1);
 });
 
 test("global match brand checks ignore overridden RegExp properties and reject proxies (#714)", () => {

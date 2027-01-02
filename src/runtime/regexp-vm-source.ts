@@ -94,11 +94,20 @@ const engineIntrinsicsRegion =
     /^\/\*@@REGEXP_ENGINE_INTRINSICS\{\*\/\r?\n([\s\S]*?)^\/\*\}@@REGEXP_ENGINE_INTRINSICS\*\/\r?\n/m;
 
 export function regexpVmPrelude(link: RegExpLink): string {
+    return vmPrelude(link, false);
+}
+
+/** Explicit bench/test prelude for profiling calls made through the native RegExp protocol. */
+export function regexpVmDiagnosticPrelude(link: RegExpLink): string {
+    return vmPrelude(link, true);
+}
+
+function vmPrelude(link: RegExpLink, diagnostics: boolean): string {
     return regexpVmPreludeTemplate
         .replace(engineIntrinsicsRegion, (_region, capture: string) =>
             link.regexp ? capture : "",
         )
-        .replace("@@CORE@@", () => vmCore(link));
+        .replace("@@CORE@@", () => vmCore(link, diagnostics));
 }
 
 /**

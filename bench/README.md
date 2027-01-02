@@ -1,5 +1,43 @@
 # Benchmarks
 
+[`regexp-cache/`](regexp-cache/README.md) compares the 256-pair clear-all
+policy with protection for up to 16 reused pairs. The [#744 investigation](regexp-cache/investigation.md)
+records the decision criteria, synthetic results and hosted evidence status.
+
+[`regexp-capture/`](regexp-capture/README.md) provides the opt-in hosted Linux x64
+capture-cost profile for #713: pinned baseline/candidate/Node comparisons, the
+unchanged log-scan loop, isolated diagnostic phases and native allocation counts.
+
+Micro-benchmarks (`05_*` ... `18_*`), the real-world corpus (`real/`), the Are-We-Fast-Yet suite (`awfy/`), the Benchmarks Game programs (`game/`), the start-up cases (`01_hello.js`, `startup/`) and the HTTP server cases (`http/`) behind [`PERFORMANCE.md`](../PERFORMANCE.md).
+
+[`cpp/`](cpp/README.md) holds the separate comparison of Nona with optimized C++ (#401): matched arithmetic, call and UTF-16 string kernels, its own build, assembly check and runner. The current results are in [docs/perf-cpp.md](../docs/perf-cpp.md) (2026-10-20).
+
+[`compiler/`](compiler/) holds the opt-in CommonJS compiler comparison (#670).
+It measures untouched native and Node-hosted release CLIs, isolated cold/repeated
+compiler caches, bounded attempts and separately labelled diagnostic builds.
+See [compiler performance](../docs/compiler-performance.md) for guarantees,
+historical input provenance, hosted execution, raw artifacts and evidence gaps.
+The [2026-11-28 measured baseline](compiler/baselines/2026-11-28-commonjs.md)
+records 96/96 completed synthetic builds with run and raw artifact links.
+The separate [2026-11-29 public pg observation](compiler/baselines/2026-11-29-public-pg.md)
+records 48/48 attempts using the unchanged #672 fixture and lock:
+12 native 90 s timeouts and 36 completed builds. Every fresh ELF exited 1 with
+the same missing-`dns` error; completed native/source pairs agreed with each other
+and diverged from the successful Node oracle. The report links the
+[hosted run](https://github.com/40oleg/nona/actions/runs/46204679101) with archive `15291444705`,
+and separates compiler elapsed/RSS, cache states, complete/incomplete phase traces
+and diagnostic overhead from compatibility. The locked public graph reproduces
+the release-native 90 s timeout and supplies the
+[performance acceptance evidence](../docs/compiler-performance.md#acceptance-evidence-checklist).
+The private VI Toolkit checkout was not exercised; its separate reproduction
+recipe is not an acceptance requirement, and no private timing attribution or
+compatibility pass is implied.
+The original synthetic graph has an eight-package smoke size (29 files, 3,830
+bytes) and a provisional 256-package scaling size (773 files, 116,700 bytes).
+It exercises package exports/self-reference, shared JSON, subpath imports,
+optional resolution misses and a CommonJS cycle; it has no third-party dependency.
+The larger size is not yet calibrated against VI Toolkit's unavailable graph.
+
 ## JSON number formatting (#733)
 
 Run `node bench/json-numbers.mjs --smoke --out work/json-number-smoke` after
@@ -60,40 +98,6 @@ remote expiration. Production code is unchanged by evidence integration;
 fresh hosted execution is required if it changes. The coordinator must verify
 `enhancement`, milestone `v0.40.0`, and PR `full-ci`/`gc-stress`
 before relevant CI-triggering pushes, respecting the harness claim protocol.
-
-[`regexp-capture/`](regexp-capture/README.md) provides the opt-in hosted Linux x64
-capture-cost profile for #713: pinned baseline/candidate/Node comparisons, the
-unchanged log-scan loop, isolated diagnostic phases and native allocation counts.
-
-Micro-benchmarks (`05_*` ... `18_*`), the real-world corpus (`real/`), the Are-We-Fast-Yet suite (`awfy/`), the Benchmarks Game programs (`game/`), the start-up cases (`01_hello.js`, `startup/`) and the HTTP server cases (`http/`) behind [`PERFORMANCE.md`](../PERFORMANCE.md).
-
-[`cpp/`](cpp/README.md) holds the separate comparison of Nona with optimized C++ (#401): matched arithmetic, call and UTF-16 string kernels, its own build, assembly check and runner. The current results are in [docs/perf-cpp.md](../docs/perf-cpp.md) (2026-10-20).
-
-[`compiler/`](compiler/) holds the opt-in CommonJS compiler comparison (#670).
-It measures untouched native and Node-hosted release CLIs, isolated cold/repeated
-compiler caches, bounded attempts and separately labelled diagnostic builds.
-See [compiler performance](../docs/compiler-performance.md) for guarantees,
-historical input provenance, hosted execution, raw artifacts and evidence gaps.
-The [2026-11-28 measured baseline](compiler/baselines/2026-11-28-commonjs.md)
-records 96/96 completed synthetic builds with run and raw artifact links.
-The separate [2026-11-29 public pg observation](compiler/baselines/2026-11-29-public-pg.md)
-records 48/48 attempts using the unchanged #672 fixture and lock:
-12 native 90 s timeouts and 36 completed builds. Every fresh ELF exited 1 with
-the same missing-`dns` error; completed native/source pairs agreed with each other
-and diverged from the successful Node oracle. The report links the
-[hosted run](https://github.com/40oleg/nona/actions/runs/46204679101) with archive `15291444705`,
-and separates compiler elapsed/RSS, cache states, complete/incomplete phase traces
-and diagnostic overhead from compatibility. The locked public graph reproduces
-the release-native 90 s timeout and supplies the
-[performance acceptance evidence](../docs/compiler-performance.md#acceptance-evidence-checklist).
-The private VI Toolkit checkout was not exercised; its separate reproduction
-recipe is not an acceptance requirement, and no private timing attribution or
-compatibility pass is implied.
-The original synthetic graph has an eight-package smoke size (29 files, 3,830
-bytes) and a provisional 256-package scaling size (773 files, 116,700 bytes).
-It exercises package exports/self-reference, shared JSON, subpath imports,
-optional resolution misses and a CommonJS cycle; it has no third-party dependency.
-The larger size is not yet calibrated against VI Toolkit's unavailable graph.
 
 ## Focused call-cost matrix (#716)
 
