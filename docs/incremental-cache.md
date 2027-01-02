@@ -486,15 +486,17 @@ The x64 emitter can write those bits directly into an instruction or a
 read-only constant. The decoder rejects the ambiguous version 1 NaN tag and
 any new NaN record that does not encode a binary64 NaN.
 
-The file store writes lowering, optimization and emitted-fragment payloads
-with graph codec version 3. Within one payload, plain objects with the same
+The file store uses the compact graph codec for lowering, optimization and
+emitted-fragment payloads. Within one payload, plain objects with the same
 ordered field names share a layout. Dense arrays store values in order.
 Sparse arrays and arrays with extra properties keep explicit keys. The
 decoder checks field uniqueness, layout indices and exact value counts
 before reconstructing each object's own properties. References and NaN bits
-use the same encoding as version 2. Versions 1 and 2 remain readable. This
-changes only the storage representation, so stage schemas, keys and consumer
-validation stay the same.
+use the same encoding as version 2. Version 4 stores buffer bytes as base64
+when the host supplies the typed-array base64 APIs. It preserves offsets
+and shared buffers across views and rejects invalid base64. Payloads without
+packed buffers use version 3. Versions 1–3 remain readable. The storage
+representation leaves stage schemas, keys and consumer validation unchanged.
 
 Reads validate the envelope, storage/stage schema, exact requested descriptor,
 payload checksum and graph structure. A mandatory consumer predicate additionally

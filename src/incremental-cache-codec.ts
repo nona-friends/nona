@@ -2,9 +2,16 @@
 const baseVersion = 1;
 const nanBitsVersion = 2;
 const compactVersion = 3;
+const packedBytesVersion = 4;
 const maxNodes = 1_000_000;
 type Value = null | boolean | string | number | unknown[];
 type Node = unknown[];
+const byteArrays = Uint8Array as typeof Uint8Array & {
+    fromBase64?: (
+        text: string,
+        options: { lastChunkHandling: "strict" },
+    ) => Uint8Array;
+};
 
 function fail(): never {
     throw new Error("Invalid incremental cache graph");
@@ -115,7 +122,17 @@ export function encodeStageValue(
             prototype === ArrayBuffer.prototype
         ) {
             if (names.length) fail();
-            nodes.push(["buffer", [...new Uint8Array(item)]]);
+            const bytes = new Uint8Array(item) as Uint8Array & {
+                toBase64?: () => string;
+            };
+            if (
+                table &&
+                typeof bytes.toBase64 === "function" &&
+                typeof byteArrays.fromBase64 === "function"
+            ) {
+                version = packedBytesVersion;
+                nodes.push(["buffer-base64", bytes.toBase64()]);
+            } else nodes.push(["buffer", [...bytes]]);
         } else if (
             item instanceof Uint8Array &&
             prototype === Uint8Array.prototype
@@ -146,7 +163,8 @@ export function encodeStageValue(
 
 export function decodeStageValue(text: string): unknown {
     const graph = JSON.parse(text);
-    const compact = graph?.version === compactVersion;
+    const packedBytes = graph?.version === packedBytesVersion;
+    const compact = packedBytes || graph?.version === compactVersion;
     if (
         !graph ||
         (!compact &&
@@ -230,6 +248,20 @@ export function decodeStageValue(text: string): unknown {
                 if (!node[1].every((n: unknown) => integer(n) && n <= 255))
                     fail();
                 objects.push(Uint8Array.from(node[1]).buffer);
+                break;
+            case "buffer-base64":
+                if (
+                    !packedBytes ||
+                    node.length !== 2 ||
+                    typeof node[1] !== "string" ||
+                    typeof byteArrays.fromBase64 !== "function"
+                )
+                    fail();
+                objects.push(
+                    byteArrays.fromBase64(node[1], {
+                        lastChunkHandling: "strict",
+                    }).buffer,
+                );
                 break;
             case "uint8":
                 if (node.length !== 4 || !integer(node[2]) || !integer(node[3]))

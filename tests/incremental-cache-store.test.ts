@@ -176,8 +176,14 @@ test("compact disk records share ordered field names while preserving the origin
         const data = readFileSync(store.entryPath(request));
         const { payload } = JSON.parse(data.toString());
         assert.ok(Buffer.byteLength(payload) < Buffer.byteLength(original));
-        const { version, layouts } = JSON.parse(payload);
-        assert.equal(version, 3);
+        const { version, layouts, nodes } = JSON.parse(payload);
+        assert.equal(version, 4);
+        assert.ok(
+            nodes.some(
+                ([tag, value]: unknown[]) =>
+                    tag === "buffer-base64" && value === "AID/",
+            ),
+        );
         assert.equal(
             layouts.filter((names: string[]) => names[0] === "kind").length,
             1,
@@ -199,6 +205,49 @@ test("compact disk records share ordered field names while preserving the origin
         assert.equal(store.cleanup({ maxBytes: 0 }).bytesRemoved, data.length);
     } finally {
         temp.remove();
+    }
+});
+
+test("packed buffers retain byte offsets and read legacy compact entries", () => {
+    const legacy = {
+        version: 3,
+        layouts: [],
+        root: ["ref", 0],
+        nodes: [
+            [
+                "list",
+                [
+                    ["ref", 1],
+                    ["ref", 2],
+                ],
+            ],
+            ["uint8", ["ref", 3], 1, 2],
+            ["uint8", ["ref", 3], 2, 2],
+            ["buffer", [1, 2, 3, 4]],
+        ],
+    };
+    const original = decodeStageValue(JSON.stringify(legacy)) as Uint8Array[];
+    const [first, second] = decodeStageValue(
+        encodeStageValue(original, "compact"),
+    ) as Uint8Array[];
+    assert.ok(first && second);
+    assert.deepEqual([...first], [2, 3]);
+    assert.deepEqual([...second], [3, 4]);
+    assert.equal(first.buffer, second.buffer);
+    assert.equal(first.byteOffset, 1);
+    assert.equal(second.byteOffset, 2);
+    for (const [version, value] of [
+        [3, "AQIDBA=="],
+        [4, "A*IDBA=="],
+        [4, "AR=="],
+        [4, "AQI"],
+    ]) {
+        const graph = {
+            ...legacy,
+            version,
+            nodes: [...legacy.nodes.slice(0, 3), ["buffer-base64", value]],
+        };
+        assert.throws(() => decodeStageValue(JSON.stringify(graph)));
     }
 });
 
