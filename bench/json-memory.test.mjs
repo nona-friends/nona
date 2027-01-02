@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync, mkdtempSync, rmSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { readFileSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import {
@@ -10,6 +11,90 @@ import {
     sha256,
 } from "./lib/json-memory.mjs";
 import { median, validatePair } from "./lib/json-memory-report.mjs";
+import {
+    compareLayoutPairs,
+    layoutOrder,
+    writeFixture,
+} from "./lib/json-parse-layouts.mjs";
+
+test("only production alternates with the PR base, with a separate verification", () => {
+    assert.deepEqual(layoutOrder("production", 0, false), ["production"]);
+    assert.deepEqual(layoutOrder("diagnostic", 1, true), ["diagnostic"]);
+    assert.deepEqual(layoutOrder("production", 0, true), [
+        "base",
+        "production",
+    ]);
+    assert.deepEqual(layoutOrder("production", 1, true), [
+        "production",
+        "base",
+    ]);
+});
+
+test("PR base comparison rejects incomplete, misordered or non-equivalent pairs", () => {
+    const fixture = { records: 5, bytes: 531, check: 567 };
+    const sample = (elapsedMs) => ({
+        ...fixture,
+        elapsedMs,
+        peakRss: 4096,
+        counters: null,
+        verify: false,
+        bytesPerSecond: (fixture.bytes * 1000) / elapsedMs,
+    });
+    const pairs = [
+        { run: 0, first: "base", base: sample(2), production: sample(1) },
+        { run: 1, first: "production", base: sample(8), production: sample(2) },
+    ];
+    const compare = (rows) => compareLayoutPairs(rows, fixture, 2, false);
+    const result = compare(pairs);
+    assert.equal(result.medianRatio, 3);
+    assert.equal(result.base.medianPeakRss, 4096);
+    assert.equal(result.production.medianBytesPerSecond, 398250);
+    assert.throws(() => compare(pairs.slice(1)));
+    assert.throws(() => compare(pairs.toReversed()));
+    assert.throws(() => compare([pairs[0], { ...pairs[1], first: "base" }]));
+    for (const field of [
+        { check: 0 },
+        { records: 4 },
+        { bytes: 530 },
+        { verify: true },
+        { peakRss: null },
+        { counters: {} },
+        { bytesPerSecond: 0 },
+        { elapsedMs: Infinity },
+    ]) {
+        for (const mode of ["base", "production"]) {
+            const rows = structuredClone(pairs);
+            Object.assign(rows[0][mode], field);
+            assert.throws(() => compare(rows));
+        }
+    }
+});
+
+test("parse layouts vary key sequences at constant size and values", () => {
+    const directory = mkdtempSync(join(tmpdir(), "nona-layouts-"));
+    try {
+        const file = join(directory, "input.json");
+        const target = 120000;
+        for (const variants of [1, 2, 1024]) {
+            const fixture = writeFixture(file, target, variants);
+            const input = readFileSync(file);
+            assert.equal(sha256(input), fixture.sha256);
+            assert.equal(input.length, fixture.bytes);
+            assert.ok(fixture.bytes <= target && target - fixture.bytes < 106);
+            const rows = JSON.parse(input);
+            assert.equal(rows.length, fixture.records);
+            const orders = rows.map((row) => Object.keys(row).join());
+            assert.equal(new Set(orders).size, variants);
+            for (const [i, row] of rows.entries()) {
+                assert.equal(orders[i], orders[i % variants]);
+                for (let k = 0; k < 8; k++)
+                    assert.equal(row["k" + k], 1000000 + 8 * i + k);
+            }
+        }
+    } finally {
+        rmSync(directory, { recursive: true, force: true });
+    }
+});
 
 const source = readFileSync(
     new URL("real/json-big.mjs", import.meta.url),
@@ -237,4 +322,154 @@ test("paired report rejects incomparable hosts, incomplete samples and changed o
         change(changed);
         assert.throws(() => validatePair(before, changed), reason);
     }
+});
+
+function layoutEvidence(identity, smoke) {
+    const runs = smoke ? 1 : 10;
+    const scale = identity.commit === "before" ? 2 : 1;
+    const fixtures = {},
+        samples = [],
+        summary = [];
+    const counters = (hits) => ({
+        managedAllocations: 100 + hits,
+        nativeAllocations: 2,
+        managedRequestedTotal: 4000,
+        keyCacheHits: hits,
+        keyCacheMisses: 8,
+        keyCacheBypasses: 0,
+        sequencePredictions: 0,
+        sequenceMatchedKeys: 0,
+        sequenceMismatches: 0,
+        ordinaryShapeTransitions: 40,
+        reusedShapeTransitions: 0,
+        forcedCollections: 0,
+    });
+    for (let i = 0; i < (smoke ? 3 : 12); i++) {
+        const id = "layout-" + i;
+        const fixture = { bytes: 60000, records: 5, check: 567 + i };
+        fixtures[id] = fixture;
+        for (const mode of ["production", "diagnostic"]) {
+            const diagnostic = mode === "diagnostic";
+            for (let run = 0; run < runs; run++) {
+                const elapsedMs = [1, 2, 3, 4, 20, 9, 8, 7, 6, 5][run] * scale;
+                samples.push({
+                    id,
+                    mode,
+                    run,
+                    ...fixture,
+                    verify: false,
+                    elapsedMs,
+                    wallMs: elapsedMs + 1,
+                    bytesPerSecond: 60e6 / elapsedMs,
+                    peakRss: smoke ? null : elapsedMs * 2 ** 20,
+                    counters: diagnostic ? counters(elapsedMs) : null,
+                });
+            }
+            // The candidate's two middle rates are 10 and 12 MB/s.
+            const middle = (smoke ? 1 : 5.5) * scale;
+            summary.push({
+                id,
+                mode,
+                runs,
+                medianBytesPerSecond: (smoke ? 60e6 : 11e6) / scale,
+                medianPeakRss: smoke ? null : middle * 2 ** 20,
+                medianCounters: diagnostic ? counters(middle) : null,
+            });
+        }
+    }
+    return {
+        identity: { ...identity, benchmark: "json-parse-layouts", smoke, runs },
+        fixtures,
+        samples,
+        summary,
+    };
+}
+
+function layoutReport(t, { smoke = false, paired = false, change } = {}) {
+    const [before, after] = pairFixture().map(({ identity }) =>
+        layoutEvidence(identity, smoke),
+    );
+    const base = "a".repeat(40);
+    if (paired) {
+        const pairs = {};
+        for (const { id, mode, run, ...production } of after.samples) {
+            if (mode !== "production") continue;
+            (pairs[id] ??= []).push({
+                run,
+                first: run % 2 ? "production" : "base",
+                base: production,
+                production,
+            });
+        }
+        after["base-pairs"] = pairs;
+        after["base-binary"] = {
+            commit: base,
+            candidate: after.identity.commit,
+            sourceSha256: "source",
+        };
+        after.binaries = { production: { sourceSha256: "source" } };
+    }
+    change?.(before, after);
+    const args = [join(import.meta.dirname, "json-parse-layout-report.mjs")];
+    for (const files of [before, after]) {
+        const dir = mkdtempSync(join(tmpdir(), "nona-layout-report-"));
+        t.after(() => rmSync(dir, { recursive: true, force: true }));
+        for (const [name, data] of Object.entries(files))
+            writeFileSync(join(dir, name + ".json"), JSON.stringify(data));
+        args.push(dir);
+    }
+    if (paired) args.push(base);
+    return execFileSync(process.execPath, args, {
+        encoding: "utf8",
+        stdio: "pipe",
+        windowsHide: true,
+    });
+}
+
+test("layout report accepts paired medians and smoke samples without RSS", (t) => {
+    const report = layoutReport(t, { paired: true });
+    assert.match(report, /Production against the PR base/);
+    assert.match(report, /5\.50 → 11\.00/);
+    assert.match(report, /11\.00 → 11\.00/);
+    assert.match(report, /11 \/ 8 \/ 0 → 5\.5 \/ 8 \/ 0/);
+    const smoke = layoutReport(t, { smoke: true });
+    assert.match(smoke, /smoke only/);
+    assert.match(smoke, /unavailable/);
+});
+
+test("layout report rejects a failure marker in either complete directory", (t) => {
+    for (const change of [
+        (before) => (before.failure = {}),
+        (_, after) => (after.failure = {}),
+    ])
+        assert.throws(() => layoutReport(t, { change }), /Failed measurement/);
+});
+
+test("layout report rejects missing, misordered or invalid samples", (t) => {
+    for (const [change, reason] of [
+        [(before) => before.samples.pop(), /Wrong sample count/],
+        [(_, after) => (after.samples[1].run = 0), /Unexpected sample order/],
+        [
+            ({ samples }) => samples.push(...samples.splice(0, 10)),
+            /Unexpected sample order/,
+        ],
+        [
+            (_, after) => (after.samples[10].counters.keyCacheHits = -1),
+            /Invalid diagnostic counter keyCacheHits/,
+        ],
+    ])
+        assert.throws(() => layoutReport(t, { change }), reason);
+});
+
+test("layout report rejects stale throughput, RSS and diagnostic medians", (t) => {
+    for (const change of [
+        (_, after) => after.summary[0].medianBytesPerSecond++,
+        (before) => before.summary[1].medianPeakRss++,
+        (_, after) => after.summary[1].medianCounters.keyCacheHits++,
+        (before) => before.summary[1].medianCounters.forcedCollections++,
+    ])
+        assert.throws(
+            () => layoutReport(t, { paired: true, change }),
+            /Summary differs from samples/,
+        );
 });
