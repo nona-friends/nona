@@ -272,8 +272,12 @@ function auditAgentSources(source, moduleEntry) {
                 ? "host"
                 : aliases.get(String(name));
         if (parent === "host" && name === "agent") return "agent";
-        if (parent === "host" && name === "global" && hostGlobalRoot)
-            return "root";
+        if (parent === "host" && name === "global")
+            return hostGlobalRoot === true
+                ? "root"
+                : hostGlobalRoot === undefined
+                  ? "possibleRoot"
+                  : undefined;
         return undefined;
     };
     // Classic-script var bindings alias properties on the original global
@@ -287,8 +291,12 @@ function auditAgentSources(source, moduleEntry) {
             return String(node.property.value);
         return keyOf(node);
     };
-    const invalidate = (target) => {
-        const key = valueKey(target);
+    const writeKey = (target, kind) =>
+        kind === "root" && target.property?.kind === "Literal"
+            ? String(target.property.value)
+            : keyOf(target);
+    const invalidate = (target, kind) => {
+        const key = writeKey(target, kind);
         if (key !== undefined) {
             values.delete(key);
             aliases.delete(key);
@@ -296,51 +304,82 @@ function auditAgentSources(source, moduleEntry) {
         if (global(target, "globalThis")) rootReceiver = false;
         if (global(target, "$262")) directHost = false;
         if (target?.kind === "Member") {
-            const kind = receiver(target.object);
             const name =
                 target.property?.kind === "Literal"
                     ? target.property.value
                     : undefined;
-            if (
-                kind === "root" &&
-                (name === undefined || name === "globalThis")
-            )
+            const globalObject = kind === "root" || kind === "possibleRoot";
+            if (globalObject && (name === undefined || name === "globalThis"))
                 rootReceiver = false;
             if (kind === "host" && (name === undefined || name === "global"))
-                hostGlobalRoot = false;
-            if (kind === "root" && name === undefined) {
+                hostGlobalRoot = undefined;
+            if (globalObject && name === undefined) {
                 for (const key of values.keys())
                     if (typeof key === "string") values.delete(key);
                 for (const key of aliases.keys())
                     if (typeof key === "string") aliases.delete(key);
             }
+            if (kind === "possibleRoot" && name !== undefined) {
+                values.delete(String(name));
+                aliases.delete(String(name));
+            }
             if (
-                (kind === "root" && (name === undefined || name === "$262")) ||
+                (globalObject && (name === undefined || name === "$262")) ||
                 (kind === "host" && (name === undefined || name === "agent")) ||
                 kind === "agent"
             )
                 directHost = false;
         }
-        // Assignment patterns can write member references as well as names.
+    };
+    const captureTarget = (target) => {
+        if (target?.kind !== "Member") return undefined;
+        const kind = receiver(target.object);
+        forgetWrites(target.object);
+        if (target.computed) forgetWrites(target.property);
+        return kind;
+    };
+    const pattern = (target) =>
+        target?.kind === "ArrayPattern" || target?.kind === "ObjectPattern";
+    const forgetTarget = (target, initializer) => {
+        if (!pattern(target)) {
+            // A member reference is captured before evaluating its default.
+            const kind = captureTarget(target);
+            forgetWrites(initializer);
+            invalidate(target, kind);
+            return;
+        }
+        forgetWrites(initializer);
         if (target?.kind === "ArrayPattern") {
             for (const element of target.elements) {
                 if (!element) continue;
-                forgetWrites(element.init);
-                invalidate(element.id);
+                forgetTarget(element.id, element.init);
             }
-            if (target.rest) invalidate(target.rest);
-        } else if (target?.kind === "ObjectPattern") {
+        } else {
             for (const property of target.properties) {
                 if (property.computed) forgetWrites(property.key);
-                forgetWrites(property.value.init);
-                invalidate(property.value.id);
+                forgetTarget(property.value.id, property.value.init);
             }
-            if (target.rest) invalidate(target.rest);
         }
+        if (target.rest) forgetTarget(target.rest);
     };
-    const remember = (target, value, alias) => {
-        const key = valueKey(target);
-        invalidate(target);
+    const remember = (target, kind, value, alias, initializer) => {
+        if (pattern(target)) {
+            forgetTarget(target);
+            return;
+        }
+        const key = writeKey(target, kind);
+        invalidate(target, kind);
+        if (kind === "host" && member(target, "global")) {
+            if (alias === "root") hostGlobalRoot = true;
+            else if (
+                alias === "host" ||
+                alias === "agent" ||
+                initializer?.kind === "Literal" ||
+                initializer?.kind === "ObjectLiteral" ||
+                initializer?.kind === "ArrayLiteral"
+            )
+                hostGlobalRoot = false;
+        }
         if (key === undefined) return;
         if (value !== undefined) values.set(key, value);
         if (alias) aliases.set(key, alias);
@@ -366,13 +405,28 @@ function auditAgentSources(source, moduleEntry) {
     const forgetWrites = (node) => {
         if (!node || typeof node !== "object") return;
         forgetEscapes(node);
-        if (node.kind === "Assignment") invalidate(node.left);
-        if (node.kind === "Update") invalidate(node.argument);
-        if (node.kind === "Unary" && node.operator === "delete")
-            invalidate(node.argument);
-        if (node.kind === "Var")
-            for (const { id, init } of node.declarations)
-                if (init) invalidate(id);
+        if (node.kind === "Assignment") {
+            if (pattern(node.left)) {
+                forgetWrites(node.right);
+                forgetTarget(node.left);
+            } else forgetTarget(node.left, node.right);
+            return;
+        }
+        if (
+            node.kind === "Update" ||
+            (node.kind === "Unary" && node.operator === "delete")
+        ) {
+            forgetTarget(node.argument);
+            return;
+        }
+        if (node.kind === "Var") {
+            for (const { id, init } of node.declarations) {
+                if (!init) continue;
+                forgetWrites(init);
+                forgetTarget(id);
+            }
+            return;
+        }
         for (const [field, value] of Object.entries(node))
             if (field !== "span") forgetWrites(value);
     };
@@ -546,15 +600,16 @@ function auditAgentSources(source, moduleEntry) {
                 const value = valueOf(init, values);
                 const alias = receiver(init);
                 expression(init);
-                remember(id, value, alias);
+                remember(id, undefined, value, alias, init);
             }
         } else if (node?.kind === "ExpressionStatement") {
             const expr = node.expression;
             if (expr.kind === "Assignment" && expr.operator === "=") {
+                const kind = captureTarget(expr.left);
                 const value = valueOf(expr.right, values);
                 const alias = receiver(expr.right);
                 expression(expr.right);
-                remember(expr.left, value, alias);
+                remember(expr.left, kind, value, alias, expr.right);
             } else {
                 expression(expr);
             }

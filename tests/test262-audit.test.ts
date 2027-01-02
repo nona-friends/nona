@@ -879,9 +879,22 @@ test("AOT extraction observes qualified writes to classic script vars", async ()
         ),
         ["0;"],
     );
+    assert.deepEqual(
+        host.agentSources(
+            'var worker = "let = ;"; const saved = $262.global; ' +
+                '$262.global = {}; $262.global = saved; $262.global.worker = "0;"; ' +
+                start,
+            true,
+        ),
+        ["0;"],
+    );
     for (const statement of [
         '[globalThis.worker] = ["0;"];',
         '({value: $262.global.worker} = {value: "0;"});',
+        'let root = $262.global; [root.worker = (root = {})] = ["0;"];',
+        'let root = $262.global; ({value: root.worker = (root = {})} = {value: "0;"});',
+        '$262.global = unknown(); $262.global.worker = "0;";',
+        'let root = $262.global; root.worker = (root = {}) && "0;";',
     ])
         assert.throws(
             () =>
@@ -893,12 +906,16 @@ test("AOT extraction observes qualified writes to classic script vars", async ()
         );
 });
 
-test("AOT extraction resolves deeply nested ordinary receivers without replay", () => {
+test("AOT extraction resolves deeply nested receivers and defaults without replay", () => {
     const url = pathToFileURL(resolve("scripts/test262-host.mjs")).href;
-    const source =
-        "const ordinary = value" +
-        ".agent".repeat(34) +
-        '; $262.agent.start("0;");';
+    let defaults = "0";
+    for (let i = 0; i < 30; i++) defaults = `[target = ${defaults}] = []`;
+    const source = `
+        const ordinary = value${".agent".repeat(34)};
+        let target;
+        if (condition) { ${defaults}; }
+        $262.agent.start("0;");
+    `;
     const child = spawnSync(
         process.execPath,
         [
