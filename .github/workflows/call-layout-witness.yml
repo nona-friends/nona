@@ -1,0 +1,49 @@
+name: Call layout witness
+on:
+    push:
+        branches: [nona/diagnostic-815-call-layout]
+permissions:
+    contents: read
+jobs:
+    witness:
+        if: github.repository == 'nona-friends/nona'
+        runs-on: ubuntu-24.04
+        timeout-minutes: 25
+        steps:
+            - uses: actions/checkout@v4
+              with:
+                  fetch-depth: 2
+                  persist-credentials: false
+            - uses: actions/checkout@v4
+              with:
+                  ref: 05872ef80771172f4718b19b01c900ec89f21d6f
+                  path: work/layout-baseline
+                  persist-credentials: false
+            - uses: actions/checkout@v4
+              with:
+                  ref: 8089ba82228495df3a5e9648ad1f399076d2a557
+                  path: work/layout-previous
+                  persist-credentials: false
+            - uses: actions/setup-node@v4
+              with:
+                  node-version: "26.9.0"
+            - name: Build the three compilers from pinned sources
+              run: |
+                  npm ci
+                  npm run build
+                  npm ci --prefix work/layout-baseline
+                  npm run build --prefix work/layout-baseline
+                  npm ci --prefix work/layout-previous
+                  npm run build --prefix work/layout-previous
+            - name: Run native variants in counterbalanced order on the same runner
+              run: node bench/calls/layout-witness.mjs
+            - uses: actions/upload-artifact@v4
+              if: always()
+              with:
+                  name: call-layout-witness-${{ github.sha }}-${{ github.run_attempt }}
+                  if-no-files-found: error
+                  retention-days: 90
+                  path: |
+                      work/call-layout/builds.json
+                      work/call-layout/summary.json
+                      work/call-layout/samples.jsonl
