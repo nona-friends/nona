@@ -1,4 +1,7 @@
-import { appendReadCache } from "./read-cache-report.js";
+import {
+    appendPropertyCache,
+    type PropertyCacheSite,
+} from "./read-cache-report.js";
 import type { ReadCacheOptions } from "../../runtime/read-cache-layout.js";
 import { createAssembler } from "../machine/context.js";
 import {
@@ -208,6 +211,8 @@ export function emitFunction(context: EmitContext, fn: FunctionIR): void {
         globalProperties,
         realmCodeTables,
     } = context;
+    const cacheFor = (block: number, index: number, op: PropertyCacheSite) =>
+        appendPropertyCache(context, fn, block, index, op);
     // Object literal sites with known keys (#194), by the slot of the object
     // they create (defined only by its newObject): {shape, count, capacity,
     // keys...} (LiteralSiteLayout).
@@ -1931,13 +1936,7 @@ export function emitFunction(context: EmitContext, fn: FunctionIR): void {
                 case "superGet":
                     // `super.name` with a literal name: a per-site inline cache like `object.name`.
                     if (op.keyName !== undefined && cacheableName(op.keyName)) {
-                        const cache = appendReadCache(
-                            context,
-                            fn,
-                            block.id,
-                            index,
-                            op,
-                        );
+                        const cache = cacheFor(block.id, index, op);
                         a.lea("rax", value(op.receiver));
                         a.store(stack(32), "rax");
                         pointer("rcx", op.dest);
@@ -2437,13 +2436,7 @@ export function emitFunction(context: EmitContext, fn: FunctionIR): void {
                         cacheableName(op.keyName)
                     ) {
                         // The callee of a method call gets a record with method entries.
-                        const cache = appendReadCache(
-                            context,
-                            fn,
-                            block.id,
-                            index,
-                            op,
-                        );
+                        const cache = cacheFor(block.id, index, op);
                         a.lea("r9", { rip: cache });
                         // Source-site identity in the optional ELF symbol map;
                         // a label emits no bytes and needs no runtime counter.
@@ -2471,13 +2464,7 @@ export function emitFunction(context: EmitContext, fn: FunctionIR): void {
                         break;
                     }
                     if (op.operation === "get" && op.keyName === "length") {
-                        const cache = appendReadCache(
-                            context,
-                            fn,
-                            block.id,
-                            index,
-                            op,
-                        );
+                        const cache = cacheFor(block.id, index, op);
                         a.lea("r9", { rip: cache });
                         a.call("rt.getLengthCached");
                         break;
@@ -2559,7 +2546,11 @@ export function emitFunction(context: EmitContext, fn: FunctionIR): void {
                     pointer("rcx", op.object);
                     pointer("rdx", op.key);
                     pointer("r8", op.source);
-                    a.call("rt.defineField");
+                    if (op.keyName !== undefined) {
+                        const cache = cacheFor(block.id, index, op);
+                        a.lea("r9", { rip: cache });
+                        a.call("rt.defineFieldCached");
+                    } else a.call("rt.defineField");
                     break;
                 case "defineDataProperty":
                     pointer("rcx", op.object);

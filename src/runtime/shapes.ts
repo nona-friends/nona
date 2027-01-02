@@ -654,9 +654,10 @@ export function emitShapes(b: RuntimeBuilder): void {
         a.label(done);
     });
 
-    // RCX rooted object header, RDX known child of its current shape, R8
-    // rooted source Value*. Initialize the slot before publishing the child.
-    // Both ordinary additions and validated JSON prefixes use this path.
+    // RCX object header, RDX validated child of its current shape, R8 source
+    // Value*. Callers root the object and source across slot growth and
+    // invalidate prototype caches as needed. Initialize the slot before
+    // publishing the child shape, then return RAX 1.
     b.fn("rt.shapeApplyTransition", 88, (a) => {
         const inline = a.unique("inline"),
             store = a.unique("store"),

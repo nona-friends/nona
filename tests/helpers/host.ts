@@ -10,6 +10,7 @@ import { linkHost } from "./program.js";
 import { requireHostTarget, getTarget } from "../../src/target.js";
 import { linkLinux } from "../../src/backend/linux/index.js";
 import type { RuntimeLink } from "../../src/link.js";
+import type { ReadCacheOptions } from "../../src/runtime/read-cache-layout.js";
 import {
     executionEvidence,
     executionFailure,
@@ -36,6 +37,7 @@ export function runOnHost(
         gcStress?: boolean;
         realms?: number;
         link?: RuntimeLink;
+        propertyCache?: ReadCacheOptions;
         timeoutMs?: number;
     } = {
         gcStress: true,
@@ -61,6 +63,9 @@ export function runOnHost(
         gcStress: options.gcStress,
         ...(options.realms ? { realms: options.realms } : {}),
         ...(options.link ? { link: options.link } : {}),
+        ...(options.propertyCache
+            ? { propertyCache: options.propertyCache }
+            : {}),
     });
     timings.generateMs = performance.now() - started;
     started = performance.now();

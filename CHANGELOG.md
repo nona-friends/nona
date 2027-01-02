@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Cache shape transitions for eligible public instance fields while preserving
+  own-property definition semantics and initializer order. Only programs
+  with eligible fields include the cache helper
+  ([#746](https://github.com/nona-friends/nona/issues/746)).
+
 - Reuse validated object shapes for repeated key sequences in `JSON.parse`.
   Add opt-in key-cache and prediction diagnostics and a cold-process benchmark
   for repeated object layouts. Reject failed measurements and verify the

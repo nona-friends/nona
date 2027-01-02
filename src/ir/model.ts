@@ -39,7 +39,14 @@ export type Operation =
           attributes: number;
       }
     /** CreateDataPropertyOrThrow (class fields): key is a property key. */
-    | { kind: "defineField"; object: number; key: number; source: number }
+    | {
+          kind: "defineField";
+          object: number;
+          key: number;
+          source: number;
+          /** Only a cacheable, noncomputed public instance name. */
+          keyName?: string;
+      }
     /** A private field or method of object (name: the private name, a WeakMap); TypeError without it. */
     | { kind: "privateGet"; dest: number; object: number; name: number }
     /** Writes a private field of object; TypeError without it. */

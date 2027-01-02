@@ -108,7 +108,7 @@ census. Its previous allocations remain in the cumulative counters.
 
 The generic and cached constructor paths both enter `rt.newShapedObject`.
 Diagnostic builds record allocation traffic there and at list creation in
-`rt.shapeAddProperty`. Only installing a successor in `rt.shapeGrowRoot`
+`rt.shapeApplyTransition`. Only installing a successor in `rt.shapeGrowRoot`
 counts as a promotion. The mode 6 histogram and counters have a
 [separate layout](../src/runtime/constructor-diagnostics.ts) from the JSON
 snapshots. [Accounting tests](../tests/constructor-capacity.test.ts) cover
