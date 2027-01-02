@@ -35,7 +35,7 @@ jobs:
                   npm run build --prefix work/layout-baseline
                   npm ci --prefix work/layout-previous
                   npm run build --prefix work/layout-previous
-            - name: Run native variants in counterbalanced order on the same runner
+            - name: Compare counterbalanced and original paired order on the same runner
               run: node bench/calls/layout-witness.mjs
             - uses: actions/upload-artifact@v4
               if: always()
@@ -47,3 +47,5 @@ jobs:
                       work/call-layout/builds.json
                       work/call-layout/summary.json
                       work/call-layout/samples.jsonl
+                      work/call-layout/paired-summary.json
+                      work/call-layout/paired-samples.jsonl

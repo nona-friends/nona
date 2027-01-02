@@ -11,6 +11,7 @@ import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { lastJson, summarize } from "../lib/stats.mjs";
 import { machine, measure } from "../lib/measure.mjs";
+import { replayPair } from "./layout-replay.mjs";
 
 const compileOnly = process.argv[2] === "--compile-only";
 const out = resolve(
@@ -34,12 +35,29 @@ const stat = (bytes) => createHash("sha256").update(bytes).digest("hex");
 const git = (cwd, ...args) =>
     execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
 
-assert.equal(git(".", "diff", "--name-only", current, "--", "src", input), "");
+assert.equal(
+    git(
+        ".",
+        "diff",
+        "--name-only",
+        current,
+        "--",
+        "src",
+        input,
+        "bench/calls/measurement-plan.mjs",
+        "bench/lib/measure.mjs",
+    ),
+    "",
+);
 if (!compileOnly) {
     assert.equal(process.platform, "linux");
     assert.equal(process.arch, "x64");
     assert.equal(process.env.GITHUB_ACTIONS, "true");
-    assert.equal(git(".", "rev-parse", "HEAD^"), current);
+    assert.equal(
+        git(".", "rev-parse", "HEAD^"),
+        "2b0659fca7c25a78a23dbdfbefceb17be3aca2e8",
+    );
+    assert.equal(git(".", "rev-parse", "HEAD^^"), current);
 }
 
 const references = [
@@ -235,4 +253,45 @@ if (!compileOnly) {
             result.calls10M.median,
             result.ratioToStock.median,
         );
+
+    const replaySamples = resolve(out, "paired-samples.jsonl");
+    writeFileSync(replaySamples, "", { flag: "wx" });
+    const inputs = new Map(
+        [...references, ...variants].map(({ name, directory }) => [
+            name,
+            resolve(directory, input),
+        ]),
+    );
+    const baseline = builds.find(({ name }) => name === "baseline");
+    const replays = ["candidate-0", "previous", "candidate-16"].map((name) => {
+        const candidate = builds.find((build) => build.name === name);
+        return replayPair(baseline, candidate, {
+            check: oracle.check,
+            run(build, runtime) {
+                return runtime === "node"
+                    ? measure(process.execPath, [inputs.get(build.name)], {
+                          env,
+                          timeout: 60_000,
+                      })
+                    : measure(build.binary, [], { env, timeout: 60_000 });
+            },
+            record(sample) {
+                appendFileSync(replaySamples, JSON.stringify(sample) + "\n");
+            },
+        });
+    });
+    writeFileSync(
+        resolve(out, "paired-summary.json"),
+        JSON.stringify(
+            {
+                machine: machine(),
+                scale,
+                run: process.env.GITHUB_RUN_ID,
+                attempt: process.env.GITHUB_RUN_ATTEMPT,
+                replays,
+            },
+            null,
+            2,
+        ) + "\n",
+    );
 }
