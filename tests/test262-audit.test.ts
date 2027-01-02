@@ -851,6 +851,28 @@ test("AOT extraction preserves direct and qualified host binding boundaries", as
     assert.deepEqual(host.agentSources(source, true, entry), ["host"]);
 });
 
+test("AOT extraction observes qualified writes to classic script vars", async () => {
+    const host = await import(
+        pathToFileURL(resolve("scripts/test262-host.mjs")).href
+    );
+    const start = "$262.agent.start(worker);";
+    for (const target of ["globalThis", "this", "root"]) {
+        const source = `
+            var worker;
+            const root = globalThis;
+            worker = "let = ;";
+            ${target}.worker = "0;";
+            ${start}
+        `;
+        assert.deepEqual(host.agentSources(source, true), ["0;"]);
+    }
+    const lexical = `let worker = "0;"; globalThis.worker = "let = ;"; ${start}`;
+    assert.deepEqual(host.agentSources(lexical, true), ["0;"]);
+    const entry = { fileName: "case.js", moduleHost: host.moduleHost };
+    const module = `var worker = "0;"; globalThis.worker = "let = ;"; ${start}`;
+    assert.deepEqual(host.agentSources(module, true, entry), ["0;"]);
+});
+
 test("AOT extraction allocates one native slot for each statically bounded start", async () => {
     const host = await import(
         pathToFileURL(resolve("scripts/test262-host.mjs")).href
@@ -1030,6 +1052,17 @@ test("unavailable agent methods cannot satisfy a runtime negative", () => {
         {
             text: 'if (false) $262.agent.start("let = ;");',
             outcome: "pass",
+        },
+        {
+            text: `
+                $262.agent.start("$262.agent.leaving();");
+                const again = $262.agent.start;
+                console.log = () => {};
+                again("$262.agent.leaving();");
+            `,
+            negative: { phase: "runtime", type: "EvalError" },
+            outcome: "skip",
+            limitation: "agent.start",
         },
     ]);
 });

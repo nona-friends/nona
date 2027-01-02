@@ -230,17 +230,18 @@ function auditAgentSources(source, moduleEntry) {
         node?.kind === "Member" &&
         node.property?.kind === "Literal" &&
         node.property.value === name;
-    const keyOf = (node) =>
+    const bindingOf = (node) =>
         node?.kind === "Identifier" && !bound.withChains.has(node)
             ? bound.bindings.get(node)
             : undefined;
-    const global = (node, name) => {
-        const key = keyOf(node);
-        return (
-            node?.name === name &&
-            (key?.kind === "globalProperty" ||
-                (key?.kind === "global" && !key.lexical && !key.module))
-        );
+    const globalProperty = (binding) =>
+        binding?.kind === "globalProperty" ||
+        (binding?.kind === "global" && !binding.lexical && !binding.module);
+    const global = (node, name) =>
+        node?.name === name && globalProperty(bindingOf(node));
+    const keyOf = (node) => {
+        const binding = bindingOf(node);
+        return globalProperty(binding) ? node.name : binding;
     };
 
     let directHost = true;
@@ -267,11 +268,22 @@ function auditAgentSources(source, moduleEntry) {
             return "host";
         if (member(node, "agent") && receiver(node.object) === "host")
             return "agent";
-        return aliases.get(keyOf(node));
+        return aliases.get(valueKey(node));
+    };
+    // Classic-script var bindings alias properties on the original global
+    // object. Lexical and module bindings keep their own identities.
+    const valueKey = (node) => {
+        if (
+            node?.kind === "Member" &&
+            node.property?.kind === "Literal" &&
+            receiver(node.object) === "root"
+        )
+            return String(node.property.value);
+        return keyOf(node);
     };
     const invalidate = (target) => {
-        const key = keyOf(target);
-        if (key) {
+        const key = valueKey(target);
+        if (key !== undefined) {
             values.delete(key);
             aliases.delete(key);
         }
@@ -288,6 +300,12 @@ function auditAgentSources(source, moduleEntry) {
                 (name === undefined || name === "globalThis")
             )
                 rootReceiver = false;
+            if (kind === "root" && name === undefined) {
+                for (const key of values.keys())
+                    if (typeof key === "string") values.delete(key);
+                for (const key of aliases.keys())
+                    if (typeof key === "string") aliases.delete(key);
+            }
             if (
                 (kind === "root" && (name === undefined || name === "$262")) ||
                 (kind === "host" && (name === undefined || name === "agent")) ||
@@ -299,9 +317,9 @@ function auditAgentSources(source, moduleEntry) {
             for (const id of boundNames(target)) invalidate(id);
     };
     const remember = (target, value, alias) => {
+        const key = valueKey(target);
         invalidate(target);
-        const key = keyOf(target);
-        if (!key) return;
+        if (key === undefined) return;
         if (value !== undefined) values.set(key, value);
         if (alias) aliases.set(key, alias);
     };
@@ -361,7 +379,7 @@ function auditAgentSources(source, moduleEntry) {
                     Object.hasOwn(timeouts, node.property?.value)
                 )
                     return timeouts[node.property.value];
-                return undefined;
+                return environment.get(valueKey(node));
             case "Template": {
                 let text = node.quasis[0];
                 if (typeof text !== "string" || text.length > sourceLimit)
@@ -538,16 +556,16 @@ export function agentHarness(sources, unavailable) {
         return `this.$262.agent={start:${unavailable("agent.start")},broadcast:${unavailable("agent.broadcast")},getReport:${unavailable("agent.getReport")},sleep:${unavailable("agent.sleep")},monotonicNow:function(){return Date.now()}};\n`;
     }
     const missing = unavailable
-        ? `return (${unavailable("agent.start")})()`
-        : 'throw new Error("agent source was not compiled")';
+        ? unavailable("agent.start")
+        : 'function(){throw new Error("agent source was not compiled")}';
     return (
-        "var __nonaAgentSources=" +
+        "(function(root,sources,missing){root.$262.agent={start:function(source){var index=-1;for(var k=0;k<sources.length;k++)" +
+        "if(sources[k]===source){index=k;sources[k]=null;break}" +
+        "if(index<0)return missing();__nonaAgentStart(index)},broadcast:function(sab,id){__nonaAgentBroadcast(sab,id)}," +
+        "getReport:function(){return __nonaAgentGetReport()},sleep:function(ms){__nonaAgentSleep(ms)},monotonicNow:function(){return Date.now()}}})(this," +
         JSON.stringify(sources) +
-        ";this.$262.agent={start:function(source){var index=-1;for(var k=0;k<__nonaAgentSources.length;k++)" +
-        "if(__nonaAgentSources[k]===source){index=k;__nonaAgentSources[k]=null;break}" +
-        "if(index<0)" +
+        "," +
         missing +
-        ";__nonaAgentStart(index)},broadcast:function(sab,id){__nonaAgentBroadcast(sab,id)}," +
-        "getReport:function(){return __nonaAgentGetReport()},sleep:function(ms){__nonaAgentSleep(ms)},monotonicNow:function(){return Date.now()}};\n"
+        ");\n"
     );
 }
