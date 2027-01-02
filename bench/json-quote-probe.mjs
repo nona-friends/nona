@@ -188,7 +188,7 @@ function diagnostic(bytes, length) {
         a.label(done);
     };
 }
-export function createProbe(out, scanners) {
+export function createProbe(out, scanners, utf8Thresholds = []) {
     const avx2 = hasAvx2(out);
     const options = new Map();
     const previous = process.env.NONA_JSON_SCANNER;
@@ -204,6 +204,14 @@ export function createProbe(out, scanners) {
     }
     if (avx2 && options.has("simd"))
         options.set("avx2", { swar: true, simdMinUnits: 16, vector: wide });
+    const auto = options.get("auto");
+    if (utf8Thresholds.length) assert.ok(auto);
+    const byteOptions = new Map(
+        utf8Thresholds.map((threshold) => [
+            "auto-" + threshold,
+            { ...auto, simdMinUnits: threshold },
+        ]),
+    );
     function run(input, iterations, trials, instrument, setup = false) {
         const b = builder([
             "GetStdHandle",
@@ -221,10 +229,11 @@ export function createProbe(out, scanners) {
             for (const key of counters) b.data(key, Buffer.alloc(8), ".data");
         const tasks = [];
         for (const bytes of [false, true]) {
-            const variants = setup ? ["empty", "setup"] : [...options.keys()];
+            const selected = bytes && byteOptions.size ? byteOptions : options;
+            const variants = setup ? ["empty", "setup"] : [...selected.keys()];
             for (const scanner of variants) {
                 const name = (bytes ? "bytes" : "units") + scanner;
-                const config = options.get(scanner);
+                const config = selected.get(scanner);
                 const data = Buffer.from(expected, bytes ? "utf8" : "utf16le");
                 const output = name + ".out";
                 b.data(output, Buffer.alloc(data.length + 8, 0xff), ".data");

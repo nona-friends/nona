@@ -1,0 +1,48 @@
+name: ARM64 JSON UTF-8 threshold witness
+on:
+    push:
+        branches: [nona/diagnostic-796-arm-utf8-quote]
+permissions:
+    contents: read
+jobs:
+    paired:
+        if: github.repository == 'nona-friends/nona'
+        runs-on: ubuntu-24.04-arm
+        timeout-minutes: 20
+        env:
+            QUOTE_WITNESS_SOURCE: 0dc4caceb3d204166bd161898deddb3a13f0bb2d
+            NONA_TEST_CONCURRENCY: "1"
+        steps:
+            - uses: actions/checkout@v4
+              with:
+                  fetch-depth: 2
+                  persist-credentials: false
+            - uses: actions/setup-node@v4
+              with:
+                  node-version: "26.9.0"
+            - name: Confirm the pinned ARM64 source
+              run: |
+                  test "$RUNNER_ENVIRONMENT" = github-hosted
+                  test "$(uname -m)" = aarch64
+                  test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+                  test "$(git rev-parse HEAD^)" = "$QUOTE_WITNESS_SOURCE"
+                  test "$(git diff --name-only "$QUOTE_WITNESS_SOURCE" HEAD)" = "$(printf '%s\n' .github/workflows/json-arm-utf8-threshold-witness.yml bench/json-quote-probe.mjs bench/json-quote-threshold-witness.mjs)"
+                  test -z "$(git status --porcelain)"
+            - run: npm ci
+            - run: npm run build
+            - name: Rotate UTF-8 writer thresholds on the same ARM64 host
+              run: |
+                  mkdir -p work
+                  node bench/json-quote-threshold-witness.mjs work/json-arm-utf8-threshold
+                  lscpu > work/json-arm-utf8-threshold/host.txt
+            - uses: actions/upload-artifact@v4
+              if: always()
+              with:
+                  name: json-arm-utf8-threshold-${{ github.sha }}-${{ github.run_attempt }}
+                  if-no-files-found: error
+                  retention-days: 90
+                  path: |
+                      work/json-arm-utf8-threshold/host.txt
+                      work/json-arm-utf8-threshold/metadata.json
+                      work/json-arm-utf8-threshold/observations.jsonl
+                      work/json-arm-utf8-threshold/summary.json
