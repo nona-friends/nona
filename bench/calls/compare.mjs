@@ -4,7 +4,50 @@ import { readFileSync, mkdirSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { cases } from "./matrix.mjs";
-import { fmtSpread, mdTable } from "../lib/stats.mjs";
+import { measurementPlan } from "./measurement-plan.mjs";
+import { fmtSpread, mdTable, summarize } from "../lib/stats.mjs";
+
+const regressionPercent = 10;
+
+function retainedSamples(id, before, after, plan) {
+    const revisions = [before, after];
+    const measurements = new Map();
+    assert.ok(
+        revisions.every((samples) => samples?.length === plan.length / 2),
+        `${id}: missing or extra samples`,
+    );
+    for (const { revision, sample } of plan) {
+        const actual = revisions[revision][sample.pair];
+        assert.ok(
+            actual.rc === 0 &&
+                !actual.timedOut &&
+                Object.entries(sample).every(
+                    ([key, value]) => actual[key] === value,
+                ),
+            `${id}: invalid sample pair ${sample.pair}`,
+        );
+        if (sample.warmup) continue;
+        const key =
+            sample.kind === "compile"
+                ? `compile/${sample.cache}`
+                : sample.runtime;
+        if (!measurements.has(key)) measurements.set(key, [[], []]);
+        measurements.get(key)[revision].push(actual);
+    }
+    return measurements;
+}
+
+function checkTimingSummary(values, summary, metric) {
+    assert.ok(
+        values.every((value) => Number.isFinite(value) && value >= 0),
+        `invalid sample for ${metric}`,
+    );
+    assert.deepEqual(
+        summarize(values),
+        summary,
+        `sample summary differs for ${metric}`,
+    );
+}
 
 export function compareReceipts(before, after) {
     const a = before.environment,
@@ -43,19 +86,31 @@ export function compareReceipts(before, after) {
         ids,
         "missing candidate workloads",
     );
+    const beforeSamples = Map.groupBy(before.samples, (sample) => sample.case);
+    const afterSamples = Map.groupBy(after.samples, (sample) => sample.case);
+    for (const groups of [beforeSamples, afterSamples])
+        assert.deepEqual(
+            [...groups.keys()].sort(),
+            ids,
+            "missing or extra sample workloads",
+        );
+    const { runs, builds } = a.protocol;
+    const plan = [...measurementPlan({ runs, builds, paired: true })];
     const rows = [],
         sizes = [],
         regressions = [];
-    const stats = (s, n) => {
-        assert.equal(s.n, n, "missing retained samples");
-        for (const k of ["median", "q1", "q3", "min", "max"])
-            assert.ok(Number.isFinite(s[k]) && s[k] >= 0, `invalid ${k}`);
-        assert.ok(
-            s.min <= s.q1 &&
-                s.q1 <= s.median &&
-                s.median <= s.q3 &&
-                s.q3 <= s.max,
-        );
+    const record = (row, [baseline, candidate]) => {
+        checkTimingSummary(baseline, row.before, `${row.id}/${row.metric}`);
+        checkTimingSummary(candidate, row.after, `${row.id}/${row.metric}`);
+        rows.push(row);
+        if (row.after.q1 > row.before.q3 && row.percent > regressionPercent) {
+            // Pair counts are diagnostic for every metric, including controls.
+            const slowerPairs = candidate.filter(
+                (value, index) =>
+                    value > baseline[index] * (1 + regressionPercent / 100),
+            ).length;
+            regressions.push({ ...row, slowerPairs, pairs: baseline.length });
+        }
     };
     for (const left of before.summary.cases) {
         const right = after.summary.cases.find((c) => c.id === left.id);
@@ -68,6 +123,12 @@ export function compareReceipts(before, after) {
             left.check,
             right.check,
             `${left.id}: different checksums`,
+        );
+        const samples = retainedSamples(
+            left.id,
+            beforeSamples.get(left.id),
+            afterSamples.get(left.id),
+            plan,
         );
         const phases =
             left.id === "14_calls"
@@ -90,8 +151,6 @@ export function compareReceipts(before, after) {
             for (const metric of Object.keys(left.summary[runtime])) {
                 const x = left.summary[runtime][metric],
                     y = right.summary[runtime][metric];
-                stats(x, a.protocol.runs);
-                stats(y, a.protocol.runs);
                 const row = {
                     id: left.id,
                     metric: `${runtime}/${metric}`,
@@ -104,15 +163,23 @@ export function compareReceipts(before, after) {
                     after: y,
                     percent: x.median ? 100 * (y.median / x.median - 1) : null,
                 };
-                rows.push(row);
-                if (y.q1 > x.q3 && row.percent > 10) regressions.push(row);
+                record(
+                    row,
+                    samples
+                        .get(runtime)
+                        .map((series) =>
+                            series.map((sample) =>
+                                metric === "wallMs"
+                                    ? sample.wall * 1000
+                                    : sample.metrics[metric],
+                            ),
+                        ),
+                );
             }
         }
         for (const mode of ["disabled", "warm"]) {
             const x = left.compileMs[mode],
                 y = right.compileMs[mode];
-            stats(x, a.protocol.builds);
-            stats(y, a.protocol.builds);
             const row = {
                 id: left.id,
                 metric: `compile/${mode}`,
@@ -120,8 +187,14 @@ export function compareReceipts(before, after) {
                 after: y,
                 percent: x.median ? 100 * (y.median / x.median - 1) : null,
             };
-            rows.push(row);
-            if (y.q1 > x.q3 && row.percent > 10) regressions.push(row);
+            record(
+                row,
+                samples
+                    .get(row.metric)
+                    .map((series) =>
+                        series.map((sample) => sample.wall * 1000),
+                    ),
+            );
         }
         assert.equal(
             left.executable.text.definition,
@@ -177,13 +250,16 @@ if (
         beforeDir && afterDir && out,
         "usage: compare.mjs BEFORE AFTER OUT",
     );
-    const read = (dir) =>
-        Object.fromEntries(
-            ["environment", "summary"].map((name) => [
-                name,
-                JSON.parse(readFileSync(resolve(dir, `${name}.json`), "utf8")),
-            ]),
-        );
+    const read = (dir) => ({
+        environment: JSON.parse(
+            readFileSync(resolve(dir, "environment.json"), "utf8"),
+        ),
+        summary: JSON.parse(readFileSync(resolve(dir, "summary.json"), "utf8")),
+        samples: readFileSync(resolve(dir, "samples.jsonl"), "utf8")
+            .trim()
+            .split("\n")
+            .map((line) => JSON.parse(line)),
+    });
     const report = compareReceipts(read(beforeDir), read(afterDir));
     mkdirSync(out, { recursive: true });
     writeFileSync(
@@ -218,7 +294,7 @@ if (
                     `${r.before.text.bytes} / ${r.after.text.bytes}`,
                 ]),
             ),
-            `Regressions exceeding 10% with separated IQRs: ${report.regressions.map((r) => `${r.id}/${r.metric}`).join(", ") || "none"}. Investigate these before accepting #716.`,
+            `Regressions exceeding 10% with separated IQRs: ${report.regressions.map((r) => `${r.id}/${r.metric} (${r.slowerPairs}/${r.pairs} pairs over 10%)`).join(", ") || "none"}.`,
             `Flagged Nona timings with identical executable SHA-256: ${
                 report.regressions
                     .filter((r) => r.identicalImage)
@@ -228,5 +304,18 @@ if (
             "The sequential pair shares a hosted runner; OS caches, thermal state and frequency remain uncontrolled. Raw receipts include every sample, environment, source hash and command. QEMU traces are separate diagnostics, never timings.",
         ].join("\n\n") + "\n";
     writeFileSync(resolve(out, "comparison.md"), markdown);
-    if (!report.demonstrated || report.regressions.length) process.exitCode = 1;
+    if (!report.demonstrated || report.regressions.length) {
+        const missing = report.improvements.filter(
+            (r) => !r.improved || !r.separatedIQR,
+        );
+        for (const { id, metric } of missing)
+            console.error(
+                `${id}/nona/${metric}: required improvement was not demonstrated`,
+            );
+        for (const { id, metric, slowerPairs, pairs } of report.regressions)
+            console.error(
+                `${id}/${metric}: median regression over 10% with separated IQRs (${slowerPairs}/${pairs} pairs over 10%)`,
+            );
+        process.exitCode = 1;
+    }
 }

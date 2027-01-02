@@ -1,5 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { compileToIR } from "../src/compiler.js";
 import { runModulesOnHost } from "./helpers/host.js";
 
 // x.end(JSON.stringify(...)) is lowered to the UTF-8 byte path of node:http
@@ -18,6 +19,20 @@ function expectNode(source: string, gcStress: boolean): void {
     assert.ok(oracle.length > 0);
     assert.equal(native.stdout, oracle);
 }
+
+test("endJsonCall keeps the UTF-8 path independent of literal templates", () => {
+    const ir = compileToIR("res.end(JSON.stringify({x:1}))");
+    const ops = ir.functions.flatMap((fn) =>
+        fn.blocks.flatMap((b) => b.operations),
+    );
+    assert.equal(ir.jsonSpecialization, undefined);
+    assert.ok(ops.some((op) => op.kind === "newObject" && op.literal));
+    assert.ok(
+        ops.some(
+            (op) => op.kind === "call" && op.target === "rt.prelude.endJson",
+        ),
+    );
+});
 
 test("node:http: res.end(JSON.stringify(x)) sends the UTF-8 bytes and their Content-Length", () =>
     expectNode(
@@ -85,7 +100,13 @@ const server = http.createServer((req, res) => {
   if (name === 'end') {
     const end = res.end;
     res.end = function (chunk) { console.log('server: own end', typeof chunk, chunk); return end.call(this, chunk + '!'); };
-    res.end(JSON.stringify({ é: 1 }));
+    function init() {
+      console.log('server: init');
+      res.end = () => { throw Error('second end lookup'); };
+      JSON.stringify = () => { throw Error('second stringify lookup'); };
+      return 1;
+    }
+    try { res.end(JSON.stringify({ é: init() })); } finally { JSON.stringify = original; res.end = end; }
   } else if (name === 'stringify') {
     JSON.stringify = function (v, r, s) { console.log('server: own stringify', arguments.length, typeof r, s); return original(v) + '?'; };
     try { res.end(JSON.stringify({ é: 2 }, null, 0)); } finally { JSON.stringify = original; }
@@ -132,6 +153,17 @@ const sink = { end(chunk) { log.push('end ' + typeof chunk + ' ' + chunk); retur
 const receiver = new Proxy(sink, { get(target, key, r) { log.push('get ' + String(key)); return Reflect.get(target, key, r); } });
 console.log(tracked('receiver', receiver).end(JSON.stringify(tracked('value', { a: 'é' }), tracked('replacer', null), tracked('space', 1))));
 console.log(log.join(' | '));
+log.length = 0;
+const original = JSON.stringify;
+function change() {
+  JSON.stringify = () => 'late';
+  sink.end = () => 'late end';
+  return tracked('init', 'é');
+}
+const savedEnd = sink.end;
+console.log(receiver.end(JSON.stringify({ a: change(), b: tracked('second', 2) })), log.join(' | '));
+JSON.stringify = original;
+sink.end = savedEnd;
 log.length = 0;
 console.log(receiver.end(JSON.stringify(undefined)), receiver.end(JSON.stringify(1n === 1n ? [1, 'x'] : 0)));
 try { receiver.end(JSON.stringify({ n: 1n })); } catch (e) { console.log(e.name); }

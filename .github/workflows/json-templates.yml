@@ -1,0 +1,77 @@
+name: JSON literal specialization
+on:
+    workflow_dispatch:
+    pull_request:
+        types: [opened, synchronize, reopened]
+        paths-ignore: ["**/*.md"]
+permissions:
+    contents: read
+    issues: read
+    pull-requests: read
+concurrency:
+    group: json-templates-${{ github.event.pull_request.number || github.ref }}
+    cancel-in-progress: true
+env:
+    BASE: 4fdcedcce9a754920ad0d3e57cdf78fd38fe359e
+    HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+jobs:
+    compare:
+        if: github.event_name == 'workflow_dispatch' || contains(github.head_ref, 'issue-737')
+        runs-on: ubuntu-24.04
+        timeout-minutes: 90
+        steps:
+            - uses: actions/github-script@v7
+              if: github.event_name == 'pull_request'
+              with:
+                  script: |
+                      const pr = context.payload.pull_request;
+                      const {data: issue} = await github.rest.issues.get({...context.repo, issue_number: 737});
+                      const types = item => item.labels.map(l => l.name).filter(n => ['bug','enhancement','documentation'].includes(n));
+                      const labels = pr.labels.map(l => l.name);
+                      core.info(JSON.stringify({head:pr.head.sha, labels, milestone:pr.milestone?.title, issueMilestone:issue.milestone?.title}));
+                      if (types(issue).length !== 1 || types(pr).length !== 1 || types(pr)[0] !== types(issue)[0] ||
+                          !pr.milestone || pr.milestone.number !== issue.milestone?.number)
+                          core.setFailed('Match the type and milestone of #737');
+                      for (const label of ['full-ci','gc-stress','complex'])
+                          if (!labels.includes(label)) core.setFailed('Missing at trigger time: ' + label + '. Apply before pushing again.');
+            - uses: actions/checkout@v4
+              with:
+                  ref: ${{ env.HEAD_SHA }}
+                  persist-credentials: false
+            - uses: actions/setup-node@v4
+              with:
+                  node-version: "26.9.0"
+            - run: |
+                  test "${{ runner.environment }}" = github-hosted
+                  test "$(git rev-parse HEAD)" = "$HEAD_SHA"
+                  mkdir -p work/evidence
+                  npm ci
+                  npm run build
+                  node --test --test-concurrency=1 bench/json-templates.test.mjs dist/tests/json-templates.test.js dist/tests/http-json-bytes.test.js
+              env:
+                  NONA_GC_STRESS_SCOPE: all
+            - uses: actions/checkout@v4
+              with:
+                  ref: ${{ env.BASE }}
+                  path: work/base
+                  persist-credentials: false
+            - name: Run the same driver with the pre-specialization compiler
+              run: |
+                  cp bench/json-templates.mjs work/base/bench/
+                  cd work/base
+                  npm ci
+                  npm run build
+                  node bench/json-templates.mjs before ../evidence/before "$BASE"
+            - name: Compare three modes on the pinned head
+              run: |
+                  node bench/json-templates.mjs after work/evidence/branch "$HEAD_SHA"
+                  node bench/json-templates-report.mjs work/evidence "$BASE" "$HEAD_SHA"
+            - uses: actions/upload-artifact@v4
+              if: always()
+              with:
+                  name: json-templates-${{ env.HEAD_SHA }}
+                  path: |
+                      work/evidence/**/*.json
+                      work/evidence/**/*.mjs
+                  retention-days: 90
+                  if-no-files-found: warn

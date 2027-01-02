@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- Share pre-escaped keys for eligible `JSON.stringify` object literals.
+  Preserve key boundaries when the compiler host defines `Array.prototype.toJSON`.
+  Keep string keys distinct from tagged constants, including on fallback.
+  Defer proven single-use allocations to the ordinary fallback call and
+  budget for both copies of loops with entry checks.
+  Add a [three-mode comparison](bench/README.md#json-literal-templates-737)
+  ([#737](https://github.com/nona-friends/nona/issues/737)).
+
 - Reuse validated object shapes for repeated key sequences in `JSON.parse`.
   Add opt-in key-cache and prediction diagnostics and a cold-process benchmark
   for repeated object layouts. Reject failed measurements and verify the

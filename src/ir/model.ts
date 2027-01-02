@@ -131,7 +131,12 @@ export type Operation =
           /** `object.hasOwnProperty(key)` ('method') or `f.call(object, key)` ('call'): when the callee is %Object.prototype.hasOwnProperty% (or `call` of it), a shaped object may be answered by a per-site cache (has-cache.ts). */ hasOwn?:
               "method" | "call";
           /** An intrinsic call specialization guarded by the evaluated callee. */
-          intrinsic?: "imul" | "promiseThen";
+          intrinsic?: "imul" | "promiseThen" | "jsonStringify";
+          /** Index into the module's immutable templates. The ordinary invoke remains the fallback. */
+          jsonTemplate?: number;
+          /** On a miss only, define arguments[0] from these operands before invoking.
+           * The object slot is private scratch, never an incoming argument. */
+          jsonMaterialize?: Extract<Operation, { kind: "newObject" }>;
           /**
            * `string.charCodeAt(position)` or `string.charAt(position)` with at most one argument:
            * when the callee is the intrinsic %String.prototype.charCodeAt% / %String.prototype.charAt%,
@@ -465,7 +470,20 @@ export interface FfiDeclarationIR {
     signature: string;
     span: { start: number; end: number };
 }
+export type JsonMode = "generic" | "retained-template" | "elided-template";
+export interface JsonTemplateIR {
+    readonly encoding: "utf16";
+    readonly fragments: readonly string[];
+}
 export interface ModuleIR {
+    jsonSpecialization?: {
+        mode: JsonMode;
+        candidates: number;
+        sites: number;
+        estimatedInstructions: number;
+        estimatedBytes: number;
+        templates: readonly JsonTemplateIR[];
+    };
     /** Script paths by index: 0 is the program (named by the compiler), i+1 module record i. */ scripts?: string[];
     /** Native foreign functions declared with nona:ffi define(); index = declaration id. */ ffi?: FfiDeclarationIR[];
     globalCount: number;

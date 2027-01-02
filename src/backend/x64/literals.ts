@@ -1,7 +1,9 @@
 import type { Assembler, Mem } from "../machine/context.js";
-import type { Operation } from "../../ir/model.js";
+import type { NamedFragment } from "../machine/model.js";
+import type { FunctionIR, Operation } from "../../ir/model.js";
 import { ObjectLayout as O } from "../../runtime/object-layout.js";
 import {
+    LiteralSiteLayout,
     literalSiteGeneric,
     maxInlineCapacity,
     emptyLiteralCapacity,
@@ -15,6 +17,57 @@ import {
 
 // Single-pass literal creation (#48), shared by the code generator
 // (operations.ts).
+
+/** Include literals materialized only on a JSON guard miss. */
+export function emitLiteralSites(
+    fn: FunctionIR,
+    fragments: NamedFragment[],
+    literal: (value: string) => string,
+): Map<number, string> {
+    // Object literal sites with known keys (#194), by the slot of the object
+    // they create (defined only by its newObject): {shape, count, capacity,
+    // keys...} (LiteralSiteLayout).
+    const literalSites = new Map<number, string>();
+    for (const block of fn.blocks)
+        for (const operation of block.operations) {
+            const op =
+                operation.kind === "invoke"
+                    ? operation.jsonMaterialize
+                    : operation;
+            if (op?.kind === "newObject" && op.keys && !op.array) {
+                const site = "ls." + fragments.length,
+                    L = LiteralSiteLayout,
+                    bytes = new Uint8Array(L.keys + 8 * op.keys.length),
+                    view = new DataView(bytes.buffer);
+                view.setBigUint64(L.count, BigInt(op.keys.length), true);
+                view.setBigUint64(
+                    L.capacity,
+                    BigInt(
+                        Math.min(
+                            Math.max(op.slots ?? 0, emptyLiteralCapacity),
+                            maxInlineCapacity,
+                        ),
+                    ),
+                    true,
+                );
+                fragments.push({
+                    name: site,
+                    section: ".data",
+                    alignment: 8,
+                    bytes,
+                    symbols: {},
+                    fixups: op.keys.map((key, i) => ({
+                        offset: L.keys + 8 * i,
+                        kind: "va64" as const,
+                        target: literal(key),
+                        addend: 0,
+                    })),
+                });
+                literalSites.set(op.dest, site);
+            }
+        }
+    return literalSites;
+}
 
 /** The frame accessors of the function being emitted. */
 export interface LiteralFrame {

@@ -56,7 +56,7 @@ export abstract class LowererBase {
         newTarget?: number,
         tail?: boolean,
         hasOwn?: "method" | "call",
-        intrinsic?: "imul",
+        intrinsic?: "imul" | "jsonStringify",
         stringIndex?: "charCodeAt" | "charAt",
         /** The callee expression, for the TypeError message of a callee that is not callable. */
         calleeNode?: A.Expression,

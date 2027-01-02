@@ -545,11 +545,11 @@ export abstract class ExpressionLowerer extends ControlLowerer {
             e.elements.length > 0 &&
             e.elements.length <= maxLiteralElements &&
             e.elements.every((item) => item !== null);
-        // An object literal with known keys and no methods (whose home object
-        // would have to exist first) evaluates its values before the object
-        // is created, which is not observable: newObject then allocates and
-        // fills the object in one write pass, without a slot-clearing pass
-        // and with nothing in between that could reach a collection (#48).
+        // Only static data literals supply newObject.literal to the JSON
+        // template pass. Methods need a home object before evaluation.
+        // Otherwise we can evaluate all values first, then allocate and
+        // fill the object in one write pass without clearing the slots or
+        // reaching a collection between allocation and initialization (#48).
         if (
             e.kind === "ObjectLiteral" &&
             keys &&

@@ -3,6 +3,7 @@ import type { BoundProgram } from "../frontend/bound.js";
 import type {
     FfiDeclarationIR,
     FunctionIR,
+    JsonMode,
     ModuleIR,
     Operation,
 } from "./model.js";
@@ -10,12 +11,15 @@ import { internalError } from "../diagnostics.js";
 import { annotateDirectCalls } from "./calls.js";
 import { inlineDirectCalls } from "./inline.js";
 import { fuseArrayPipelines } from "./array-pipelines.js";
+import { specializeJson } from "./json-templates.js";
 import { optimizeFunction } from "./optimize.js";
 import { initializedCaptures } from "./initialization.js";
 import { EntryLowerer } from "./lower/entry.js";
 export { importMetaFields } from "./lower/expressions.js";
 
 export interface LowerOptions {
+    /** Keep cached runtime preludes independent of application JSON experiments. */
+    jsonMode?: JsonMode;
     /** Inline small known callees (src/ir/inline.ts); off for coverage and call statistics, which count calls. */
     inline?: boolean;
     /** Fuse proven numeric array pipelines; disabled when calls are observed. */
@@ -232,9 +236,12 @@ export function lower(
     const inlined = options.inline
         ? inlineDirectCalls(module, { captures })
         : module;
-    return options.arrayPipelines === false
-        ? inlined
-        : fuseArrayPipelines(inlined);
+    return specializeJson(
+        options.arrayPipelines === false
+            ? inlined
+            : fuseArrayPipelines(inlined),
+        options.jsonMode,
+    );
 }
 
 /** Expression dispatch; the final class of the lowering chain. */
