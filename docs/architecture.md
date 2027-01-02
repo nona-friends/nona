@@ -416,8 +416,14 @@ on each entry. The proof expires when that invocation ends.
 Within a block, copies, addition, subtraction and multiplication by constants
 can establish `slope * i + factor * invariant + offset`. Up to twelve
 descriptors can also include a second invariant with sign ±1, as in
-`row + i - width`. A separate form checks `i * stride` for an integral
-invariant stride in 1 through 2^17, keeping the product within ±2^52.
+`row + i - width`. Row origins such as `row * width + i` can use a product
+of two invariant slots. The guard verifies both Number operands, rejects
+signed multiplication overflow, and requires the product to lie within
+±2^52 before adding the constant offset. Dynamic strides such as
+`i * stride + column` require an integral stride from 1 through 2^17 and
+an independently checked affine offset. These combinations use the checked
+scalar copy. The simpler `i * stride` also supports packed paths when the
+kernel and layout meet the packed planner's requirements.
 For compound element assignments the checked clone can bypass the
 nullish-receiver branch and key conversion only for a proven fixed view
 and an integral key covered by the same guard. A zero slope is

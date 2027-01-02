@@ -203,6 +203,36 @@ console.log(outputs(a,b),outputs(a,a),outputs(a,all.subarray(2)));
     );
 });
 
+test("782: wide guard admits row products and checks shifted strides and aliases", () => {
+    const result = runTypedBoundsFixture(`
+function matrix(a, n, offset, row, width, shift, stride, write = 0) {
+    return probeRanges(65536 + 512 + 16, 0, n, a, 1, 0,
+        a, 1, offset, row, 1, write, width, 2, 0,
+        a, 2147483647, 0, shift, 1, 0, 0, 0, stride);
+}
+function reverseBias(a, shift) {
+    return probeRanges(65808, 0, 3, a, 1, 0,
+        a, 2147483647, 3, shift, -1, 0, 0, 0, 2);
+}
+const a = new Int32Array(24).subarray(1, 20);
+console.log(matrix(a, 3, 0, 2, 3, 2, 3), matrix(a, 3, 8, -2, 3, 2, 3));
+console.log(matrix(a, 3, 0, 2, 3, 2, 3, 1), matrix(a, 3, 4, 2, 3, 2, 3, 1),
+    matrix(a, 3, 0, 2, 1, 2, 1, 1));
+// The last synthetic record cancels the product to probe the runtime cutoff.
+console.log(matrix(a, 3, 0, 2 ** 32, 2 ** 32, 2, 3),
+    matrix(a, 3, 0, 1.5, 3, 2, 3), matrix(a, 3, 0, 2, "3", 2, 3),
+    matrix(a, 3, -(2 ** 53) + 2, 2 ** 27, 2 ** 26, 2, 3));
+console.log(matrix(a, 1, 0, 2, 3, 2, 131072), matrix(a, 1, 0, 2, 3, 2, 131073),
+    matrix(a, 3, 0, 2, 3, -1, 3), matrix(a, 3, 0, 2, 3, 13, 3));
+console.log(reverseBias(a, 2), reverseBias(a, 4));
+`);
+    assert.equal(result.status, 0, result.stderr.toString());
+    assert.equal(
+        result.stdout.toString(),
+        "true true\nfalse true true\nfalse false false false\ntrue false false false\ntrue false\n",
+    );
+});
+
 test("782: mixed kernels and observable fallbacks match Node under GC stress", () => {
     const source =
         kernels +
