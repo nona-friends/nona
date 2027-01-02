@@ -59,6 +59,75 @@ function managed() {
     };
 }
 
+test("scene stacking interleaves drawings with clipped controls and preserves native defaults", () => {
+    const m = managed();
+    assert.throws(() => new m.Window({ stacking: "auto" }), /stacking/);
+    for (const layered of [false, true]) {
+        const entry = new m.Element("entry", {
+                x: -8,
+                width: 80,
+                height: 35,
+                appearance: { color: "#000000" },
+            }),
+            paint = new m.Element("drawing", {
+                width: 70,
+                height: 50,
+                background: "#ff0000",
+            }),
+            nested = new m.Element(
+                "stack",
+                { x: 10, width: 50, height: 25, clip: true, radius: 3 },
+                [entry, paint],
+            ),
+            button = new m.Element("button", { width: 40, height: 30 }),
+            root = new m.Element("stack", { clip: true }, [nested, button]),
+            w = new m.Window(layered ? { stacking: "scene" } : {})
+                .setRoot(root)
+                .open();
+        const inspect = () => {
+            const p = w._scenePacket,
+                ops: number[] = [];
+            let depth = 0,
+                roundedClip = false;
+            for (let i = 0; i < p[10]; i++) {
+                const op = p[160 + 32 * i];
+                if (op === 1) depth++;
+                if (op === 2) depth--;
+                if (op >= 10) assert.equal(depth, 0);
+                if (
+                    op === 3 &&
+                    new Float64Array(p.buffer, 680 + 128 * i, 1)[0] === 3
+                )
+                    roundedClip = true;
+                if (op === 4)
+                    assert.ok(roundedClip, "reopened rounded ancestor clip");
+                if (op >= 4) ops.push(op);
+                if (op === 11)
+                    assert.deepEqual(
+                        Array.from(
+                            new Float64Array(p.buffer, 720 + 128 * i, 4),
+                        ),
+                        [10, 0, 50, 25],
+                    );
+            }
+            assert.equal(depth, 0);
+            assert.equal(p[16], layered ? 640 : 0);
+            return ops;
+        };
+        assert.deepEqual(
+            inspect(),
+            layered ? [11, 18, 4, 10] : [4, 11, 18, 10],
+        );
+        root.setChildren([button, nested]);
+        assert.deepEqual(
+            inspect(),
+            layered ? [10, 11, 18, 4] : [4, 10, 11, 18],
+        );
+        assert.equal(w._attached.get(entry.id).epoch, 1);
+        w.dispose();
+    }
+});
+
 test("GUI control inspection copies actual border and viewport independently of retained bounds", () => {
     const m = managed(),
         entry = new m.Element("entry", { width: 260, height: 36 });

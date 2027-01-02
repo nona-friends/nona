@@ -30,6 +30,10 @@ export const GuiPointer = {
     enterSignal: 160,
     leaveSignal: 168,
     refreshInputRegion: 176,
+    gtkButtonBytes: 184,
+    gtkButtons: 192,
+    gtkButtonCapacity: 200,
+    inlineButtons: 208,
 } as const;
 export const GuiHit = {
     size: 128,
@@ -38,6 +42,7 @@ export const GuiHit = {
     width: 88,
     height: 96,
     capture: 104,
+    layeredOp: 112, // zero in native stacking mode
 } as const;
 const P = GuiPointer,
     H = GuiHit;
@@ -50,6 +55,7 @@ const gtkPointerCalls = [
     ["gdk_device_get_modifier_state", "p"],
     ["gdk_event_get_event_type", "p"],
     ["gdk_event_get_position", "ppp"],
+    ["gdk_event_get_surface", "p"],
     ["gdk_event_get_modifier_state", "p"],
     ["gdk_button_event_get_button", "p"],
     ["gdk_surface_set_input_region", "pp"],
@@ -79,6 +85,7 @@ function clear(a: Assembler) {
         P.capture,
         P.captureEpoch,
         P.captureButton,
+        P.gtkButtonBytes,
         P.hover,
         P.hoverEpoch,
     ])
@@ -127,9 +134,16 @@ function pointerTables(b: RuntimeBuilder, C: typeof GuiControl) {
         a.load("rax", { base: "rdx" }, 32);
         a.cmp("rax", 10);
         a.jcc("b", next);
+        a.cmp("rax", 18);
+        a.jcc("e", next);
         a.add("r8", 1);
+        // Pointer and wheel-only bodies are mutually exclusive per element.
+        const body = a.unique("body");
         a.cmp("rax", 15);
+        a.jcc("e", body);
+        a.cmp("rax", 20);
         a.jcc("ne", next);
+        a.label(body);
         a.add("rcx", 1);
         a.label(next);
         a.add("rdx", 128);
@@ -137,15 +151,24 @@ function pointerTables(b: RuntimeBuilder, C: typeof GuiControl) {
         a.jmp(scan);
         a.label(counted);
         a.mov("rax", 0);
+        a.test("r8", "r8");
+        a.jcc("e", done);
         a.test("rcx", "rcx");
         const nonempty = a.unique("nonempty");
+        a.jcc("ne", nonempty);
+        // A layered scene can enable its first overlay during a control
+        // gesture. Keep the starting control's hit even before that update.
+        a.load("r10", slot(56));
+        a.load("r11", f(64), 32);
+        a.test("r11", "r11");
         a.jcc("ne", nonempty);
         a.mov("r8", 0);
         a.jmp(done);
         a.label(nonempty);
         a.cmp("rcx", 4096);
         a.jcc("a", failed);
-        a.cmp("r8", 4224);
+        // A viewport can also contribute two track blockers in scene order.
+        a.cmp("r8", 4224 + 2 * 4096);
         a.jcc("a", failed);
         a.store(slot(64), "r8");
         a.mov("rcx", "r8");
@@ -174,7 +197,16 @@ function pointerTables(b: RuntimeBuilder, C: typeof GuiControl) {
         a.load("rax", f(0), 32);
         a.cmp("rax", 10);
         a.jcc("b", skip);
+        a.cmp("rax", 18);
+        a.jcc("e", skip);
         a.load("r11", slot(80));
+        a.load("rdx", slot(56));
+        a.load("rdx", { base: "rdx", disp: 64 }, 32);
+        const native = a.unique("native");
+        a.test("rdx", "rdx");
+        a.jcc("e", native);
+        a.store({ base: "r11", disp: H.layeredOp }, "rax");
+        a.label(native);
         a.cmp("rax", 15);
         a.jcc("ne", control);
         for (const [arg, off] of [
@@ -230,7 +262,13 @@ function pointerTables(b: RuntimeBuilder, C: typeof GuiControl) {
         a.store({ base: "r11", disp: C.generation }, "rax");
         a.jmp(copied);
         a.label(control);
-        // Native GTK overlays win over every scene hit, even when disabled.
+        // Native viewports block even when disabled. Tracks and wheel-only
+        // bodies use the first four scalars instead of the control clip.
+        const viewport = a.unique("viewport");
+        a.cmp("rax", 19);
+        a.jcc("b", viewport);
+        a.sub("r10", 72);
+        a.label(viewport);
         for (const [arg, off] of [
             [9, H.x],
             [10, H.y],
@@ -328,44 +366,165 @@ function pointerTables(b: RuntimeBuilder, C: typeof GuiControl) {
         a.mov("rax", 0);
         a.label(done);
     });
-    b.fn("gui.pointer.hit", 8, (a) => {
-        a.load("r10", { base: "rcx", disp: P.table });
-        a.load("r11", { base: "rcx", disp: P.count });
-        a.movsd("xmm0", { base: "rcx", disp: P.x });
-        a.movsd("xmm1", { base: "rcx", disp: P.y });
-        a.mov("r9", 0);
-        const loop = a.unique("loop"),
-            next = a.unique("next"),
-            blocked = a.unique("blocked"),
-            done = a.unique("done");
-        a.label(loop);
-        a.test("r11", "r11");
-        a.jcc("e", done);
-        for (const [pos, size, reg] of [
-            [H.x, H.width, "xmm0"],
-            [H.y, H.height, "xmm1"],
-        ] as const) {
-            a.movsd("xmm2", f(pos));
-            a.ucomisd(reg, "xmm2");
-            a.jcc("b", next);
-            a.jcc("p", next);
-            a.addsd("xmm2", f(size));
-            a.ucomisd(reg, "xmm2");
-            a.jcc("ae", next);
-        }
-        a.load("rax", f(C.kind));
-        a.test("rax", "rax");
-        a.jcc("e", blocked);
-        a.mov("r9", "r10"); // last eligible scene hit wins
-        a.label(next);
-        a.add("r10", 128);
-        a.sub("r11", 1);
-        a.jmp(loop);
-        a.label(blocked);
-        a.mov("r9", 0);
-        a.label(done);
-        a.mov("rax", "r9");
-    });
+    // Wheel queries use the event's canvas coordinates without changing
+    // pointer capture or hover. Return the winning layered opcode, or zero
+    // to use ordinary GTK picking. Pointer hits return the winning record in
+    // RAX for a scene target or RDX for a GTK control or track. A miss zeros both.
+    for (const wheel of [false, true])
+        b.fn(wheel ? "gui.pointer.wheelHit" : "gui.pointer.hit", 8, (a) => {
+            if (wheel) {
+                pointerState(a);
+                a.mov("rcx", "r10");
+                a.movsd("xmm0", { base: "rdx" });
+                a.movsd("xmm1", { base: "rdx", disp: 8 });
+            } else {
+                a.mov("rdx", 0);
+                a.movsd("xmm0", { base: "rcx", disp: P.x });
+                a.movsd("xmm1", { base: "rcx", disp: P.y });
+            }
+            a.load("r10", { base: "rcx", disp: P.table });
+            a.load("r11", { base: "rcx", disp: P.count });
+            a.mov("r9", 0);
+            const loop = a.unique("loop"),
+                next = a.unique("next"),
+                done = a.unique("done");
+            a.label(loop);
+            a.test("r11", "r11");
+            a.jcc("e", done);
+            for (const [pos, size, reg] of [
+                [H.x, H.width, "xmm0"],
+                [H.y, H.height, "xmm1"],
+            ] as const) {
+                a.movsd("xmm2", f(pos));
+                a.ucomisd(reg, "xmm2");
+                a.jcc("b", next);
+                a.jcc("p", next);
+                a.addsd("xmm2", f(size));
+                a.ucomisd(reg, "xmm2");
+                a.jcc("ae", next);
+            }
+            if (wheel) a.load("r9", f(H.layeredOp));
+            else {
+                a.load("rax", f(H.layeredOp));
+                a.cmp("rax", 20);
+                a.jcc("e", next);
+                a.load("r8", f(C.kind));
+                a.test("r8", "r8");
+                const eligible = a.unique("eligible");
+                a.jcc("ne", eligible);
+                a.mov("r9", 0);
+                a.mov("rdx", "r10");
+                a.test("rax", "rax");
+                a.jcc("e", done);
+                a.jmp(next);
+                a.label(eligible);
+                a.mov("rdx", 0);
+                a.mov("r9", "r10"); // last eligible scene hit wins
+            }
+            a.label(next);
+            a.add("r10", 128);
+            a.sub("r11", 1);
+            a.jmp(loop);
+            a.label(done);
+            a.mov("rax", "r9");
+        });
+}
+
+// Only the first 12 simultaneous buttons fit in the window record. Double
+// the array on demand and reuse it across gestures until window destruction.
+function growGtkButtons(a: Assembler, ordinary: string) {
+    const allocated = a.unique("allocated"),
+        copied = a.unique("copied");
+    a.mov("rcx", "rax");
+    a.add("rcx", "rax");
+    a.store(slot(120), "rcx");
+    call(a, "g_try_malloc0", ["rcx"]);
+    a.load("r10", slot(56));
+    a.test("rax", "rax");
+    a.jcc("ne", allocated);
+    // Cancel and hit-test this press afresh instead of forwarding an
+    // untracked press whose release could reach a scene listener.
+    clear(a);
+    a.jmp(ordinary);
+    a.label(allocated);
+    a.store(slot(128), "rax");
+    a.load("rdx", f(P.gtkButtons));
+    a.mov("rcx", "rax");
+    a.load("r8", f(P.gtkButtonBytes));
+    a.call("rt.copyBytes");
+    a.load("r10", slot(56));
+    a.lea("rax", f(P.inlineButtons));
+    a.load("rcx", f(P.gtkButtons));
+    a.cmp("rcx", "rax");
+    a.jcc("e", copied);
+    call(a, "g_free", ["rcx"]);
+    a.load("r10", slot(56));
+    a.label(copied);
+    a.load("r11", slot(128));
+    a.store(f(P.gtkButtons), "r11");
+    a.load("rax", slot(120));
+    a.store(f(P.gtkButtonCapacity), "rax");
+    a.load("rax", f(P.gtkButtonBytes));
+    a.add("r11", "rax");
+    a.load("r8", slot(72));
+}
+
+// Keep exact guint button numbers across hit-table replacements. No borrowed
+// hit records or GTK objects survive dispatch. R10 = pointer state, RDX = event
+// type, R8 = button (zero on motion/crossing).
+function routeGtkButtons(
+    a: Assembler,
+    ordinary: string,
+    refresh: string,
+    no: string,
+) {
+    const scan = a.unique("scan"),
+        found = a.unique("found"),
+        append = a.unique("append");
+    a.load("rax", f(P.gtkButtonBytes));
+    a.test("rax", "rax");
+    a.jcc("e", ordinary);
+    a.test("r8", "r8");
+    a.jcc("e", no);
+    a.load("rcx", f(P.gtkButtons));
+    a.mov("r11", "rcx");
+    a.add("r11", "rax");
+    a.label(scan);
+    a.load("r9", { base: "rcx" }, 32);
+    a.cmp("r9", "r8");
+    a.jcc("e", found);
+    a.add("rcx", 4);
+    a.cmp("rcx", "r11");
+    a.jcc("b", scan);
+    a.cmp("rdx", 2);
+    a.jcc("ne", no); // unrelated release
+    a.load("r9", f(P.gtkButtonCapacity));
+    a.cmp("rax", "r9");
+    a.jcc("b", append);
+    growGtkButtons(a, ordinary);
+    a.label(append);
+    a.store({ base: "r11" }, "r8", 32);
+    a.add("rax", 4);
+    a.store(f(P.gtkButtonBytes), "rax");
+    a.jmp(no);
+
+    // Swap the last button into the released slot. A repeated press is a
+    // fresh hit test only if no other forwarded button is still held.
+    a.label(found);
+    a.cmp("rdx", 3);
+    const remove = a.unique("remove");
+    a.jcc("e", remove);
+    a.cmp("rax", 4);
+    a.jcc("ne", no);
+    a.label(remove);
+    a.sub("rax", 4);
+    a.load("r9", { base: "r11", disp: -4 }, 32);
+    a.store({ base: "rcx" }, "r9", 32);
+    a.store(f(P.gtkButtonBytes), "rax");
+    a.test("rax", "rax");
+    a.jcc("ne", no);
+    a.cmp("rdx", 3);
+    a.jcc("e", refresh); // propagate the last release after updating hover
 }
 
 function pointerRouting(
@@ -466,7 +625,8 @@ function pointerRouting(
             cancel = a.unique("cancel"),
             motion = a.unique("motion"),
             supported = a.unique("supported"),
-            uncaptured = a.unique("uncaptured"),
+            ordinary = a.unique("ordinary"),
+            refresh = a.unique("refresh"),
             target = a.unique("target"),
             after = a.unique("after"),
             done = a.unique("done");
@@ -503,23 +663,41 @@ function pointerRouting(
             a.load("rax", slot(src));
             a.store(f(dest), "rax");
         }
+        routeGtkButtons(a, ordinary, refresh, no);
+        a.label(ordinary);
         a.mov("rcx", "r10");
         a.load("rdx", f(P.capture));
         a.load("r8", f(P.captureEpoch));
         a.call("gui.pointer.find");
-        a.mov("r11", 1);
-        a.store(slot(112), "r11");
         a.test("rax", "rax");
         a.jcc("ne", target);
-        a.label(uncaptured);
-        a.mov("rax", 0);
-        a.store(slot(112), "rax");
         a.load("rax", slot(64));
         a.cmp("rax", 7);
         a.mov("rax", 0);
         a.jcc("e", motion);
         a.load("rcx", slot(56));
         a.call("gui.pointer.hit");
+        a.test("rdx", "rdx");
+        a.jcc("e", motion);
+        a.load("r11", slot(64));
+        a.cmp("r11", 2);
+        a.jcc("ne", motion);
+        a.load("r11", slot(72));
+        // Controls listen to every button. GtkGestureDrag uses only primary.
+        const own = a.unique("own");
+        a.test("r11", "r11");
+        a.jcc("e", motion);
+        a.cmp("r11", 1);
+        a.jcc("e", own);
+        a.load("r10", { base: "rdx", disp: H.layeredOp });
+        a.cmp("r10", 19);
+        a.jcc("e", motion);
+        a.label(own);
+        a.load("r10", slot(56));
+        a.load("rcx", f(P.gtkButtons));
+        a.store({ base: "rcx" }, "r11", 32);
+        a.mov("r11", 4);
+        a.store(f(P.gtkButtonBytes), "r11");
         a.label(motion);
         a.store(slot(104), "rax");
         a.load("rcx", slot(56));
@@ -581,11 +759,16 @@ function pointerRouting(
         a.mov("rax", 0);
         for (const off of [P.capture, P.captureEpoch, P.captureButton])
             a.store(f(off), "rax");
+        a.mov("rax", 1);
+        a.label(refresh);
+        a.store(slot(112), "rax"); // only a scene capture consumes the release
         a.mov("rcx", "r10");
         a.call("gui.pointer.hit");
         a.load("rcx", slot(56));
         a.mov("rdx", "rax");
         a.call("gui.pointer.hover");
+        a.load("rax", slot(112));
+        a.jmp(done);
         a.label(consumed);
         a.mov("rax", 1);
         a.jmp(done);
@@ -670,6 +853,19 @@ function pointerCallbacks(b: RuntimeBuilder) {
         a.mov("rax", 0);
         a.jmp(done);
         a.label(dispatch);
+        // A menu popover has its own GdkSurface and coordinate space.
+        // Never reinterpret its local events as canvas hits.
+        call(a, "gdk_event_get_surface", [slot(56)]);
+        a.store(slot(136), "rax");
+        a.load("r10", slot(48));
+        call(a, "gtk_native_get_surface", [f(0)]);
+        a.load("r11", slot(136));
+        a.cmp("rax", "r11");
+        const canvasEvent = a.unique("canvasEvent");
+        a.jcc("e", canvasEvent);
+        a.mov("rax", 0);
+        a.jmp(done);
+        a.label(canvasEvent);
         a.lea("rdx", slot(72));
         a.lea("r8", slot(80));
         call(a, "gdk_event_get_position", [slot(56), "rdx", "r8"]);
@@ -828,6 +1024,10 @@ function pointerCallbacks(b: RuntimeBuilder) {
         a.store(slot(48), "rcx");
         pointerState(a);
         clear(a);
+        a.lea("rax", f(P.inlineButtons));
+        a.store(f(P.gtkButtons), "rax");
+        a.mov("rax", P.size - P.inlineButtons);
+        a.store(f(P.gtkButtonCapacity), "rax");
         a.store(f(P.owner), "rcx");
         a.load("rax", { base: "rcx", disp: 16 });
         a.store(f(P.generation), "rax");
@@ -918,5 +1118,14 @@ function pointerCallbacks(b: RuntimeBuilder) {
             a.label(skip);
         }
         call(a, "g_free", [slot(64)]);
+        a.load("r10", slot(56));
+        a.load("rcx", f(P.gtkButtons));
+        a.lea("rax", f(P.inlineButtons));
+        const inline = a.unique("inline");
+        a.cmp("rcx", "rax");
+        a.jcc("e", inline);
+        a.store(f(P.gtkButtons), "rax");
+        call(a, "g_free", ["rcx"]);
+        a.label(inline);
     });
 }

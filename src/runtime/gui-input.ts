@@ -1,3 +1,4 @@
+import { guiAppearance, guiAppearanceCalls } from "./gui-appearance.js";
 import {
     connectSelectionSignals,
     emitPopupShortcuts,
@@ -17,7 +18,7 @@ import {
     guiAccessibility,
     guiAccessibilityCalls,
 } from "./gui-accessibility.js";
-import { buttonContent } from "./gui-composite.js";
+import { buttonContent, prepareButtonContent } from "./gui-composite.js";
 import { guiScrolling } from "./gui-scroll.js";
 import { guiSecret, guiSecretCalls } from "./gui-secret.js";
 import { inspectControl } from "./gui-input-inspect.js";
@@ -106,6 +107,7 @@ export const guiInputCalls: [string, string, string][] = [
         ["gtk_widget_activate", "p"],
         ["gtk_widget_add_controller", "pp"],
         ["gtk_widget_set_focusable", "pp"],
+        ...guiAppearanceCalls,
         ["gtk_widget_insert_after", "ppp"],
         ["gtk_widget_compute_bounds", "ppp"],
         ["gtk_widget_compute_point", "pppp"],
@@ -183,6 +185,7 @@ export function guiInput(b: RuntimeBuilder): void {
     b.data("gui.input.zero", new Uint8Array(8));
     b.data("gui.input.empty", new Uint8Array(1));
     guiSelection(b);
+    guiAppearance(b);
     inputQueue(b);
     guiSecret(b, C);
     inputCallbacks(b);
@@ -815,6 +818,8 @@ function inputControls(b: RuntimeBuilder) {
         a.load("rcx", slot(48));
         a.load("rax", { base: "rcx" });
         a.store(slot(56), "rax");
+        a.call("gui.appearance.detach");
+        a.load("rcx", slot(48));
         a.mov("rax", 0);
         a.store({ base: "rcx" }, "rax");
         // The private buffer never outlives the GTK control or a reused slot.
@@ -886,6 +891,9 @@ function inputControls(b: RuntimeBuilder) {
     });
     b.fn("gui.input.destroy", 88, (a) => {
         a.store(slot(48), "rcx");
+        a.mov("rdx", 0);
+        a.call("gui.layers.commit");
+        a.load("rcx", slot(48));
         a.call("gui.a11y.destroy");
         a.load("rcx", slot(48));
         a.call("gui.pointer.destroy");
@@ -985,6 +993,8 @@ function controlsTransaction(b: RuntimeBuilder) {
             a.load("r10", slot(48));
             if (rollback) {
                 releaseSelectionSnapshot(a, 48, C.pendingSelection);
+                a.load("rcx", slot(48));
+                a.call("gui.appearance.discard");
                 a.load("r10", slot(48));
             }
             a.load("rax", f(C.widget));
@@ -1111,6 +1121,11 @@ function controlsTransaction(b: RuntimeBuilder) {
         a.jcc("e", failed);
         a.jmp(create);
         a.label(found);
+        a.load("r11", slot(72));
+        a.load("rax", { base: "r11" }, 32);
+        a.load("rdx", f(C.kind));
+        a.cmp("rax", "rdx");
+        a.jcc("ne", failed);
         a.load("rax", f(C.seen));
         a.test("rax", "rax");
         a.jcc("ne", failed); // duplicate
@@ -1137,6 +1152,8 @@ function controlsTransaction(b: RuntimeBuilder) {
             C.selectionSignal,
             C.closedSignal,
             C.programmaticFocus,
+            C.appearance,
+            C.pendingAppearance,
             C.buffer,
             C.scroller,
             C.preedit,
@@ -1351,21 +1368,16 @@ function controlsTransaction(b: RuntimeBuilder) {
         }
         a.load("r10", slot(112));
         a.label(staged);
-        // Even a reused button receives only independently owned candidate
-        // content here. No GTK mutation of the committed button before commit.
+        // Candidate content and styles remain off-tree until commit.
         a.store(slot(112), "r10");
-        const noContent = a.unique("noContent");
-        a.load("rax", f(C.kind));
-        a.cmp("rax", 10);
-        a.jcc("ne", noContent);
-        a.load("rcx", slot(72));
-        a.load("rdx", slot(56));
-        a.call("gui.input.buttonContent");
-        a.cmp("rax", -1);
-        a.jcc("e", failed);
-        a.load("r10", slot(112));
-        a.store(f(C.content), "rax");
-        a.label(noContent);
+        a.mov("rcx", "r10");
+        a.load("rdx", slot(72));
+        a.load("r8", slot(56));
+        a.load("r9", slot(64));
+        a.call("gui.appearance.prepare");
+        a.test("rax", "rax");
+        a.jcc("ne", failed);
+        prepareButtonContent(a, 112, 72, 56, failed);
         prepareSelectionControl(a, 112, 72, 56, failed);
         a.load("r10", slot(112));
         a.load("rax", slot(80));
@@ -1467,6 +1479,13 @@ function controlsTransaction(b: RuntimeBuilder) {
         a.store(f(C.muted), "rax");
         a.load("rax", f(C.widget));
         a.store(slot(96), "rax");
+        // Detach from the old descendants before replacing rows or labels.
+        a.load("rdx", f(C.appearance));
+        a.store(slot(144), "rdx");
+        a.mov("rcx", "r10");
+        a.call("gui.appearance.detach");
+        a.load("r10", slot(80));
+        a.load("rax", slot(96));
         // GtkFixed owns the inner scroller for a textview and the outer
         // widget for every other control. Passwords use this field for the
         // GtkText delegate, which is owned by GtkPasswordEntry.
@@ -1497,36 +1516,9 @@ function controlsTransaction(b: RuntimeBuilder) {
         };
         stringPointer(4);
         a.store(slot(112), "rax");
-        a.load("r10", slot(80));
-        a.load("rax", f(C.kind));
-        const notButton = a.unique("notButton"),
-            notToggle = a.unique("notToggle"),
-            labelled = a.unique("labelled");
-        a.cmp("rax", 10);
-        a.jcc("ne", notButton);
-        a.load("rdx", f(C.content));
-        const plainButton = a.unique("plainButton");
-        a.test("rdx", "rdx");
-        a.jcc("e", plainButton);
-        call(a, "gtk_button_set_child", [slot(96), "rdx"]);
-        a.load("r10", slot(80));
-        a.load("rcx", f(C.content));
-        a.mov("rax", 0);
-        a.store(f(C.content), "rax");
-        call(a, "g_object_unref", ["rcx"]);
-        a.jmp(labelled);
-        a.label(plainButton);
-        call(a, "gtk_button_set_label", [slot(96), slot(112)]);
-        // GTK names the button from this visual-label relation before its
-        // LABEL property. Nona publishes the effective name below.
-        call(a, "gtk_accessible_reset_relation", [slot(96), 10]); // LABELLED_BY
-        a.jmp(labelled);
-        a.label(notButton);
-        a.cmp("rax", 12);
-        a.jcc("ne", notToggle);
-        call(a, "gtk_check_button_set_label", [slot(96), slot(112)]);
-        a.label(notToggle);
-        a.label(labelled);
+        a.load("rcx", slot(80));
+        a.mov("rdx", "rax");
+        a.call("gui.input.commitLabel");
         a.load("r10", slot(88));
         a.movsd("xmm0", { base: "r10", disp: 72 });
         a.cvttsd2si("rax", "xmm0");
@@ -1536,6 +1528,7 @@ function controlsTransaction(b: RuntimeBuilder) {
         const unchanged = a.unique("unchanged");
         a.jcc("e", unchanged);
         a.store(f(C.revision), "rax");
+        a.store(slot(144), "rax"); // remeasure a changed popup
         a.load("rcx", slot(80));
         a.load("rdx", slot(88));
         a.call("gui.selection.commit");
@@ -1575,6 +1568,9 @@ function controlsTransaction(b: RuntimeBuilder) {
         call(a, "gtk_check_button_set_active", [slot(96), "rdx"]);
         a.label(noToggle);
         a.label(unchanged);
+        a.load("rcx", slot(80));
+        a.load("rdx", slot(144));
+        a.call("gui.appearance.commit");
         const modesDone = a.unique("modesDone");
         a.load("r10", slot(80));
         a.load("rax", f(C.kind));

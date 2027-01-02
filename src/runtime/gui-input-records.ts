@@ -2,7 +2,7 @@ import type { Assembler } from "../backend/machine/context.js";
 
 // All storage is native, process owned. No managed Value crosses a callback.
 export const GuiControl = {
-    size: 320,
+    size: 336,
     widget: 0,
     wrapper: 8,
     owner: 16,
@@ -38,6 +38,9 @@ export const GuiControl = {
     popupKey: 192,
     popupKeyPressed: 200,
     popupKeyReleased: 208,
+    popupAdjustment: 224,
+    popupAdjustmentSignal: 232,
+    popupResizeSource: 240,
     selection: 256,
     pendingSelection: 264,
     selected: 272,
@@ -46,6 +49,9 @@ export const GuiControl = {
     selectionSignal: 296,
     closedSignal: 304,
     programmaticFocus: 312,
+    // One owned reference each. Only the committed provider is attached.
+    appearance: 320,
+    pendingAppearance: 328,
 } as const;
 export const GuiEvent = {
     size: 128,

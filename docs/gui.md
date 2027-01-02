@@ -16,6 +16,50 @@ labels, wrapped values and highlights. Build it with
 `node dist/cli.js build site/samples/gui-text.linux.mjs --target linux-x64 -o work/gui-text`.
 New #696 geometry receipts are separate from the earlier #664 acceptance.
 
+## Control appearance and backend support
+
+The [appearance contract](gui-elements.md#native-control-appearance) keeps the
+native widget responsible for accessibility, focus, activation, selection and
+input methods. Read `capabilities.controlAppearance`, `controlAppearanceFields`
+and `controlAppearanceStates` on a supported host. Per property, later values
+override earlier ones in the order direct fields → normal → checked → focus →
+hover → pressed → disabled. Omit unsupported overrides. Set `appearance: null`
+to restore the system theme. Adapters handle framework CSS outside Nona.
+
+Check `capabilities.sceneStacking` separately. With the default `stacking: "native"`,
+controls sit above Cairo. With [scene stacking](gui-elements.md#scene-stacking),
+later children can cover controls. Paint passes clicks through unless the
+covering element accepts pointer events. Popups retain their own surfaces.
+
+| Target                                                          | Appearance and scene stacking | Physical acceptance                                 |
+| --------------------------------------------------------------- | ----------------------------- | --------------------------------------------------- |
+| Ubuntu 24.04 x64, GTK 4.14, X11                                 | Both available                | Hosted appearance run required at the tested commit |
+| Same GTK host, Wayland                                          | Same API                      | X11 receipts cover X11 only                         |
+| Windows [#784](https://github.com/nona-friends/nona/issues/784) | No `nona:gui` host            | Pending native host and UI Automation tests         |
+| macOS [#785](https://github.com/nona-friends/nona/issues/785)   | No `nona:gui` host            | Pending native host and Accessibility (AX) tests    |
+
+Choose the target before importing the module. Capability flags cannot make
+an unsupported import succeed. The Windows settings window is a separate API.
+
+The [appearance workflow](../.github/workflows/gui-appearance.yml) builds the
+[sample](../site/samples/gui-appearance.linux.mjs) and drives it under Xvfb
+at scale 1 with Adwaita, Cairo, DejaVu Sans and GTK's simple input method.
+It compares native control and viewport allocations with the fixture, observes
+AT-SPI state and checks pixels relative to each control. The artifact includes
+the commit, package versions, screenshots, input observations and application
+log. A passing compile or the earlier button smoke cannot certify these cases.
+
+For Windows and macOS, repeat the same cases on an interactive native desktop
+after each host lands. Pin the OS, theme, fonts, scale and input method. Use
+real mouse and keyboard events plus UI Automation or AX to verify stable
+identities, names, roles, actions, forward and reverse Tab, single Space/Enter
+activation, disabled exclusion, checked state, dropdown cancellation and
+acceptance, selection and IME preedit/commit. Compare measured widget and clip
+bounds with the scene and capture each state, internal decorations, overlay
+occlusion and pointer routing, style isolation and theme reset. Retain native
+event logs and images at the tested revision, including failures. Cross-platform
+acceptance for [#786](https://github.com/nona-friends/nona/issues/786) remains open.
+
 ## Platform and dependencies
 
 The hosted window bridge and desktop acceptance passed on Ubuntu 24.04 LTS
@@ -605,7 +649,7 @@ decoration extents; retained `Element.bounds` uses content coordinates. Device
 fixture conversion multiplies logical bounds by the measured integer scale.
 
 `window.inspectControl(element)` requires an open window and an attached native
-button, entry, textview, password or toggle. It returns copied `id`, `epoch`, `border`, `viewport`
+button, entry, textview, password, toggle, dropdown or list. It returns copied `id`, `epoch`, `border`, `viewport`
 and `contentOrigin` fields. Both rectangles have `{x, y, width, height}` in the
 real `GtkWindow`'s logical coordinate system. Native command 13 validates the
 window slot/session and element ID/epoch, requires mapped widgets in that root,
@@ -780,11 +824,19 @@ the JS encoder bulk-copies numeric arguments into the aligned record area.
 UTF-8 NUL-terminated strings follow all records; zero offset means empty.
 Opcodes are save, restore, rounded clip, rounded fill, rounded stroke, text,
 PNG, line, circle (1..9), button, entry, checkbox (10..12), textview (13),
-password (14), and pointer region (15). Control scalar slots are ID, element generation,
-x/y/width/height, checked, enabled, state revision,
+password (14), pointer region (15), dropdown (16), list (17), appearance (18)
+and layered scroll-track target (19). Header words 16/17 provide canvas width
+and height in scene order and are zero in native order. In scene order each
+control ends a recording with a balanced Cairo stack. The writer reopens
+ancestor clips for subsequent paint. A track target carries x/y/width/height.
+An appearance record must immediately follow its control, repeat the ID and
+attachment epoch and point to the GTK style generated from validated fields.
+Control scalar slots are ID, attachment epoch,
+x/y/width/height, checked (selection ordinal for choices), enabled, state revision,
 clip x/y/width/height. Scalar 13 contains textview flags (bit 0 editable, bit 1
 wrap); other controls write zero. Strings are text and accessible label. A
 button with an image stores its resolved asset path in the font offset.
+Dropdowns and lists use that offset for the encoded option payload.
 Pointer-region records carry ID, generation, clipped x/y/width/height,
 and a boolean for drag capture.
 The full writer, retained subtree writer and geometry reflow all serialize the
@@ -829,7 +881,9 @@ slots support 128 live plus 128 staged widgets; a separate native record owns
 its shortcut, scrolling and modal-capture controllers. That synthetic record
 uses bytes 256/264 for the modal controller/signal, independently of scrolling's
 controller at 96 and signal IDs at 176/184/192, and shortcut repeat state at 216.
-Control records remain 320 bytes and window records remain 128 bytes; per-kind
+The synthetic record also owns the committed layer list at byte 272.
+Control records use 336 bytes, with committed and staged appearance providers
+at offsets 320 and 328. Window records remain 128 bytes. Per-kind
 control storage for textviews, passwords and choices is accessed only by kind.
 Native handlers copy scalar
 event data and own UTF-8 entry/text-buffer snapshots before returning; they never

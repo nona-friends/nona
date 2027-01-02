@@ -1,0 +1,60 @@
+name: Native GUI appearance
+on:
+    pull_request:
+        paths:
+            - "src/lib/modules/gui*.js"
+            - "src/runtime/gui*.ts"
+            - "site/samples/gui-appearance.linux.mjs"
+            - "tests/fixtures/gui/appearance_desktop.py"
+            - "tests/fixtures/gui/desktop_accessibility.py"
+            - "tests/fixtures/gui/desktop_receipts.py"
+            - "tests/fixtures/gui/x11_pointer.py"
+            - ".github/workflows/gui-appearance.yml"
+    workflow_dispatch:
+permissions:
+    contents: read
+jobs:
+    appearance:
+        runs-on: ubuntu-24.04
+        timeout-minutes: 20
+        steps:
+            - uses: actions/checkout@v4
+            - uses: actions/setup-node@v4
+              with:
+                  node-version: "26.9.0"
+                  cache: npm
+            - name: Install the GTK 4.14 desktop
+              run: |
+                  sudo apt-get update -qq
+                  sudo apt-get install -y -qq --no-install-recommends libgtk-4-1 fonts-dejavu-core fonts-noto-color-emoji openbox xvfb xauth dbus-x11 python3-pyatspi python3-xlib python3-pil at-spi2-core xdotool
+                  mkdir -p work/appearance
+                  git rev-parse HEAD > work/appearance/commit.txt
+                  dpkg-query -W libgtk-4-1 libpango-1.0-0 libcairo2 fonts-dejavu-core fonts-noto-color-emoji xvfb openbox > work/appearance/packages.txt
+                  grep -E '^libgtk-4-1.*4\.14\.' work/appearance/packages.txt
+            - run: npm ci && npm run build
+            - name: Check appearance, layout, input and accessibility
+              run: |
+                  node --test --test-concurrency=1 --test-name-pattern='appearance|layered|scene stacking|mixed scene|fractional scene targets|dropdown final item|dropdown reserves native scrollbar' dist/tests/gui-{elements,packet,controls,selection,control-geometry,pointer,accessibility,scroll,render-service}.test.js
+            - name: Drive the production ELF on a private X11 desktop
+              env:
+                  NONA_GUI_APPEARANCE_DESKTOP: "1"
+                  LANG: C.UTF-8
+                  LC_ALL: C.UTF-8
+                  GDK_BACKEND: x11
+                  GDK_SCALE: "1"
+                  GDK_DPI_SCALE: "1"
+                  GSK_RENDERER: cairo
+                  GTK_A11Y: atspi
+                  GTK_THEME: Adwaita
+                  GTK_IM_MODULE: gtk-im-context-simple
+                  XDG_CONFIG_HOME: ${{ runner.temp }}/appearance-config
+              run: |
+                  mkdir -p "$XDG_CONFIG_HOME/gtk-4.0"
+                  printf '%s\n' '[Settings]' 'gtk-enable-animations=false' 'gtk-font-name=DejaVu Sans 11' > "$XDG_CONFIG_HOME/gtk-4.0/settings.ini"
+                  node dist/cli.js build site/samples/gui-appearance.linux.mjs --target linux-x64 -o work/appearance/native
+                  dbus-run-session -- xvfb-run -a -s "-screen 0 1280x800x24 -dpi 96" /usr/bin/python3 -B tests/fixtures/gui/appearance_desktop.py work/appearance/native work/appearance
+            - uses: actions/upload-artifact@v4
+              if: always()
+              with:
+                  name: native-appearance
+                  path: work/appearance/

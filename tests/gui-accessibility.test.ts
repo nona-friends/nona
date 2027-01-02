@@ -244,6 +244,44 @@ test("scene accessibility preserves full Unicode text and native control authori
     w.dispose();
 });
 
+test("layered accessible text and pointer bounds follow the same nested clip across reorder", () => {
+    const m = managed(),
+        entry = new m.Element("entry", { width: 100, height: 30 }),
+        text = new m.Element("text", {
+            text: "Overlay",
+            pointerEvents: true,
+            x: -10,
+            width: 100,
+            height: 40,
+        }),
+        root = new m.Element(
+            "stack",
+            { clip: true, x: 5.75, width: 60.5, height: 20.25 },
+            [entry, text],
+        ),
+        w = new m.Window({ stacking: "scene" }).setRoot(root).open();
+    for (const children of [
+        [entry, text],
+        [text, entry],
+    ]) {
+        root.setChildren(children);
+        const p = m.packet(),
+            list = peers(p);
+        assert.equal(list.length, 1);
+        const { x, y, width, height } = list[0]!;
+        assert.deepEqual([x, y, width, height], [5, 0, 62, 21]);
+        const index = Array.from(
+            { length: p[10]! },
+            (_, i) => p[160 + i * 32],
+        ).indexOf(15);
+        assert.deepEqual(
+            Array.from(new Float64Array(p.buffer, 664 + index * 128, 4)),
+            [x, y, width, height],
+        );
+    }
+    w.dispose();
+});
+
 test("scroll accessibility follows clipped committed bounds and removes hidden peers", () => {
     const m = managed();
     const text = new m.Element("text", { text: "Scrollable", height: 20 });

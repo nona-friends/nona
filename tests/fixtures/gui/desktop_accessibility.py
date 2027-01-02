@@ -1702,6 +1702,41 @@ def x11_point(bounds, frame, geometry):
     return [round(x * scale), round(y * scale)]
 
 
+def x11_client_focus(wid, pid, title, *, run=subprocess.run):
+    """Prepare an already active GTK client for strict XTest delivery."""
+    def query(*args):
+        return run(["xdotool", *args], check=True, timeout=3,
+                   capture_output=True, text=True).stdout.strip()
+
+    def owned():
+        return (query("getactivewindow") == wid and query("getwindowfocus") == wid
+                and query("getwindowpid", wid) == str(pid)
+                and query("getwindowname", wid) == title)
+
+    try:
+        if not owned():
+            return None
+        before = query("getwindowfocus", "-f")
+    except subprocess.CalledProcessError:
+        return None  # Openbox can still be assigning initial focus.
+    # WM_TAKE_FOCUS can leave raw focus on GTK's child proxy. Only
+    # normalize it after verifying the focused top-level and its owner.
+    if before != wid:
+        query("windowfocus", "--sync", wid)
+    after = query("getwindowfocus", "-f")
+    assert after == wid and owned(), "X11 client focus not established"
+    return dict(raw_before=int(before), raw_after=int(after))
+
+
+def x11_client_pointer(wid, point, geometry, *, pid, title, action, wait, trace, run=subprocess.run):
+    # A previous click or key can return raw focus to GTK's child proxy.
+    # Recheck ownership before each transaction, never during delivery.
+    focus = wait(lambda: x11_client_focus(wid, pid, title, run=run), "owned X11 client focus")
+    trace.emit("client-focus", window=int(wid), action=action, **focus)
+    return x11_click(wid, point, geometry, lambda args, **kw: run(args, check=True, **kw),
+                     pid=pid, title=title, action=action)
+
+
 def x11_click(wid, point, geometry, run, *, pid, title, action="click"):
     """One bounded XTest transaction on the fixture's private Xvfb display.
 

@@ -27,8 +27,12 @@ import { executionFailure } from "./helpers/execution.js";
 import { runOracle } from "./helpers/oracle.js";
 
 const wrapper = guiManagedSource;
-const source = `import {Window} from 'nona:gui';
+const source = `import {Window, Element, capabilities} from 'nona:gui';
 const w = new Window({title:'Nona bridge',width:320,height:240});
+w.setRoot(new Element('button', {
+    text: 'Save',
+    appearance: capabilities.controlAppearance ? { color: '#123456' } : null,
+}));
 w.open(); w.resize(400,300); w.show(); w.dispose();`;
 
 test("GUI integrated runtime emits each native symbol once", () => {

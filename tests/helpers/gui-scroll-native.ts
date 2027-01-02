@@ -3,10 +3,19 @@
 import { RuntimeBuilder, slot, failIf } from "../../src/runtime/abi.js";
 import { prependFunctionBuiltin } from "../../src/runtime/function-builtin.js";
 import { guiControlProbe } from "./gui-controls-native.js";
+import { guiPointerProbe } from "./gui-pointer-native.js";
 import type { Assembler } from "../../src/backend/machine/context.js";
 
-export function guiScrollProbe(source: string, stress: boolean) {
-    const program = guiControlProbe(source, stress),
+export function guiScrollProbe(
+    source: string,
+    stress: boolean,
+    layered = false,
+    drag: [x: number, y: number, dx: number, dy: number] = [202, 16, 0, 1000],
+) {
+    const canvasOffset: [number, number] = [7, 11];
+    const program = layered
+            ? guiPointerProbe(source, stress, { layered, canvasOffset })
+            : guiControlProbe(source, stress),
         b = new RuntimeBuilder();
     b.bundle = program;
     function replace(name: string, body: (a: Assembler) => void) {
@@ -18,8 +27,7 @@ export function guiScrollProbe(source: string, stress: boolean) {
     b.data(
         "gui.scroll.test.numbers",
         new Uint8Array(
-            new Float64Array([0.25, 1.5, 34, 41, 3, 5, 202, 16, 0, 1000])
-                .buffer,
+            new Float64Array([0.25, 1.5, 34, 41, 3, 5, ...drag]).buffer,
         ),
     );
     const n = (i: number) => ({
@@ -101,6 +109,7 @@ export function guiScrollProbe(source: string, stress: boolean) {
         a.mov("rax", 4);
     });
     replace("gtk_native_get_surface", (a) => a.mov("rax", 3));
+    replace("gdk_event_get_surface", (a) => a.mov("rax", 3));
     replace("gdk_surface_get_device_position", (a) => {
         const wrongDevice = a.unique("wrongDevice"),
             done = a.unique("done");
@@ -126,7 +135,7 @@ export function guiScrollProbe(source: string, stress: boolean) {
     });
     replace("gtk_widget_compute_bounds", (a) => {
         const values = new Uint32Array(
-            new Float32Array([7, 11, 200, 100]).buffer,
+            new Float32Array([...canvasOffset, 200, 100]).buffer,
         );
         for (let i = 0; i < values.length; i++) {
             a.mov("rax", values[i]!);

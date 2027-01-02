@@ -1,7 +1,7 @@
 import {
     Element,
     state,
-    invalidateLayout,
+    invalidateRestoredLayout,
     unicodeText,
 } from "nona:internal/gui-elements";
 
@@ -46,7 +46,7 @@ function virtualCommit(root, edit) {
             owner._elements = owned;
             owner._deferGuiRender = false;
         }
-        invalidateLayout(state(root));
+        invalidateRestoredLayout(state(root));
         throw error;
     }
 }

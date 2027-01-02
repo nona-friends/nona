@@ -49,7 +49,8 @@ def _device_edges(rect, scale):
 CONTROL_IDENTITIES = (("input", "Service name", "text"), ("run", "Run service", "push button"))
 
 
-def _control_observations(native, raw, frame, fixture, surface, identities=CONTROL_IDENTITIES):
+def _control_observations(native, raw, frame, fixture, surface, identities=CONTROL_IDENTITIES,
+                          title="Nona desktop acceptance"):
     """Compare independently queried GTK borders and clipping viewports.
 
     AT-SPI WINDOW extents remain raw: GTK 4.14 uses a content origin and a
@@ -61,7 +62,7 @@ def _control_observations(native, raw, frame, fixture, surface, identities=CONTR
     assert observed_surface(surface, "wayland" if surface.get("backend") == "GdkWaylandDisplay" else "x11"), "allocation surface is not mapped/presented"
     scale = native["scaleFactor"]
     assert scale in [1, 2], "unmeasured native scale"
-    assert frame["role"] == "frame" and frame["name"] == "Nona desktop acceptance", "wrong native window"
+    assert frame["role"] == "frame" and frame["name"] == title, "wrong native window"
     assert frame["window_bounds"] == [0, 0, *fixture["contentSize"]], "window allocation"
     result = {}
     content_identity = None
@@ -124,8 +125,9 @@ def _assert_raw_origins(native, raw):
                                             math.ceil(actual["border"]["width"]), math.ceil(actual["border"]["height"])], "AT-SPI/content origin mismatch"
 
 
-def validate_control_allocations(native, raw, frame, fixture, surface, *, identities=CONTROL_IDENTITIES):
-    observed = _control_observations(native, raw, frame, fixture, surface, identities)
+def validate_control_allocations(native, raw, frame, fixture, surface, *, identities=CONTROL_IDENTITIES,
+                                 title="Nona desktop acceptance"):
+    observed = _control_observations(native, raw, frame, fixture, surface, identities, title)
     _assert_control_fixture(observed, fixture, native["scaleFactor"])
     _assert_raw_origins(native, raw)
     return observed

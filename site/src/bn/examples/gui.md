@@ -55,3 +55,16 @@ and [X11/Wayland acceptance protocol](/reference/gui#multiline-desktop-acceptanc
 Hosted acceptance for the final revision remains pending.
 
 See the [virtual list, log and SQL table interfaces](/reference/gui-virtual) and [99-card runnable sample](https://github.com/40oleg/nona/blob/main/site/samples/gui-virtual.linux.mjs) for bounded rows, stable focus/selection and navigation (#699).
+
+## নেটিভ কন্ট্রোলের শৈলী
+
+`capabilities.controlAppearance` থাকলে প্রতিটি অবস্থার শৈলী নির্ধারণ করুন। `appearance: null` GTK থিম ফিরিয়ে আনে। `capabilities.sceneStacking` থাকলে `stacking: "scene"` দিয়ে বোতামের ওপর আঁকা যায়। কমলা চিহ্নে দুবার ক্লিক করুন। দ্বিতীয় ক্লিকে Details বোতামটি সক্রিয় হয়।
+
+[অবস্থার অগ্রাধিকার](/reference/gui-elements#native-control-appearance) · [সমর্থিত প্ল্যাটফর্ম](/reference/gui#control-appearance-and-backend-support)
+
+```sh
+node dist/cli.js build site/samples/gui-appearance.linux.mjs --target linux-x64 -o work/gui-appearance
+./work/gui-appearance
+```
+
+<<< ../../../samples/gui-appearance.linux.mjs{js}

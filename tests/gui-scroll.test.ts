@@ -369,6 +369,169 @@ test("wheel and surface deltas select the innermost movable owner and Shift scro
     window.dispose();
 });
 
+test("fractional scene targets share clipped pixel edges with wheel and track routing", () => {
+    const m = managed(),
+        entry = new m.Element("entry", { x: -0.5, width: 110, height: 200 }),
+        scroll = new m.Element(
+            "column",
+            {
+                x: 0.75,
+                y: 0.25,
+                scroll: true,
+                width: 100.5,
+                height: 80.5,
+            },
+            [entry],
+        ),
+        cover = new m.Element("drawing", {
+            x: 10.25,
+            y: 9.75,
+            width: 0.5,
+            height: 4.5,
+            pointerEvents: true,
+        }),
+        root = new m.Element("stack", {}, [scroll, cover]),
+        w = new m.Window({ stacking: "scene" }).setRoot(root).open();
+    const rect = (op: number, slot: number) => {
+        const p = w._scenePacket;
+        for (let i = 0; i < p[10]; i++)
+            if (p[160 + 32 * i] === op)
+                return Array.from(
+                    new Float64Array(p.buffer, 648 + 128 * i + 8 * slot, 4),
+                );
+        assert.fail("missing opcode " + op);
+    };
+    const input = (code: number, x: number, y: number) =>
+        m.deliverEvent({
+            session: w._session,
+            code,
+            x,
+            y,
+            dx: 0,
+            dy: 5,
+            value: 1,
+        });
+    assert.equal(cover.bounds.width, 0.5);
+    assert.deepEqual(rect(15, 2), [10, 9, 1, 6]);
+    assert.deepEqual(rect(11, 2), [0, 0, 111, 201]);
+    assert.deepEqual(rect(11, 9), [0, 0, 102, 81]);
+    assert.deepEqual(rect(19, 0), [0, 70, 92, 11]);
+    assert.deepEqual(rect(20, 0), [0, 0, 102, 81]);
+    input(15, 10, 9);
+    input(15, 10.9, 14.9);
+    assert.equal(scroll.viewport.scrollY, 0);
+    input(15, 11, 10);
+    input(15, 10, 15);
+    assert.equal(scroll.viewport.scrollY, 10);
+    cover.update({ width: 0 });
+    assert.equal(rect(15, 2)[2], 0);
+    input(15, 10, 10);
+    assert.equal(scroll.viewport.scrollY, 15);
+    input(16, 101.75, 60);
+    assert.ok(scroll.viewport.scrollY > 15);
+    w.dispose();
+});
+
+test("layered scroll tracks, wheel ownership and control clips follow nested paint order", () => {
+    const m = managed(),
+        entry = new m.Element("entry", { width: 200, height: 120 }),
+        content = new m.Element("text", { height: 300 }),
+        scroll = new m.Element(
+            "column",
+            { scroll: true, width: 200, height: 100 },
+            [entry, content],
+        ),
+        cover = new m.Element("stack", {
+            width: 200,
+            height: 100,
+            pointerEvents: true,
+        }),
+        root = new m.Element("stack", {}, [scroll, cover]),
+        w = new m.Window({ width: 200, height: 100, stacking: "scene" })
+            .setRoot(root)
+            .open();
+    const wheel = () =>
+        m.deliverEvent({
+            session: w._session,
+            code: 15,
+            x: 20,
+            y: 20,
+            dx: 0,
+            dy: 25,
+            value: 1,
+            modifiers: 0,
+        });
+    wheel();
+    assert.equal(scroll.viewport.scrollY, 0);
+    cover.update({ pointerEvents: false });
+    wheel();
+    assert.equal(scroll.viewport.scrollY, 25);
+    const inspect = (width: number) => {
+        const p = w._scenePacket,
+            ops = Array.from({ length: p[10] }, (_, i) => p[160 + i * 32]);
+        assert.ok(ops.indexOf(19) > ops.indexOf(11));
+        assert.equal(p[12], 0);
+        assert.equal(p[16], width);
+        assert.deepEqual(
+            Array.from(
+                new Float64Array(p.buffer, 720 + 128 * ops.indexOf(11), 4),
+            ),
+            [0, 0, width, 95],
+        );
+    };
+    inspect(200);
+    m.deliverEvent({ session: w._session, code: 2, width: 198, height: 100 });
+    inspect(198);
+    m.deliverEvent({ session: w._session, code: 16, x: 195, y: 85 });
+    assert.ok(scroll.viewport.scrollY > 25);
+    w.dispose();
+});
+
+test("layered wheel-only bodies pass paging and thumb drags to the track underneath", () => {
+    const m = managed(),
+        panel = (width: number) =>
+            new m.Element("column", { scroll: true, width, height: 100 }, [
+                new m.Element("text", { height: 400 }),
+            ]),
+        back = panel(100),
+        front = panel(200),
+        root = new m.Element("stack", {}, [back, front]),
+        w = new m.Window({ width: 200, height: 100, stacking: "scene" })
+            .setRoot(root)
+            .open();
+    const input = (code: number, x: number, y: number) =>
+        m.deliverEvent({
+            session: w._session,
+            code,
+            x,
+            y,
+            dx: 0,
+            dy: 20,
+            value: 1,
+        });
+    // At x=95 the front body covers the back track, but its own track is at 190.
+    input(15, 95, 80);
+    assert.equal(front.viewport.scrollY, 20);
+    assert.equal(back.viewport.scrollY, 0);
+    input(16, 95, 80);
+    input(18, 0, 0);
+    assert.equal(back.viewport.scrollY, 90);
+    input(16, 95, 30);
+    input(17, 0, 15);
+    assert.equal(back.viewport.scrollY, 150);
+    input(18, 0, 25);
+    assert.equal(back.viewport.scrollY, 190);
+    assert.equal(front.viewport.scrollY, 20);
+    // A bare canvas press still selects the front panel for keyboard scrolling.
+    input(16, 50, 50);
+    m.deliverEvent({ session: w._session, code: 19, value: 65364 });
+    assert.equal(front.viewport.scrollY, 68);
+    front.update({ pointerEvents: true });
+    input(16, 95, 80);
+    assert.equal(back.viewport.scrollY, 190);
+    w.dispose();
+});
+
 test("scrollbar drags, paging and focused keyboard scrolling clamp both axes", () => {
     const m = managed(),
         child = new m.Element("text", { width: 500, height: 600 }),
@@ -447,6 +610,80 @@ test("ancestor scrollbar overlays own drags above nested scrolling content", () 
     assert.equal(inner.viewport.scrollX, 0);
     window.dispose();
 });
+
+test(
+    "layered scrollbar drag crosses an interactive overlay without leaking motion or release",
+    { skip: !canRunGuiProbe },
+    () => {
+        // Canvas (95,10) -> (95,60). Drag starts use window coordinates
+        // (+7,+11), GDK pointer events use surface coordinates (+3,+5 more).
+        const source = `${guiWrapper}
+globalThis.__nonaIoLoop=()=>{};
+const panel=new Element('column',{width:100,height:100,scroll:true},[new Element('text',{height:400})]);
+const cover=new Element('drawing',{x:90,y:50,width:10,height:50,pointerEvents:true,dragCapture:true});
+const w=new Window({width:100,height:100,stacking:'scene'}).setRoot(new Element('stack',{},[panel,cover])).open();
+function drain(){let n;do{n=poller.poll(0);for(let i=0;i<n;i++)poller.run(i);}while(n);}
+for(const type of ['pointerenter','pointerdown','pointermove','pointerup','pointerleave'])
+    cover.on(type,e=>console.log(e.type));
+console.log('press',guiPointer(2,105,26,1,0));
+guiScrollInject(1);drain();
+console.log('move',guiPointer(1,105,76,0,256));
+guiScrollInject(2);drain();
+console.log('drag',panel.viewport.scrollY);
+if(guiPointer(3,105,76,2,256))throw Error('other button stole drag');
+console.log('release',guiPointer(3,105,76,1,256));
+guiScrollInject(3);drain();
+console.log('end',w._scrollDrag===null);
+guiPointer(1,105,76,0,0);drain();
+guiPointer(2,105,76,1,0);
+guiPointer(3,105,26,1,256);drain();
+guiPointer(2,105,26,1,0);
+guiPointer(16,0,0,0,0);
+guiPointer(1,105,76,0,0);drain();
+w.dispose();`;
+        const result = runGuiProbe(
+            guiScrollProbe(source, false, true, [102, 21, 0, 50]),
+        );
+        assert.equal(result.status, 0, result.stderr + result.stdout);
+        assert.equal(
+            result.stdout.replace(/\r/g, ""),
+            "press false\nmove false\ndrag 200\nrelease false\npointerenter\nend true\n" +
+                "pointermove\npointerdown\npointerup\npointerleave\npointerenter\npointermove\n",
+        );
+    },
+);
+
+test(
+    "layered wheel routing respects a scroll panel above a native textview",
+    { skip: !canRunGuiProbe },
+    () => {
+        // GTK picks the textview at window (31,36), canvas (24,25), even
+        // through the panel body. Only its track has a GTK input widget.
+        const source = `${guiWrapper}
+globalThis.__nonaIoLoop=()=>{};
+const view=new Element('textview',{width:200,height:100});
+const panel=new Element('column',{x:22,y:23,width:80,height:60,scroll:true,background:'#ffffff'},
+    [new Element('text',{height:300})]);
+const root=new Element('stack',{},[view,panel]);
+const w=new Window({width:200,height:100,stacking:'scene'}).setRoot(root).open();
+function wheel(expected){
+    if(guiScrollInject(6)!==expected)throw Error('wrong wheel owner');
+    const count=poller.poll(0);
+    for(let i=0;i<count;i++)poller.run(i);
+}
+wheel(1);
+if(panel.viewport.scrollY!==1.5)throw Error('panel did not move');
+root.setChildren([panel,view]);
+wheel(0);
+root.setChildren([view,panel]);
+panel.update({x:25});
+wheel(0);
+if(panel.viewport.scrollY!==1.5)throw Error('textview wheel leaked');
+w.dispose();`;
+        const result = runGuiProbe(guiScrollProbe(source, false, true));
+        assert.equal(result.status, 0, result.stderr + result.stdout);
+    },
+);
 
 test("native controls retain focus priority when their legacy scroll flag is set", () => {
     const m = managed(),

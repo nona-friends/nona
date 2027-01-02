@@ -72,6 +72,13 @@ class Allocations(unittest.TestCase):
         self.assertTrue(hasattr(receipts, "validate_control_allocations"), "native border acceptance is missing")
         return receipts.validate_control_allocations(self.native, self.raw, self.frame, self.fixture, self.surface)
 
+    def test_appearance_title_is_specific_to_its_own_fixture(self):
+        self.frame["name"] = "Native appearance"
+        with self.assertRaisesRegex(AssertionError, "wrong native window"):
+            self.check()
+        receipts.validate_control_allocations(self.native, self.raw, self.frame, self.fixture,
+                                              self.surface, title="Native appearance")
+
     @staticmethod
     def content_queries(control, root):
         # Hypothetical NEW native queries, kept separate from the original raw

@@ -55,3 +55,16 @@ and [X11/Wayland acceptance protocol](/reference/gui#multiline-desktop-acceptanc
 Hosted acceptance for the final revision remains pending.
 
 See the [virtual list, log and SQL table interfaces](/reference/gui-virtual) and [99-card runnable sample](https://github.com/40oleg/nona/blob/main/site/samples/gui-virtual.linux.mjs) for bounded rows, stable focus/selection and navigation (#699).
+
+## تنسيق عناصر التحكم الأصلية
+
+عند توفر `capabilities.controlAppearance` يمكنك تخصيص كل حالة. تعيد `appearance: null` سمة GTK. عند توفر `capabilities.sceneStacking` يتيح `stacking: "scene"` الرسم فوق الزر. انقر على العلامة البرتقالية مرتين. تنشّط النقرة الثانية زر Details.
+
+[أولوية الحالات](/reference/gui-elements#native-control-appearance) · [المنصات المدعومة](/reference/gui#control-appearance-and-backend-support)
+
+```sh
+node dist/cli.js build site/samples/gui-appearance.linux.mjs --target linux-x64 -o work/gui-appearance
+./work/gui-appearance
+```
+
+<<< ../../../samples/gui-appearance.linux.mjs{js}

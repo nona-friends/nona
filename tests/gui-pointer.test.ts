@@ -68,6 +68,149 @@ function hits(packet: Uint32Array) {
     return out;
 }
 
+test(
+    "layered pointer capture survives control reorder and failed staging",
+    { skip: !canRunGuiProbe },
+    () => {
+        const source =
+            guiWrapper +
+            `
+function check(v,label){if(!v)throw Error(label);}
+const entry=new Element('entry',{width:90,height:45,text:'keep'});
+const cover=new Element('drawing',{width:40,height:40,pointerEvents:true,dragCapture:true,background:'#ff0000'});
+const passive=new Element('drawing',{width:90,height:45,background:'#00000080'});
+const disabled=new Element('button',{width:90,height:45,enabled:false});
+const root=new Element('stack',{width:90,height:45},[entry,cover,passive]);
+const w=new Window({stacking:'scene'}).setRoot(root).open();
+const sets=guiControlStat(8);
+check(guiStat(8)===2 && guiControlStat(256)===2 && guiControlStat(248)===entry.id,'layer anchor');
+check(!guiPointer(1,50,5,0,0),'passive over entry');
+check(!guiPointer(2,10,5,9,0),'popup owns input');
+check(guiPointer(2,10,5,1,0),'active over entry');
+const invalid=new Uint32Array(w._scenePacket),live=guiPointerState(${P.table});
+for(let i=0;i<invalid[10];i++)if(invalid[160+i*32]===15)
+    new DataView(invalid.buffer).setFloat64(648+128*i,0,true);
+check(native(invalid)<0 && guiPointerState(${P.table})===live,'late hit validation');
+check(guiStat(8)-guiStat(9)===2 && guiControlStat(256)===2,'discard candidate layers');
+guiPointerSignal(3);
+let failed=false;
+try {root.setChildren([cover,entry,disabled,passive]);} catch(e) {failed=true;}
+check(failed && guiPointerState(${P.capture})===cover.id && guiControlStat(256)===2,'rollback');
+root.setChildren([cover,entry,disabled,passive]);
+check(guiControlStat(248)===disabled.id && guiControlStat(8)===sets,'identity');
+check(guiPointer(3,10,5,1,0),'captured release');
+check(!guiPointer(2,10,5,1,0),'disabled blocker');
+root.setChildren([entry,disabled,cover,passive]);
+check(guiPointer(2,10,5,1,0),'reordered overlay');
+guiPointer(3,10,5,1,0);
+const recordings=guiStat(8);
+root.setChildren([entry,cover,disabled,passive]);
+check(guiStat(8)===recordings+3 && guiControlStat(248)===entry.id,'alternating layers');
+check(!guiPointer(2,10,5,1,0),'passive paint above disabled');
+root.setChildren([entry,cover,passive]);
+cover.update({x:10.25,y:9.75,width:0.5,height:4.5});
+check(guiControlStat(272)===1 && guiControlStat(280)===6,'GTK blocker covers both edges');
+check(guiPointer(2,10,9,1,0),'subpixel target');
+guiPointer(3,10,9,1,0);
+check(guiPointer(2,10,14,1,0),'fractional bottom strip');
+guiPointer(3,10,14,1,0);
+check(!guiPointer(2,11,10,1,0) && !guiPointer(2,10,15,1,0),'exclusive target edges');
+const fractional=new Uint32Array(w._scenePacket);
+for(let i=0;i<fractional[10];i++)if(fractional[160+i*32]===15)
+    new DataView(fractional.buffer).setFloat64(680+128*i,0.5,true);
+check(native(fractional)<0,'unsnapped target rejected');
+cover.update({x:0,y:0,width:90,height:100});
+root.update({scroll:true});
+check(!guiPointer(2,85,5,1,0),'ancestor track above pointer region');
+const panel=new Element('stack',{scroll:true,width:70,height:45});
+root.setChildren([entry,cover,panel]);
+check(guiPointer(2,10,5,1,0),'wheel-only panel preserves pointer eligibility');
+guiPointer(3,10,5,1,0);
+const track=new Uint32Array(w._scenePacket),before=guiStat(8);
+for(let i=0;i<track[10];i++)if(track[160+i*32]===19)
+    new DataView(track.buffer).setFloat64(664+128*i,-1,true);
+check(native(track)<0 && guiStat(8)===before,'invalid track rejected before recording');
+w.close();
+check(guiStat(8)===guiStat(9) && guiStat(10)===guiStat(11),'recording ownership');
+console.log('layered ok');`;
+        const r = runGuiProbe(
+            guiPointerProbe(source, false, { layered: true }),
+        );
+        assert.equal(r.status, 0, r.stderr + r.stdout);
+        assert.equal(r.stdout.trim(), "layered ok");
+    },
+);
+
+test(
+    "layered Details gesture crossing the badge leaves the next click to the badge",
+    { skip: !canRunGuiProbe },
+    () => {
+        const source = `${guiWrapper}
+const details=new Element('button',{x:24,y:228,width:200,height:52,text:'Details'});
+const badge=new Element('drawing',{x:24,y:228,width:48,height:52,pointerEvents:true});
+const root=new Element('stack',{},[details,badge]);
+const w=new Window({width:480,height:360,stacking:'scene'}).setRoot(root).open();
+for(const type of ['pointerenter','pointerdown','pointermove','pointerup'])
+    badge.on(type,e=>console.log(e.type));
+function drain(){let n;do{n=poller.poll(0);for(let i=0;i<n;i++)poller.run(i);}while(n);}
+console.log('press',guiPointer(2,74,254,1,0));
+console.log('move',guiPointer(1,70,254,0,256));
+drain();
+console.log('release',guiPointer(3,70,254,1,256));
+drain();
+guiPointer(2,70,254,1,0);
+guiPointer(3,70,254,1,256);
+drain();
+w.dispose();`;
+        const result = runGuiProbe(
+            guiPointerProbe(source, false, { layered: true }),
+        );
+        assert.equal(result.status, 0, result.stderr + result.stdout);
+        assert.equal(
+            result.stdout.replace(/\r/g, ""),
+            "press false\nmove false\nrelease false\npointerenter\npointerdown\npointerup\n",
+        );
+    },
+);
+
+test(
+    "layered GTK entry selection keeps motion across scene updates until release or cancellation",
+    { skip: !canRunGuiProbe },
+    () => {
+        const source = `${guiWrapper}
+function check(v,label){if(!v)throw Error(label);}
+const entry=new Element('entry',{width:180,height:48,text:'select this text'});
+const cover=new Element('drawing',{x:80,width:100,height:48});
+const root=new Element('stack',{},[entry,cover]);
+const w=new Window({stacking:'scene'}).setRoot(root).open();
+check(!guiPointer(2,10,20,1,0),'entry press');
+cover.update({pointerEvents:true,dragCapture:true});
+check(!guiPointer(1,90,20,0,256),'selection motion');
+check(!guiPointer(3,90,20,2,256),'other release');
+check(!guiPointer(1,120,20,0,256),'selection continues');
+check(!guiPointer(3,120,20,1,256),'selection release');
+check(guiPointerState(${P.hover})===cover.id,'hover refreshed');
+check(guiPointer(2,120,20,1,0),'drawing press');
+check(guiPointer(2,10,20,2,256),'captured secondary press over entry');
+check(guiPointer(3,10,20,2,768),'captured secondary release');
+check(guiPointer(3,10,20,1,256),'captured release over entry');
+check(!guiPointer(2,10,20,1,0),'entry press before cancellation');
+guiPointer(16,0,0,0,0);
+check(guiPointer(1,90,20,0,0),'motion after broken grab');
+check(!guiPointer(2,10,20,3,0),'secondary entry press');
+check(!guiPointer(3,90,20,3,1024),'secondary entry release');
+check(guiPointer(1,90,20,0,0),'motion after secondary release');
+check(!guiPointer(2,10,60,1,0),'empty press');
+check(guiPointer(1,90,20,0,256),'empty space does not own motion');
+guiPointer(3,90,20,1,256);
+w.dispose();`;
+        const result = runGuiProbe(
+            guiPointerProbe(source, false, { layered: true }),
+        );
+        assert.equal(result.status, 0, result.stderr + result.stdout);
+    },
+);
+
 test("scene pointer eligibility and capture are explicit validated properties", () => {
     const { Element } = managed();
     assert.equal(new Element("stack").properties.pointerEvents, false);
@@ -103,26 +246,111 @@ test("scene pointer eligibility and capture are explicit validated properties", 
     panel.update({ pointerEvents: false, dragCapture: false });
 });
 
-for (const stress of [false, true])
-    test(
-        `native scene pointer routing and capture gcStress=${stress}`,
-        { skip: !canRunGuiProbe },
-        () => {
-            const source =
-                guiWrapper +
-                `
+const pointerScene = `
 const a=new Element('stack',{width:40,height:30,pointerEvents:true,dragCapture:true});
 const b=new Element('stack',{x:10,width:15,height:15,pointerEvents:true});
 const control=new Element('button',{x:50,width:25,height:25,text:'native'});
 const root=new Element('stack',{width:100,height:50,clip:true},[a,b,control]);
 const w=new Window().setRoot(root).open();
-for(const e of [a,b]) for(const type of ['pointerenter','pointerleave','pointerdown','pointermove','pointerup']) e.on(type,v=>console.log(e===a?'a':'b',v.type,v.button,v.x,v.y,v.modifiers));
 function drain(){let n=0;do{n=poller.poll(0);for(let i=0;i<n;i++)poller.run(i);}while(n);}
+`;
+
+test(
+    "GTK keeps overlapping button presses until both releases in either order",
+    { skip: !canRunGuiProbe },
+    () => {
+        const source = `${guiWrapper}${pointerScene}
+for(const e of [a,b]) for(const type of ['pointerenter','pointerleave','pointerdown','pointermove','pointerup'])
+    e.on(type,v=>console.log(e===a?'a':'b',v.type,v.button));
+function forward(type,x,button,modifiers){
+    if(guiPointer(type,x,5,button,modifiers))console.log('consumed',type,button);
+}
+for(const [first,last,held] of [[2,1,256],[1,2,512]]){
+    console.log('first',first);
+    forward(2,60,2,0);
+    forward(1,5,0,512);
+    forward(2,5,1,512);
+    forward(3,5,first,768);
+    forward(1,12,0,held);
+    forward(3,12,last,held);
+    drain();
+}
+w.dispose();`;
+        const result = runGuiProbe(guiPointerProbe(source, false));
+        assert.equal(result.status, 0, result.stderr + result.stdout);
+        assert.equal(
+            result.stdout.replace(/\r/g, ""),
+            "first 2\nb pointerenter 0\nfirst 1\nb pointerleave 0\nb pointerenter 0\n",
+        );
+    },
+);
+
+test(
+    "GTK distinguishes extra buttons and resets ownership on cancellation or a fresh press",
+    { skip: !canRunGuiProbe },
+    () => {
+        const source = `${guiWrapper}${pointerScene}
+function check(v,label){if(!v)throw Error(label);}
+check(!guiPointer(2,60,5,1,0),'native primary');
+check(!guiPointer(2,5,5,65,256),'extra button');
+check(!guiPointer(2,5,5,4294967295,256),'highest button');
+check(!guiPointer(2,5,5,65,256),'repeat with other buttons down');
+check(!guiPointer(2,5,5,0,256),'zero cannot start a gesture');
+for(let i=2;i<=32;i++)check(!guiPointer(2,5,5,i,256),'overlapping presses');
+check(!guiPointer(3,5,5,129,256),'unmatched release');
+check(!guiPointer(3,5,5,1,256),'primary release');
+for(let i=32;i>=2;i--)check(!guiPointer(3,5,5,i,0),'overlapping releases');
+check(!guiPointer(1,5,5,0,0),'extra buttons still held');
+check(!guiPointer(3,5,5,65,0),'extra release');
+check(!guiPointer(3,12,5,4294967295,0),'last release');
+check(guiPointerState(${P.hover})===b.id,'final hover');
+check(guiPointer(1,5,5,0,0),'motion resumed');
+guiPointer(2,60,5,2,0);
+guiPointer(2,5,5,1,512);
+guiPointer(16,0,0,0,0);
+check(guiPointer(1,5,5,0,0),'cancel cleared all buttons');
+guiPointer(2,60,5,1,0);
+check(guiPointer(2,5,5,1,0),'fresh press');
+check(guiPointerState(${P.capture})===a.id,'scene capture');
+check(guiPointer(3,60,5,1,256),'captured release');
+w.dispose();`;
+        const result = runGuiProbe(guiPointerProbe(source, false));
+        assert.equal(result.status, 0, result.stderr + result.stdout);
+    },
+);
+
+test(
+    "GTK cancels before routing a press that would overflow button storage",
+    { skip: !canRunGuiProbe },
+    () => {
+        const source = `${guiWrapper}${pointerScene}
+const capacity=(${P.size}-${P.inlineButtons})/4;
+for(let i=1;i<=capacity;i++)guiPointer(2,60,5,i,0);
+guiPointerSignal(3);
+if(!guiPointer(2,5,5,65,0)||guiPointerState(${P.capture})!==a.id)
+    throw Error('untracked press after allocation failure');
+if(!guiPointer(3,12,5,65,0)||guiPointerState(${P.hover})!==b.id)
+    throw Error('lost capture after allocation failure');
+w.dispose();`;
+        const result = runGuiProbe(guiPointerProbe(source, false));
+        assert.equal(result.status, 0, result.stderr + result.stdout);
+    },
+);
+
+for (const stress of [false, true])
+    test(
+        `native scene pointer routing and capture gcStress=${stress}`,
+        { skip: !canRunGuiProbe },
+        () => {
+            const source = `${guiWrapper}${pointerScene}
+for(const e of [a,b]) for(const type of ['pointerenter','pointerleave','pointerdown','pointermove','pointerup']) e.on(type,v=>console.log(e===a?'a':'b',v.type,v.button,v.x,v.y,v.modifiers));
 guiPointer(1,12,5,0,4); drain();
 guiPointer(2,5,5,1,4);
 guiPointer(1,60,5,0,256);
 guiPointer(3,60,5,1,256); drain();
 guiPointer(1,60,5,0,0); drain();
+if(guiPointer(2,60,5,1,0)||guiPointer(1,5,5,0,256)||guiPointer(3,5,5,1,256))
+    throw Error('native stacking lost the button gesture');
 guiPointer(1,100,5,0,0); drain();
 w.close(); console.log('done');
 `;
@@ -132,7 +360,8 @@ w.close(); console.log('done');
                 r.stdout.replace(/\r/g, ""),
                 "b pointerenter 0 12 5 4\nb pointermove 0 12 5 4\n" +
                     "b pointerleave 0 5 5 4\na pointerenter 0 5 5 4\na pointerdown 1 5 5 4\n" +
-                    "a pointermove 0 60 5 256\na pointerup 1 60 5 256\na pointerleave 0 60 5 256\ndone\n",
+                    "a pointermove 0 60 5 256\na pointerup 1 60 5 256\na pointerleave 0 60 5 256\n" +
+                    "a pointerenter 0 5 5 256\na pointerleave 0 100 5 0\ndone\n",
             );
         },
     );

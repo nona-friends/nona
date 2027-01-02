@@ -24,6 +24,7 @@ export const guiSelectionCalls: [string, string, string][] = [
         ["gtk_popover_get_child", "p"],
         ["gtk_popover_set_child", "pp"],
         ["gtk_widget_measure", "ppppppp"],
+        ["gtk_scrolled_window_get_vadjustment", "p"],
         ["gtk_scrolled_window_set_max_content_height", "pp"],
         ["gtk_scrolled_window_set_propagate_natural_height", "pp"],
         ["gtk_scrolled_window_set_propagate_natural_width", "pp"],
@@ -164,6 +165,9 @@ function creation(b: RuntimeBuilder) {
         a.load("rax", slot(64));
         a.store(f(C.popover), "rax");
         call(a, "gtk_scrolled_window_set_child", [slot(80), slot(72)]);
+        call(a, "gtk_scrolled_window_get_vadjustment", [slot(80)]);
+        load(a, 48);
+        a.store(f(C.popupAdjustment), "rax");
         a.load("rax", slot(56));
         a.jmp(done);
         a.label(failed);
@@ -220,6 +224,31 @@ function creation(b: RuntimeBuilder) {
 }
 
 function callbacks(b: RuntimeBuilder) {
+    // GtkAdjustment::changed reports new content/page geometry after GTK
+    // applies row state styles. Scrolling alone emits value-changed instead.
+    // Coalesce changes until GTK has finished allocating the viewport.
+    // Changing the size request inside allocation could lose the resize.
+    b.fn("gui.selection.popupResizeCallback", 56, (a) => {
+        const pending = a.unique("pending");
+        a.load("rax", { base: "rsi", disp: C.popupResizeSource });
+        a.test("rax", "rax");
+        a.jcc("ne", pending);
+        a.store(slot(48), "rsi");
+        a.lea("rdx", { rip: "gui.selection.resizeIdle" });
+        call(a, "g_idle_add_full", [200, "rdx", slot(48), 0]);
+        a.shl("rax", 32);
+        a.shr("rax", 32);
+        load(a, 48);
+        a.store(f(C.popupResizeSource), "rax");
+        a.label(pending);
+    });
+    b.fn("gui.selection.resizeIdle", 40, (a) => {
+        a.mov("rax", 0);
+        a.store({ base: "rdi", disp: C.popupResizeSource }, "rax");
+        a.mov("rcx", "rdi");
+        a.call("gui.selection.measurePopup");
+        a.mov("rax", 0); // G_SOURCE_REMOVE
+    });
     for (const dropdown of [false, true])
         b.fn(
             "gui.selection." + (dropdown ? "dropdown" : "list") + "Callback",
@@ -304,6 +333,7 @@ function callbacks(b: RuntimeBuilder) {
         a.label(done);
     });
     b.fn("gui.selection.caption", 72, (a) => {
+        a.store(slot(48), "rcx");
         a.mov("r10", "rcx");
         a.load("rax", f(C.kind));
         const done = a.unique("done"),
@@ -324,7 +354,24 @@ function callbacks(b: RuntimeBuilder) {
         a.label(none);
         a.lea("rdx", { rip: "gui.input.empty" });
         a.label(ready);
-        call(a, "gtk_menu_button_set_label", ["rcx", "rdx"]);
+        // User selection may replace the label outside a scene transaction.
+        // During commit the old provider is already detached.
+        a.store(slot(56), "rdx");
+        a.store(slot(64), "rcx");
+        load(a, 48); // R10 was advanced into the selection snapshot.
+        a.load("rdx", f(C.appearance));
+        const plain = a.unique("plain");
+        a.test("rdx", "rdx");
+        a.jcc("e", plain);
+        a.call("gui.appearance.detachTree");
+        a.label(plain);
+        call(a, "gtk_menu_button_set_label", [slot(64), slot(56)]);
+        load(a, 48);
+        a.load("rdx", f(C.appearance));
+        a.test("rdx", "rdx");
+        a.jcc("e", done);
+        a.load("rcx", slot(64));
+        a.call("gui.appearance.attachTree");
         a.label(done);
     });
 }
@@ -834,8 +881,18 @@ function reconciliation(b: RuntimeBuilder) {
         a.call("gui.selection.applySelected");
         a.load("rcx", slot(48));
         a.call("gui.selection.caption");
+        a.load("rcx", slot(72));
+        a.call("gui.selection.release");
+        a.label(done);
+    });
+    // Measure after installing the provider on the committed rows, including
+    // style-only changes and restoration of the system theme.
+    b.fn("gui.selection.measurePopup", 152, (a) => {
+        a.store(slot(48), "rcx");
+        a.load("rax", { base: "rcx", disp: C.selectionList });
+        a.store(slot(80), "rax");
         // GTK adds a non-overlay scrollbar to its horizontal requisition
-        // only with GTK_POLICY_ALWAYS. Reserve that width when the committed
+        // only with GTK_POLICY_ALWAYS. Reserve that width when the current
         // rows need a scrollbar at the popup's height cap.
         load(a, 48);
         a.load("rax", f(C.kind));
@@ -858,9 +915,6 @@ function reconciliation(b: RuntimeBuilder) {
         a.label(policyReady);
         call(a, "gtk_scrolled_window_set_policy", [slot(128), 2, "r8"]);
         a.label(noPopup);
-        a.load("rcx", slot(72));
-        a.call("gui.selection.release");
-        a.label(done);
     });
 }
 
@@ -917,6 +971,19 @@ export function connectSelectionSignals(a: Assembler, control: number) {
             ]);
             load(a, control);
             a.store(f(C.closedSignal), "rax");
+            a.load("rcx", f(C.popupAdjustment));
+            a.lea("rdx", { rip: "gui.input.changed" });
+            a.lea("r8", { rip: "gui.selection.popupResizeCallback" });
+            call(a, "g_signal_connect_data", [
+                "rcx",
+                "rdx",
+                "r8",
+                slot(control),
+                0,
+                0,
+            ]);
+            load(a, control);
+            a.store(f(C.popupAdjustmentSignal), "rax");
             a.load("rcx", slot(control));
             a.call("gui.input.connectPopupShortcuts");
         }
@@ -930,18 +997,27 @@ export function releaseSelectionControl(a: Assembler, control: number) {
     a.cmp("rax", 16);
     const noPopup = a.unique("noPopupShortcuts");
     a.jcc("ne", noPopup);
-    // An in-flight GTK event can retain the controller past widget retirement.
-    // Disconnect its window callbacks before the owning slot can be reused.
-    for (const id of [C.popupKeyPressed, C.popupKeyReleased]) {
+    // Disconnect native callbacks and cancel pending measurements before
+    // the owning slot can be reused.
+    for (const [source, id] of [
+        [C.popupKey, C.popupKeyPressed],
+        [C.popupKey, C.popupKeyReleased],
+        [C.popupAdjustment, C.popupAdjustmentSignal],
+    ] as const) {
         load(a, control);
         a.load("rdx", f(id));
-        const skip = a.unique("skipPopupShortcutDisconnect");
+        const skip = a.unique("skipPopupDisconnect");
         a.test("rdx", "rdx");
         a.jcc("e", skip);
-        a.load("rcx", f(C.popupKey));
+        a.load("rcx", f(source));
         call(a, "g_signal_handler_disconnect", ["rcx", "rdx"]);
         a.label(skip);
     }
+    load(a, control);
+    a.load("rcx", f(C.popupResizeSource));
+    a.test("rcx", "rcx");
+    a.jcc("e", noPopup);
+    call(a, "g_source_remove", ["rcx"]);
     a.label(noPopup);
     for (const [source, id] of [
         [C.selectionList, C.selectionSignal],

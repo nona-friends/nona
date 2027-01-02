@@ -338,6 +338,50 @@ test("virtual updates roll back tree, offsets, model and ownership on native sta
     w.dispose();
 });
 
+test("nested VirtualList rollback preserves control appearance on reopen", () => {
+    const m = managed(),
+        button = new m.Element("button", {
+            text: "Save",
+            appearance: { color: "#123456" },
+        }),
+        list = new m.VirtualList({
+            items: [{ id: 1 }],
+            key: (item: any) => item.id,
+            createRow: () => button,
+            updateRow(row: any) {
+                row.update({ appearance: null });
+                throw new Error("row failed");
+            },
+        }),
+        column = new m.Element("column", {}, [list.root]),
+        root = new m.Element("stack", {}, [column]),
+        w = new m.Window().setRoot(root).open(),
+        packet = w._scenePacket,
+        props = button.properties;
+    const css = () => {
+        const p = w._scenePacket;
+        for (let i = 0; i < p[10]; i++) {
+            const word = 160 + 32 * i;
+            if (p[word] !== 18) continue;
+            const start = p[word + 1],
+                bytes = new Uint8Array(p.buffer);
+            return new TextDecoder().decode(
+                bytes.subarray(start, bytes.indexOf(0, start)),
+            );
+        }
+        assert.fail("missing appearance record");
+    };
+    const committed = css();
+    assert.match(committed, /color:#123456/);
+    assert.throws(() => list.setItems([{ id: 1 }]), /row failed/);
+    assert.equal(button.properties, props);
+    assert.equal(w._scenePacket, packet);
+    w.close();
+    w.open();
+    assert.equal(css(), committed);
+    w.dispose();
+});
+
 test("paused reorder keeps the visible key and sub-row offset; updated selection clamps by key", () => {
     const m = managed(),
         items = Array.from({ length: 10 }, (_, id) => ({

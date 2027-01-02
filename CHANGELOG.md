@@ -35,6 +35,21 @@
   fallbacks from a pinned revision. Check the 400-ID independent verification
   threshold separately ([#819](https://github.com/nona-friends/nona/issues/819)).
 
+- Add opt-in GTK control `appearance` for colors, borders, radii, fonts,
+  padding and minimum sizes. Normal, checked, focus, hover, pressed and
+  disabled overrides apply in that order. Set `appearance: null` to restore
+  the theme. Native controls retain accessibility, editing and activation.
+  Paint editable backgrounds once across text and padding. Preserve stretch
+  sizing for style-only overrides.
+  Keep committed styles on reopen after a failed `VirtualList` update.
+  Use `stacking: "scene"` for shared paint and pointer order. Passive scroll
+  panels let presses reach underlying scrollbars. GTK keeps motion and all
+  overlapping button releases when a control press or scrollbar drag crosses
+  an interactive drawing.
+  Reject incomplete canvas dimensions before replacing layers. See
+  [capabilities and pending Windows/macOS support](docs/gui.md#control-appearance-and-backend-support)
+  ([#786](https://github.com/nona-friends/nona/issues/786)).
+
 - Append finite floating-point JSON values directly into UTF-16, UTF-8 and
   Latin-1 output storage, including segmented builders, without managed
   temporary number strings. Preserve integer fast paths and non-finite `null`

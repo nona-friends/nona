@@ -1,3 +1,5 @@
+import type { Assembler } from "../backend/machine/context.js";
+import { GuiControl as C } from "./gui-input-records.js";
 import { RuntimeBuilder, slot } from "./abi.js";
 import { renderCall as call } from "./gui-render-api.js";
 
@@ -6,6 +8,46 @@ import { renderCall as call } from "./gui-render-api.js";
 // GTK takes its own reference on commit; neither widgets nor textures retain
 // pointers into the packet. The image is a fixed 20 logical-pixel decoration.
 export function buttonContent(b: RuntimeBuilder) {
+    // RCX=control, RDX=validated label. Release staged content only after
+    // GTK has taken its reference, before styling the new child hierarchy.
+    b.fn("gui.input.commitLabel", 72, (a) => {
+        a.store(slot(48), "rcx");
+        a.store(slot(64), "rdx");
+        a.load("rax", { base: "rcx", disp: C.widget });
+        a.store(slot(56), "rax");
+        const f = (disp: number) => ({ base: "r10" as const, disp });
+        a.load("r10", slot(48));
+        a.load("rax", f(C.kind));
+        const notButton = a.unique("notButton"),
+            notToggle = a.unique("notToggle"),
+            labelled = a.unique("labelled");
+        a.cmp("rax", 10);
+        a.jcc("ne", notButton);
+        a.load("rdx", f(C.content));
+        const plainButton = a.unique("plainButton");
+        a.test("rdx", "rdx");
+        a.jcc("e", plainButton);
+        call(a, "gtk_button_set_child", [slot(56), "rdx"]);
+        a.load("r10", slot(48));
+        a.load("rcx", f(C.content));
+        a.mov("rax", 0);
+        a.store(f(C.content), "rax");
+        call(a, "g_object_unref", ["rcx"]);
+        a.jmp(labelled);
+        a.label(plainButton);
+        call(a, "gtk_button_set_label", [slot(56), slot(64)]);
+        // GTK names the button from this visual-label relation before its
+        // LABEL property. Nona publishes the effective name below.
+        call(a, "gtk_accessible_reset_relation", [slot(56), 10]); // LABELLED_BY
+        a.jmp(labelled);
+        a.label(notButton);
+        a.cmp("rax", 12);
+        a.jcc("ne", notToggle);
+        call(a, "gtk_check_button_set_label", [slot(56), slot(64)]);
+        a.label(notToggle);
+        a.label(labelled);
+    });
+
     b.fn("gui.input.buttonContent", 120, (a) => {
         a.store(slot(48), "rcx");
         a.store(slot(56), "rdx");
@@ -78,6 +120,28 @@ export function buttonContent(b: RuntimeBuilder) {
         }
         a.load("rax", slot(112));
     });
+}
+
+export function prepareButtonContent(
+    a: Assembler,
+    control: number,
+    record: number,
+    packet: number,
+    failed: string,
+) {
+    const noContent = a.unique("noContent");
+    a.load("r10", slot(control));
+    a.load("rax", { base: "r10", disp: C.kind });
+    a.cmp("rax", 10);
+    a.jcc("ne", noContent);
+    a.load("rcx", slot(record));
+    a.load("rdx", slot(packet));
+    a.call("gui.input.buttonContent");
+    a.cmp("rax", -1);
+    a.jcc("e", failed);
+    a.load("r10", slot(control));
+    a.store({ base: "r10", disp: C.content }, "rax");
+    a.label(noContent);
 }
 
 export const GuiChooser = {

@@ -55,3 +55,16 @@ and [X11/Wayland acceptance protocol](/reference/gui#multiline-desktop-acceptanc
 Hosted acceptance for the final revision remains pending.
 
 See the [virtual list, log and SQL table interfaces](/reference/gui-virtual) and [99-card runnable sample](https://github.com/40oleg/nona/blob/main/site/samples/gui-virtual.linux.mjs) for bounded rows, stable focus/selection and navigation (#699).
+
+## Style des contrôles natifs
+
+Avec `capabilities.controlAppearance`, personnalisez chaque état. `appearance: null` rétablit le thème GTK. Si `capabilities.sceneStacking` est disponible, `stacking: "scene"` permet de dessiner sur un bouton. Cliquez deux fois sur la pastille orange. Le second clic active Details.
+
+[Priorité des états](/reference/gui-elements#native-control-appearance) · [Plateformes](/reference/gui#control-appearance-and-backend-support)
+
+```sh
+node dist/cli.js build site/samples/gui-appearance.linux.mjs --target linux-x64 -o work/gui-appearance
+./work/gui-appearance
+```
+
+<<< ../../../samples/gui-appearance.linux.mjs{js}
