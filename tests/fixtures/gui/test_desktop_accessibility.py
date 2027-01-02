@@ -2611,6 +2611,168 @@ class WireDriver(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "stale"):
             access.component_receipt(node, 1, pid=42)
 
+    def reopened_chooser(self, cancel_delay, *, preceding=0, after_lookup=None, on_focus=None):
+        import ast
+        import desktop
+
+        # Only the new frame and root are exported. Live GetChildren exposes
+        # the button and a full lookahead of seven unrelated, silent siblings.
+        self.delay = 0.01
+        self.nodes["/root"][3] = ["/reopened"]
+        self.nodes["/reopened"] = ["Owned frame", 102, "/root", ["/box"]]
+        earlier = ["/earlier" + str(i) for i in range(preceding)]
+        siblings = ["/other" + str(i) for i in range(7)]
+        self.nodes["/box"] = ["", 101, "/reopened", [*earlier, "/button", *siblings]]
+        for path in earlier + siblings: self.nodes[path] = ["", 101, "/box", []]
+        self.nodes["/button"][0] = "Choose folder"
+        self.exported = {"/root", "/reopened"}
+        self.bus.ignore_limits = False
+        self.bus.latency = lambda path, method: self.delay
+        self.bus.cancel_delay = cancel_delay
+        self.bus.drop = lambda path, method: path in siblings and method == "GetAll"
+        self.seat = []
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.trace = access.Trace(Path(directory.name) / "discovery.jsonl")
+
+        def accessible(name, role, within, *, seconds):
+            self.assertEqual((name, role, within, seconds), ("Choose folder", "push button", None, 16))
+            with access.budget(seconds):
+                node = self.lookup(name, role, trace=self.trace)
+            self.assertEqual(access.reference(node), self.ref("/button"))
+            # Discovery cancellation is already scheduled. Keep validation
+            # cleanup independent of the delay chosen for the siblings.
+            self.bus.cancel_delay = 0
+            if after_lookup: after_lookup()
+            return node
+
+        def weston(command):
+            self.seat.append(command)
+            if command == "focus" and on_focus: on_focus()
+
+        # Exercise the actual component -> focus -> validation -> seat order.
+        source = ast.parse(Path(desktop.__file__).read_text(encoding="utf-8"))
+        click = next(n for n in ast.walk(source) if isinstance(n, ast.FunctionDef) and n.name == "click")
+        context = dict(vars(desktop), accessible=accessible, weston=weston, inputs=[], trace=self.trace,
+                       args=SimpleNamespace(backend="wayland"), pyatspi=SimpleNamespace(WINDOW_COORDS=1),
+                       app=SimpleNamespace(pid=42))
+        exec(compile(ast.Module(body=[click], type_ignores=[]), "desktop.py", "exec"), context)
+        context["click"]("Choose folder", "push button", lookup_seconds=16, chooser_request=4)
+
+    def click_records(self):
+        return [json.loads(line) for line in self.trace.path.read_text(encoding="utf-8").splitlines()]
+
+    def test_reopened_chooser_delayed_discovery_does_not_block_live_input(self):
+        # The wider variant matches the reported count, not the unknown hosted tree.
+        for preceding, delay in [(0, 0), (0, 0.115), (79, 0), (79, 0.115)]:
+            with self.subTest(preceding=preceding, cancel_delay=delay):
+                pending = 7 if delay else 0
+                self.reopened_chooser(delay, preceding=preceding)
+                lookup, component, final, click = self.click_records()
+                self.assertEqual((lookup["status"], lookup["bulk"][0]["items"]), ("found", 2))
+                self.assertEqual(lookup["query_count"], 112 if preceding else 26)
+                self.assertEqual(len(lookup["queries"]), min(32, lookup["query_count"]))
+                self.assertEqual(lookup["chooser_request"], 4)
+                self.assertEqual(lookup["click_started_monotonic_ms"], component["click_started_monotonic_ms"])
+                cleanup = lookup["gio_cleanup"][-1]
+                self.assertEqual((cleanup["batch"], cleanup["outstanding_at_cancel"],
+                                  cleanup["outstanding_after_drain"]), ("discovery", 7, pending))
+                self.assertEqual(cleanup["elapsed_ms"], 100 if pending else 0)
+                self.assertEqual(lookup["wait_remaining_ms"], 16000 - lookup["elapsed_ms"])
+                self.assertEqual(lookup["remaining_ms"], 8000 - lookup["elapsed_ms"])
+                self.assertEqual(lookup["outstanding_after"], component["outstanding_before"])
+                self.assertEqual(component["outstanding_before"].get("discovery", 0), pending)
+                self.assertEqual(component["elapsed_ms"], 40)
+                self.assertEqual(component["remaining_ms"], 7960)
+                self.assertEqual(component["subjects"][0]["window_bounds"], [12, 13, 300, 36])
+                self.assertEqual((component["phase"], final["phase"]), ("component-receipt", "validate-input"))
+                for phase in [component, final]:
+                    self.assertEqual((phase["stage"], phase["status"], phase["chooser_request"]),
+                                     ("click-validation", "ok", 4))
+                    self.assertEqual(phase["deadline_monotonic_ms"] - phase["started_monotonic_ms"], 8000)
+                    self.assertEqual(phase["subjects"][0]["validation"], "live")
+                    methods = [q["operation"].split(".")[-1] for q in phase["queries"]]
+                    self.assertEqual(methods[:7], ["GetAll", "GetRole", "GetState", "GetConnectionUnixProcessID",
+                                                   "Get", "Get", "GetChildren"])
+                self.assertEqual(final["outstanding_after"], {"total": 0})
+                self.assertEqual(click["status"], "ok")
+                self.assertEqual(self.seat, ["focus", "move 162.000000 31.000000", "button 272 1", "button 272 0"])
+                self.assertEqual(self.bus.finished, len(self.bus.started))
+                self.assertLessEqual(self.bus.peak, 32)
+
+    def test_reopened_chooser_missing_or_late_component_getall_freezes_failure(self):
+        for delay in [0, 0.115]:
+            for late in [False, True]:
+                with self.subTest(cancel_delay=delay, late=late):
+                    def slow_component():
+                        self.bus.ignore_limits = late
+                        self.bus.drop = lambda p, m: not late and (p, m) == ("/button", "GetAll")
+                        self.bus.latency = lambda p, m: 0.95 if (p, m) == ("/button", "GetAll") else 0.01
+                    with patch.object(access.Trace, "emit", autospec=True, side_effect=access.Trace.emit) as emit:
+                        with self.assertRaisesRegex(RuntimeError, "validation RPC timed out: .*GetAll"):
+                            self.reopened_chooser(delay, preceding=79, after_lookup=slow_component)
+                    lookup, failure, click = self.click_records()
+                    self.assertEqual((lookup["status"], failure["phase"], click["status"]),
+                                     ("found", "component-receipt", "error"))
+                    self.assertEqual(self.seat, [])
+                    getall, = [q for q in failure["queries"] if q["operation"].endswith(".GetAll")]
+                    self.assertEqual((getall["status"], getall["timeout_ms"], getall["elapsed_ms"]), ("error", 800, 800))
+                    self.assertEqual(getall["endpoint"]["path"], "/button")
+                    self.assertEqual(getall["outstanding"].get("discovery", 0), 7 if delay else 0)
+                    self.assertEqual(getall["outstanding"]["validation"], 1)
+                    self.assertFalse(getall["callback_received"])
+                    self.assertEqual(failure["gio_cleanup"][0]["outstanding_at_cancel"], 1)
+                    pending = int(late)
+                    self.assertEqual(failure["outstanding_after"].get("validation", 0), pending)
+                    self.assertEqual(len(access._gio_outstanding), pending)
+                    self.assertEqual(self.bus.context.depth, 0)
+                    self.assertEqual(failure["elapsed_ms"], 900 if late else 800)
+                    self.assertEqual(failure["remaining_ms"], 8000 - failure["elapsed_ms"])
+                    self.assertFalse(any(q["operation"].endswith(".GetExtents") for q in failure["queries"]))
+                    # Check the actual in-memory receipts, not just serialized copies.
+                    receipts = [call.kwargs for call in emit.call_args_list]
+                    frozen = json.dumps(receipts)
+                    if pending: self.bus.context.iteration(True)
+                    self.assertEqual(json.dumps(receipts), frozen)
+                    self.assertEqual(self.bus.finished, len(self.bus.started))
+                    self.assertFalse(access._gio_outstanding)
+
+    def test_reopened_chooser_rejects_changes_after_bounds_before_seat_input(self):
+        for fault in ["name", "role", "defunct", "pid", "ancestry", "detached", "late"]:
+            with self.subTest(fault=fault):
+                self.pid, self.states, self.nodes["/button"][1:3] = 42, {}, [104, "/box"]
+                def replace():
+                    if fault == "name": self.nodes["/button"][0] = "Replaced"
+                    if fault == "role": self.nodes["/button"][1] = 106
+                    if fault == "defunct": self.states["/button"] = 1 << access._atspi.STATE_DEFUNCT
+                    if fault == "pid": self.pid = 99
+                    if fault == "ancestry": self.nodes["/button"][2] = "/frame"
+                    if fault == "detached": self.nodes["/root"][3] = []
+                    if fault == "late":
+                        # A real reply dispatched exactly at the cap is too late.
+                        self.bus.latency = lambda p, m: 0.8 if (p, m) == ("/button", "GetAll") else 0.01
+                with self.assertRaises(RuntimeError):
+                    self.reopened_chooser(0, on_focus=replace)
+                _, component, final, click = self.click_records()
+                self.assertEqual((component["status"], final["phase"], final["status"], click["status"]),
+                                 ("ok", "validate-input", "error", "error"))
+                self.assertEqual(self.seat, ["focus"])
+                self.assertFalse(access._gio_outstanding)
+                if fault == "late":
+                    self.assertIn("validation RPC timed out: org.freedesktop.DBus.Properties.GetAll", final["error"])
+                    getall, = [q for q in final["queries"] if q["operation"].endswith(".GetAll")]
+                    self.assertTrue(getall["callback_received"])
+                    self.assertEqual((getall["status"], getall["elapsed_ms"]), ("error", 800))
+
+    def test_click_trace_write_failure_preserves_original_exception(self):
+        trace = access.Trace(None)
+        original = RuntimeError("validation failed")
+        with patch.object(trace, "emit", side_effect=OSError("disk full")), self.assertRaises(RuntimeError) as failure:
+            with trace.click():
+                raise original
+        self.assertIs(failure.exception, original)
+        self.assertEqual(trace.click_context, {})
+
     def test_snapshot_25_request_wave_services_ready_sources_without_accepting_late_replies(self):
         # Separate ee1b diagnostic: 25 launches within ~2 ms, first live GetAll
         # failed at 929 ms, then 24 cancelled siblings. A busy client source must
@@ -3633,6 +3795,9 @@ class WireDriver(unittest.TestCase):
                 with patch.object(access.Gio.Cancellable, "new", side_effect=cancellable):
                     self.assertIsNone(self.lookup(trace=SimpleNamespace(tree=observations.append)))
                 self.assertIn("cleanup failed", str(observations[-1]["errors"]))
+                cleanup = observations[-1]["gio_cleanup"][-1]
+                self.assertIn("cleanup failed", cleanup["cancel_error"])
+                self.assertEqual(cleanup["outstanding_after_drain"], 0)
                 self.assertNotEqual(observations[-1]["status"], "found")
                 self.assertEqual(self.actions, [])
                 self.assertAlmostEqual(self.now - before, 0.02 if cancel_first else 0.04)

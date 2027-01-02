@@ -66,14 +66,29 @@ def budget(seconds):
         native_timeout()  # restore the enclosing wait, or the normal RPC limit
 
 
+def outstanding_calls():
+    # Count occupied slots, including abandoned requests awaiting call_finish.
+    counts = {"total": len(_gio_outstanding)}
+    for slot in _gio_outstanding:
+        label = slot[0].label if isinstance(slot, tuple) else "sync"
+        counts[label] = counts.get(label, 0) + 1
+    return counts
+
+
 @contextmanager
-def recording_queries(observation):
+def recording_queries(observation, *, until=None):
     observation.update(query_count=0, queries=[])
+    if until is not None:
+        observation.update(deadline_monotonic_ms=round(until * 1000),
+                           outstanding_before=outstanding_calls(), gio_cleanup=[])
     token = _query_trace.set(observation)
     try:
         yield
     finally:
         _query_trace.reset(token)
+        if until is not None:
+            observation.update(outstanding_after=outstanding_calls(),
+                               remaining_ms=max(0, round((until - time.monotonic()) * 1000)))
 
 
 def query(call, *args, operation=None, requests=1, endpoint=None):
@@ -89,7 +104,10 @@ def query(call, *args, operation=None, requests=1, endpoint=None):
     record = {"operation": operation or getattr(call, "__name__", type(call).__name__),
               "started_monotonic_ms": round(started * 1000), "timeout_ms": milliseconds,
               "request_limit": requests, "status": "ok"}
-    if endpoint is not None: record["endpoint"] = endpoint
+    if endpoint is not None:
+        record["endpoint"] = endpoint
+        if observation is not None and "gio_cleanup" in observation:
+            record["outstanding"] = outstanding_calls()
     try:
         if milliseconds <= 0:
             raise _Deadline("insufficient budget for native request sequence")
@@ -187,6 +205,7 @@ class Trace:
     def __init__(self, path):
         self.path = path
         self.last_tree = None
+        self.click_context = {}
 
     def emit(self, stage, **values):
         record = {**timestamp(), "stage": stage, **values}
@@ -195,9 +214,36 @@ class Trace:
 
     def tree(self, observation):
         # Discovery includes per-attempt timings, even for an unchanged tree.
+        if self.click_context: observation = {**self.click_context, **observation}
         if observation != self.last_tree:
             self.last_tree = observation
             self.emit("accessibility-tree", **observation)
+
+    @contextmanager
+    def click(self, *, chooser_request=None, **details):
+        # Keep file I/O out of the gap between live validation and seat input.
+        started = time.monotonic()
+        previous = self.click_context
+        self.click_context = dict(click_started_monotonic_ms=round(started * 1000), chooser_request=chooser_request)
+        details.update(self.click_context)
+        phases = []
+        def flush(status, **failure):
+            elapsed = round((time.monotonic() - started) * 1000)
+            for phase in phases:
+                self.emit("click-validation", **details, **phase)
+            self.emit("click", **details, status=status, elapsed_ms=elapsed, **failure)
+        try:
+            yield phases
+        except BaseException as error:
+            try:
+                flush("error", error=repr(error)[:400])
+            except BaseException:
+                pass  # A diagnostic write failure must not replace the click failure.
+            raise
+        else:
+            flush("ok")
+        finally:
+            self.click_context = previous
 
 
 def bus_diagnostics(trace, pid):
@@ -1207,9 +1253,9 @@ def find(root, name, role=None, *, pid=None, errors=None, trace=None, within=Non
     found = None
     visited = []
     exhausted = False
-    with budget(8) as until, recording_queries(observation):
-        observation.update(started_unix_ms=round(time.time() * 1000), started_monotonic_ms=round(started * 1000),
-                           deadline_monotonic_ms=round(until * 1000))
+    wait_deadline = _deadline.get()
+    with budget(8) as until, recording_queries(observation, until=until):
+        observation.update(started_unix_ms=round(time.time() * 1000), started_monotonic_ms=round(started * 1000))
         try:
             # A previous result supplies only an object reference. Repeat every
             # live candidate check (including daemon PID and final attachment),
@@ -1300,6 +1346,9 @@ def find(root, name, role=None, *, pid=None, errors=None, trace=None, within=Non
             for node in visited:
                 node.clear_cache_single()
         observation["elapsed_ms"] = round((time.monotonic() - started) * 1000)
+        if wait_deadline is not None:
+            observation.update(wait_deadline_monotonic_ms=round(wait_deadline * 1000),
+                               wait_remaining_ms=max(0, round((wait_deadline - time.monotonic()) * 1000)))
     observation["errors"] = query_errors
     if errors is not None:
         errors.extend(query_errors)
@@ -1392,6 +1441,7 @@ class GioCalls:
         self.collecting = True
         observation = _query_trace.get()
         self.queries = observation["queries"] if observation is not None else None
+        self.cleanup = observation.get("gio_cleanup") if observation is not None else None
 
     def __enter__(self):
         self.context.push_thread_default()
@@ -1413,6 +1463,7 @@ class GioCalls:
         if not self.collecting: return
         if key not in self.pending: return  # abandoned speculative result
         started, until, record = self.pending.pop(key)
+        if self.cleanup is not None: record["callback_received"] = True
         record["elapsed_ms"] = round((time.monotonic() - started) * 1000)
         if remaining_ms() <= 0:
             error = _Deadline("late " + self.label + " reply")
@@ -1442,6 +1493,8 @@ class GioCalls:
         self.pending[key] = (started, started + milliseconds / 1000, record)
         self.outstanding.add(key)
         _gio_outstanding.add((self, key))
+        if self.cleanup is not None:
+            record.update(batch=self.label, outstanding=outstanding_calls(), callback_received=False)
         observation = _query_trace.get()
         if observation is not None: observation["query_count"] += 1
         try:
@@ -1501,9 +1554,16 @@ class GioCalls:
             self.retain(record)
         self.pending.clear()
         self.replies.clear()
+        if self.cleanup is not None:
+            started = time.monotonic()
+            receipt = dict(batch=self.label, started_monotonic_ms=round(started * 1000),
+                           outstanding_at_cancel=len(self.outstanding))
         try:
             try:
                 self.cancel.cancel()
+            except BaseException as error:
+                if self.cleanup is not None: receipt["cancel_error"] = repr(error)[:400]
+                raise
             finally:
                 # Even failed cancellation may have queued completion callbacks.
                 # Attempt the same bounded drain before propagating its failure.
@@ -1522,6 +1582,11 @@ class GioCalls:
                         wake.destroy()
         finally:
             self.context.pop_thread_default()
+            if self.cleanup is not None:
+                receipt.update(elapsed_ms=round((time.monotonic() - started) * 1000),
+                               outstanding_after_drain=len(self.outstanding))
+                self.cleanup.append(receipt)
+                del self.cleanup[:-16]
 
 
 def snapshot_calls(calls):
@@ -1665,18 +1730,44 @@ def write_initial_snapshot(path, root, coordinates, *, pid, errors=None, trace=N
                 pump()
 
 
-def validate_input(*nodes):
+@contextmanager
+def input_phase(phases, phase):
+    with budget(8) as until:
+        if phases is None:
+            yield None
+            return
+        started = time.monotonic()
+        result = dict(phase=phase, started_monotonic_ms=round(started * 1000), subjects=[])
+        phases.append(result)
+        with recording_queries(result, until=until):
+            try:
+                yield result["subjects"]
+                result["status"] = "ok"
+            except BaseException as error:
+                result.update(status="deadline-exhausted" if isinstance(error, _Deadline) else "error",
+                              error=repr(error)[:400])
+                raise
+            finally:
+                result["elapsed_ms"] = round((time.monotonic() - started) * 1000)
+
+
+def validate_input(*nodes, phases=None):
     """Recheck retained coordinate subjects immediately before physical input."""
-    with budget(8):
+    with input_phase(phases, "validate-input") as subjects:
         for node in nodes:
-            if not isinstance(node, WireNode) or node.identity is None or not node.validate(*node.identity, {}):
+            record = {}
+            if subjects is not None:
+                record.update(reference=reference(node), owned_pid=getattr(node, "owned_pid", None))
+                subjects.append(record)
+            if not isinstance(node, WireNode) or node.identity is None or not node.validate(*node.identity, record):
                 raise RuntimeError("stale or defunct input coordinate subject")
 
 
-def component_receipt(node, coordinates, *, pid):
+def component_receipt(node, coordinates, *, pid, phases=None):
     """Fresh raw input bounds plus live identity/ancestry, never normalized."""
-    with budget(8):
+    with input_phase(phases, "component-receipt") as subjects:
         record = {"owned_pid": pid, "reference": reference(node)}
+        if subjects is not None: subjects.append(record)
         if not isinstance(node, WireNode) or node.identity is None or not node.validate(*node.identity, record):
             raise RuntimeError("stale or defunct component receipt subject")
         if process_id(node) != pid:

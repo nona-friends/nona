@@ -666,29 +666,31 @@ def drive(args):
         inputs.append({"focus": name, "role": role, "atspi_focused": True, "application_focus": True})
     def key(*names):
         physical_keys(args.backend, names, run, weston, inputs)
-    def click(name, role=None, within=None, *, activate=True, lookup_seconds=8):
-        node = accessible(name, role, within, seconds=lookup_seconds)
-        receipt = component_receipt(node, pyatspi.WINDOW_COORDS, pid=app.pid)
-        inputs.append({"atspi": receipt})
-        bounds = SimpleNamespace(**dict(zip(["x", "y", "width", "height"], receipt["window_bounds"])))
-        if args.backend == "wayland":
-            if activate:
-                weston("focus")
-            validate_input(node)
-            inputs.append(wayland_click(bounds, weston))
-        else:
-            wid = run(["xdotool", "search", "--all", "--pid", str(app.pid), "--name", "^Nona desktop acceptance$"], capture_output=True, text=True).stdout.splitlines()[-1]
-            run(["xdotool", "windowfocus", "--sync", wid])
-            frame_node = accessible("Nona desktop acceptance", "frame")
-            frame = frame_node.queryComponent().getExtents(pyatspi.WINDOW_COORDS)
-            geometry = dict(line.split("=", 1) for line in run(
-                ["xdotool", "getwindowgeometry", "--shell", wid], capture_output=True, text=True).stdout.splitlines())
-            point = x11_point(bounds, frame, SimpleNamespace(width=int(geometry["WIDTH"]), height=int(geometry["HEIGHT"])))
-            validate_input(frame_node, node)
-            position = x11_click(wid, point, geometry, run, pid=app.pid, title="Nona desktop acceptance")
-            inputs.append({"window_device_point": point, "x11_geometry": geometry, "observed_root_device_position": position})
-        inputs.append({"pointer": name, "transport": "weston-seat" if args.backend == "wayland" else "XTest",
-                       "bounds": [bounds.x, bounds.y, bounds.width, bounds.height]})
+    def click(name, role=None, within=None, *, activate=True, lookup_seconds=8, chooser_request=None):
+        with trace.click(target=name, required_role=role, owned_pid=app.pid, backend=args.backend,
+                         lookup_seconds=lookup_seconds, chooser_request=chooser_request) as phases:
+            node = accessible(name, role, within, seconds=lookup_seconds)
+            receipt = component_receipt(node, pyatspi.WINDOW_COORDS, pid=app.pid, phases=phases)
+            inputs.append({"atspi": receipt})
+            bounds = SimpleNamespace(**dict(zip(["x", "y", "width", "height"], receipt["window_bounds"])))
+            if args.backend == "wayland":
+                if activate:
+                    weston("focus")
+                validate_input(node, phases=phases)
+                inputs.append(wayland_click(bounds, weston))
+            else:
+                wid = run(["xdotool", "search", "--all", "--pid", str(app.pid), "--name", "^Nona desktop acceptance$"], capture_output=True, text=True).stdout.splitlines()[-1]
+                run(["xdotool", "windowfocus", "--sync", wid])
+                frame_node = accessible("Nona desktop acceptance", "frame")
+                frame = frame_node.queryComponent().getExtents(pyatspi.WINDOW_COORDS)
+                geometry = dict(line.split("=", 1) for line in run(
+                    ["xdotool", "getwindowgeometry", "--shell", wid], capture_output=True, text=True).stdout.splitlines())
+                point = x11_point(bounds, frame, SimpleNamespace(width=int(geometry["WIDTH"]), height=int(geometry["HEIGHT"])))
+                validate_input(frame_node, node, phases=phases)
+                position = x11_click(wid, point, geometry, run, pid=app.pid, title="Nona desktop acceptance")
+                inputs.append({"window_device_point": point, "x11_geometry": geometry, "observed_root_device_position": position})
+            inputs.append({"pointer": name, "transport": "weston-seat" if args.backend == "wayland" else "XTest",
+                           "bounds": [bounds.x, bounds.y, bounds.width, bounds.height]})
     def action(name):
         dialog = accessible("Nona workspace", "dialog")
         assert accessible(name, "push button", within=(dialog, "Nona workspace", "dialog")).queryAction().doAction(0), name
@@ -914,9 +916,9 @@ def drive(args):
                     # AT-SPI tree incrementally, after proving mapped progress.
                     # Keep individual RPC and application deadlines intact.
                     if request == 4 and args.backend == "wayland" and selected["mode"] == "forced-canonical":
-                        click("Choose folder", "push button", lookup_seconds=16)
+                        click("Choose folder", "push button", lookup_seconds=16, chooser_request=request)
                     else:
-                        click("Choose folder")
+                        click("Choose folder", chooser_request=request)
                     observe(lambda: seen("chooser-open", request=request), "chooser request " + str(request))
                     observe(lambda: seen("chooser-progress", request=request, progress=True), "modal timer/Promise/stdout progress " + str(request))
                     if request < 3:
