@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Add sequential HTTP application benchmarks across Nona, Node.js, Bun and Deno. Validate every workload response, timer measurements and server shutdown. Enforce an absolute request deadline and check the loopback binding of the disposable PostgreSQL service before measuring queries ([#728](https://github.com/nona-friends/nona/issues/728)).
+
 - Reuse validated object shapes for repeated key sequences in `JSON.parse`.
   Add opt-in key-cache and prediction diagnostics and a cold-process benchmark
   for repeated object layouts. Reject failed measurements and verify the

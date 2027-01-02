@@ -1166,3 +1166,217 @@ bounded startup sampling is always labelled and cannot establish full-run surviv
 - The main report reads peak RSS on Linux via `/usr/bin/time` (GNU time). The separate constructor capacity runner also records Windows peak working set.
 - Nona executables cannot run under valgrind (the frame prologue probes the pages of a large frame before moving RSP); `profile` uses QEMU for Nona and callgrind for Node.js.
 - Deno cannot import lodash's CommonJS `lodash.js` (no default export without a `"type"` in its package.json): the lodash rows have no Deno column.
+
+## HTTP application workloads (#728)
+
+For a hosted application-only run, dispatch `release-benchmark` on the measured
+branch with `application_only=true`. The default remains the complete release
+protocol. Both modes retain raw evidence even when a workload fails. Application
+mode uses PostgreSQL, all four runtimes and 13 routes at concurrency 1/16/64,
+with a separate two-second warm-up and five three-second measured repeats.
+The artifact is named `release-benchmark-<commit>-<attempt>` (90-day retention).
+Record its run URL and exact source commit when publishing results; do not
+substitute local smoke measurements for hosted evidence.
+
+The [deferred-validation run](../PERFORMANCE.md#http-application-benchmarks-after-deferred-validation-2026-12-30)
+at [a6fab215](https://github.com/nona-friends/nona/commit/a6fab2157983818eb37c1f8aae5f0c528a7e3457)
+covers all 156 combinations. The client checked the responses after timing
+and server sampling. The [earlier December 30 run](../PERFORMANCE.md#http-application-benchmarks-2026-12-30)
+at [ebf48eb0](https://github.com/nona-friends/nona/commit/ebf48eb02bfce3fb3a640badd21974c1ed6af23a)
+checked every response during load, after recording its latency. The
+[December 27 run](../PERFORMANCE.md#http-application-benchmarks-2026-12-27)
+at [32cd71f7](https://github.com/nona-friends/nona/commit/32cd71f750ca4b8bf22f3cb95569d09a5e6a42d3)
+checked response status and completion during load. After timing each
+interval, it validated the bodies of only the first fresh and first reused
+HTTP 200 responses. It also checked preflight and postflight responses.
+The three protocols have different client costs. Avoid comparing their
+timings directly. A release candidate needs its own run on the exact
+candidate commit.
+
+The [first hosted attempt](http/evidence/2026-12-20-hosted-failed/README.md)
+retains three Nona PostgreSQL startup failures. Keep failed attempts and
+older driver versions separate when comparing results. To repeat the
+application-only workflow on a pushed branch, substitute its name below.
+
+```sh
+gh workflow run release-benchmark.yml --repo nona-friends/nona --ref nona/issue-728 -f application_only=true
+```
+
+Record the pushed commit before dispatch and verify the completed run's `headSha`
+and the artifact's `source-sha.txt` and application report `source` all match it.
+Download the retained artifact and review `http-application/report.json`,
+`http-application/report.md`, raw samples and process logs. Account for all 156
+cells, including errors, unsupported workloads, incomplete responses and cleanup
+failures; a successful dispatch alone is not completed validation. Publish the
+measured table, exact runtime versions, source SHA and durable run/artifact link
+in `PERFORMANCE.md`. If the run fails, retain its evidence and fix the cause before
+repeating on the new pushed commit; do not present smoke timings as a substitute.
+
+The Nona build command leaves entry format detection to the CLI: `.mjs` is an ES
+module and `.cjs` receives the CommonJS wrapper. Do not force `--module` on the
+PostgreSQL entry. After building and installing the pinned driver, hosted runs
+enable `NONA_HTTP_APPLICATION_NATIVE=1` for the focused native startup regression
+in `tests/http-application.test.mjs`. That test deliberately uses an unavailable
+database and retains the complete HTTP 500 response. A separate PostgreSQL query
+preflight then validates the real route with one short warm-up and one short
+sample before the full matrix. Its report and logs are retained separately under
+`http-application-postgres-preflight`; they are smoke evidence, never part of
+the five measured repeats. A preflight failure prevents the full matrix, fails
+validation and still uploads the regression/preflight evidence.
+
+The [preflight on c1f18a88](https://github.com/nona-friends/nona/actions/runs/51940373119/job/160601404209)
+reached the native HTTP server but returned HTTP 500 during the first
+query. The driver tried to use an unavailable `importKey` method. The
+[retained report](https://github.com/nona-friends/nona/actions/runs/51940373119/artifacts/17920185633)
+contains no successful database sample.
+
+For this disposable service only, all four clients use the same PostgreSQL
+`password` authentication method with the public test credential. The
+[password travels in clear text](https://www.postgresql.org/docs/17/auth-password.html)
+on this non-TLS connection. The job publishes the service on IPv4 loopback
+and records the actual port binding before running the clients. Never use
+real credentials or a remote database for this setup. The benchmark tests
+query execution and response bytes. SCRAM and TLS compatibility are out of scope.
+
+Timer drift reads include an overdue interval even before its callback executes,
+then reset both the maximum and time boundary. A stall belongs to the interval
+being read, rather than leaking into the next measurement. This coarse metric
+does not provide allocation counts or GC pause attribution.
+
+The application suite is separate from the existing protocol microbenchmarks:
+
+```sh
+npm run build
+npm ci --ignore-scripts --prefix tests/fixtures/postgres
+# Use a disposable PostgreSQL 17.6 instance on 127.0.0.1:5432:
+# database/user nona, password nona-test-only, SSL disabled.
+# Initialize the disposable image with POSTGRES_HOST_AUTH_METHOD=password.
+APP_POSTGRES=1 APP_OUT=work/http-application-release node bench/http/application-run.mjs
+```
+
+Run from the repository root. Outputs must use a fresh directory: reusing a
+report directory is rejected so raw runs cannot silently accumulate. The release
+workflow provisions PostgreSQL and runs all four runtimes sequentially, with the
+server and client pinned to different CPUs. It records five measured repeats of
+three seconds after a two-second warm-up for each runtime/workload/concurrency
+cell (1, 16, 64). A fresh server process starts per cell. PostgreSQL uses a bounded
+four-connection pool and the same pinned `pg` driver on every runtime, with a
+constant typed query returning one row; it measures driver/query overhead, not
+storage throughput or a realistic database dataset. All non-database routes use
+identical `node:http` implementations. No alternate runtime-specific fast server
+API is substituted.
+
+There are 256 deterministic camera events, half active, with Unicode labels.
+`precomputed`, `serialize` and `generic` return identical JSON bytes. `serialize`
+keeps `res.end(JSON.stringify(events))` adjacent to exercise Nona's intrinsic
+UTF-8 lowering; `generic` materializes the string in a separate statement.
+`parse` reparses and filters; `transform` allocates new objects. `slice` and
+capturing `regexp` extract identical identifiers from the same paths. `url`
+parses a fixed query.
+
+`file` awaits one `node:fs/promises` read of the full fixture. `promises` passes
+two such calls to `Promise.all`. `mixed` combines one read with parsing, filtering,
+RegExp extraction, allocation and serialization. All runtimes use the same source.
+[Nona's promise API](../docs/fs.md#callbacks-and-promises) executes `readFileSync`
+inside the promise executor, blocking the event loop. The first read finishes
+before the second begins on Nona. These warm-cache results measure each runtime's
+implementation of the workload. They establish neither overlapping reads nor
+physical disk throughput.
+
+The driver checks status, JSON media type and exact body bytes before and after
+each warm-up and measured repeat, outside the load interval. A failed preflight
+prevents the interval from starting. A failed postflight invalidates it. Each
+request, including startup and metrics probes, has an absolute five-second
+deadline through response completion. Receiving data cannot extend it. The
+client destroys the request on timeout or if the body exceeds 256 KiB.
+
+During load, the client records latency from just before issuing the request
+through receipt and assembly of the complete body. It buffers completed
+responses, drains in-flight requests and records actual elapsed time. After
+sampling server CPU, peak RSS and timer drift, the client checks the status
+of every complete response. A status other than 200 fails the request
+without a body comparison. For HTTP 200, the client checks that the body
+matches the route's precomputed UTF-8 payload byte for byte and that the
+single media type before any `;` parameters is `application/json`.
+Validation still runs if requests or resource probes fail. Only valid
+responses count toward `responses`, `reusedResponses`, RPS and P50/P95/P99/P99.9.
+RPS uses the full elapsed interval including buffering and draining. Client
+memory pressure, saturation and coordinated omission can affect this closed-loop
+test. Tail values remain observations, never correctness thresholds.
+
+Each interval allows up to 250,000 requests, 3 GiB of body bytes and 32 MiB
+of Content-Type field names and values. Each duplicate costs at least the name
+length, even with an empty value. Before issuing a request the client reserves
+room for a 256 KiB body and 16 KiB of headers for every outstanding request,
+including the new one. On completion only actual body and Content-Type bytes
+remain charged. The client releases the response list after validation. These
+logical limits exclude object overhead, temporary buffers and allocator costs,
+so client RSS can be higher.
+
+For capacity planning, the earlier `ebf48eb0` maximum of 30,173.52 requests/s gives
+about 91,000 requests in three seconds allowing for 64 more in flight. At
+28 bytes per `Content-Type: application/json` name and value that is about
+2.4 MiB. The largest payload (`promises`, 48,977 bytes) at its own maximum
+of 8,875.42 requests/s would need about 1.22 GiB including 64 more bodies.
+The limits leave more than twice that capacity even with 64 worst-case
+reservations (16 MiB of bodies and 1 MiB of headers). These are estimates
+from the earlier protocol.
+
+If a reservation would exceed any limit, all clients stop issuing workload
+requests and drain and validate the outstanding ones. The interval fails even
+if all responses pass. Both JSON reports record request count and actual
+logical bytes in `retention`. On failure, `retention.overflow` identifies the
+field, limit, required capacity and in-flight count. This interval failure
+is separate from individual request errors.
+
+Each failed load request increments `errorCount` once and invalidates the
+interval. This includes transport errors, incomplete bodies, timeouts, size
+limit failures, non-200 statuses and invalid payloads. The first 20 errors
+retain details. `mismatches.fresh` and `mismatches.reused` count the subset of
+complete HTTP 200 responses with a wrong media type, length or byte content.
+For diagnostics, `traffic.fresh` and `traffic.reused` describe the first HTTP 200
+response of each kind in the interval, when present. If the first mismatch of
+that kind comes later, `traffic.invalidFresh` or `traffic.invalidReused` preserves
+it too. The client rechecks at most four retained bodies and encodes failing
+ones as base64 after timing. This sampling limits diagnostic storage only.
+
+`report.json` retains all cells, runtime versions, build logs, source identity,
+dirty state, SHA-256 source/expected-response hashes, response validation results,
+process exit and cleanup failures. Both `report.json` and `samples.jsonl` preserve
+the traffic samples and any mismatched preflight or postflight body as base64.
+`samples.jsonl` additionally retains every valid request latency, even when
+another request or a metrics probe invalidates the interval.
+Child stdout/stderr are separate logs. Failures and unavailable runtimes/workloads
+remain visible; any unsuccessful or unsupported cell makes the command exit 1.
+`report.md` shows median, min–max and IQR across successful measured repeats only,
+with successful/expected counts so partial results cannot masquerade as complete.
+Warm-up samples remain in raw evidence but never enter these summaries.
+
+Linux server CPU is measured from `/proc/PID/stat` user+system time, as a percentage
+of one CPU during the request sample. RSS is `/proc/PID/status` lifetime `VmHWM`,
+including startup and warm-up; it is not a per-repeat allocation count. Other OSes
+mark both unavailable. Event-loop delay is coarse maximum drift of a 20ms server
+timer, reset before each repeat and read after it. The driver reads CPU and
+timer counters before validating responses or sorting latencies. Every metrics request must return
+HTTP 200 with finite nonnegative drift. The server must still be running at
+shutdown and exit cleanly or by the requested SIGTERM within the grace period.
+Allocation/GC pause data are currently unavailable; do not infer a GC
+cause from throughput or timer drift alone. Correlate with separately collected
+allocation/pause profiles when available, preserving their configuration and raw
+evidence alongside these artifacts.
+
+For a short correctness smoke (not performance evidence):
+
+```sh
+APP_RUNTIMES=node APP_ROUTES=static,serialize,generic,slice,regexp,file \
+APP_CONCURRENCY=1 APP_RUNS=1 APP_SECONDS=0.05 APP_WARMUP=0.03 \
+APP_OUT=work/http-application-smoke node bench/http/application-run.mjs
+node --test --test-concurrency=1 tests/http-application.test.mjs
+```
+
+Supported configuration variables: `APP_RUNTIMES`, `APP_ROUTES`,
+`APP_CONCURRENCY` (comma-separated), `APP_RUNS`, `APP_SECONDS`, `APP_WARMUP`,
+`APP_OUT`, `APP_POSTGRES=1`, and optional Linux `SERVER_CPU`.
+Full release runs stay hosted. Publish their generated table in PERFORMANCE.md
+with the exact measured commit, versions, host description and workflow artifact
+link; preserve failed cells rather than substituting smoke numbers.
