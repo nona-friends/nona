@@ -45,6 +45,74 @@ type Metrics = {
 const load = async <T>(file: string) =>
     (await import(pathToFileURL(resolve(file)).href)) as T;
 
+test("opt-in JSON report retains raw samples and compares a saved baseline", (t) => {
+    const directory = mkdtempSync(resolve("bench", "json-test-"));
+    t.after(() => rmSync(directory, { recursive: true, force: true }));
+    const invoke = (name: string, runtimes: string, ...extra: string[]) => {
+        const out = join(directory, name);
+        const child = spawnSync(
+            process.execPath,
+            [
+                "bench/report.mjs",
+                "--suite",
+                "json",
+                "--only",
+                "parse.parsing.reviver.128",
+                "--runs",
+                "1",
+                "--warmups",
+                "0",
+                "--iterations",
+                "2",
+                "--runtimes",
+                runtimes,
+                "--out",
+                out,
+                ...extra,
+            ],
+            { encoding: "utf8", timeout: 30_000 },
+        );
+        assert.ifError(child.error);
+        assert.equal(child.status, name === "missing" ? 1 : 0, child.stderr);
+        assert.equal(
+            child.stdout.trim(),
+            readFileSync(join(out, "json.md"), "utf8").trim(),
+        );
+        assert.ok(!readdirSync(out).includes("ratios.json"));
+        return JSON.parse(readFileSync(join(out, "json.json"), "utf8"));
+    };
+    const first = invoke("first", "node");
+    assert.equal(first.schema, "nona-json/v1");
+    assert.equal(first.validation, "passed");
+    assert.deepEqual(first.info.runtimes, ["node"]);
+    assert.equal(first.info.warmups, 0);
+    assert.match(first.info.versions.commit, /^[0-9a-f]{40}$/);
+    assert.match(first.md, /parse\.parsing\.reviver\.128/);
+    const samples = JSON.parse(
+        readFileSync(
+            join(directory, "first", first.raw.directory, first.raw.samples),
+            "utf8",
+        ),
+    );
+    assert.equal(
+        first.results[1].sequences[0],
+        samples.results[0].processes[0].sequence,
+    );
+    const next = invoke(
+        "next",
+        "node",
+        "--baseline",
+        join(directory, "first", "json.json"),
+    );
+    assert.equal(next.comparison.baseline, first.digest);
+    assert.equal(next.comparison.advisory, true);
+    assert.match(next.md, /insufficient/);
+    const missing = invoke("missing", "node,unavailable");
+    assert.equal(missing.ok, false);
+    assert.equal(missing.validation, "incomplete");
+    assert.match(missing.error, /unavailable runtime/);
+});
+
 test("micro report CLI writes seconds with no matching benchmark cases", () => {
     const temporaryRoot = resolve(tmpdir());
     const directory = mkdtempSync(join(temporaryRoot, "nona-bench-report-"));

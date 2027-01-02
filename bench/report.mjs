@@ -8,6 +8,9 @@
 //   node bench/report.mjs [--suite startup,corpus,micro,real,awfy,game,profile]
 //        [--runs 10] [--runtimes node,deno,bun,nona] [--scale 0.1]
 //        [--only 05,06] [--out bench/results] [--timeout 600]
+//   node bench/report.mjs --suite json [--mode smoke|extended|stress]
+//        [--diagnostics] [--baseline previous/json.json] [--confirm first/json.json]
+//        [--runtimes node,bun,nona] [--only case-id,...] [--warmups N] [--iterations N]
 //
 // Prerequisites: `npm run build`, `node bench/real/fetch.mjs` (real, startup)
 // and `node bench/awfy/fetch.mjs` (awfy). Runtimes that are not installed are
@@ -947,7 +950,15 @@ const info = {
     scale,
     runtimes,
 };
-log(JSON.stringify(info));
+if (suites.some((suite) => suite !== "json")) log(JSON.stringify(info));
+async function suiteJson() {
+    // Pass the original selection. The legacy suites filter unavailable
+    // runtimes, which would invalidate a requested JSON comparison.
+    const { runSuite } = await import("./json/report.mjs");
+    const result = await runSuite(args, outDir);
+    if (!result.ok) process.exitCode = 1;
+    return result;
+}
 const allRatios = [];
 const sections = [];
 for (const suite of suites) {
@@ -959,6 +970,7 @@ for (const suite of suites) {
         game: suiteGame,
         corpus: suiteCorpus,
         profile: suiteProfile,
+        json: suiteJson,
     }[suite];
     if (!run && suite !== "compiler") throw new Error("unknown suite " + suite);
     const t0 = performance.now();
@@ -976,7 +988,7 @@ for (const suite of suites) {
                       join(outDir, "compiler-raw"),
                   );
               })()
-            : run();
+            : await run();
     result.seconds = +((performance.now() - t0) / 1000).toFixed(1);
     // The opt-in historical pg observation reports evidence validity separately
     // from Node equivalence. Ordinary/synthetic compiler validation is unchanged.
@@ -988,7 +1000,8 @@ for (const suite of suites) {
     );
     writeFileSync(join(outDir, suite + ".md"), result.md + "\n");
     sections.push(result.md);
-    allRatios.push(...result.ratios);
+    // JSON compares phase medians separately from the release categories.
+    if (suite !== "json") allRatios.push(...result.ratios);
     log(`${suite}: ${result.seconds} s`);
 }
 if (allRatios.length) {

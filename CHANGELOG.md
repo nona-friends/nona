@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- Add an opt-in deterministic JSON benchmark suite for Nona, Node.js and Bun,
+  with isolated cold and warmed timings, process RSS and separate phase
+  diagnostics. Verify every iteration in an untimed replay and account for
+  floating-point rounding at regression thresholds. Record replay coverage
+  and flag comparisons with legacy reports. Add the hosted baseline
+  workflow and document its measurement protocol
+  ([#731](https://github.com/nona-friends/nona/issues/731)).
+
 - Reuse validated object shapes for repeated key sequences in `JSON.parse`.
   Add opt-in key-cache and prediction diagnostics and a cold-process benchmark
   for repeated object layouts. Reject failed measurements and verify the
