@@ -1,21 +1,46 @@
 import { createHash } from "node:crypto";
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import {
+    existsSync,
+    mkdirSync,
+    readFileSync,
+    writeFileSync,
+    rmSync,
+} from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { hashTree, verifyPgFixture } from "./fixture.mjs";
-import { revision } from "./prepare.mjs";
+import {
+    hashTree,
+    verifyComparisonWorkloads,
+    verifyPgFixture,
+} from "./fixture.mjs";
+import {
+    revision,
+    comparisonCompilers,
+    profileCompilers,
+    releaseCompilers,
+} from "./prepare.mjs";
 import {
     compareResults,
     successful,
     renderReport,
     summarizeTrace,
-    overhead,
+    overheadReports,
     acceptableAttempt,
     summarizePgObservation,
     renderPgObservation,
-    sameObservedResult,
-    pgOutcome,
+    validateWorkload,
+    summarizeComparison,
+    hasCompilerMeasurements,
+    hasComparisonCacheEvidence,
+    renderComparison,
+    renderProfile,
+    diagnosticPairs,
+    renderDiagnostics,
+    summarizeDeterminism,
+    renderDeterminism,
+    summarizeRelease,
+    renderRelease,
 } from "./report.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -72,6 +97,130 @@ export function planAttempts(compilers, cases, budgets, repetitions) {
                 }
             }
     return attempts;
+}
+
+export function validateComparisonPlan(config) {
+    if (config.release) {
+        if (
+            config.comparison ||
+            config.observation ||
+            config.diagnostics ||
+            config.repetitions !== 3 ||
+            JSON.stringify(config.budgets) !== "[300]" ||
+            JSON.stringify(config.compilers) !==
+                JSON.stringify(
+                    releaseCompilers(
+                        config.release.directory,
+                        config.release.revision,
+                    ),
+                )
+        )
+            throw new Error("Invalid uninstrumented release measurement plan");
+        return verifyComparisonWorkloads(
+            join(config.release.directory, "release-inputs"),
+            config.cases,
+        );
+    }
+    if (config.diagnostics) {
+        if (
+            config.comparison ||
+            config.observation ||
+            config.diagnostics.kind !== "current-function-costs" ||
+            config.repetitions !== 1 ||
+            JSON.stringify(config.budgets) !== "[300]" ||
+            JSON.stringify(config.compilers) !==
+                JSON.stringify(
+                    profileCompilers(
+                        config.diagnostics.directory,
+                        config.diagnostics.revision,
+                    ),
+                )
+        )
+            throw new Error("Invalid separate diagnostic identity/plan");
+        return verifyComparisonWorkloads(
+            join(config.diagnostics.directory, "profile-inputs"),
+            config.cases,
+        );
+    }
+    if (!config.comparison) return;
+    if (
+        config.observation ||
+        config.comparison.kind !== "matched-revisions" ||
+        config.comparison.cacheAudit !== true ||
+        config.repetitions !== 3 ||
+        JSON.stringify(config.budgets) !== "[300]"
+    )
+        throw new Error("Invalid separate comparison plan");
+    const directory = dirname(dirname(config.compilers[0].receipt));
+    const expected = comparisonCompilers(
+        directory,
+        config.comparison.baseline,
+        config.comparison.candidate,
+    );
+    if (
+        JSON.stringify(expected) !== JSON.stringify(config.compilers) ||
+        config.compilers.some((c) => c.profile || c.patch)
+    )
+        throw new Error("Comparison compiler identity mismatch");
+    return verifyComparisonWorkloads(
+        join(directory, "comparison-inputs"),
+        config.cases,
+    );
+}
+
+// Partial Markdown is uploaded even after cancellation or a failed final
+// identity check. Individual build receipts alone cannot authorize ratios.
+export function comparisonForPublication(attempts, config, completion) {
+    if (
+        !config.comparison ||
+        completion?.inputsVerified !== true ||
+        completion.complete !== true ||
+        completion.ok !== true ||
+        !Array.isArray(attempts) ||
+        attempts.length === 0 ||
+        completion.planned !== attempts.length ||
+        completion.recorded !== attempts.length ||
+        !attempts.every(hasCompilerMeasurements) ||
+        !attempts.every(hasComparisonCacheEvidence)
+    )
+        return null;
+    const summary = summarizeComparison(attempts, config);
+    return summary.determinism.ok ? summary : null;
+}
+
+function inputIdentities(config) {
+    return (
+        validateComparisonPlan(config) ??
+        Object.fromEntries(
+            config.cases.map((input) => [input.name, hashTree(input.root)]),
+        )
+    );
+}
+
+export function cacheReadEvidence(trace, cache) {
+    if (trace == null)
+        return {
+            cacheReadFiles: null,
+            acceptedHits: null,
+            meaning: "No syscall trace available for the untimed probe",
+        };
+    const files = new Set();
+    for (const line of trace.split("\n")) {
+        const match = line.match(/\bread\(\d+<([^>]+)>.*\)\s+=\s+([0-9]+)\s*$/);
+        if (
+            match &&
+            Number(match[2]) > 0 &&
+            match[1].startsWith(cache + "/") &&
+            match[1].endsWith(".bin")
+        )
+            files.add(match[1].slice(cache.length + 1));
+    }
+    return {
+        cacheReadFiles: [...files].sort(),
+        acceptedHits: null,
+        meaning:
+            "Positive read syscalls in a separate untimed probe; accepted cache hits are not observable without instrumentation",
+    };
 }
 
 export async function measureAttempt(config) {
@@ -180,14 +329,14 @@ export async function runSuite(config, outputDirectory) {
     )
         throw new Error("Duplicate compiler or case name");
     validateObservationPlan(config);
+    const inputHashes = inputIdentities(config);
     const plan = planAttempts(
         [...compilers.keys()],
         [...cases.keys()],
         config.budgets ?? [90],
         config.repetitions ?? 2,
     );
-    const compilerHashes = {},
-        inputHashes = {};
+    const compilerHashes = {};
     for (const [name, compiler] of compilers) {
         if (!compiler.command.every((s) => typeof s === "string"))
             throw new Error("Compiler command must be an argv array");
@@ -201,13 +350,13 @@ export async function runSuite(config, outputDirectory) {
             tree: hashTree(compiler.hashRoot),
         };
     }
-    for (const [name, input] of cases) inputHashes[name] = hashTree(input.root);
-    save(join(out, "identities.json"), {
+    const identities = {
         compilerHashes,
         inputHashes,
         filesystemCache:
             "uncontrolled; no drop_caches; later processes usually benefit from filesystem caching",
-    });
+    };
+    save(join(out, "identities.json"), identities);
     const home = join(out, "home");
     mkdirSync(join(home, "tmp"), { recursive: true });
     const oracle = {},
@@ -229,17 +378,34 @@ export async function runSuite(config, outputDirectory) {
             evidenceOk: complete && inputsVerified && summary.evidenceOk,
         };
     };
-    const report = () =>
-        renderReport(attempts) +
+    const report = (comparison = null, release = null) =>
+        renderReport(attempts, config) +
+        renderDeterminism(summarizeDeterminism(attempts, config)) +
+        (config.release ? renderRelease(release) : "") +
+        (config.comparison ? renderComparison(comparison) : "") +
         (config.observation
             ? renderPgObservation(attempts, oracle, observation())
+            : "") +
+        (config.diagnostics
+            ? renderDiagnostics(diagnosticPairs(attempts, config.compilers))
             : "");
     for (const [name, input] of cases) {
+        const cwd =
+            config.comparison || config.diagnostics || config.release
+                ? join(out, "execution-work", "oracle", name)
+                : input.cwd;
+        if (config.comparison || config.diagnostics || config.release)
+            mkdirSync(cwd, { recursive: true });
         oracle[name] = await measureAttempt({
             directory: join(out, "oracle", name),
             command: input.oracle,
-            cwd: input.cwd,
-            env: controlledEnvironment(join(out, "oracle-cache"), home),
+            cwd,
+            env: {
+                ...controlledEnvironment(join(out, "oracle-cache"), home),
+                ...(config.comparison || config.diagnostics || config.release
+                    ? { SCALE: "1" }
+                    : {}),
+            },
             timeoutSeconds: input.executionTimeout ?? 10,
         });
         if (config.observation) {
@@ -248,6 +414,14 @@ export async function runSuite(config, outputDirectory) {
         }
         if (!successful(oracle[name]))
             throw new Error("Node oracle failed: " + name);
+        if (config.comparison || config.diagnostics || config.release) {
+            rmSync(cwd, { recursive: true, force: true });
+            if (
+                !input.validation ||
+                !validateWorkload(oracle[name], input.validation)
+            )
+                throw new Error("Workload semantic oracle failed: " + name);
+        }
         if (
             input.expectedStdout !== undefined &&
             oracle[name].stdout !== input.expectedStdout
@@ -304,20 +478,72 @@ export async function runSuite(config, outputDirectory) {
         };
         if (existsSync(output)) record.outputSha256 = hashFile(output);
         if (successful(build) && record.outputExists) {
+            const cwd =
+                config.comparison || config.diagnostics || config.release
+                    ? join(out, "execution-work", String(i))
+                    : input.cwd;
+            if (config.comparison || config.diagnostics || config.release)
+                mkdirSync(cwd, { recursive: true });
             record.execution = await measureAttempt({
                 directory: join(directory, "execution"),
                 command: [output, ...(input.executionArgs ?? [])],
-                cwd: input.cwd,
-                env: controlledEnvironment(join(out, "execution-cache"), home),
+                cwd,
+                env: {
+                    ...controlledEnvironment(
+                        join(out, "execution-cache"),
+                        home,
+                    ),
+                    ...(config.comparison ||
+                    config.diagnostics ||
+                    config.release
+                        ? { SCALE: "1" }
+                        : {}),
+                },
                 timeoutSeconds: input.executionTimeout ?? 10,
             });
-            record.validated = compareResults(
-                record.execution,
-                oracle[attempt.caseName],
-            );
+            record.validated =
+                config.comparison || config.diagnostics || config.release
+                    ? validateWorkload(record.execution, input.validation)
+                    : compareResults(
+                          record.execution,
+                          oracle[attempt.caseName],
+                      );
+            if (config.comparison || config.diagnostics || config.release)
+                rmSync(cwd, { recursive: true, force: true });
         }
-        if (existsSync(trace))
-            record.profile = summarizeTrace(readFileSync(trace, "utf8"));
+        if (existsSync(trace)) {
+            try {
+                record.profile = summarizeTrace(readFileSync(trace, "utf8"));
+            } catch (error) {
+                record.profileError = String(error);
+            }
+            if (record.profile) {
+                save(join(directory, "profile.json"), record.profile);
+                writeFileSync(
+                    join(directory, "profile.md"),
+                    renderProfile(record.profile),
+                );
+                const p = record.profile;
+                record.profile = {
+                    complete: p.complete,
+                    completedSpans: p.spans.length,
+                    phases: p.phases,
+                    categories: p.categories,
+                    memoryKinds: [
+                        ...new Set(
+                            p.spans.map((s) => s.memory?.kind).filter(Boolean),
+                        ),
+                    ],
+                    open: p.open.length,
+                    truncatedTail: p.truncatedTail,
+                    dropped: p.dropped,
+                    diagnosticFailures: p.diagnosticFailures,
+                };
+            }
+        }
+        if (compiler.profile && !record.profile?.complete)
+            record.profileError ??=
+                "Missing or incomplete diagnostic trace (buffer may be lost on fatal exit/timeout)";
         save(join(directory, "attempt.json"), record);
         attempts.push(record);
         // Incremental report and receipts survive a later timeout/job cancellation.
@@ -326,89 +552,124 @@ export async function runSuite(config, outputDirectory) {
         if (config.observation)
             save(join(out, "observation.json"), observation());
         if (shouldStop(record)) break;
+        // Tracing is excluded from every speed sample. Audit the retained cache
+        // afterwards with the SAME binary and flags under the same supervisor.
+        if (
+            config.comparison &&
+            attempt.cacheState === "retained" &&
+            successful(build)
+        ) {
+            const auditDir = join(directory, "cache-audit");
+            mkdirSync(auditDir, { recursive: true });
+            const auditTrace = join(auditDir, "cache-read.strace");
+            const auditCommand = [...command];
+            auditCommand[auditCommand.indexOf("-o") + 1] = join(
+                auditDir,
+                "program",
+            );
+            const probe = await measureAttempt({
+                directory: auditDir,
+                command: [
+                    "strace",
+                    "-f",
+                    "-yy",
+                    "-s",
+                    "0",
+                    "-e",
+                    "trace=openat,read,close",
+                    "-o",
+                    auditTrace,
+                    ...auditCommand,
+                ],
+                cwd: input.cwd,
+                env,
+                timeoutSeconds: attempt.timeoutSeconds,
+            });
+            record.cacheAudit = {
+                ...cacheReadEvidence(
+                    existsSync(auditTrace)
+                        ? readFileSync(auditTrace, "utf8")
+                        : null,
+                    cache,
+                ),
+                successful: successful(probe),
+                receipt: join(auditDir, "result.json"),
+                cacheUnchanged:
+                    existsSync(cache) &&
+                    hashTree(cache).sha256 === record.cacheAfter.sha256,
+            };
+            save(join(directory, "attempt.json"), record);
+            save(join(out, "attempts.json"), attempts);
+            writeFileSync(join(out, "report.md"), report());
+            if (shouldStop(probe)) break;
+        }
     }
-    const overheads = [];
-    for (const diagnostic of attempts) {
-        const baselineName = compilers.get(diagnostic.compiler).baseline;
-        if (!baselineName) continue;
-        const baseline = attempts.find(
-            (a) =>
-                a.compiler === baselineName &&
-                a.caseName === diagnostic.caseName &&
-                a.cacheState === diagnostic.cacheState &&
-                a.repetition === diagnostic.repetition &&
-                a.timeoutSeconds === diagnostic.timeoutSeconds,
-        );
-        overheads.push({
-            compiler: diagnostic.compiler,
-            baseline: baselineName,
-            caseName: diagnostic.caseName,
-            cacheState: diagnostic.cacheState,
-            repetition: diagnostic.repetition,
-            timeoutSeconds: diagnostic.timeoutSeconds,
-            ratio:
-                (baseline?.validated && diagnostic.validated) ||
-                (config.observation &&
-                    baseline &&
-                    successful(baseline) &&
-                    successful(diagnostic) &&
-                    !pgOutcome(baseline).startsWith("unexpected") &&
-                    !pgOutcome(diagnostic).startsWith("unexpected") &&
-                    sameObservedResult(
-                        baseline.execution,
-                        diagnostic.execution,
-                    ))
-                    ? overhead(
-                          baseline.elapsedSeconds,
-                          diagnostic.elapsedSeconds,
-                      )
-                    : null,
-            ...(config.observation
-                ? {
-                      basis:
-                          baseline?.validated && diagnostic.validated
-                              ? "Node-equivalent outputs"
-                              : "observed output agreement required; historical compatibility is separate",
-                  }
-                : {}),
-        });
-    }
+    const { overheads, diagnostics } = overheadReports(attempts, config);
     save(join(out, "overheads.json"), overheads);
-    const finalInputs = Object.fromEntries(
-        [...cases].map(([name, input]) => [name, hashTree(input.root).sha256]),
-    );
+    if (diagnostics) save(join(out, "diagnostics.json"), diagnostics);
+    const finalInputs = inputIdentities(config);
     if (
         Object.entries(finalInputs).some(
-            ([name, hash]) => hash !== inputHashes[name].sha256,
+            ([name, tree]) => tree.sha256 !== inputHashes[name].sha256,
         )
     )
         throw new Error("Inputs changed during measurements");
     inputsVerified = true;
+    const determinism = summarizeDeterminism(attempts, config);
+    save(join(out, "determinism.json"), determinism);
+    const release = config.release
+        ? summarizeRelease(attempts, config, identities)
+        : undefined;
     const complete = attempts.length === plan.length;
-    const ok = complete && attempts.every(acceptableAttempt);
+    const ok =
+        complete &&
+        !determinism.groups.some((g) => g.mismatch) &&
+        (!(config.comparison || config.release) || determinism.ok) &&
+        (!release || release.ok) &&
+        attempts.every(acceptableAttempt) &&
+        (!(config.comparison || config.diagnostics || config.release) ||
+            attempts.every((a) => successful(a) && a.validated)) &&
+        (!diagnostics || diagnostics.every((p) => p.valid)) &&
+        (!(config.comparison || config.release) ||
+            attempts.every(hasCompilerMeasurements)) &&
+        (!config.comparison || attempts.every(hasComparisonCacheEvidence));
     const observed = observation();
-    const evidenceOk = observed ? complete && observed.evidenceOk : undefined;
+    const evidenceOk = observed
+        ? complete &&
+          observed.evidenceOk &&
+          !determinism.groups.some((g) => g.mismatch)
+        : undefined;
     if (observed) {
         save(join(out, "observation.json"), observed);
         writeFileSync(join(out, "report.md"), report());
     }
-    save(join(out, "completion.json"), {
+    const completion = {
         complete,
         ok,
+        ...(config.comparison || config.release ? { inputsVerified } : {}),
+        deterministicOutput: determinism.ok,
         planned: plan.length,
         recorded: attempts.length,
         unsuccessful: attempts.filter((a) => !a.validated).length,
         ...(observed
             ? { evidenceOk, nodeEquivalent: observed.nodeEquivalent }
             : {}),
-    });
+    };
+    const comparison = comparisonForPublication(attempts, config, completion);
+    save(join(out, "completion.json"), completion);
+    if (comparison) save(join(out, "comparison.json"), comparison);
+    if (ok && release) save(join(out, "release.json"), release);
+    const md = report(comparison, ok ? release : null);
+    writeFileSync(join(out, "report.md"), md);
     return {
         attempts,
         overheads,
-        md: report(),
+        md,
         ratios: [],
         complete,
         ok,
+        determinism,
+        ...(ok && release ? { release } : {}),
         ...(observed ? { evidenceOk, observation: observed } : {}),
     };
 }

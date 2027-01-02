@@ -1,0 +1,18 @@
+{
+    "sourceRevision": "af78a57e91340618533d66db665c2099e5769c44",
+    "classification": "New repository-backed workloads; original #738 input paths, flags, environment and binary receipts unavailable. Not reproductions of the reported observations.",
+    "files": {
+        "hello.js": {
+            "sourcePath": "bench/01_hello.js",
+            "sha256": "f9444510dc7403e41049deb133f6892aa6a63c05591b2b59e4ee5b234d7bbd99"
+        },
+        "filesystem.mjs": {
+            "sourcePath": "bench/12_fs.mjs",
+            "sha256": "f320f893d90bd8e138d4f469e63751fd2a4e890e8c71929b09670a2eb9263264"
+        },
+        "log-scan.js": {
+            "sourcePath": "bench/real/log-scan.js",
+            "sha256": "2779a820df6375678fb5a3e83f705ef13d0cf60f10fdab35587f0531001d3531"
+        }
+    }
+}

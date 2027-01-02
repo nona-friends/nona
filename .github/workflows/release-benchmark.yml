@@ -109,11 +109,29 @@ jobs:
                   BASH
                   chmod +x work/benchmark-bin/hyperfine
                   printf '%s/work/benchmark-bin\n' "$GITHUB_WORKSPACE" >> "$GITHUB_PATH"
+            - uses: actions/checkout@v4
+              with:
+                  ref: ${{ github.event.pull_request.head.sha || github.sha }}
+                  path: work/release-benchmark/compiler-preparation/candidate/source
+            - name: Prepare uninstrumented native and source compiler measurements
+              run: |
+                  root="$GITHUB_WORKSPACE/work/release-benchmark/compiler-preparation"
+                  mkdir -p "$root/candidate/native" "$root/home/tmp"
+                  (
+                    cd "$root/candidate/source"
+                    npm ci
+                    npm run build
+                    env -i PATH="$PATH" HOME="$root/home" TMPDIR="$root/home/tmp" LANG=C.UTF-8 LC_ALL=C.UTF-8 TZ=UTC NONA_CACHE_DIR="$root/bootstrap-cache" timeout --signal=TERM --kill-after=10s 3600s node scripts/bootstrap-selfhost.mjs linux-x64 "$root/candidate/native/nona" --cli
+                    chmod +x "$root/candidate/native/nona"
+                  ) > "$root/bootstrap.stdout.log" 2> "$root/bootstrap.stderr.log"
+                  source_sha=$(cat work/release-benchmark/source-sha.txt)
+                  node bench/compiler/prepare.mjs "$root" --record-build candidate "$source_sha"
+                  node bench/compiler/prepare.mjs "$root" --release "$source_sha"
             - name: Run all report suites with the release protocol
               id: report
               run: |
                   status=0
-                  node bench/report.mjs --suite startup,corpus,micro,real,awfy,game,profile --runs 10 --startup-runs 30 --iterations 10 --scale 0.1 --runtimes node,deno,bun,nona --out work/release-benchmark > work/release-benchmark/report.stdout.md 2> work/release-benchmark/report.stderr.log || status=$?
+                  node bench/report.mjs --suite compiler,startup,corpus,micro,real,awfy,game,profile --compiler-config work/release-benchmark/compiler-preparation/release-config.json --runs 10 --startup-runs 30 --iterations 10 --scale 0.1 --runtimes node,deno,bun,nona --out work/release-benchmark > work/release-benchmark/report.stdout.md 2> work/release-benchmark/report.stderr.log || status=$?
                   if [ "$status" -ne 0 ]; then tail -n 80 work/release-benchmark/report.stderr.log; fi
                   exit "$status"
             - name: Retain report evidence before the HTTP measurements
@@ -123,7 +141,11 @@ jobs:
                   name: release-benchmark-report-${{ github.event.pull_request.head.sha || github.sha }}-${{ github.run_attempt }}
                   retention-days: 90
                   if-no-files-found: error
-                  path: work/release-benchmark
+                  include-hidden-files: true
+                  path: |
+                      work/release-benchmark
+                      !work/release-benchmark/compiler-preparation/candidate/source/node_modules/**
+                      !work/release-benchmark/**/.git/**
             - name: Preserve raw output and status from every HTTP generator invocation
               if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.tools.outcome == 'success' }}
               run: |
@@ -215,6 +237,14 @@ jobs:
                   import { appendFileSync, existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
                   const directory = 'work/release-benchmark';
                   const problems = [], limitations = [];
+                  const compilerFile = `${directory}/compiler.json`;
+                  if (!existsSync(compilerFile)) problems.push('compiler: missing release report');
+                  else {
+                    const compiler = JSON.parse(readFileSync(compilerFile, 'utf8'));
+                    const sourceSha = readFileSync(`${directory}/source-sha.txt`, 'utf8').trim();
+                    if (!compiler.complete || !compiler.ok || !compiler.release?.ok || !compiler.determinism?.ok || compiler.attempts.length !== 60 || compiler.release.revision !== sourceSha || compiler.release.rows.length !== 20) problems.push('compiler: incomplete, invalid or wrong-revision evidence');
+                    if (!existsSync(`${directory}/compiler.md`) || !existsSync(`${directory}/compiler-raw/identities.json`)) problems.push('compiler: missing tables or provenance');
+                  }
                   const suites = ['startup', 'corpus', 'micro', 'real', 'awfy', 'game', 'profile'];
                   const counts = {startup: 2, corpus: 10, micro: readdirSync('bench').filter(name => /^\d\d_.*\.m?js$/.test(name) && !name.startsWith('01_')).length, real: readdirSync('bench/real').filter(name => /\.m?js$/.test(name) && name !== 'fetch.mjs').length, awfy: 14, game: 9, profile: 8};
                   const knownLodashFailure = detail => /does not provide an export named ['"]default['"]/.test(detail);
@@ -337,6 +367,9 @@ jobs:
                   name: release-benchmark-${{ github.event.pull_request.head.sha || github.sha }}-${{ github.run_attempt }}
                   retention-days: 90
                   if-no-files-found: error
+                  include-hidden-files: true
                   path: |
                       work/release-benchmark
+                      !work/release-benchmark/compiler-preparation/candidate/source/node_modules/**
+                      !work/release-benchmark/**/.git/**
                       bench/build/profile-*.json

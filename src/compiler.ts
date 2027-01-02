@@ -10,7 +10,7 @@ import { lower, type LowerOptions } from "./ir/lower.js";
 import type { FfiDeclarationIR, ModuleIR } from "./ir/model.js";
 import { checkFfiNames } from "./ffi.js";
 import type { Program } from "./frontend/ast.js";
-import { generate } from "./backend/x64/codegen.js";
+import { generate, requiredHostModules } from "./backend/x64/codegen.js";
 import type { BaseImageCache } from "./backend/x64/base-image.js";
 import { linkPe } from "./backend/pe/writer.js";
 import {
@@ -91,6 +91,8 @@ export interface CompileOptions {
     moduleHost?: ModuleHost;
     /** Observe successful disk reads by the default Node host (native paths, excluding virtual modules and entry overrides). */
     onReadFile?: FileReadObserver;
+    /** Check the CLI output after input validation, before main codegen. Refusals propagate to the caller. */
+    checkOutput?: () => void;
     scriptPrelude?: string;
     realms?: number;
     agents?: string[];
@@ -449,6 +451,7 @@ function compileOnTarget(
     source: string,
     options: CompileOptions,
 ): CompileResult {
+    let outputRefused = false;
     try {
         if (
             options.gcProfile !== undefined &&
@@ -604,6 +607,15 @@ function compileOnTarget(
                         "Assembly listings (--print-asm) require an x86-64 target",
                 },
             ]);
+        try {
+            options.checkOutput?.();
+        } catch (error) {
+            // Generation can still diagnose private host globals. Preserve
+            // that precedence without scanning successful programs twice.
+            requiredHostModules(ir);
+            outputRefused = true;
+            throw error;
+        }
         const program = inPhase("codegen", () =>
             generate(ir, {
                 propertyCache: options.propertyCache,
@@ -676,6 +688,7 @@ function compileOnTarget(
                 : {}),
         };
     } catch (caught) {
+        if (outputRefused) throw caught;
         // A failure outside the named phases is a compiler bug too (E_INTERNAL).
         const error =
             caught instanceof CompileError

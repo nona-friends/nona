@@ -47,7 +47,7 @@ function canonical(path: string): string {
             : join(canonical(parent), basename(absolute));
     return process.platform === "win32" ? result.toLowerCase() : result;
 }
-function assertDifferent(inputs: ReadonlySet<string>, output: string): void {
+function assertDifferent(inputs: ReadonlySet<string>, output: string) {
     const path = canonical(output),
         identity = existsSync(output)
             ? statSync(output, { bigint: true })
@@ -65,6 +65,16 @@ function assertDifferent(inputs: ReadonlySet<string>, output: string): void {
                 );
         }
     }
+    // Native Stats may report nlink as a number even with bigint identities.
+    return identity && { path, singleLink: Number(identity.nlink) === 1 };
+}
+function hasInputPath(inputs: ReadonlySet<string>, path: string): boolean {
+    if (inputs.has(path)) return true;
+    // canonical() folds case on Windows. Retain the original spelling for errors.
+    if (process.platform === "win32")
+        for (const input of inputs)
+            if (input.toLowerCase() === path) return true;
+    return false;
 }
 export function main(args: string[]): number {
     let temporary: string | undefined;
@@ -227,7 +237,24 @@ export function main(args: string[]): number {
         const input = resolve(inputArg),
             output = outputArg === undefined ? undefined : resolve(outputArg),
             source = readText(input);
-        if (output !== undefined) assertDifferent(inputs, output);
+        const existing =
+                output === undefined
+                    ? undefined
+                    : assertDifferent(inputs, output),
+            checked = inputs.size;
+        // The entry snapshot is only a hint. Recheck likely conflicts in
+        // read order without another filesystem walk for ordinary outputs.
+        const checkOutput = () => {
+            if (
+                output !== undefined &&
+                existing &&
+                inputs.size > checked &&
+                (!existing.singleLink ||
+                    inputs.has(output) ||
+                    hasInputPath(inputs, existing.path))
+            )
+                assertDifferent(inputs, output);
+        };
         if (subsystem !== undefined && target !== "win32-x64")
             throw new Error("--subsystem requires --target win32-x64");
         let versionFields;
@@ -259,6 +286,8 @@ export function main(args: string[]): number {
             target: descriptor.target,
             module,
             onReadFile,
+            // Requested listings are printed even if the subsequent write fails.
+            ...(!printAsm && !printLink && existing ? { checkOutput } : {}),
             ...(conditions.length ? { conditions } : {}),
             ...(fullRuntime ? { fullRuntime } : {}),
             ...(linkParts.length ? { link: linkParts } : {}),

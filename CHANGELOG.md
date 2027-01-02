@@ -2,6 +2,33 @@
 
 ## Unreleased
 
+- Skip main program generation when the CLI confirms that the output would
+  overwrite a discovered input. Keep both write-time checks and honor requests
+  for assembly and link reports. Record each invocation during self-hosting
+  verification ([#738](https://github.com/nona-friends/nona/issues/738)).
+
+- Avoid per-operation liveness snapshots in initialization, numeric, nullish
+  and typed-loop analyses. Preserve full snapshots for operation-level consumers
+  and GC root maps. A focused native captured-graph kernel shows lower analysis
+  time and allocation; hosted end-to-end compiler measurements remain pending
+  ([#738](https://github.com/nona-friends/nona/issues/738), step 2).
+
+- Check compiler executable determinism across repetitions, cold/warm caches and
+  Node/native builds within each revision. Add hosted bootstrap dependency-graph
+  receipts and integrate native/source compiler times, peak RSS, provenance and
+  cold-target progress into future release benchmark reports. Current-revision
+  before/after measurements and hosted acceptance remain pending
+  ([#738](https://github.com/nona-friends/nona/issues/738), step 3).
+
+- Add a separate hosted compiler baseline/candidate protocol with exact revision
+  builds, pinned semantic workloads, isolated cold/retained caches and raw RSS
+  receipts. Verify prepared workload hashes and flags before timing. Withhold
+  speed ratios until final identity and validation checks pass. Add opt-in
+  phase/function diagnostics with executed pass visits, inlining/preparation
+  attribution and revision-bound memory counters. Compare returned IR with the
+  original pass input and report null ratios for invalid pairs in both reports
+  ([#738](https://github.com/nona-friends/nona/issues/738), step 1).
+
 - Reuse validated object shapes for repeated key sequences in `JSON.parse`.
   Add opt-in key-cache and prediction diagnostics and a cold-process benchmark
   for repeated object layouts. Reject failed measurements and verify the

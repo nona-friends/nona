@@ -390,6 +390,20 @@ test("domain selectors preserve eligibility and fail open on incomplete inventor
         true,
     );
 });
+test("self-hosting selects the verifier's graph fixture without routing other compiler tools", () => {
+    const fixture = "bench/compiler/fixture.mjs";
+    assert.deepEqual(select([fixture], false), {
+        ...select([], false),
+        "self-hosting": true,
+    });
+    assert.equal(select([fixture], true)["self-hosting"], true);
+    assert.equal(
+        select(["bench/compiler/run.mjs", "bench/compiler/report.mjs"], true)[
+            "self-hosting"
+        ],
+        false,
+    );
+});
 test("stale bases, heads, closed PRs and changed CI labels cannot reuse admission", () => {
     const pr = {
         state: "open",

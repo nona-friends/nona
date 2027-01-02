@@ -55,6 +55,8 @@ jobs:
               run: node scripts/bootstrap-selfhost.mjs ${{ matrix.target }} work/selfhost-cli/${{ matrix.image }} --cli
             - name: Verify full CLI self-hosting, cache and output protections
               run: node scripts/verify-selfhost.mjs ${{ matrix.target }} work/selfhost-cli/${{ matrix.image }} --cli
+            - name: Require stage equality and benchmark dependency graph receipts
+              run: node --input-type=module -e "import {readFileSync} from 'node:fs'; const r=JSON.parse(readFileSync('work/selfhost-cli/verification.json','utf8')); if(!r.ok || r.sourceRevision!==process.env.GITHUB_SHA || r.target!=='${{ matrix.target }}' || !r.byteEqual || r.stage1Sha256!==r.stage2Sha256 || r.graphs.length!==2 || r.graphs.some(g=>!g.valid || g.builds.length!==12)) throw Error('Missing bootstrap/graph evidence');"
             - name: Package the standalone native compiler
               run: node scripts/package-native-cli.mjs ${{ matrix.target }} work/selfhost-cli/${{ matrix.os == 'windows-latest' && 'stage2.exe' || 'stage2' }} work/distribution
             - uses: actions/upload-artifact@v4

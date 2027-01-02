@@ -45,6 +45,31 @@ direct paths, hard links and symbolic links, temporary output cleanup and warm
 cache image identity. Distribution artifacts are published only after the
 corresponding host validation succeeds.
 
+The Node and native CLIs check the entry and any package inputs already
+read before compiling. After lowering, option, FFI and resource validation,
+the CLI can refuse an output before generating the main program. It uses
+the entry check's canonical output path and link count to spot likely
+conflicts with newly discovered inputs without another filesystem scan for
+ordinary outputs. It confirms candidates with the full path and file identity
+check in read order. Input, option and resource errors take precedence,
+as do target restrictions on private host globals. An early refusal skips
+diagnostics produced only during code generation or linking. Builds
+requesting assembly or link reports still generate and print them before
+the write check.
+
+The hint cannot authorize a write. An output that appears later or an alias
+visible only after resolving an input path can escape the early check.
+Every write still checks all successful reads before creating the temporary
+file and again immediately before renaming it. The
+[CLI regression tests](../tests/cli-preflight.test.ts) inject a failure at
+codegen entry and exercise identity changes at both write boundaries.
+
+The verifier appends paired `start` and `finish` records to `invocations.jsonl`
+beside the stage 1 image and also prints them during `--platform-smoke`.
+Each pair shares an ID. A start without a finish identifies the last child
+invocation for which the verifier recorded no result. It does not establish
+why the job stopped.
+
 Successful native CLI jobs package `nona-<target>` artifacts containing the
 executable (`nona.exe` on Windows, `nona` elsewhere), `LICENSE`, `VERSION`,
 `README.txt` and `THIRD_PARTY_NOTICES.md`. The verifier relocates the

@@ -206,9 +206,9 @@ a type error. The focused tests verify writes through a nonzero view offset.
 
 For the [parser regressions](../tests/json-memory.test.ts) and layout benchmark
 (#736), mode 4 writes a separate bank of unsigned 64-bit counters at the start
-of the same size view, in `jsonParseDiagnosticFields` order. Modes 0–3 keep
-the original `memoryDiagnosticFields` order. Mode 1 resets both sets of phase
-counters and disarms the collection probe. Mode 5 requests one full collection
+of the same size view, in `jsonParseDiagnosticFields` order. Modes 0–3 and 7
+keep the original `memoryDiagnosticFields` order. Mode 1 resets both sets of
+phase counters and disarms the collection probe. Mode 5 requests one full collection
 at the next array comma, including in a nested array. The request persists until
 that separator or a reset. At the separator the array already owns the previous
 element and the parser's rooted frame protects the live values. The probe leaves
@@ -235,6 +235,44 @@ their scheduling and overhead are not production measurements.
 [The focused GC-stress regression](../tests/json-memory.test.ts) checks repeated
 censuses, sharing, cycles and unchanged JSON behavior. The protocol documents
 units, unsupported graphs, host allocator residuals and current hosted evidence.
+
+### Compiler counter snapshots
+
+The compiler profiler in [compiler-performance.md](compiler-performance.md#detailed-diagnostic-protocol-738)
+uses the same private hook with **mode 7**. The runtime establishes this
+constant-time mode; the profiler relies on it at nested span boundaries. It
+refreshes live-accounting gauges and `gcCollections` and copies the fixed-size
+uint64 report into the caller's `Uint32Array`. It does not allocate, walk the
+heap, reset counters, trigger collection or alter the last heap-census fields.
+The existing destination view type/bounds checks still apply. This guarantee is
+limited to diagnostic x64 runtimes built with `NONA_MEMORY_DIAGNOSTICS=1`.
+
+`memoryDiagnosticFields` and `memoryDiagnosticCounterMode` are exported from
+[memory-diagnostics.ts](../src/runtime/memory-diagnostics.ts). Consumers import
+them from the **measured revision**, retain its source hash and decode each
+uint64 as low/high Uint32 words. There is no cross-revision layout guarantee;
+older runtimes may interpret an unknown mode as a full heap census. Detailed
+profiling rejects an unsupported protocol before patching compiler files.
+
+`managedRequestedTotal` and `nativeRequestedTotal` count cumulative requested
+allocation bytes, with `managedAllocations` and `nativeAllocations` as counts.
+They grow even when allocations are later freed. Mode 1 resets both allocation
+totals and counts, while mode 7 never resets them. The compiler profiler never
+uses mode 1 inside or between nested spans. Differences of counter snapshots
+therefore measure inclusive allocation volume. Subtracting immediate child
+volumes yields exclusive volume. `gcCollections` reads the runtime collection
+count; it is independent of the resettable allocation counters.
+
+`managedAccounted`, `nativeRequested` and `mapped` are current accounting gauges;
+their signed differences describe net storage change, not allocated volume,
+live graph reachability or RSS. Copy counters are subsets of allocation work
+and must not be added to allocation totals. Diagnostic native prefixes and host
+allocator overhead are excluded from requested bytes. Node memory gauges do not
+provide equivalent cumulative allocation/collection counters. Peak RSS remains
+an external supervisor measurement in the hosted protocol. The
+[focused tests](../tests/json-memory.test.ts) check repeated allocation-free
+counter snapshots, enclosing cumulative totals, unchanged census fields,
+allocation-counter resets and agreement with the runtime collection count.
 
 ## Module evaluation roots
 

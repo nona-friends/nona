@@ -9,8 +9,9 @@ import {
     lstatSync,
     writeFileSync,
 } from "node:fs";
-import { dirname, join, resolve, relative } from "node:path";
+import { dirname, join, resolve, relative, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { isDeepStrictEqual } from "node:util";
 
 // Exact coordinator-supplied bytes from #672, not a regenerated npm lock.
 export const pgFixtureProvenance = {
@@ -70,7 +71,8 @@ export function hashTree(directory) {
             if (stat.isDirectory()) walk(path);
             else if (stat.isFile())
                 files.push({
-                    path: relative(directory, path).replaceAll("\\", "/"),
+                    // A backslash in a POSIX filename is not a directory boundary.
+                    path: relative(directory, path).replaceAll(sep, "/"),
                     bytes: stat.size,
                     sha256: createHash("sha256")
                         .update(readFileSync(path))
@@ -87,19 +89,23 @@ export function hashTree(directory) {
     };
 }
 
-export function generateFixture(directory, size = 8) {
-    if (!Number.isInteger(size) || size < 1 || size > 1024)
-        throw new Error("Invalid graph size (1..1024)");
+function writeSources(directory, sources) {
     if (existsSync(directory))
         throw new Error(
             "Fixture directory already exists; use a new empty path",
         );
-    directory = resolve(directory);
-    const put = (path, text) => {
+    for (const [path, text] of sources) {
         const file = join(directory, path);
-        mkdirSync(resolve(file, ".."), { recursive: true });
+        mkdirSync(dirname(file), { recursive: true });
         writeFileSync(file, text);
-    };
+    }
+}
+
+function commonJsFixture(size) {
+    if (!Number.isInteger(size) || size < 1 || size > 1024)
+        throw new Error("Invalid graph size (1..1024)");
+    const sources = new Map();
+    const put = (path, text) => sources.set(path, text);
     put("package.json", '{"private":true,"type":"commonjs"}\n');
     put("shared.json", '{"value":7}\n');
     put(
@@ -136,14 +142,220 @@ export function generateFixture(directory, size = 8) {
     }
     entry += `sum+=require("./cycle-a.cjs").value;console.log("graph ${size} "+sum);\n`;
     put("main.cjs", entry);
+    return {
+        sources,
+        entry: "main.cjs",
+        expectedStdout: `graph ${size} ${(size * (size + 1)) / 2 + size * 7 + 3}\n`,
+    };
+}
+
+export function generateFixture(directory, size = 8) {
+    const fixture = commonJsFixture(size);
+    directory = resolve(directory);
+    writeSources(directory, fixture.sources);
     const inventory = hashTree(directory);
     return {
         ...inventory,
         packages: size,
-        entry: join(directory, "main.cjs"),
+        entry: join(directory, fixture.entry),
         sourceBytes: inventory.files.reduce((n, f) => n + f.bytes, 0),
-        expectedStdout: `graph ${size} ${(size * (size + 1)) / 2 + size * 7 + 3}\n`,
+        expectedStdout: fixture.expectedStdout,
     };
+}
+
+// ES module cycles access live bindings only after initialization. Both package
+// branches import the same JSON module and shared dependency.
+function esmFixture() {
+    const sources = new Map();
+    const put = (name, text) => sources.set(name, text + "\n");
+    put("package.json", '{"private":true,"type":"module"}');
+    put("shared.mjs", "export const shared={value:7};");
+    put("data.json", '{"value":5}');
+    put(
+        "a.mjs",
+        'import {b} from "./b.mjs";export const a=1;export function cycle(){return a+b()}',
+    );
+    put("b.mjs", 'import {a} from "./a.mjs";export function b(){return a+1}');
+    put(
+        "node_modules/esm-graph/package.json",
+        '{"name":"esm-graph","version":"1.0.0","type":"module","exports":{".":{"import":"./index.js","default":"./index.js"},"./value":"./value.js"}}',
+    );
+    put(
+        "node_modules/esm-graph/index.js",
+        'import {shared} from "../../shared.mjs";import data from "../../data.json" with {type:"json"};export {shared};export const value=shared.value+data.value;',
+    );
+    put(
+        "node_modules/esm-graph/value.js",
+        'export {shared} from "../../shared.mjs";',
+    );
+    put(
+        "main.mjs",
+        'import {value,shared} from "esm-graph";import {shared as other} from "esm-graph/value";import {cycle} from "./a.mjs";console.log("esm "+(value+cycle())+" "+(shared===other));',
+    );
+    return {
+        sources,
+        entry: "main.mjs",
+        expectedStdout: "esm 15 true\n",
+    };
+}
+
+export function generateEsmFixture(directory) {
+    const fixture = esmFixture();
+    directory = resolve(directory);
+    writeSources(directory, fixture.sources);
+    return {
+        ...hashTree(directory),
+        entry: join(directory, fixture.entry),
+        expectedStdout: fixture.expectedStdout,
+    };
+}
+
+// Derive both preparation and verification from the pinned sources and graph
+// generators. The prepared directory and its manifest are both under test.
+function workloadDefinitions(directory) {
+    const pinned = join(
+        dirname(fileURLToPath(import.meta.url)),
+        "fixtures/current",
+    );
+    const provenance = JSON.parse(
+        readFileSync(join(pinned, "provenance.json"), "utf8"),
+    );
+    const cases = [];
+    for (const [name, file, validation, targetSeconds] of [
+        ["hello", "hello.js", { stdout: "hello\n" }, 0.5],
+        [
+            "filesystem",
+            "filesystem.mjs",
+            { timingFields: ["write100MB", "read100MB"], check: 104857600 },
+            5,
+        ],
+        [
+            "log-processing",
+            "log-scan.js",
+            {
+                timingFields: [
+                    "match",
+                    "replaceAll",
+                    "execLoop",
+                    "splitFilter",
+                    "sort",
+                    "group",
+                ],
+                check: logScanCheck(),
+            },
+            5,
+        ],
+    ]) {
+        const original = readFileSync(join(pinned, file));
+        if (
+            createHash("sha256").update(original).digest("hex") !==
+            provenance.files[file].sha256
+        )
+            throw new Error("Pinned workload bytes changed: " + file);
+        const root = join(directory, name);
+        // Never let the I/O oracle and executables touch a global /tmp file or
+        // mutate the hashed source tree. Their cwd is a separate execution area.
+        const adaptation =
+            name === "filesystem"
+                ? "Replace /tmp/bench_io.bin with ./bench_io.bin; SCALE=1"
+                : "SCALE=1; no source adaptation";
+        const source = original
+            .toString("utf8")
+            .replace('"/tmp/bench_io.bin"', '"./bench_io.bin"');
+        cases.push({
+            name,
+            root,
+            entry: join(root, file),
+            sources: new Map([[file, source]]),
+            validation,
+            targetSeconds,
+            provenance: { ...provenance, file, adaptation },
+        });
+    }
+    for (const [name, fixture] of [
+        ["commonjs", commonJsFixture(8)],
+        ["esm", esmFixture()],
+    ]) {
+        const root = join(directory, name);
+        cases.push({
+            name,
+            root,
+            entry: join(root, fixture.entry),
+            sources: fixture.sources,
+            validation: { stdout: fixture.expectedStdout },
+            provenance: { classification: "New original dependency graph" },
+        });
+    }
+    return cases.map((input) => ({
+        ...input,
+        cwd: input.root,
+        oracle: [process.execPath, input.entry],
+        flags: ["--target", "linux-x64"],
+        executionTimeout: 60,
+    }));
+}
+
+export function comparisonWorkloads(directory) {
+    return workloadDefinitions(directory).map(({ sources, ...input }) => {
+        writeSources(input.root, sources);
+        return input;
+    });
+}
+
+export function verifyComparisonWorkloads(directory, cases) {
+    const expected = workloadDefinitions(directory);
+    if (cases.length !== expected.length)
+        throw new Error("Expected the complete pinned workload set");
+    const hashes = {};
+    for (const [index, { sources, ...input }] of expected.entries()) {
+        if (!isDeepStrictEqual(cases[index], input))
+            throw new Error("Pinned workload plan changed: " + input.name);
+        const tree = hashTree(input.root);
+        const files = new Map(tree.files.map((f) => [f.path, f.sha256]));
+        if (tree.files.length !== sources.size)
+            throw new Error("Pinned workload files changed: " + input.name);
+        for (const [path, text] of sources)
+            if (
+                files.get(path) !==
+                createHash("sha256").update(text).digest("hex")
+            )
+                throw new Error(
+                    `Pinned workload bytes changed: ${input.name}/${path}`,
+                );
+        hashes[input.name] = tree;
+    }
+    return hashes;
+}
+
+// Independent semantic oracle: no RegExp, sort, Map, large log or timers.
+export function logScanCheck() {
+    let seed = 1,
+        length = 0,
+        durations = 0,
+        matches = 0;
+    for (let i = 0; i < 200000; i++) {
+        seed = (seed * 69069 + 1) % 4294967296;
+        const level = ["INFO", "WARN", "ERROR", "DEBUG"][i % 4];
+        const service = ["auth", "billing", "gateway"][i % 3];
+        length +=
+            `2026-10-18T12:00:00 ${level} [${service}] request ${seed} took ${i % 997}ms`
+                .length;
+        durations += i % 997;
+        if ((i % 4 === 1 || i % 4 === 2) && i % 3 !== 1) matches++;
+    }
+    length += 199999;
+    // replacement shortens each row by four; rows are unique, twelve groups.
+    return (
+        length * 2 -
+        4 * 200000 +
+        durations +
+        matches +
+        200000 +
+        50000 +
+        66666 +
+        50000 +
+        12
+    );
 }
 
 if (

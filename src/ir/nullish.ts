@@ -5,7 +5,7 @@ import {
     type Operation,
 } from "./model.js";
 import { definitions } from "./copies.js";
-import { analyzeLiveness, isLive, liveFloor } from "./liveness.js";
+import { analyzeBlockLiveness, isLive, liveFloor } from "./liveness.js";
 
 /**
  * Path-sensitive "not nullish" facts (#237, #146 item 13): a forward
@@ -180,7 +180,7 @@ export function foldNullishTests(fn: FunctionIR): FunctionIR {
         if (counts.get(slot) !== 1 || slot < fn.localCount)
             nullish.delete(slot);
     const index = new Map(fn.blocks.map((block, i) => [block.id, i]));
-    const liveness = analyzeLiveness(fn),
+    const liveness = analyzeBlockLiveness(fn),
         floor = liveFloor(fn);
     const liveAt = (j: number, state: ReadonlySet<number>): Set<number> => {
         const liveIn = liveness.get(fn.blocks[j]!.id)!.liveIn,

@@ -11,3 +11,7 @@ tests/fixtures/updater-load/package.json -text whitespace=trailing-space,space-b
 bench/compiler/fixtures/pg-load/package.json -text
 bench/compiler/fixtures/pg-load/package-lock.json -text
 bench/compiler/fixtures/pg-load/load.cjs -text
+# #738 source snapshots are hashed before any declared workload adaptation.
+bench/compiler/fixtures/current/hello.js -text
+bench/compiler/fixtures/current/filesystem.mjs -text
+bench/compiler/fixtures/current/log-scan.js -text

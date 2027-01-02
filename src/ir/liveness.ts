@@ -1,8 +1,11 @@
 import type { FunctionIR, Operation, Terminator } from "./model.js";
 
-export interface BlockLiveness {
+export interface BlockLiveSets {
     readonly liveIn: ReadonlySet<number>;
     readonly liveOut: ReadonlySet<number>;
+}
+
+export interface BlockLiveness extends BlockLiveSets {
     readonly before: readonly ReadonlySet<number>[];
     readonly beforeTerminator: ReadonlySet<number>;
 }
@@ -298,10 +301,11 @@ function equal(a: ReadonlySet<number>, b: ReadonlySet<number>): boolean {
 
 /** Backward may-liveness over the complete CFG, including loop back edges.
  * Globals are roots independently; only local Value slots are represented here.
- * Returned sets are separate snapshots, never aliases of the mutable work set. */
-export function analyzeLiveness(
+ * Only block boundaries are materialized: forward analyses do not need a
+ * snapshot per operation. Results belong to this IR revision, not a cache. */
+export function analyzeBlockLiveness(
     fn: FunctionIR,
-): ReadonlyMap<number, BlockLiveness> {
+): ReadonlyMap<number, BlockLiveSets> {
     const floor = liveFloor(fn),
         work = (values?: Iterable<number>) =>
             floor ? new FloorSet(floor, values) : new Set<number>(values);
@@ -345,9 +349,27 @@ export function analyzeLiveness(
         }
     } while (changed);
 
+    const result = new Map<number, BlockLiveSets>();
+    for (const block of fn.blocks)
+        result.set(block.id, {
+            liveIn: entries.get(block.id)!,
+            liveOut: exits.get(block.id)!,
+        });
+    return result;
+}
+
+/** Full liveness for operation-level consumers (including GC root maps).
+ * Returned sets are separate snapshots, never aliases of the mutable work set. */
+export function analyzeLiveness(
+    fn: FunctionIR,
+): ReadonlyMap<number, BlockLiveness> {
+    const boundaries = analyzeBlockLiveness(fn),
+        floor = liveFloor(fn),
+        work = (values?: Iterable<number>) =>
+            floor ? new FloorSet(floor, values) : new Set<number>(values);
     const result = new Map<number, BlockLiveness>();
     for (const block of fn.blocks) {
-        const liveOut = exits.get(block.id)!,
+        const { liveIn, liveOut } = boundaries.get(block.id)!,
             live = work(liveOut);
         readTerminator(block.terminator, live);
         const beforeTerminator = new Set(live),
@@ -355,12 +377,13 @@ export function analyzeLiveness(
         for (let i = block.operations.length - 1; i >= 0; i--) {
             transfer(block.operations[i]!, live);
             if (block.exceptionTarget !== undefined)
-                for (const slot of entries.get(block.exceptionTarget)!)
+                for (const slot of boundaries.get(block.exceptionTarget)!
+                    .liveIn)
                     live.add(slot);
             before[i] = new Set(live);
         }
         result.set(block.id, {
-            liveIn: entries.get(block.id)!,
+            liveIn,
             liveOut,
             before,
             beforeTerminator,

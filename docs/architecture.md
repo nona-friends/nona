@@ -162,6 +162,23 @@ production compiler or Node/native and OS integration checks.
 | Direct calls       | `calls.ts`              | Annotates calls of known function declarations (a global every store fills with one declaration, or a captured declaration the binder knows nothing else writes: `readCell.function`); the code generator checks the callee and calls its code directly.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
 | Inlining           | `inline.ts`             | Guarded inlining of small known callees (#235): a direct call of a plain program function, or a strict method candidate (#716), of at most `maxInlineCalleeSize` (30) operations, with no handler, closure, capture, `arguments`, `new.target`, `super` or self-call, becomes `isFunctionCode g, callee, code; branch g ? body : call` and both paths join. The body gets fresh slots and blocks (the call block's exception target), parameters copied from the arguments (missing ones undefined), locals undefined, `this` the evaluated strict receiver (or the global object/undefined for bare calls), `return` a copy into the call's destination. The caller is folded again, so `square(12)` becomes 144 on the inlined path. Bodies are inlined as they were before inlining (depth 1); budgets per caller (600 operations), per module (a quarter of its size, at least 2000) and a caller size limit bound the growth. Off with coverage and call statistics.                                                                                                                                                                                                                                             |
 
+Liveness in [`src/ir/liveness.ts`](../src/ir/liveness.ts) has two consumers'
+interfaces. `analyzeBlockLiveness` establishes `liveIn` and `liveOut` for each
+block, including loop back edges and exception successors. Initialization,
+numeric and nullish forward analyses and typed-loop eligibility use these
+boundaries without constructing operation snapshots. `analyzeLiveness` uses the
+same solver and adds independent `before` and `beforeTerminator` sets for copy
+elimination, representation analysis, location assignment and code generation's
+GC root maps. Both interfaces apply the implicit always-live local floor through
+`liveFloor` / `isLive`; sets alone do not enumerate pinned locals. Results describe
+one IR revision and must be recomputed after changes to its operations or edges.
+Neither interface changes source positions or the conservative exception-edge
+transfer. [Boundary tests](../tests/liveness-boundaries.test.ts) check ordered
+agreement, handlers, loops, multiple results, pinned locals and independent
+snapshots; [native agreement](../tests/selfhost-liveness.test.ts) exercises the
+captured self-hosted RegExp graph. These are implementation contracts, separate
+from the [Lean proof scope](formal-verification.md).
+
 A temporary defined once by a constant has no frame location: the code generator keeps its Value in read-only data. Blocks are emitted in IR order, and a jump or the last conditional jump of a branch to the block emitted next is left out. A strict equality with an `undefined`, `null`, Boolean or Number constant operand is an inline tag test (with `ucomisd` for Numbers) instead of a call to `rt.strictEquals`; when the result only decides the block's branch, the test jumps to the branch targets directly. `switch` cases with such constants benefit the same way.
 
 ### Numeric array pipelines

@@ -81,6 +81,7 @@
         "src/**",
         "scripts/bootstrap-selfhost.mjs",
         "scripts/verify-selfhost.mjs",
+        "bench/compiler/fixture.mjs",
         "scripts/native-cli-smoke.sh",
         "scripts/package-native-cli.mjs",
         "scripts/run-suite.mjs",

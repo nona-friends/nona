@@ -5,7 +5,7 @@
 // bench/results/<suite>.json, the Markdown tables to bench/results/<suite>.md
 // and to stdout.
 //
-//   node bench/report.mjs [--suite startup,corpus,micro,real,awfy,game,profile]
+//   node bench/report.mjs [--suite startup,corpus,micro,real,awfy,game,profile,compiler]
 //        [--runs 10] [--runtimes node,deno,bun,nona] [--scale 0.1]
 //        [--only 05,06] [--out bench/results] [--timeout 600]
 //
@@ -971,10 +971,18 @@ for (const suite of suites) {
                           "--suite compiler requires --compiler-config <manifest.json>; see docs/compiler-performance.md",
                       );
                   const { runSuite } = await import("./compiler/run.mjs");
-                  return runSuite(
-                      JSON.parse(readFileSync(config, "utf8")),
+                  const manifest = JSON.parse(readFileSync(config, "utf8"));
+                  const measured = await runSuite(
+                      manifest,
                       join(outDir, "compiler-raw"),
                   );
+                  return {
+                      ...measured,
+                      compilerProvenance: manifest.provenance,
+                      compilerRevisions: manifest.compilers.map(
+                          ({ name, revision }) => ({ name, revision }),
+                      ),
+                  };
               })()
             : run();
     result.seconds = +((performance.now() - t0) / 1000).toFixed(1);

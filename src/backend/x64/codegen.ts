@@ -81,6 +81,42 @@ const stack = (disp: number): Mem => ({ base: "rsp", disp });
 // all with it (#372).
 const gcStressDisabled = globalThis.process?.env?.NONA_GC_STRESS === "off";
 
+/** Also check direct reads of private host globals when refusing output before generation. */
+export function requiredHostModules(module: ModuleIR, agent = false) {
+    const reads = (name: string) =>
+        module.functions.some((fn) =>
+            fn.blocks.some((block) =>
+                block.operations.some(
+                    (op) =>
+                        op.kind === "readGlobalProperty" && op.name === name,
+                ),
+            ),
+        );
+    const settings = reads("__nonaWin32Settings");
+    if (settings && (currentNativeTarget() !== "win32-x64" || agent))
+        throw new CompileError([
+            {
+                code: "E_HOST_MODULE",
+                message:
+                    "Win32 settings requires the main Windows x64 JavaScript thread",
+                file: "nona:win32/settings",
+                span: { start: 0, end: 0 },
+            },
+        ]);
+    const gui = reads("__nonaGui");
+    if (gui && (currentNativeTarget() !== "linux-x64" || agent))
+        throw new CompileError([
+            {
+                code: "E_HOST_MODULE",
+                message:
+                    "nona:gui requires the main Linux x64 JavaScript thread",
+                file: "nona:gui",
+                span: { start: 0, end: 0 },
+            },
+        ]);
+    return { settings, gui };
+}
+
 /**
  * `callStats` counts every call by target and prints the counts when the
  * program ends (see call-stats.ts); otherwise this is generateImage.
@@ -829,54 +865,15 @@ function generateImage(
         hostGlobal("__nonaHostNow", "rt.hostNow.code", 0);
         hostGlobal("__nonaHostWait", "rt.agentSleep.code", 1);
     }
-    if (
-        module.functions.some((fn) =>
-            fn.blocks.some((block) =>
-                block.operations.some(
-                    (op) =>
-                        op.kind === "readGlobalProperty" &&
-                        op.name === "__nonaWin32Settings",
-                ),
-            ),
-        )
-    ) {
-        if (currentNativeTarget() !== "win32-x64" || options.agent)
-            throw new CompileError([
-                {
-                    code: "E_HOST_MODULE",
-                    message:
-                        "Win32 settings requires the main Windows x64 JavaScript thread",
-                    file: "nona:win32/settings",
-                    span: { start: 0, end: 0 },
-                },
-            ]);
+    const hostModules = requiredHostModules(module, options.agent);
+    if (hostModules.settings) {
         const helpers = win32SettingsHelpers().bundle;
         fragments.push(...helpers.fragments);
         functions.push(...helpers.functions);
         runtime.imports.push(...helpers.imports);
         hostGlobal("__nonaWin32Settings", "win32.settings.code", 1);
     }
-    if (
-        module.functions.some((fn) =>
-            fn.blocks.some((block) =>
-                block.operations.some(
-                    (op) =>
-                        op.kind === "readGlobalProperty" &&
-                        op.name === "__nonaGui",
-                ),
-            ),
-        )
-    ) {
-        if (currentNativeTarget() !== "linux-x64" || options.agent)
-            throw new CompileError([
-                {
-                    code: "E_HOST_MODULE",
-                    message:
-                        "nona:gui requires the main Linux x64 JavaScript thread",
-                    file: "nona:gui",
-                    span: { start: 0, end: 0 },
-                },
-            ]);
+    if (hostModules.gui) {
         const helpers = guiHelpers().bundle;
         fragments.push(...helpers.fragments);
         functions.push(...helpers.functions);

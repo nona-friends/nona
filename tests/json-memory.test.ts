@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { runOnHost, runModulesOnHost } from "./helpers/host.js";
 import {
+    memoryDiagnosticCounterMode,
     memoryDiagnosticFields as fields,
     jsonParseDiagnosticFields as parserFields,
 } from "../src/runtime/memory-diagnostics.js";
@@ -454,6 +455,55 @@ diagnosticTest(
                 run.stdout,
                 "true true true\ntrue\ntrue true true true true\ntrue true\ntrue true true true\n",
             );
+        } finally {
+            if (previous === undefined)
+                delete process.env.NONA_MEMORY_DIAGNOSTICS;
+            else process.env.NONA_MEMORY_DIAGNOSTICS = previous;
+        }
+    },
+);
+
+diagnosticTest(
+    "compiler counter snapshots are cumulative and leave heap census fields untouched",
+    () => {
+        const previous = process.env.NONA_MEMORY_DIAGNOSTICS;
+        configureDiagnostics();
+        const index = (name: (typeof fields)[number]) =>
+            fields.indexOf(name) * 2;
+        try {
+            const run = runOnHost(
+                `
+            const out=new Uint32Array(${fields.length * 2}), snap=globalThis.__nonaMemoryDiagnostic;
+            const value=(i)=>out[i]+4294967296*out[i+1];
+            snap(out,0);
+            const census=value(${index("allocatedRequested")});
+            snap(out, ${memoryDiagnosticCounterMode});
+            const start=value(${index("managedRequestedTotal")}), nativeStart=value(${index("nativeRequestedTotal")});
+            snap(out, ${memoryDiagnosticCounterMode});
+            if(value(${index("managedRequestedTotal")})!==start)throw new Error('snapshot allocated');
+            if(value(${index("nativeRequestedTotal")})!==nativeStart)throw new Error('snapshot allocated native');
+            const text=JSON.stringify({s:'q'.repeat(2000)});
+            snap(out, ${memoryDiagnosticCounterMode});
+            const inner=value(${index("managedRequestedTotal")});
+            if(inner<=start || value(${index("nativeRequestedTotal")})<=nativeStart)throw new Error('missing allocations');
+            const more=JSON.stringify({text});
+            snap(out, ${memoryDiagnosticCounterMode});
+            if(value(${index("managedRequestedTotal")})<=inner)throw new Error('enclosing counter reset');
+            if(value(${index("allocatedRequested")})!==census)throw new Error('unexpected census');
+            const collections=value(${index("gcCollections")});
+            snap(out, ${memoryDiagnosticCounterMode});
+            if(value(${index("gcCollections")})!==collections)throw new Error('counter snapshot collected');
+            snap(out,3);
+            snap(out, ${memoryDiagnosticCounterMode});
+            console.log(text.length,more.length,value(${index("gcCollections")})>=collections+1);
+            snap(out,1);
+            snap(out, ${memoryDiagnosticCounterMode});
+            if(value(${index("managedRequestedTotal")})!==0 || value(${index("nativeRequestedTotal")})!==0)throw new Error('reset counters disagree');
+        `,
+                { gcStress: false },
+            );
+            assert.equal(run.status, 0, run.stderr);
+            assert.equal(run.stdout, "2008 2023 true\n");
         } finally {
             if (previous === undefined)
                 delete process.env.NONA_MEMORY_DIAGNOSTICS;

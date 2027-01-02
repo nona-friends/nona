@@ -57,7 +57,13 @@ export const memoryDiagnosticFields = [
     "numberTemporaryCopied",
     "numberBuilderCopied",
     "numberClockFrequency",
+    "nativeRequestedTotal",
+    "gcCollections",
 ] as const;
+// Consumers must import this together with the field order from the measured
+// revision. Older runtimes treat unknown modes as a full heap census.
+export const memoryDiagnosticCounterMode = 7;
+
 // A separate snapshot bank keeps parser counters out of the memory field ABI.
 export const jsonParseDiagnosticFields = [
     "keyCacheHits",
@@ -212,6 +218,7 @@ export function emitMemoryDiagnostics(b: RuntimeBuilder): void {
         a.store({ base: "rax", disp: 8 }, "r11");
         a.add("rax", 16);
         add(a, "nativeRequested", "r10");
+        add(a, "nativeRequestedTotal", "r10");
         a.mov("r10", 1);
         add(a, "nativeAllocations", "r10");
         a.mov("r10", 16);
@@ -346,7 +353,9 @@ export function emitMemoryDiagnostics(b: RuntimeBuilder): void {
     // (Uint32Array output, mode, root). Modes: 0 snapshot; 1 reset phase
     // counters; 2 reversible JSON graph census; 3 full collection (separate pass);
     // 4 parser snapshot; 5 arm a one-shot collection at the next array comma;
-    // 6 constructor census with its own output layout and cumulative counters.
+    // 6 constructor census with its own output layout and cumulative counters;
+    // 7 constant-time cumulative counters and gauges, leaving census fields
+    // unchanged and performing no collection or reset.
     rootedFn(
         b,
         D + "snapshot.code",
@@ -374,16 +383,15 @@ export function emitMemoryDiagnostics(b: RuntimeBuilder): void {
             emitViewCheck(a, "rax");
             a.test("r11", "r11");
             failIf(a, "ne", "rt.throwTypeError");
-            a.load("r10", { base: "rax", disp: T.byteLength });
+            a.load("rcx", { base: "rax", disp: T.byteLength });
             a.cmp(
-                "r10",
+                "rcx",
                 Math.max(
                     memoryDiagnosticFields.length,
                     jsonParseDiagnosticFields.length,
                 ) * 8,
             );
             failIf(a, "b", "rt.throwRangeError");
-            a.store(slot(104), "r10");
             a.load("r10", { base: "rax", disp: T.byteOffset });
             a.load("rax", { base: "rax", disp: T.buffer });
             a.load("rax", { base: "rax", disp: AB.bytes });
@@ -418,13 +426,13 @@ export function emitMemoryDiagnostics(b: RuntimeBuilder): void {
             a.label(constructor);
             a.cmp("rax", constructorDiagnosticMode);
             a.jcc("ne", memory);
-            a.load("rcx", slot(104));
             a.cmp("rcx", constructorDiagnosticBytes);
             failIf(a, "b", "rt.throwRangeError");
             a.load("rcx", slot(48));
             a.call(D + "constructors");
             a.jmp(finished);
             a.label(memory);
+            a.store(slot(104), "rax");
             a.cmp("rax", 2);
             a.jcc("e", census);
             a.cmp("rax", 3);
@@ -436,6 +444,7 @@ export function emitMemoryDiagnostics(b: RuntimeBuilder): void {
                 "managedAllocations",
                 "managedRequestedTotal",
                 "nativeAllocations",
+                "nativeRequestedTotal",
                 "builderGrowths",
                 "builderCopied",
                 "builderOldNewPeak",
@@ -546,7 +555,14 @@ export function emitMemoryDiagnostics(b: RuntimeBuilder): void {
             a.callImport("HeapFree");
             a.label(output);
             a.call(D + "event");
+            const countersOnly = a.unique("countersOnly");
+            a.load("rax", slot(104));
+            a.cmp("rax", memoryDiagnosticCounterMode);
+            a.jcc("e", countersOnly);
             a.call(D + "heap");
+            a.label(countersOnly);
+            a.load("rax", { rip: "rt.gcCount" });
+            a.store({ rip: D + "gcCollections" }, "rax");
             writeFields(memoryDiagnosticFields);
             a.label(finished);
         },
