@@ -1,4 +1,32 @@
 """Acceptance predicates shared by the real driver and offline negative tests."""
+import math
+
+
+def scroll_receipt(batch, *, after, pid, scroll_y, start_seq=None):
+    """Check the prefix written since one Ctrl+7, in stdout order."""
+    scrolls = (e for e in batch if e.get("type") in ("clip-scroll-start", "clip-scroll"))
+
+    def take(kind, previous):
+        event = next(scrolls, None)
+        if event is None:
+            return None
+        assert event["type"] == kind, f"expected {kind}, got {event['type']}"
+        assert type(event.get("seq")) is int and event["seq"] > previous, f"stale or unordered {kind}"
+        assert type(event.get("pid")) is int and event["pid"] == pid, f"foreign {kind}"
+        assert type(event.get("scrollY")) is int and event["scrollY"] == scroll_y, f"wrong {kind} scrollY"
+        return event
+
+    start = take("clip-scroll-start", after)
+    if start_seq is None:
+        return start
+    assert start and start["seq"] == start_seq, "scroll delivery changed during update"
+    completed = take("clip-scroll", start_seq)
+    if completed is not None:
+        duration = completed.get("updateMs")
+        assert type(duration) in (int, float) and math.isfinite(duration) and duration >= 0, "invalid clip-scroll updateMs"
+        assert next(scrolls, None) is None, "duplicate scroll receipt"
+    return completed
+
 
 def captured_drag(events, after, destination):
     batch = [e for e in events if e["seq"] > after]

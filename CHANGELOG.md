@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Distinguish Ctrl+7 delivery, scene update completion and live AT-SPI clipping
+  failures in the X11 and Wayland desktop checks
+  ([#851](https://github.com/nona-friends/nona/issues/851)).
+
 - Reuse validated object shapes for repeated key sequences in `JSON.parse`.
   Add opt-in key-cache and prediction diagnostics and a cold-process benchmark
   for repeated object layouts. Reject failed measurements and verify the

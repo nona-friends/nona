@@ -8,15 +8,15 @@ import json
 import os
 from pathlib import Path
 import signal
-import subprocess
+import time
 import traceback
 from types import SimpleNamespace
 
 import pyatspi
-from desktop import run, weston, physical_keys, stop_group
+from desktop import run, weston, physical_keys, owned
 from desktop_accessibility import Trace, desktop, find, assert_text, write_snapshot, x11_point, x11_click, budget, wait as desktop_wait
 from desktop_receipts import observed_surface, live_scale_transition
-from interaction_receipts import assert_released_drag, captured_drag, cancelled
+from interaction_receipts import assert_released_drag, captured_drag, cancelled, scroll_receipt
 
 
 def observe(app, check, description, seconds=12):
@@ -31,6 +31,75 @@ def wait_for_reopen(wait, seen, after, *, forced_gc):
     # Pango/GTK scene under forced GC can outlast that deadline.
     return wait(lambda: seen("reopened", after=started["seq"]), "reopened",
                 seconds=30 if forced_gc else 12)
+
+
+def named_peer_absent(root, name, *, pid, trace):
+    # find() also returns None for incomplete discovery. Keep polling within
+    # the existing wait until the owned tree proves this peer is gone.
+    node = find(root, name, pid=pid, trace=trace)
+    observation = trace.last_tree
+    return (node is None and observation is not None and observation["owned_pid"] == pid
+            and observation["target"] == name and observation["status"] == "target-absent"
+            and not observation["errors"])
+
+
+def scroll_clip(scroll_y, app, events, key, clipped_peers, receipts, *, forced_gc):
+    description = f"scroll clip {scroll_y}"
+    step = dict(type="clip-scroll", scrollY=scroll_y, pid=app.pid, forced_gc=forced_gc)
+    receipts.append(step)
+
+    def require_live():
+        status = app.poll()
+        if status is not None:
+            raise AssertionError(f"owned process exited during {description} {stage}: {status}")
+
+    def receive(deadline, start_seq=None):
+        def check():
+            return scroll_receipt(events()[offset:], after=after, pid=app.pid,
+                                  scroll_y=scroll_y, start_seq=start_seq)
+
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise TimeoutError(f"deadline awaiting {description} {stage}")
+        event = observe(app, check, f"{description} {stage}", seconds=remaining)
+        # The shared wait can return a truthy predicate before polling the app.
+        # Charge the entire read, dispatch and liveness check to this stage.
+        require_live()
+        now = time.monotonic()
+        if now >= deadline:
+            raise TimeoutError(f"late {description} {stage}")
+        return event, now
+
+    stage = "delivery"
+    try:
+        before = events()
+        offset, after = len(before), before[-1]["seq"]
+        step["after_seq"] = after
+        require_live()
+        sent = time.monotonic()
+        step["input_monotonic_ms"] = round(sent * 1000)
+        key("ctrl", "7")
+        start, delivered = receive(sent + 12)
+        step.update(start_seq=start["seq"], delivery_ms=round((delivered - sent) * 1000))
+
+        stage = "completion"
+        # The splitter's pointer region rules out scrollScenePacket reuse.
+        # Only forced GC gets the reset/reopen scene budget after delivery.
+        deadline = delivered + 30 if forced_gc else sent + 12
+        completed, finished = receive(deadline, start["seq"])
+        step.update(completion_seq=completed["seq"], completion_ms=round((finished - sent) * 1000),
+                    update_ms=completed["updateMs"])
+        stage = "clipping"
+        clipped_peers(scroll_y, "scroll " + str(scroll_y))
+        require_live()
+        step["clipped"] = True
+    except BaseException as error:
+        step["failed_stage"] = stage
+        try:
+            step.update(failed_monotonic_ms=round(time.monotonic() * 1000), error=str(error)[:400])
+        except BaseException:
+            pass  # Timing and error formatting must preserve the original exception.
+        raise
 
 
 def matching_scene_hover(events, after, point, origin):
@@ -66,10 +135,25 @@ def drive(args):
     root = desktop(pyatspi)
     trace = Trace(output / "interaction-accessibility.jsonl")
     inputs, observations, receipts = [], [], []
-    with (output / "application.stdout.txt").open("w") as stdout, (output / "application.stderr.txt").open("w") as stderr:
-        app = subprocess.Popen([str(Path(args.binary).resolve())], stdout=stdout, stderr=stderr, start_new_session=True)
-        (output / "application.pid").write_text(str(app.pid))
+    failure = None
+
+    def record_failure(_app, error):
+        # Keep the first exception even if closing a log or the process fails.
+        nonlocal failure
+        failure = error
         try:
+            (output / "FAIL.txt").write_text(traceback.format_exc())
+        except BaseException:
+            pass
+
+    try:
+        with (
+            (output / "application.stdout.txt").open("w") as stdout,
+            (output / "application.stderr.txt").open("w") as stderr,
+            owned([Path(args.binary).resolve()], stdout=stdout, stderr=stderr, on_failure=record_failure) as app,
+        ):
+            (output / "application.pid").write_text(str(app.pid))
+
             def events():
                 result = []
                 for line in (output / "application.stdout.txt").read_text().splitlines():
@@ -87,8 +171,8 @@ def drive(args):
             def accessible(name, role=None):
                 return wait(lambda: find(root,name,role,pid=app.pid,trace=trace), "AT-SPI " + (name or role))
 
-            def absent(name, role=None):
-                return find(root,name,role,pid=app.pid,trace=trace) is None
+            def absent(name):
+                return named_peer_absent(root, name, pid=app.pid, trace=trace)
 
             ready = wait(lambda: seen("ready"), "startup", 90)
             assert ready["pid"] == app.pid and ready["deadlineMs"] == args.deadline_ms, "scene application deadline mismatch"
@@ -222,9 +306,7 @@ def drive(args):
             clipped_peers(30,"initial clip")
             overflowing_peers("initial overflow")
             for scroll_y in [39,40,0,30]:
-                key("ctrl","7")
-                wait(lambda: seen("clip-scroll",scrollY=scroll_y), "scroll clip " + str(scroll_y))
-                clipped_peers(scroll_y,"scroll " + str(scroll_y))
+                scroll_clip(scroll_y, app, events, key, clipped_peers, receipts, forced_gc=args.forced_gc)
 
             def drag():
                 b = accessible("Panel splitter").queryComponent().getExtents(pyatspi.WINDOW_COORDS)
@@ -302,7 +384,10 @@ def drive(args):
             rollback = snapshot("rollback-accessibility")
             assert sum(n["role"] == "status bar" for n in rollback["tree"]) == 1, "failed status candidate leaked"
             key("space"); wait(lambda: seen("activate",actions=3),"Space activation")
-            wait(lambda: absent("","status bar") and absent("Profiles") and absent("Local profile inactive"),"detached peers removed")
+            # Other GTK nodes share the status bar's empty name. Its lookup
+            # gates the snapshot, which checks the role across the whole frame.
+            wait(lambda: find(root, "", "status bar", pid=app.pid, trace=trace) is None
+                 and absent("Profiles") and absent("Local profile inactive"), "detached peers removed")
             detached = snapshot("detached-accessibility")
             assert not any(n["role"] == "status bar" or n["name"] in {"Profiles","Local profile inactive"}
                            for n in detached["tree"]), "detached peers remain in live tree"
@@ -313,17 +398,25 @@ def drive(args):
             snapshot("updated-accessibility")
             click("Finish")
             assert app.wait(timeout=8) == 0, "application failed"
-            assert len([e for e in events() if e["type"] == "activate"]) == 3, "duplicate activation"
+            final = events()
+            assert len([e for e in final if e["type"] == "activate"]) == 3, "duplicate activation"
+            # The final file can veto extra callbacks, never establish delivery.
+            for kind in ("clip-scroll-start", "clip-scroll"):
+                assert sum(e["type"] == kind for e in final) == 4, "unexpected count of " + kind
             with budget(8): assert find(root,"Nona scene interaction",pid=app.pid) is None, "disposed tree remains"
-            (output/"PASS.json").write_text(json.dumps(dict(backend=args.backend,scale=args.scale,live_scale=args.live_scale,receipt_count=len(receipts))))
-        except BaseException:
-            (output/"FAIL.txt").write_text(traceback.format_exc())
-            raise
-        finally:
-            (output/"input.json").write_text(json.dumps(inputs,indent=2))
-            (output/"accessibility.json").write_text(json.dumps(observations,ensure_ascii=False,indent=2))
-            (output/"interaction.json").write_text(json.dumps(receipts,indent=2))
-            stop_group(app.pid,app)
+    except BaseException as error:
+        if failure is None:
+            record_failure(None, error)
+        elif failure is not error:
+            raise failure from None
+        raise
+    finally:
+        for name, data in [("input.json", inputs), ("accessibility.json", observations), ("interaction.json", receipts)]:
+            try:
+                (output/name).write_text(json.dumps(data,ensure_ascii=False,indent=2))
+            except BaseException:
+                if failure is None: raise
+    (output/"PASS.json").write_text(json.dumps(dict(backend=args.backend,scale=args.scale,live_scale=args.live_scale,receipt_count=len(receipts))))
 
 
 if __name__ == "__main__":

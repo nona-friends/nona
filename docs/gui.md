@@ -3786,6 +3786,38 @@ are required; both Wayland scale-1 rows also require a scale callback and anothe
 completed, presented frame on the same surface after moving to scale 2, followed
 by another physical drag, clipped-bounds check and text query.
 
+For [#851](https://github.com/nona-friends/nona/issues/851), the driver records
+the latest event sequence before sending each physical Ctrl+7 once (offsets
+39, 40, 0 and 30). The callback emits `clip-scroll-start` before updating the
+column and `clip-scroll` only on successful return. Both must arrive in order
+with increasing sequences, the application's PID and the expected `scrollY`.
+The driver checks liveness and monotonic time before accepting either receipt.
+It then verifies the live clipped peers, including removal at offsets 40 and 0.
+Removal requires an error-free AT-SPI `target-absent` result for the named
+peer in the application's nonempty tree. After an incomplete query, the driver
+keeps polling within the original peer-removal deadline.
+
+Delivery has a 12-second deadline from the start of input. Normal mode must
+also complete within those same 12 seconds. Under forced GC, timely delivery
+starts the same 30-second scene allowance used for reset and reopen.
+The splitter enables `pointerEvents`, so `sceneInputBounds` in
+[`gui-elements.js`](../src/lib/modules/gui-elements.js) contributes a pointer
+region to the committed scene. A scroll-only `Element.update` calls
+[`Window._renderScroll`](../src/lib/modules/gui.js), but
+[`scrollScenePacket`](../src/lib/modules/gui-scene.js) rejects a nonzero
+`pointerCount`. The window invalidates layout and runs `_render()`, rebuilding
+the scene and submitting its accessibility data synchronously. This work can
+incur forced collections. The application, driver and outer limits remain
+180/240/255 seconds normally and 480/540/555 seconds under forced GC.
+
+The [original X11 failure](https://github.com/nona-friends/nona/actions/runs/51992978802/job/160876704701)
+had no observation times for the four scroll lines in the final stdout.
+It cannot establish whether input or rendering was late. The
+[fixture evidence](../tests/fixtures/gui/README.md#scene-interaction-and-accessibility-fixture-695)
+now separates driver observation times from the application's `performance.now()`
+duration around the update. A final log can expose extra callbacks but cannot
+prove timely delivery, completion or successful live clipping.
+
 The `interaction-<backend>-<scale>-<gc>` evidence directories retain
 `environment.json` (revision, compiler GC mode, production image hash and fixture
 hashes), raw application/driver logs, `input.json`, `interaction.json`,
