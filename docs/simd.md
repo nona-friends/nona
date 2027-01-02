@@ -162,6 +162,134 @@ Step 5 adds `src/runtime/typed-array-kernels.ts`:
 
 The test262 directories `built-ins/TypedArray/prototype/{copyWithin,fill,includes,indexOf,lastIndexOf,set,slice}` pass on Linux x64.
 
+### JSON string quoting
+
+For [#734](https://github.com/nona-friends/nona/issues/734), the UTF-16 and
+byte writers in `src/runtime/json.ts` share an eight-unit scan. The compiler
+selects the baseline instructions and entry/restart threshold by target.
+The threshold counts remaining UTF-16 code units, including for UTF-8 output.
+
+| Target | Instructions | Minimum units | After an exceptional vector                               |
+| ------ | ------------ | ------------: | --------------------------------------------------------- |
+| x64    | SSE2         |             8 | Finish that block with the scalar writer                  |
+| ARM64  | NEON         |             8 | Handle the exception and retry at the next input position |
+
+The writers broadcast constants once per qualifying string. A run of safe
+blocks continues while at least eight units remain. Shorter runs use the
+four-unit SWAR and scalar paths. No optional CPU features are required.
+
+The scanner rejects controls below U+0020, quotes and backslashes. The
+UTF-16 writer also rejects U+D800 through U+DFFF and copies other BMP text
+unchanged. Byte writers reject every non-ASCII unit and narrow safe blocks
+to exactly eight bytes. On a hit, the first set bit divided by twice
+`vectorMaskBitsPerByte` gives the safe prefix length in units (round down).
+The scalar writer handles the hit, including surrogate lookahead, UTF-8
+encoding and Latin-1 output. The builder checks for Latin-1 promotion before
+reserving space. On x64, slot 112 holds the exclusive end of the last
+rejected block, initially zero. Only a bounded vector load can set this end.
+The scalar loop runs while the index is below it, with the usual check against
+the full input length before reading a second surrogate. A pair spanning the
+block boundary resumes scanning after both units.
+
+For both keys and values, `rt.builderAppendQuoted` reserves one contiguous
+region using either the six-per-unit bound plus delimiters or the exact
+`rt.jsonQuotedLength`. The standalone `rt.jsonQuote` uses the upper bound.
+Every remaining input unit needs at least one output unit or byte, even
+in a surrogate pair. Thus eight remaining units guarantee space for the
+corresponding store and the closing quote. Unaligned loads and stores stay
+within those bounds. No calls or allocations occur during the scan.
+The [differential cases](../tests/helpers/json-scanners.ts) exercise forced
+scalar, SWAR, forced SIMD and automatic builds under both reservation strategies.
+The [native probe test](../bench/json-quote-probe.test.mjs) checks dispatch
+counts, unaligned input, exact output length and trailing canaries.
+
+#### Linux x64 and ARM64 dispatch measurements
+
+The [hosted run](https://github.com/nona-friends/nona/actions/runs/50672492494)
+on 2026-12-20 measured `83e341aeb7e22436a94d5ab09618947e8c31b422` on an
+AMD EPYC 9V45 and a Neoverse-N2. Both ran Ubuntu 24.04.5 and Node 26.9.0.
+See the [matrix and artifacts](../bench/README.md#hosted-scanner-results)
+for the end-to-end comparison. These isolated writer medians in ns per
+call (UTF-16 / UTF-8) exclude allocation and reservation. Forced SIMD
+started at eight units and retried immediately on both hosts. The measured
+automatic builds used eight with block completion on x64 and **sixteen**
+with immediate retry on ARM64.
+
+| Host  | Input in UTF-16 units  |          Scalar |              SWAR |       Forced SIMD |     Measured auto |
+| ----- | ---------------------- | --------------: | ----------------: | ----------------: | ----------------: |
+| x64   | ASCII, 8               |     7.30 / 6.22 |       4.61 / 5.76 |       2.90 / 2.94 |       3.04 / 3.13 |
+| x64   | ASCII, 9               |     7.97 / 6.93 |       8.43 / 6.58 |       3.60 / 3.94 |       3.79 / 4.31 |
+| x64   | ASCII, 64              |   45.82 / 41.76 |     27.50 / 34.06 |       7.61 / 9.52 |       7.46 / 9.02 |
+| x64   | ASCII, 64, 50% escapes |   87.31 / 80.30 |   159.66 / 161.45 |   173.07 / 156.66 |    101.98 / 98.78 |
+| ARM64 | ASCII, 8               |   85.11 / 85.31 |     47.19 / 60.03 |     23.10 / 22.71 |     50.59 / 63.32 |
+| ARM64 | ASCII, 9               |   94.93 / 95.00 |     58.60 / 71.53 |     35.75 / 35.42 |     63.20 / 75.94 |
+| ARM64 | ASCII, 64              | 634.35 / 634.76 |   330.10 / 431.55 |     68.82 / 66.86 |     68.60 / 66.84 |
+| ARM64 | ASCII, 64, 50% escapes | 938.08 / 972.29 | 1977.75 / 2084.94 | 1137.08 / 1171.15 | 1272.67 / 1301.93 |
+
+Broadcast-only and empty calls cost 0.99 / 0.99 and 0.98 / 0.98 ns on
+x64, 3.58 / 3.59 and 3.31 / 3.31 ns on ARM64. Both writers recovered
+setup cost on the first complete ASCII vector. At eight and nine units
+the forced path used one setup, one safe vector and zero and one scalar
+tail calls respectively. Seven safe units used one SWAR copy and three
+scalar calls without setup.
+
+- **x64** keeps eight and finishes rejected blocks. At 64 units and 50%
+  escapes this cut vector hits from 29 to eight and left three scalar
+  tail calls. At 10% it cost extra scalar work (20 calls versus seven)
+  and took 42.4 / 44.2 versus 38.2 / 38.9 ns. The dense and non-ASCII
+  byte cases favor completing the block. Gated AVX2 took 4.20 / 4.50 ns
+  for 64 safe units but 177.25 / 170.78 ns at 50% escapes and fell back
+  to SWAR below 16. It remains experimental.
+- **ARM64** adopts the measured forced policy. At 8, 9, 12 and 15 units
+  it beat the old automatic cutoff in 239 of 240 writer comparisons
+  (six alphabets, five requested densities, two forms). The exception
+  was UTF-8 for eight Cyrillic units with one escape, 230.49 versus
+  229.52 ns. Immediate retry at eight also improved the dense 64-unit
+  case despite four more vector hits. This run did not measure block
+  completion on ARM64. Scalar still won on dense escapes on both hosts.
+
+For 64 unescaped CJK units below and above 0x8000, UTF-16 SWAR recorded
+zero and 61 conservative hits respectively. Both vector writers copied
+eight UTF-16 blocks in either range without a hit. For high CJK in UTF-8,
+forced SIMD hit 57 times. x64 automatic reduced that to eight (305.36 to
+134.15 ns). ARM64's old cutoff yielded 49 hits but took 2118.61 ns versus
+2063.63 ns forced. Mixed input with valid pairs at zero escapes produced
+15 forced UTF-16 hits and 20 scalar calls, two in the tail, on each CPU.
+The scalar path consumes a valid pair together and escapes a lone surrogate.
+The edge tests include both cases across the final lane.
+
+#### Windows x64 dispatch measurements
+
+The [scanner smoke run](../bench/README.md#json-quote-scanner-comparison-734)
+on 2026-12-20 used a Ryzen 9 9950X3D, Windows 10.0.26300, Node 22.22.3 and
+the #734 working tree based on `fffc13be`. Values are median nanoseconds
+per isolated writer call over five batches, shown as UTF-16 / UTF-8. The
+shared host and short runs limit precision. These timings exclude allocation
+and the reservation pass.
+
+| Input in UTF-16 units       |          Scalar |            SWAR |     Forced SSE2 |       Automatic | Experimental AVX2 |
+| --------------------------- | --------------: | --------------: | --------------: | --------------: | ----------------: |
+| ASCII, 8                    |    12.29 / 9.28 |     6.29 / 6.83 |     4.00 / 5.08 |     3.94 / 5.41 |       5.43 / 7.51 |
+| ASCII, 9                    |   11.96 / 11.36 |     6.97 / 8.27 |     5.80 / 5.42 |     6.06 / 6.34 |       7.48 / 8.54 |
+| ASCII, 64                   |   73.57 / 68.27 |   28.85 / 36.02 |   10.83 / 11.06 |   11.34 / 11.71 |       7.17 / 7.95 |
+| ASCII base, 64, 50% escapes | 121.94 / 126.21 | 197.71 / 235.52 | 207.31 / 156.03 | 143.17 / 147.95 |   192.24 / 182.43 |
+| High CJK, 64                |  74.94 / 132.48 | 180.21 / 250.30 |  10.51 / 320.85 |   9.90 / 183.57 |     6.32 / 320.94 |
+
+Both writers beat SWAR at the first full vector and the following length,
+so x64 starts at eight. Broadcast-only calls took 0.93 / 0.94 ns against
+1.03 / 0.88 ns for empty calls. The difference is within measurement noise.
+With 64 low or high CJK units, UTF-16 SWAR made respectively 0 and 61
+conservative exits. SSE2 copied all eight blocks in either case. Every CJK
+unit needs encoding for UTF-8. Finishing a rejected block reduced the 57
+overlapping vector hits to eight. Pure scalar still wins on some dense inputs.
+
+The identical adaptive serializer driver occupied 6,485,504 bytes for scalar,
+6,486,016 for SWAR, 6,486,528 for forced SSE2 and 6,487,040 for automatic
+dispatch (+1,024 bytes over SWAR, including PE alignment). AVX2 improved
+long safe copies but lost to automatic dispatch on dense escapes and
+non-ASCII byte output. It remains a gated writer experiment, with SWAR below
+16 units. Production requires no AVX state.
+
 ### Garbage collection
 
 The vector work on the collector is the 16-byte zeroing of `rt.alloc` (step 4). Sweeping stays scalar. Its share, from the profiles of this page:

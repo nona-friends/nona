@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Scan eight UTF-16 units at a time with SSE2 or NEON when quoting JSON
+  strings and narrow safe ASCII blocks for direct UTF-8 output. On x64,
+  finish exceptional blocks without repeatedly scanning the same characters
+  ([#734](https://github.com/nona-friends/nona/issues/734)).
+
 - Reuse validated object shapes for repeated key sequences in `JSON.parse`.
   Add opt-in key-cache and prediction diagnostics and a cold-process benchmark
   for repeated object layouts. Reject failed measurements and verify the

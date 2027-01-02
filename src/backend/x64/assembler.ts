@@ -575,6 +575,25 @@ export class Assembler {
     // instruction, so that the runtime can use them on both machines:
     // vectorMask's bit layout differs (vectorMaskBitsPerByte) and
     // bitScanForward sets no flags that callers may rely on.
+    /** Copy all 128 bits between registers (movdqa). */
+    vectorMove(d: Xmm, s: Xmm): void {
+        this.sse(d, s, 0x6f, 0x66);
+    }
+    /** Logical right shift of each unsigned 16-bit lane (psrlw). */
+    vectorShiftRight16(d: Xmm, count: number): void {
+        if (!Number.isInteger(count) || count < 1 || count > 16)
+            throw new RangeError("Invalid 16-bit vector shift");
+        this.instruction([0x0f, 0x71], 2, d, false, [0x66]);
+        this.emit([count]);
+    }
+    /** All ones where signed 16-bit d > s, zero elsewhere (pcmpgtw). */
+    vectorGreaterSigned16(d: Xmm, s: Xmm): void {
+        this.sse(d, s, 0x65, 0x66);
+    }
+    /** Eight known ASCII words become the low eight bytes (packuswb). Upper bytes unspecified. */
+    vectorNarrowAscii(d: Xmm): void {
+        this.sse(d, d, 0x67, 0x66);
+    }
     /** Lanes of 16 bits: each lane of d becomes all ones where d and s are equal, zero elsewhere (pcmpeqw). */
     vectorEqual16(d: Xmm, s: Xmm): void {
         this.instruction([0x0f, 0x75], regCode(d), s, false, [0x66]);

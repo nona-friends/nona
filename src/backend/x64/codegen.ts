@@ -32,6 +32,7 @@ import {
     memoryDiagnosticsEnabled,
     constructorCapacityOptions,
     jsonBufferOptions,
+    jsonScannerOptions,
 } from "../../runtime/abi.js";
 import { RootLayout as R } from "../../runtime/heap-layout.js";
 import { StackBudget } from "../../runtime/context-switch.js";
@@ -232,6 +233,7 @@ function generateImage(
         memoryDiagnostics: memoryDiagnosticsEnabled(),
         constructorCapacity: constructorCapacityOptions(),
         jsonBuffers: jsonBufferOptions(),
+        jsonScanner: jsonScannerOptions(),
         linked,
         propertyCache: options.propertyCache ?? {},
     });
