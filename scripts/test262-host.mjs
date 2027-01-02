@@ -24,7 +24,6 @@ export const moduleHost = {
 import { lex } from "../dist/src/frontend/lexer.js";
 import { parse } from "../dist/src/frontend/parser.js";
 import { bind } from "../dist/src/frontend/binder.js";
-import { boundNames } from "../dist/src/frontend/declarations.js";
 import { loadModuleGraph } from "../dist/src/frontend/modules.js";
 
 // Realms are compiled in only for tests that create them (each adds a full runtime copy).
@@ -246,6 +245,7 @@ function auditAgentSources(source, moduleEntry) {
 
     let directHost = true;
     let rootReceiver = true;
+    let hostGlobalRoot = true;
     const root = (node) =>
         (rootReceiver && global(node, "globalThis")) ||
         (!moduleEntry && node?.kind === "This");
@@ -263,12 +263,18 @@ function auditAgentSources(source, moduleEntry) {
     const receiver = (node) => {
         if (root(node)) return "root";
         if (host(node)) return "host";
-        if (agent(node)) return "agent";
-        if (member(node, "$262") && receiver(node.object) === "root")
-            return "host";
-        if (member(node, "agent") && receiver(node.object) === "host")
-            return "agent";
-        return aliases.get(valueKey(node));
+        if (node?.kind !== "Member") return aliases.get(keyOf(node));
+        if (node.property?.kind !== "Literal") return undefined;
+        const parent = receiver(node.object);
+        const name = node.property.value;
+        if (parent === "root")
+            return name === "$262" && directHost
+                ? "host"
+                : aliases.get(String(name));
+        if (parent === "host" && name === "agent") return "agent";
+        if (parent === "host" && name === "global" && hostGlobalRoot)
+            return "root";
+        return undefined;
     };
     // Classic-script var bindings alias properties on the original global
     // object. Lexical and module bindings keep their own identities.
@@ -300,6 +306,8 @@ function auditAgentSources(source, moduleEntry) {
                 (name === undefined || name === "globalThis")
             )
                 rootReceiver = false;
+            if (kind === "host" && (name === undefined || name === "global"))
+                hostGlobalRoot = false;
             if (kind === "root" && name === undefined) {
                 for (const key of values.keys())
                     if (typeof key === "string") values.delete(key);
@@ -313,8 +321,22 @@ function auditAgentSources(source, moduleEntry) {
             )
                 directHost = false;
         }
-        if (target?.kind === "ArrayPattern" || target?.kind === "ObjectPattern")
-            for (const id of boundNames(target)) invalidate(id);
+        // Assignment patterns can write member references as well as names.
+        if (target?.kind === "ArrayPattern") {
+            for (const element of target.elements) {
+                if (!element) continue;
+                forgetWrites(element.init);
+                invalidate(element.id);
+            }
+            if (target.rest) invalidate(target.rest);
+        } else if (target?.kind === "ObjectPattern") {
+            for (const property of target.properties) {
+                if (property.computed) forgetWrites(property.key);
+                forgetWrites(property.value.init);
+                invalidate(property.value.id);
+            }
+            if (target.rest) invalidate(target.rest);
+        }
     };
     const remember = (target, value, alias) => {
         const key = valueKey(target);

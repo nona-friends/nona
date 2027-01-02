@@ -856,7 +856,7 @@ test("AOT extraction observes qualified writes to classic script vars", async ()
         pathToFileURL(resolve("scripts/test262-host.mjs")).href
     );
     const start = "$262.agent.start(worker);";
-    for (const target of ["globalThis", "this", "root"]) {
+    for (const target of ["globalThis", "this", "root", "$262.global"]) {
         const source = `
             var worker;
             const root = globalThis;
@@ -871,6 +871,49 @@ test("AOT extraction observes qualified writes to classic script vars", async ()
     const entry = { fileName: "case.js", moduleHost: host.moduleHost };
     const module = `var worker = "0;"; globalThis.worker = "let = ;"; ${start}`;
     assert.deepEqual(host.agentSources(module, true, entry), ["0;"]);
+    assert.deepEqual(
+        host.agentSources(
+            'var worker = "0;"; $262.global = {}; $262.global.worker = "let = ;"; ' +
+                start,
+            true,
+        ),
+        ["0;"],
+    );
+    for (const statement of [
+        '[globalThis.worker] = ["0;"];',
+        '({value: $262.global.worker} = {value: "0;"});',
+    ])
+        assert.throws(
+            () =>
+                host.agentSources(
+                    'var worker = "let = ;"; ' + statement + start,
+                    true,
+                ),
+            { adapter: true, message: /statically/ },
+        );
+});
+
+test("AOT extraction resolves deeply nested ordinary receivers without replay", () => {
+    const url = pathToFileURL(resolve("scripts/test262-host.mjs")).href;
+    const source =
+        "const ordinary = value" +
+        ".agent".repeat(34) +
+        '; $262.agent.start("0;");';
+    const child = spawnSync(
+        process.execPath,
+        [
+            "--input-type=module",
+            "--eval",
+            "const {agentSources} = await import(process.argv[1]);" +
+                "console.log(JSON.stringify(agentSources(process.argv[2], true)));",
+            url,
+            source,
+        ],
+        { encoding: "utf8", timeout: 5000, windowsHide: true },
+    );
+    assert.ifError(child.error);
+    assert.equal(child.status, 0, child.stderr);
+    assert.deepEqual(JSON.parse(child.stdout), ["0;"]);
 });
 
 test("AOT extraction allocates one native slot for each statically bounded start", async () => {
